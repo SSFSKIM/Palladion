@@ -1,6 +1,8 @@
 #include "palladion/render/regions/regions.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -59,26 +61,180 @@ std::optional<Rect> project(std::span<const Box> boxes, const scene::Mat4& clip,
               edge(right, width, true), edge(-bottom, height, true)};
 }
 
+namespace {
+
+// A box's corners in pixels at one pose. No float vertex the shader computes for a point of the box
+// is farther than `pad` from their hull: that is project()'s error, sample, snap and viewport
+// allowance. w is positive over the box, so the silhouette's edges are all projected box edges.
+struct Silhouette {
+  std::array<double, 8> x, y;
+  double pad;
+};
+
+bool silhouette(const Box& b, const scene::Mat4& clip, double width, double height, Silhouette& s) {
+  using F = std::numeric_limits<float>;
+  bool refused = false;
+  for (float c : clip) {  // not finite, or subnormal
+    const auto bits = std::bit_cast<std::uint32_t>(c) & 0x7fffffffu;
+    refused |= bits >= 0x7f800000u || (bits != 0 && bits < 0x00800000u);
+  }
+  if (refused) return false;
+  std::array<double, 8> c[4];
+  double error[4];
+  for (int q = 0; q < 4; ++q) {  // z too: a depth the shader overflows is refused, not placed
+    const double t = clip[12 + q];
+    double lo[3], hi[3], scale = std::abs(t), flush = 0;
+    for (int j = 0; j < 3; ++j) {
+      const double m = clip[4 * j + q];
+      lo[j] = m * b.lo[j];
+      hi[j] = m * b.hi[j];
+      scale += std::max(std::abs(lo[j]), std::abs(hi[j]));
+      flush += std::abs(m) * F::min();
+    }
+    if (!(scale < F::max() / 2)) return false;
+    error[q] = 8 * (scale * F::epsilon() + F::min()) + flush;
+    for (int i = 0; i < 8; ++i) c[q][i] = t + (i & 1 ? hi : lo)[0] + (i & 2 ? hi : lo)[1] + (i & 4 ? hi : lo)[2];
+  }
+  const double w = *std::ranges::min_element(c[3]) - error[3];
+  if (!(w > F::min())) return false;
+  double ndc = 0;
+  for (int i = 0; i < 8; ++i) {
+    s.x[i] = c[0][i] / c[3][i];
+    s.y[i] = c[1][i] / c[3][i];
+    ndc = std::max({ndc, std::abs(s.x[i]), std::abs(s.y[i])});
+  }
+  // (x + e) / (w + f) lies within (e + |x / w| f) / (w - f) of x / w.
+  const double n = std::max(width, height);
+  s.pad = 2 + 8 * F::epsilon() * n + .5 * n * (std::max(error[0], error[1]) + ndc * error[3]) / w;
+  for (int i = 0; i < 8; ++i) {
+    s.x[i] = (.5 + .5 * s.x[i]) * width;
+    s.y[i] = (.5 - .5 * s.y[i]) * height;
+  }
+  return true;
+}
+
+// Clamped to [0, n], rounded down or up. No libm call: this is the inner loop of every frame.
+U down(double v, double n) { return U(std::min(std::max(v, 0.), n)); }
+U up(double v, double n) {
+  const double c = std::min(std::max(v, 0.), n);
+  const U u = U(c);
+  return u + (double(u) < c);
+}
+
+void append_spans(const Silhouette& s, double pad, U width, U height, U rows, Region& out) {
+  const auto [left, right] = std::ranges::minmax(s.x);
+  const auto [above, below] = std::ranges::minmax(s.y);
+  const Rect r{down(left - pad, width), down(above - pad, height), up(right + pad, width), up(below + pad, height)};
+  if (r.empty()) return;
+  const U first = r.y0 / rows, count = (r.y1 - 1) / rows + 1 - first;
+  auto bottom = [&](U band) { return U(std::min<std::uint64_t>(height, (std::uint64_t(band) + 1) * rows)); };
+  // Two bands or columns: nothing to follow. Beyond 1e9 pixels interpolating along an edge in
+  // double is no longer far below a pixel. (Neither comparison holds for a NaN.)
+  if (count <= 2 || r.x1 - r.x0 <= 2 * rows || !(right - left < 1e9 && below - above < 1e9)) {
+    out.push_back({r.x0, first * rows, r.x1, bottom(first + count - 1)});
+    return;
+  }
+  const std::size_t base = out.size();
+  out.resize(base + count, Rect{UINT32_MAX, 0, 0, 0});
+  Rect* const bands = out.data() + base;
+  for (int i = 0; i < 8; ++i) for (int j : {1, 2, 4}) {
+    if (i & j) continue;
+    double ax = s.x[i], ay = s.y[i], bx = s.x[i | j], by = s.y[i | j];
+    if (ay > by) std::swap(ax, bx), std::swap(ay, by);
+    if (by + pad < r.y0 || ay - pad > r.y1) continue;
+    const double slope = by > ay ? (bx - ax) / (by - ay) : 0;
+    const U from = down((ay - pad) / rows - first, count - 1), to = down((by + pad) / rows - first, count - 1);
+    for (U band = from; band <= to; ++band) {
+      // The edge within the band grown by pad; its ends are the edge's own where it stops inside.
+      const double y0 = double(first + band) * rows - pad, y1 = double(first + band + 1) * rows + pad;
+      const double p = ay < y0 ? ax + slope * (y0 - ay) : ax, q = by > y1 ? ax + slope * (y1 - ay) : bx;
+      bands[band].x0 = std::min(bands[band].x0, down(std::min(p, q) - pad, width));
+      bands[band].x1 = std::max(bands[band].x1, up(std::max(p, q) + pad, width));
+    }
+  }
+  std::size_t end = base;
+  for (U band = 0; band < count; ++band) {
+    const Rect e{bands[band].x0, (first + band) * rows, bands[band].x1, bottom(first + band)};
+    if (e.empty()) continue;
+    if (end > base && out[end - 1].y1 == e.y0 && out[end - 1].x0 == e.x0 && out[end - 1].x1 == e.x1) out[end - 1].y1 = e.y1;
+    else out[end++] = e;
+  }
+  out.resize(end);
+}
+
+}  // namespace
+
+bool project_spans(const Box& box, std::span<const scene::Mat4> clips, U width, U height, U rows, Region& out) {
+  if (!rows) throw std::invalid_argument("invalid row band");
+  for (int j = 0; j < 3; ++j)
+    if (!std::isfinite(box.lo[j]) || !std::isfinite(box.hi[j]) || box.lo[j] > box.hi[j]) return false;
+  const std::size_t base = out.size();
+  // If no corner is farther than d from its place in one pose, that pose's hull grown by d holds
+  // the other pose's hull. Group poses while that costs less than a band; a fast draw keeps the
+  // gaps between its poses.
+  Silhouette group, next;
+  double pad = -1;
+  for (const auto& clip : clips) {
+    if (!silhouette(box, clip, width, height, next)) {
+      out.resize(base);
+      return false;
+    }
+    if (pad >= 0) {
+      double d = 0;
+      for (int i = 0; i < 8; ++i) d = std::max({d, std::abs(next.x[i] - group.x[i]), std::abs(next.y[i] - group.y[i])});
+      if (d <= rows) {
+        pad = std::max(pad, next.pad + d);
+        continue;
+      }
+      append_spans(group, pad, width, height, rows, out);
+    }
+    group = next;
+    pad = next.pad;
+  }
+  if (pad >= 0) append_spans(group, pad, width, height, rows, out);
+  return true;
+}
+
+bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettingsT& settings, const Footprint& bounds,
+                    const std::function<bool(std::span<const Rect>)>& take) {
+  auto held = [](const auto& poses) { return poses.size() == 1; };
+  auto posed = [&](const auto& poses) { return held(poses) || poses.size() == settings.shutter_steps; };
+  if (!f.view || !posed(f.view->steps)) return false;
+  if (!f.scene3) return true;
+  const bool camera = !held(f.view->steps);
+  const auto& draws = f.scene3->draws;
+  const auto& cards = f.scene3->cards;
+  // Refusals first: they cost nothing, projection does.
+  bool moves = false;
+  for (const auto& d : draws) {
+    if (d.kind == scene::Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count) return false;
+    if (!camera && held(d.model)) continue;
+    if (d.kind != scene::Draw3::Kind::Mesh || !posed(d.model)) return false;
+    moves = true;
+  }
+  for (const auto& c : cards) {
+    if (!posed(c.plane)) return false;
+    moves |= camera || !held(c.plane);
+  }
+  if (moves && !bounds) return false;
+  Region spans;
+  for (std::size_t i = 0; moves && i < draws.size() + cards.size(); ++i) {
+    if (!camera && held(i < draws.size() ? draws[i].model : cards[i - draws.size()].plane)) continue;
+    spans.clear();
+    if (!bounds(i, spans) || !take(spans)) return false;
+  }
+  return true;
+}
+
 Changes changes(const scene::FrameDescription& f, const schema::PresetSettingsT& settings, const Footprint& bounds,
                 std::optional<std::span<const Rect>> overlay) {
   const Region full{{0, 0, settings.output_width, settings.output_height}};
-  auto fallback = [&] { return Changes{full, full}; };
   Changes out;
-  if (!f.view || f.view->steps.size() != 1) return fallback();
-  if (f.scene3) {
-    for (const auto& c : f.scene3->cards) if (c.plane.size() != 1) return fallback();
-    for (std::size_t i = 0; i < f.scene3->draws.size(); ++i) {
-      const auto& d = f.scene3->draws[i];
-      if (d.kind == scene::Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count) return fallback();
-      if (d.model.size() == 1) continue;
-      if (d.kind != scene::Draw3::Kind::Mesh || !bounds || d.model.size() != settings.shutter_steps) return fallback();
-      for (U k = 0; k < settings.shutter_steps; ++k) {
-        auto r = bounds(i, k);
-        if (!r) return fallback();
-        if (!r->empty()) out.backdrop.push_back(*r);
-      }
-    }
-  }
+  if (!visit_backdrop(f, settings, bounds, [&](std::span<const Rect> spans) {
+        out.backdrop.insert(out.backdrop.end(), spans.begin(), spans.end());
+        return true;
+      }))
+    return {full, full};
   out.composite = out.backdrop;
   if (f.overlay.size() > 1) {
     if (!overlay) out.composite = full;

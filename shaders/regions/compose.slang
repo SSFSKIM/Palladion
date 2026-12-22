@@ -20,8 +20,8 @@ struct CompositePush {
     uint4* overlay;
     uint* ids;
     uint2 extent;
-    uint count;
-    uint flags;
+    uint records;  // in every view's store: a larger edge names none
+    uint flags;    // eight bits of flags, eight of view transform, sixteen of shutter steps
     uint2 lo;
     uint2 hi;
     DescriptorHandle<Texture2D<float4>> ow;
@@ -35,6 +35,7 @@ struct CompositePush {
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, IDS = 4u, LOCAL = 8u;
 static const uint FIRST = 16u, LAST = 32u, EMPTY = 64u, COMPACT = 128u;
+uint steps() { return g.flags >> 16; }
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float srgbEncode1(float x) {
     float a = abs(x);
@@ -51,8 +52,8 @@ float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), 
 
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 toneMap(float3 x) {
-    if ((g.flags >> 8) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    return srgbDecode(ocioViewTransform(g.flags >> 8, x));
+    if ((g.flags >> 8 & 0xffu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
+    return srgbDecode(ocioViewTransform(g.flags >> 8 & 0xffu, x));
 }
 
 struct OverlayRec {
@@ -91,7 +92,9 @@ void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
         return;
     }
     uint edge = g.edge.Load(int3(xy, 0));
-    if (edge == 0u) {
+    // Zero is an even pixel. So is an index past the store, which only a pixel its view left unwritten can
+    // hold (outside what this fold said it reads): it must not become an address. One compare for both.
+    if (edge - 1u >= g.records) {
         ow = g.ow.Load(int3(xy, 0));
         s = g.s.Load(int3(xy, 0)).xyz;
         return;
@@ -166,7 +169,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
     run.overlay = raw;
     if (held) {
         // All inputs hold here. Keep the order of additions, even across repeated views.
-        for (uint j = 1u; j < g.count; ++j) {
+        for (uint j = 1u; j < steps(); ++j) {
             run.ow += ow;
             run.s += float4(s, 1);
         }
@@ -178,14 +181,14 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
         Run prev = g.runs[slot];
         run.closed = prev.closed;
         if (any(prev.overlay != raw)) {
-            run.closed.xyz += (prev.s.w / float(g.count)) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
+            run.closed.xyz += (prev.s.w / float(steps())) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
         } else {
             run.ow = prev.ow + ow;
             run.s = prev.s + float4(s, 1);
         }
     }
     if (last) {
-        float3 color = run.closed.xyz + (run.s.w / float(g.count)) * closeRun(run.ow, run.s, ov);
+        float3 color = run.closed.xyz + (run.s.w / float(steps())) * closeRun(run.ow, run.s, ov);
         g.picture[xy] = float4(color, 1);
     } else {
         storeRun<single>(slot, run);

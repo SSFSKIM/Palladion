@@ -226,6 +226,8 @@ class SceneList:
         self._family: dict[int, frozenset] = {}
         self.writes: list[Write] = []
         self._members_key, self._members_ids, self._version = None, set(), 0
+        self._lists: dict[int, tuple] = {}  # families in Manim's order (`_family_list`), as of `_lists_version`
+        self._lists_version = 0
         self._marks: dict | None = None  # (id(item), "start" | "cleanup") -> (writes so far, event) (`run`)
         self._event = -1  # the index of the event being applied in the order applied, while `run` marks
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
@@ -340,10 +342,24 @@ class SceneList:
     def get_family(self, m) -> list:
         """Manim's `get_family`, in its order: `m`, then each member's family, each object
         at its last place."""
-        out = [m]
-        for s in self.submobjects(m):
-            out.extend(self.get_family(s))
-        return _remove_list_redundancies(out)
+        return list(self._family_list(m))
+
+    def _family_list(self, m) -> tuple:
+        """`get_family`, kept until members change."""
+        if self._lists_version != self._version:
+            self._lists_version, self._lists = self._version, {}
+        got = self._lists.get(id(m))
+        if got is None:
+            members = self.submobjects(m)
+            if members:
+                out = [m]
+                for s in members:
+                    out.extend(self._family_list(s))
+                got = tuple(_remove_list_redundancies(out))
+            else:
+                got = (m,)
+            self._lists[id(m)] = got
+        return got
 
     def _padded_edit(self, owner, by, how: str) -> None:
         """`Unported` where a step (`how`: "write", "split", "group" or "match") goes through a

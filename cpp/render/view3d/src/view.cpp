@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
@@ -44,12 +46,64 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
   if (!data) return {};
-  return [data = std::move(data)](std::size_t draw, std::uint32_t step) {
+  using F = std::numeric_limits<float>;
+  const auto& view = data->view3d;
+  const auto& scene = *data->source->scene3;
+  // Each card's glyph quads as uploaded, margins included, on its plane z = 0. Widened for the
+  // vertex shader's float map from path to plane. NaN, which project_spans refuses, where that map
+  // could overflow, or lose a term to a device that flushes a subnormal operand.
+  std::vector<regions::Box> cards(view.draw_count - view.meshes.size(), {{INFINITY, INFINITY, 0}, {-INFINITY, -INFINITY, 0}});
+  for (const auto& g : view.glyphs) {
+    auto& box = cards.at(g.meta[0] - view.meshes.size());
+    auto safe = [](float v) { return v == 0 || std::isnormal(v); };
+    const bool operands = std::ranges::all_of(g.xf, safe) && std::ranges::all_of(g.box, safe) && safe(g.xfe[0]) && safe(g.xfe[1]);
+    for (int axis = 0; axis < 2; ++axis) for (int corner = 0; corner < 4; ++corner) {
+      const double a = double(g.xf[axis]) * g.box[corner & 1 ? 2 : 0], b = double(g.xf[2 + axis]) * g.box[corner & 2 ? 3 : 1];
+      const double scale = std::abs(a) + std::abs(b) + std::abs(double(g.xfe[axis]));
+      if (!operands || !(scale < F::max() / 2)) {
+        box.lo.fill(F::quiet_NaN());
+        break;
+      }
+      const double error = 8 * (scale * F::epsilon() + F::min());
+      box.lo[axis] = std::min(box.lo[axis], float(a + b + g.xfe[axis] - error));
+      box.hi[axis] = std::max(box.hi[axis], float(a + b + g.xfe[axis] + error));
+    }
+  }
+  // Bounds must cost far less than the few milliseconds of GPU folding they save, which scale with
+  // the raster: about 3 us a tall draw against 5 ms at 4K. Allow 64 silhouettes, or one per 32768
+  // pixels (253 at 4K) if that is more. Past that, moving draws under a fixed
+  // camera fall back to rectangles, and a moving camera, where every draw moves, to the whole frame.
+  // A count, not a clock: the same frame always folds the same tiles.
+  const std::size_t limit = std::max<std::size_t>(64, std::size_t(data->width) * data->height / 32768);
+  const bool camera = data->source->view->steps.size() > 1;
+  if (camera && view.draw_count > limit) return [](std::size_t, regions::Region&) { return false; };
+  std::size_t tight = 0;  // draws below it follow their silhouettes
+  for (std::size_t moving = 0; tight < view.draw_count; ++tight) {
+    const auto& poses = tight < scene.draws.size() ? scene.draws[tight].model : scene.cards[tight - scene.draws.size()].plane;
+    if (poses.size() > 1 && ++moving > limit) break;
+  }
+  return [data = std::move(data), cards = std::move(cards), tight](std::size_t draw, regions::Region& out) {
     const auto& view = data->view3d;
-    const auto& record = view.records.at(std::size_t(step) * view.record_count + draw);
-    scene::Mat4 clip;
-    std::copy_n(record.mvp, clip.size(), clip.begin());
-    return regions::project({&data->mesh(draw).bounds, 1}, clip, data->width, data->height);
+    const std::size_t meshes = view.meshes.size();
+    if (draw >= view.draw_count) return false;
+    const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
+    if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
+    std::array<scene::Mat4, 16> clips;
+    for (std::uint32_t step = 0; step < view.steps3d;) {
+      std::size_t n = 0;
+      for (; n < clips.size() && step < view.steps3d; ++n, ++step)
+        std::copy_n(view.records[std::size_t(step) * view.record_count + draw].mvp, 16, clips[n].begin());
+      if (draw < tight) {
+        if (!regions::project_spans(box, {clips.data(), n}, data->width, data->height, 8, out)) return false;
+        continue;
+      }
+      for (std::size_t k = 0; k < n; ++k) {
+        const auto r = regions::project({&box, 1}, clips[k], data->width, data->height);
+        if (!r) return false;
+        if (!r->empty()) out.push_back(*r);
+      }
+    }
+    return true;
   };
 }
 
@@ -247,7 +301,8 @@ Sizes sizes(const SizeContext& c, bool apple) {
     s.error = "transparency list exceeded its walk limit";
     return s;
   }
-  if (!pixels || pixels > UINT32_MAX / 2 || !fits(nodes, 8) || !fits(edges, 16)) {
+  // The resolve packs its dispatch's origin into 16 bits a side.
+  if (!pixels || c.width > 65535 || c.height > 65535 || pixels > UINT32_MAX / 2 || !fits(nodes, 8) || !fits(edges, 16)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }
@@ -369,8 +424,19 @@ void record(RecordContext& c, bool requested) {
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const bool build = c.template_index == Build;
+  const bool opaque = c.template_index == Opaque;
+  // Only graph can certify the reader set, including retry carries and
+  // publication. The scissor leaves the viewport and clears whole: an
+  // exterior pixel has no list, so only the resolve could write it.
+  const auto& r = c.needed;
+  const bool empty = !r.width || !r.height;
+  const bool restricted = r.width != c.width || r.height != c.height;
+  const gpu::RenderArea area = restricted && !empty ? gpu::RenderArea{r.x, r.y, r.width, r.height}
+                                                   : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
-  auto* e = build ? c.list.render(c.pass, {&extent, 1}) : c.open();
+  const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};
+  auto* e = build ? c.list.render(c.pass, {&extent, 1}, area)
+                  : opaque ? c.list.render(c.pass, targets, area) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   auto tex = [&](U i) { return e->handle(c.uses[i][0]); };
@@ -383,6 +449,7 @@ void record(RecordContext& c, bool requested) {
     e->end();
     return;
   }
+  auto* counts = regions::CounterScope::current();
   if (c.template_index == Resolve || c.template_index == Tail) {
     const auto& y = c.uses[8];
     const bool deep = c.template_index == Tail;
@@ -405,11 +472,26 @@ void record(RecordContext& c, bool requested) {
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
     else {
-      const U x = (c.width + 7) / 8, y = U(c.chunk.end - c.chunk.begin), limit = group_limit(c.sizes);
-      const bool limited = x > limit || y > limit;
-      if (limited) push.width = U(c.chunk.end);  // the entry reads width from the step
+      // Only what is needed of this chunk; what lies outside a grant stays unwritten, and the build
+      // left it no list, so no ticket or edge record either. A chunk with nothing needed still
+      // dispatches one group: the number of dispatches is part of the pass's cost.
+      const auto& need = c.needed;
+      U x0 = need.x / 8, x1 = (need.x + need.width + 7) / 8;
+      U y0 = std::max(need.y, U(c.chunk.begin)), y1 = std::min(need.y + need.height, U(c.chunk.end));
+      const bool none = !need.width || y0 >= y1;
+      if (none) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
+      const U limit = group_limit(c.sizes);
+      const bool limited = (c.width + 7) / 8 > limit || c.chunk.end - c.chunk.begin > limit;
+      if (limited) {  // whole rows; the entry reads width from the step
+        push.first_row = y0;
+        push.width = y1;
+        x0 = 0, x1 = (c.width + 7) / 8;
+      } else {
+        push.first_row = x0 << 16 | y0;
+      }
+      if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       e->dispatch(c.pipelines[limited ? LimitedResolve : ResolveLists], &push, sizeof push,
-                  std::min(x, limit), std::min(y, limit));
+                  std::min(x1 - x0, limit), std::min(y1 - y0, limit));
     }
     e->end();
     return;
@@ -425,7 +507,16 @@ void record(RecordContext& c, bool requested) {
     push.nodes = addr(9);
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
   }
-  auto* counts = regions::CounterScope::current();
+  if (counts && opaque) {
+    counts->view_raster_pixels += Bytes(r.width) * r.height;
+    counts->restricted_views += restricted;
+  }
+  // Width zero means *whole* to the GPU layer. Keep the clears and
+  // guarded counters above, but submit no geometry for an empty grant.
+  if (empty) {
+    e->end();
+    return;
+  }
   auto emit = [&](Pipeline pipeline, U vertices) {
     e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
     if (counts) {

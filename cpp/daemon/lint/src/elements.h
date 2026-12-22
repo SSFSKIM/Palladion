@@ -1,0 +1,115 @@
+// What of a package lint and the storyboard ask of its nodes: which are ink of one text, which are
+// axes, what a node is called where the author reads of it.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "palladion/eval/scene.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::daemon::lint {
+
+namespace S = palladion::schema;
+
+inline bool one_of(std::string_view name, std::initializer_list<std::string_view> names) {
+  return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+// What of the package the checks need, by node index.
+struct Elements {
+  const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes;
+  std::vector<std::vector<std::uint32_t>> children;
+  std::vector<std::uint32_t> roots;
+  std::vector<std::int32_t> text;  // the text a node is ink of (its own index for a whole one), or -1
+  std::vector<std::int32_t> axes;  // the outermost axes or number line it belongs to, or -1
+  std::vector<char> grid;          // a line of a plane's grid
+  std::vector<char> into_text;     // a morph that ends as part of a text
+  std::vector<char> helper;        // may be there only to be read, morphed or avoided: hidden, it is not missed (off the frame, it is)
+                                   // (2 where that goes for what is in it as well)
+
+  explicit Elements(const S::Composition& c) : nodes(*c.nodes()) {
+    const std::uint32_t n = nodes.size();
+    children.resize(n);
+    text.assign(n, -1);
+    axes.assign(n, -1);
+    grid.assign(n, 0);
+    into_text.assign(n, 0);
+    helper.assign(n, 0);
+    for (std::uint32_t i = 0; i < n; ++i) {
+      const S::Node& x = *nodes[i];
+      const std::int32_t up = x.parent();
+      up < 0 ? roots.push_back(i) : children[std::size_t(up)].push_back(i);
+      const std::string_view type = x.type_name() ? x.type_name()->string_view() : "";
+      if (up >= 0) text[i] = text[std::size_t(up)], axes[i] = axes[std::size_t(up)];
+      // A number is a group of digits, a paragraph a group of lines: the outermost is the text.
+      if (text[i] < 0 && (x.kind_type() == S::NodeKind::Text || x.kind_type() == S::NodeKind::Equation ||
+                          one_of(type, {"DecimalNumber", "Integer", "Variable", "Paragraph", "MathTex", "Tex", "Text"})))
+        text[i] = std::int32_t(i);
+      const bool line = one_of(type, {"NumberLine", "UnitInterval"});
+      if (axes[i] < 0 && (line || one_of(type, {"Axes", "ThreeDAxes", "NumberPlane", "ComplexPlane", "PolarPlane"})))
+        axes[i] = std::int32_t(i);
+      if (const auto* path = x.kind_as_Path2D())
+        if (const auto* lattice = path->source_as_LatticeLines()) grid[i] = lattice->part() == S::LatticePart::Grid;
+      if (up >= 0 && !line && one_of(type_of(up), {"NumberPlane", "ComplexPlane", "PolarPlane"})) grid[i] = 1;
+    }
+    auto help = [&](std::uint32_t i, char how = 2) {
+      if (i < n) helper[i] = std::max(helper[i], how);
+    };
+    // A box is made of all the subtree, a value or a place is the node's alone. A read of the
+    // camera's view group says nothing of what is in it.
+    if (const auto* reads = c.reads())
+      for (const S::Read* r : *reads)
+        if (r->node() != c.view_group())
+          help(r->node(), r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox ? 2 : 1);
+    for (std::uint32_t i = 0; i < n; ++i) {
+      if (const auto* path = nodes[i]->kind_as_Path2D())
+        if (const auto* m = path->source_as_Morph()) {
+          help(i), help(m->source()), help(m->target());
+          // What a transform into a text draws, and goes on drawing after it, is that text.
+          if (m->target() < n && text[m->target()] >= 0) text[i] = text[m->target()], into_text[i] = 1;
+        }
+      if (const auto* a = nodes[i]->avoid(); a && a->obstacles())
+        for (std::uint32_t o : *a->obstacles()) help(o);
+    }
+    for (std::uint32_t i = 0; i < n; ++i)  // parents come first
+      if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())] == 2) helper[i] = 2;
+  }
+
+  std::string_view type_of(std::int32_t i) const {
+    const auto* t = nodes[std::uint32_t(i)]->type_name();
+    return t ? t->string_view() : std::string_view("element");
+  }
+
+  // `MathTex "x^2 + 1" (key equation)`: a script makes its labels in a helper, so the line alone
+  // does not say which one.
+  std::string name(std::uint32_t i) const {
+    std::string out(type_of(std::int32_t(i)));
+    std::string words;
+    if (const auto* t = nodes[i]->kind_as_Text(); t && t->source()) words = t->source()->str();
+    if (const auto* e = nodes[i]->kind_as_Equation(); e && e->source()) words = e->source()->str();
+    for (std::uint32_t g : children[i])  // a live number's source holds every digit it may show
+      if (const auto* glyph = nodes[g]->kind_as_Glyph(); glyph && glyph->alternates() && glyph->alternates()->size()) words.clear();
+    std::replace(words.begin(), words.end(), '\n', ' ');
+    constexpr std::size_t kWords = 48;
+    if (words.size() > kWords) {
+      std::size_t end = kWords;
+      while (end > 0 && (static_cast<unsigned char>(words[end]) & 0xC0) == 0x80) --end;  // not inside a character
+      words = words.substr(0, end) + "...";
+    }
+    if (!words.empty()) out += " \"" + words + "\"";
+    if (const auto* k = nodes[i]->key()) out += words.empty() ? " \"" + k->str() + "\"" : " (key " + k->str() + ")";
+    return out;
+  }
+  std::string where(std::uint32_t i) const {
+    const S::Provenance* p = nodes[i]->provenance();
+    if (!p || !p->file()) return "";
+    const std::string file = p->file()->str();
+    return file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line());
+  }
+};
+
+}  // namespace palladion::daemon::lint

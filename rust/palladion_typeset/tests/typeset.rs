@@ -1618,6 +1618,23 @@ fn malformed_known_commands_are_conversion_errors() {
     for tex in [r"\label", r"\includegraphics", r"\begin{}x\end{}"] {
         assert!(matches!(status(tex), Err(ref e) if e.kind == ErrorKind::Convert), "{tex}: {:?}", status(tex));
     }
+    // found by tests/fuzz: these panicked, and the message named nothing the author wrote
+    for (tex, named) in [
+        (r"\newcommand{\end{matrix}}{y} z", r"\newcommand, or its kin"),
+        (r"\newcommand{\end{matrix}}{\newcommand{\a}{\a}\a}", r"\newcommand, or its kin"),
+        (r"\newcommand{R}{\mathbb{R}} x", r"without a \name"),
+        (r"\newenvironment{\end{matrix}}{y}{z}", r"\newenvironment without"),
+        (r"x^\over", r"\over"),
+        (r"a{x}^ \over y", r"\over"),
+        (r"a & ^\limits", r"\limits"),
+        (r"\_^\atop", r"\atop"),
+    ] {
+        let e = status(tex).err().unwrap_or_else(|| panic!("{tex} was set"));
+        assert_eq!(e.kind, ErrorKind::Convert, "{tex}: {}", e.message);
+        assert!(e.message.replace(r"\\", r"\").contains(named), "{tex}: {}", e.message);
+    }
+    assert!(status(r"\newcommand{\R}{\mathbb{R}}\sum\limits^2 x \in \R").is_ok());
+    assert!(status(r"x^{a \over b}").is_ok() && status(r"x^2 \over y").is_ok());
     // tolerated: a color command with nothing to color draws nothing, as LaTeX does
     for tex in [r"\color", r"\textcolor"] {
         assert!(matches!(status(tex), Ok(Output::Content(ref c)) if c.items.is_empty()), "{tex}: {:?}", status(tex));

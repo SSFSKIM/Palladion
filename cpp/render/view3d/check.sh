@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Hardware validation first. No inherited cost,
-# churn, sharded or software-executor selection.
+# No inherited cost, churn, sharded or software-executor selection.
 unset PALLADION_GPU_HANG_TESTS PALLADION_GPU_FRAME_CHURN PALLADION_GPU_PIPELINED_RATE \
   PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_COST \
   PALLADION_GPU_MUTATIONS PALLADION_GPU_EXECUTOR PALLADION_VIEW_TIMING \
@@ -9,7 +8,7 @@ unset PALLADION_GPU_HANG_TESTS PALLADION_GPU_FRAME_CHURN PALLADION_GPU_PIPELINED
 for name in $(compgen -e); do
   case "$name" in
     VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;
-    GTEST_*|VK_*) unset "$name" ;;
+    GTEST_*|VK_*|MTL_*) unset "$name" ;;
   esac
 done
 case "${PALLADION_GATE_HOST-}" in
@@ -25,6 +24,18 @@ case "${3-pixels}" in
   policy) cases=(PolicyViews) ;;
   requested) cases=(RequestedViews) ;;
   colour) cases=(LargeColour) ;;
+  regions) cases=(ViewRegions LargeColour RegionPairs) ;;
+  breakdown) cases=(Breakdown) ;;
+  # The gate requires the validated job first and holds the measurement
+  # lock. Do not use the battery here: it would enable Metal validation.
+  regions-time|breakdown-time)
+    timing=ViewTiming.LargeColour
+    if [[ $3 == breakdown-time ]]; then timing=ViewTiming.Breakdown; fi
+    export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1
+    export PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1
+    "$1" --gtest_filter="$timing" --gtest_repeat=1 --gtest_fail_if_no_test_selected |
+      awk -v test="$timing" '/^\[ +OK +\]/ && $4 == test { ok++ } { print } END { if (ok != 1) exit 1 }'
+    exit 0 ;;
   tail) cases=(ParallelTail ParallelTailLarge) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;

@@ -14,7 +14,8 @@ foreach(name opaque build card_build resolve card card_map depth list scene geom
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
-add_custom_command(OUTPUT ${_modules}
+set(_poison "${_gen}/view_poison.slang")
+add_custom_command(OUTPUT ${_modules} "${_poison}"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang shallow.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang VERBATIM)
@@ -22,4 +23,4 @@ add_custom_command(OUTPUT ${_modules}
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang)
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check
-  SOURCES control.slang)
+  SOURCES control.slang "${_poison}")

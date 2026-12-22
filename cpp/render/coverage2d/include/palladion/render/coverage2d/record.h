@@ -60,6 +60,7 @@ std::vector<uint32_t> canonical(Record record);
 
 // Proof and rebasing for the same position, with the current frame's
 // directory as witness. Never copy the reference's frame-local indices.
+// An all-zero key is a tile written without one and never matches.
 // A miss returns nullopt. The returned record owns its storage.
 std::optional<std::vector<uint32_t>> rebase(Coverage reference, Coverage current, size_t tile);
 

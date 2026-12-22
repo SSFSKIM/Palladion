@@ -110,16 +110,14 @@ void flatten_curve(const curve::Point* cp, int npts, float tolerance, const curv
   emit(q, npts, tolerance, view, 0, out);
   if (rev) std::reverse(out.begin(), out.end());
 }
-curve::Affine flushed(const curve::Affine& m) {  // rule 1
-  curve::Affine o = m;
-  o.a = flush_denormal(m.a), o.b = flush_denormal(m.b), o.c = flush_denormal(m.c);
-  o.d = flush_denormal(m.d), o.e = flush_denormal(m.e), o.f = flush_denormal(m.f);
-  return o;
+curve::Point flushed(curve::Point p) { return {flush_denormal(p.x), flush_denormal(p.y)}; }  // rule 1
+LastMap flushed(const LastMap& m) {
+  return {flush_denormal(m.a), flush_denormal(m.b), flush_denormal(m.c), flush_denormal(m.d),
+          flushed(m.about), flushed(m.at)};
 }
-curve::Point flushed(curve::Point p) { return {flush_denormal(p.x), flush_denormal(p.y)}; }
-void flatten(const curve::Path& path, const curve::Affine& m0, float tolerance, std::vector<curve::Segment>& out,
+void flatten(const curve::Path& path, const LastMap& m0, float tolerance, std::vector<curve::Segment>& out,
              const curve::Bounds* view) {
-  const curve::Affine m = flushed(m0);
+  const LastMap m = flushed(m0);
   const curve::Point* pts = path.points().data();
   curve::Point start, cur;
   bool open = false;
@@ -398,10 +396,12 @@ Y5 pack(const C4& c, const float (&t)[4]) {
 }
 }  // namespace
 
-void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance) {
+void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
+                   std::span<const LastMap> maps) {
   if (dl.width > kGridLimit || dl.height > kGridLimit || dl.draws.size() > size_t(kIndexMask) + 1 ||
       !(tolerance > 0 && tolerance <= curve::kMaxDeviceTolerance))
     throw std::invalid_argument("coverage2d: invalid dimensions, draw index or tolerance");
+  if (!maps.empty() && maps.size() != dl.draws.size()) throw std::invalid_argument("coverage2d: a map per draw");
   const int W = dl.width, H = dl.height;
   if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
   const int TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
@@ -431,16 +431,19 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
   std::vector<DrawWork> work(ND);
   pool_.parallel_for(int(ND), [&](int di, int) {
     const t0::Draw& d = dl.draws[size_t(di)];
-    if (!d.path) throw std::invalid_argument("coverage2d: missing path");
     DrawWork& w = work[size_t(di)];
-    w.visible = !(d.color[3] == 0.f || d.path->empty());
-    if (!w.visible) return;
+    w.visible = false;
+    if (d.color[3] == 0.f) return;  // its path is never read
+    if (!d.path) throw std::invalid_argument("coverage2d: missing path");
+    if (d.path->empty()) return;
+    w.visible = true;
     for (int k = 0; k < 4; ++k) {  // one zero (production's prepare)
       w.paint.color[size_t(k)] = d.color[size_t(k)] == 0.f ? 0.f : d.color[size_t(k)];
       w.paint.fixed[size_t(k)] = t0::to_fixed(w.paint.color[size_t(k)]);
     }
     w.paint.opaque = d.color[3] == 1.f;
     w.paint.rule = d.rule == t0::FillRule::EvenOdd ? 1 : 0;
+    const LastMap map = maps.empty() ? plain_map(d.transform) : maps[size_t(di)];
     // tiles: the path's local bounds through the draw's transform, grown by a margin covering the rounding of the
     // transform and the snap (the kernels compute the same before flattening)
     {
@@ -449,7 +452,7 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
         const curve::Point p = flat::flushed(p0);
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
-      const curve::Affine m = flat::flushed(d.transform);
+      const LastMap m = flat::flushed(map);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
       for (int k = 0; k < 4; ++k) {
@@ -461,7 +464,7 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
       float y0 = std::min(std::min(ys[0], ys[1]), std::min(ys[2], ys[3]));
       float y1 = std::max(std::max(ys[0], ys[1]), std::max(ys[2], ys[3]));
       float mag = std::max(std::max(std::max(std::fabs(x0), std::fabs(x1)), std::max(std::fabs(y0), std::fabs(y1))),
-                           std::max(std::fabs(m.e), std::fabs(m.f)));
+                           std::max(std::fabs(m.at.x), std::fabs(m.at.y)));
       float margin = 1.f + mag * 0x1p-16f;
       // floor((v) / 16) clamped to the frame's tiles; finite by construction
       auto tile_of = [](float v, int n) {
@@ -478,7 +481,7 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
       return;
     }
     std::vector<curve::Segment> raw;
-    flat::flatten(*d.path, d.transform, tolerance, raw, &view);
+    flat::flatten(*d.path, map, tolerance, raw, &view);
     for (const auto& s : raw) clip(grid, s.x0, s.y0, s.x1, s.y1, 0, w.segs);
     const int bw = w.tx1 - w.tx0 + 1, bh = w.ty1 - w.ty0 + 1;
     w.count.assign(size_t(bw) * size_t(bh), 0);

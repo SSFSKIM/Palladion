@@ -74,10 +74,10 @@ def selected(run: Path) -> list[Path]:
 
 
 def compact_sheet(png: bytes) -> bytes:
-    """A daemon sheet (cpp/daemon/jobs/src/png.cpp: one IDAT of stored deflate blocks, about 4.8 MB
-    at the examples' size) repacked at zlib level 3, scanlines and every other chunk unchanged; any
-    other PNG, or one that does not check, is returned as it is. The daemon stores for speed; the
-    gate transfers this job's --out from every host, so the job packs what it keeps."""
+    """A daemon sheet (cpp/daemon/jobs/src/png.cpp: one IDAT, packed only by what costs almost nothing)
+    repacked at zlib level 3, scanlines and every other chunk unchanged; any other PNG, or one that
+    does not check, is returned as it is. The daemon writes for speed; the gate transfers this job's
+    --out from every host, so the job packs what it keeps."""
     header = 8 + 12 + 13  # the signature and the IHDR chunk
     if not png.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or png[header + 4:header + 8] != b"IDAT":
         return png

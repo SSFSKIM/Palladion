@@ -216,6 +216,8 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.recycling.views, 0u);
   ASSERT_NE(u.recycling.declined.find("2 readers"), std::string::npos) << u.recycling.declined;
+  ASSERT_FALSE(u.needed.empty());
+  for (const auto& in : u.needed) EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
   U pieces = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
     const auto& slot = u.slots[i];
@@ -359,6 +361,12 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
     }
     EXPECT_EQ(answered, 8u);
     const auto& host = instance.units.back();
+    ASSERT_EQ(host.needed.size(), 8u);
+    for (const auto& in : host.needed) {
+      EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
+      if (ctx.plan->products[in.product].recyclable)
+        EXPECT_EQ(in.verdict, NeededInput::Verdict::ProducedElsewhere);
+    }
     U shadow = 0;
     for (U w : host.works) {
       const auto& work = instance.works[w];
@@ -547,6 +555,125 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     EXPECT_FALSE(active(72, 40));
     EXPECT_FALSE(active(152, 40));
   }
+}
+
+// Under an orbiting camera every draw moves on screen, cards included. Each vertex the GPU will
+// place, at every pose, must land on an active tile; the background beyond them must not be one.
+TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
+  const perf::w3d::Workload workload({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  schema::PresetSettingsT settings;
+  constexpr U width = 3840, height = 2160, cols = width / 8;
+  const auto preset = workload.preset(width, height);
+  flatbuffers::GetRoot<schema::Preset>(preset.data())->settings()->UnPackTo(&settings);
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(workload.snapshot(317).data())->UnPack());
+  snap->overlay->steps.resize(1);
+  snap->overlay->steps.front()->draws.clear();
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
+  ir::Diagnostics diagnostics;
+  const auto desc = scene::describe_snapshot(std::span(fb.GetBufferPointer(), fb.GetSize()), diagnostics);
+  ASSERT_TRUE(desc);
+  ASSERT_EQ(desc->view->steps.size(), 8u);
+  regions::Producers data;
+  data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+  const auto bounds = footprint(data.view);
+  const regions::FrameContext frame(desc, settings, resources, data, bounds, true);
+  ASSERT_TRUE(frame.local());
+  const double share = double(frame.active()) / (cols * (height / 8));
+  EXPECT_GT(share, .55);  // 59.1% of the tiles hold some triangle
+  EXPECT_LT(share, .67);  // the draws' rectangles cover all of them
+  const auto& v = data.view->view3d;
+  for (U k = 0; k < 8; ++k) {
+    auto place = [&](U draw, float x, float y, float z) {
+      const float* m = v.records[std::size_t(k) * v.record_count + draw].mvp;
+      const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      const float px = (.5f + .5f * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * width;
+      const float py = (.5f - .5f * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * height;
+      return !(px >= 0 && py >= 0 && px < width && py < height) || frame.tiles()[U(py) / 8 * cols + U(px) / 8] != 0;
+    };
+    for (U draw = 0; draw < v.meshes.size(); ++draw) {
+      const auto& p = *flatbuffers::GetRoot<schema::MeshData>(resources(v.meshes[draw]).data())->positions();
+      U missed = 0;
+      for (U i = 0; i < p.size(); i += 3) missed += !place(draw, float(p[i]), float(p[i + 1]), float(p[i + 2]));
+      ASSERT_EQ(missed, 0u) << "draw " << draw << " step " << k;
+    }
+    for (const auto& g : v.glyphs) for (U corner = 0; corner < 4; ++corner) {
+      const float a = g.box[corner & 1 ? 2 : 0], b = g.box[corner & 2 ? 3 : 1];
+      ASSERT_TRUE(place(g.meta[0], g.xf[0] * a + g.xf[2] * b + g.xfe[0], g.xf[1] * a + g.xf[3] * b + g.xfe[1], 0)) << "step " << k;
+    }
+  }
+  regions::Region out;
+  EXPECT_TRUE(bounds(v.meshes.size(), out));
+  EXPECT_FALSE(out.empty());                      // the first card has glyphs
+  EXPECT_FALSE(bounds(v.draw_count, out));     // no such draw: unbounded, not empty
+  // A device may flush the shear and lose what it adds to the quad. No bound then, not a narrow one.
+  auto copy = std::make_shared<scene::FrameDescription>(*desc);
+  auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
+  auto content = std::make_shared<scene::CardContent>(*scene3->cards.front().content);
+  content->draws.front().transform[2] = 0x1p-127f;
+  scene3->cards.front().content = content;
+  copy->scene3 = scene3;
+  const auto sheared = std::make_shared<const FrameData>(copy, settings, resources, cache);
+  ASSERT_EQ(sheared->view3d.glyphs.front().xf[2], 0x1p-127f);
+  EXPECT_FALSE(footprint(sheared)(v.meshes.size(), out));
+}
+
+// Bounding draws must stay cheap next to the fold it shortens: this raster allows 64 silhouettes.
+TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame) {
+  constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+  schema::PresetSettingsT settings;
+  settings.output_width = 256;
+  settings.output_height = 128;
+  settings.shutter_steps = 3;
+  settings.samples_3d = 4;
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> positions{-1.5,-.01,0, 1.5,-.01,0, 1.5,.01,0};
+  const std::vector<U> indices{0,1,2};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+  const std::span<const std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetSize());
+  const ResourceFn resources = [&](const ir::Hash&) { return bytes; };
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  auto covered = [&](U movers, U still, bool orbit) {
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity;
+    cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic;
+    cam.ortho_height = 4;
+    cam.near = 1;
+    cam.far = 9;
+    if (orbit) view.steps.assign(3, view.steps[0]), view.steps[2].view_from_world[12] = .01f;
+    scene::DescriptionBuilder b;
+    b.view(view);
+    scene::Draw3 draw;
+    draw.mesh = ir::blake3(bytes);
+    scene::Mat4 slant = identity;  // a thin diagonal: its rectangle is mostly empty
+    slant[0] = slant[1] = slant[5] = std::sqrt(.5f);
+    slant[4] = -slant[0];
+    draw.model = {slant};
+    for (U i = 0; i < still; ++i) b.draw3(draw);
+    draw.model.assign(3, slant);
+    draw.model[1][12] = .01f;
+    for (U i = 0; i < movers; ++i) b.draw3(draw);
+    b.overlay_step({});
+    regions::Producers data;
+    const auto desc = b.finish();
+    data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+    return regions::FrameContext(desc, settings, resources, data, footprint(data.view), true).active();
+  };
+  const U silhouette = covered(1, 0, false), rectangle = covered(65, 0, false);
+  EXPECT_LT(2 * silhouette, rectangle);
+  EXPECT_LT(rectangle, 32u * 16);
+  EXPECT_EQ(covered(64, 0, false), silhouette);
+  EXPECT_EQ(covered(64, 5, false), silhouette);  // held draws are never projected
+  EXPECT_EQ(covered(0, 64, true), silhouette);
+  EXPECT_EQ(covered(0, 65, true), 0u);           // no tile list: dense
 }
 
 // No estimate of mesh density decides a frame. CPU only: even a packed
@@ -1090,10 +1217,11 @@ struct Cut {
   bool recycle = false;
   U step = 3;
   U moving_frame = 0;
+  bool check_region = false;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
                   Cut cut = {}) {
-  const auto [restart, failed_step, moving] = cut;
+  const auto [restart, failed_step, moving, check_region] = cut;
   const bool edges_only = fault == Fault::Edge;
   // How many views a stored retry carries (set from the first instance below): with ids asked, the pick is a
   // Readback root whose last write lies in the unit's last segment (graph's L4), so the views judged after it share
@@ -1103,7 +1231,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
-  const perf::w3d::Workload workload({.frames = 317});
+  const perf::w3d::Workload workload({.frames = check_region ? 417u : 317u});
   const auto bytes = workload.snapshot(moving ? moving : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
   if (moving) {
@@ -1132,7 +1260,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   } else {
     register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
   }
-  regions::register_composite(r);
+  regions::register_composite(r, regions::ViewReads::ActiveTiles);
   const auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
@@ -1219,6 +1347,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
+      if (check_region) {
+        const auto& u = inst.instance->units.front();
+        const auto r = frame->middle_bounds();
+        const auto active = std::uint64_t(r.x1 - r.x0) * (r.y1 - r.y0);
+        ASSERT_GT(active, 0u);
+        ASSERT_LT(active, 3840u * 2160);
+        ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), 6);
+        std::cout << "4K view frame=" << moving << " rect=" << r.x0 << "," << r.y0 << " to "
+                  << r.x1 << "," << r.y1 << " active_pixels=" << active
+                  << " active_tiles=" << frame->active() << "\n";
+        continue;
+      }
       if (moving) {
         if (!apple) continue;
         const auto& old = inst.instance->units.front();
@@ -1288,6 +1428,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       continue;
     }
     if (!failed_step || (!restart && failed_step == 3)) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
+    if (moving && restart) {
+      ASSERT_TRUE(frame->local());
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc));
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc, true));
+      auto off = ctx;
+      off.reuse_scratch = false;
+      auto staged = instantiate(off);
+      ASSERT_TRUE(staged.instance) << staged.error;
+      const auto& unit = staged.instance->units.front();
+      ASSERT_EQ(unit.needed.size(), 8u);
+      for (const auto& in : unit.needed) EXPECT_EQ(in.verdict, NeededInput::Verdict::NotRecycled);
+    }
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
@@ -1329,6 +1481,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+      EXPECT_EQ(attempt.restricted_views, moving && restart ? 6u : 0u);
 
       // The retry may record the same geometry without preparing it again.
       // Count actual calls including the single batched draw of all glyphs.
@@ -1431,6 +1584,10 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   check_replay(Fault::NodeAndEdge);
 }
 
+TEST(View3dRecord, OnlyPrivateMiddlesGetAGrantIncludingOnQueueReplay) {
+  check_replay(Fault::Queue, Schedule::Default, false, {true, 0, 17});
+}
+
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
   check_replay(Fault::Edge);
 }
@@ -1469,6 +1626,11 @@ TEST(View3dRecord, ColdRetryAndReadmissionAtZeroCutHaveTheSameLayout) {
   for (U frame : {195u, 196u, 197u, 198u})
     for (bool recycle : {false, true})
       ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {recycle, 0, frame}));
+}
+
+TEST(View3dRecord, PairedPositionsActuallyGrantSixScissorsAtNativeExtent) {
+  for (U frame : {317u, 321u})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {true, 0, frame, true}));
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {

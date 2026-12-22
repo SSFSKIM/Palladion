@@ -6,9 +6,9 @@ is an existing `.py` file Python was started on (`palladion.core.invocation.scen
 run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `run` exits with
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
-    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--encode] [--all]
+    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
-                     [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse]
+                     [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -18,13 +18,22 @@ from the package alone).
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
     <stem>.pldn        the closed package
-    <stem>.lint.json   lint's diagnostics (--lint): the swept checks over the evaluated scene
+    <stem>.lint.json   lint's diagnostics (--lint): the swept checks over the evaluated scene, and
+                       what the builder and the build warned of; a warning the script accepts
+                       with `# lint: ok CODE why` is marked and counted apart (accepted.py), and
+                       with --strict any other fails the run
     <stem>.layout.json the layout dump palladion.layout/0 (--dump), at the sheet's frames
+    <stem>.storyboard.md, <stem>.storyboard.<page>.png
+                       the storyboard (--storyboard): every picture the scene settles into, twelve
+                       cells a page, and for each the texts on screen; then every action with its
+                       time and source line, and lint's findings with the cells that show them
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
-    <stem>.mp4         the video (--encode): HEVC through the platform's hardware encoder; with
-                       --sink readback, <stem>.mkv, lossless (FFV1); and <stem>.mp4.json (or
-                       .mkv.json) listing each frame's render key
+    <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
+                       with the scene's narration mixed in at -14 LUFS; with --sink readback,
+                       <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
+                       listing each frame's render key
+    <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines
 
 The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
@@ -54,8 +63,9 @@ bound words, of which only `trust: cue` ones place anything (the narration vocab
 The SDK has no file reference yet: when it gains one, it joins `_scoped`.
 
 `--rehearse` builds and renders such a scene before its speech is bought: each unbound narration
-gets estimated word times (`palladion.narration.rehearsal`), a bound one keeps its recording's.
-The encoded picture has no sound. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, names what it
+gets silence with estimated word times (`palladion.narration.rehearsal`), a bound one keeps its own
+recording. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, its video is
+`<stem>.rehearsal.mp4` wherever it goes, it names what it
 estimated in the report (`rehearsal`), and changes nothing in the lock directory; without the
 flag the same scene still stops unbound.
 
@@ -86,6 +96,8 @@ import contextlib
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -100,6 +112,7 @@ from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
+from palladion.ir.builder import report as wire_writer
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import jobs_fb as J
@@ -107,6 +120,23 @@ from .measure import DaemonMeasure
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
+
+# Seconds a build may run before its daemon is taken for hung and killed, which ends every job on it. A
+# 30-minute film built in 2 minutes on a 16-core host. The daemon itself bounds each typesetting call, the
+# one part known to be able to hang (cpp/daemon/jobs/src/typeset_call.h). $PALLADION_BUILD_LIMIT sets it.
+BUILD_DEADLINE = 1800.0
+
+
+def _build_deadline() -> float:
+    """Checked before the job is sent: a deadline already past would kill a daemon others use."""
+    text = os.environ.get("PALLADION_BUILD_LIMIT")
+    try:
+        seconds = float(text) if text else BUILD_DEADLINE
+    except ValueError:
+        seconds = 0.0
+    if not 0 < seconds <= 1e6:
+        raise DaemonError(f"PALLADION_BUILD_LIMIT is {text!r}: a number of seconds above 0, at most 1e6")
+    return seconds
 
 __all__ = ["run", "Runner", "main_flags", "exit_on_diagnostic", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON",
            "EXIT_UNBOUND"]
@@ -149,7 +179,9 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p = _Parser(prog=Path(sys.argv[0]).name, description="Build and render this scene.", strict=strict,
                 add_help=strict)
     for flag, what in (("--build", "write the package (the default)"), ("--lint", "the swept checks"),
-                       ("--dump", "the layout dump"), ("--sheet", "a contact sheet"), ("--render", "raw frames"),
+                       ("--dump", "the layout dump"), ("--sheet", "a contact sheet"),
+                       ("--storyboard", "every picture the scene settles into, with its texts and actions"),
+                       ("--render", "raw frames"),
                        ("--encode", "a video"), ("--all", "every artifact")):
         p.add_argument(flag, action="store_true", help=what)
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
@@ -161,6 +193,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
                    help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
                         "frames read back and encoded losslessly")
+    p.add_argument("--strict", action="store_true",
+                   help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
                    help="play unbound narration as silence with estimated word times, before buying it "
                         "(default --out <stem>.rehearsal.out)")
@@ -382,19 +416,20 @@ class Runner:
         with self._lines:
             self.forward = self.peer = None
 
-    def _job(self, job: str, payload: bytes, resources=(), reply_root: str = "") -> tuple[object, float]:
+    def _job(self, job: str, payload: bytes, resources=(), reply_root: str = "",
+             deadline: float | None = None) -> tuple[object, float]:
         c = self.connect()
         t0 = time.perf_counter()
-        reply = c.call(job, payload, resources)
+        reply = c.call(job, payload, resources, deadline=deadline)
         dt = time.perf_counter() - t0
         _check(reply.payload, reply_root)
         return reply.payload, dt
 
-    def _record(self, job: str, seconds: float, outcome, extra: dict) -> list[dict]:
+    def _record(self, job: str, seconds: float, outcome, extra: dict, *, show: bool = True) -> list[dict]:
         diags = [json.loads(outcome.Diagnostics(i)) for i in range(outcome.DiagnosticsLength())] if outcome else []
         self.report["jobs"].append({"job": job, "ok": bool(outcome and outcome.Ok()), "seconds": round(seconds, 4),
                                     "diagnostics": diags, **extra})
-        for d in diags:
+        for d in diags if show else ():
             print(_diagnostic_line(d), file=sys.stderr)
         return diags
 
@@ -407,7 +442,7 @@ class Runner:
         J.BuildRequestAddJobsSchema(b, sid)
         J.BuildRequestAddPackage(b, pkg)
         b.Finish(J.BuildRequestEnd(b))
-        payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply")
+        payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())
         r = J.BuildReply.GetRootAs(payload, 0)
         o = r.Outcome()
         extra = {}
@@ -457,11 +492,18 @@ class Runner:
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True) -> bool:
+    def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
+              frames: list[int] | None = None, first_cell: int = 0) -> bool:
+        """Twelve even cells, or one for each of `frames`, captioned and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph = b.CreateString(self.package_hash)
         st = self._settings(b, preset, size)
+        if frames:
+            J.SheetRequestStartFramesVector(b, len(frames))
+            for x in reversed(frames):
+                b.PrependInt64(x)
+            fv = b.EndVector()
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
         J.SheetRequestAddPackage(b, pkg)
@@ -472,6 +514,10 @@ class Runner:
         J.SheetRequestAddColumns(b, 4)
         J.SheetRequestAddCellWidth(b, 480)
         J.SheetRequestAddCache(b, cache)
+        if frames:
+            J.SheetRequestAddFrames(b, fv)
+            J.SheetRequestAddCaptions(b, True)
+            J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
         payload, dt = self._job("sheet", bytes(b.Output()), (), "SheetReply")
         r = J.SheetReply.GetRootAs(payload, 0)
@@ -482,6 +528,36 @@ class Runner:
                                        "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors(),
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True) -> bool:
+        """`<stem>.storyboard.md`, and the pictures it speaks of, twelve cells a page. An earlier
+        run's pages go first: a shorter scene would leave its last ones behind."""
+        text = out / f"{package.stem}.storyboard.md"
+        pages = re.compile(re.escape(package.stem) + r"\.storyboard\.[0-9]+\.png(\.json)?")
+        for old in list(out.glob("*")):  # the stem as it is: it may hold what a glob reads
+            if pages.fullmatch(old.name) and old.is_file() and not old.is_symlink():
+                old.unlink()
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(text))
+        ph = b.CreateString(self.package_hash)
+        J.StoryboardRequestStart(b)
+        J.StoryboardRequestAddJobsSchema(b, sid)
+        J.StoryboardRequestAddPackage(b, pkg)
+        J.StoryboardRequestAddPackageHash(b, ph)
+        J.StoryboardRequestAddOut(b, o)
+        b.Finish(J.StoryboardRequestEnd(b))
+        payload, dt = self._job("storyboard", bytes(b.Output()), (), "StoryboardReply")
+        r = J.StoryboardReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        frames = [r.Frames(i) for i in range(r.FramesLength())]
+        self._record("storyboard", dt, oc, {"out": (r.Out() or b"").decode(), "frames": frames,
+                                            "job_seconds": round(r.JobSeconds(), 6)})
+        ok = bool(oc and oc.Ok())
+        cells = max(1, r.Page())
+        for page, at in enumerate(range(0, len(frames), cells), start=1):
+            ok = ok and self.sheet(package, out / f"{package.stem}.storyboard.{page}.png", preset, size, cache=cache,
+                                   frames=frames[at:at + cells], first_cell=at + 1)
+        return ok
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
                cache: bool = True, cache_write: bool = False) -> bool:
@@ -511,7 +587,43 @@ class Runner:
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def lint(self, package: Path, out: Path) -> bool:
+    def master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
+               cache: bool = True, cache_write: bool = False) -> bool:
+        """The finished video of a narrated scene: the native `palladion master`, beside this client's
+        palladiond, which needs no Python and does the whole of it (the encode job, the sound, the
+        captions). Its `encode` part is recorded as the encode job is."""
+        c = self.connect()
+        cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
+               "--package-hash", self.package_hash, "--build-id", c.build_id, "--project", str(self.project),
+               "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
+        if size != (0, 0):
+            cmd += ["--size", f"{size[0]}x{size[1]}"]
+        cmd += [] if cache else ["--no-cache"]
+        cmd += ["--cache-write"] if cache_write else []
+        t0 = time.perf_counter()
+        try:
+            done = subprocess.run(cmd, env={**os.environ, "PALLADION_DAEMON": str(c.daemon)}, stdout=subprocess.PIPE,
+                                  text=True)  # its lines for the author go to this process's standard error
+        except FileNotFoundError as e:
+            raise DaemonError(f"no {cmd[0]} to finish the video with: build it (cmake --build --preset release "
+                              "--target palladion)") from e
+        seconds = time.perf_counter() - t0
+        if done.returncode == EXIT_DAEMON:
+            raise DaemonError("palladion master could not reach the daemon or lost its job (its message is above)")
+        try:
+            result = json.loads(done.stdout)
+        except ValueError:  # refused before the encode: its message is on standard error
+            result = {"ok": False, "encode": None, "master": {}}
+        encode = result["encode"]
+        if encode:
+            self.report["jobs"].append({"job": "encode", **encode})
+        self.report["jobs"].append({"job": "master", "ok": result["ok"], "seconds": round(seconds, 4), "diagnostics": [],
+                                    **result["master"]})
+        return bool(result["ok"]) and done.returncode == EXIT_OK
+
+    def lint(self, package: Path, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
+        """The daemon's checks, with the builder's and the build's own diagnostics, into `out`;
+        the ones `script` accepts (accepted.py) marked. `strict`: false for any warning left."""
         b = flatbuffers.Builder(256)
         sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
         J.LintRequestStart(b)
@@ -522,15 +634,29 @@ class Runner:
         payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
         r = J.LintReply.GetRootAs(payload, 0)
         oc = r.Outcome()
-        diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
-                                              "job_seconds": round(r.JobSeconds(), 6)})
-        # The builder's own diagnostics first (`builder_diagnostics`), counted with the daemon's.
-        builder = [{**d, "source": "builder"} for d in self.report.get("builder_diagnostics", [])]
-        errors = r.Errors() + sum(d["severity"] == "error" for d in builder)
-        warned = r.Warnings() + sum(d["severity"] == "warning" for d in builder)
+        found = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
+                                              "job_seconds": round(r.JobSeconds(), 6)}, show=False)
+        # What the builder and the build said (shown as they ran), then the daemon's checks.
+        earlier = [{**d, "source": "builder"} for d in self.report.get("builder_diagnostics", [])]
+        earlier += [{**d, "source": "build"} for j in self.report["jobs"] if j["job"] == "build"
+                    for d in j["diagnostics"]]
+        diags = earlier + found
+        if script is not None:
+            from .accepted import accept
+
+            diags = accept(diags, script)
+        for d in diags[len(earlier):]:
+            if "accepted" not in d:
+                print(_diagnostic_line(d), file=sys.stderr)
+        accepted = sum("accepted" in d for d in diags)
+        errors = sum(d["severity"] == "error" for d in diags)
+        warned = sum(d["severity"] == "warning" for d in diags) - accepted
         _write_atomic(out, json.dumps({"format": "palladion.lint/0", "errors": errors, "warnings": warned,
-                                       "diagnostics": builder + diags}, indent=2) + "\n")
-        return bool(oc and oc.Ok())
+                                       "accepted": accepted, "diagnostics": diags}, indent=2) + "\n")
+        if strict and warned:
+            print(f"palladion: --strict: {warned} warning(s) neither fixed nor accepted with `# lint: ok CODE why`",
+                  file=sys.stderr)
+        return bool(oc and oc.Ok()) and not (strict and (warned or errors))
 
     def dump(self, package: Path, out: Path) -> bool:
         b = flatbuffers.Builder(256)
@@ -651,17 +777,18 @@ def _other_store(flags: argparse.Namespace, scene) -> str | None:
 
 @contextlib.contextmanager
 def _builder_diagnostics(runner: Runner):
-    """The SDK's `GenerationWarning`s raised inside (each under a registered code), as the
-    report's `builder_diagnostics`: the daemon's diagnostic shape (`code`, `severity`,
-    `message`, `file`, `line`, `fix`), printed as the daemon's are, except one the SDK gives
-    again (`reissued`), already shown at its declaration. A code no registry file defines is
-    recorded as an error naming the missing registration; nothing here raises, so the run's own
-    status stands. Every other warning is held until the block ends, then shown through
-    warnings.showwarning."""
+    """The SDK's warnings under a registered code, raised inside or before (`diagnostics.warn_at`),
+    as the report's `builder_diagnostics`: the daemon's diagnostic shape (`code`, `severity`,
+    `message`, `file`, `line`, `fix`). A `GenerationWarning` is printed as the daemon's are,
+    except one the SDK gives again (`reissued`), already shown at its declaration; one whose code
+    no registry file defines is recorded as an error naming the missing registration; nothing here
+    raises, so the run's own status stands. Every other warning is held until the block ends, then
+    shown through warnings.showwarning."""
     import warnings
 
+    from palladion.core.invocation import scene_script
     from palladion.generation.generation import GenerationWarning
-    from palladion.ir.diagnostics import registry
+    from palladion.ir.diagnostics import given, registry
 
     caught: list = []
     try:
@@ -675,44 +802,70 @@ def _builder_diagnostics(runner: Runner):
                 raise
             except BaseException:  # noqa: BLE001 - a hook's SystemExit is not the run's exit
                 pass
+        # Shown where it was given, if not above. In a process that is no scene script's (a test's)
+        # they may be another scene's.
+        for warning, file, line in given if scene_script() is not None else ():
+            if entry := _entry(warning, registry):
+                _record_builder(runner, warning, entry, getattr(warning, "text", str(warning)), file, line)
+        given.clear()
 
 
-def _builder_diagnostic(runner: Runner, w, GenerationWarning, registry) -> None:
-    """One caught warning: a `GenerationWarning` recorded (once: the same entry from two joined
-    scenes, as their requests are joined) and printed unless re-issued; any other replayed."""
-    import warnings
-
-    if not isinstance(w.message, GenerationWarning):
-        warnings.showwarning(w.message, w.category, w.filename, w.lineno, w.file, w.line)
-        return
-    m = w.message
+def _entry(warning, registry):
+    """What the registry says of a warning's code; None for one with no code or an unregistered one."""
+    code = getattr(warning, "code", None)
     try:
-        entry = registry().get(m.code)
+        return registry().get(code) if isinstance(code, str) else None
     except Exception:  # a registry that does not load: recorded as unregistered, never raised here
-        entry = None
-    said = f"{getattr(m, 'asset_id', '?')}: {getattr(m, 'text', str(m))}"
-    d = {"code": m.code, "severity": entry.severity if entry else "error",
-         "message": said if entry else f"{said} (the SDK issued it under {m.code!r}, which no diagnostics "
-         "registry file defines: register it in cpp/ir/diagnostics/)", "file": w.filename, "line": w.lineno}
+        return None
+
+
+def _record_builder(runner: Runner, warning, entry, message: str, file: str, line: int) -> dict | None:
+    """One entry of `builder_diagnostics`; None for one already there (two joined scenes give the
+    same, as their requests are joined)."""
+    d = {"code": warning.code, "severity": entry.severity if entry else "error", "message": message,
+         "file": file, "line": line}
     if entry and entry.fix:
         d["fix"] = entry.fix
     recorded = runner.report.setdefault("builder_diagnostics", [])
     if d in recorded:
-        return
+        return None
     recorded.append(d)
-    if not getattr(m, "reissued", False):
+    return d
+
+
+def _builder_diagnostic(runner: Runner, w, GenerationWarning, registry) -> None:
+    """One caught warning: recorded where its code is registered or it is a `GenerationWarning`.
+    That one is printed as a diagnostic the first time, unless re-issued; any other is replayed."""
+    import warnings
+
+    m, entry = w.message, _entry(w.message, registry)
+    if not isinstance(m, GenerationWarning):
+        if entry:
+            _record_builder(runner, m, entry, getattr(m, "text", str(m)), w.filename, w.lineno)
+        warnings.showwarning(m, w.category, w.filename, w.lineno, w.file, w.line)
+        return
+    said = f"{getattr(m, 'asset_id', '?')}: {getattr(m, 'text', str(m))}"
+    if not entry:
+        said += (f" (the SDK issued it under {m.code!r}, which no diagnostics registry file defines: register it in "
+                 "cpp/ir/diagnostics/)")
+    d = _record_builder(runner, m, entry, said, w.filename, w.lineno)
+    if d and not getattr(m, "reissued", False):
         print(_diagnostic_line(d), file=sys.stderr)
 
 
-def _generated_keys(wire: bytes) -> list[str]:
-    """The keys of the package's generated clips (Composition.generated), in package order:
-    what the materializer counts as used (C6-D11's unused report)."""
+def _composition(wire: bytes):
     from palladion.ir import schema_fb as fb
     from palladion.ir.container import ir_span
 
     # The FlatBuffer where it lies in the wire (`container.read` copies every resource).
     ir_offset, _ = ir_span(wire)
-    comp = fb.ScenePackage.GetRootAs(wire, ir_offset).Composition()
+    return fb.ScenePackage.GetRootAs(wire, ir_offset).Composition()
+
+
+def _generated_keys(wire: bytes) -> list[str]:
+    """The keys of the package's generated clips (Composition.generated), in package order:
+    what the materializer counts as used (C6-D11's unused report)."""
+    comp = _composition(wire)
     return [comp.Generated(i).Key().decode() for i in range(comp.GeneratedLength())]
 
 
@@ -932,9 +1085,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     in_control = True
     flags, script_path, out = _invocation(argv, script)
     stem = script_path.stem
-    want_lint = flags.lint or flags.all
+    want_lint = flags.lint or flags.strict or flags.all
     want_dump = flags.dump or flags.all
     want_sheet = flags.sheet or flags.all
+    want_storyboard = flags.storyboard  # by name only: --all is the gate's, and this renders many frames
     want_render = flags.render or flags.all
     want_encode = flags.encode or flags.all
     cache = not flags.no_cache
@@ -997,23 +1151,34 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             t0 = time.perf_counter()
             wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        runner.report["wire_writer"] = wire_writer()  # which one wrote it, and why when not the compiled one
         package = out / f"{stem}.pldn"
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
             runner.report["generated"] = _generated_keys(wire)
-            if want_lint and not runner.lint(package, out / f"{stem}.lint.json"):
+            if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path, strict=flags.strict):
                 status = EXIT_ERROR
             if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
                 status = EXIT_ERROR
             if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
                 status = EXIT_ERROR
+            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache):
+                status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
-            video = out / f"{stem}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
-            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, cache=cache,
-                                                    cache_write=cache and flags.cache_write):
-                status = EXIT_ERROR
+            # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.
+            name = f"{stem}.rehearsal" if "rehearsal" in runner.report else stem
+            video = out / f"{name}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
+            if want_encode:
+                narrated = _composition(wire).NarrationsLength() > 0
+                if not narrated:  # captions of an earlier run, when the scene still had words
+                    (video.with_suffix(".vtt") if video.suffix == ".mp4" else
+                     video.with_name(video.name + ".vtt")).unlink(missing_ok=True)
+                if not (runner.master if narrated else runner.encode)(
+                        package, video, flags.preset, size, sink=flags.sink, cache=cache,
+                        cache_write=cache and flags.cache_write):
+                    status = EXIT_ERROR
     except _Stop as e:
         status = e.status
     except TypesetMeasureError as e:  # a measurement refused while the scene was handed over

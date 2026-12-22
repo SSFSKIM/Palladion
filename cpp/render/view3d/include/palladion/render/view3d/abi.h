@@ -17,6 +17,8 @@ static_assert(sizeof(Raster) == 104);
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
 // All row ranges of one view share that header and address the full-width image.
+// first_row: csResolve's first row, with its first group of eight columns in the high half;
+// csLimited's first row (and its end in width); a tail page's ticket capacity.
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;

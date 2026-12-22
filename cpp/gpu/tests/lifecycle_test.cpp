@@ -3630,8 +3630,11 @@ TEST(Pressure, F3MemoryCountedBeforeTheWaiterRegistersIsInItsBound) {
     ASSERT_EQ(range->state(), RangeState::Refused);
     std::atomic<int> calls{0};
     d.residentBudget().whenRoom(range->refused().ticket(), [&] { ++calls; });
+    const uint64_t live = t->liveAllocations();
     product.reset();
     EXPECT_EQ(calls.load(), 1) << "A's bound did not count B's memory, counted before A registered";
+    EXPECT_EQ(t->liveAllocations(), live) << "the drop freed on the dropping thread";
+    d.reclaim();  // no reclaim thread: the owner's call frees what was let go
     EXPECT_NE(d.allocate(d.residentBudget(), 8 * KiB, "a")->state(), RangeState::Refused);
 }
 
