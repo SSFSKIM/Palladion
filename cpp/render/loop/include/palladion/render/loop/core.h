@@ -503,7 +503,8 @@ struct Event {
     AddJob,          // spec
     Cancel,          // job
     Described,       // stream, pos; ranges the position needs
-    Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket kept)
+    Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket
+                     // kept); flag: a product was refused, and it had asked for more than it needs (its last ask does not)
     Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
     Room,            // req: the room waiter of an admission, an allocation, a staging, a placement or a product
     GrowAnswer,      // att, req; answer (Granted, Wait, Never = Refused)

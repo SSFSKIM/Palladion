@@ -2631,28 +2631,35 @@ TEST(TraceLoop, AFrameTooLargeForItsSpareRoomIsMadeWithout) {
   for (const ShotRig::Made& x : pool.of(1)) EXPECT_EQ(x.charge, bare);
 }
 
-// The limits hold the room to spare and the device does not, with nothing to come back: the ask that would end the job is
-// made without it. The device holds just what the frame needs.
+// The frame's budget holds the room to spare, and the device, or the store of what frames publish, does not, with nothing
+// to come back: the ask that would end the job is made without it. Each holds just what the frame needs.
 TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
-  const auto run = [](std::uint64_t holds, const std::function<void(EngineOptions&)>& f) {
-    auto w = std::make_unique<ShotRig>(false, gpu::DeviceOptions{}, f);
-    w->teach();
-    w->r.w.td->capMemory(holds);
-    const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
-    EXPECT_TRUE(w->r.engine->wait(1, 30s));
-    return std::pair{w->r.engine->failure(1), std::move(w)};
-  };
-  constexpr std::uint64_t kStep = 1 << 14;
-  std::uint64_t less = 0, enough = 64 * kMiB;
-  ASSERT_EQ(run(enough, kNoSpare).first, Failure::None);
-  while (enough - less > kStep) {
-    const std::uint64_t at = less + (enough - less) / 2;
-    (run(at, kNoSpare).first == Failure::None ? enough : less) = at;
+  for (const bool store : {false, true}) {
+    SCOPED_TRACE(store ? "the store" : "the device");
+    const auto run = [&](std::uint64_t holds, std::uint32_t margin) {
+      auto w = std::make_unique<ShotRig>(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+        o.capacityMargin = margin;
+        o.publishAll = store;
+      });
+      w->teach();
+      if (store) w->r.w.td->device().derivedBudget().setLimit(holds);
+      else w->r.w.td->capMemory(holds);
+      w->asked.clear();
+      const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+      EXPECT_TRUE(w->r.engine->wait(1, 30s));
+      return std::pair{w->r.engine->failure(1), std::move(w)};
+    };
+    constexpr std::uint64_t kStep = 1 << 14;
+    std::uint64_t less = 0, enough = 64 * kMiB;
+    ASSERT_EQ(run(enough, 0).first, Failure::None);
+    while (enough - less > kStep) {
+      const std::uint64_t at = less + (enough - less) / 2;
+      (run(at, 0).first == Failure::None ? enough : less) = at;
+    }
+    const auto [f, w] = run(enough, EngineOptions{}.capacityMargin);
+    EXPECT_EQ(f, Failure::None) << w->r.engine->failureText(1);
+    EXPECT_GT(w->asked.front().store, w->asked.back().store) << "no room to spare was refused";
   }
-  const auto [f, w] = run(enough, {});
-  EXPECT_EQ(f, Failure::None) << w->r.engine->failureText(1);
-  const std::vector<ShotRig::Made> made = w->of(1);
-  EXPECT_GT(made.front().charge, made.back().charge) << "the device refused no room to spare";
 }
 
 // ---- The composite's views per pass ----------------------------------------------------------------------------------
@@ -3598,6 +3605,7 @@ Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation 
   EngineOptions o;
   o.core.mutation = mutation;
   o.publishAll = true;  // the first view is asked for again
+  o.capacityMargin = 0;  // the sizes are the ones taught, and an ask that LayoutEndsJob ends has nothing to give up
   o.narrowStart = false;  // the reader begins beside the frame it reads
   EngineTestPeer::Sync s(td.device(), std::move(o));
   const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);

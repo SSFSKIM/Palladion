@@ -2440,6 +2440,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     }
   }
   const auto result = core_.productResult(resolver->walk, dev_.derivedBudget().limit(), d);
+  d.flag = result != Answer::Granted && fixed.spared();
   if (result == Answer::Wait) return resolver->waitOn;
   if (result == Answer::Never) {
     d.text = resolver->refused;

@@ -1610,6 +1610,7 @@ void Core::onInstantiated(const Event& e) {
     if (e.obstacle == Obstacle::Root && e.value &&
         (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld ||
          (config_.mutation == Mutation::EqualProductFinal && e.value == e.productLimit - e.productHeld))) {
+      if (e.flag && askOnceMore(*a)) return;
       const std::string why = "the loop judged the instance final: a product of " + std::to_string(e.value) +
           " bytes beside " + std::to_string(e.productHeld) + " required product bytes for position " +
           std::to_string(a->pos) + " of job " + std::to_string(a->job) + " exceeds the derived root limit of " +
@@ -1636,6 +1637,7 @@ void Core::onInstantiated(const Event& e) {
     return;
   }
   if (!e.text.empty()) {
+    if (e.flag && askOnceMore(*a)) return;
     note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
     failJob(jobs_.at(a->job), Failure::Instantiation, e.text);
     return;
