@@ -502,10 +502,8 @@ class NumberLine(Line):
         self._fitted = "LiveRange with include_numbers=True"
         plan.draw(self, fit)
 
-    def _crossing(self):
-        if self._range_view is not None:
-            return interpolate(self.get_start(), self.get_end(), self._cross_at)
-        return self.number_to_point(max(self.x_min, min(0., self.x_max)))
+    def _live_crossing(self):
+        return interpolate(self.get_start(), self.get_end(), self._cross_at)
 
     # -- conversions --------------------------------------------------------------------
     def number_to_point(self, number):

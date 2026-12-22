@@ -484,8 +484,10 @@ class Axes(Owner, CoordinateSystem):
         return out if transposed else out.T
 
     def _point_expr(self, coords):
-        origin = self.x_axis._crossing()
-        points = self.x_axis.number_to_point(coords[0])
+        x = self.x_axis
+        origin = (x._live_crossing() if x._range_view is not None
+                  else x.number_to_point(self._origin_shift([x.x_min, x.x_max])))
+        points = x.number_to_point(coords[0])
         opacity = getattr(points, "_plot_opacity", 1.)
         for axis, nums in zip(self.axes.submobjects[1:], coords[1:], strict=False):
             q = axis.number_to_point(nums)
