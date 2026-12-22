@@ -58,7 +58,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
     require(again != nullptr, "cannot open the package");
     const auto lay_out = [&](const std::shared_ptr<const scene::OpenedScene>& in, int64_t frame, OutlineStore& outlines, bin::PathStore& paths) {
       scene::Worker worker(in);
-      const auto f = worker.describe(frame, 1, diag);
+      const auto f = worker.describe(frame, {1}, diag);
       require(f && !diag.has_errors(), "cannot describe a frame");
       const CpuResources resources = [&](const ir::Hash& hash) { return in->evaluator().resource(hash).value(); };
       const auto start = cpu_ns();
@@ -71,7 +71,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
     uint64_t most = 0;
     scene::Worker worker(opened);
     for (int64_t i = 0; i < opened->duration(); i += 10) {
-      const auto f = worker.describe(i, 1, diag);
+      const auto f = worker.describe(i, {1}, diag);
       const auto points = bin::drawn_points(*f, 0, [&](const ir::Hash& hash) { return opened->evaluator().resource(hash).value(); });
       if (points > most) most = points, fullest = i;
     }
