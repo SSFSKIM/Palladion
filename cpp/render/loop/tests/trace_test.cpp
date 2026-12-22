@@ -53,6 +53,15 @@ struct EngineTestPeer {
     std::lock_guard l(e.eM_);
     return e.frames_;
   }
+  // What the core judged each frame's admission by before it was asked: its first unit's UnitSpec::bytes.
+  static std::map<FrameId, std::uint64_t> askedBytes(const Core& c) {
+    std::map<FrameId, std::uint64_t> out;
+    for (const auto& [id, a] : c.attempts_)
+      for (const auto& round : a.rounds)
+        for (const auto& u : round.units)
+          if (u.frame && u.spec.continues < 0) out[u.frame] = u.spec.bytes;
+    return out;
+  }
   static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
     e.onCommitChecked_ = std::move(f);
   }
@@ -1579,9 +1588,10 @@ TEST(TraceLoop, EditUnderMaster) {
   });
 }
 
-// The loop's view of a frame's charge is the layer's: what the core counts for a frame it holds is what the frame's
-// admission reserved, for frames whose parts are under and over 1 MiB (the pool rounds the two by different rules).
+// The loop's view of a frame's charge is the layer's: what the core judged an admission by, before it was asked, is
+// what the admission then reserved, for frames with a small part the pool rounds up.
 TEST(TraceLoop, FrameChargeIsWhatAdmissionReserves) {
+  std::uint32_t rounded = 0;
   for (std::uint32_t side : {32u, 64u, 128u}) {
     SCOPED_TRACE(side);
     Rig r;  // its GPU completes nothing until it starts: the frame stays held
@@ -1589,18 +1599,23 @@ TEST(TraceLoop, FrameChargeIsWhatAdmissionReserves) {
     for (int i = 0; i < 10'000 && r.w.td->submitted().empty(); ++i) std::this_thread::sleep_for(1ms);
     ASSERT_FALSE(r.w.td->submitted().empty()) << "no frame reached the device";
     const auto held = EngineTestPeer::frames(*r.engine);
-    ASSERT_FALSE(held.empty());
+    std::map<FrameId, std::uint64_t> asked;
+    r.engine->read([&](const Core& c) { asked = EngineTestPeer::askedBytes(c); });
+    std::uint32_t compared = 0;
     for (const auto& [id, f] : held) {
-      const std::uint64_t reserved = f->reserved();
-      EXPECT_GT(reserved, 0u);
-      std::uint64_t counted = 0;
-      r.engine->read([&](const Core& c) { counted = c.frameCharged(id); });
-      EXPECT_EQ(counted, reserved);
+      ASSERT_TRUE(asked.count(id));
+      EXPECT_EQ(asked[id], f->reserved());
+      ++compared;
+      // Its graph recorded alone uses what it asked for: more reserved, and all of it under 1 MiB, is a small part's
+      // rounding.
+      rounded += f->used() < f->reserved() && f->reserved() <= (1u << 20);
     }
+    EXPECT_GT(compared, 0u);
     r.gpu->start();
     EXPECT_TRUE(r.engine->wait(kJob, 30s));
     EXPECT_EQ(r.engine->failure(kJob), Failure::None) << r.engine->failureText(kJob);
   }
+  EXPECT_GT(rounded, 0u) << "no frame had a part the pool rounds: the comparison shows nothing";
 }
 
 // Rounded charges under the edit gate: a master's frames and an edit's, each above 1 MiB, under a frame budget one byte
