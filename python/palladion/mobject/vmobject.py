@@ -71,7 +71,7 @@ from palladion.theme.default import current_theme
 from . import guards
 from . import manim_math as mm
 from .frame import add, add_column, affine_vector, linear_of, map_rows
-from .handle import Mobject
+from .handle import Mobject, _guard_edit
 from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
 from . import stepping as _stepping
@@ -329,8 +329,6 @@ class VMobject(VectorFamily, Mobject):
         """Points as they read (the node's constant transform applied) become the path's
         own. A layout container's item keeps its node's transform (its offset from the
         slot): the points are written back through it."""
-        from .handle import _guard_edit
-
         _guard_edit(self)
         value = self._admit(value)
         if self._in_layout():
@@ -485,8 +483,6 @@ class VMobject(VectorFamily, Mobject):
         return out.view(Vector)
 
     def _lower_to_node(self) -> None:
-        from .handle import _guard_edit
-
         _guard_edit(self)
         node = self.node
         verbs, points = self._lower()
@@ -1050,6 +1046,9 @@ class VMobject(VectorFamily, Mobject):
                    np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
 
     def _curve_lengths(self, a: np.ndarray, sample_points: int | None = None) -> list:
+        if type(self)._length_pieces is VMobject._length_pieces and a.dtype == np.float64:
+            pieces = mm.length_pieces(a[:len(a) // 4 * 4].reshape(-1, 4, 3), 10 if sample_points is None else sample_points)
+            return [np.sum(p) for p in pieces]
         return [np.sum(self._length_pieces(a[4 * n:4 * (n + 1)], sample_points)) for n in range(len(a) // 4)]
 
     def point_from_proportion(self, alpha: float):

@@ -16,6 +16,8 @@ the handle was moved.
 
 from __future__ import annotations
 
+import operator
+
 import numpy as np
 
 from palladion import expr as X
@@ -198,13 +200,17 @@ def _apply(ufunc, fn, args):
     return fold(fn(*args))
 
 
-def _quick(ufunc, left, right):
+def _quick(ufunc, plain, left, right):
     """`_apply` over the pairs of two lists, quicker for a varying expression with a plain number: `left` and `right`
-    are what `_apply` answers for some numbers on that side, None standing for the expression."""
+    are what `_apply` answers for some numbers on that side, None standing for the expression. `plain` is the operation on
+    two numbers."""
 
     def over(fn, xs, ys):
         out = []
         for a, b in zip(xs, ys, strict=True):
+            if type(a) is float and type(b) is float:
+                out.append(plain(a, b))
+                continue
             if type(b) is float and type(a) is Expr and a.has_time:
                 e, known = a, right.get(b, over)
             elif type(a) is float and type(b) is Expr and b.has_time:
@@ -222,9 +228,9 @@ def _quick(ufunc, left, right):
     return over
 
 
-_QUICK = {np.multiply: _quick(np.multiply, {0.0: 0.0, 1.0: None}, {0.0: 0.0, 1.0: None}),
-          np.add: _quick(np.add, {0.0: None}, {0.0: None}),
-          np.subtract: _quick(np.subtract, {}, {0.0: None})}
+_QUICK = {np.multiply: _quick(np.multiply, operator.mul, {0.0: 0.0, 1.0: None}, {0.0: 0.0, 1.0: None}),
+          np.add: _quick(np.add, operator.add, {0.0: None}, {0.0: None}),
+          np.subtract: _quick(np.subtract, operator.sub, {}, {0.0: None})}
 
 
 def _matmul(a, b):
