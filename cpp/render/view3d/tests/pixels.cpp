@@ -715,10 +715,17 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
     cycle.view_profile->split = *split;
     if (trace) {
       // The trace clock increments once per pass, including a boundary.
+      const auto focus = cycle.view_profile->focus;
+      if (focus) {
+        ASSERT_LE(cycle.view_profile->sites.size(), 12u);
+        ASSERT_GT(split->other, 0u);
+        ASSERT_EQ(split->empty, 1u);
+      }
       ASSERT_EQ(split->span(), u.passes.size() - 1);
+      const bool outer = focus == 0 || focus == steps - 1;
       for (auto stage : {breakdown::Opaque, breakdown::Build, breakdown::Report}) {
-        ASSERT_EQ(split->outer.ns[stage], 4u);
-        ASSERT_EQ(split->middle.ns[stage], 2 * (steps - 2));
+        ASSERT_EQ(split->outer.ns[stage], focus ? 2 * U(outer) : 4u);
+        ASSERT_EQ(split->middle.ns[stage], focus ? 2 * U(!outer) : 2 * (steps - 2));
       }
     }
   }
@@ -1832,7 +1839,8 @@ void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 
 // Alternate the order of the whole round, including which of a pair
 // gets stamps first. Never subtract two separately aggregated timings.
-void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run) {
+void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run,
+                     std::optional<U> focus = {}) {
   SCOPED_TRACE(frame_number);
   SCOPED_TRACE(camera);
   using breakdown::Proxy;
@@ -1847,9 +1855,11 @@ void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run)
     SCOPED_TRACE(arm);
     auto& meter = meters[arm];
     const bool raw = arm == Raw || arm == RawRestricted;
+    if (focus && raw) continue;
+    meter.focus = focus;
     Result f;
     ASSERT_NO_FATAL_FAILURE(run(f, arm == Restricted || arm == RawRestricted, raw ? nullptr : &meter));
-    if (!i) bytes = f.initial_bytes;
+    if (!bytes) bytes = f.initial_bytes;
     ASSERT_EQ(f.initial_bytes, bytes);
     if (timed) ASSERT_TRUE(f.gpu.complete(1));
     times[arm] = f.gpu.first;
@@ -1884,6 +1894,13 @@ void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run)
       std::cout << row << " frame=" << frame_number << " camera=" << camera << " round=" << round
                 << " reverse=" << round % 2 << " arm=" << names[arm];
     };
+    if (focus) {
+      prefix("view_sparse");
+      std::cout << " step=" << *focus << " stamps=" << meter.sites.size() << " empty_ns=" << split.empty;
+      breakdown::print_times(*focus == 0 || *focus == steps - 1 ? split.outer : split.middle);
+      std::cout << "\n";
+      continue;
+    }
     prefix("view_split");
     std::cout << " group=outer";
     breakdown::print_group(split.outer, meter.outer);
@@ -2001,8 +2018,15 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
         ASSERT_EQ(f.accepted, reports[restrict_views]);
         ASSERT_EQ(f.work.restricted_views, restrict_views && !camera ? steps - 2 : 0u);
       };
-      for (U n = 0; n < (timed ? 4u : 1u); ++n)
+      for (U n = 0; n < (timed ? 4u : 1u); ++n) {
         ASSERT_NO_FATAL_FAILURE(breakdown_round(317 + i, camera, n, timed, run));
+      }
+      if (d.deviceClass() == gpu::DeviceClass::AppleTile) {
+        // A different submission for each step: cross-check short stages
+        // without the commit-position bias of the full Metal split.
+        for (U k = 0; k < (timed || trace ? steps : 2u); ++k)
+          ASSERT_NO_FATAL_FAILURE(breakdown_round(317 + i, camera, k % 2, timed, run, k));
+      }
       continue;
     }
     std::array<double, samples> whole{}, selected{}, saved{};

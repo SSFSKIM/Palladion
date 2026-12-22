@@ -17,7 +17,7 @@ namespace palladion::render::view3d::breakdown {
 using U = std::uint32_t;
 using A = std::uint64_t;
 constexpr U views = 8;
-enum Stage : U { Opaque, ClearInit, Build, Shallow, TailArgsAndSort, Report, Fold, End };
+enum Stage : U { Opaque, ClearInit, Build, Shallow, TailArgsAndSort, Report, Fold, End, OtherViews, EmptyBracket };
 struct Boundary { U pass, step; Stage stage; };
 
 struct Group {
@@ -28,7 +28,8 @@ struct Group {
 struct Split {
   Group outer, middle;
   std::int64_t edges = 0;
-  A span() const { return outer.sum() + middle.sum(); }
+  A other = 0, empty = 0;
+  A span() const { return outer.sum() + middle.sum() + other + empty; }
   // Flag, don't discard, a submission with more than 1% unexplained:
   // about 2 ms in the original 190 ms frame, material to a 6 ms win.
   bool closed() const {
@@ -52,9 +53,14 @@ inline auto collect(std::span<const Boundary> sites, auto timestamp, std::option
       first = *t;
     } else {
       const auto [pass, step, stage] = sites[i - 1];
-      if (pass >= sites[i].pass || step >= views || stage >= End) return {};
-      auto& group = step == 0 || step == views - 1 ? result.outer : result.middle;
-      group.ns[stage] += *t - last;
+      if (pass >= sites[i].pass || step >= views) return {};
+      if (stage == OtherViews) result.other += *t - last;
+      else if (stage == EmptyBracket) result.empty += *t - last;
+      else {
+        if (stage >= End) return {};
+        auto& group = step == 0 || step == views - 1 ? result.outer : result.middle;
+        group.ns[stage] += *t - last;
+      }
     }
     last = *t;
   }
@@ -70,6 +76,7 @@ struct Workload {
 };
 struct Meter {
   Proxy proxy = Proxy::None;
+  std::optional<U> focus;
   graph::CapacityId source;
   std::vector<Boundary> sites;
   Split split;
@@ -77,13 +84,17 @@ struct Meter {
   Workload& work(U k) { return k == 0 || k == views - 1 ? outer : middle; }
 };
 
-inline void print_group(const Group& group, const Workload& work) {
+inline void print_times(const Group& group) {
   const auto& n = group.ns;
   std::cout << " opaque_ns=" << n[Opaque] << " clear_init_ns=" << n[ClearInit]
             << " build_ns=" << n[Build] << " shallow_ns=" << n[Shallow]
             << " tail_with_args_ns=" << n[TailArgsAndSort] << " report_ns=" << n[Report]
-            << " fold_ns=" << n[Fold] << " sum_ns=" << group.sum()
-            << " opaque_triangles=" << work.opaque << " transparent_triangles=" << work.transparent
+            << " fold_ns=" << n[Fold] << " sum_ns=" << group.sum();
+}
+
+inline void print_group(const Group& group, const Workload& work) {
+  print_times(group);
+  std::cout << " opaque_triangles=" << work.opaque << " transparent_triangles=" << work.transparent
             << " raster_pixels=" << work.raster << " resolve_pixels=" << work.resolve
             << " fold_pixels=" << work.fold << " nodes=" << work.demand[0] << " edges=" << work.demand[1]
             << " tickets32=" << work.demand[2] << " tickets128=" << work.demand[3]
@@ -142,10 +153,14 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
     u.passes.push_back(std::move(t));
     u.labels.passes.emplace_back("breakdown");
   };
+  // Metal StampGaps: fixed commits from #13 onward can cost ~100 us.
+  // The sparse control times one step, collapses everything else into
+  // unassigned spans and includes one back-to-back timestamp interval.
   std::array<std::array<U, End>, views> counts{};
   for (auto& list : g.lists) {
     const U first = list.firstPass;
     list.firstPass = U(g.passes.size());
+    if (meter.focus && !first) stamp(0, sites.front().work, 0, EmptyBracket);
     for (U p = first; p < first + list.passCount; ++p) {
       auto& site = sites.at(p);
       ASSERT_EQ(site.kind, PassSite::Kind::Work);
@@ -181,6 +196,10 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
       }
       ASSERT_LT(step, views);
       ++counts[step][stage];
+      if (meter.focus && step != *meter.focus) {
+        step = 0;
+        stage = OtherViews;
+      }
       if (meter.sites.empty() || meter.sites.back().step != step || meter.sites.back().stage != stage)
         stamp(decls.at(p).firstUse, site.work, step, stage);
       g.passes.push_back(decls.at(p));
@@ -196,7 +215,8 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
   }
   stamp(U(g.uses.size()), u.passes.back().work, 0, End);
   ++g.lists.back().passCount;
-  ASSERT_LE(meter.sites.size(), 64u);
+  // No trailing work after the end stamp, so one commit per stamp.
+  ASSERT_LE(meter.sites.size(), meter.focus ? 12u : 64u);
   ASSERT_LE(meter.sites.size(), d.facts().limits.timestampsPerSubmission);
   ASSERT_EQ(check_unit(u, d.deviceClass()), "");
 }

@@ -191,3 +191,13 @@ per view) with `empty` (no draws) within the same round, separately
 for opaque and build. This probes draw and geometry cost with minimal
 fragment work, not a separable vertex time to add to the frame. Both
 are deliberately different pictures and neither is a rendering option.
+
+**Metal:** even a closed span can put a queue delay in the wrong
+bucket. [StampGaps](../../../cpp/graph/check/include/palladion/graph/check/dispatch_timing.h#L180)
+found about 100 µs at fixed commit positions starting at the 13th.
+Treat short stages in the full split as unresolved. Cross-check with
+`view_sparse`: one step bracketed in a fresh matched submission, at most
+12 commits including an empty bracket (`empty_ns`), for each of the
+eight steps and four arms. The remaining steps still run. These single
+observations show scale, not stable rates. Do not add them to the full
+split or infer a copy cost below the empty-bracket noise.
