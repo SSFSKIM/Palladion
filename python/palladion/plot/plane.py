@@ -245,7 +245,7 @@ class NumberPlane(Axes):
         if lines not in ("lattice", "manim"):
             raise ValueError(f"NumberPlane(lines={lines!r}): lines is one of 'lattice', 'manim'")
         theme = current_theme()
-        self._follows_view = x_range is None and y_range is None
+        self._follows_view = x_range is None and y_range is None and kwargs.get("within") is None
         if x_range is None:
             x_range = (-theme.frame_x_radius, theme.frame_x_radius, 1)
         if y_range is None:
@@ -640,6 +640,7 @@ class ComplexPlane(NumberPlane):
         return self.coordinate_labels
 
     def add_coordinates(self, *numbers_, **kwargs):
+        self._refuse_late("add_coordinates", "numbers=True")
         self.add(self.get_coordinate_labels(*numbers_, **kwargs))
         return self
 

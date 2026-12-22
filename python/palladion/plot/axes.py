@@ -45,11 +45,16 @@ from palladion.theme.constants import (DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEGREES, 
                                        SMALL_BUFF, TAU, UP, UR)
 from palladion.theme.default import current_theme
 
+from . import _fit
 from ._values import contains_expr, difference, expr_batch, has_expr, merge_dicts_recursively, update_dict_recursively
 from .functions import ParametricFunction
 from .graphing import GraphMethods, plot_line_graph
 from .number_line import NumberLine
 from .scale import LinearBase, LogBase
+
+# Manim's defaults, each an object of its own: one that arrives is a default left alone.
+_X_RANGE, _Y_RANGE, _X_LENGTH, _Y_LENGTH = tuple([-7, 7, 1]), tuple([-4, 4, 1]), float("12"), float("6")
+
 
 def _bind_coordinates(coords: tuple, keywords: tuple) -> tuple:
     """`coords` with the keywords `x`, `y`, `z` bound as Python binds parameters: each
@@ -182,6 +187,7 @@ class CoordinateSystem(GraphMethods):
         return self._get_axis_label(label, self.get_y_axis(), edge, direction, buff=buff, **kwargs)
 
     def _get_axis_label(self, label, axis, edge, direction, buff: float = SMALL_BUFF):
+        self._refuse_late("get_axis_labels", 'names=("x", "y")')
         label_mobject = self.x_axis._create_label_tex(label)
         label_mobject.next_to(axis.get_edge_center(edge), direction=direction, buff=buff)
         _shift_onto_screen(label_mobject, buff=MED_SMALL_BUFF)
@@ -190,9 +196,17 @@ class CoordinateSystem(GraphMethods):
     def get_axis_labels(self):
         raise NotImplementedError()
 
+    _fitted = False  # made `within=` an area
+
+    def _refuse_late(self, what: str, form: str) -> None:
+        if self._fitted:
+            raise ValueError(f"{what}: these axes were sized to their area with the labels they were made with, and "
+                             f"have no room for more: ask for them there, {type(self).__name__}(within=..., {form})")
+
     def add_coordinates(self, *axes_numbers, **kwargs):
         """Adds numbers to the axes (`None` for an axis's default ones, a list of values,
         or a dict of labels by value), as `self.coordinate_labels`."""
+        self._refuse_late("add_coordinates", "numbers=True")
         self.coordinate_labels = VGroup()
         if not axes_numbers:
             axes_numbers = [None for _ in range(self.dimension)]
@@ -229,17 +243,47 @@ class CoordinateSystem(GraphMethods):
 
 
 class Axes(Owner, CoordinateSystem):
-    """Two number lines and the map between axis coordinates and the scene (Manim's `Axes`)."""
+    """Two number lines and the map between axis coordinates and the scene (Manim's `Axes`).
+
+    Beyond Manim, axes can take their size from an area of the frame, and their labels in
+    the constructor:
+
+        page = P.Grid(width=13.2, height=7, columns=(5.4, "1fr"), areas=["math plot"])
+        ax = P.Axes(x_range=(0, 1), y_range=P.data_range(grams, zero=True),
+                    within=page.area("plot"), names=("year", "grams"), numbers=True)
+
+    - `within=area` makes the axes as large as the area holds with their tips, ticks,
+      numbers and names, in place of `x_length` and `y_length`. The lines run on a little
+      past the ranges to carry the tips, so the last number shows. What needs room is asked
+      for here: such axes refuse `add_coordinates` and `get_axis_labels`.
+    - `names=("year", "grams")` names the axes: words, a string with a `$` for TeX, an
+      object, or None. The names are members, `ax.x_name` and `ax.y_name`.
+    - `numbers=True` numbers both axes; `numbers=(xs, ys)` says it for each: True, False,
+      the values to number, or labels by value, `{1: "1 year", 2: "2 years"}`. They are
+      `ax.x_axis.numbers` (labels by value: `ax.x_axis.labels`). `axis_config` still
+      styles them (`font_size`, `decimal_number_config`, `label_direction`).
+
+    With `within=` or `numbers=`, a range of two numbers, or `data_range`'s, has its step
+    chosen: round, and with numbers that keep apart at the size they are drawn. A step given
+    as a third number is kept, and refused where it makes numbers touch each other or a name.
+
+    `ax.c2p(x, y)` is the one map from the data to the frame, for numbers and for values
+    that move, in any expression: `(1 - u) * ax.c2p(t, f) + u * line.n2p(f)` flies a mark
+    from the plot to a number line."""
+
+    x_name = y_name = None  # the objects `names=` made
 
     RIGID = False
     # Manim's Axes is a VGroup (`class Axes(VGroup, CoordinateSystem)`, coordinate_systems.py
     # of 0.20.1), and so is every coordinate system built on it: a VGroup holds one.
     _VECTOR = True
 
-    def __init__(self, x_range=(-7, 7, 1), y_range=(-4, 4, 1), *, x_length: float | None = 12.0,
-                 y_length: float | None = 6.0, tips: bool = True, axis_config: dict | None = None,
-                 x_axis_config: dict | None = None, y_axis_config: dict | None = None, key: str | None = None):
+    def __init__(self, x_range=_X_RANGE, y_range=_Y_RANGE, *, x_length: float | None = _X_LENGTH,
+                 y_length: float | None = _Y_LENGTH, tips: bool = True, axis_config: dict | None = None,
+                 x_axis_config: dict | None = None, y_axis_config: dict | None = None, key: str | None = None,
+                 within=None, names=None, numbers=None):
         Owner.__init__(self, Group(key=key, type_name=type(self).__name__))
+        fit = None
         CoordinateSystem.__init__(self, x_range, y_range, x_length, y_length)
         self.axis_config = {"include_tip": tips, "numbers_to_exclude": [0]}
         self.x_axis_config: dict = {}
@@ -253,12 +297,64 @@ class Axes(Owner, CoordinateSystem):
         for config in (self.x_axis_config, self.y_axis_config):
             config["exclude_origin_tick"] = (config.get("scaling") is None
                                              or isinstance(config.get("scaling"), LinearBase))
+        if within is not None or names is not None or numbers is not None:
+            fit = self._settle_fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
         self.x_axis = self._create_axis(self.x_range, self.x_axis_config, self.x_length, "x_axis")
         self.y_axis = self._create_axis(self.y_range, self.y_axis_config, self.y_length, "y_axis")
         self.axes = VGroup(self.x_axis, self.y_axis)
         self.add(*self.axes)
         lines_center_point = [axis.scaling.function((axis.x_range[1] + axis.x_range[0]) / 2) for axis in self.axes]
         self.shift(-self.coords_to_point(*lines_center_point))
+        if fit is not None:
+            self._finish_fit(fit, within is not None)
+
+    def _settle_fit(self, within, names, numbers_, ranges, configs) -> _fit.AxesFit:
+        """Has the fit (`_fit.py`) settle the ranges, lengths and labels, and gives them to
+        the parts about to be made."""
+        given = [r is not None and r is not default for r, default in zip(ranges, (_X_RANGE, _Y_RANGE))]
+        if within is not None:  # a range left alone has no step the author chose
+            ranges = [r if g else own[:2] for r, g, own in zip(ranges, given, (self.x_range, self.y_range))]
+            lengths = [None if v is default else v for v, default in ((self.x_length, _X_LENGTH),
+                                                                      (self.y_length, _Y_LENGTH))]
+            for config in (self.x_axis_config, self.y_axis_config):
+                config.setdefault("tip_width", _fit.TIP)
+                config.setdefault("tip_height", _fit.TIP)
+        else:
+            ranges = [r if g else own for r, g, own in zip(ranges, given, (self.x_range, self.y_range))]
+            lengths = [self.x_length, self.y_length]
+        # Manim leaves the number 0 out of both axes; a fit leaves out the one a line covers.
+        excluded = [next((c["numbers_to_exclude"] for c in (own, configs[0]) if c and "numbers_to_exclude" in c), ())
+                    for own in configs[1:]]
+        fit = _fit.of_axes(f"{type(self).__name__}(within=...)" if within is not None else type(self).__name__,
+                           ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_)
+        for plan, name in zip(fit.plans, "xy"):
+            if within is not None or plan.numbers is not False:
+                setattr(self, f"{name}_range", plan.terms)
+                setattr(self, f"{name}_axis_config", {**getattr(self, f"{name}_axis_config"), "_plan": plan})
+            if within is not None:
+                setattr(self, f"{name}_length", plan.length)
+        return fit
+
+    def _finish_fit(self, fit: _fit.AxesFit, within: bool) -> None:
+        """Adds the names, and puts axes made for an area in their place there."""
+        crossing = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
+        for i, (axis, name) in enumerate(zip("xy", fit.names)):
+            if name is not None:
+                if name.key is None:
+                    name.node.key = self._role_key(f"{axis}_name")
+                name.move_to(crossing + fit.name_center(i))
+                setattr(self, f"{axis}_name", name)
+                self.add(name)
+        made = [m for a in self.axes for m in (getattr(a, "numbers", None), getattr(a, "labels", None)) if m is not None]
+        if made:
+            self.coordinate_labels = VGroup(*made)
+        for config in (self.x_axis_config, self.y_axis_config):
+            config.pop("_plan", None)
+        if within:
+            self.shift(fit.corner() - crossing)
+            self._fitted = True
+            for axis in self.axes:
+                axis._fitted = "Axes(within=..., numbers=True), or numbers=(xs, ys) with the values or labels of each axis"
 
     @staticmethod
     def _update_default_configs(default_configs, passed_configs) -> None:
@@ -317,7 +413,7 @@ class Axes(Owner, CoordinateSystem):
             return None
         xa = self.x_axis
         origin = xa.number_to_point(self._origin_shift([xa.x_min, xa.x_max]))
-        lines = [(a.get_start(), a.get_end(), a.scaling, a.x_range[0], a.x_range[1]) for a in self.axes]
+        lines = [(a.get_start(), a.get_end(), a.scaling, a.x_range[0], a.x_range[1] + a._over) for a in self.axes]
         if any(type(v) is not np.ndarray or v.dtype != np.float64 for v in (origin, *(e for s in lines for e in s[:2]))):
             return None
 
@@ -420,6 +516,10 @@ class PolarPlane(Axes):
                  radius_config: dict | None = None, background_line_style: dict | None = None,
                  faded_line_style: dict | None = None, faded_line_ratio: int = 1,
                  make_smooth_after_applying_functions: bool = True, **kwargs):
+        for name in ("within", "names", "numbers"):
+            if kwargs.get(name) is not None:
+                raise TypeError(f"PolarPlane({name}=...): a polar plane takes size= and add_coordinates(); {name}= is "
+                                "for Axes and NumberPlane")
         if radius_max is None:
             radius_max = current_theme().frame_y_radius
         if azimuth_units in self._AZIMUTH_STEPS:
