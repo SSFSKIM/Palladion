@@ -111,7 +111,7 @@ def words(label, font_size: float, **style) -> Mobject:
 
 
 def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", ""),
-            equal: bool = False) -> AxesFit:
+            equal: bool = False, views=(None, None)) -> AxesFit:
     """The fit of `Axes(within=, names=, numbers=)`, each argument the x axis's and the y
     axis's. An axis's `include_numbers` and `numbers_to_include` ask for numbers as
     `numbers=` does, which is read first. `units` is written after each axis's numbers.
@@ -136,7 +136,8 @@ def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers,
         choose = chooses(terms) and (area is not None or wanted is not False)
         step = [terms[0], terms[1], 1.0 if len(terms) == 2 else terms[2]]
         length = None if area is not None else lengths[i] or (float(terms[1]) - float(terms[0])) * config.get("unit_size", 1)
-        plans.append(Plan(says, f"{'xy'[i]}_range", i, step, config, wanted, exclude=excluded[i], choose=choose,
+        plan = Plan if views[i] is None else views[i]._plan
+        plans.append(plan(says, f"{'xy'[i]}_range", i, step, config, wanted, exclude=excluded[i], choose=choose,
                           length=length, unit=units[i]))
     made = [None if n is None else words(n, config.get("font_size", 36))
             for n, config in zip(_pair(names, "names", says), configs)]
@@ -319,6 +320,11 @@ class Plan:
         return {"num_decimal_places": places, "group_with_commas": top >= 10000, **given}, None
 
     # -- room -------------------------------------------------------------------------------
+    @property
+    def ends(self):
+        """Labels which can stand at the upper end (where the name stands)."""
+        return [l for l in self.labels if l.at > .97]
+
     def along(self) -> list[_Part]:
         """What the axis needs along itself."""
         half, d = float(self.config.get("stroke_width", 2.0)) / 200, self.dim
@@ -495,13 +501,13 @@ class AxesFit(_Fit):
         (w, h), p = self.sizes[i], self.plans[i]
         if i == 1:
             beside = self.sizes[0][1] / 2 if self.sizes[0] and self.crossing[1] > .97 else 0.0  # the x name
-            up = max([p.over, beside, *(l.box[3] for l in p.labels if l.at > .97)]) + NAME_GAP
+            up = max([p.over, beside, *(l.box[3] for l in p.ends)]) + NAME_GAP
             return -w / 2, up, w / 2, up + h
         if self.crossing[1] < 1e-9:
             down = p.aside(0.0).before + NAME_GAP
             return p.over - w, -down - h, p.over, -down
         # (a number at the end can stand beside the line, as a plane's do)
-        right = max([p.over, *(l.box[2] for l in p.labels if l.at > .97 and l.box[3] > -h / 2 - TOUCH)]) + NAME_GAP
+        right = max([p.over, *(l.box[2] for l in p.ends if l.box[3] > -h / 2 - TOUCH)]) + NAME_GAP
         return right, -h / 2, right + w, h / 2
 
     def _at(self, i: int, fraction: float) -> tuple[float, float]:

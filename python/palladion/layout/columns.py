@@ -389,7 +389,9 @@ class _Plan:
         for k, (mark, label) in enumerate(zip(self.marks, self.labels)):
             label.move_to(self._point(edge, places[k]), aligned_edge=-self.side)
             reach = mark.live[1] if self.fixed else self._marks[k].read("value", 1)
-            rows.append(_Row(self, label, self._leader(k, style, child_key, reach, levels[k], edge, places[k], need)))
+            row = _Row(self, label, self._leader(k, style, child_key, reach, levels[k], edge, places[k], need))
+            row._at_plot_point(mark.mark)
+            rows.append(row)
         return rows
 
     def _point(self, out, along):
@@ -407,6 +409,14 @@ class _Plan:
 
     def _edge(self, reaches, gone=0.):
         """The edge the labels stand on, counted outward."""
+        opacity = [getattr(m.mark, "_plot_opacity", None) for m in self.marks]
+        if any(a is not None for a in opacity):
+            # A point leaving the plot must not push every visible label
+            # out with it. Relinquish its reach as it fades at the edge.
+            back = reaches[0]
+            for r in reaches[1:]:
+                back = X.minimum(back, r)
+            reaches = [r if a is None else r + (1. - a) * (back - r) for r, a in zip(reaches, opacity)]
         out = reaches[0]
         for r in reaches[1:]:
             out = X.maximum(out, r)
