@@ -7,7 +7,7 @@ use svgtypes::{Length, LengthUnit as Unit};
 
 use super::paint_server::convert_color_interpolation;
 use super::svgtree::{AId, EId, SvgNode};
-use super::defs::{DefinitionKind, MaskDef, is_boxed};
+use super::defs::{DefinitionKind, MaskDef, in_box, is_boxed};
 use super::{OptionLog, converter};
 use crate::{
     ColorInterpolation, Group, Mask, MaskType, Node, NonEmptyString, NonZeroRect, Transform, Units,
@@ -66,7 +66,7 @@ fn convert_inner(
     let mut mask_all = false;
     if units == Units::ObjectBoundingBox {
         if let Some(bbox) = object_bbox() {
-            rect = rect.bbox_transform(bbox);
+            rect = in_box(rect, bbox)?;
         } else {
             // When mask units are `objectBoundingBox` and bbox is zero-sized - the whole
             // element should be masked.

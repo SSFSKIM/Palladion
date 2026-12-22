@@ -1,0 +1,53 @@
+# usvg 0.51.0, vendored
+
+From crates.io (https://github.com/linebender/resvg, Apache-2.0 or MIT, licences beside this file). Left out: the
+binary and its entries in `Cargo.toml`. The published source is one commit and the patch the next ones, so
+`git log -- rust/palladion_vector/vendor/usvg` shows it alone; an upgrade replays it.
+
+`usvg` turns a file into a tree with everything resolved, which is what a renderer wants. An editable import
+wants what the author wrote: which element a node came from, and one definition for all its users.
+
+## 1. Definitions as written (`src/parser/defs.rs`, new)
+
+`Tree::definitions()` holds each gradient, pattern, clip, mask and filter once, read before the bounding box is
+multiplied in, stops are merged or moved, or a gradient of one stop becomes its color. `Fill` and `Stroke`
+say which one they use, with what opacity, place and box (`server()`); `ClipPath`, `Mask` and `Filter` by
+`definition()`. The tree itself is as before.
+
+## 2. Elements
+
+`Group`, `Path` and `Text` carry the index of their XML element, copies made by `use` included. A named
+`switch` or inner `svg` stays a group, and a path with markers and its markers are one group, so that a name
+in the source is one node.
+
+## 3. Notes instead of a log
+
+What the parser logged as a warning, and elements it dropped in silence, are in `Tree::notes()` with their
+element. What is left of the log concerns files outside the document, which the import never reads, and
+fonts, which it reports itself.
+
+## 4. Bounds
+
+Definitions that each use the next one twice double the work at every step. Conversion stops at a depth of
+1,024 through definitions and at a million elements converted (the largest of 880 illustrations takes 12,636),
+and the file is refused. The walks that list a tree's definitions enter a shared one once. `tspan`s nest to
+a limit, an svgz unpacks to 256 MB at most, and a path with a number above 1e12 isn't drawn, since arcs and
+lengths are worked out to a fixed error. A box that times a fraction leaves the range of numbers is no panic.
+
+## 5. The same bits on every host
+
+Rotations and the angle of text along a path use `libm`, not the platform's `sin`, `cos` and `atan2`, whose last
+bits differ between macOS and Linux.
+
+## 6. An id on two elements means the first
+
+`use` took the first and `url()` the last. Browsers take the first for both.
+
+## Checked
+
+resvg's own suite, drawn from the patched tree on palladion-cpu, 2026-12-23: 1,821 of 1,829 tests pass. The other
+8 turn text or markers and differ by at most 7 pixels each, from part 5 alone: with tiny-skia's rotation all
+passed. The import's own check: the document written back as SVG and drawn by the unpatched resvg
+equals the original in 878 of 880 illustrations (the other two repeat ids, part 6) and in 1,814 of the suite's
+1,817 readable files (the other three have an edge on a pixel boundary, and are equal at another size).
+Not reported upstream.

@@ -249,6 +249,27 @@ fn what_is_left_behind_is_reported() {
 }
 
 #[test]
+fn text_is_its_outlines_and_says_what_its_font_lacks() {
+    let font = std::fs::read("../palladion_typeset/fonts/PalladionText-Regular.otf").unwrap();
+    let text = r##"<text id="t" x="10" y="50" font-family="Wide Sans" fill="url(#g)">A\u{5b57}b</text>
+<linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>"##
+        .replace("\\u{5b57}", "\u{5b57}");
+    let i = import(format!("{HEAD}{text}</svg>").as_bytes(), &Fonts::new([font])).unwrap();
+    assert_eq!(reports(&i), [
+        "SVG_CHARACTER_MISSING \u{5b57}:  [2]",
+        "SVG_FONT_SUBSTITUTED Wide Sans:  [2]",
+    ]);
+    let doc = &i.document;
+    let t = node(doc, "t");
+    let Kind::Text(text) = &doc.nodes[t].kind else { panic!() };
+    assert_eq!(text.string, "A\u{5b57}b");
+    // Its outlines take the gradient over the whole text, not over each letter.
+    let Kind::Path(p) = &doc.nodes[doc.nodes[t].children[0]].kind else { panic!() };
+    let Some(Paint::Server(u)) = p.fill.as_ref().map(|f| f.paint) else { panic!() };
+    assert_eq!((u.unit, u.frame), (Unit::Box, Some(text.bounds)));
+}
+
+#[test]
 fn what_is_no_svg_is_an_error() {
     let fonts = Fonts::new([]);
     for text in [

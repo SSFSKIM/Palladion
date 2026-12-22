@@ -29,7 +29,30 @@ pub(crate) fn convert_path(node: SvgNode) -> Option<Arc<Path>> {
     convert_path_data(value, node)
 }
 
+/// Whether a point in the data is so far off that work on the path would hardly end: an arc and the length
+/// of a curve are split until a fixed error, so their pieces grow with the size.
+fn is_endless(value: &str) -> bool {
+    use svgtypes::PathSegment as S;
+    let far = |v: &f64| !(v.abs() < 1e12);
+    svgtypes::PathParser::from(value).map_while(Result::ok).any(|s| match s {
+        S::MoveTo { x, y, .. } | S::LineTo { x, y, .. } | S::SmoothQuadratic { x, y, .. } => {
+            far(&x) || far(&y)
+        }
+        S::CurveTo { x1, y1, x2, y2, x, y, .. } => [x1, y1, x2, y2, x, y].iter().any(far),
+        S::SmoothCurveTo { x2: a, y2: b, x, y, .. } | S::Quadratic { x1: a, y1: b, x, y, .. } => {
+            [a, b, x, y].iter().any(far)
+        }
+        S::EllipticalArc { rx, ry, x, y, .. } => [rx, ry, x, y].iter().any(far),
+        S::HorizontalLineTo { x: v, .. } | S::VerticalLineTo { y: v, .. } => far(&v),
+        S::ClosePath { .. } => false,
+    })
+}
+
 pub(crate) fn convert_path_data(value: &str, node: SvgNode) -> Option<Arc<Path>> {
+    if is_endless(value) {
+        node.note_skipped("not drawn: a path with a number above 1e12");
+        return None;
+    }
     let mut builder = tiny_skia_path::PathBuilder::new();
     for segment in svgtypes::SimplifyingPathParser::from(value) {
         let segment = match segment {
@@ -354,7 +377,8 @@ impl PathBuilderExt for tiny_skia_path::PathBuilder {
 
         match kurbo::Arc::from_svg_arc(&svg_arc) {
             Some(arc) => {
-                arc.to_cubic_beziers(0.1, |p1, p2, p| {
+                let error = 0.1_f64.max(arc.radii.x.max(arc.radii.y) * 1e-12);
+                arc.to_cubic_beziers(error, |p1, p2, p| {
                     self.cubic_to(
                         p1.x as f32,
                         p1.y as f32,

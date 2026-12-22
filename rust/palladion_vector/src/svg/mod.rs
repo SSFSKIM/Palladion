@@ -132,43 +132,52 @@ fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
             }
         }
     }
-    for (family, element) in substituted(&tree, &fonts.families) {
-        reports.add("SVG_FONT_SUBSTITUTED", &family, "", lines.get(&element).copied().unwrap_or(0));
+    for (code, name, element) in fonts.missing(&tree) {
+        reports.add(code, &name, "", lines.get(&element).copied().unwrap_or(0));
     }
     let styles = source::style_texts(&xml);
     let reports = source::account(&xml, &styles, reports).finish();
     Ok(Import { document, reports })
 }
 
-/// The first family of each text none of whose families is there.
-fn substituted(tree: &usvg::Tree, families: &HashSet<String>) -> Vec<(String, u32)> {
-    fn visit(group: &usvg::Group, families: &HashSet<String>, out: &mut Vec<(String, u32)>) {
-        for node in group.children() {
-            match node {
-                usvg::Node::Group(g) => visit(g, families, out),
-                usvg::Node::Text(t) => {
-                    for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
-                        let named = font.families().iter().map(|f| f.to_string().trim_matches('"').to_string());
-                        let named: Vec<String> = named.collect();
-                        if !named.iter().any(|n| families.contains(n)) {
-                            out.extend(named.into_iter().next().map(|n| (n, t.element())));
-                        }
-                    }
-                }
-                _ => {}
+impl Fonts {
+    /// What the texts ask for that is not here: the first family of each whose families are all absent, and
+    /// characters no font has. Each with its code and its text's element.
+    fn missing(&self, tree: &usvg::Tree) -> Vec<(&'static str, String, u32)> {
+        let mut out = Vec::new();
+        self.visit(tree.root(), &mut out);
+        for d in tree.definitions() {
+            use usvg::DefinitionKind as K;
+            match &d.kind {
+                K::Pattern(p) => self.visit(&p.content, &mut out),
+                K::Clip(c) => self.visit(&c.content, &mut out),
+                K::Mask(m) => self.visit(&m.content, &mut out),
+                K::Gradient(_) | K::Filter(_) => {}
             }
         }
+        out
     }
-    let mut out = Vec::new();
-    visit(tree.root(), families, &mut out);
-    for d in tree.definitions() {
-        use usvg::DefinitionKind as K;
-        match &d.kind {
-            K::Pattern(p) => visit(&p.content, families, &mut out),
-            K::Clip(c) => visit(&c.content, families, &mut out),
-            K::Mask(m) => visit(&m.content, families, &mut out),
-            K::Gradient(_) | K::Filter(_) => {}
+
+    fn visit(&self, group: &usvg::Group, out: &mut Vec<(&'static str, String, u32)>) {
+        for node in group.children() {
+            let t = match node {
+                usvg::Node::Group(g) => {
+                    self.visit(g, out);
+                    continue;
+                }
+                usvg::Node::Text(t) => t,
+                _ => continue,
+            };
+            for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
+                let named = font.families().iter().map(|f| f.to_string().trim_matches('"').to_string());
+                let named: Vec<String> = named.collect();
+                if !named.iter().any(|n| self.families.contains(n)) {
+                    let first = named.into_iter().next();
+                    out.extend(first.map(|n| ("SVG_FONT_SUBSTITUTED", n, t.element())));
+                }
+            }
+            let glyphs = t.layouted().iter().flat_map(|s| &s.positioned_glyphs);
+            out.extend(glyphs.filter(|g| g.id.0 == 0).map(|g| ("SVG_CHARACTER_MISSING", g.text.clone(), t.element())));
         }
     }
-    out
 }

@@ -205,6 +205,12 @@ impl Definitions {
     }
 }
 
+/// A boxed rectangle in the coordinates of its box; `None` where that is too large or too small for a number.
+pub(crate) fn in_box(r: NonZeroRect, bbox: NonZeroRect) -> Option<NonZeroRect> {
+    let (x, y) = (r.x() * bbox.width() + bbox.x(), r.y() * bbox.height() + bbox.y());
+    NonZeroRect::from_xywh(x, y, r.width() * bbox.width(), r.height() * bbox.height())
+}
+
 pub(crate) fn is_boxed(units: Units) -> bool {
     units == Units::ObjectBoundingBox
 }

@@ -80,7 +80,11 @@ impl Document {
                     Kind::Path(p) => {
                         p.outline.is_finite()
                             && p.stroke.as_ref().is_none_or(|s| {
-                                s.width.is_finite() && s.dash_offset.is_finite() && s.dash.iter().all(|d| d.is_finite())
+                                let limit = match s.join {
+                                    Join::Miter(limit) | Join::MiterClip(limit) => limit,
+                                    Join::Round | Join::Bevel => 0.0,
+                                };
+                                limit.is_finite() && s.width.is_finite() && s.dash_offset.is_finite() && s.dash.iter().all(|d| d.is_finite())
                             })
                     }
                     Kind::Text(t) => rect(&t.bounds),
@@ -101,9 +105,56 @@ impl Document {
                         rect(&p.tile) && p.transform.is_finite() && p.fit.is_none_or(|f| rect(&f.rect))
                     }
                     Kind::Mask(m) => rect(&m.region),
-                    Kind::Filter(f) => rect(&f.region),
+                    Kind::Filter(f) => rect(&f.region) && f.primitives.iter().all(|p| numbers(p).iter().all(|v| v.is_finite())),
                     Kind::Group | Kind::Image(_) | Kind::Stops | Kind::Clip => true,
                 }
         })
     }
+}
+
+/// Every number of a primitive that a file can write.
+fn numbers(p: &filter::Node<Picture>) -> Vec<f32> {
+    use filter::{ColorMatrix, CompositeOperator, LightSource, Primitive as P, TransferFunction};
+    let light = |l: &LightSource| match l {
+        LightSource::Distant(l) => vec![l.azimuth, l.elevation],
+        LightSource::Point(l) => vec![l.x, l.y, l.z],
+        LightSource::Spot(l) => {
+            let cone = l.limiting_cone_angle.unwrap_or(0.0);
+            vec![l.x, l.y, l.z, l.points_at_x, l.points_at_y, l.points_at_z, l.specular_exponent, cone]
+        }
+    };
+    let transfer = |f: &TransferFunction| match f {
+        TransferFunction::Identity => vec![],
+        TransferFunction::Table(v) | TransferFunction::Discrete(v) => v.clone(),
+        TransferFunction::Linear { slope, intercept } => vec![*slope, *intercept],
+        TransferFunction::Gamma { amplitude, exponent, offset } => vec![*amplitude, *exponent, *offset],
+    };
+    let mut all = match &p.primitive {
+        P::ColorMatrix(ColorMatrix::Matrix(m)) => m.to_vec(),
+        P::ColorMatrix(ColorMatrix::Saturate(v) | ColorMatrix::HueRotate(v)) => vec![*v],
+        P::ComponentTransfer(t) => [&t.red, &t.green, &t.blue, &t.alpha].into_iter().flat_map(transfer).collect(),
+        P::Composite(c) => match c.operator {
+            CompositeOperator::Arithmetic { k1, k2, k3, k4 } => vec![k1, k2, k3, k4],
+            _ => vec![],
+        },
+        P::ConvolveMatrix(m) => m.kernel.iter().copied().chain(m.divisor).chain([m.bias]).collect(),
+        P::DiffuseLighting(l) => {
+            [vec![l.surface_scale, l.diffuse_constant], light(&l.light_source)].concat()
+        }
+        P::SpecularLighting(l) => {
+            [vec![l.surface_scale, l.specular_constant, l.specular_exponent], light(&l.light_source)].concat()
+        }
+        P::DisplacementMap(d) => vec![d.scale],
+        P::DropShadow(d) => vec![d.dx, d.dy, d.std_dev_x, d.std_dev_y],
+        P::GaussianBlur(b) => vec![b.std_dev_x, b.std_dev_y],
+        P::Morphology(m) => vec![m.radius_x, m.radius_y],
+        P::Offset(o) => vec![o.dx, o.dy],
+        P::Turbulence(t) => vec![t.base_frequency_x, t.base_frequency_y, t.seed],
+        P::ColorMatrix(ColorMatrix::LuminanceToAlpha) | P::Blend(_) | P::Flood(_) | P::Image(_) | P::Merge(_) | P::Tile(_) => {
+            vec![]
+        }
+    };
+    let s = p.subregion;
+    all.extend([s.x, s.y, s.width, s.height].into_iter().flatten());
+    all
 }

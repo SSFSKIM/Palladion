@@ -21,7 +21,7 @@ use crate::{
 
 use super::OptionLog;
 use super::converter;
-use super::defs::{DefinitionKind, FilterDef, FilterImage, Fit, is_boxed};
+use super::defs::{DefinitionKind, FilterDef, FilterImage, Fit, in_box, is_boxed};
 use super::paint_server::{convert_units, resolve_number};
 use super::svgtree::{AId, EId, FromValue, SvgNode};
 use super::units::convert_user_length;
@@ -121,7 +121,10 @@ pub(crate) fn convert(
             _ => NonZeroRect::from_xywh(-0.1, -0.1, 1.2, 1.2).unwrap(),
         };
         let own_region = region;
-        let region = convert_rect(region.bbox_transform(object_bbox));
+        let Some(region) = in_box(region, object_bbox).map(convert_rect) else {
+            node.note_skipped("a filter function on something without a size");
+            continue;
+        };
 
         let mut filter = filtra_types::Filter::from_functions(&[function], region);
         filter.region = region;
@@ -217,7 +220,7 @@ fn convert_url(
 
     if units == Units::ObjectBoundingBox {
         if let Some(object_bbox) = object_bbox {
-            rect = rect.bbox_transform(object_bbox);
+            rect = in_box(rect, object_bbox).ok_or(())?;
         } else {
             return Err(());
         }
