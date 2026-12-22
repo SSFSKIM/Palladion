@@ -7,6 +7,7 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/view.h"
 
@@ -45,6 +46,10 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
+  if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
+    outlines_ = std::make_shared<coverage2d::OutlineStore>();
+    reuse_ = std::make_shared<coverage2d::CpuReuse>();
+  }
   if (positions == Positions::Frames)
     for (const std::int64_t f : frames) runs_.push_back({f, 1});
   for (std::size_t at = positions == Positions::Frames ? frames.size() : 0; at < frames.size();) {
@@ -103,7 +108,12 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   try {
     for (const auto& node : built.graph->nodes()) {
       // Empty until the node's own preparation: a section already published is never built.
-      if (node.kind->id == "engine.overlay2d" && !data.overlay) data.overlay = overlay2d::FrameData::make(*description);
+      if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
+        if (outlines_)
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_);
+        else
+          data.overlay = overlay2d::FrameData::make(*description);
+      }
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }

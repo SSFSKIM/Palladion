@@ -187,8 +187,9 @@ class PassTimes {
       device_.wait(w.serial);
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        if (!from || !to || *to == gpu::kTimestampNotYet || *to < *from)
-          throw std::runtime_error("a node's timestamps are missing");
+        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from)
+          throw std::runtime_error("position " + std::to_string(w.pos) + ", " + b.name + ": a node's timestamps are missing, or its "
+                                   "closing one is before its opening one");
         auto& spent = spent_[b.name][w.pos];
         spent.ns += *to - *from, spent.estimate_ps += b.estimate_ps;
       }
