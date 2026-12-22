@@ -421,6 +421,17 @@ TEST(Lint, TextPastTheFramesEdge) {
   EXPECT_EQ(codes(held(masked)), "");
 }
 
+TEST(Lint, ANumeralPastTheEdgeIsMeantOnlyWhereItsAxisGoesOn) {
+  for (const double end : {7.0, 7.2}) {
+    et::Package p;
+    const std::uint32_t axis = p.group();
+    p.pkg->composition->nodes[axis]->type_name = "NumberLine";
+    paint(p, p.path(axis, et::path_data({V::MoveTo, V::LineTo}, {0, 0, end, 0})), 0, 1);
+    text(p, 7.0, -0.5, 1, axis);
+    EXPECT_EQ(codes(held(p)), end < 7.1 ? "TEXT_PAST_FRAME" : "");
+  }
+}
+
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {
   for (const auto& [opacity, says] : {std::pair{1.0, "TEXT_PAST_FRAME"}, std::pair{0.0, ""}}) {
     et::Package p;  // the outline ends 0.04 inside, its stroke 0.06 past the edge
@@ -485,6 +496,23 @@ TEST(Lint, HiddenThroughoutIsNeverShown) {
   et::Package anchor;  // no paint of its own: a place kept, not a thing to show
   shape(anchor, 0, 0, 1, 1, 0, 0);
   EXPECT_EQ(codes(held(anchor)), "");
+}
+
+TEST(Lint, ATextNeverShownWhoseWordsAnotherShowsKeepsAPlace) {
+  for (const bool shown : {true, false}) {
+    et::Package p;
+    p.t().root = p.seq({p.frames(60)});
+    const et::HandEquation one = et::three_items(p, false), spare = et::three_items(p, false);
+    p.base(spare.node, P::Opacity, constant({0}));
+    if (!shown) p.base(one.node, P::Opacity, constant({0}));
+    auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { one.typeset(pb), spare.typeset(pb); });
+    ASSERT_TRUE(built);
+    auto e = et::evaluator(*built);
+    ASSERT_TRUE(e);
+    ir::Diagnostics d;
+    lint::lint(*built->container, *e, d);
+    EXPECT_EQ(codes(d).empty(), shown) << et::messages(d);
+  }
 }
 
 TEST(Lint, OnlyAStrokeThatShowsReachesTheFrame) {
@@ -761,12 +789,36 @@ TEST(Lint, LayoutDumpNamesEntitiesAndBounds) {
   Fixture f = slide_in();
   const std::int64_t frames[] = {0, 8};
   const std::string dump = lint::layout_dump(*f.built->container, *f.evaluator, frames);
-  EXPECT_NE(dump.find("\"format\": \"palladion.layout/0\""), std::string::npos);
+  EXPECT_NE(dump.find("\"format\": \"palladion.layout/1\""), std::string::npos);
   EXPECT_NE(dump.find("\"key\": \"seeded\""), std::string::npos);
   EXPECT_NE(dump.find("\"line\": 77"), std::string::npos);
   EXPECT_NE(dump.find("\"entity\": 2"), std::string::npos);  // node 1, the seeded square
   EXPECT_NE(dump.find("[-21, -1, 0, -19, 1, 0]"), std::string::npos) << dump;  // frame 0's bounds
   EXPECT_NE(dump.find("[-1, -1, 0, 1, 1, 0]"), std::string::npos);
+}
+
+TEST(Lint, LayoutDumpSaysTheWordsAndThePaint) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(2)});
+  const et::HandEquation h = et::three_items(p, true);  // its slot may draw another item of the source
+  const std::uint32_t box = p.path(0, et::unit_square());
+  p.base(box, S::PropertyId::FillOpacity, et::constant({0}));
+  p.base(box, S::PropertyId::StrokeColor, et::constant({0.25, 0.5, 1}));
+  p.base(box, S::PropertyId::StrokeOpacity, et::constant({0.75}));
+  p.base(box, S::PropertyId::StrokeWidth, et::constant({0.04}));
+  auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  auto e = et::evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t frames[] = {0};
+  const std::string dump = lint::layout_dump(*built->container, *e, frames);
+  EXPECT_NE(dump.find("\"fill\": null, \"stroke\": [0.25, 0.5, 1, 0.75], \"stroke_width\": 0.04}"), std::string::npos) << dump;
+  const std::string source = built->container->package()->composition()->nodes()->Get(h.node)->kind_as_Equation()->source()->str();
+  EXPECT_NE(dump.find("\"text\": \"" + source + "\", \"font_size\": "), std::string::npos) << dump;
+  for (const S::Node* n : *built->container->package()->composition()->nodes())
+    if (const auto* g = n->kind_as_Glyph())
+      EXPECT_NE(dump.find("\"text\": \"" + source.substr(g->source_start(), g->source_end() - g->source_start()) + "\", \"fill\""),
+                std::string::npos) << dump;
 }
 
 TEST(Lint, LayoutDumpNamesTheEntityAFramesEntityBufferHoldsForEachNode) {

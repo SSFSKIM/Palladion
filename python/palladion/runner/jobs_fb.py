@@ -843,8 +843,22 @@ class SheetRequest(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 1
 
+    # SheetRequest
+    def FirstFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SheetRequest
+    def LastFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return -1
+
 def SheetRequestStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(14)
 
 def SheetRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -884,6 +898,12 @@ def SheetRequestAddCaptions(builder, captions):
 
 def SheetRequestAddFirstCell(builder, firstCell):
     builder.PrependUint32Slot(11, firstCell, 1)
+
+def SheetRequestAddFirstFrame(builder, firstFrame):
+    builder.PrependInt64Slot(12, firstFrame, 0)
+
+def SheetRequestAddLastFrame(builder, lastFrame):
+    builder.PrependInt64Slot(13, lastFrame, -1)
 
 def SheetRequestEnd(builder):
     return builder.EndObject()

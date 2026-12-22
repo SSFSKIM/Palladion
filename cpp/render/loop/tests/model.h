@@ -32,7 +32,7 @@
 namespace palladion::render::loop::model {
 
 // A frame pool chunk's kind (gpu.h's FrameKind: 0 Scratch, 1 Stream, 2 Readback, 3 Textures) and size class. The
-// model's sizes are already size classes (gpu.h rounds a part to one of eight sizes per doubling above 1 MiB).
+// model's sizes are already size classes (gpu.h rounds each part up to one of a few sizes).
 using Part = std::pair<std::uint8_t, std::uint64_t>;
 
 // What one unit of a position's work is in the world: its bytes, segments and GPU estimate, and whether its first try

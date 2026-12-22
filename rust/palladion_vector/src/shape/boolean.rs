@@ -53,11 +53,28 @@ struct Found {
 
 /// Combines `operands`. No operand, or an operation nothing satisfies, gives an empty shape.
 pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
-    let mut paths = Vec::with_capacity(operands.len());
     for r in operands {
         check_path(&r.path)?;
-        paths.push(closed(&r.path));
     }
+    arrange(operands.iter().map(|r| closed(&r.path)).collect(), |winding| {
+        let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(winding(i)));
+        match op {
+            Op::Union => within.any(|x| x),
+            Op::Intersect => within.all(|x| x),
+            Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
+            Op::Xor => within.filter(|&x| x).count() % 2 == 1,
+        }
+    })
+}
+
+/// The region `path`, of finite points, winds more than zero times the way of positive area.
+pub(super) fn positive(path: &BezPath) -> Result<Shape, ShapeError> {
+    arrange(vec![closed(path)], |winding| winding(0) > 0)
+}
+
+/// The region where `inside` holds, given how often each of `paths` winds there (once for a loop of
+/// positive area).
+fn arrange(mut paths: Vec<BezPath>, inside: impl Fn(&dyn Fn(usize) -> i32) -> bool) -> Result<Shape, ShapeError> {
     let bounds = paths.iter().filter(|p| !p.elements().is_empty()).map(|p| p.control_box()).reduce(|a, b| a.union(b));
     let Some(bounds) = bounds else { return Ok(Shape::default()) };
     let extent = bounds.width().max(bounds.height());
@@ -78,24 +95,20 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
     for p in &mut paths {
         p.apply_affine(Affine::translate(-origin));
         p.apply_affine(Affine::scale(scale));
+        // Edges no longer than the sweep's tolerance, as an earlier operation's rounding leaves, only confuse it.
+        let loops = p.elements().split_inclusive(|e| matches!(e, PathEl::ClosePath));
+        *p = loops.flat_map(|l| collapse(&l.iter().copied().collect(), SWEEP)).collect();
     }
     // What the coordinates were rounded to before they came here.
     let far = reach * scale * f64::EPSILON * 64.0;
-    let inside = |winding: &dyn Fn(usize) -> i32| {
-        let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(winding(i)));
-        match op {
-            Op::Union => within.any(|x| x),
-            Op::Intersect => within.all(|x| x),
-            Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
-            Op::Xor => within.filter(|&x| x).count() % 2 == 1,
-        }
-    };
+    let noise = (far * 16.0).min(1e-3);
     let crossings: Vec<Crossings> = paths.iter().map(Crossings::of).collect();
     let attempt = |tolerance: f64, turned: bool| {
         guarded(|| {
             let sideways: Vec<BezPath>;
             let swept = if turned {
-                sideways = paths.iter().map(|p| TRANSPOSE * p).collect();
+                // Turned over, a path winds the other way until it is reversed.
+                sideways = paths.iter().map(|p| TRANSPOSE * p.reverse_subpaths()).collect();
                 &sideways
             } else {
                 &paths
@@ -107,7 +120,7 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
                 let path = if turned { TRANSPOSE * c.path.reverse_subpaths() } else { c.path.clone() };
                 Found { path, parent: c.parent.map(|p| p.0), outer: c.outer }
             });
-            let mut shape = clean(found.collect(), WIDTH.max(far * 16.0), EDGE.max(far * 16.0));
+            let mut shape = clean(found.collect(), WIDTH.max(noise), EDGE.max(noise));
             order(&mut shape, &paths);
             // Millions of extents from the origin the rounding is as wide as the points stand from an edge.
             if far < 1e-7 && !holds(&crossings, &paths, &shape.path(), |w| inside(&|i| w[i])) {
@@ -175,15 +188,18 @@ fn closed(path: &BezPath) -> BezPath {
 }
 
 /// Drops slivers and edges without length. A contour around one that stays is not a sliver, whatever its
-/// width: a hole must keep what it is a hole in.
+/// width: a hole must keep what it is a hole in. One whose edges are all without length goes, with what it
+/// holds.
 fn clean(swept: Vec<Found>, width: f64, edge: f64) -> Shape {
     let paths: Vec<BezPath> = swept.iter().map(|f| collapse(&f.path, edge)).collect();
     let mut keep: Vec<bool> = paths.iter().map(|p| !p.elements().is_empty() && !sliver(p, width)).collect();
     for i in 0..swept.len() {
-        let mut around = if keep[i] { swept[i].parent } else { None };
-        while let Some(p) = around {
-            keep[p] = !paths[p].elements().is_empty();
-            around = swept[p].parent;
+        if keep[i] {
+            let around: Vec<usize> = std::iter::successors(swept[i].parent, |&p| swept[p].parent).collect();
+            keep[i] = around.iter().all(|&p| !paths[p].elements().is_empty());
+            if keep[i] {
+                around.iter().for_each(|&p| keep[p] = true);
+            }
         }
     }
     let mut places = 0..;
@@ -210,13 +226,13 @@ fn sliver(path: &BezPath, width: f64) -> bool {
 }
 
 /// The signed area, summed from the path's own start: far from the origin the plain sum loses it.
-fn area(path: &BezPath) -> f64 {
+pub(super) fn area(path: &BezPath) -> f64 {
     let Some(PathEl::MoveTo(from)) = path.elements().first() else { return 0.0 };
     (Affine::translate(-from.to_vec2()) * path).area()
 }
 
 /// `path` (one closed contour) without edges shorter than `edge`: the edge before one ends where it ended.
-fn collapse(path: &BezPath, edge: f64) -> BezPath {
+pub(super) fn collapse(path: &BezPath, edge: f64) -> BezPath {
     let mut segs: Vec<PathSeg> = Vec::new();
     let mut lead: Option<Point> = None; // where the contour began, when its first edges went
     for seg in path.segments() {
