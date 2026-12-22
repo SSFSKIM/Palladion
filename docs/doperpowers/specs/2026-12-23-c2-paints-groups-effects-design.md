@@ -4,7 +4,7 @@ Child of `C2` in `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md
 
 ## Purpose
 
-An author can light a flat illustration. Today every fill and stroke is one solid colour, so a sky is a stack of bands, a lamp has no glow, a card has no shadow, and a character cannot fade as one object. After this, a 2D scene can use gradients, grain and pictures as paint; group things so that they fade, clip, mask or blend as one; and use soft shadows, glows and blurs. The finished video takes no longer to make than it does now.
+An author can light a flat illustration. Today every fill and stroke is one solid colour, so a sky is a stack of bands, a lamp has no glow, a card has no shadow, and a character cannot fade as one object. After this, a 2D scene can use gradients and pictures as paint; add light to what is below, or darken it; group things so that they fade, clip or mask as one; and use soft shadows, glows and blurs. `~/.local/share/palladion-illustration-target/png/overview.png` shows three scenes as the engine can draw them now and as they should look. The finished video takes no longer to make than it does now.
 
 That last point is affordable for a measured reason. On the four reference films the new 2D function leaves the L4's GPU about 85% idle at 4K, and the finished file waits for the video encoder. Picture quality can use that time.
 
@@ -13,13 +13,14 @@ That last point is affordable for a measured reason. On the four reference films
 - [x] (2026-12-22) Draft read by `C12` (contracts) and by `C2-shapes-svg` (importer and schema, with the count below); both folded in.
 - [x] (2026-12-22) Read by `N5` against its code: a set of fragments a level, a kernel for tiles with groups, windows for the coarse pictures; folded in.
 - [ ] Read by the 3D view (paints on cards).
+- [x] (2026-12-22) The three target frames drawn, today and target, and each family left out in turn.
 - [ ] The owner's answers: the scope of the inside-pixel rule (section "Contracts this touches"), the default interpolation of a gradient, the default light in which a glow spreads.
 - [ ] Architectural review.
 - [ ] `N5` on `main` (46th landing), which this waits for.
 
 ## Acceptance
 
-1. **The target pictures are drawn.** Three frames (`~/.local/share/palladion-illustration-target/`, committed as scenes under `examples/` when they render) come out of `palladion master` as authored, in motion, and the owner accepts them beside the target pictures. Two imported Commons files join them, read from `S2`'s manifest and not committed: `Anime_Girl.svg`, a finished character with 347 blurs from very narrow to wide, and `Saltwater_Limpet_Diagram-en.svg`, the worst count, with 600 narrow blurs of which 467 sit under a clip. They wait for the importer.
+1. **The target pictures are drawn.** Three frames (`~/.local/share/palladion-illustration-target/`: a landscape at dusk, the inside of a cell, a calculus lesson; committed as scenes under `examples/` when they render) come out of `palladion master` as authored, in motion, and the owner accepts them beside the target pictures. Two imported Commons files join them, read from `S2`'s manifest and not committed: `Anime_Girl.svg`, a finished character with 347 blurs from very narrow to wide, and `Saltwater_Limpet_Diagram-en.svg`, the worst count, with 600 narrow blurs of which 467 sit under a clip. They wait for the importer.
 2. **Against a reference.** Every feature agrees with an independent renderer on small fixtures within a tolerance registered before the first comparison, and `C2`'s in-scope `resvg` categories (`paint-servers`, `masking`, and `structure`'s groups) pass at the rate that plan states.
 3. **No seams.** Shapes that share an edge show no background between them inside a faded group, under a clip whose edge runs along theirs, and across the edge of an unfiltered group. The fixture on which one colour per pixel gets 94,644 pixels wrong gets none wrong here.
 4. **A glow holds still.** A glow or shadow that moves, turns or grows with its object, or under a camera push, is not blurred again and does not shimmer: along a slow pan its picture, shifted back, differs by at most one code of 255 from the first frame's.
@@ -45,6 +46,18 @@ That last point is affordable for a measured reason. On the four reference films
 | Blend modes | none | 3 |
 
   In the Commons files blurs are narrow and many: 0.14% of the picture's height at the median (1.5 pixels at 1080p), 15 a file at the median, 347 at the 90th percentile. In the Fluent files they are wide and few: 0.8% at the median, 3% at the 90th percentile, 7 and 17 a file. Nine in ten filtered groups in the first set, and seven in ten in the second, hold a single path.
+- **What each family adds, on the three target frames.** Each was drawn again without one family, with the best stand-in today's engine has. The figure is the mean distance from the target in OKLab, times 100; the order by eye is the one to build by, because the figure follows overall tone.
+
+| Left out | Landscape | Cell | Calculus | By eye |
+|---|---|---|---|---|
+| Gradients | 6.3 | 6.5 | 3.4 | first in the first two: without them a sky is a striped poster and a body has no volume |
+| Soft effects | 1.1 | 2.5 | 1.7 | first in the lesson, whose glowing curve nothing else gives; second in the cell |
+| Blend modes | 2.6 | 5.0 | 1.1 | second in the landscape: screen is what makes the sun look hot |
+| Grain | 0.7 | 0.3 | 0.1 | fourth or last |
+| Group opacity | 0.2 | 0.0 | 0.2 | last in stills; it matters when things fade |
+| All of them (today's engine) | 9.9 | 9.0 | 4.8 | |
+
+  The frames hold 77 to 490 gradients, 18 to 148 blurs (nine in ten at σ under 12 pixels at 1080p, the widest 60), 42, 3 and 2 clipped groups, and nesting to 2. Blend modes sit on single shapes almost always: 206 uses of screen, 83 of multiply, 40 of soft light. Most round glows are a radial gradient in screen, with no blur. The conic gradient is used twice, and both uses have a near substitute.
 - The root spec (`I4`) composites overlays in sRGB-encoded values and allows linear-light blending as a per-group option.
 
 ## Design
@@ -82,7 +95,7 @@ A picture that reaches far beyond the frame, such as a blurred background under 
 
 *The alternative, a full-size picture blurred for each frame,* is `S1`'s, and is the 3 to 4 ms above.
 
-**Reading it.** The shader addresses cells by the picture's own whole numbers and interpolates by itself, with a quadratic B-spline over 3 × 3 cells; a hardware sampler rounds by where the picture lies in a shared texture. The spline and the cell widen the blur by a known amount, which the kernel's σ gives back. On a computed edge, bar and thin line at full contrast the result is within 0.9 of a code of 255 of the ideal Gaussian; bilinear reading of the same picture is within 1.9.
+**Reading it.** The shader addresses cells by the picture's own whole numbers and interpolates by itself, with a quadratic B-spline over 3 × 3 cells; a hardware sampler rounds by where a picture lies in memory. A tile loads the cells it covers once, which is under two loads a pixel. The spline and the cell widen the blur by a known amount, which the kernel's σ gives back. On a computed edge, bar and thin line at full contrast the result is within 0.9 of a code of 255 of the ideal Gaussian; bilinear reading of the same picture is within 1.9.
 
 **Narrow blurs.** Cells of σ/3 are finer than a pixel once σ is under 3 pixels, and most blurs in the rich files are. Cells are therefore doubled until one covers at least half an output pixel, so a narrow blur costs up to four times its area once, and then follows the camera until the scale has changed by two. A blur under about 0.4 of a pixel wide is narrower than its own reading and is not applied. *Provisional:* half a pixel, against one pixel or the output's own grid, is chosen on the imported targets.
 
@@ -102,8 +115,6 @@ A picture that reaches far beyond the frame, such as a blurred background under 
 
 A group may carry several effects in order, and opacity beside them: they are draws in one group. A blurred group may hold another, one level deeper. An SVG filter's region, a hard rectangle that can cut a blur short, is the shape of the draw that shows the picture, and a clip on its input.
 
-*Adding light* is a blend mode of its own (`plus`): colour without alpha. The overlay's stored form can hold it, so a glow also adds over a 3D scene.
-
 **Motion blur.** At eight shutter steps a moving glow is one picture read at eight places. Steps at the same place join by hash, as the overlay's sections do.
 
 **The definition is this method,** with its rounding, not the ideal Gaussian. The difference against the ideal is registered with the other tolerances.
@@ -112,25 +123,29 @@ A group may carry several effects in order, and opacity beside them: they are dr
 
 A paint maps a pixel's centre to a coordinate, and the coordinate to a colour.
 
-- **Kinds in the first version:** solid; gradients, linear, radial (with a focal point and radius) and conic; a picture (the blurred ones first, an author's raster images on the same path); and grain. Spread is pad, reflect or repeat.
+- **Kinds in the first version:** solid; gradients, linear and radial (with a focal point and radius); and a picture, the blurred ones first, an author's raster images on the same path. Spread is pad, reflect or repeat.
 - **Every choice about colour ends before the GPU.** Interpolating in encoded sRGB, linear light or OKLab, premultiplied or not, is resolved into one list of places and premultiplied encoded colours, straight between them, with as many as keep it within a quarter of a 10-bit code of the chosen curve. Two entries at one place are a hard stop, which a table of even steps would smear. The step is an edge and is averaged over the pixel like one. The kernel has one way to read the list. A new interpolation space is then a change on the CPU alone.
-- **A gradient's coordinate is computed in the function's pinned integer arithmetic,** the square root and the angle included, so the CPU and GPU executors agree and may take turns within a video.
+- **A gradient's coordinate is computed in the function's pinned integer arithmetic,** the square root included, so the CPU and GPU executors agree and may take turns within a video.
 - **Opaque** means that every colour of the list is opaque, and is the one fact about paint the tile record keeps, as today.
 - **A tile wholly inside a gradient** is no longer one value. Such tiles have a list of their own: every pixel stored, no coverage read. A sky over a whole 4K frame should cost at most 0.45 ms on the L4.
 - **A gradient on a stroke** is the same paint on the stroke's outline.
-- **Grain is a function of the place in the object's space and a seed,** and by default not of time. Grain that changes every frame makes every row of every frame different, so nothing can be held, repeated or encoded in strips. It stays available, by name.
+- **Later, on the same record:** grain and the conic gradient. Grain is a function of the place in the object's space and a seed, and by default not of time. Grain that changes every frame makes every row of every frame different, so nothing can be held, repeated or encoded in strips; it would be available by name.
 
 Values are kept at more than 8 bits up to the output, so whether a dark gradient shows bands is decided there: a dither and 10-bit output are measured beside this work (`C12` design, 4.14, item 2).
 
-### 4. Blurred pictures live in a store, and one node a level fills it **[binding — host time, and `NX6`]**
+### 4. A blend mode belongs to a draw or to a group **[binding — the draw's record, and what an overlay can hold over 3D]**
 
-- **Each picture, or block of one, is an entry of its own,** named by its content, σ and light, in textures the engine shares. It is not a node's product: a product is immutable and keyed whole, so one moving shadow would redraw the fifty beside it.
+The walk has the colour below at hand, so a blend mode on a draw is another line in the kernel and needs no group. The first version has `normal`, `plus` (light added, colour without alpha), `screen`, `multiply`, `darken`, `lighten`, `overlay` and `soft-light`. A draw that blends is never opaque.
+
+**Over a 3D scene.** `normal`, `plus`, `screen` and `multiply` only scale what is below and add to it, each channel by itself: *out = colour + pass × below*. An overlay that stores how much of the scene each of the three channels lets pass, in place of one alpha, is therefore exact for these four over any backdrop, at every 3D sample. `normal` and `plus` fit today's stored form. `screen` and `multiply` over 3D wait for the wider one, which only frames that use them would pay for. The others depend on the backdrop itself and stay refused there.
+
+### 5. Blurred pictures live in a store, and one node a level fills it **[binding — host time, and `NX6`]**
+
+- **Each picture, or block of one, is an entry of its own,** named by its content, σ and light. It is not a node's product: a product is keyed whole, so one moving shadow would redraw the fifty beside it.
 - **One node a nesting level draws what the frame lacks,** all its missing pictures together, and they are blurred together. A frame with 50 new shadows adds the same handful of passes as one with a single shadow, and a frame that lacks nothing adds none.
-- **Entries follow the loop's rules** (`B5`): pinned at lookup, released when their reader completes, visible to others after the frame's last accepted verdict. No frame waits for another's entry; it draws its own copy, with the same bytes.
-- **A full store never fails a frame.** Its size is fixed when the engine is made. A picture that finds no room is drawn for its frame alone. The cells a frame needs at worst are counted on the CPU before recording, and the loop admits it by that count.
-- This is `N5`'s open request `D`, a store for kept coverage, with many small entries in place of one large one. `N3` designs one form for both.
+- **The store is `N3`'s** ("Kept entries (request `D`)" in its plan; it can take `N5`'s kept coverage later, which that child no longer asks for). A frame writes what it makes into one page that never changes afterwards; only pages whose frame ended clean are found; nobody waits for another frame's entry; an entry that finds no room is made for its frame alone, with the same bytes. So a full store never fails a frame, and the loop knows its bound. An entry is bytes, 16 bits a channel, and a block carries the border cells its reader needs.
 
-### 5. What changed, and where it can reach
+### 6. What changed, and where it can reach
 
 A blurred picture is shown by a draw with a shape, so its tiles name the rows it changes as any draw's do, and `N5`'s list of changed rows needs no second function. A tile's name takes in each draw's paint: a gradient by its list, a blurred picture by its content's name, and a group's begin and end by their values.
 
@@ -141,7 +156,8 @@ The shape must be large enough. It is the content's bounds widened by the kernel
 - **The package schema** takes the agreed shape and the next free number (40). The frame description gains, by value: paints, stop lists, groups with clip, mask, opacity, blend and isolation, and blurred uses. A blurred group's content is given in the group's own space with the group's map beside it, so the name of its picture holds no camera and no placement. An absent field means today's behaviour, with today's hashes.
 - **`N5`'s tile record:** the extension words, group entries, and a new record version. A tile without groups costs one flags word, as now.
 - **`I4`, the match between an overlay's edge and the 3D samples inside a pixel** (the owner's open question, the `C12` design's section 9, item 6a). Groups, clips and blends keep it. A blurred picture gives one alpha a pixel; it changes so slowly there that the four positions read the same value to well under a code. The rule asked of the owner is the general one, together with motion blur: *an overlay's edge matches the 3D samples inside a pixel wherever both still have samples. A pass that turns either into one value a pixel ends the match there, and only on the pixels that pass really changes.*
-- **Blending with what is under the overlay.** In a frame without 3D, the background colour counts as the lowest layer, so `multiply` acts on it as an author expects. Over a 3D scene, `normal` and `plus` are exact. The other modes would need the scene's own pixels; the first version refuses them there by name.
+- **Blending with what is under the overlay.** In a frame without 3D, the background colour counts as the lowest layer, so `multiply` acts on it as an author expects. Over 3D, section 4 says which modes are exact.
+- **The overlay's stored form (`Y5`)** may gain the wider member of section 4. It is named here so that no reader assumes one alpha for good.
 
 ## Outside the first version
 
@@ -152,17 +168,18 @@ Refused by name, each with the place where it attaches:
 - **Groups on a card in the 3D world:** need the card drawn to a picture first. Gradients and blurred pictures on a card are paints, which the 3D view reads by the same definition.
 - **Turbulence** (`feTurbulence`): SVG defines it exactly, and the grain here is not it.
 - **A filter on a clip's own shapes.** A filtered group inside a clipped one is in the first version.
-- **Blend modes over 3D** other than `normal` and `plus`: the one-step output pass has the scene's samples and could apply them.
-- **Animated grain in strips,** and **patterns** (a picture paint with repeat, once an author's images are in).
+- **`screen` and `multiply` over 3D,** until the overlay's wider form exists, and every other blend mode over 3D for good unless a pass with the scene's samples applies it.
+- **Grain, the conic gradient, and patterns** (a picture paint with repeat, once an author's images are in).
+- **The blend modes** not named in section 4 (`color-dodge`, `color-burn`, `hard-light`, `difference`, `exclusion`, and the four of hue and saturation): each is one more line when a scene asks.
 
 ## Children
 
-The count puts gradients first and soft effects second, and the soft effects need no groups. What each adds to the target pictures goes here before the review.
+The target frames and the count agree on gradients first and soft effects next. Blend modes come with the paints, because they are a field of the draw and give most round glows without any blur. After P, B and G are independent: B works in the front passes and a store, G in the compose kernel.
 
-- **P: paints.** Gradients on fills and strokes, grain, the tables, the schema's paint part, the same on cards. *Closes when* the paint fixtures pass on both executors and both GPUs, a frame where only paint changes draws no coverage, and the four films are no slower.
-- **B: blurred pictures.** The coarse drawing, the Gaussian, the store, the picture paint, `plus`, the recipes' rows and regions. *Blocked by* P's paint record; it does not need G. *Closes when* acceptance 4 holds and the target scenes' speed is reported.
-- **G: groups.** The stack, clips, masks, opacity, blend modes, the folds. *Blocked by* nothing in P but shares the compose shader with it, so one accountable owner takes both or they agree on the entry layout first. *Closes when* acceptance 3 and 6 hold, with nesting past three levels in the fixtures.
-- **I: raster images as paint,** colour-managed from their tags. *Blocked by* B's picture paint.
+- **P: paints and blend modes.** Linear and radial gradients on fills and strokes, the lists of colours, blend modes on a draw, the tiles inside a gradient, the schema's paint part, the same gradients on cards. *Closes when* the paint fixtures pass on both executors and both GPUs, a frame where only paint changes draws no coverage, and the four films are no slower.
+- **B: blurred pictures.** The object's grid, windows in the front passes, the Gaussian, `N3`'s kept entries with this as their first client, the picture paint, the recipes. *Blocked by* P's paint record; it needs nothing of G. *Closes when* acceptance 4 holds and the target scenes' speed is reported.
+- **G: groups.** The levels, clips, masks, opacity, a group's blend mode, the folds, the kernel for tiles that hold a group. *Blocked by* P, whose entry layout it extends. *Closes when* acceptance 3 and 6 hold, with nesting past three levels in the fixtures.
+- **I: raster images as paint,** colour-managed from their tags, then grain, patterns and the conic gradient. *Blocked by* B's picture paint.
 - **Whole:** the target scenes in `examples/`, speed rows on the L4 and the mini, the owner's look at them.
 
 `C2-shapes-svg` maps imported files onto the same records; the SDK's entries follow the owner's order for `C2`.
