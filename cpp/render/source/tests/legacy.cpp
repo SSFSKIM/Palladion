@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <iostream>
 #include <numeric>
@@ -26,6 +27,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/render/delegate/delegate.h"
 #include "rate.h"
+#include "resources.h"
 
 namespace dl = palladion::render::delegate;
 namespace frame = palladion::render::frame;
@@ -118,16 +120,27 @@ std::string_view validation_level(const rhi::Caps& caps) {
 }
 
 struct Stats {
-  std::uint64_t gpu_ns = 0;
+  std::uint64_t gpu_ns = 0;   // drawing and copying
+  std::uint64_t copy_ns = 0;  // copying alone; untimed copies are counted at the timed ones' mean
+  std::size_t copies_timed = 0;
   std::uint32_t retries = 0;
+  dl::RenderStats frames;
+  rate::DriverMemory memory;  // during the measured stream
+  std::string threads = "[]";
 };
 
+// How a frame equal to the one before it is made. Every frame is delivered.
+enum class Held { Drawn, Reused };
+
 Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
-             std::span<const std::int64_t> frames, rate::Capture& capture, bool profile) {
+             std::span<const std::int64_t> frames, rate::Capture& capture, bool profile, media::VideoFormat format,
+             Held held) {
   auto& device = delegate.device();
   const auto& settings = *delegate.preset().table.settings;
   media::RawSinkOptions options;
-  options.format = {settings.output_width, settings.output_height, {30, 1}};
+  if (format.width != settings.output_width || format.height != settings.output_height)
+    throw std::logic_error("sink and preset sizes differ");
+  options.format = format;
   options.layout = media::FrameLayout::Rgba8;
   options.buffers = 4;
   std::size_t delivered = 0;
@@ -141,37 +154,50 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
   if (!sink) throw std::runtime_error("legacy RGBA8 sink: " + error);
 
   Stats stats;
-  std::vector<rhi::SubmitSerial> copies(profile ? frames.size() : 0);
-  std::size_t read = 0;
-  // Only read copies drained by the sink. Two submissions per frame: collect
-  // long profiles in batches before 256 later submissions evict a timestamp.
+  // The device keeps the timestamps of the last 256 submissions that wrote any. A drawn frame's
+  // are read only when the delegate finishes it, after every copy of the still stretch before it.
+  // So time only a stretch's first copies: the frames in flight behind it then keep theirs.
+  constexpr std::size_t kTimedPerStretch = 32;
+  struct Copy {
+    std::size_t position;
+    rhi::SubmitSerial serial;
+  };
+  std::deque<Copy> copies;
+  std::size_t stretch = 0;  // copies since the last drawn frame, its own included
+  // Only read copies drained by the sink, in batches of fewer than the device keeps.
   const auto read_copies = [&] {
-    while (read < delivered) {
+    while (!copies.empty() && copies.front().position < delivered) {
       std::array<std::uint64_t, 2> ns{};
-      const auto serial = copies.at(read++);
-      if (device.lastSubmitted() - serial >= 256 || !device.readTimestamps(serial, ns) || ns[1] < ns[0])
+      if (!device.readTimestamps(copies.front().serial, ns) || ns[1] < ns[0])
         throw std::runtime_error("missing legacy RGBA8 copy timestamps");
-      stats.gpu_ns += ns[1] - ns[0];
+      copies.pop_front();
+      stats.copy_ns += ns[1] - ns[0];
+      ++stats.copies_timed;
     }
   };
   std::size_t next = 0;
   const auto deliver = [&](const dl::FrameResult& f) {
-    if (!f.rendered || next >= frames.size() || f.frame != frames[next] || !f.output || !f.output->target)
+    // A reused frame's output is the target of the frame it repeats: copy it
+    // again, as any raw consumer of the delegate has to, but count no draw.
+    const bool repeated = held == Held::Reused && f.source == dl::FrameSource::Reused && f.repeats < 0;
+    if ((!f.rendered && !repeated) || next >= frames.size() || f.frame != frames[next] || !f.output || !f.output->target)
       throw std::runtime_error("unexpected legacy frame or target");
     const auto& s = f.output->stats;
-    stats.retries += s.renders - 1;
-    if (profile) {
+    if (!repeated) stats.retries += s.renders - 1;
+    if (profile && !repeated) {
       if (s.renders != 1) throw std::runtime_error("legacy profile excludes retries: frame rendered again");
       if (s.gpu_time != frame::GpuTime::Measured) throw std::runtime_error("missing legacy frame timestamps");
       stats.gpu_ns += s.gpu_ns;
     }
+    stretch = repeated ? stretch + 1 : 1;
+    const bool timed = profile && stretch <= kTimedPerStretch;
     auto* enc = device.beginCommands();
     if (!enc) throw std::runtime_error("legacy copy encoder unavailable");
     bool ok = false, bracket = true;
     try {
-      if (profile) bracket = enc->writeTimestamp() == 0;
+      if (timed) bracket = enc->writeTimestamp() == 0;
       ok = sink->record(*enc, *f.output->target);
-      if (profile) bracket = enc->writeTimestamp() == 1 && bracket;
+      if (timed) bracket = enc->writeTimestamp() == 1 && bracket;
     } catch (...) {
       device.submit(enc);  // Only submit ends the encoder.
       throw;
@@ -179,36 +205,54 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
     const auto serial = device.submit(enc);
     if (!ok) throw std::runtime_error(sink->error());
     sink->submitted(serial);
-    if (profile) {
+    if (timed) {
       if (!bracket) throw std::runtime_error("legacy RGBA8 copy timestamps unavailable");
-      copies[next] = serial;
-      if (delivered - read >= 100) read_copies();
+      copies.push_back({next, serial});
+      if (copies.size() >= 100) read_copies();
     }
     ++next;
   };
+  const auto memory = rate::driver_memory();
+  const auto threads = profile ? rate::threads() : std::vector<rate::Thread>{};
   capture.start();
-  dl::render_frames(delegate, package, frames, deliver, /*entity=*/false, /*reuse=*/false);
+  stats.frames = dl::render_frames(delegate, package, frames, deliver, /*entity=*/false, held == Held::Reused);
   if (!sink->finish()) throw std::runtime_error(sink->error());
   capture.stop();
+  if (profile) stats.threads = rate::threads_json(threads, rate::threads());
+  const auto used = rate::driver_memory();
+  stats.memory = {used.allocations - memory.allocations, used.frees - memory.frees, used.bytes - memory.bytes};
   capture.check();
+  if (stats.frames.rendered + stats.frames.reused != frames.size() || stats.frames.cached)
+    throw std::runtime_error("legacy frames neither drawn nor reused");
   if (!valid || next != frames.size() || delivered != frames.size())
     throw std::runtime_error("incomplete legacy RGBA8 stream");
-  if (profile) read_copies();
+  if (profile) {
+    read_copies();
+    if (!copies.empty() || !stats.copies_timed) throw std::runtime_error("unread legacy RGBA8 copy timestamps");
+    const double mean = double(stats.copy_ns) / double(stats.copies_timed);
+    stats.copy_ns += std::uint64_t(mean * double(frames.size() - stats.copies_timed));
+    stats.gpu_ns += stats.copy_ns;
+  }
   return stats;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) try {
-  const std::string mode = argc == 9 ? argv[8] : "";
-  if (argc != 8 && (argc != 9 || (mode != "verify" && mode != "rate" && mode != "profile"))) {
+  const std::string mode = argc >= 9 ? argv[8] : "";
+  // A row makes this a whole-video run: any frame rate, a start at frame
+  // zero, and a small ring of host frames instead of all of them.
+  const std::string row = argc == 10 ? argv[9] : "";
+  if ((argc != 8 && argc != 9 && argc != 10) ||
+      (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile") ||
+      (argc == 10 && row != "draw" && row != "reuse")) {
     std::cerr << "usage: " << argv[0]
-              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile]\n";
+              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile [draw|reuse]]\n";
     return 2;
   }
-  constexpr std::uint32_t warm = 6;
+  constexpr std::uint32_t warm = 6, ring = 16;
   const std::int64_t first = number(argv[3], "FIRST_FRAME", true);
-  if (!mode.empty() && first < warm) throw std::runtime_error("need six preceding warm frames");
+  if (!mode.empty() && row.empty() && first < warm) throw std::runtime_error("need six preceding warm frames");
   const auto count = number(argv[4], "COUNT");
   const auto width = number(argv[5], "WIDTH"), height = number(argv[6], "HEIGHT");
   const auto steps = number(argv[7], "SHUTTER_STEPS");
@@ -218,7 +262,10 @@ int main(int argc, char** argv) try {
   for (const auto& d : diagnostics.items()) std::cerr << d.to_json() << '\n';
   if (!package || diagnostics.has_errors()) throw std::runtime_error("cannot open built package");
   const auto* fps = package->container().package()->frame_rate();
-  if (!fps || fps->den() <= 0 || fps->num() % 30 != 0 || fps->num() / 30 != fps->den())
+  if (!fps || fps->den() <= 0 || fps->num() <= 0 || fps->num() > UINT32_MAX ||
+      fps->den() > UINT32_MAX)
+    throw std::runtime_error("package has no frame rate");
+  if (row.empty() && (fps->num() % 30 != 0 || fps->num() / 30 != fps->den()))
     throw std::runtime_error("expected a 30 fps package");
   if (first + count > package->frame_count()) throw std::runtime_error("frame range outside package");
   std::vector<std::int64_t> frames(count);
@@ -283,12 +330,20 @@ int main(int argc, char** argv) try {
       // setting for the report only, without overriding the daemon defaults.
       if (!workers) workers = std::max(1u, std::thread::hardware_concurrency());
       // As in the loop: both captures are allocated before warm-up and live through the measured stream.
-      capture.emplace(count, width, height, mode != "verify");
-      rate::Capture warmup(warm, width, height, false);
-      std::array<std::int64_t, warm> preceding;
-      std::iota(preceding.begin(), preceding.end(), first - warm);
-      stream(delegate, *package, preceding, warmup, false);
-      stats = stream(delegate, *package, frames, *capture, opts.profile);
+      // A whole video starts at zero: warm up on its own first frames.
+      const auto warming = row.empty() ? warm : std::min<std::uint32_t>(warm, package->frame_count());
+      const auto held = row == "reuse" ? Held::Reused : Held::Drawn;
+      const media::VideoFormat format{
+          width, height, {static_cast<std::uint32_t>(fps->num()), static_cast<std::uint32_t>(fps->den())}};
+      capture.emplace(count, width, height, mode != "verify", row.empty() ? 0 : ring);
+      rate::Capture warmup(warming, width, height, false);
+      std::vector<std::int64_t> preceding(warming);
+      std::iota(preceding.begin(), preceding.end(), std::max<std::int64_t>(0, first - warm));
+      stream(delegate, *package, preceding, warmup, false, format, Held::Drawn);
+#ifndef __APPLE__
+      if (!rate::driver_memory().allocations) throw std::runtime_error("driver allocations are not being counted");
+#endif
+      stats = stream(delegate, *package, frames, *capture, opts.profile, format, held);
     }
   }
   // Drain feedback after the renderer is gone; the callback also covers device teardown.
@@ -297,9 +352,19 @@ int main(int argc, char** argv) try {
   if (errors || failed) throw std::runtime_error("GPU errors: refusing legacy frames");
   if (output)
     output->publish();
-  else
+  else {
+    std::string extra;
+    if (!row.empty())
+      extra = ",\"row\":\"" + row + "\",\"drawn\":" + std::to_string(stats.frames.rendered) +
+              ",\"reused\":" + std::to_string(stats.frames.reused) +
+              ",\"copy_gpu_ns\":" + std::to_string(stats.copy_ns) +
+              ",\"copies_timed\":" + std::to_string(stats.copies_timed) +
+              ",\"driver_allocations\":" + std::to_string(stats.memory.allocations) +
+              ",\"driver_frees\":" + std::to_string(stats.memory.frees) +
+              ",\"driver_bytes\":" + std::to_string(stats.memory.bytes) + ",\"threads\":" + stats.threads;
     capture->write(argv[2], mode, "legacy", package->container().package_hash.hex(), adapter, slots, workers,
-                   stats.gpu_ns, stats.retries);
+                   stats.gpu_ns, stats.retries, extra);
+  }
   return 0;
 } catch (const std::exception& e) {
   std::cerr << "legacy: " << e.what() << '\n';
