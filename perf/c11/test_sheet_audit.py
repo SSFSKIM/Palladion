@@ -1,4 +1,6 @@
 """What a client can review, not how quickly the daemon returns."""
+import json
+
 import numpy as np
 import pytest
 
@@ -59,6 +61,13 @@ def test_chapter_cells_can_move_without_new_content_or_miss_a_new_frame():
     hidden = audit.repair(a, a2)
     assert hidden["novel_positions"] == 1
     assert hidden["different_cells"] == hidden["novel_cells"] == 0
+
+
+def test_an_edited_archive_is_refused(monkeypatch):
+    rows = audit.recorded()
+    monkeypatch.setattr(audit.gzip, "decompress", lambda _: json.dumps(rows[1:], separators=(",", ":")).encode())
+    with pytest.raises(ValueError, match="not the recorded"):
+        audit.recorded()
 
 
 def test_frozen_panel_replays_every_selected_pair():

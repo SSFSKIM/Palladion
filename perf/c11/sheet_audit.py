@@ -4,6 +4,7 @@ One CPU sample, 1080p composited RGB -> 480x270. Not GPU sheet bytes or latency.
 """
 import argparse
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -118,9 +119,14 @@ def score(row):
     return report
 
 
+RECORD = "7340ad4fc9bde7144370516fd922122ab1ecbbd5ad1b78805ce06df64b6aad8a"
+
+
 def recorded():
     path = Path(__file__).with_name("sheet-audit.json.gz")
-    return json.loads(gzip.decompress(path.read_bytes()))
+    raw = gzip.decompress(path.read_bytes())
+    require(hashlib.sha256(raw).hexdigest() == RECORD, "not the recorded panel")
+    return json.loads(raw)
 
 
 if __name__ == "__main__":
