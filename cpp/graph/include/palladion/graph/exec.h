@@ -560,7 +560,8 @@ struct FitContext {
   /// Whether no compute pass of it is above the hard ceiling at its finest chunk; the first that is, is recorded.
   bool within(std::span<const Count> promised) const;
   /// Whether a figure of the executable's own is within its own limit; recorded, by the figure's name, where it is not.
-  /// For a device whose class holds no ceiling.
+  /// Any figure and any limit: work on a device whose class holds no ceiling, or, at a limit of 0, content it is not
+  /// made for.
   bool within(std::string_view figure, std::uint64_t promised, std::uint64_t limit) const;
   /// What `within` last recorded. The refusal of a frame no member fits gives it, so a check that answers no records one
   /// first; a bare no is the check's own error (a Defect).
@@ -789,15 +790,18 @@ struct Executable {
   /// input once a unit's recycling and reuse are settled, and only for an input the lowering may grant (a recycled
   /// product whose ids are not demanded; Unit::needed). Read of an implementation only: a fused form is never asked.
   std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
-  /// Optional: whether it can run this frame within the device's dispatch limits. Asked while the node is first needed,
-  /// before the resolver is asked for its product (so on a hit too) and before anything is sized, once per fragment the
-  /// frame may record of it (without its ids and with them): so pure and cheap. No, with the figure and the limit it is
-  /// above (FitContext::within): another member of the group is picked, or the fused form is not taken; with no member left, a frame that must produce the node is refused by name
-  /// (Refusal::Kind::DispatchBound), and a stored product, or a fused form that fits, still serves it. Yes is a promise,
-  /// so it is answered from upper bounds: refused at those limits afterwards, by the cut or in parts on apple_tile
-  /// (Instance), the frame ends with a Defect that names the executable, and so it does where a judge reports more than
-  /// was promised. None: it always fits. Where any member of a group a fused form replaces has a check, the form has
-  /// one too, since it stands in for them (Registry::add_fused); one that always fits says so.
+  /// Optional: whether it can run this frame: within the device's dispatch limits, and within any limit of its own, such
+  /// as none of a kind of content it is not made for (then another member of its group takes the frames it does not).
+  /// Asked while the node is first needed, before the resolver is asked for its product (so on a hit too) and before
+  /// anything is sized, once per fragment the frame may record of it (without its ids and with them): so pure and cheap.
+  /// No, with the figure and the limit it is above (FitContext::within): another member of the group is picked, or the
+  /// fused form is not taken; with no member left, a frame that must produce the node is refused by name
+  /// (Refusal::Kind::DispatchBound), and a stored product, or a fused form that fits, still serves it. Yes is a promise
+  /// of the dispatch limits, whatever else the check looks at, so it is answered from upper bounds: refused at those
+  /// limits afterwards, by the cut or in parts on apple_tile (Instance), the frame ends with a Defect that names the
+  /// executable, and so it does where a judge reports more than was promised. None: it always fits. Where any member a
+  /// fused form may stand in for has a check (the one a link names, or any of the group), the form has one too
+  /// (Registry::add_fused); one that always fits says so.
   std::function<bool(const FitContext&)> fits;
   std::function<void(RecordContext&)> record;                      // none: each pass opened as declared and ended
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;

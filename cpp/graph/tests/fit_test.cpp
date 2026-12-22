@@ -357,6 +357,26 @@ TEST(Fit, WithNoCeilingOnlyALimitOfTheExecutablesOwnRefuses) {
   EXPECT_TRUE(heavy.make().instance) << "4,000 s in a dispatch, and the class holds no ceiling";
 }
 
+// A limit of 0 is a member not made for a kind of content: it is dropped for a frame that has any and another member of
+// the group is picked, and with no other the refusal names the figure and both values.
+TEST(Fit, ALimitOfZeroKeepsAMemberToTheFramesItIsMadeFor) {
+  const auto opaque = [](const FitContext& c) { return c.within("translucent draws", c.nodes[0]->params[1].u, 0); };
+  for (const bool other : {true, false})
+    for (const std::uint32_t draws : {0u, 3u}) {
+      Fit w(DeviceClass::VulkanCore, job_checks(opaque, other ? Check(yes) : Check(opaque)));
+      Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, draws)}}));
+      const Instantiated in = f.make();
+      if (draws && !other) {
+        refused(in, Refusal::Kind::DispatchBound, f.node("t.job"),
+                {"implementation 'job.whole': translucent draws is promised at 3, above its own limit of 0", "implementation 'job.cut'"});
+        continue;
+      }
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(f.picked(*in.instance, "t.job"), draws ? "job.cut" : "job.whole");
+      EXPECT_EQ(w.of("choose").size(), draws ? 0u : 1u);
+    }
+}
+
 // A promise that leaves out a count its passes are priced by is the check's own error, whatever it answers.
 TEST(Fit, APromiseThatCannotBePricedIsADefect) {
   const auto nothing = [](const FitContext& c) {

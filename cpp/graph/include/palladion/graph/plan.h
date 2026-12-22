@@ -243,9 +243,10 @@ struct Refusal {
     /// A unit's finest chunk exceeds what its class may run: a compute dispatch above its class's hard ceiling
     /// (hard_dispatch_ns) at the finest cut its axis allows, or on apple_tile a regional work in parts the time rule
     /// would cut; or a node that has to be produced and none of whose members says it fits (Executable::fits; the
-    /// figures are the first member's, 0 where it holds a limit of its own): cured only by a cut axis or another preset,
-    /// never by a retry; the loop fails the position by name and stops the job. An executable that said it fits is
-    /// refused at these limits as a Defect, with the same figures.
+    /// figures are the first member's, 0 where it holds a limit of its own, which need be no dispatch's: the text names
+    /// it). Cured only by a cut axis or another preset, or, where the limit is a member's own, by a member that takes
+    /// the frame; never by a retry; the loop fails the position by name and stops the job. An executable that said it
+    /// fits is refused at the dispatch limits as a Defect, with the same figures.
     DispatchBound,
     /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
     Unsizable,
