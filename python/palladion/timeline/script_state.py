@@ -323,6 +323,7 @@ class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
     def __init__(self, scene):
+        self.word_order = {}  # pairs whose order a read assumes from the intended word times
         self._occupants = None  # ownership graph, lazy until the first ordered replacement
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
@@ -699,14 +700,29 @@ class ScriptState:
             for k in u.writes:
                 writers.setdefault(k, []).append(i)
         order = Order(play, self._scene().core)
+        on_words = None
+
+        def before(a, b):
+            nonlocal on_words
+            if order.before(a, b):
+                return True
+            if not order.has_words or order.before(b, a):
+                return False
+            if on_words is None:
+                on_words = Order(play, order.core, on_words=True)
+            if not on_words.before(a, b):
+                return False
+            self.word_order[id(a), id(b)] = a, b
+            return True
+
         after: list[set] = [set() for _ in leaves]  # the leaves each one follows
         tangled: dict = {}
         for i, (x, ux) in enumerate(zip(leaves, uses)):
             for j in sorted({j for k in ux.writes | ux.above | ux.reads for j in writers.get(k, ()) if j != i}):
                 y, uy = leaves[j], uses[j]
-                if order.before(x.place, y.place):
+                if before(x.place, y.place):
                     after[j].add(i)
-                elif order.before(y.place, x.place):
+                elif before(y.place, x.place):
                     after[i].add(j)
                 elif ux.both_write(uy):
                     tangled.setdefault(id(x), (y, "both change one object and nothing says which comes first", ""))

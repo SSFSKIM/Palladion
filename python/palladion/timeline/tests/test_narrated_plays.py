@@ -5,6 +5,7 @@ Every place and time is checked against the built package."""
 
 from __future__ import annotations
 
+import inspect
 import random
 import re
 import warnings
@@ -404,3 +405,120 @@ def test_fading_an_object_nothing_showed_is_warned_of():
 
     (said,) = _warned(play)
     assert "takes away <Square key='a'>, which nothing showed before" in said and "scene.add(x)" in said, said
+
+
+# -- a word that arrived before its animation was free ------------------------------------------
+def test_late_word_keeps_end_references_and_the_next_word(narrated, pld_ir):
+    s, voice = narrated()
+    word = voice.cue("one")
+    run = P.Wait((.7, 5), key="lead")
+    show = P.FadeIn(P.Square(), run_time=.2, key="show")
+    show.at(word + .4)
+    line = inspect.currentframe().f_lineno - 1
+    s.play(voice, P.Sequential(run, show, P.Wait(.2, key="last").at(word + 1.2)),
+           P.Wait(.3, key="next").at(show.end))
+    with pytest.warns(UserWarning, match="one") as messages:
+        r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
+    assert len(messages) == 1 and messages[0].lineno == line
+    said = str(messages[0].message)
+    assert all(w in said for w in ("0.3 s", "lead", "show", "run_time")), said
+    spans = {name: (start, end) for name, start, end in pld_ir.spans()}
+    assert spans["lead"] == (0, 7) and spans["show"] == (7, 9)
+    assert spans["next"] == (9, 12) and spans["last"] == (12, 14)
+
+
+def test_end_can_be_late_but_the_window_still_holds(narrated, pld_ir):
+    s, voice = narrated()
+    s.play(voice, P.Wait((.8, 1), key="stretch").until(voice.cue("one") + .5))
+    with pytest.warns(UserWarning, match=r"until.*0.3 s"):
+        r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
+    assert ("stretch", 0, 8) in pld_ir.spans()
+
+
+def test_every_missed_word_and_short_window_on_one_run(narrated, needs_solver):
+    s, voice = narrated()
+    first = voice.cue("one")
+    s.play(voice, P.Sequential(P.Wait(1.2), P.FadeIn(P.Circle(), run_time=.2).at(first)),
+           P.Wait((.2, .4)).until(first + .9),
+           P.Sequential(P.Wait(3), P.Wait(.5, key="exit").at(voice.cue("two"))))
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert e.value.code == "TIMING_CONFLICT"
+    assert all(x in said for x in ("one", "two", "FadeIn", "1.2 s", "exit", "0.5 s", "run_time")), said
+    assert "cycle" not in said and "interval 'hold'" not in said
+
+
+def test_late_is_a_hard_limit_in_seconds_and_never_an_early_start(narrated, pld_ir):
+    s, voice = narrated()
+    first = voice.cue("one")
+    s.play(voice, P.Sequential(P.Wait(1), P.Wait(.2).at(first, late=.999),
+                               P.Wait(.1).at(first + 1.1, late=0)))
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert "0.999" in str(e.value) and "0.1 s" in str(e.value)
+    s, voice = narrated()
+    item = P.Wait(.2, key="answer").at(voice.cue("one"), late=1)
+    s.timeline = P.Parallel(voice, P.Sequential(P.Wait(1), item.copy()))
+    with pytest.warns(UserWarning, match="answer"):
+        r = pld_ir.build(s)
+    assert r.returncode == 0 and ("answer", 10, 12) in pld_ir.spans()
+
+
+def test_exact_cues_and_fitting_cues_build_identically(narrated, needs_solver):
+    def built(**kwargs):
+        s, voice = narrated()
+        first = voice.cue("one")
+        s.play(voice, P.Wait((.3, 1)).at(first + .2, **kwargs).until(first + 1, **kwargs))
+        return s.to_wire()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert built() == built(late=0) == built(late=2)
+
+
+def test_late_word_cannot_reverse_a_read_between_plays(narrated, pld_ir):
+    s, voice = narrated()
+    a = P.Square(key="shape")
+    s.add(a)
+    first = voice.cue("one")
+    x = a.animate(run_time=.3).shift(P.RIGHT).at(first + .2)
+    y = a.animate(run_time=.2).move_to((2., 1., 0.)).at(first + .5)
+    s.play(voice, P.Sequential(P.Wait(.6), x), y)
+    got = a.get_center()
+    np.testing.assert_allclose(got, (2, 1, 0), atol=1e-9)
+    s.wait(.2)
+    with pytest.warns(UserWarning, match="one"):
+        actual = _middle(Evaluated(pld_ir.exe, s, pld_ir.tmp).points("shape", -1))
+    np.testing.assert_allclose(actual, got, atol=1e-9)
+    assert not Order(s._plays[0], s.core).before(x, y)  # the two words alone no longer prove it
+
+
+def test_only_narration_cues_take_a_tolerance(narrated):
+    _, voice = narrated()
+    for pin in (P.Wait(1).at, P.Wait(1).until):
+        for t in (-1, float("inf"), float("nan"), True):
+            with pytest.raises((TypeError, ValueError), match="late"):
+                pin(voice.cue("one"), late=t)
+        for p in (1, P.Wait(1).end):
+            with pytest.raises(ValueError, match="cue"):
+                pin(p, late=.1)
+
+
+def test_a_short_window_that_can_shift_is_not_a_reported_conflict(narrated, needs_solver):
+    s, voice = narrated()
+    first = voice.cue("one")
+    s.play(voice, P.Wait((.3, 1), key="can_shift").at(first).until(first + 1.3),
+           P.Sequential(P.Wait(1), P.Wait(.2, key="cannot").at(first)))
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert "cannot" in str(e.value) and "can_shift" not in str(e.value)
+
+
+def test_a_fractional_frame_late_suggestion_actually_fits(narrated, needs_solver):
+    s, voice = narrated(fps=30)
+    s.play(voice, P.Sequential(P.Wait(1), P.Wait(.2).at(voice.cue("one") + 2/3, late=0)))
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert float(re.search(r"late=([0-9.]+)", str(e.value)).group(1)) >= 1/3

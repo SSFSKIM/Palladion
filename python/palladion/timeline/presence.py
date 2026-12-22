@@ -1583,7 +1583,7 @@ class PresenceMixin:
                     continue
                 break
             if item is not None and item._at is not None:  # pinned: one instant per anchor and offset
-                return ("pin", *self.anchor_key(item._at, item.site))
+                return ("pin", *self.anchor_key(item._at, item.site, item))
             return (which, id(iv))
         return self._end_key(iv)
 

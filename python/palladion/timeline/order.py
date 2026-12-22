@@ -34,8 +34,10 @@ def _parts(item) -> int:
 
 
 class Order:
-    def __init__(self, play: Item, core):
+    def __init__(self, play: Item, core, *, on_words=False):
         self.core = core
+        self.on_words = on_words
+        self.has_words = False
         self.places: dict[int, tuple] = {}  # id(item) -> (its group, its index there)
         self.edges: dict[tuple, list] = {}  # point -> [(a later point, by at least this many flicks)]
         self._reach: dict[tuple, dict] = {}
@@ -57,7 +59,11 @@ class Order:
         for point, mine in ((item._at, start), (item._until, end)):
             if point is not None:
                 anchor, flicks = self._anchor(point)
-                self._same(anchor, mine, flicks)
+                late = T.to_flicks(point.late) if isinstance(point, NarrationCue) and not self.on_words else 0
+                if late:
+                    self.has_words = True
+                self._least(anchor, mine, flicks)
+                self._least(mine, anchor, -flicks - late)
         if isinstance(item, Narration):
             if item.entry is not None:
                 f = self.core.frame
@@ -74,7 +80,10 @@ class Order:
             self.places[id(member)] = item, i
             self._walk(member, timed and isinstance(item, (Sequential, Parallel)))
             a, b = (id(member), "start"), (id(member), "end")
-            (self._same if joined and member._at is None else self._least)(last, a, 0)
+            # For the order requested by the words, ignore the very dependency
+            # that can make one late. The compile enforces any such order used.
+            if not (self.on_words and isinstance(member._at, NarrationCue)):
+                (self._same if joined and member._at is None else self._least)(last, a, 0)
             self._least(b, end, 0)
             if chain is not None:
                 last = b
