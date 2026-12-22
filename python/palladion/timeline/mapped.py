@@ -211,7 +211,25 @@ class Move:
         if prop == "translation" and not already.all():
             out, more = self._own_place(node, fn, progress, out)
             inputs += more
-        return tuple(x if a else v for x, v, a in zip(live, out, already, strict=True)), inputs
+        held = live
+        if prop == "translation" and already.any() and len(self.moves[id(node)][1]) > 1:
+            held = self._in_place(node, fn, progress, live)
+        return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
+
+    def _in_place(self, node, fn, progress, live) -> tuple:
+        """Where `node` goes when the move turns or sizes it and something it follows places it: its
+        centre stays where it follows, so a shape drawn away from its node's origin is brought back."""
+        if isinstance(node, N.Path) and not node.children and len(node.points) and all(
+                isinstance(v, (int, float)) or getattr(v, "ndim", None) == 0 for v in node.points):
+            pts = np.asarray(node.points, dtype=float).reshape(-1, 2)
+            if np.abs(pts.min(0) + pts.max(0)).max() < 1e-9:
+                return live
+        middle = [(node.read_box("anchor", i, captured=True, frame=node)
+                   + node.read_box("anchor", i + 3, captured=True, frame=node)) * .5 for i in range(3)]
+        arm = [sum(node.read_world(4 * j + i, captured=True, frame=node.parent) * middle[j] for j in range(3))
+               for i in range(3)]
+        return tuple(x + (a - (m - o)) for x, a, m, o in
+                     zip(live, arm, fn(progress, *arm), fn(progress, 0., 0., 0.), strict=True))
 
     # -- what already moves
     def _already(self, node, prop) -> np.ndarray:
@@ -539,10 +557,11 @@ class _Before:
                 if (id(old), prop) in self.now:
                     v = self._base(old, prop)
                     setattr(new, prop, v[0] if len(v) == 1 else v)
-            self._rewire(new)
+            self._rewire(old, new)
 
-    def _rewire(self, node) -> None:
-        """What a copy follows, as the instant finds it too."""
+    def _rewire(self, old, node) -> None:
+        """Makes a copy follow what the original does as the instant finds it, and an earlier
+        instant's clip, whose captures leave out only the clip itself, capture the copy."""
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)
             if not any(isinstance(e, X.Expr) for e in exprs):
@@ -558,6 +577,10 @@ class _Before:
         for clip in node.clips():
             for name in ("start", "end", "expr"):
                 if isinstance(v := getattr(clip, name), tuple):
+                    if id(clip.interval) in self.compiler.brief:
+                        v = X.replace_leaves(v, lambda e: X.read(replace(e.owner, node=node))
+                                             if e.op == X.Op.Read and e.owner.captured and e.owner.node is old
+                                             and e.owner.frame is None else None)
                     setattr(clip, name, before(v))
 
     def _holder(self, owner):

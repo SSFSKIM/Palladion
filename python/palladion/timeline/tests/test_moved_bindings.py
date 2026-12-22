@@ -357,17 +357,52 @@ def test_a_group_of_one_keeps_its_members_binding(pld_ir):
     assert center(build(), "d", -1) == pytest.approx([2, 1, 0])
 
 
-def test_an_object_of_several_nodes_is_placed_as_one(pld_ir):
+def _ink(ev, frame):
+    """The box of every path on screen."""
+    pts = []
+    for n in ev.nodes:
+        ev.ids[n["id"]] = str(n["id"])
+        at = ev.node(n["id"], frame)
+        if at["visible"] and at.get("geometry", {}).get("kind") in ("Path", "PathResource"):
+            pts.append(ev.points(n["id"], frame))
+    pts = np.concatenate(pts)
+    return pts.min(0), pts.max(0)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: P.Arrow(P.LEFT, P.RIGHT, buff=0, key="it"),
+    lambda: P.Line(P.LEFT, P.RIGHT, key="it").add_tip(),
+    lambda: P.Axes((0, 2), (0, 2), x_length=2, y_length=2, key="it"),
+])
+@pytest.mark.parametrize("run_time", [0, 1])
+def test_an_object_of_several_nodes_is_placed_as_one(pld_ir, make, run_time):
     t = P.ValueTracker(0.)
-    arrow = P.Arrow(P.LEFT, P.RIGHT, buff=0, key="arrow").shift((t.value, 0., 0.))
-    s, build = _played(pld_ir, t, arrow)
-    s.play(arrow.animate.move_to(P.UP))
+    it = make().shift((t.value, 0., 0.))
+    s, build = _played(pld_ir, t, it)
+    s.wait(.1)
+    s.play(it.animate(run_time=run_time).rotate(np.pi).move_to(P.UP))
     s.play(t.animate.set_value(2))
+    s.play(it.animate(run_time=run_time).shift(P.RIGHT))
+    s.play(t.animate.set_value(3))
     s.wait(.1)
     ev = build()
-    keys = [k for k in ("arrow", "arrow.tip") if any(n.get("key") == k for n in ev.nodes)]
-    pts = np.concatenate([ev.points(k, -1) for k in keys])
-    assert pts.max(0)[0] == pytest.approx(1) and pts.min(0)[0] == pytest.approx(-1)
+    lo, hi = _ink(ev, 0)
+    now = _ink(ev, -1)
+    assert now[1] - now[0] == pytest.approx(hi - lo, abs=1e-6)
+    assert (now[0] + now[1]) / 2 == pytest.approx([1, 1, 0], abs=1e-6)
+
+
+def test_a_part_with_a_driver_of_its_own_keeps_it_when_the_object_is_placed(pld_ir):
+    t, u = P.ValueTracker(0.), P.ValueTracker(0.)
+    box, mark = P.Square(2., key="box").shift((t.value, 0., 0.)), P.Dot(key="mark").shift((t.value + u.value, 0., 0.))
+    box.add(mark)
+    s, build = _played(pld_ir, t, u, box)
+    s.play(box.animate.move_to(3 * P.UP))
+    s.play(t.animate.set_value(2), u.animate.set_value(.5))
+    s.wait(.1)
+    ev = build()
+    assert center(ev, "box", -1) == pytest.approx([0, 3, 0])
+    assert center(ev, "mark", -1) == pytest.approx([.5, 3, 0])
 
 
 @pytest.mark.parametrize("run_time", [0, .01])
