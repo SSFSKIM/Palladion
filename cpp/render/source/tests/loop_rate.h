@@ -261,6 +261,7 @@ class Facts {
   std::string json(std::uint32_t count, std::uint64_t alone) const {
     std::size_t fewest = SIZE_MAX, most = 0;
     std::uint32_t leastViews = UINT32_MAX, mostViews = 0, leastFolds = UINT32_MAX, mostFolds = 0;
+    std::uint32_t stepwise = UINT32_MAX;  // the fewest views recycled by a frame that folds in several passes
     std::string declined;
     std::map<std::string, std::uint64_t> verdicts;
     for (const auto& [pos, attempts] : units_) {
@@ -270,13 +271,15 @@ class Facts {
       if (output == outputs_.end()) throw std::runtime_error("a delivered frame's output unit was not observed");
       leastViews = std::min(leastViews, output->second.views), mostViews = std::max(mostViews, output->second.views);
       leastFolds = std::min(leastFolds, output->second.folds), mostFolds = std::max(mostFolds, output->second.folds);
+      if (output->second.folds > 1) stepwise = std::min(stepwise, output->second.views);
       if (declined.empty()) declined = output->second.declined;
       for (const auto& [verdict, n] : output->second.needed) verdicts[verdict] += n;
     }
     if (units_.size() != count) throw std::runtime_error("a delivered frame was not observed");
     std::ostringstream o;
     o << ",\"units\":[" << fewest << ',' << most << "],\"recycled_views\":[" << leastViews << ',' << mostViews
-      << "],\"fold_passes\":[" << leastFolds << ',' << mostFolds << "],\"recycling_declined\":" << std::quoted(declined) << ",\"needed\":{";
+      << "],\"fold_passes\":[" << leastFolds << ',' << mostFolds
+      << "],\"stepwise_recycled\":" << (stepwise == UINT32_MAX ? "null" : std::to_string(stepwise)) << ",\"recycling_declined\":" << std::quoted(declined) << ",\"needed\":{";
     const char* comma = "";
     for (const auto& [verdict, n] : verdicts) o << std::exchange(comma, ",") << std::quoted(verdict) << ':' << n;
     o << "},\"live_frames\":{\"peak\":" << live_ << ",\"mean\":" << double(liveSum_) / double(submissions_)

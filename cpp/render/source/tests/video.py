@@ -84,6 +84,8 @@ def check_core(refs, package, distinct_runs):
             raise ValueError("device or video differs between renderers")
         if row["hash"] != first["hash"]:
             raise ValueError("the new core's settings changed its pixels")
+        if row["drawn"] + row["reused"] != row["count"]:
+            raise ValueError("drawn and reused frames do not add up")
     every = [row for name, row in refs.items() if row["arm"] == "core" and not name.startswith("runs")]
     if any(row["drawn"] != row["count"] for row in every):
         raise ValueError("the new core left out frames")
@@ -207,9 +209,8 @@ def main():
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
     parser.add_argument("--runs", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
-                        default=[(os.cpu_count() or 4, window, rate.QUEUE_MS, rate.AHEAD) for window in default_window()],
-                        help="the new core's rows that draw a run of equal frames once, as it does by default (needs a "
-                             "--settings row)")
+                        help="the new core's rows that draw a run of equal frames once, as it does by default (one, "
+                             "with the loop's default window)")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
                              "copy only the last 16")
@@ -217,8 +218,11 @@ def main():
                         help="only the new core, on lavapipe: a check of the program and its stability, never a rate")
     args = parser.parse_args()
     core = rate.loop_arms("core", args.settings)
+    if args.runs and not core:
+        parser.error("a --runs row is checked against a --settings row")
     if core:
-        core.update(rate.loop_arms("runs", args.runs))
+        default = [(os.cpu_count() or 4, window, rate.QUEUE_MS, rate.AHEAD) for window in default_window()]
+        core.update(rate.loop_arms("runs", default if args.runs is None else args.runs))
     rows = [*([] if args.cpu else TODAY), *core]
     if len(rows) < 2:
         parser.error("need two rows")
@@ -258,6 +262,11 @@ def main():
         if (got["row"], got["mode"], got["count"], got["width"], got["height"]) != (
                 "core" if row in core else row, "profile" if mode == "passes" else mode, len(packages[shot]["keys"]), width, height):
             raise ValueError(f"{path.name}: wrong sample identity")
+        if row in core:
+            kind, *settings = core[row]
+            ran = [got[k] for k in ("arm", "workers", "slots", "queue_ms", "ahead", "positions")]
+            if ran != ["core", *settings, "runs" if kind == "runs" else "frames"]:
+                raise ValueError(f"{path.name}: ran with other settings: {ran}")
         return dict(got, row=row)
 
     def launch(shot, row, mode, width, height, index=0):
