@@ -1321,6 +1321,7 @@ TEST(TraceLoop, ARefusalWaitsForNoSurface) {
   LeaseLog log;
   std::atomic<bool> failed{false};
   Rig r;
+  r.reopen([](EngineOptions& o) { o.narrowStart = false; });
   r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
     while (!failed) std::this_thread::sleep_for(100us);
     return Decision{};
@@ -2469,7 +2470,7 @@ TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
     SCOPED_TRACE(tight ? "tight" : "roomy");
     gpu::DeviceOptions device;
     device.budgets.frame = limit;
-    ShotRig w(false, device);
+    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false; });
     const auto until = [](const std::function<bool()>& f) {
       for (int ms = 0; ms < 5000 && !f(); ++ms) std::this_thread::sleep_for(1ms);
       EXPECT_TRUE(f());
@@ -2609,7 +2610,7 @@ TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
   EXPECT_EQ(EngineJob{}.spec.window, 0u);
   for (const std::uint32_t named : {0u, 2u}) {
     SCOPED_TRACE(named);
-    ShotRig w;
+    ShotRig w(false, {}, [](EngineOptions& o) { o.narrowStart = false; });
     std::atomic<bool> free{false};
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
       while (!free) std::this_thread::sleep_for(1ms);
@@ -2719,7 +2720,7 @@ TEST(TraceLoop, OneFrameWaitsBehindTheRunningOne) {
     });
     std::uint32_t done = 0;  // the GPU thread's
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
-      if (done + 1 < kPositions) dry += !within(ahead ? 5000ms : 20ms, [&] { return submitted >= done + 2; });
+      if (done && done + 1 < kPositions) dry += !within(ahead ? 5000ms : 20ms, [&] { return submitted >= done + 2; });
       std::this_thread::sleep_for(1ms);  // a third would come
       most = std::max(most.load(), submitted - done);
       ++done;
@@ -2732,7 +2733,7 @@ TEST(TraceLoop, OneFrameWaitsBehindTheRunningOne) {
     w.r.engine->add(std::move(j));
     w.delivered(1, *sink, kPositions);
     EXPECT_EQ(most, 1 + ahead);
-    EXPECT_EQ(dry, ahead ? 0u : kPositions - 1);
+    EXPECT_EQ(dry, ahead ? 0u : kPositions - 2);  // but the first, which goes alone, and the last
   }
 }
 
@@ -2793,8 +2794,8 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
   EXPECT_EQ(master->committed().size(), kWindow);
   EXPECT_EQ(edit->committed().size(), 1u);
   std::lock_guard l(m);
-  ASSERT_GT(began.size(), 2u);
-  EXPECT_EQ(began[2], 2u) << "the edit was described after master tasks that had only waited longer";
+  ASSERT_GT(began.size(), 3u);  // both threads go on at once, and either may take the edit
+  EXPECT_TRUE(began[2] == 2 || began[3] == 2) << "the edit was described after master tasks that had only waited longer";
 }
 
 // S6's estimates (the table alone): a shape never seen is T_q; a completion past twice the estimate replaces it, any
