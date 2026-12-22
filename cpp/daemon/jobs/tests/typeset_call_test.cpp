@@ -5,9 +5,13 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "palladion/daemon/core/item_outline.h"
@@ -356,4 +360,49 @@ TEST(TypesetCall, ABatchWritesEachTextFromItsOwnArena) {
           << "node " << nodes[k] << " item " << i << " names another arena's outline";
     }
   }
+}
+
+// A library that never ends on one source: the job is reported for while the call still runs, by the
+// name of the node that does not end, and not for its neighbours.
+std::atomic<bool> g_release{false};
+std::int32_t hangs_on_hang(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
+  for (std::size_t i = 0; i < count; ++i)
+    while (std::string_view(requests[i].source.ptr, requests[i].source.len) == "hang" && !g_release)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  return pld_typeset_batch(requests, count, out);
+}
+
+TEST(TypesetCall, ACallThatDoesNotEndIsReportedByTheNodeItIsStuckOn) {
+  ::setenv("PALLADION_TYPESET_LIMIT", "0.2", 1);
+  g_release = false;
+  detail::set_typeset_call(&hangs_on_hang);
+  et::Package p;
+  text(p, true, "a", 1), text(p, true, "hang", 1), text(p, true, "b", 1);
+  ir::Diagnostics d;
+  std::optional<ir::PackageBuild> build = ir::PackageBuild::from_wire(p.wire(), d);
+  ASSERT_TRUE(build);
+  std::string said;
+  const std::function<void(std::string)> report = [&](std::string why) {
+    said = std::move(why);
+    g_release = true;  // in the daemon the process ends here
+  };
+  {
+    const detail::HangReport hang(&report);
+    EXPECT_TRUE(jobs::typeset_stage(*build, d));
+  }
+  EXPECT_NE(said.find("did not end within 0.2 s"), std::string::npos) << said;
+  EXPECT_NE(said.find("hang"), std::string::npos) << said;
+  EXPECT_EQ(said.find(";"), std::string::npos) << "only the one that hangs: " << said;
+
+  // One that ends in time is reported by nobody, and outside a report nothing is bounded.
+  detail::set_typeset_call(nullptr);
+  said.clear();
+  std::optional<ir::PackageBuild> again = ir::PackageBuild::from_wire(p.wire(), d);
+  ::setenv("PALLADION_TYPESET_LIMIT", "60", 1);
+  {
+    const detail::HangReport hang(&report);
+    EXPECT_TRUE(jobs::typeset_stage(*again, d));
+  }
+  EXPECT_EQ(said, "");
+  ::unsetenv("PALLADION_TYPESET_LIMIT");
 }

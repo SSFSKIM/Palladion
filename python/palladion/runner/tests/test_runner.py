@@ -82,6 +82,20 @@ def test_build_through_the_daemon(tmp_path, runtime):
 
 
 @needs_daemon
+def test_typesetting_past_its_bound_ends_the_build_and_names_the_equation(tmp_path, runtime, capsys, monkeypatch):
+    """The daemon stops itself, since nothing else ends the call, and the next build finds a new one."""
+    monkeypatch.setenv("PALLADION_TYPESET_LIMIT", "0.005")  # the daemon's, which this run starts
+    long = scene("+".join([r"\frac{a}{b}"] * 4000))
+    status = runner.run(long, ["--build", "--out", str(tmp_path / "a")], script=tmp_path / "probe.py")
+    err = capsys.readouterr().err
+    assert status == runner.EXIT_ERROR
+    assert "typesetting did not end within 0.005 s" in err and "test_runner.py:" in err and r"\frac{a}{b}+" in err
+    monkeypatch.delenv("PALLADION_TYPESET_LIMIT")
+    status = runner.run(long, ["--build", "--out", str(tmp_path / "b")], script=tmp_path / "probe.py")
+    assert status == runner.EXIT_OK, capsys.readouterr().err
+
+
+@needs_daemon
 def test_build_error_names_the_line(tmp_path, runtime, capsys):
     out = tmp_path / "out"
     status = runner.run(scene("x + \\text{\u4e2d}"), ["--out", str(out)], script=tmp_path / "probe.py")
