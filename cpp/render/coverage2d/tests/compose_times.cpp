@@ -1,10 +1,11 @@
-// The GPU time of the 2D node on captured frames: N5's composite, its two
+// The GPU time of the 2D node on the videos' frames (video_frames.h, from
+// packages.py's packages) and the first frame of captures, 1080p and 4K: N5's composite, its two
 // timed arms, the member that stores finished pixels, and today's node, on
 // the same frame in turns. Untimed, it proves nothing: run it alone on the
 // machine, with the clocks held (tools/measure --hold-clocks), without
 // validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS SCALES FILE[@FRAME]...
+//   pld-n5-compose-times LAPS PACKAGES [CAPTURE...]
 //
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
@@ -12,11 +13,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <map>
-#include <sstream>
 
 #include "cpu_corpus.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
+#include "video_frames.h"
 
 using namespace palladion::render::coverage2d;
 namespace graph = palladion::graph;
@@ -38,7 +39,7 @@ double at(std::vector<uint64_t> v, double q) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-  if (argc < 4) throw std::invalid_argument("usage: LAPS SCALES FILE[@FRAME]...");
+  if (argc < 3) throw std::invalid_argument("usage: LAPS PACKAGES [CAPTURE...]");
   const int laps = std::stoi(argv[1]);
   std::string why;
   const auto device = palladion::gpu::testkit::open(palladion::gpu::testkit::options(), &why);
@@ -67,63 +68,66 @@ int main(int argc, char** argv) try {
     warm.push_back({std::move(reg), std::move(pipelines), test::Member(a.member)});
   }
 
-  for (int a = 3; a < argc; ++a) {
-    std::string file = argv[a];
-    uint32_t frame = 0;
-    if (const auto mark = file.rfind('@'); mark != std::string::npos) {
-      frame = uint32_t(std::stoul(file.substr(mark + 1)));
-      file.resize(mark);
-    }
-    const corpus::Corpus input(file);
-    std::stringstream scales(argv[2]);
-    for (std::string scale; std::getline(scales, scale, ',');) {
-      const auto picture = input.picture(frame, std::stof(scale));
-      const test::Size size{uint32_t(picture.list.width), uint32_t(picture.list.height)};
-      const std::string name = file.substr(file.rfind('/') + 1) + "@" + std::to_string(frame);
-      // Two setups an arm: the node in one bracket, and each pass in its own.
-      std::vector<std::array<std::unique_ptr<test::NodeFrame>, 2>> frames;
-      std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
-      for (size_t i = 0; i < arms.size(); ++i) {
-        auto& pair = frames.emplace_back();
-        for (int each = 0; each < 2; ++each) {
-          pair[size_t(each)] = std::make_unique<test::NodeFrame>(
-              *device, warm[i].reg, picture.frame, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, size, 1,
-              test::Tuning{{"timed", 1}}, &warm[i].member, warm[i].pipelines, false);
-          pair[size_t(each)]->ic.time_each_pass = each == 1;
-        }
+  const auto measure = [&](const std::string& name, const test::Frame& frame, test::Size size,
+                           const palladion::render::regions::ResourceFn& resources) {
+    // Two setups an arm: the node in one bracket, and each pass in its own.
+    std::vector<std::array<std::unique_ptr<test::NodeFrame>, 2>> frames;
+    std::vector<std::map<std::string, std::vector<uint64_t>>> times(arms.size());
+    for (size_t i = 0; i < arms.size(); ++i) {
+      auto& pair = frames.emplace_back();
+      for (int each = 0; each < 2; ++each) {
+        pair[size_t(each)] = std::make_unique<test::NodeFrame>(
+            *device, warm[i].reg, frame, resources, size, 1,
+            test::Tuning{{"timed", 1}}, &warm[i].member, warm[i].pipelines, false);
+        pair[size_t(each)]->ic.time_each_pass = each == 1;
       }
-      for (int lap = -1; lap < laps; ++lap)
-        for (size_t k = 0; k < arms.size(); ++k) {
-          const size_t i = lap % 2 ? arms.size() - 1 - k : k;
-          for (int each = 0; each < 2; ++each) {
-            std::string error;
-            const auto p = test::run(*frames[i][size_t(each)], error);
-            if (!error.empty()) throw std::runtime_error(name + ", " + arms[i].name + ": " + error);
-            if (lap < 0) continue;
-            for (const auto& [label, ns] : p.times) {
-              if (label.find("capture") != std::string::npos) continue;
-              const auto from = label.find("coverage2d.") != std::string::npos ? label.find("coverage2d.") : label.find("overlay2d.");
-              times[i][each ? label.substr(from == std::string::npos ? 0 : from) : "node"].push_back(ns);
-            }
+    }
+    for (int lap = -1; lap < laps; ++lap)
+      for (size_t k = 0; k < arms.size(); ++k) {
+        const size_t i = lap % 2 ? arms.size() - 1 - k : k;
+        for (int each = 0; each < 2; ++each) {
+          std::string error;
+          const auto p = test::run(*frames[i][size_t(each)], error);
+          if (!error.empty()) throw std::runtime_error(name + ", " + arms[i].name + ": " + error);
+          if (lap < 0) continue;
+          for (const auto& [label, ns] : p.times) {
+            if (label.find("capture") != std::string::npos) continue;
+            const auto from = label.find("coverage2d.") != std::string::npos ? label.find("coverage2d.") : label.find("overlay2d.");
+            times[i][each ? label.substr(from == std::string::npos ? 0 : from) : "node"].push_back(ns);
           }
         }
-      const StepData* s = frames[0][0]->data->find(picture.frame->overlay[0]->hash);
-      const TileLists& l = s->lists;
-      const StreamBytes n = stream_bytes(l, *s->drawn);
-      std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"complex\": %u, "
-                  "\"entries\": %llu, \"deepest\": %u, \"payload\": %llu, \"batches\": %llu, \"batch_entries\": %llu, "
-                  "\"masks\": %llu, \"stream_bytes\": %zu}\n",
-                  name.c_str(), size.width, size.height, l.empty.count, l.flat.count, l.edged.count, l.complex.count,
-                  (unsigned long long)l.edged_work.entries, l.edged_work.worst.entries, (unsigned long long)l.edged_work.payload,
-                  (unsigned long long)l.complex_work.batches, (unsigned long long)l.complex_work.batch_entries,
-                  (unsigned long long)l.complex_work.payload, n.tiles + n.words + n.paints);
-      for (size_t i = 0; i < arms.size(); ++i) {
-        std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\"", name.c_str(), size.height, arms[i].name);
-        for (const auto& [label, v] : times[i])
-          std::printf(", \"%s\": [%.1f, %.1f, %.1f]", label.c_str(), at(v, 0), at(v, .5), at(v, .9));
-        std::printf("}\n");
       }
-      std::fflush(stdout);
+    const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
+    const TileLists& l = s->lists;
+    const StreamBytes n = stream_bytes(l, *s->drawn);
+    std::printf("{\"file\": \"%s\", \"width\": %u, \"height\": %u, \"empty\": %u, \"flat\": %u, \"edged\": %u, \"complex\": %u, "
+                "\"entries\": %llu, \"deepest\": %u, \"payload\": %llu, \"batches\": %llu, \"batch_entries\": %llu, "
+                "\"masks\": %llu, \"stream_bytes\": %zu}\n",
+                name.c_str(), size.width, size.height, l.empty.count, l.flat.count, l.edged.count, l.complex.count,
+                (unsigned long long)l.edged_work.entries, l.edged_work.worst.entries, (unsigned long long)l.edged_work.payload,
+                (unsigned long long)l.complex_work.batches, (unsigned long long)l.complex_work.batch_entries,
+                (unsigned long long)l.complex_work.payload, n.tiles + n.words + n.paints);
+    for (size_t i = 0; i < arms.size(); ++i) {
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"arm\": \"%s\"", name.c_str(), size.height, arms[i].name);
+      for (const auto& [label, v] : times[i])
+        std::printf(", \"%s\": [%.1f, %.1f, %.1f]", label.c_str(), at(v, 0), at(v, .5), at(v, .9));
+      std::printf("}\n");
+    }
+    std::fflush(stdout);
+  };
+  constexpr test::Size kSizes[]{{1920, 1080}, {3840, 2160}};
+  for (const auto& p : testing::kPairs) {
+    testing::Video video(argv[2], p.scene);
+    for (const auto size : kSizes)
+      measure(std::string(p.scene) + "@" + std::to_string(p.frame), video.frame(p.frame), size, video.resources());
+  }
+  for (int a = 3; a < argc; ++a) {
+    const std::string file = argv[a];
+    const corpus::Corpus input(file);
+    for (const float scale : {1.f, 2.f}) {
+      const auto picture = input.picture(0, scale);
+      measure(file.substr(file.rfind('/') + 1), picture.frame, {uint32_t(picture.list.width), uint32_t(picture.list.height)},
+              [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
     }
   }
 } catch (const std::exception& e) {
