@@ -33,4 +33,14 @@ struct Moments {
 std::vector<std::int64_t> settled_frames(const ir::Container& package, const eval::SceneEvaluator& evaluator,
                                          const Moments& options = {});
 
+struct Stretch {
+  std::int64_t first, last;  // frames
+};
+
+/// Where nothing on screen changes in the frames `within`: the whole picture, not one element, and
+/// nothing flat outside the frame. To the frame, and every one of `least` seconds or longer; some
+/// shorter ones come along.
+std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Stretch& within,
+                            double least);
+
 }  // namespace palladion::daemon::lint

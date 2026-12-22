@@ -20,6 +20,7 @@
 
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/lint/lint.h"
+#include "palladion/daemon/lint/storyboard.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/eval/frame_of.h"
@@ -30,6 +31,7 @@
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
 #include "box_filter.h"
+#include "caption.h"
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
@@ -635,13 +637,14 @@ JobReply sheet_job(const JobRequest& q) {
   }
   require_frames(*pkg, "sheet");
   const fs::path out = resolve(q, r.out(), "sheet");
-  const std::uint32_t cells = std::max(1u, r.cells()), columns = std::max(1u, std::min(r.columns(), cells));
+  const bool named = r.frames() && r.frames()->size();
+  const std::uint32_t cells = named ? r.frames()->size() : std::max(1u, r.cells()), columns = std::max(1u, std::min(r.columns(), cells));
   const std::uint32_t rows = (cells + columns - 1) / columns, cw = std::max(8u, r.cell_width());
   if (cells > kSheetCells || cw > kSheetSide)
     throw JobError("a sheet takes at most " + std::to_string(kSheetCells) + " cells of at most " +
-                   std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(r.cells()) +
+                   std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(cells) +
                    " of " + std::to_string(r.cell_width()));
-  const std::vector<std::int64_t> frames = spread(pkg->frame_count(), cells);
+  const std::vector<std::int64_t> frames = named ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), cells);
 
   require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
@@ -652,7 +655,8 @@ JobReply sheet_job(const JobRequest& q) {
   // aspect, which a narrow portrait size makes as large as it likes.
   const double cell_h = std::max(1.0, std::round(double(cw) * settings.output_height / std::max(1u, settings.output_width)));
   const std::uint64_t gap = 4, sw64 = std::uint64_t(columns) * cw + (columns + 1) * gap,
-                      sh64 = cell_h > kSheetSide ? ~std::uint64_t(0) : rows * std::uint64_t(cell_h) + (rows + 1) * gap;
+                      strip = r.captions() ? caption_height() : 0,
+                      sh64 = cell_h > kSheetSide ? ~std::uint64_t(0) : rows * (std::uint64_t(cell_h) + strip) + (rows + 1) * gap;
   if (sw64 > kSheetSide || sh64 > kSheetSide || sw64 * sh64 > kSheetPixels)
     throw JobError("the sheet would be larger than " + std::to_string(kSheetSide) + " pixels a side or " +
                    std::to_string(kSheetPixels) + " pixels: ask for fewer or narrower cells");
@@ -669,7 +673,12 @@ JobReply sheet_job(const JobRequest& q) {
       const std::uint32_t col = index % columns, row = index / columns;
       const render::frame::CpuFrame& p = f.pixels();
       box_filter(p.rgba8, p.width, p.height, cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)),
-                 std::uint32_t(gap + row * (ch + gap)));
+                 std::uint32_t(gap + row * (ch + strip + gap)));
+      if (strip)
+        draw_caption(caption_text(r.first_cell() + index, frames[index],
+                                  eval::FrameGrid::seconds(pkg->evaluator().grid().frame_start(frames[index]))),
+                     sheet, sw, std::uint32_t(gap + col * (cw + gap)),
+                     std::uint32_t(gap + row * (ch + strip + gap) + ch), cw);
       ++index;
     }, render_options(g, errors, epoch, cache));
   } catch (const render::frame::Refused& e) {
@@ -1140,6 +1149,32 @@ JobReply lint_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+JobReply storyboard_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::StoryboardRequest& r = request<W::StoryboardRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  fs::path out;
+  lint::Storyboard board;
+  if (pkg) {
+    require_frames(*pkg, "storyboard");
+    out = resolve(q, r.out(), "storyboard");
+    board = lint::storyboard(pkg->container(), pkg->evaluator());
+    write(out, std::span(reinterpret_cast<const std::uint8_t*>(board.markdown.data()), board.markdown.size()));
+  }
+  const auto oc = outcome(fbb, pkg != nullptr, d);
+  const auto o = fbb.CreateString(out.string());
+  const auto fv = fbb.CreateVector(board.frames);
+  W::StoryboardReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_out(o);
+  b.add_frames(fv);
+  b.add_page(lint::kStoryboardPage);
+  b.add_job_seconds(seconds_since(job_start));
+  return reply_of(fbb, b.Finish());
+}
+
 JobReply dump_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::DumpRequest& r = request<W::DumpRequest>(q);
@@ -1332,6 +1367,7 @@ void register_jobs(JobRegistry& registry) {
   // No: a dump writes each node's provenance (file, line), which the package hash leaves out,
   // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job);
+  registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job);  // as a dump
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job);
   // No: a hardware encoder's bytes are not fixed by the request.

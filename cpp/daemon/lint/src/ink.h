@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/scene.h"
@@ -55,16 +56,25 @@ inline double half_stroke(const eval::EvaluatedNode& n) {
 /// Flattens resources once each. One per thread.
 class Ink {
  public:
-  Ink(const eval::SceneEvaluator& evaluator, const schema::Composition& c) : evaluator_(evaluator), nodes_(*c.nodes()) {}
+  Ink(const eval::SceneEvaluator& evaluator, const schema::Composition& c)
+      : evaluator_(evaluator), composition_(c), nodes_(*c.nodes()) {}
   /// Node `i`'s outline in frame units, a trail's the part drawn by then (snapshot's range). Empty
   /// for a node with no 2D outline at hand (a mesh, a surface, an empty path).
   Outline outline(const eval::EvaluatedScene& s, std::uint32_t i);
   /// The box of what is drawn of a flat node, its stroke's width left out: its bounds, which for a
   /// trail are its whole history's, so there the box of its outline.
   Box box(const eval::EvaluatedScene& s, std::uint32_t i);
+  /// Whether all of a flat node's ink, its stroke included, lies outside the frame. No telling of
+  /// one whose box is empty or of NaNs.
+  bool off_frame(const eval::EvaluatedScene& s, std::uint32_t i);
+  /// Of the flat nodes `under` node `i`, each with its box, those its fill hides if it is opaque:
+  /// taken out of `under`.
+  std::vector<std::uint32_t> cover(const eval::EvaluatedScene& s, std::uint32_t i,
+                                   std::vector<std::pair<std::uint32_t, Box>>& under);
 
  private:
   const eval::SceneEvaluator& evaluator_;
+  const schema::Composition& composition_;
   const flatbuffers::Vector<flatbuffers::Offset<schema::Node>>& nodes_;
   std::map<ir::Hash, Outline> local_;
 };

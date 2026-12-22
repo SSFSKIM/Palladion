@@ -6,7 +6,7 @@ is an existing `.py` file Python was started on (`palladion.core.invocation.scen
 run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `run` exits with
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
-    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--encode] [--all]
+    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
 
@@ -23,6 +23,10 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        with `# lint: ok CODE why` is marked and counted apart (accepted.py), and
                        with --strict any other fails the run
     <stem>.layout.json the layout dump palladion.layout/0 (--dump), at the sheet's frames
+    <stem>.storyboard.md, <stem>.storyboard.<page>.png
+                       the storyboard (--storyboard): every picture the scene settles into, twelve
+                       cells a page, and for each the texts on screen; then every action with its
+                       time and source line, and lint's findings with the cells that show them
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
@@ -92,6 +96,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -157,7 +162,9 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p = _Parser(prog=Path(sys.argv[0]).name, description="Build and render this scene.", strict=strict,
                 add_help=strict)
     for flag, what in (("--build", "write the package (the default)"), ("--lint", "the swept checks"),
-                       ("--dump", "the layout dump"), ("--sheet", "a contact sheet"), ("--render", "raw frames"),
+                       ("--dump", "the layout dump"), ("--sheet", "a contact sheet"),
+                       ("--storyboard", "every picture the scene settles into, with its texts and actions"),
+                       ("--render", "raw frames"),
                        ("--encode", "a video"), ("--all", "every artifact")):
         p.add_argument(flag, action="store_true", help=what)
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
@@ -467,11 +474,18 @@ class Runner:
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True) -> bool:
+    def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
+              frames: list[int] | None = None, first_cell: int = 0) -> bool:
+        """Twelve even cells, or one for each of `frames`, captioned and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph = b.CreateString(self.package_hash)
         st = self._settings(b, preset, size)
+        if frames:
+            J.SheetRequestStartFramesVector(b, len(frames))
+            for x in reversed(frames):
+                b.PrependInt64(x)
+            fv = b.EndVector()
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
         J.SheetRequestAddPackage(b, pkg)
@@ -482,6 +496,10 @@ class Runner:
         J.SheetRequestAddColumns(b, 4)
         J.SheetRequestAddCellWidth(b, 480)
         J.SheetRequestAddCache(b, cache)
+        if frames:
+            J.SheetRequestAddFrames(b, fv)
+            J.SheetRequestAddCaptions(b, True)
+            J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
         payload, dt = self._job("sheet", bytes(b.Output()), (), "SheetReply")
         r = J.SheetReply.GetRootAs(payload, 0)
@@ -492,6 +510,36 @@ class Runner:
                                        "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors(),
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True) -> bool:
+        """`<stem>.storyboard.md`, and the pictures it speaks of, twelve cells a page. An earlier
+        run's pages go first: a shorter scene would leave its last ones behind."""
+        text = out / f"{package.stem}.storyboard.md"
+        pages = re.compile(re.escape(package.stem) + r"\.storyboard\.[0-9]+\.png(\.json)?")
+        for old in list(out.glob("*")):  # the stem as it is: it may hold what a glob reads
+            if pages.fullmatch(old.name) and old.is_file() and not old.is_symlink():
+                old.unlink()
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(text))
+        ph = b.CreateString(self.package_hash)
+        J.StoryboardRequestStart(b)
+        J.StoryboardRequestAddJobsSchema(b, sid)
+        J.StoryboardRequestAddPackage(b, pkg)
+        J.StoryboardRequestAddPackageHash(b, ph)
+        J.StoryboardRequestAddOut(b, o)
+        b.Finish(J.StoryboardRequestEnd(b))
+        payload, dt = self._job("storyboard", bytes(b.Output()), (), "StoryboardReply")
+        r = J.StoryboardReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        frames = [r.Frames(i) for i in range(r.FramesLength())]
+        self._record("storyboard", dt, oc, {"out": (r.Out() or b"").decode(), "frames": frames,
+                                            "job_seconds": round(r.JobSeconds(), 6)})
+        ok = bool(oc and oc.Ok())
+        cells = max(1, r.Page())
+        for page, at in enumerate(range(0, len(frames), cells), start=1):
+            ok = ok and self.sheet(package, out / f"{package.stem}.storyboard.{page}.png", preset, size, cache=cache,
+                                   frames=frames[at:at + cells], first_cell=at + 1)
+        return ok
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
                cache: bool = True, cache_write: bool = False) -> bool:
@@ -1022,6 +1070,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_lint = flags.lint or flags.strict or flags.all
     want_dump = flags.dump or flags.all
     want_sheet = flags.sheet or flags.all
+    want_storyboard = flags.storyboard  # by name only: --all is the gate's, and this renders many frames
     want_render = flags.render or flags.all
     want_encode = flags.encode or flags.all
     cache = not flags.no_cache
@@ -1095,6 +1144,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
                 status = EXIT_ERROR
             if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
+                status = EXIT_ERROR
+            if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR

@@ -169,6 +169,30 @@ Box Ink::box(const eval::EvaluatedScene& s, std::uint32_t i) {
   return b;
 }
 
+bool Ink::off_frame(const eval::EvaluatedScene& s, std::uint32_t i) {
+  const auto* size = composition_.frame_size();
+  const Box b = box(s, i).grown(half_stroke(s.nodes[i]));
+  if (!size || !(b.width() >= 0) || !(b.height() >= 0)) return false;
+  return b.x0 > size->x() / 2 || b.x1 < -size->x() / 2 || b.y0 > size->y() / 2 || b.y1 < -size->y() / 2;
+}
+
+std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32_t i,
+                                      std::vector<std::pair<std::uint32_t, Box>>& under) {
+  std::vector<std::uint32_t> hidden;
+  const eval::EvaluatedNode& n = s.nodes[i];
+  const Box b = box(s, i);
+  if (!(n.opacity * n[S::PropertyId::FillOpacity][0] >= 0.8 && b.width() > 0 && b.height() > 0)) return hidden;
+  std::optional<Outline> shape;
+  std::erase_if(under, [&](const auto& u) {
+    if (!b.holds(u.second)) return false;
+    if (!shape) shape = outline(s, i);
+    if (!hides(*shape, outline(s, u.first))) return false;
+    hidden.push_back(u.first);
+    return true;
+  });
+  return hidden;
+}
+
 bool inside(const Outline& shape, const Point& p) {
   int n = 0;
   for (const Contour& c : shape)
