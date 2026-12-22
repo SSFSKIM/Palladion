@@ -204,10 +204,11 @@ bool elided_port(const FusedForm& F, std::size_t links, std::uint32_t link, std:
   return F.reduction_steps ? link + 1 == links && port == F.chain[1].port : link > 0 && port == F.chain[link].port;
 }
 
-/// The present input from outside its chain that a fused form's fragment names no use of, or "". The form would compute
+/// The present input from outside its chain that a fused form's fragment names no read of, or "". The form would compute
 /// its output without that input and report nothing. A list's element counts as read through any element with the same
-/// producer (InputShape::first_same), and a use on the Step axis reads as many elements as its pass has repetitions.
-/// Its ids alone are no use of an input.
+/// producer (InputShape::first_same). A use of the step's element (SlotRef::kStep) reads as many elements as its pass has
+/// repetitions on the Step axis, and element 0 alone on any other: how many bands or tiles there are is the frame's, not
+/// the list's. An input's ids alone, or a write of it, are no read of it.
 std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                          const FusedForm& F) {
   for (std::uint32_t l = 0; l < shapes.size(); ++l)
@@ -220,13 +221,15 @@ std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, s
           const std::uint32_t repetitions = pt.repeat == Axis::Step ? shapes.back().steps : 1;
           return std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& u) {
             const SlotRef& r = u.slot;
-            if (r.space != SlotRef::Space::Input || r.link != l || r.index != p || r.product != Port::Main) return false;
+            if (r.space != SlotRef::Space::Input || r.link != l || r.index != p || r.product != Port::Main ||
+                u.access == gpu::Access::Write)
+              return false;
             if (r.element == SlotRef::kStep) return e < repetitions;
             return std::size_t(r.element) < port.size() && port[std::size_t(r.element)].first_same == e;
           });
         };
         if (std::none_of(f.passes.begin(), f.passes.end(), reads))
-          return "it names no use of element " + std::to_string(e) + " of port '" + kinds[l]->inputs[p].name + "' of link " +
+          return "it names no read of element " + std::to_string(e) + " of port '" + kinds[l]->inputs[p].name + "' of link " +
                  std::to_string(l) + " (" + shapes[l].kind + "), a present input from outside the chain, so it would " +
                  "ignore it and report nothing: read it, or list the port in the link's `absent` (ChainLink)";
       }

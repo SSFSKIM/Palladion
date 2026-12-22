@@ -674,7 +674,7 @@ void put(World& w, FusedForm f) {
 void unread(const Planned& p, const std::string& id, std::uint32_t link, const std::string& element, const std::string& port,
             const std::string& last, bool with_ids = false) {
   defect_at(p, node_of(p, last), id);
-  for (const std::string& part : {"fused form '" + id + "'", "no use of element " + element + " of port '" + port + "'",
+  for (const std::string& part : {"fused form '" + id + "'", "no read of element " + element + " of port '" + port + "'",
                                   "of link " + std::to_string(link)})
     EXPECT_NE(p.error.find(part), std::string::npos) << part << " in: " << p.error;
   EXPECT_EQ(p.error.find(" with ids: ") != std::string::npos, with_ids) << p.error;
@@ -843,6 +843,23 @@ TEST(AbsentInputs, TheFragmentWithIdsReadsEveryInputToo) {
   }
 }
 
+// A write of an input is no read of it.
+TEST(AbsentInputs, AWriteOfAnInputIsNoReadOfIt) {
+  for (const gpu::Access access : {gpu::Access::Write, gpu::Access::ReadWrite}) {
+    World w(true);
+    FusedForm f = reading("t.flat", flat_chain({}), nothing);
+    f.exec.plan = [plan = f.exec.plan, access](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment out = plan(s, c);
+      out.passes[0].uses.push_back(use(main_of(1, 0), access, gpu::kStageCompute));
+      return out;
+    };
+    put(w, std::move(f));
+    const Planned p = plan_of(frame_of(*w.snapshot(), {0}, {0}), w.preset(), w.r);
+    if (access == gpu::Access::Write) unread(p, "t.flat", 1, "0", "view3d", "engine.out.rgba8");
+    else EXPECT_TRUE(p.plan) << p.error;
+  }
+}
+
 // Every present element of a list is an input: one a form leaves out is refused, but for one with the producer of an
 // element it reads (InputShape::first_same); and a use on the Step axis reads what its pass repeats over, the last
 // link's steps, which is one step of a two-step composite fused into its output.
@@ -913,7 +930,7 @@ TEST(AbsentInputs, TheCheckOfEveryDeclarationNamesAFormThatIgnoresAnInput) {
     put(listed, reading("t.flat", flat_chain({0}), absent));
     const std::vector<std::string> found = check_declared_costs(*bad.snapshot(), cls);
     ASSERT_EQ(found.size(), 1u);
-    EXPECT_NE(found[0].find("fused form 't.flat': it names no use of element 0 of port 'view3d' of link 1"), std::string::npos)
+    EXPECT_NE(found[0].find("fused form 't.flat': it names no read of element 0 of port 'view3d' of link 1"), std::string::npos)
         << found[0];
     EXPECT_EQ(check_declared_costs(*good.snapshot(), cls), std::vector<std::string>{});
     EXPECT_EQ(check_declared_costs(*listed.snapshot(), cls), std::vector<std::string>{});
