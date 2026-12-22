@@ -64,9 +64,12 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
   auto& s = key.shape;
   key.kind = d.geometry.kind;
   key.path = d.geometry.hash;
-  s.join = uint32_t(d.stroke->join);
-  s.cap = uint32_t(cap(d.stroke->cap));
-  s.miter_limit = d.stroke->miter_limit;
+  // Every field by name: one added to scene::Stroke stops the build here until
+  // the key has it. (Its width is composed below.)
+  [[maybe_unused]] const auto& [own_width, join, line_cap, miter_limit] = *d.stroke;
+  s.join = uint32_t(join);
+  s.cap = uint32_t(cap(line_cap));
+  s.miter_limit = miter_limit;
   const float cx = float(width) * .5f, cy = float(height) * .5f;
   if (d.place == scene::Place::InView && header && uniform(header->transform, header->stroke_scale)) {
     // Each value is computed in binary64 and narrowed once.
@@ -104,8 +107,13 @@ scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
     if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("coverage2d: invalid point");
     points.push_back({m[0] * x + m[2] * y, m[1] * x + m[3] * y});
   }
-  const auto made = curve::stroke_outline(curve::Path::from(verbs, points), key.closed, s.closing,
-                                          {s.width, curve::Cap(s.cap), curve::Join(s.join), s.miter_limit}, s.tolerance);
+  curve::StrokeStyle style;
+  auto& [width, cap, join, miter_limit] = style;  // all of them, from the key alone
+  width = s.width;
+  cap = curve::Cap(s.cap);
+  join = curve::Join(s.join);
+  miter_limit = s.miter_limit;
+  const auto made = curve::stroke_outline(curve::Path::from(verbs, points), key.closed, s.closing, style, s.tolerance);
   scene::Path32 out;
   out.verbs.reserve(made.verbs().size());
   out.points.reserve(made.points().size());
