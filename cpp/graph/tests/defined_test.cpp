@@ -641,6 +641,30 @@ TEST(DefinedBy, AFillIsNoWriteOfTheProducers) {
   }
 }
 
+// Nor is the pass after it a second writer: a target drawn in parts, the first of them clearing it, is accepted with the
+// fill as without it.
+TEST(DefinedBy, ATargetDrawnInPartsIsAcceptedUnderTheFill) {
+  for (const std::uint32_t fill : {0u, 1u}) {
+    Options o;
+    o.form = "d.masked.target";
+    o.ink = [] {
+      const auto draw = [](gpu::Access access, std::uint16_t part) {
+        return pass("draw" + std::to_string(part), gpu::PassKind::Render,
+                    {use(SlotRef::output(Port::Main, 0), access, gpu::kStageColorTarget, 2, false, part)});
+      };
+      Fragment f;
+      f.passes = {draw(W, 0), draw(RW, 1), pass("mask", gpu::PassKind::Compute, {use(SlotRef::output(Port::Main, 1), W, kC)})};
+      return f;
+    };
+    World w;
+    register_ink(w.r, o);
+    FixedResolver keep(w.td->device(), Answer::Keep);
+    const auto m = make(w, sum_of(*w.snapshot(), {1}), keep, [&](InstanceContext& x) { x.lifetime_fill = fill; });
+    ASSERT_TRUE(m->in.instance) << "fill " << fill;
+    EXPECT_EQ(fills_of(m->in.instance->units.back(), "colour"), fill);
+  }
+}
+
 // ---- What the undefined part holds shows in no reader that tests -------------------------------------------------------
 
 /// A frame of d.inks folded, on the trace device and then on the model.
