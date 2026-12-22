@@ -25,7 +25,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
-#include "palladion/shaders/pld_loop_present_shaders.h"
+#include "../../loop/tests/present_output.h"
 
 namespace {
 using namespace palladion;
@@ -128,15 +128,10 @@ void run(gpu::Device& d, loop::EngineJob job, std::uint64_t room, const media::V
   require(engine.holding().holds == 0 && engine.holding().described == 0, "leaked holds or descriptions");
 }
 
-// Same output ABI, sizing, recording and dispatch cuts as the real kind.
-// The loop's writeFinal control changes only the final sRGB arithmetic.
+// Same ABI, sizing and cuts as the real kind; writeFinal has its own 8x8 dispatch.
 void register_old_encode(graph::Registry& registry) {
   loop::register_output_forms(registry);
-  auto output = loop::output_implementation_of(graph::OutputKind::Rgba8);
-  output.id = "control.writeFinal";
-  auto module = loop::present::present();
-  output.exec.modules = {module};
-  output.exec.pipelines = {gpu::ComputePipelineDesc{module, "csWriteFinal", output.id}};
+  auto output = loop::test::present_rgba8("control.writeFinal");
   std::string why;
   require(registry.add_implementation(output, &why), why);
   for (auto cls : output.classes) require(registry.prefer(output.kind, cls, {output.id}, &why), why);

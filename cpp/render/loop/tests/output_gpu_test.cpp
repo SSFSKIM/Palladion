@@ -25,7 +25,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/shaders/pld_loop_check_shaders.h"
-#include "palladion/shaders/pld_loop_present_shaders.h"
+#include "present_output.h"
 
 namespace palladion::render::loop {
 namespace {
@@ -155,25 +155,6 @@ Implementation planes_check() {
   return i;
 }
 
-// The present writeFinal (present.slang), as an implementation of engine.out.rgba8 with the production one's cut.
-Implementation present_rgba8() {
-  Implementation i = output_implementation_of(OutputKind::Rgba8);
-  i.id = "check.out.rgba8.present";
-  auto m = present::present();
-  i.exec.modules = {m};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csWriteFinal", i.id}};
-  // present.slang has only the 8x8 kernel, including on Vulkan.
-  i.exec.record = [](RecordContext& c) {
-    auto* e = c.open();
-    if (!e) return;
-    const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin),
-                       e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (p.rows + 7) / 8);
-    e->end();
-  };
-  return i;
-}
-
 enum class World { Production, Present };
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
@@ -187,7 +168,8 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
     c.memory = gpu::Memory::Readback;
     std::string error;
     ASSERT_TRUE(r.add_form({kPlanesForm, {c}, "", false}, &error)) << error;
-    for (Implementation i : {which == World::Present ? present_rgba8() : output_implementation_of(OutputKind::Rgba8),
+    for (Implementation i : {which == World::Present ? test::present_rgba8("check.out.rgba8.present")
+                                                       : output_implementation_of(OutputKind::Rgba8),
                              output_implementation_of(OutputKind::Nv12), planes_check()}) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
