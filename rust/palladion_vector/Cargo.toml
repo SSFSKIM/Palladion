@@ -6,8 +6,9 @@ publish = false
 description = "Shape operations on curves and SVG import (Phase 1, C2)."
 
 [lib]
-# The static library is what the build's Rust rules make; nothing links it (CMakeLists.txt).
-crate-type = ["staticlib", "rlib"]
+# A Rust library only: when the daemon needs it, palladion_typeset depends on this crate and exports
+# it, so that no binary links two Rust static libraries.
+crate-type = ["rlib"]
 
 [[bin]]
 name = "pld-vector"

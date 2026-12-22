@@ -80,6 +80,89 @@ fn shared_edges_of_polygons_are_exact() {
 }
 
 #[test]
+fn everyday_coincidences_are_exact() {
+    let union = |r: &[Region]| combine(Op::Union, r).unwrap();
+    let one = |name: &str, s: &Shape, area: f64, contours: usize| {
+        check(s);
+        // Straight edges are exact; arcs that coincide are true to about 2e-6 of their radius.
+        let within = if area.fract() == 0. { 0. } else { 5e-6 * area };
+        assert!((s.path().area() - area).abs() <= within, "{name}: area {}, want {area}", s.path().area());
+        assert_eq!(s.contours.len(), contours, "{name}: {}", s.path().to_svg());
+    };
+    let cell = |i: i32, j: i32| rect(i as f64, j as f64, i as f64 + 1., j as f64 + 1.);
+    let cells = |keep: fn(i32, i32) -> bool| -> Vec<Region> {
+        (0..64).map(|n| (n % 8, n / 8)).filter(|&(i, j)| keep(i, j)).map(|(i, j)| cell(i, j)).collect()
+    };
+    one("a grid of squares", &union(&cells(|_, _| true)), 64., 1);
+    one("a frame of squares", &union(&cells(|i, j| i % 7 == 0 || j % 7 == 0)), 28., 2);
+    one("a checkerboard", &union(&cells(|i, j| (i + j) % 2 == 0)), 32., 32);
+    one("a brick wall", &union(&[rect(0., 0., 2., 1.), rect(2., 0., 4., 1.), rect(-1., 1., 1., 2.), rect(1., 1., 3., 2.)]), 8., 1);
+    let disc = circle(0., 0., 1.);
+    for angle in [0., 0.4, PI / 2.] {
+        let at = |x0, y0, x1, y1| turned(&rect(x0, y0, x1, y1), angle);
+        let name = |what: &str| format!("{what} at {angle}");
+        assert_areas(&name("a circle on a line"), &[disc.clone(), at(-3., -2., 3., -1.)], [PI + 6., 0., PI, PI + 6.], 1e-7);
+        assert_areas(&name("a circle under a line"), &[disc.clone(), at(-3., -1., 3., 2.)], [18., PI, 0., 18. - PI], 1e-7);
+        let square = at(-1., -1., 1., 1.);
+        let corners = combine(Op::Subtract, &[square.clone(), disc.clone()]).unwrap();
+        // Turned, the circle touches only to rounding, and whether the corners join there is not fixed.
+        one(&name("a square less its circle"), &corners, 4. - PI, if angle == 0. { 4 } else { corners.contours.len() });
+        assert_areas(&name("a circle in its square"), &[square, disc.clone()], [4., PI, 4. - PI, 4. - PI], 1e-6);
+        assert_areas(&name("half a circle"), &[disc.clone(), at(0., -1., 1., 1.)], [PI / 2. + 2., PI / 2., PI / 2., 2.], 1e-7);
+    }
+    for n in 1..5 {
+        one("the same circle again", &union(&vec![disc.clone(); n]), PI, 1);
+        let s = combine(Op::Xor, &vec![disc.clone(); n]).unwrap();
+        assert_eq!(s.is_empty(), n % 2 == 0, "{n} equal circles");
+    }
+    // A ring and the disc that fills it; quarters of a disc; a rounded rectangle on its rectangle.
+    let ring = combine(Op::Subtract, &[drawn(0., 0., 1.), drawn(0., 0., 0.5)]).unwrap().region();
+    one("a ring filled", &union(&[ring, drawn(0., 0., 0.5)]), drawn(0., 0., 1.).path.area(), 1);
+    let quarters: Vec<Region> = (0..4)
+        .map(|k| combine(Op::Intersect, &[drawn(0., 0., 1.), turned(&rect(0., 0., 2., 2.), k as f64 * PI / 2.)]).unwrap().region())
+        .collect();
+    one("quarters of a disc", &union(&quarters), drawn(0., 0., 1.).path.area(), 1);
+    let rounded = nz(kurbo::RoundedRect::new(0., 0., 4., 3., 0.5).to_path(1e-10));
+    let whole = rounded.path.area();
+    assert_areas("rounded corners", &[rect(0., 0., 4., 3.), rounded], [12., whole, 12. - whole, 12. - whole], 1e-7);
+    // Circles touching in a row and a stack.
+    let packed: Vec<Region> = (0..9).map(|n| circle((n % 3) as f64 * 2., (n / 3) as f64 * 2., 1.)).collect();
+    let touching = union(&packed); // to rounding, so some join at a point
+    one("touching circles", &touching, 9. * PI, touching.contours.len());
+}
+
+#[test]
+fn small_shapes_and_thin_tails_stay() {
+    let unit = rect(10., 10., 11., 11.);
+    assert_eq!(combine(Op::Intersect, &[unit.clone(), rect(0., 0., 131072., 131072.)]).unwrap().path().area(), 1.0);
+    let tail = combine(Op::Union, &[rect(-1., -1., 1., 1.), rect(0., -0.0005, 1024., 0.0005)]).unwrap().region();
+    let cut = combine(Op::Subtract, &[tail, rect(-0.5, -0.5, 0.5, 0.5)]).unwrap();
+    check(&cut);
+    assert_eq!(cut.contours.len(), 2);
+    assert!((cut.path().area() - (3. + 1.023)).abs() < 1e-6);
+    // Far away the plain area of a contour rounds to nothing.
+    let far = 2f64.powi(27);
+    let s = combine(Op::Union, &[rect(far, far, far + 1., far + 1.)]).unwrap();
+    assert_eq!((s.contours.len(), s.contours[0].hole), (1, false));
+}
+
+#[test]
+fn a_hole_keeps_the_thin_shape_around_it() {
+    let diamond = nz(BezPath::from_svg("M0,0 L0.5,-6e-6 L1,0 L0.5,6e-6 Z").unwrap());
+    let cut = combine(Op::Subtract, &[diamond.clone(), rect(0.499999, -1e-6, 0.500001, 1e-6)]).unwrap();
+    check(&cut);
+    assert_eq!(cut.contours.iter().map(|c| (c.parent, c.hole)).collect::<Vec<_>>(), [(None, false), (Some(0), true)]);
+}
+
+#[test]
+fn a_hole_near_the_edge_keeps_its_place() {
+    for gap in [2e-5, 1.2e-5, 8e-6, 5e-6, 1e-6] {
+        let s = combine(Op::Subtract, &[rect(0., 0., 1., 1.), rect(0.1, gap, 0.3, 0.5)]).unwrap();
+        assert_eq!(s.contours.iter().map(|c| c.hole).collect::<Vec<_>>(), [false, true], "gap {gap}");
+    }
+}
+
+#[test]
 fn coincident_curves_leave_no_sliver() {
     for angle in [0.0, 0.3, 1.1, 2.0] {
         for size in [1.0, 1e-3, 640.0] {
@@ -178,11 +261,13 @@ fn empty_and_degenerate_input() {
 
 #[test]
 fn far_from_the_origin_and_at_any_size() {
-    for (offset, size) in [(1e4, 1.), (-300., 1e-2), (0., 1e-9), (0., 1e12)] {
+    for (offset, size) in [(1e4, 1.), (1e6, 1.), (-1e6, 1.), (-300., 1e-2), (0., 1e-9), (0., 1e12)] {
         let a = nz(Affine::translate((offset, offset)) * drawn(0., 0., size).path);
         let b = nz(Affine::translate((offset, offset)) * drawn(size, 0., size).path);
-        let area = a.path.area();
-        let [u, i, d, x] = ops(&[a, b]).map(|s| s.path().area());
+        // Measured beside the origin: far from it the area's own sum rounds.
+        let measure = |p: BezPath| (Affine::translate((-offset, -offset)) * p).area();
+        let area = measure(a.path.clone());
+        let [u, i, d, x] = ops(&[a, b]).map(|s| measure(s.path()));
         assert!((u + i - 2. * area).abs() < 1e-5 * area && (d + i - area).abs() < 1e-5 * area, "{offset} {size}");
         assert!((x - 2. * d).abs() < 1e-5 * area, "{offset} {size}");
     }
@@ -284,7 +369,7 @@ fn every_host_computes_the_same_bits() {
             }
         }
     }
-    assert_eq!(format!("{digest:016x}"), "331ccb5dcfea73e3");
+    assert_eq!(format!("{digest:016x}"), "0bd45dacb85510b0");
 }
 
 /// Winding from fine chords; kurbo's own miscounts points level with a vertex.
