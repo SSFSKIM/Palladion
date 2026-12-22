@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 from statistics import median
 import subprocess
 import sys
@@ -276,9 +277,18 @@ class Clocks:
                     memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)))
 
 
+def node_ns(row):
+    """Each frame's time in each kind of node: a node's number in the graph differs between frames."""
+    result = {}
+    for name, spent in row["node_ns"].items():
+        name = re.sub(r"#\d+", "", name)
+        result[name] = [a + b for a, b in zip(result.get(name, [0] * len(spent)), spent, strict=True)]
+    return result
+
+
 def nodes(row):
     """Median GPU ms of each node over the measured frames."""
-    return {name: median(spent) / 1e6 for name, spent in row["node_ns"].items()}
+    return {name: median(spent) / 1e6 for name, spent in node_ns(row).items()}
 
 
 def table(rows):

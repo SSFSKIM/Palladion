@@ -56,6 +56,10 @@ class RateTest(unittest.TestCase):
         self.assertNotIn("scheduler", today)
         self.assertIsNone(rate.cpu_by_thread(dict(loop, threads=[])))
 
+    def test_a_node_is_one_whatever_its_number_in_the_graph(self):
+        row = dict(node_ns={"engine.composite#0.x": [0, 0, 5], "engine.composite#1.x": [3, 4, 0], "out#2.y": [1, 1, 1]})
+        self.assertEqual(rate.node_ns(row), {"engine.composite.x": [3, 4, 5], "out.y": [1, 1, 1]})
+
     def test_own_validated_stream_only(self):
         reference = {"arm": "legacy", "mode": "verify", "adapter": "gpu", "package": "p",
                      "slots": 3, "workers": 0, "hash": "a", "count": 96, "width": 1920, "height": 1080}
