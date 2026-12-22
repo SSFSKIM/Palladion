@@ -283,6 +283,7 @@ abi::Rows abi::video_rows_block() {
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 //       linear   pack32's work into device memory instead of Readback: charged as pack32.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) { return cost_of(out_of(k), c); }
+Cost linear_surface_cost() { return cost_of(Out::Linear, gpu::DeviceClass::VulkanCore); }
 
 namespace {
 Cost cost_of(Out k, gpu::DeviceClass c) {

@@ -317,14 +317,15 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   ASSERT_EQ(I.units.size(), 1u);
   const graph::Unit& unit = I.units[0];
 
-  // Its work, and the Cost it declared on this class.
+  // Its work, and the Cost it declared on this class. On vulkan_core engine.out.surface is the linear buffer.
+  const bool linear = cls == gpu::DeviceClass::VulkanCore && c.kind == OutputKind::Surface;
   const graph::Work* work = nullptr;
   for (U wi : unit.works)
-    if (I.works[wi].implementation == output_implementation(c.kind)) work = &I.works[wi];
+    if (I.works[wi].implementation == (linear ? kLinearSurfaceImplementation : output_implementation(c.kind))) work = &I.works[wi];
   ASSERT_TRUE(work);
   ASSERT_EQ(work->fragment->passes.size(), 1u);
   const graph::PassTemplate& tmpl = work->fragment->passes[0];
-  const graph::Cost declared = output_cost(c.kind, cls);
+  const graph::Cost declared = linear ? linear_surface_cost() : output_cost(c.kind, cls);
   ASSERT_TRUE(tmpl.cost);
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
@@ -342,7 +343,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
 
   // The most units a chunk may hold, from the declared figures alone: the largest e whose one dispatch, the fixed term
   // with the pixels of e units (each unit's rows: one picture row, or two even rows), stays within the bound.
-  const std::uint64_t unit_pixels = c.kind == OutputKind::Rgba8 ? c.width : 2ull * even.width;
+  // A padded row is coded in whole words.
+  const std::uint64_t unit_pixels = c.kind == OutputKind::Rgba8 ? c.width : 2ull * (linear ? (even.width + 3) / 4 * 4 : even.width);
   // Vulkan raw NV12 prices texel conversions. The worst fallback pair owns a straddling CbCr word:
   // the next row's first 2x2 block is charged here, not twice in the total.
   const bool word = vk && c.kind == OutputKind::Nv12 && !packed;
@@ -401,8 +403,9 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       EXPECT_EQ(q.height, c.height);
       EXPECT_EQ(d.x, vk ? (c.width + 31) / 32 : (c.width + 7) / 8);
       EXPECT_EQ(d.y, vk ? (count + 1) / 2 : (count + 7) / 8);
-    } else if (c.kind == OutputKind::Nv12) {
+    } else if (c.kind == OutputKind::Nv12 || linear) {
       const abi::Nv12 q = push_of<abi::Nv12>(d);
+      if (packed || linear) EXPECT_EQ(q.pitch, linear ? surface_pitch(c.width) : even.width);
       EXPECT_EQ(q.pair0, s.chunk.begin);
       EXPECT_EQ(q.pairs, count);
       EXPECT_EQ(q.width, even.width);
@@ -411,8 +414,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       EXPECT_EQ(q.src_height, c.height);
       // A packed group covers 128 columns of two pairs. Otherwise each lane owns one word.
       const U words = even.width / 2 + (even.width + 3) / 4;
-      EXPECT_EQ(d.x, packed ? (even.width + 127) / 128 : (words + 63) / 64);
-      EXPECT_EQ(d.y, packed ? (count + 1) / 2 : count);
+      EXPECT_EQ(d.x, packed || linear ? (even.width + 127) / 128 : (words + 63) / 64);
+      EXPECT_EQ(d.y, packed || linear ? (count + 1) / 2 : count);
     } else {
       const abi::Planes q = push_of<abi::Planes>(d);
       EXPECT_EQ(q.pair0, s.chunk.begin);
