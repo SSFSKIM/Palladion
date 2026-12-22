@@ -281,6 +281,84 @@ TEST(Coverage2d, ExchangedEndsWithinOneDrawInvalidateCoverage) {
   EXPECT_FALSE(rebase(before.view(), after.view(), 0));
 }
 
+// Its path is never read, so a missing one is no error there; it keeps its index.
+TEST(Coverage2d, TransparentDrawNeedsNoPath) {
+  auto shape = box(2.375f,18.625f,.125f,16.75f), over = box(9.2f,20);
+  t0::DisplayList with{33,17,{draw(shape,.5f,19),draw(shape,0,7),draw(over,.25f,3)}}, without = with;
+  with.draws[1].path = nullptr;
+  without.draws.erase(without.draws.begin()+1);
+  auto a = render(with), b = render(without);
+  EXPECT_TRUE(a.pixels==b.pixels);
+  EXPECT_TRUE(a.entity==b.entity);
+  ASSERT_EQ(a.index.size(),b.index.size());
+  for (size_t t=0;t<a.index.size();++t) EXPECT_EQ(a.index[t].key,b.index[t].key) << t;
+  with.draws[1].color[3] = .5f;
+  EXPECT_THROW(render(with),std::invalid_argument);
+}
+
+TEST(LastMap, PlainWithinReachAndAboutAPointInViewBeyondIt) {
+  auto narrow = [](const std::array<double,6>& m) {
+    return curve::Affine{float(m[0]),float(m[1]),float(m[2]),float(m[3]),float(m[4]),float(m[5])};
+  };
+  auto map = [&](const std::array<double,6>& m) { return last_map(narrow(m),m,1920,1080); };
+  const std::array<double,6> near{135.1,3,-4,-135.2,4096,-4096};
+  EXPECT_EQ(map(near),plain_map(narrow(near)));
+  for (double k : {30.,2700.,2.7e5,2.7e8}) for (double turn : {0.,.4,2.}) {
+    SCOPED_TRACE(k);
+    // Mirrored in y as every 2D map is, about a point 1,234 px or more from the path's origin.
+    const double c=k*std::cos(turn),s=k*std::sin(turn),X=5000/k+1.25,Y=-3.7*X;
+    const std::array<double,6> m{c,-s,-s,-c,960.3-(c*X-s*Y),540.7+s*X+c*Y};
+    const auto l = map(m);
+    EXPECT_EQ(l.apply(l.about),l.at);
+    EXPECT_NEAR(l.at.x,960,1+k*std::fabs(Y)*0x1p-22);
+    double worst=0;
+    for (int i=0;i<=40;++i) for (int j=0;j<=40;++j) {
+      const double u=(i-20)*48/k,v=(j-20)*27/k;
+      const curve::Point p{float(X+u),float(Y+v)};
+      const auto q=l.apply(p);
+      worst=std::max({worst,std::fabs(q.x-(m[0]*p.x+m[2]*p.y+m[4])),std::fabs(q.y-(m[1]*p.x+m[3]*p.y+m[5]))});
+    }
+    EXPECT_LT(worst,5e-4);
+  }
+  // Flat or all but flat, whose terms cancel in view, and sizes at which a difference overflows or is denormal.
+  for (const std::array<double,6>& m : {std::array<double,6>{0,0,0,0,9e4,0},{100,100,100,100,9e4,0},
+                                        {100,100,100,100+1e-9,9e4,0},{1,0,1,0x1p-18,100-0x1p24,36},
+                                        {0x1p-122,0,0,1,40,8192},{0x1p127,0,0,1,98,8192}})
+    EXPECT_EQ(map(m),plain_map(narrow(m)));
+  EXPECT_EQ(map({NAN,0,0,1,9e4,0}).about,curve::Point{});
+  // One axis nearly flat, as in a card's turn, still has its point.
+  EXPECT_NE(map({1e-3,0,0,500,9e4,-9e4}),plain_map(narrow({1e-3,0,0,500,9e4,-9e4})));
+}
+
+// Every vertex has an exact place on the grid; the plain map misses it by the rounding of its translation.
+TEST(Coverage2d, LastMapPutsAFarZoomOnTheGrid) {
+  constexpr float k = 32769;
+  constexpr double t = 100.25+0x1p-8-5*double(k);
+  auto at = [](int i) { return 5+float(i)*0x1p-15f; };  // k at(i) + t = 100.25 + 2^-8 + i (1 + 2^-15)
+  auto shape = [](float l, float r) {
+    curve::Path p;
+    p.move_to({l,l}).line_to({r,l}).line_to({l,r}).close();
+    return p;
+  };
+  auto far = shape(at(0),at(4)), here = shape(100.25f+0x1p-8f,104.25f+0x1p-8f);
+  auto d = draw(far,.5f), e = draw(here,.5f);
+  d.transform = {k,0,0,k,float(t),float(t)};
+  const t0::DisplayList dl{200,200,{d}};
+  const LastMap map = last_map(d.transform,{k,0,0,k,t,t},200,200);
+  t0::ThreadPool pool(1);
+  Output plain, about, same;
+  Model(pool).render(dl,plain);
+  Model(pool).render(dl,about,{},.05f,{&map,1});
+  const LastMap own = plain_map(d.transform);
+  Model(pool).render(dl,same,{},.05f,{&own,1});
+  const auto want = render({200,200,{e}});
+  EXPECT_TRUE(about.index==want.index);
+  EXPECT_EQ(about.words,want.words);
+  EXPECT_NE(plain.words,want.words);
+  EXPECT_EQ(same.words,plain.words);
+  EXPECT_THROW(Model(pool).render(dl,same,{},.05f,std::vector<LastMap>(2)),std::invalid_argument);
+}
+
 TEST(Coverage2d, EdgeOnTheTileBoundaryTouchesThePixelBefore) {
   auto a = box(-1,16,-1,17), b = box(-1,15+0x1p-8f,-1,17);
   auto out = render({16,16,{draw(a,.5f),draw(b,.5f)}});

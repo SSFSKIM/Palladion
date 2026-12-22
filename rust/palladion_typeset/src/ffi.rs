@@ -510,7 +510,11 @@ pub unsafe extern "C" fn pld_typeset_checked(
         };
         let parsed: Vec<Result<Request, String>> = reqs.iter().map(|r| unsafe { request(r) }).collect();
         let valid: Vec<Request> = parsed.iter().filter_map(|r| r.as_ref().ok().cloned()).collect();
-        let mut batch = crate::typeset_unserialized(&valid, crate::SCHEDULE);
+        let origin = crate::Origin {
+            call: requests as usize,
+            index: parsed.iter().enumerate().filter(|(_, r)| r.is_ok()).map(|(i, _)| i as u32).collect(),
+        };
+        let mut batch = crate::typeset_unserialized(&valid, crate::SCHEDULE, Some(&origin));
         // Put the invalid requests' errors back in their places.
         let mut done = batch.results.into_iter();
         batch.results = parsed
@@ -544,6 +548,22 @@ pub unsafe extern "C" fn pld_typeset_free(results: *mut PldTsResults) {
     }
     // SAFETY: the header is the arena's first field (repr(C)), so this is the Box.
     drop(unsafe { Box::from_raw(results.cast::<Arena>()) });
+}
+
+/// Which requests of the call given `requests` a thread is setting now (the header).
+///
+/// # Safety
+/// `indices` is writable for `cap` indices; `requests` is only compared, never read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pld_typeset_running(requests: *const PldTsRequest, indices: *mut u32, cap: usize) -> usize {
+    let running = crate::running(requests as usize);
+    if !indices.is_null() {
+        for (i, &index) in running.iter().take(cap).enumerate() {
+            // SAFETY: i < cap, and the caller promises `cap` writable indices.
+            unsafe { *indices.add(i) = index };
+        }
+    }
+    running.len()
 }
 
 #[unsafe(no_mangle)]

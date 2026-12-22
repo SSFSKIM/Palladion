@@ -4,7 +4,7 @@
 > **Consumes:** spike A's findings (`docs/doperpowers/ledgers/2026-12-10-archrev-tier0-native-findings.md`; its section 21 lists the code to port) and the five design ledgers under `docs/doperpowers/ledgers/2026-12-22-n5/`.
 > Each child's PR cites this document and its child id. The writer records this document's commit in the Tracking Map when a child is dispatched.
 
-**Status:** approved by the owner on 2026-12-22 at `79a1afc04` ("Approve (Recommended)"), after one independent architectural read whose nine findings are folded in. The question named the dropped Mac fallback and its cost. The owner also moved one earlier limit: GPU work may start before the frame loop is finished, isolated, with nothing user-facing on it ("Start early, isolated (Recommended)").
+**Status:** approved by the owner on 2026-12-22 at `79a1afc04` ("Approve (Recommended)"), after one independent architectural read whose nine findings are folded in. The question named the dropped Mac fallback and its cost. The owner also moved one earlier limit: GPU work may start before the frame loop is finished, isolated, with nothing user-facing on it ("Start early, isolated (Recommended)"). That option had GPU work begin once the overlay node was on main; later the same day the owner lifted that condition ("Start now on the branch (Recommended)").
 
 ## Purpose
 
@@ -48,7 +48,9 @@ Four things change from the prototype:
 - **One transfer function.** The composite calls the driver's `pow` to decode sRGB, and to encode the background under translucent 2D, so Metal and Vulkan could end one code apart. The composite also divides when it closes a run of equal shutter steps, and Vulkan lets a divide be slightly off. N5 pins the transfer in both directions and those quotients in its own arithmetic, in the stored and fused paths together, and reports what it costs. Vulkan does not promise round-to-nearest even for add and multiply unless a shader declares it, which ours do not, so equality is held by a check on each device against the CPU, in the gate. `engine.composite` is this team's code; for frames with 3D the change is a small row of its own, with a count of changed pixels.
 - **No contraction,** in every kernel, because fusion requires it.
 
-**The last map.** A draw's last map, for a fill's path and a stroke's finished outline alike, is `M·(p − a) + b` in binary32, the subtraction first. `a` is a point of the path's own space near the middle of the view; `b` is `a`'s image, computed in binary64 and narrowed once. Where no position it maps is beyond 4,096 px, `a` is 0 and `b` is the plain translation, so the bytes there are those of the plain map. `a` and `b` depend on the frame's values only. This is rule 5a of the below-package design (section 4.3), and it is for deep zooms: by calculation, not yet with the engine, a point there can jump by up to 0.03 px at 1080p and 0.07 px at 4K between two frames of a slow zoom with the plain map, today's renderer included, and by at most 0.0004 and 0.001 px with this one. F adds it to the oracle after its first landing.
+**The last map.** A draw's last map, for a fill's path and a stroke's finished outline alike, is `M·(p − a) + b` in binary32, the subtraction first. `a` is a point of the path's own space near the middle of the view; `b` is `a`'s image, computed in binary64 and narrowed once. Where neither coordinate of the plain translation is beyond 4,096 px, or the map is too nearly flat or its scale too extreme for such a point to help, `a` is 0 and `b` is the plain translation, so the bytes there are those of the plain map. `a` and `b` depend on the draw's map and the view's size only, so two draws under one map still share edges exactly. This is rule 5a of the below-package design (section 4.3), and it is for deep zooms: by calculation, not yet with the engine, a point there can jump by up to 0.03 px at 1080p and 0.07 px at 4K between two frames of a slow zoom with the plain map, today's renderer included, and by at most 0.0004 and 0.001 px with this one. `coverage2d/last_map.h` is the one definition.
+
+**Transparent draws.** A draw whose alpha times opacity (in binary32) is 0 keeps its draw index and its paint slot. Its path is never read, looked up or checked, so a missing or malformed path there is not an error. Its colour and opacity are still checked.
 
 **Strokes.** A stroke enters the function as the non-zero fill of its outline, and the outline does not depend on where the draw is. It is built from the path under the linear part of the draw's map, at the output scale, with the stroke's width, style and the flattening tolerance; the translation is applied to the finished outline, as a fill's transform is. Which subpaths close is decided per frame by the pinned Manim's test on their end points in scene units, and is an input of the outline. A closing subpath's last point, and any control point of its last curve as near, moves onto its first when they are at most 1/256 px apart in each axis under that linear part.
 
@@ -154,7 +156,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 
 - **Purpose:** the function on both GPUs, behind `engine.overlay2d`.
 - **Acceptance:** *G.1:* the GPU composites the CPU executor's records into `Y5` on both backends, equal to the oracle. *G.2:* the full GPU executor equals the oracle on both. Both hold under forced retries, the finest dispatch cuts and stepped recording. A frame with one very deep tile, run through the loop, is shown to take the CPU route, to stay within the dispatch bounds and to equal the oracle. Every pass declares a cost that `N3`'s rules accept, and its kernel writes the figure it promised beside the one it found, so a promise that was too low is seen. Vulkan has no dispatch limit today, so G measures one on the L4 and gives it to `N3` before it relies on the deep-tile route. The standing compare arm runs every member of the group.
-- **Edges:** blocked-by: F, P (G.1); external: `N4`'s overlay node on main, to start. The owner allows G to be built and tested alone before the loop is finished. Until then no preset selects the new group and no user render reaches it. G closes only after `N2`, `N3` and `N4`'s loop, and request C, because its deep-tile check runs through the loop. Blocks: O, R, S.
+- **Edges:** blocked-by: F, P (G.1); external: `N4`'s overlay node (#535), in G's branch to start and on main for G's own PR. The owner allows G to be built and tested alone, on its branch, before the loop is finished. Until then no preset selects the new group and no user render reaches it. G closes only after `N2`, `N3` and `N4`'s loop, and request C, because its deep-tile check runs through the loop. Blocks: O, R, S.
 - **Contracts:** X1, X2, X3. **Required:** yes. **Status:** not-dispatched.
 
 ### O: fused outputs — direct
@@ -188,7 +190,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 
 ## Ordering & Dependency Map
 
-F, then P, start on approval. They need no GPU and nothing unfinished: P reads `N1`'s frame description, which is on main. G starts when `N4`'s overlay node is on main, isolated until the loop is finished. G.1 comes first, because it gives the Mac its working form. G.2, O and R's CPU half then run side by side, R's GPU half is decided from G.2's timings, and S closes the unit.
+F, then P, start on approval. They need no GPU and nothing unfinished: P reads `N1`'s frame description, which is on main. G starts on its branch, which carries `N4`'s overlay node ahead of main, isolated until the loop is finished. G.1 comes first, because it gives the Mac its working form. G.2, O and R's CPU half then run side by side, R's GPU half is decided from G.2's timings, and S closes the unit.
 
 R's CPU half goes this early because of a count over four videos (1080p, 16-pixel tiles, one step, the 4,475 frames that differ from the one before). Tiles whose geometry already existed one frame back hold 78%, 84% and 96% of the `segments × tiles` work on `linearity`, `recap` and `projectile`, and 14% on `illustration`. Looking four frames back costs at most 2.3 points against one frame back, so frames can still be drawn in parallel. These are shares of counted work, not times. On the L4 the same three videos are small frames whose coverage may already be cheap, so the GPU half is built only if G.2's timings on them show a gain after the cost of the lookup. `illustration` needs a fast fresh path whatever R does. The requests to `N3` and `N4` are answered; none blocks G from starting.
 
@@ -213,9 +215,9 @@ One architectural read of this document. Each child's PR gets `doperpowers:revie
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| F | direct | `79a1afc04` | branch `c12/n5-function`, #642 | in-flight | render-research, dispatched 2026-12-22 |
+| F | direct | `79a1afc04` | branch `c12/n5-function`, #642 | landed | render-research; on main at `9afe4b0ee` |
 | P | direct | `79a1afc04` | branch `c12/n5-cpu`, #645 | in-flight | light-transport, dispatched 2026-12-22 |
-| G | direct | — | — | not-dispatched | gates G.1, G.2; plan in #650, waits for the overlay node on main |
+| G | direct | `373deabaa` | branch `c12/n5-g1`; #650, #692 | in-flight | render-research, dispatched 2026-12-22; gates G.1, G.2. #692 is G.1's CPU half (light-transport) |
 | O | direct | — | — | not-dispatched | gates O.steps, O.nvenc, O.kernel |
 | R | direct | — | — | not-dispatched | CPU half after G.1; GPU half decided from G.2's timings |
 | S | direct | — | — | not-dispatched | |

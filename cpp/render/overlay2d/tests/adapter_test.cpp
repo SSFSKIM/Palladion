@@ -28,6 +28,20 @@ TEST(Adapter, StripsEqualTodaysPerLogicalStepAtEveryWidth) {
       }
 }
 
+// The lists the strips are built from, bit for bit: what the corpus compares at every frame (strips_tool.cpp).
+TEST(Adapter, ListsEqualTodaysPerLogicalStep) {
+  PathStore res;
+  const overlay2d::Resources lookup = [&](const ir::Hash& h) { return res(h); };
+  for (const Fixture& f : fixtures(res)) {
+    PathCache cache;
+    StripsResult r;
+    compare_lists(*f.d, f.steps, 640, 360, lookup, cache, r, f.name);
+    EXPECT_EQ(r.steps, f.steps) << f.name;
+    EXPECT_EQ(r.differing, 0u) << r.first;
+    EXPECT_EQ(r.both_refused, 0u) << f.name;
+  }
+}
+
 TEST(Adapter, TheBridgeCollapsesTheFixtureItShould) {
   PathStore res;
   for (const Fixture& f : fixtures(res)) {
@@ -59,6 +73,47 @@ TEST(Adapter, TheComparisonSeesAOneUlpMoveAndADroppedEntity) {
                        else l.draws[0].entity += 1;
                      });
       EXPECT_EQ(r.differing, f.steps) << f.name << " control " << control;
+    }
+  }
+}
+
+TEST(Adapter, TheListsComparisonSeesEveryFieldMoveAndADroppedDraw) {
+  // Its negative controls, a field of a draw at a time, each by the least it can move: every logical step differs, by
+  // that field's name.
+  PathStore res;
+  const overlay2d::Resources lookup = [&](const ir::Hash& h) { return res(h); };
+  const auto ulp = [](float& v) { v = std::nextafter(v, 1e9f); };
+  const auto path = [](StepList& l, const auto& change) {
+    std::vector<curve::Verb> verbs = l.list.draws[0].path->verbs();
+    std::vector<curve::Point> points = l.list.draws[0].path->points();
+    change(verbs, points);
+    l.paths.push_back(curve::Path::from(verbs, points));
+    l.list.draws[0].path = &l.paths.back();
+  };
+  const std::pair<const char*, std::function<void(StepList&)>> controls[] = {
+      {"size", [&](StepList& l) { ++l.list.width; }},
+      {"draws", [&](StepList& l) { l.list.draws.pop_back(); }},
+      {"draw 0's transform", [&](StepList& l) { ulp(l.list.draws[0].transform.e); }},
+      {"draw 0's colour", [&](StepList& l) { ulp(l.list.draws[0].color[2]); }},
+      {"draw 0's fill rule",
+       [&](StepList& l) {
+         tier0::FillRule& r = l.list.draws[0].rule;
+         r = r == tier0::FillRule::NonZero ? tier0::FillRule::EvenOdd : tier0::FillRule::NonZero;
+       }},
+      {"draw 0's entity", [&](StepList& l) { ++l.list.draws[0].entity; }},
+      {"draw 0's path",
+       [&](StepList& l) { path(l, [](auto& v, auto& p) { v.push_back(curve::Verb::Move), p.push_back({}); }); }},
+      {"draw 0's points", [&](StepList& l) { path(l, [&](auto&, auto& p) { ulp(p.back().x); }); }},
+  };
+  for (const Fixture& f : fixtures(res)) {
+    if (f.name != "every-step-different" && f.name != "one-step") continue;
+    for (const auto& [what, change] : controls) {
+      PathCache cache;
+      StripsResult r;
+      compare_lists(*f.d, f.steps, 640, 360, lookup, cache, r, f.name, change);
+      EXPECT_EQ(r.steps, f.steps) << f.name << " " << what;
+      EXPECT_EQ(r.differing, f.steps) << f.name << " " << what;
+      EXPECT_NE(r.first.find(std::string(": ") + what), std::string::npos) << r.first;
     }
   }
 }

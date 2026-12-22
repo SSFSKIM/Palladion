@@ -36,6 +36,7 @@
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
+#include "hang_report.h"
 
 namespace palladion::daemon::jobs {
 
@@ -265,6 +266,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     o.threads = r.threads();
     o.blob_root = q.roots.blobs;
     o.stage_seconds = &stage_seconds;
+    const HangReport hang(q.hung);
     built = build_package(q.resources[0], d, o);
   } catch (const RebuildAsked& asked) {
     session.check_open();  // a turn refused meanwhile ends the job as that refusal, not as this outcome

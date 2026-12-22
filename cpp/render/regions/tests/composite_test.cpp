@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -52,6 +54,64 @@ TEST(Composite, AppleDispatchBudgetChargesEveryStepAndPossibleRunClose) {
     const auto rate = [](const auto& pass) { return pass.cost.value().counts.at(0).price.value(); };
     EXPECT_GT(rate(moving.passes.back()), rate(held.passes.back()));
     EXPECT_GT(rate(moving.passes.back()), rate(moving.passes[1]));
+  }
+}
+
+TEST(Composite, TheFoldsOfSeveralViewsJoinTheGroupAfterItsDefault) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  EXPECT_THROW(register_composite_views(r), std::logic_error);
+  register_composite(r);
+  register_composite_views(r);
+  const auto members = r.members("engine.composite", "motion.composite");
+  ASSERT_EQ(members.size(), 3u);
+  EXPECT_EQ(members[0]->id, "motion.composite");
+  EXPECT_EQ(members[1]->id, "motion.composite.views8");
+  EXPECT_EQ(members[2]->id, "motion.composite.views4");
+  for (auto [member, views, steps, folds] : {std::array{1u, 8u, 1u, 1u}, {1u, 8u, 8u, 1u}, {1u, 8u, 9u, 2u}, {1u, 8u, 24u, 3u},
+                                             {2u, 4u, 1u, 1u}, {2u, 4u, 4u, 1u}, {2u, 4u, 8u, 2u}, {2u, 4u, 9u, 3u}}) {
+    SCOPED_TRACE(::testing::Message() << views << " views, " << steps << " steps");
+    PlanContext pc;
+    pc.shutter_steps = steps;
+    NodeShape node;
+    node.inputs = {std::vector<InputShape>(steps), {InputShape{}}};
+    const auto f = members[member]->exec.plan({&node, 1}, pc);
+    ASSERT_EQ(f.passes.size(), 2 * folds);
+    EXPECT_EQ(std::ranges::count(f.slots, "runs", &SlotTemplate::role), folds > 1);
+    // Each batch's views are read in its own two passes alone, so the next batch's could take their storage.
+    for (U step = 0; step < steps; ++step)
+      for (U p = 0; p < f.passes.size(); ++p)
+        EXPECT_EQ(std::ranges::count(f.passes[p].uses, SlotRef::input(0, step, 0), &UseTemplate::slot), p / 2 == step / views);
+  }
+}
+
+TEST(Composite, AFrameWithFewerStepsThanTheGraphIsRefused) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_composite(r);
+  register_composite_views(r);
+  for (const auto* member : r.members("engine.composite", "motion.composite")) for (U steps : {7u, 8u}) {
+    SCOPED_TRACE(::testing::Message() << member->id << ", " << steps);
+    schema::PresetSettingsT p;
+    p.output_width = p.output_height = 64;
+    p.shutter_steps = steps;
+    p.samples_3d = 4;
+    p.view_transform = "test:reinhard-w4";
+    const CompositeFrame frame({}, p);
+    NodeShape shape;
+    shape.inputs = {std::vector<InputShape>(8), {InputShape{}}};
+    Node node;
+    node.inputs = {std::vector<Input>(8, Input::absent()), {Input::absent()}};
+    const Node* nodes[] = {&node};
+    PlanContext pc;
+    pc.shutter_steps = 8;
+    const auto fragment = member->exec.plan({&shape, 1}, pc);
+    const auto sizes = member->exec.sizes({.nodes = nodes, .fragment = fragment, .width = 64, .height = 64, .frame = &frame});
+    EXPECT_EQ(sizes.error.empty(), steps == 8) << sizes.error;
   }
 }
 
@@ -129,12 +189,32 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   p.shutter_steps = 8;
   p.samples_3d = 4;
   p.view_transform = "AgX";
-  auto bounds = [](std::size_t, U k) { return k ? Rect{64, 32, 65, 33} : Rect{1, 1, 8, 8}; };
+  auto always = [](Rect r) {
+    return [r](std::size_t, Region& out) {
+      if (!r.empty()) out.push_back(r);
+      return true;
+    };
+  };
+  auto bounds = [](std::size_t, Region& out) {
+    out.insert(out.end(), {{1, 1, 8, 8}, {64, 32, 65, 33}, {64, 32, 65, 33}});
+    return true;
+  };
   const CompositeFrame full(d, p, bounds);
   EXPECT_FALSE(full.local());
   EXPECT_EQ(full.run_bytes(), 65 * 33 * 64);
   const CompositeFrame sparse(d, p, bounds, true);
   ASSERT_TRUE(sparse.local());
+  // Even two active tiles can require the whole rectangle. The other
+  // corner alone needs the ragged pixel, not an out-of-frame tile.
+  const Rect raster{0, 0, 65, 33};
+  EXPECT_EQ(full.middle_bounds(), raster);
+  EXPECT_EQ(sparse.middle_bounds(), raster);
+  const CompositeFrame corner(d, p, always(Rect{64, 32, 65, 33}), true);
+  EXPECT_EQ(corner.middle_bounds(), (Rect{64, 32, 65, 33}));
+  const CompositeFrame island(d, p, always(Rect{9, 19, 23, 24}), true);
+  EXPECT_EQ(island.middle_bounds(), (Rect{8, 16, 24, 24}));
+  const CompositeFrame outside(d, p, always(Rect{}), true);
+  EXPECT_TRUE(outside.middle_bounds().empty());
   ASSERT_EQ(sparse.active(), 2u);
   EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 32);
   auto words = sparse.tiles();
@@ -150,10 +230,25 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   d.overlay.resize(8);
   const CompositeFrame varying(d, p, bounds, true);
   EXPECT_FALSE(varying.local());
+  EXPECT_EQ(varying.middle_bounds(), raster);
   EXPECT_EQ(varying.run_bytes(), full.run_bytes());
   d.overlay.clear();
   v->steps.resize(8);
-  EXPECT_FALSE(CompositeFrame(d, p, bounds, true).local());
+  // Under a moving camera the background beyond every draw still holds.
+  const CompositeFrame orbit(d, p, bounds, true);
+  ASSERT_TRUE(orbit.local());
+  EXPECT_EQ(orbit.active(), 2u);
+  EXPECT_FALSE(CompositeFrame(d, p, {}, true).local());
+  // Skipping a sliver of the frame is not worth bounding every draw: stop at the first that shows it.
+  s->draws.resize(3, s->draws[0]);
+  U calls = 0;
+  const CompositeFrame room(d, p, [&](std::size_t, Region& out) {
+    ++calls;
+    out.push_back({0, 0, 64, 33});
+    return true;
+  }, true);
+  EXPECT_FALSE(room.local());
+  EXPECT_EQ(calls, 1u);
 }
 
 
@@ -210,24 +305,28 @@ std::shared_ptr<const graph::RegistrySnapshot> world(std::optional<Cost> composi
   register_today_kinds(scratch);
   register_engine_forms(scratch);
   register_composite(scratch);
+  register_composite_views(scratch);
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   for (const char* id : {kOverlay, kPicture, kPicking}) EXPECT_TRUE(r.add_form(*scratch.form(id)));
-  Implementation c = *scratch.implementation("engine.composite", "motion.composite");
-  c.exec.pipelines.clear();
-  c.exec.modules.clear();
-  c.exec.record = nullptr;
-  c.exec.plan = [inner = c.exec.plan, composite, override_composite](std::span<const NodeShape> s, const PlanContext& pc) {
-    Fragment f = inner(s, pc);
-    for (PassTemplate& p : f.passes)
-      if (override_composite || !p.cost) p.cost = composite;
-    return f;
-  };
   std::string e;
-  EXPECT_TRUE(r.add_implementation(c, &e)) << e;
-  for (auto cls : c.classes) EXPECT_TRUE(r.prefer(c.kind, cls, {c.id}, &e)) << e;
+  for (const char* id : {"motion.composite", "motion.composite.views8", "motion.composite.views4"}) {
+    Implementation c = *scratch.implementation("engine.composite", id);
+    c.exec.pipelines.clear();
+    c.exec.modules.clear();
+    c.exec.record = nullptr;
+    c.exec.plan = [inner = c.exec.plan, composite, override_composite](std::span<const NodeShape> s, const PlanContext& pc) {
+      Fragment f = inner(s, pc);
+      for (PassTemplate& p : f.passes)
+        if (override_composite || !p.cost) p.cost = composite;
+      return f;
+    };
+    EXPECT_TRUE(r.add_implementation(c, &e)) << e;
+    if (!c.group.empty()) continue;
+    for (auto cls : c.classes) EXPECT_TRUE(r.prefer(c.kind, cls, {c.id}, &e)) << e;
+  }
   Component sink;
   sink.name = "pixels";
   sink.kind = gpu::SlotKind::Bytes;
@@ -267,7 +366,7 @@ struct Lowered {
 };
 
 Lowered lower_today(const graph::RegistrySnapshot& r, U width, U height, U steps,
-                    const std::vector<std::pair<std::string, std::uint64_t>>& tuning) {
+                    const std::vector<std::pair<std::string, std::uint64_t>>& tuning, U member = 0) {
   using namespace graph;
   const auto d = today_scene(width, height, steps);
   auto p = builtin_preset("preview", r);
@@ -300,6 +399,14 @@ Lowered lower_today(const graph::RegistrySnapshot& r, U width, U height, U steps
     Resolution resolve(const ProductRequest&) override { return {}; }
   } keeper;
   InstanceContext ctx;
+  struct Pick : Chooser {
+    U member = 0;
+    U choose(std::string_view kind, std::string_view, std::span<const std::string>) override {
+      return kind == "engine.composite" ? member : 0;
+    }
+  } pick;
+  pick.member = member;
+  ctx.chooser = &pick;
   ctx.resolver = &keeper;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
@@ -361,10 +468,14 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
   if (!probe.instance && probe.error.find("no estimate") != std::string::npos)
     GTEST_SKIP() << "the declarations of motion.composite and the fixtures are not all given: "
                  << probe.error;
-  for (const auto [w, h] : sizes)
-    for (const U steps : {1u, 8u}) {
-      const std::string where = std::to_string(w) + "x" + std::to_string(h) + " steps " + std::to_string(steps);
-      const Lowered cut = lower_today(*acceptance, w, h, steps, {});
+  for (const auto [w, h, steps, member] : [&] {
+         std::vector<std::tuple<U, U, U, U>> all;
+         for (const auto [w, h] : sizes) for (const U steps : {1u, 8u}) for (const U member : {0u, 1u, 2u}) all.push_back({w, h, steps, member});
+         return all;
+       }()) {
+      const std::string where = std::to_string(w) + "x" + std::to_string(h) + " steps " + std::to_string(steps) +
+                                " member " + std::to_string(member);
+      const Lowered cut = lower_today(*acceptance, w, h, steps, {}, member);
       ASSERT_TRUE(cut.instance) << where << ": " << cut.error;
       EXPECT_TRUE(cut.instance->reports.empty()) << where << ": " << cut.instance->reports.front();
       {
@@ -386,7 +497,7 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
           std::cout << " " << kind << " x" << f.first << " at most " << f.second / 1000 << " ns;";
         std::cout << "\n";
       }
-      const Lowered whole = lower_today(*acceptance, w, h, steps, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
+      const Lowered whole = lower_today(*acceptance, w, h, steps, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}}, member);
       ASSERT_TRUE(whole.instance) << where << ": " << whole.error;
       ASSERT_EQ(cut.instance->units.size(), whole.instance->units.size());
       for (std::size_t k = 0; k < cut.instance->units.size(); ++k) {

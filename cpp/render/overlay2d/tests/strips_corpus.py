@@ -2,8 +2,11 @@
 examples/SUPPORTED is built into a package as the examples job builds it (its script with
 `--build --size <its size>`, which runs the daemon's build job: no GPU), and every frame of it is
 compared by `pld-overlay2d-strips` under one shutter step and under eight, at every wide-tile width.
+--strips-every N compares every frame's display lists instead, and the strips of one frame in N at one width;
+--every N reads one frame in N.
 
   python3 cpp/render/overlay2d/tests/strips_corpus.py --out <dir> [--build build/release] [--steps 1,8]
+       [--strips-every N] [--every N]
 
 Packages stay in <dir> (scratch; never committed). The daemon runs in the gate's per-run
 PALLADION_RUNTIME_DIR when one is set, else in a private short directory under /tmp (removed at the end):
@@ -43,6 +46,8 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--steps", default="1,8")
     ap.add_argument("--widths", default="8,16,32,64")
+    ap.add_argument("--strips-every", type=int, default=0)
+    ap.add_argument("--every", type=int, default=1)
     ap.add_argument("--require-all", action="store_true")
     ap.add_argument("--packages-only", action="store_true")
     a = ap.parse_args()
@@ -82,7 +87,8 @@ def main() -> int:
         if a.packages_only:
             print(f'{{"scene": "{name}", "compared": false}}', flush=True)
             continue
-        r = subprocess.run([str(tool), "--steps", a.steps, "--widths", a.widths, "--size", size, str(dest / "scene.pldn")])
+        r = subprocess.run([str(tool), "--steps", a.steps, "--widths", a.widths, "--size", size, "--every", str(a.every),
+                            *(["--strips-every", str(a.strips_every)] if a.strips_every else []), str(dest / "scene.pldn")])
         ok &= r.returncode == 0
     if not gate_rt:
         shutil.rmtree(rt, ignore_errors=True)

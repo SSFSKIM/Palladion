@@ -13,6 +13,12 @@
 # rows), one-row bands and bands shorter than the summed reach, a product published in mid-run, a stage with CPU work;
 # each stage's passes on exactly the rows L8 gives each band, the last band's flush included; the four-stage chains at
 # 128x128 cross-checked under the oracle and the poison mode),
+# reuse (cpp/graph/check/reuse.h, also run in the oracle and poison passes): every fused form with a member before its
+# last, those members `shared`, read, published, kept and fused, kept and not fused, each to the bytes of a render that
+# reuses nothing, against a store that is empty, filled, or still in flight (a gate holds the producer's submission
+# until the reader's is made), and a control answered with a stale product, which must differ,
+# a product read from another frame (also in both passes): six frames whose window node reads its neighbours, absent
+# past the scene's ends, with the keys and the production counts each frame should have, and a control of its own,
 # the whole job once under the oracle and twice under the poison mode, and graph-cost's salted copy of the class (a
 # fixed salt) dispatched through the job's runs to the shipped class's bytes, so it meets validation before graph-cost
 # runs it unvalidated,
@@ -46,9 +52,11 @@
 # environment settings outrank the testkit's own), and fails by name unless the binary's listing succeeded and each of
 # the role's executors ran and completed and passed every GraphCheck test it lists (a skip fails). Its output and
 # graph-check.log carry each executor's name and validation mode, and no absolute path or NAME=value assignment.
-# linux is not a host of this job until the lock defines the cpu-vulkan extra; when it does, the script requires the
-# extra only where $PALLADION_GATE_HOST is linux, and there runs lavapipe from the manifest the install's environment
-# gives as PALLADION_LAVAPIPE_ICD, failing by name where it is absent.
+# linux is not a host of this job yet: the lock's lavapipe loads some 8-bit unorm texels one unit in the last place off
+# the correctly rounded code / 255 that the pointwise model and the fused forms across an 8-bit product compute, so the
+# cases on those fail there. The script is ready for it: on that role alone it requires the lock's cpu-vulkan extra and
+# runs lavapipe from the manifest the install's environment gives as PALLADION_LAVAPIPE_ICD, failing by name where either
+# is absent.
 # Proposed for premerge once M3 has landed, after one untimed run on each host it names.
 name = "graph-check"
 hosts = ["mac", "l4"]

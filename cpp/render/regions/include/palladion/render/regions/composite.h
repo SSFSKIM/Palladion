@@ -36,15 +36,31 @@ class CompositeFrame {
   U active() const { return active_; }
   std::uint64_t run_bytes() const;
   std::span<const U> tiles() const { return tiles_; }
+  // Whole for a dense fold, otherwise the clipped enclosure of exactly
+  // the tiles visited by intermediate passes, including overlay changes.
+  // Whoever states this box as what it reads of a view (graph::Executable::input_region) promises to read only the
+  // active tiles in it, since the view may leave the others unwritten.
+  Rect middle_bounds() const { return local() ? middle_ : Rect{0, 0, width_, height_}; }
 
  private:
   U width_, height_, steps_, view_, active_ = 0;
   bool single_run_ = false;
+  Rect middle_{};
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };
 
 // On a registry with register_today_kinds and register_engine_forms. The view and
 // overlay producers and output sink are independent registrations.
-void register_composite(graph::Registry&);
+// A declaration, not permission to discard: graph grants a smaller input
+// only to private recyclable producers with this fold as sole reader.
+enum class ViewReads { Whole, ActiveTiles };
+void register_composite(graph::Registry&, ViewReads = ViewReads::Whole);
+// After register_composite: more members of its identity group, motion.composite.views8 and motion.composite.views4,
+// which add up to that many steps in each pass. Each pass holds its steps' views at once, where the first member reads
+// one after another and so lets them share storage. A shutter of more steps writes the running sums once between two
+// passes, and one of no more steps never; writing them after every step is most of the first member's time. The first
+// member stays the group's default; a graph::Chooser picks another.
+inline constexpr U kViewsPerPass[] = {8, 4};
+void register_composite_views(graph::Registry&, ViewReads = ViewReads::Whole);
 
 }  // namespace palladion::render::regions

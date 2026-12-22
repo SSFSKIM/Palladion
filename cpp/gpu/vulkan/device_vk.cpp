@@ -348,6 +348,11 @@ void pinDrivers(VkInstanceCreateFlags flags, const std::vector<const char*>& ext
     if (vkCreateInstance(&ici, nullptr, &pin) != VK_SUCCESS) pin = VK_NULL_HANDLE;
 }
 
+// Every buffer's usage (a ResidentIndex one adds the index usage).
+constexpr VkBufferUsageFlags kBufferUsage =
+    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
 class VkBackend;
 
 struct VkBuf {
@@ -355,6 +360,7 @@ struct VkBuf {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* map = nullptr;
     uint64_t size = 0, address = 0;
+    uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
     MemKind kind = MemKind::Scratch;
     bool images = false;  // an arena of MemKind::Textures: memory only
 };
@@ -431,6 +437,8 @@ public:
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
+    ExportFacts exportFacts() const override { return exportFacts_; }
+    ExportedPlane exportMemory(const Allocation&) override;
     bool countsReleases() const override { return true; }  // its free releases at once (vkFreeMemory, vkDestroy*)
     void reuseTexture(uint64_t) override;
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
@@ -448,7 +456,7 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     void observeDeviceEnds() override;
     bool armNext(Hook h) override {
@@ -555,6 +563,8 @@ public:
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipelineCache cache = VK_NULL_HANDLE;
     VkSemaphore timeline = VK_NULL_HANDLE;
+    ExportFacts exportFacts_;                    // whether MemKind::Surface buffers are exportable
+    PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;  // set exactly when they are
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
@@ -663,7 +673,7 @@ private:
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    std::map<StampKey, uint64_t> stampsDone;
     bool armFail = false, armLose = false, armRefuse = false;
     bool armThrow = false;  // testing (Hook::ThrowSubmission): submit throws before its batch reaches the queue
     VkResult armLoseDevice = VK_SUCCESS;
@@ -977,7 +987,18 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float, kTexDepthTarget | kTexSampled);
         F.msaa.standardSampleLocations = props.limits.standardSampleLocations == VK_TRUE;
     }
-    F.encoderInterop = props.vendorID == 0x10DE && hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ? kInteropNvenc : 0;
+    // Surfaces another API reads (export.h): the buffers makeBuffer makes for them, exportable as opaque descriptors.
+    if (hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) {
+        VkPhysicalDeviceExternalBufferInfo bi{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        bi.usage = kBufferUsage;
+        bi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+        VkExternalBufferProperties bp{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        vkGetPhysicalDeviceExternalBufferProperties(phys, &bi, &bp);
+        exportFacts_.surfaces =
+            bp.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT;
+        std::copy(p11.deviceUUID, p11.deviceUUID + VK_UUID_SIZE, exportFacts_.deviceUuid.begin());
+    }
+    F.encoderInterop = props.vendorID == 0x10DE && exportFacts_.surfaces ? kInteropNvenc : 0;
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
     tsPeriod = props.limits.timestampPeriod;
@@ -1083,6 +1104,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     std::vector<const char*> dext = {VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME};
     if (portabilitySubset) dext.push_back("VK_KHR_portability_subset");
     if (budgetExt) dext.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (exportFacts_.surfaces) dext.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (want.uni.unifiedImageLayouts) dext.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -1098,6 +1120,10 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (const VkResult r = vkCreateDevice(phys, &dci, nullptr, &dev); r != VK_SUCCESS)
         return fail("vkCreateDevice failed (" + std::to_string(int(r)) + ")");
     vkGetDeviceQueue(dev, family, 0, &queue);
+    if (exportFacts_.surfaces) {
+        getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
+        if (!getMemoryFd) return fail("no vkGetMemoryFdKHR on a device that exports memory");
+    }
     handles_ = {instance, phys, dev, family};
 
     // The global table (set 0: samplers at binding 0, the mutable image binding at 2).
@@ -1319,11 +1345,15 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = size;
-    bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    bci.usage = kBufferUsage;
     // An Index range (ResidentUsage::Index) is a buffer of its own, so the usage lands on no memory another range uses.
     if (kind == MemKind::ResidentIndex) bci.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    // A surface's: exportable where the device can, in the dedicated allocation an export needs (export.h).
+    const bool exported = kind == MemKind::Surface && exportFacts_.surfaces;
+    VkExternalMemoryBufferCreateInfo ebi{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    if (exported) bci.pNext = &ebi;
     countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
@@ -1353,6 +1383,12 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     fi.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.pNext = &fi;
+    VkMemoryDedicatedAllocateInfo di{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    di.buffer = out.buffer;
+    VkExportMemoryAllocateInfo emi{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+    emi.pNext = &di;
+    emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    if (exported) fi.pNext = &emi, out.allocated = req.size;
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = type;
     countDriver(DriverOp::Made, DriverClass::Memory);
@@ -1377,6 +1413,22 @@ void VkBackend::destroyBuffer(VkBuf& b) {
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
     b = {};
+}
+
+ExportedPlane VkBackend::exportMemory(const Allocation& a) {
+    ExportedPlane out;
+    VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+    gi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    uint64_t allocated = 0;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = buffers.find(a.id);
+        if (it == buffers.end() || !it->second.allocated) return out;
+        gi.memory = it->second.memory, allocated = it->second.allocated;
+    }
+    if (getMemoryFd(dev, &gi, &out.fd) != VK_SUCCESS) out.fd = -1;
+    out.allocationBytes = allocated;
+    return out;
 }
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
@@ -2066,7 +2118,30 @@ void VkList::open(const PassOpen& po) {
         case PassKind::Fill:
             vkCmdFillBuffer(cb, reinterpret_cast<VkBuffer>(po.dst.buffer), po.dst.offset + po.dstOffset, po.size, po.value);
             break;
-        case PassKind::HandOff: break;  // encoder surfaces are M5's: the timeline already orders an outside reader
+        case PassKind::HandOff: {
+            // The linear planes leave for the API that imported them (export.h): released to it, their writes made
+            // available. They are never taken back: the next graph to hold them writes them whole, contents discarded.
+            if (!b.exportFacts_.surfaces) break;
+            std::vector<VkBufferMemoryBarrier2> out;
+            for (const SlotView& s : po.surfaces) {
+                if (s.isTexture()) continue;
+                VkBufferMemoryBarrier2 r{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+                r.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                r.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+                r.srcQueueFamilyIndex = b.family;
+                r.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+                r.buffer = reinterpret_cast<VkBuffer>(s.buffer);
+                r.offset = s.offset;
+                r.size = s.bytes;
+                out.push_back(r);
+            }
+            if (out.empty()) break;
+            VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            d.bufferMemoryBarrierCount = uint32_t(out.size());
+            d.pBufferMemoryBarriers = out.data();
+            vkCmdPipelineBarrier2(cb, &d);
+            break;
+        }
         case PassKind::Timestamp: {
             if (b.facts().timestamps && queries < kQueriesPerList) {
                 if (!set.queries) {
@@ -2274,9 +2349,9 @@ void VkBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t VkBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    auto it = stampsDone.find({serial, pass});
+    auto it = stampsDone.find(k);
     return it == stampsDone.end() ? 0 : it->second;
 }
 
@@ -2326,7 +2401,7 @@ void VkBackend::complete() {
             unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
-        std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
+        std::map<StampKey, uint64_t> stamps;
         if (facts_.timestamps)
             for (const SegmentRec& s : f->rec->segments)
                 for (const auto& n : s.native) {
@@ -2337,7 +2412,7 @@ void VkBackend::complete() {
                         if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
                                                               VK_QUERY_RESULT_64_BIT),
                                         serial, "reading a pass's timestamp failed") == VK_SUCCESS)
-                            stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
+                            stamps[{serial, s.recording, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
         const bool failed = f->fail;

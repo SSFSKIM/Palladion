@@ -104,7 +104,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     };
     std::map<uint64_t, Mem> live;
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
-    uint64_t nextId = 0, made = 0;
+    // Ids start far from any count: a list's check reads the ids it names out of the upper half of a pushed block's
+    // words (TraceList::notePush), and two counts side by side make such a word too. Below bit 30, which placed
+    // textures' own numbers and a storage handle's mark stay clear of once an id is shifted into an address.
+    static constexpr uint64_t kFirstId = 0x2d0d0000;
+    uint64_t nextId = kFirstId, made = 0;
     uint64_t nextTexture = 0, texturesLive = 0, texturesMade = 0, texturesReused = 0;
     uint64_t full = 0;  // full dependencies in what was submitted (Oracle's; none under Derived), as a backend counts
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
@@ -449,10 +453,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t textureHandle(uint64_t texture, bool storage) override {
         return texture | (storage ? uint64_t(1) << 63 : 0);
     }
-    uint64_t timestamp(Serial serial, uint32_t pass) override {
+    uint64_t timestamp(const detail::StampKey& k) override {
         std::lock_guard<std::mutex> l(m);
         if (timestampsRefused) return 0;
-        return timestampsHeld ? kTimestampNotYet : (serial << 20) + pass + 1;
+        return timestampsHeld ? kTimestampNotYet : (k.serial << 20) + k.pass + 1;
     }
     bool timestampsHeld = false, timestampsRefused = false;
     ValidationState validation;
@@ -849,6 +853,8 @@ void TraceDevice::capMemory(uint64_t bytes) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->cap = bytes;
 }
+
+void TraceDevice::systemMemory(detail::SystemMemory level) { backend_->core->systemMemory(level); }
 
 void TraceDevice::throwOnAllocate(uint64_t allocations) {
     std::lock_guard<std::mutex> l(backend_->m);

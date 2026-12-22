@@ -11,7 +11,8 @@
 //! measured by typesetting them. Nothing reads the file system or the network.
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use rayon::prelude::*;
 
@@ -400,6 +401,47 @@ fn pool() -> &'static rayon::ThreadPool {
 /// Stack of each typesetting thread (reserved, not committed, until touched).
 pub const STACK_BYTES: usize = 256 << 20;
 
+/// The requests threads are setting now, with the call each belongs to: what
+/// pld_typeset_running reads while a call does not end.
+static RUNNING: Mutex<Vec<(Call, u32, Instant)>> = Mutex::new(Vec::new());
+
+/// A call through the C interface: the address of its requests.
+type Call = usize;
+
+/// The call a batch serves and, per request of the batch, its index in the call.
+pub(crate) struct Origin {
+    pub call: Call,
+    pub index: Vec<u32>,
+}
+
+/// In RUNNING from `new` to its drop.
+struct Running(Call, u32);
+
+impl Running {
+    fn new(origin: &Origin, i: usize) -> Self {
+        let (call, index) = (origin.call, origin.index[i]);
+        RUNNING.lock().unwrap_or_else(|p| p.into_inner()).push((call, index, Instant::now()));
+        Running(call, index)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut all = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(at) = all.iter().position(|r| (r.0, r.1) == (self.0, self.1)) {
+            all.swap_remove(at);
+        }
+    }
+}
+
+/// The indices of `call`'s requests that a thread is setting, the longest running first.
+pub(crate) fn running(call: Call) -> Vec<u32> {
+    let all = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    let mut of: Vec<(Instant, u32)> = all.iter().filter(|r| r.0 == call).map(|r| (r.2, r.1)).collect();
+    of.sort();
+    of.into_iter().map(|r| r.1).collect()
+}
+
 fn run_one(req: &Request) -> Result<Partial, TsError> {
     phases::timed(phases::Phase::Request, || match req {
         Request::Math(tex) => math::typeset(tex).map(Partial::Content),
@@ -448,12 +490,12 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
 #[doc(hidden)]
 pub fn typeset_batch_on(requests: &[Request], schedule: Schedule) -> Batch {
     let _one_at_a_time = Serial::lock_for(schedule);
-    typeset_unserialized(requests, schedule)
+    typeset_unserialized(requests, schedule, None)
 }
 
 /// `typeset_batch_on` for a caller that holds `Serial` itself (`ffi`).
-pub(crate) fn typeset_unserialized(requests: &[Request], schedule: Schedule) -> Batch {
-    phases::timed(phases::Phase::Batch, || batch(requests, schedule))
+pub(crate) fn typeset_unserialized(requests: &[Request], schedule: Schedule, origin: Option<&Origin>) -> Batch {
+    phases::timed(phases::Phase::Batch, || batch(requests, schedule, origin))
 }
 
 /// The sequential schedule's process-wide lock: a batch, and its caller's use of the results
@@ -487,19 +529,20 @@ impl Drop for Serial {
     }
 }
 
-fn batch(requests: &[Request], schedule: Schedule) -> Batch {
+fn batch(requests: &[Request], schedule: Schedule, origin: Option<&Origin>) -> Batch {
     // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn, and
     // rule 14 kerns adjacent characters of one font
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
     typst_layout::TEX_LIG_KERN.get_or_init(|| cm::tex_pair);
     // rules 9 to 12 place overlines, underlines, radicals and accents by TeX's characters
     typst_layout::TEX_GLYPH_CHAR.get_or_init(|| cm::tex_char);
-    let one = |r: &Request| {
+    let one = |(i, r): (usize, &Request)| {
+        let _running = origin.map(|o| Running::new(o, i));
         catch_unwind(AssertUnwindSafe(|| run_one(r)))
             .unwrap_or_else(|p| Err(TsError::new(ErrorKind::Internal, format!("panic: {}", panic_message(p)))))
     };
     let partials: Vec<Result<Partial, TsError>> = match schedule {
-        Schedule::Pooled => pool().install(|| requests.par_iter().map(one).collect()),
+        Schedule::Pooled => pool().install(|| requests.par_iter().enumerate().map(one).collect()),
         Schedule::Sequential => sequential(requests, one),
     };
     // Keep memoized layout from recent batches only, so a long-lived daemon's memory
@@ -518,7 +561,7 @@ fn batch(requests: &[Request], schedule: Schedule) -> Batch {
 /// uses this schedule.
 fn sequential<F>(requests: &[Request], one: F) -> Vec<Result<Partial, TsError>>
 where
-    F: Fn(&Request) -> Result<Partial, TsError> + Sync,
+    F: Fn((usize, &Request)) -> Result<Partial, TsError> + Sync,
 {
     std::thread::scope(|s| {
         std::thread::Builder::new()
@@ -530,7 +573,7 @@ where
                     .use_current_thread()
                     .build()
                     .expect("a pool of the current thread");
-                here.install(|| requests.iter().map(&one).collect())
+                here.install(|| requests.iter().enumerate().map(&one).collect())
             })
             .expect("typesetting thread")
             .join()

@@ -2,8 +2,10 @@
 // input only; the production executors read the frame description.
 //
 // One display-linear shutter contribution starts with one encoded Y5:
-//  * Work in paint order, skipping empty paths and zero opacity. Flush
-//    denormal input positions and transforms to signed zero; for choosing
+//  * Work in paint order. A draw of alpha zero keeps its index, and its
+//    path is never read, so a missing one is no error; empty paths are
+//    skipped. A point's place in px is its draw's last map (last_map.h),
+//    binary32. Flush denormal input positions and maps to signed zero; for choosing
 //    the flattening direction only compare magnitudes below 2^-100 as zero.
 //    Flatten in device space, clip distant segments by midpoint subdivision
 //    and snap endpoints to 2^-10 px (nearest even). No contraction.
@@ -29,6 +31,7 @@
 // See record.h for X2. Background, shutter fold and output encoding
 // follow this boundary, even when a kernel elides the physical store.
 #pragma once
+#include "palladion/render/coverage2d/last_map.h"
 #include "palladion/render/coverage2d/record.h"
 #include "palladion/render/tier0/display_list.h"
 #include "palladion/render/tier0/thread_pool.h"
@@ -49,7 +52,10 @@ class Model {
  public:
   explicit Model(t0::ThreadPool& pool) : pool_(pool) {}
   // Demand: empty or a byte per tile, nonzero requests its complete sidecar.
-  void render(const t0::DisplayList&, Output&, std::span<const uint8_t> demand = {}, float tolerance = 0.05f);
+  // Maps: empty (each draw's transform as it is) or one per draw, which
+  // then takes the transform's place.
+  void render(const t0::DisplayList&, Output&, std::span<const uint8_t> demand = {}, float tolerance = 0.05f,
+              std::span<const LastMap> maps = {});
 
  private:
   t0::ThreadPool& pool_;

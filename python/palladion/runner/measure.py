@@ -115,7 +115,9 @@ class DaemonMeasure:
                 if (client.build_id, protocol.protocol_id()) != (request.build_id, request.protocol_id):
                     raise BuildMismatch("the layout provider changed during measurement; rebuild the scene "
                                         "with one matching client and daemon")
-                reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=60)
+                # The daemon ends a typesetting call after 60 s and says what it was setting: this
+                # is for a hang elsewhere, so it comes later.
+                reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=150)
             boxes, inks, errors = layout.decode(reply.payload, request.nodes)
         except (OSError, ProtocolError, DaemonError) as e:
             _layout_failed(e)
