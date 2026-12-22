@@ -3463,18 +3463,19 @@ void World::observeWait(const Core& core, const Event& e) {
 void World::stranded(const Core& core, const Ticket& t, unsigned rung, bool cold) {
   if (t.att != core.winnerAttempt() || enabled(core, t, false)) return;
   const auto scope = std::get<0>(t.key);
-  const auto [it, first] = frontier.emplace(t.key, Rung{rung, t.att});
+  const bool told = !notLastAsks.contains(t.att);
+  const auto [it, first] = frontier.emplace(t.key, Rung{rung, t.att, false, told});
   Rung& was = it->second;
   // The owner's verdict wants the refusal to repeat on a fresh ask: a position that was cold already asks once more. So
-  // does any, on the ask the engine was told is its last.
-  if (!first && (scope == Device || !notLastAsks.contains(t.att)) && cold && rung == was.at && t.att != was.att && !was.again) {
+  // does any, on the first ask the engine was told is its last.
+  if (!first && (scope == Device || (told && !was.told)) && cold && rung == was.at && t.att != was.att && !was.again) {
     was.again = true;
     was.att = t.att;
   } else if (!first && rung <= was.at && violation.empty()) {
     const char* kind = t.generation ? "product" : scope == Device ? "Device" : "frame";
     violation = std::string("return: stranded ") + kind + " ticket: repeated Wait without an independent return or escalation";
   }
-  if (first || rung > was.at) was = Rung{rung, t.att};
+  if (first || rung > was.at) was = Rung{rung, t.att, false, told};
 }
 
 // A submitted serial, a releasing victim or a posted trust/commit can drain
@@ -4166,7 +4167,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   }
   for (const auto& [k, rung] : frontier) {
     const auto& [scope, pos, role] = k;
-    w.insert(w.end(), {0x5a1dull, scope, hk(pos), role, rung.at | std::uint64_t(rung.again) << 32, rung.att});
+    w.insert(w.end(), {0x5a1dull, scope, hk(pos), role, rung.at | std::uint64_t(rung.again) << 32 | std::uint64_t(rung.told) << 33, rung.att});
   }
   for (const auto& [k, age] : unserved) w.push_back(hk(k) ^ 0x5a20000000000000ull), w.push_back(age);
   if (cfg.pooled) {

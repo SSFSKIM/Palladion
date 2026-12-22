@@ -613,6 +613,7 @@ class World {
     unsigned at = 0;
     AttemptId att = 0;
     bool again = false;  // a cold round asked once more at the same rung (the verdict's fresh ask)
+    bool told = false;   // that ask was already the one the engine was told is the last
   };
   std::map<NeedKey, Rung> frontier;
   std::map<Core::PositionKey, AttemptId> quietAt;  // the attempt first unwound because its Device refusal stood
