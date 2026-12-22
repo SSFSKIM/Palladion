@@ -1091,8 +1091,8 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   std::uint32_t& used = j.picks[{e.stream, e.pos}].views;
   JobRt::Views& kept = j.views[shape];
   if (chooser->picked < most)
-    chosen.undo = [&used, &kept, was, usedBefore = used, now = at.views] {
-      used = usedBefore;
+    chosen.undo = [&j, &kept, was, where = std::pair{e.stream, e.pos}, usedBefore = used, now = at.views] {
+      if (const auto it = j.picks.find(where); it != j.picks.end()) it->second.views = usedBefore;  // or it is committed by now
       if (kept.views == now) kept = was;  // or another position has left these since
     };
   used = chooser->picked;

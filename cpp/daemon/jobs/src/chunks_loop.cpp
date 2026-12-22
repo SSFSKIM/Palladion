@@ -156,7 +156,8 @@ class LoopChunks final : public ChunkPath {
     bool refused = false;
     for (auto& e : g_.encoders)
       if (e && !e->refused().empty()) refused = true, e.reset();
-    if (refused && !g_.host->opened().empty()) g_.host = media::createLoopEncoderHost(*g_.device, why);
+    if (refused && !g_.host->opened().empty()) g_.host.reset();
+    if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, why);  // or a draw that failed left none
     if (!g_.host) return false;
     const media::LoopEncoderOptions o = session();
     for (auto& e : g_.encoders)
