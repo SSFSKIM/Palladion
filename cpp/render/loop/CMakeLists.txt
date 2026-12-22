@@ -53,10 +53,10 @@ set(_pld_loop_model_shards 17)
 # witness, every class of end. ASan is there for memory errors in the code a world executes, not for depth; the
 # exhaustive ASan run stays a hand run (the binary without PLD_LOOP_MODEL_COVERAGE). The coverage run's bar (the
 # coordinator's, 2026-12-16): the whole model under ASan at or below 850 core-seconds and no world past 200, judged on
-# palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. With the
-# readback-hold worlds it is 739 core-seconds, the longest test Credit.EditReserveForms at 99 (cover-same-stream had
-# grown to 252 before its coverage run started from walks to its late kinds: model_test.cpp, coverLate); with the
-# worlds of memory pressure on top it is 829 (1,161 on palladion-eng3).
+# palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. It is
+# 453 (634 on palladion-eng3), the longest test NamedCase.CrossInstanceReader at 33. It had reached 910 with the kinds
+# that come late in a run bought by raising a world's budget; walks that keep one actor waiting reach nearly all of them
+# (model_test.cpp, coverageBudget).
 # Every model test runs the model itself: no leftover bound or manifest write from a hand run, and in release no
 # coverage switch that would turn the exhaustive run into a budget.
 set(_pld_loop_unset "PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:;PLD_LOOP_MODEL_COVERAGE_STATES=unset:;PLD_LOOP_MODEL_COVERAGE_WALKS=unset:")

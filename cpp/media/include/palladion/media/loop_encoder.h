@@ -12,6 +12,9 @@
 // bitstreams in order, writes them to the muxer, and only then (the bitstream returned, the input unmapped) releases the
 // surface and wakes the ring: a slow encoder holds the ring, which is what slows the loop, and never a commit.
 //
+// A run of equal frames comes as one commit with its length. It is encoded once, and its repeats are pictures the writer
+// constructs (hevc_repeats.h): they take no surface and no encoder time.
+//
 // The ring must hold the job's window and what the encoder keeps beside it: with fewer surfaces the ring, not the
 // encoder, bounds the loop.
 #pragma once
@@ -32,7 +35,9 @@ namespace palladion::media {
 
 struct LoopEncoderOptions {
     VideoFormat format;
-    uint32_t keyframeInterval = 0;  // frames between key frames (0: two seconds)
+    // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
+    // the first one that starts at least this far from the last.
+    uint32_t keyframeInterval = 0;
     uint32_t qp = 20;               // NVENC's constant QP, at preset P1 (sink.h's HardwareSinkOptions, B18)
     uint32_t ring = 16;             // surfaces
 };
@@ -48,7 +53,9 @@ std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device&, const LoopEncoderOp
 
 // What a sink did, from finish() on.
 struct LoopEncoderStats {
-    uint64_t frames = 0;          // pictures written
+    uint64_t frames = 0;          // pictures written, repeats included
+    uint64_t coded = 0;           // of them, the encoder's own
+    std::string repeatsRefused;   // why the session's streams allow no repeats: every frame was encoded instead
     uint64_t bitstreamBytes = 0;
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU

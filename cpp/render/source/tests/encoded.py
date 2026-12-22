@@ -83,8 +83,12 @@ def main():
     parser.add_argument("--draw", action="store_true", help="also today's renderer drawing every frame")
     parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS]",
                         default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS)])
+    parser.add_argument("--frames-too", action="store_true",
+                        help="also the new core with every frame a position of its own, held ones drawn and encoded again")
     args = parser.parse_args()
     core = rate.loop_arms("core", args.settings)
+    if args.frames_too:
+        core.update({f"{row}-each": (*setting, "frames") for row, setting in list(core.items())})
     rows = ["reuse", *(["draw"] if args.draw else []), *core]
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()
@@ -106,9 +110,14 @@ def main():
                               timeout=1800).returncode:
                 raise RuntimeError(f"{path.stem} failed: {path.with_suffix('.log').read_text()[-2000:]}")
         got = json.loads(path.read_text())
-        want = count if row != "reuse" else video.runs(package["keys"])
-        if got["package"] != package["hash"] or got["count"] != count or got["drawn"] != want:
-            raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {want}")
+        # Equal keys side by side are the fewest that can be drawn. The new core joins only the frames the scene proves
+        # equal, which can be fewer.
+        least = video.runs(package["keys"])
+        wants = (least,) if row == "reuse" else range(least, count + 1) if row in core and row[-5:] != "-each" else (count,)
+        if got["package"] != package["hash"] or got["count"] != count or got["drawn"] not in wants:
+            raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {wants}")
+        if got.get("encoder", {}).get("repeats_refused"):
+            raise ValueError(f"{path.name}: the writer refused this encoder's stream")
         return got, path.with_suffix(".mp4")
 
     report = dict(whole=args.frames is None, cpus=os.cpu_count(), sizes={},
@@ -129,7 +138,7 @@ def main():
                     raise ValueError(f"{path.name}: {file}")
                 if any(got[k] != first[k] for k in SAME) or (row != "reuse" and file != data["files"][shot]["reuse"]["stream"]):
                     raise ValueError(f"{path.name}: another device, video or stream than today's")
-                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], sha256=refs[shot][row][2])
+                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], sha256=refs[shot][row][2])
                 if row != "reuse":
                     checked["psnr"] = db = likeness(path, today, path.with_suffix(".psnr"))
                     if db["pictures"] != file["nb_read_packets"] or db["least"] < LEAST_DB:

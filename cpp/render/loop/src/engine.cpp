@@ -6,6 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 #include "palladion/graph/key.h"
 #include "palladion/render/coverage2d/cpu.h"
@@ -335,6 +338,7 @@ struct Engine::StreamRt {
   JobId job = 0;
   std::uint32_t index = 0, local = 0;
   std::shared_ptr<Sink> sink;
+  std::uint32_t given = 0;  // its thread's own: the frames the sink was given
   std::mutex m;
   std::condition_variable cv;
   std::deque<Effect> q;
@@ -506,22 +510,9 @@ class Engine::Resolver final : public graph::Resolver {
 
 // ---- Life ---------------------------------------------------------------------------------------------------------
 
-static std::uint64_t chunkOf(std::uint64_t bytes) {
-  if (!bytes) return 0;
-  const std::uint64_t b = (bytes + 255) & ~std::uint64_t(255);
-  if (b <= (std::uint64_t(1) << 20)) return b;
-  std::uint64_t top = std::uint64_t(1) << 63;
-  while (!(b & top)) top >>= 1;
-  const std::uint64_t step = top / 8;
-  return (b + step - 1) / step * step;
-}
-
-std::uint64_t frameCharge(const gpu::Reservation& r) {
-  return chunkOf(r.scratch) + chunkOf(r.stream) + chunkOf(r.readback) + chunkOf(r.textures);
-}
-
 namespace {
-Config configFor(gpu::Device& d, Config c) {
+Config configFor(gpu::Device& d, const EngineOptions& o) {
+  Config c = o.core;
   // The frame limit likewise: the core's cover, its pool fallback and its size check judge room against it, and a figure
   // above the device's would count room that is not there.
   if (!c.frameLimit || c.frameLimit > d.frameBudget().limit()) c.frameLimit = d.frameBudget().limit();
@@ -531,6 +522,9 @@ Config configFor(gpu::Device& d, Config c) {
   // device's would turn the guard off and leave the job waiting for ever.
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
   c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
+  c.firstAlone = o.narrowStart;
+  c.mastersAhead = o.mastersAhead;
+  if (!c.editQuietNs) c.editQuietNs = 60'000'000'000;  // an editing session's pauses are shorter
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)
@@ -571,6 +565,20 @@ void Engine::seedJob(EngineJob job, std::uint32_t pos, std::shared_ptr<const Des
   jobs_[rt->job.spec.id] = std::move(rt);
 }
 
+std::uint32_t defaultPoolThreads(std::uint32_t cpus) { return cpus > 6 ? cpus - 3 : 3; }
+
+std::uint32_t usableCpus() {
+#if defined(__linux__)
+  // hardware_concurrency counts the machine's, whatever the process is pinned to.
+  if (cpu_set_t set; sched_getaffinity(0, sizeof set, &set) == 0) return std::uint32_t(CPU_COUNT(&set));
+#endif
+  return std::thread::hardware_concurrency();
+}
+
+std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams) {
+  return std::max(4u, 2 * threads / std::uint32_t(std::max<std::size_t>(1, streams)));
+}
+
 Engine::Engine(gpu::Device& device, EngineOptions options) : Engine(device, std::move(options), nullptr) {}
 
 Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
@@ -578,7 +586,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
       dev_(device),
       options_(std::move(options)),
       start_(std::chrono::steady_clock::now()),
-      core_(configFor(device, options_.core)),
+      core_(configFor(device, options_)),
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
       capacities_(std::make_unique<Capacities>()),
@@ -589,7 +597,8 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
   // S5's edit reserve: master work is admitted on a child of the frame budget whose limit the core lowers and raises.
   if (core_.config().reserveForm != ReserveForm::None)
     masterBudget_ = dev_.frameBudget().child("loop.master", core_.config().frameLimit);
-  for (std::uint32_t i = 0; i < std::max(1u, options_.poolThreads); ++i) pool_.emplace_back([this] { poolLoop(); });
+  const std::uint32_t threads = options_.poolThreads ? options_.poolThreads : defaultPoolThreads(usableCpus());
+  for (std::uint32_t i = 0; i < threads; ++i) pool_.emplace_back([this] { poolLoop(); });
   reaper_ = std::thread([this] { reapLoop(); });
   // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
   // judged on the events' time).
@@ -686,6 +695,7 @@ void Engine::add(EngineJob job) {
     refused_[job.spec.id] = why;  // never reaches the core: no effect of it runs
     return;
   }
+  if (!job.spec.window) job.spec.window = defaultWindow(poolThreads(), job.spec.streams.size());
   Event e;
   e.kind = Event::Kind::AddJob;
   {
@@ -752,7 +762,7 @@ bool Engine::settle(std::chrono::milliseconds bound) {
     }
     if (done) {
       std::lock_guard l(pM_);
-      done = pq_.empty() && poolBusy_ == 0;
+      done = poolEmpty() && poolBusy_ == 0;
     }
     if (done) done = streamBusy_.load() == 0 && inbox_->callbacks.load() == 0 && inbox_->idle();
     quiet = done ? quiet + 1 : 0;
@@ -821,8 +831,10 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   std::uint64_t whole = 0;
   for (const graph::Unit& u : frame.units) {
     const gpu::Reservation& r = u.reservation;
-    whole += frameCharge(r);
-    if (most && std::max({chunkOf(r.scratch), chunkOf(r.stream), chunkOf(r.readback), chunkOf(r.textures)}) > most) return false;
+    whole += dev_.frameCharge(r);
+    // Each part is one chunk: its size is the charge of a reservation of that part alone.
+    for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures})
+      if (most && dev_.frameCharge({.scratch = part}) > most) return false;
   }
   return whole <= room;
 }
@@ -1123,7 +1135,7 @@ void Engine::schedulerLoop() {
       std::lock_guard l(coreM_);
       core_.step(e, out);
     }
-    coreCv_.notify_all();
+    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s: a job is done by no other event
     for (Effect& f : out) dispatch(std::move(f));
     if (++steps_ % 64 == 0 || drained) reclaim();
     std::lock_guard l(in.m);
@@ -1135,9 +1147,16 @@ void Engine::dispatch(Effect e) {
   switch (e.lane) {
     case Lane::Scheduler: execSched(e); return;
     case Lane::Pool: {
+      bool first = e.kind == Effect::Kind::Submit;
+      if (!first) {
+        std::lock_guard l(eM_);
+        const auto att = atts_.find(e.att);
+        const auto job = jobs_.find(e.job || att == atts_.end() ? e.job : att->second->job);
+        first = job != jobs_.end() && job->second->job.spec.cls == Class::Edit;
+      }
       {
         std::lock_guard l(pM_);
-        pq_.push_back(std::move(e));
+        pq_[first ? 0 : 1].push_back(std::move(e));
       }
       pCv_.notify_one();
       return;
@@ -1167,15 +1186,16 @@ void Engine::poolLoop() {
     {
       std::unique_lock l(pM_);
       requireNonWorker("pool queue");
-      pCv_.wait(l, [&] { return poolStop_ || !pq_.empty(); });
+      pCv_.wait(l, [&] { return poolStop_ || !poolEmpty(); });
       if (poolStop_) return;
+      std::deque<Effect>& q = pq_[pq_[0].empty() ? 1 : 0];
       std::size_t i = 0;
       if (options_.shuffleSeed) {
         rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
-        i = std::size_t((rng_ >> 33) % pq_.size());
+        i = std::size_t((rng_ >> 33) % q.size());
       }
-      e = std::move(pq_[i]);
-      pq_.erase(pq_.begin() + std::ptrdiff_t(i));
+      e = std::move(q[i]);
+      q.erase(q.begin() + std::ptrdiff_t(i));
       ++poolBusy_;
     }
     execPool(e);
@@ -1198,6 +1218,17 @@ void Engine::streamLoop(StreamRt* s) {
     execStream(*s, e);
     --streamBusy_;
   }
+}
+
+bool Engine::stopped(JobId job) {
+  JobRt* j = nullptr;
+  {
+    std::lock_guard l(eM_);
+    if (auto it = jobs_.find(job); it != jobs_.end()) j = it->second.get();
+  }
+  if (!j) return true;
+  std::lock_guard l(j->lock);
+  return j->stopped;
 }
 
 bool Engine::dead(AttemptId att) const {
@@ -2054,8 +2085,8 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
 
 namespace {
 // The surface form of the plan's one Output root whose product is in a surface form, or null when there are none or
-// more than one (N3 binds InstanceContext::surfaces in the roots' order).
-const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot& registry) {
+// more than one (N3 binds InstanceContext::surfaces in the roots' order), with which in `why`.
+const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot& registry, std::string* why) {
   if (!d.plan) return nullptr;
   const graph::Form* found = nullptr;
   std::size_t n = 0;
@@ -2069,7 +2100,10 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
       ++n;
     }
   }
-  return n == 1 ? found : nullptr;
+  if (n == 1) return found;
+  *why = "the sink takes a surface of its ring for each frame, and the plan has " + (n ? std::to_string(n) : "no") +
+         " engine.out.surface root" + (n ? "s" : "") + " to write one";
+  return nullptr;
 }
 }  // namespace
 
@@ -2089,7 +2123,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   bool missing = false;  // its description is gone
   // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
   std::int32_t surface = -1;
-  std::string surfaceWhy;  // the ring surface does not fit the plan's surface root
+  std::string surfaceWhy;  // the plan has no one surface root, or the ring surface does not fit it
   std::string bytesWhy;    // ... or no output of the plan is what the bytes sink reads
   if (!retry) {
     std::lock_guard cl(coreM_);
@@ -2133,13 +2167,14 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         // (its planes, formats, usage or extent) fails the attempt by name below, before N3 reads a plane of it.
         Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
         // A job without a registry is left to instantiate's own refusal of it.
-        const graph::Form* form = surface >= 0 && j.job.registry ? surfaceRoot(ds, *j.job.registry) : nullptr;
-        if (sink && form)
-          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface))) {
-            const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
-            surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
-            if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
-          }
+        // Nor is a description without a plan, which is refused below.
+        if (sink && surface >= 0 && j.job.registry && ds.plan)
+          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface)))
+            if (const graph::Form* form = surfaceRoot(ds, *j.job.registry, &surfaceWhy)) {
+              const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
+              surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
+              if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
+            }
         if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
@@ -2197,6 +2232,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (n.frame != 0) {
       d.text = "the plan holds a node of frame offset " + std::to_string(n.frame) +
                ", and the loop builds no neighbour frame context yet (S11)";
+      // Once it does, a run of equal frames (JobSource::frames) has to be proved over the neighbours' frames too.
       return {};
     }
   graph::Instantiated made;
@@ -2251,9 +2287,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? growthFor(unit, *f) : frameCharge(unit.reservation);  // a growth is charged exactly
+      s.bytes = f ? growthFor(unit, *f) : dev_.frameCharge(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = frameCharge(unit.reservation);
+      s.bytes = dev_.frameCharge(unit.reservation);
     }
     if (unit.kind == graph::Unit::Kind::Producer && unit.product) s.publishes = keyOf(inst->answers[*unit.product].key);
     d.units.push_back(s);
@@ -2763,8 +2799,12 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
     }
     case Effect::Kind::Finish: {
       if (s.sink) {
-        s.sink->finish();
-        if (std::string why = s.sink->failure(); !why.empty()) failJob(s.job, Failure::Sink, why);
+        const std::uint32_t put = s.sink->finish();
+        if (std::string why = s.sink->failure(); !why.empty())
+          failJob(s.job, Failure::Sink, why);
+        else if (put != s.given && !stopped(s.job))
+          failJob(s.job, Failure::Sink,
+                  "the sink put out " + std::to_string(put) + " of the " + std::to_string(s.given) + " frames it was given");
       }
       Event f;
       f.kind = Event::Kind::Finished;
@@ -2781,10 +2821,12 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
 void Engine::doCommit(StreamRt& s, const Effect& e) {
   JobRt* j = nullptr;
   std::uint64_t frameKey = 0;
+  std::shared_ptr<JobSource> source;  // asked before the core hears of the commit, after which the job can go
   {
     std::lock_guard l(eM_);
     if (auto it = jobs_.find(e.job); it != jobs_.end()) {
       j = it->second.get();
+      source = j->job.source;
       if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second) frameKey = d->second->frameKey;
     }
   }
@@ -2824,6 +2866,8 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // attempt can go.
   KeptSet kept;
   if (c.commit == CommitResult::Done) kept = takeHolds(e.att);
+  const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
+  source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   post(c);
@@ -2835,7 +2879,6 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       for (const Held& h : k->holds)
         if (!output || std::pair(h.round, h.unit) >= std::pair(output->round, output->unit)) output = &h;
     Output o;
-    o.position = e.pos;
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
@@ -2848,7 +2891,18 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       held->h = output->hold.get();
       o.bytes = std::move(held);
     }
-    s.sink->commit(o);
+    if (s.sink->ring() || s.sink->takesCounts()) {
+      o.position = s.given;
+      o.count = frames;
+      s.given += frames;
+      s.sink->commit(o);
+    } else {
+      // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
+      for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
+        o.position = s.given++;
+        s.sink->commit(o);
+      }
+    }
     o.bytes.reset();
   }
   dropHolds(e.att, std::move(kept));

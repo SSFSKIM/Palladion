@@ -81,7 +81,8 @@ target_compile_options(pld_loop_sinks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE
 # The frame loop's hardware encoder sink (C12 N4, M4; palladion/media/loop_encoder.h): NVENC on the GPU layer's exported
 # surfaces. pld_media_io (the muxer), the layer and the loop only: no RHI, no pld_media.
 if(PLD_FFNVCODEC_INCLUDE)
-  pld_library(pld_loop_encoder SOURCES src/loop_nvenc.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu DEPS pld_loop_outputs)
+  pld_library(pld_loop_encoder SOURCES src/loop_nvenc.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu
+    DEPS pld_loop_outputs pld_hevc_repeats)
   target_compile_options(pld_loop_encoder PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=" -Wno-missing-field-initializers)
   target_include_directories(pld_loop_encoder SYSTEM PRIVATE "${PLD_FFNVCODEC_INCLUDE}")
   target_link_libraries(pld_loop_encoder PRIVATE ${CMAKE_DL_LIBS})
