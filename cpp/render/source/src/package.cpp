@@ -72,8 +72,10 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
-  if (positions == Positions::Runs) return join(frames, keys);
-  for (const std::int64_t f : frames) runs_.push_back({f, 1});
+  if (positions == Positions::Runs)
+    join(frames, keys);
+  else
+    for (const std::int64_t f : frames) runs_.push_back({f, 1});
 }
 
 void PackageSource::join(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys) {

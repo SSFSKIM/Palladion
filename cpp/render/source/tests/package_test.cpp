@@ -197,7 +197,7 @@ TEST_F(PackageTest, NeighboursTheSceneCannotProveEqualJoinByTheirKeys) {
     p.base(other, PropertyId::Translation, constant({0, 2, 0}));
     const auto at = p.b.constant(6.25 / 30);
     p.base(mesh, PropertyId::Translation,
-           eval::test::expr({ir::select(ir::lt(p.b.time(), at), p.b.constant(0), p.b.constant(1)).id, p.b.constant(0).id,
+           eval::test::expr({eval::select(eval::lt(p.b.time(), at), p.b.constant(0), p.b.constant(1)).id, p.b.constant(0).id,
                              p.b.constant(0).id}));
     auto package = eval::test::build(p);
     ASSERT_TRUE(package);
