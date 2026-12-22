@@ -116,9 +116,9 @@ class LabelColumn(KeyedGroup):
     places while their labels show stop the build; `crossing=True` allows it, and their
     leaders then cross.
 
-    `gap` is the least space between two labels. `leaders` is `"moved"` (a leader fades in as
-    its label leaves its mark's level), `"always"` or `"never"`; `leader_style` gives
-    `Line`'s style, the label's own colour by default.
+    `gap` is the least space between two labels. `leaders` is `"moved"` (every label gets one
+    as soon as any label leaves its mark's level, so a column has all or none), `"always"` or
+    `"never"`; `leader_style` gives `Line`'s style, the label's own colour by default.
 
     `column[mark]` (or `column[label]`) is one label with its leader, to show, fade or dim
     together; its `.label` and `.leader` are the two. A label holds its place while hidden, so
@@ -312,6 +312,7 @@ class _Plan:
             levels = [m.live[0] for m in self.marks]
             places = self.places(levels)
             edge = self._edge([m.live[1] for m in self.marks])
+            need = self._need(levels, places)
         else:
             # Stores: each mark's level and reach, the running sums, the edge the labels stand
             # on, and the places, two to a tracker.
@@ -322,12 +323,12 @@ class _Plan:
             self._wire()
             levels = [t.read("value", 0) for t in self._marks]
             places = [self._places[k // 2].read("value", k % 2) for k in range(n)]
-            edge = self._line.read("value", 0)
+            edge, need = (self._line.read("value", i) for i in range(2))
         rows, self._set = [], []
         for k, (mark, label) in enumerate(zip(self.marks, self.labels)):
             label.move_to(self._point(edge, places[k]), aligned_edge=-self.side)
             reach = mark.live[1] if self.fixed else self._marks[k].read("value", 1)
-            line = self._leader(k, style, child_key, reach, levels[k], edge, places[k])
+            line = self._leader(k, style, child_key, reach, levels[k], edge, places[k], need)
             self.lines.append(line)
             rows.append(_Row(label, line))
             self._set.append([(h.node, h.node.base("translation")) for h in rows[-1].get_family()
@@ -362,7 +363,9 @@ class _Plan:
         """What the stores hold, for the order and the reads the column has now."""
         for t, m in zip(self._marks, self.marks):
             t.value = m.reads
-        self._line.value = (self._edge([t.read("value", 1) for t in self._marks]), 0.)
+        self._line.value = (self._edge([t.read("value", 1) for t in self._marks]),
+                            self._need([t.read("value", 0) for t in self._marks],
+                                       [self._places[k // 2].read("value", k % 2) for k in range(len(self.marks))]))
         offsets, _ = stacked([self.sizes[k] for k in self.order], self.gap)
         sums = [0.]
         for j, t in enumerate(self._sums):
@@ -378,10 +381,10 @@ class _Plan:
         for j, t in enumerate(self._places):
             t.value = (*places[2 * j:2 * j + 2], 0.)[:2]
 
-    def _leader(self, k, style, child_key, reach, level, edge, place):
+    def _leader(self, k, style, child_key, reach, level, edge, place, need):
         if self.leaders == "never":
             return None
-        shown = 1. if self.leaders == "always" else self._need(abs(place - level) / self.sizes[k])
+        shown = 1. if self.leaders == "always" else need
         if not is_expr(shown):
             if shown < .5:
                 return None
@@ -396,10 +399,13 @@ class _Plan:
         line.node.opacity = shown
         return line
 
-    @staticmethod
-    def _need(moved):
-        """How much of its leader a label shows when it is `moved` of its own size off its
-        mark's level: none within a fifth, all once the level is outside the label."""
+    def _need(self, levels, places):
+        """How much of the leaders shows: none while each label is within a fifth of its size
+        of its mark's level, all once one label is beside its mark's level."""
+        moved = 0.
+        for level, place, size in zip(levels, places, self.sizes):
+            off = place - level
+            moved = X.maximum(moved, X.maximum(off, -off) / size)
         u = X.minimum(X.maximum((moved - .2) / .3, 0.), 1.)
         return fold(u * u * (3. - 2. * u))
 
@@ -462,20 +468,20 @@ class _Plan:
             on, off = film.changes(label)
             line_on, line_off = film.changes(line)
             what = "shown" if not line_on else "removed" if off and not line_off else None
-            if what is None or self._stays_level(k, frames, levels, shown[k]):
+            if what is None or self._stays_level(frames, levels, shown[k]):
                 continue
             verb = "FadeIn" if what == "shown" else "FadeOut"
             raise ValueError(f"{who}: {_named(label)} is {what} without its leader. Write {verb}(column[mark]) in "
                              f"place of {verb}(label): it is the label with its leader (column[mark].leader alone is the "
                              "leader). A column with leaders=\"never\" draws none")
 
-    def _stays_level(self, k, frames, levels, window) -> bool:
+    def _stays_level(self, frames, levels, window) -> bool:
         if self.leaders == "always":
             return False
         for n, f in enumerate(frames):
             if window[0] <= f <= window[1]:
                 now = [row[n] for row in levels]
-                if None in now or abs(self.places(now)[k] - now[k]) > .2 * self.sizes[k]:
+                if None in now or any(abs(p - y) > .2 * size for p, y, size in zip(self.places(now), now, self.sizes)):
                     return False
         return True
 

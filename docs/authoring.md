@@ -1,8 +1,76 @@
 # Authoring a mathematical shot
 
-Start with the relationship the viewer should see. Here a point travels along a parabola, and its label stays above it. The fade lasts half a second; the motion lasts two seconds and starts **during** the fade.
+Divide the frame first, then fill it. How long an axis is, where a line breaks and how far apart labels stand all follow from the content. Leave them to the SDK, and a revision is an edit of the mathematics, not of coordinates.
 
 Save this as `scene.py`:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+RATE, COUNTS = 1, (1, 2, 4, 12)
+TITLE = "One dollar, growing 100% a year, credited n times"
+RULE = r"\left(1+\frac{1}{n}\right)^{n}"
+LIMIT = RULE + r"\to e=1+1+\frac{1}{2}+\frac{1}{6}+\cdots"
+
+scene = P.Scene(fps=30)
+page = P.Grid(width=13.2, height=7, columns=(5, "1fr", 1.4), rows=(.9, "1fr"), column_gap=.5, row_gap=.4,
+              areas=["title title title",
+                     "math  plot  ends"])
+
+def amount(t):
+    return X.exp(RATE * t)
+
+ends = {n: (1 + RATE/n)**n for n in COUNTS}
+ax = P.Axes(x_range=(0, 1), y_range=P.data_range([amount, *ends.values()], over=(0, 1), zero=True),
+            within=page.area("plot"), names=("year", "dollars"), numbers=True)
+curve = ax.plot(amount, color="#55bbdc", key="curve")
+dots = {n: P.Dot(ax.c2p(1, end), color="#ffbe68", key=f"end{n}") for n, end in ends.items()}
+labels = P.LabelColumn({dots[n]: P.MathTex(f"{end:.3f}", font_size=32) for n, end in ends.items()},
+                       within=page.area("ends"))
+
+title = page.area("title").place(P.Text(TITLE, font_size=40))
+math = page.area("math")
+rule = math.place(P.MathTex(RULE, font_size=60))
+limit = math.place(P.MathTex(LIMIT, font_size=60))
+
+scene.add(title, ax)
+scene.play(P.Create(curve), P.FadeIn(rule))
+scene.play(*(P.FadeIn(dot, labels[dot]) for dot in dots.values()))
+scene.play(P.TransformMatchingTex(rule, limit))
+scene.wait(1)
+P.run(scene)
+```
+
+From a checkout with the release tools built, run `tools/env python3 scene.py --encode --lint --out preview`. Watch `preview/scene.mp4`. The closed scene is `preview/scene.pldn`; the renderer does not need the Python script to play it. Use `--sheet` instead of `--encode` to inspect individual poses, not to judge motion.
+
+## Make an edit
+
+Now the dollar shrinks instead. Change what the lesson says and nothing about where it goes:
+
+```python
+RATE, COUNTS = -1, (1, 2, 4, 12, 52)
+TITLE = "One dollar, losing 100% a year, charged n times"
+RULE = r"\left(1-\frac{1}{n}\right)^{n}"
+LIMIT = RULE + r"\to e^{-1}=1-1+\frac{1}{2}-\frac{1}{6}+\cdots"
+```
+
+The vertical axis now ends at 1 and numbers itself in finer steps. Three of the five end values lie within .05 of each other; their labels stand a line apart, each with a line back to its dot. The formula keeps its place and its size through the rewrite.
+
+**What each part does**
+
+- `page.area(name)` is a rectangle of the page, usable before anything is in it. The page itself is never added to the scene.
+- `area.place(mob)` fits a text or an equation: it breaks a line that is too long, then sets the type smaller, down to 85%. If that is not enough, the build stops and names the object and the shortfall. The object is then yours to animate, morph or shift. Pass `align=P.ORIGIN` for the centre; `breaks=["= c"]` states where an equation breaks.
+- Place every form that will stand in the same area, as `rule` and `limit` here. They share one type size, and the build tells you if a later one needs less.
+- `P.Axes(within=area, names=..., numbers=True)` makes room for its own numbers and names. Draw on it only through `ax.plot` and `ax.c2p`, never through a map of your own, and everything stays on it when the range changes.
+- `P.data_range` gives round limits around lists of numbers and functions.
+- `P.LabelColumn({mark: label})` puts labels beside their marks, apart from each other, also while the marks move. `P.FadeIn(labels)` shows them all; `labels[mark]` is one label with its line.
+
+A stack of lines is one object: `area.place(P.Flex(first, second, direction="column", gap=.3))`. For a mark that leaves the plot, mix two maps in one expression: `mark.move_to((1 - u.value) * ax.c2p(1, v) + u.value * line.n2p(v))` flies from the axes to a number line as `u` goes from 0 to 1.
+
+## Let one number drive the picture
+
+Start with the relationship the viewer should see. Here a point travels along a parabola, and its label stays above it. The fade lasts half a second; the motion lasts two seconds and starts **during** the fade.
 
 ```python
 import palladion as P
@@ -25,10 +93,6 @@ scene.wait(.5)
 P.run(scene)
 ```
 
-From a checkout with the release tools built, run `tools/env python3 scene.py --encode --lint --out preview`. Watch `preview/scene.mp4`. The closed scene is `preview/scene.pldn`; the renderer does not need the Python script to play it. Use `--sheet` instead of `--encode` to inspect individual poses, not to judge motion.
-
-## Make an edit
-
 Change `.5 * u**2` to `.25 * u**2` and the sweep from `run_time=2` to `run_time=3`. Nothing else needs retiming. The curve and the point both read `on_curve`. The label reads the point, and neither follower uses a Python loop.
 
 At 30 fps, the original crosses the vertex at frame 30 and reaches the right end at frame 60. The revision crosses at 45 and reaches the end at 90. Both fades finish at frame 15. Watch the first half-second: a stationary point that jumps onto the curve at frame 15 would give the right final still and the wrong explanation.
@@ -48,8 +112,11 @@ scene.add(question)
 pairs = {}
 for a in faces:
     for b in faces:
-        pair = P.Text(f"({a}, {b})", font_size=30, key=f"roll_{a}_{b}")
-        pairs[a, b] = pair.move_to(((a - 3.5)*1.65, (3.5 - b)*.76, 0))
+        pairs[a, b] = P.Text(f"({a}, {b})", font_size=30, key=f"roll_{a}_{b}")
+dx = max(pair.width for pair in pairs.values()) + .6
+dy = max(pair.height for pair in pairs.values()) + .4
+for (a, b), pair in pairs.items():
+    pair.move_to(((a - 3.5)*dx, (3.5 - b)*dy, 0))
 scene.add(*pairs.values())
 scene.wait(1)
 
@@ -61,9 +128,9 @@ columns = [[pairs[a, b] for b in faces if (a, b) in keep] for a in faces]
 columns = [col for col in columns if col]
 moves = []
 for i, col in enumerate(columns):
-    x = (i - (len(columns) - 1)/2) * 1.65
+    x = (i - (len(columns) - 1)/2) * dx
     for j, item in enumerate(col):
-        y = ((len(col) - 1)/2 - j) * .76
+        y = ((len(col) - 1)/2 - j) * dy
         moves.append(item.animate(run_time=1.2).move_to((x, y, 0)))
 scene.play(*moves)
 answer = P.Text(f"{len(keep)} out of 36", font_size=43).shift(3 * P.DOWN)

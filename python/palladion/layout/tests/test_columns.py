@@ -89,7 +89,7 @@ def test_fixed_points_give_numbers():
     """Three marks at one height: given first on top, .5 apart, about that height."""
     column = P.LabelColumn(list(zip([(0, 1), (0, 1), (0, 3)], boxes(3))), gap=.1, buff=.5)
     np.testing.assert_allclose(middles(column), [(.9, 1.25, 0), (.9, .75, 0), (.9, 3, 0)], atol=1e-9)
-    assert [row.leader is None for row in column] == [False, False, True]
+    assert all(row.leader is not None for row in column)  # one label had to move, so each has a leader
     start, end = column[0].leader.get_start(), column[0].leader.get_end()
     np.testing.assert_allclose((start, end), [(.06, 1, 0), (.44, 1.25, 0)], atol=1e-9)
 

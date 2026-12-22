@@ -74,7 +74,7 @@ def test_the_places_are_the_best_ones_at_every_frame(film):
         assert f.box("l0", frame)[0][0] == pytest.approx(1.)
         for k in range(4):
             attached(f, k, frame)
-            off = abs(places[k] - levels[k]) / .4
+            off = np.abs(np.subtract(places, levels)).max() / .4  # all leaders or none
             shown = f.opacity(f"c.leader.{k}", frame)
             assert shown == pytest.approx(0. if off <= .2 else 1. if off >= .5 else shown, abs=1e-6)
         if before is not None:  # no label moves further than the marks did

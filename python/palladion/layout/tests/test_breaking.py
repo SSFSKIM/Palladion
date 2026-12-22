@@ -59,6 +59,7 @@ def pieces(tool, tex) -> str:
     r"x<1>=1,2,3", r"f(x,y)<1>=3",
     r"2x<1>=4<0>\Rightarrow x<1>=2",
     r"\sum_{i=1}^{n}i<1>=\int_0^1f(x)\,dx",
+    r"e<1>=1<2>+\cdots<2>+x+\cdots",  # the dots that end a sum are not a line
 ])
 def test_an_equation_breaks_only_at_its_top_level(tool, marked):
     tex = marked

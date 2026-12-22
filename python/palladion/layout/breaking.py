@@ -7,7 +7,8 @@ the top level: not in a fraction, a radical, a script, a braced group, or a pair
 brackets or bars. Two places are better still, and are taken first among equals: the start
 of a new statement (`a = b,\\quad c = d` after the comma) and an implication arrow. A sign
 that has nothing on its left (`= -x`, `2 \\times -3`) is no sum's. A break that would leave a
-short left side alone on its line (`y` before `= a + b`) is no better than one at a sign.
+short left side alone on its line (`y` before `= a + b`) is no better than one at a sign,
+and a final `+ \\cdots` never has a line of its own.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ _OPERATORS = frozenset("* / × ·".split()) | {f"\\{n}" for n in (
 _OPEN = frozenset(("(", "[", "\\{", "\\lbrace", "\\langle", "\\lfloor", "\\lceil", "\\lvert", "\\lVert"))
 _CLOSE = frozenset((")", "]", "\\}", "\\rbrace", "\\rangle", "\\rfloor", "\\rceil", "\\rvert", "\\rVert"))
 _BARS = frozenset(("|", "\\|", "\\vert", "\\Vert"))
+_DOTS = frozenset(f"\\{n}" for n in "cdots dots ldots dotsb".split()) | {"⋯", "…"}
 _SEPARATORS = frozenset((",", ";", "\\quad", "\\qquad"))
 # Commands that set what follows them and draw nothing: what follows is still the top level.
 _DECLARATIONS = frozenset(f"\\{n}" for n in "displaystyle textstyle scriptstyle color bf rm it sf tt cal".split())
@@ -229,6 +231,10 @@ def _rank(atoms: list[Atom]) -> None:
         if a.kind == "relation" and not inside[i]:
             related = True
         before = a
+    # `+ \\cdots` at the end does not make a line.
+    drawn = [a for a in atoms if a.items]
+    if len(drawn) > 1 and drawn[-1].text in _DOTS and drawn[-2].kind == "sign":
+        drawn[-2].rank = None
     # Only where the ink left of the break clears the ink right of it: not over a fraction
     # that `\over` made of the whole equation, nor what negative space pulled together.
     right = [float("inf")] * (len(atoms) + 1)
