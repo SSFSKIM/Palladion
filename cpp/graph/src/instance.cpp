@@ -2990,7 +2990,9 @@ class Build {
       };
       // No order may keep the rule for every group: two groups whose batches wait on each other. The groups that hold
       // several products at a time decline first, by name, so none takes the recycling of one that goes one at a time;
-      // then every one the rule gates. A group that is one batch gates nothing, and stays.
+      // then every one the rule gates. A group that is one batch gates nothing, and stays. So the third attempt has no
+      // gate, and it cannot stall: each dependency is on a pass earlier in `prog` (the edges above), so while any pass is
+      // left the first of them is ready.
       for (std::uint32_t most = 2; !take(); --most) {
         std::set<std::size_t> held;
         for (const auto& [slot, at] : member)

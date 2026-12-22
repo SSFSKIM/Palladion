@@ -2901,10 +2901,11 @@ TEST(RecycleFused, AFormThatStatesWhatItReadsKeepsTheFoldsGrant) {
         o.fuse = true;
         o.fuse_batch = batch;
         o.fuse_reads = parts ? Reads(part_of) : Reads(whole_of);
-        o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t) -> std::optional<Region> {
-          ADD_FAILURE() << "the member a form stands in for is asked";
-          return std::nullopt;
-        };
+        if (batch)  // the generic form stands in for a member that states nothing
+          o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t) -> std::optional<Region> {
+            ADD_FAILURE() << "the member a form stands in for is asked";
+            return std::nullopt;
+          };
         Options so = o, alone = o;
         so.declare = false;
         alone.fuse = false;
