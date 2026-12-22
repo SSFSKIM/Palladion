@@ -2844,9 +2844,9 @@ class Build {
       // once every use of the batch before its own has been, so a use that waits, through any chain of the dependencies,
       // on the work of a later product of its group (a pass that reads several, say) puts the two, and every product
       // between them, in one batch. Between batches no use waits on later work, so the rule never stalls the sort over
-      // one group; the fallback below is a backstop. A group that is one batch of several products would share no
-      // storage and keep nothing for a retry, so it declines here by name, unless its reader's grant is worth that:
-      // a rectangle smaller than the whole of at least one of them (states_part).
+      // one group; over two it may (below). A group that is one batch of several products would share no storage and
+      // keep nothing for a retry, so it declines here by name, unless its reader's grant is worth that: a rectangle
+      // smaller than the whole of at least one of them (states_part).
       {
         std::map<std::size_t, std::vector<std::vector<std::size_t>>> uses_of;  // group -> per product: its passes
         for (std::size_t i = 0; i < n; ++i)
@@ -2907,39 +2907,38 @@ class Build {
         }
         std::erase_if(member, [&](const auto& m) { return broken.count(m.second.first) != 0; });
       }
-      // L4's recycling rule (Recycling): a pass of a recycled product's work is taken only once every use of the batch
-      // before its own has been (`gate`, that batch; `touches`, per pass the batches it uses).
-      std::vector<std::int64_t> gate(n, -1);
-      std::vector<std::vector<std::uint32_t>> touches(n);
-      std::vector<std::uint32_t> left;  // per batch (by `place`): its passes
-      std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> place;  // (group, batch)
-      std::map<std::uint32_t, std::uint32_t> gate_of;                        // a recycled product's work -> its gate
-      const auto batch_of = [&](const std::pair<std::size_t, std::size_t>& at) {
-        return std::pair{at.first, rc.groups[at.first].batch[at.second]};
-      };
-      for (const auto& [slot, at] : member) place.emplace(batch_of(at), std::uint32_t(place.size()));
-      for (const auto& [slot, at] : member)
-        if (const auto [group, batch] = batch_of(at); batch > 0)
-          gate_of[rc.groups[group].producers[at.second]] = place.at({group, batch - 1});
-      left.assign(place.size(), 0);
-      for (std::size_t i = 0; i < n; ++i) {
-        for (const gpu::UseDecl& use : prog[i].uses)
-          if (auto m = member.find(use.slot); m != member.end()) {
-            const std::uint32_t t = place.at(batch_of(m->second));
-            if (std::find(touches[i].begin(), touches[i].end(), t) == touches[i].end()) touches[i].push_back(t), ++left[t];
-          }
-        if (const auto it = gate_of.find(work_of_pass[i]); it != gate_of.end()) gate[i] = it->second;
-      }
       const std::vector<std::uint32_t> indeg0 = indeg;
-      const auto take = [&](bool gated) {
+      // The order, or false where the recycling rule stalls it. L4's recycling rule (Recycling), of the groups `member`
+      // holds now: a pass of a recycled product's work is taken only once every use of the batch before its own has been
+      // (`gate`, that batch; `touches`, per pass the batches it uses).
+      const auto take = [&] {
         order.clear();
         indeg = indeg0;
-        std::vector<std::uint32_t> pending = left;
-        // Each attempt counts the judged works' readback writes afresh: a second (ungated) attempt after a stall starts
+        std::vector<std::int64_t> gate(n, -1);
+        std::vector<std::vector<std::uint32_t>> touches(n);
+        std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> place;  // (group, batch)
+        std::map<std::uint32_t, std::uint32_t> gate_of;                        // a recycled product's work -> its gate
+        const auto batch_of = [&](const std::pair<std::size_t, std::size_t>& at) {
+          return std::pair{at.first, rc.groups[at.first].batch[at.second]};
+        };
+        for (const auto& [slot, at] : member) place.emplace(batch_of(at), std::uint32_t(place.size()));
+        for (const auto& [slot, at] : member)
+          if (const auto [group, batch] = batch_of(at); batch > 0)
+            gate_of[rc.groups[group].producers[at.second]] = place.at({group, batch - 1});
+        std::vector<std::uint32_t> pending(place.size());  // per batch (by `place`): its passes not taken yet
+        for (std::size_t i = 0; i < n; ++i) {
+          for (const gpu::UseDecl& use : prog[i].uses)
+            if (auto m = member.find(use.slot); m != member.end()) {
+              const std::uint32_t t = place.at(batch_of(m->second));
+              if (std::find(touches[i].begin(), touches[i].end(), t) == touches[i].end()) touches[i].push_back(t), ++pending[t];
+            }
+          if (const auto it = gate_of.find(work_of_pass[i]); it != gate_of.end()) gate[i] = it->second;
+        }
+        // Each attempt counts the judged works' readback writes afresh: an attempt after a stall starts
         // from the whole count, not from what the first left.
         std::map<std::uint32_t, std::uint32_t> writes_left = readback_writes;
         std::int64_t open = -1;
-        const auto allowed = [&](std::size_t i) { return !gated || gate[i] < 0 || !pending[std::size_t(gate[i])]; };
+        const auto allowed = [&](std::size_t i) { return gate[i] < 0 || !pending[std::size_t(gate[i])]; };
         const auto eligible = [&](std::size_t i) {
           return allowed(i) && (open < 0 || judged_work[i] < 0 || judged_work[i] == open);
         };
@@ -2989,15 +2988,16 @@ class Build {
         }
         return true;
       };
-      if (!take(!member.empty())) {
-        // No order keeps the rule (two groups whose batches wait on each other): every group declines by name, and the
-        // unit is ordered without the rule.
+      // No order may keep the rule for every group: two groups whose batches wait on each other. The groups that hold
+      // several products at a time decline first, by name, so none takes the recycling of one that goes one at a time;
+      // then every one the rule gates. A group that is one batch gates nothing, and stays.
+      for (std::uint32_t most = 2; !take(); --most) {
         std::set<std::size_t> held;
-        for (const auto& [slot, at] : member) held.insert(at.first);
+        for (const auto& [slot, at] : member)
+          if (const Recycle::Group& gr = rc.groups[at.first]; gr.batch.back() > 0 && gr.held() >= most) held.insert(at.first);
         for (std::size_t gi : held)
           rc.groups[gi].declined.push_back("no order of the unit takes every use of a view before the next view's work");
-        member.clear();
-        take(false);
+        std::erase_if(member, [&](const auto& m) { return held.count(m.second.first) != 0; });
       }
     }
 

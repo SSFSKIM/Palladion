@@ -47,6 +47,8 @@ constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::A
 //   rv.post, rv.sep   stage 6 pointwise over a display picture: rv.post regional, rv.sep not.
 //   rv.fold2          (Options::fold2) a composite kind of two list ports of views: per element k of the first a pass
 //                     "fold.k" reading it, the first pass reading the second port's element 0 after it; not regional.
+//                     With Options::cross, of three ports: the passes it names, none waiting on another, and one
+//                     summing what they wrote.
 /// One record call of an rv.view, as its callback saw it: the view's step parameter, its template, and the context's
 /// rectangles.
 struct Seen {
@@ -71,14 +73,15 @@ struct Options {
   bool copy_read = false;    // rv.view copies its product's first component out (a copy source, kept apart on vulkan_core)
   std::uint64_t store_step = 0;  // rv.view's store (component 4) grows by this many bytes per unit of its step parameter
   bool fold2 = false;        // registers rv.fold2: a composite reading two lists of views (frame2)
+  std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> cross;  // rv.fold2's passes, each the (port, element)s it reads
   bool halves = false;       // rv.view's render writes its product as parts 0 and 1 of 2, in one pass
   Reads reads;               // the composites' (rv.fold, rv.fold.acc, rv.fold2) Executable::input_region
   std::shared_ptr<std::vector<Seen>> seen;  // each record call of an rv.view (recorded on one thread)
   bool fuse = false;         // registers rv.fuse, a fused form of the fold and the rv.post after it
 };
 
-/// The reason a group declines with when L4's sort stalls on the recycling rule (instance.cpp's backstop): never seen
-/// where the legality checks are complete. Every legality reason starts "product q of node v".
+/// The reason a group declines with when L4's sort stalls on the recycling rule: two groups whose batches wait on each
+/// other (Options::cross), and never one group alone. Every legality reason starts "product q of node v".
 constexpr const char* kStall = "no order of the unit takes every use of a view before the next view's work";
 
 std::uint64_t pixels_of(const SizeContext& c) { return std::uint64_t(c.width) * c.height; }
@@ -253,10 +256,26 @@ void register_world(Registry& r, const Options& o) {
     k.inputs[1] = k.inputs[0];
     k.inputs[1].name = "second";
     k.ids = false;
+    if (!o.cross.empty()) k.inputs.push_back(k.inputs[1]), k.inputs[2].name = "third";
+    std::vector<std::vector<std::string>> in(k.inputs.size(), {kY10});
     r.add_kind(std::move(k));
-    Implementation i = impl("rv.fold2", "rv.fold2", "", {"t.picture", "", {{kY10}, {kY10}}},
-                            [](std::span<const NodeShape> s, const PlanContext&) {
+    Implementation i = impl("rv.fold2", "rv.fold2", "", {"t.picture", "", in},
+                            [cross = o.cross](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
+      if (!cross.empty()) {
+        std::vector<UseTemplate> sum;
+        for (std::uint32_t k = 0; k < cross.size(); ++k) {
+          f.slots.push_back(bytes("part." + std::to_string(k)));
+          std::vector<UseTemplate> u;
+          for (const auto& [port, e] : cross[k]) u.push_back(use(SlotRef::input(port, std::int32_t(e)), R, kC));
+          u.push_back(use(SlotRef::own(k), W, kC));
+          sum.push_back(use(SlotRef::own(k), R, kC));
+          f.passes.push_back(pass("cross." + std::to_string(k), gpu::PassKind::Compute, std::move(u)));
+        }
+        sum.push_back(use(SlotRef::output(), W, kC));
+        f.passes.push_back(pass("sum", gpu::PassKind::Compute, std::move(sum)));
+        return f;
+      }
       f.slots = {bytes("acc")};
       const std::uint32_t n = std::max<std::uint32_t>(std::uint32_t(s[0].inputs[0].size()), 1);
       for (std::uint32_t k = 0; k < n; ++k) {
@@ -275,7 +294,7 @@ void register_world(Registry& r, const Options& o) {
     i.exec.input_region = o.reads;
     i.exec.sizes = [](const SizeContext& c) {
       Sizes s;
-      s.slots = {pixels_of(c) * 16};
+      s.slots.assign(c.fragment.slots.size(), pixels_of(c) * 16);
       return s;
     };
     add(r, std::move(i));
@@ -2703,6 +2722,77 @@ TEST(RecycleBatches, OneBatchWithNothingToGrantCarriesItsViewsOnARetry) {
     }
     EXPECT_GT(carried, 0u) << "no retry carried a view";
   }
+}
+
+/// A frame of rv.fold2 under Options::cross: its three ports' views, `n` of each.
+Graph frame_cross(const RegistrySnapshot& r, const std::array<std::uint32_t, 3>& n) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  std::vector<std::vector<Input>> in(3);
+  for (std::uint32_t p = 0; p < 3; ++p)
+    for (std::uint32_t k = 0; k < n[p]; ++k)
+      in[p].push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene" + std::to_string(p))), Value::u32(k)})));
+  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64})}, in);
+  b.picture(fold);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
+  return built(b.build());
+}
+
+// Two groups of one reader whose batches wait on each other, so no order keeps the rule for both: the one that holds
+// several views at a time gives way, and the other keeps its recycling and its grants, as when the first could not be
+// recycled at all. Two that go a view at a time both decline. Beside them a group read in one pass gates nothing, and
+// keeps its grant; and a rectangle it states outside the raster is refused, whatever the others do.
+TEST(RecycleBatches, GroupsThatWaitOnEachOtherGiveWayByName) {
+  struct Case {
+    const char* name;
+    std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> passes;
+    std::array<std::uint32_t, 3> views;
+    std::uint32_t recycled, groups;
+    std::set<std::uint32_t> ports;  // those granted
+  };
+  const std::vector<Case> cases{
+      {"a batch of two against one at a time", {{{0, 0}, {1, 2}}, {{0, 1}, {1, 0}, {1, 1}}, {{2, 0}, {2, 1}}}, {2, 3, 2}, 4, 2, {0, 2}},
+      {"one at a time against one at a time", {{{0, 0}, {1, 1}}, {{0, 1}, {1, 0}}, {{2, 0}, {2, 1}}}, {2, 2, 2}, 2, 1, {2}},
+  };
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const Case& c : cases)
+      for (const bool outside : {false, true}) {
+        SCOPED_TRACE(std::string(gpu::className(cls)) + ": " + c.name + (outside ? ", a rectangle outside" : ""));
+        Options o;
+        o.fold2 = true;
+        o.cross = c.passes;
+        o.reads = [outside](const SizeContext&, std::uint32_t port, std::uint32_t e) {
+          return outside && port == 2 && e ? Region{57, 0, 8, 64} : Region{port, e, 4, 4};
+        };
+        Options so = o;
+        so.declare = false;
+        RWorld w(cls, o), sw(cls, so);
+        const auto m = make_of(w, frame_cross(*w.snap, c.views), 3, {}), staged = make_of(sw, frame_cross(*sw.snap, c.views), 3, {});
+        ASSERT_TRUE(staged->in.instance) << staged->in.error;
+        if (outside) {
+          ASSERT_FALSE(m->in.instance);
+          EXPECT_NE(m->in.error.find("8x64 at (57, 0) of element 1 of its port 2"), std::string::npos) << m->in.error;
+          continue;
+        }
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        const Unit& u = frame_unit(*m->in.instance);
+        EXPECT_EQ(u.recycling.views, c.recycled) << u.recycling.declined;
+        EXPECT_EQ(u.recycling.groups, c.groups);
+        EXPECT_NE(u.recycling.declined.find(kStall), std::string::npos) << u.recycling.declined;
+        for (const NeededInput& x : u.needed) {
+          EXPECT_EQ(x.verdict, c.ports.count(x.port) ? Verdict::Granted : Verdict::NotRecycled) << x.port << ":" << x.element;
+          if (!c.ports.count(x.port)) EXPECT_EQ(x.why, kStall);
+        }
+        sites_follow_the_data(*m->in.instance, *m->planned.plan, u);
+        EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+        Model a, b;
+        a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+        b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+        ASSERT_FALSE(a.result.empty());
+        EXPECT_TRUE(a.result == b.result);
+      }
 }
 
 // The per-lifetime fill inside a batch: every slot of every view that shares its storage or is granted less than the whole

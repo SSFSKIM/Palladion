@@ -62,6 +62,13 @@ std::optional<ResolvedPreset> recycle_preset(const RegistrySnapshot& r, const gp
   return resolve_preset(*p, r, d.deviceClass(), d.facts(), error);
 }
 
+/// The cell folded a view a pass (g.rfold), which a fold of several must equal: other kernels, the same sums in the same
+/// order.
+recycle::Cell one_at_a_time(recycle::Cell c) {
+  c.batch = 1;
+  return c;
+}
+
 }  // namespace
 
 Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads) {
@@ -285,9 +292,8 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
   ASSERT_TRUE(staged.pipelines) << error;
   std::uint32_t ran = 0;
   std::vector<recycle::GpuCase> cells = recycle::gpu_subset();
-  if (!force_off)  // one batch of a whole group is recycled for a grant alone: needed_arm's
-    for (const recycle::GpuCase& g : recycle::batch_cells())
-      if (g.cell.batch < g.cell.steps) cells.push_back(g);
+  if (!force_off)
+    for (const recycle::GpuCase& g : recycle::batch_cells()) cells.push_back(g);
   for (const recycle::GpuCase& g : cells) {
     if (g.cell.cls != base.device->deviceClass()) continue;
     ++ran;
@@ -299,7 +305,13 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     const std::size_t attempts = g.overflow < 0 ? 1 : 2;
     EXPECT_EQ(a.recycling.size(), attempts) << where << ": the recycled run's attempts";
     EXPECT_EQ(b.recycling.size(), attempts) << where << ": the staged run's attempts";
+    // One batch of a whole group is recycled for a grant alone (needed_arm), and nothing is stated here.
+    const bool one = g.cell.batch >= g.cell.steps;
     for (std::size_t k = 0; k < a.recycling.size(); ++k) {
+      if (one) {
+        EXPECT_LE(a.recycling[k].views, 1u) << where << ", attempt " << k << ": one batch was recycled for no grant";
+        continue;
+      }
       EXPECT_EQ(a.recycling[k].views, g.cell.steps) << where << ", attempt " << k << ": recycling did not apply";
       EXPECT_EQ(a.recycling[k].groups, 1u) << where << ", attempt " << k << ": recycling's groups";
       if (!force_off) EXPECT_EQ(a.recycling[k].largest, g.cell.batch) << where << ", attempt " << k << ": the views it holds at a time";
@@ -321,6 +333,11 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     EXPECT_TRUE(at == a.picture.end()) << where << ": the recycled picture differs from the staged one at byte "
                                        << (at - a.picture.begin()) << " (" << differing(a.picture, b.picture)
                                        << " words)";
+    if (g.cell.batch == 1) continue;
+    const Recycled c = recycle_run(staged, one_at_a_time(g.cell), g.overflow, hook);
+    ASSERT_EQ(c.error, "") << where << ", folded a view a pass";
+    EXPECT_TRUE(b.picture == c.picture) << where << ": the picture differs from the fold's of a view a pass in "
+                                        << differing(b.picture, c.picture) << " words";
   }
   EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
 }
@@ -348,6 +365,13 @@ void needed_arm(const Exec& base, const RecycleHook& hook) {
     const Recycled want = recycle_run(whole, g.cell, g.overflow, hook);
     ASSERT_EQ(want.error, "") << cell << ", nothing stated";
     ASSERT_EQ(want.picture.size(), std::size_t(kRecycleW) * kRecycleH * 16) << cell;
+    if (g.cell.batch > 1) {
+      const Recycled c = recycle_run(whole, one_at_a_time(g.cell), g.overflow, hook);
+      ASSERT_EQ(c.error, "") << cell << ", folded a view a pass";
+      if (base.kernels)
+        EXPECT_TRUE(want.picture == c.picture) << cell << ": the picture differs from the fold's of a view a pass in "
+                                               << differing(want.picture, c.picture) << " words";
+    }
     for (const std::vector<NeededInput>& n : want.needed) EXPECT_TRUE(n.empty()) << cell << ": a reader that states nothing";
     // The pixels a lying fold reads of some step's view and does not state.
     std::vector<std::uint8_t> lied(std::size_t(kRecycleW) * kRecycleH);
