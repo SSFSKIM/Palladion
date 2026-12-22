@@ -182,6 +182,47 @@ TEST(CacheJobsGpu, TheFrameJobReportsTheRequestsRenderKeyOnAHitAndAMiss) {
   EXPECT_FALSE(fs::exists(s.daemon.dir / "d.png"));
 }
 
+// An author waits for the picture and not for the cache's entry: the job answers with the picture written, and leaves the
+// entry for after its reply.
+TEST(CacheJobsGpu, TheFrameJobAnswersBeforeItStoresTheCachesEntry) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  s.daemon.hold_after = true;
+  const fs::path first = s.daemon.dir / "0.png";
+  const auto* f = s.frame(0, first);
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  EXPECT_EQ(f->source()->str(), "rendered");
+  EXPECT_TRUE(fs::exists(first));
+  EXPECT_EQ(s.entries(), 0u);
+  ASSERT_TRUE(s.daemon.replies.back().after);
+  s.daemon.replies.back().after();
+  EXPECT_EQ(s.entries(), 1u);
+  const auto* again = s.frame(0, s.daemon.dir / "again.png");
+  ASSERT_TRUE(again->outcome()->ok()) << diagnostics(again->outcome());
+  EXPECT_EQ(again->source()->str(), "cached");
+  EXPECT_FALSE(s.daemon.replies.back().after) << "a frame from the cache is stored again";
+  EXPECT_EQ(bytes_of(s.daemon.dir / "again.png"), bytes_of(first));
+  ASSERT_TRUE(s.frame(1, s.daemon.dir / "none.png", false)->outcome()->ok());
+  EXPECT_FALSE(s.daemon.replies.back().after) << "--no-cache stores an entry";
+}
+
+// Shown with a file where the entry's directory goes.
+TEST(CacheJobsGpu, AnEntryTheFrameJobCannotStoreIsSaidInTheLogByItsKey) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  s.daemon.hold_after = true;
+  const auto* f = s.frame(2, s.daemon.dir / "2.png");
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  const std::string key = f->render_key()->str(), epoch = f->render_epoch()->str();
+  const fs::path dir = s.daemon.roots.cache / "frames" / epoch.substr(0, 16);
+  fs::create_directories(dir);
+  std::ofstream(dir / key.substr(0, 2)) << "in the way";
+  ::testing::internal::CaptureStderr();
+  s.daemon.replies.back().after();
+  const std::string log = ::testing::internal::GetCapturedStderr();
+  EXPECT_NE(log.find("frame 2's cache entry " + key + " could not be written"), std::string::npos) << log;
+}
+
 // Each keys row carries the index its descriptor resolved to and the generated clips whose solved
 // span holds it, for a frame before, at each edge of, inside and after the clip [10, 20); an
 // anchor and the index it reaches have one render key, which the frame job reports too.
