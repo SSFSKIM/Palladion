@@ -1,4 +1,4 @@
-// What the chunk jobs (chunks.cpp) ask of a frame path: whose frames these are, and a run of chunks drawn into files.
+// What the chunk jobs (chunks.cpp) ask of a renderer: whose frames these are, and a run of chunks drawn into files.
 // chunks.cpp has the rest for both paths: the cut, the frame keys and their check, the store, and what is published
 // when. chunks_present.cpp is the present renderer, chunks_loop.cpp the frame loop.
 #pragma once
@@ -56,7 +56,8 @@ class ChunkPath {
   virtual const ChunkMaker& maker() const = 0;
   // Errors the backend has reported since this was made.
   virtual std::uint32_t errors() const = 0;
-  // Makes the first file at least. JobError when a frame or a file fails, or the backend reports an error.
+  // Makes the first file at least. JobError when a frame or a file fails, or the backend reports an error. LoopRefusal
+  // may come after some files are whole.
   virtual ChunkCounts draw(const ChunkOrder&, ir::Diagnostics&) = 0;
 };
 

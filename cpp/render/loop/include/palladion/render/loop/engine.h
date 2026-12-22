@@ -106,6 +106,7 @@ struct Described {
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
   std::string refusal;
+  bool fault = false;  // the refusal is an error in the source, and not something the position asks for (Engine::faults)
 };
 
 // A job's positions, described on a pool thread (the demand pass).
@@ -241,6 +242,10 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // The errors so far of the kind that can end a job as Impossible or Instantiation: an answer the layer's contract rules
+  // out, state the engine should have had, or a source or a loader that threw. Where none came since a job was added, what
+  // it asked for is what ended it, and another renderer may well draw it.
+  std::uint64_t faults() const { return faults_.load(); }
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -272,6 +277,7 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
+  std::atomic<std::uint64_t> faults_{0};
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt

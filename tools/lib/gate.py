@@ -94,7 +94,8 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
 HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
-             "ci_env", "ci_lanes"}
+             "ci_env", "ci_lanes", "ci_advisory", "ci_setup", "ci_pull_requests",
+             "ci_test_timeouts", "ci_advisory_lanes", "ci_job_timeouts"}
 LANE_KEYS = {"name", "jobs", "shards", "after"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb", "ci_turn"}
@@ -262,8 +263,32 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 for k, v in ci_env.items()):
             raise GateError(f"ci/hosts.toml: {h}: ci_env maps PALLADION_* names to plain values, not {ci_env!r}")
     for h, spec in hosts.items():
+        if spec.get("ci") and spec.get("ci_advisory"):
+            raise GateError(f"ci/hosts.toml: {h}: ci is a required check and ci_advisory is not: name one")
+        if "ci_advisory_lanes" in spec:
+            if not spec.get("ci_advisory") or "ci_lanes" in spec:
+                raise GateError(f"ci/hosts.toml: {h}: ci_advisory_lanes are the lanes of a role with ci_advisory, "
+                                "in place of ci_lanes")
+            spec["ci_lanes"] = spec.pop("ci_advisory_lanes")
+        elif spec.get("ci_advisory") and "ci_lanes" in spec:  # an older tools/land would refuse the whole file
+            raise GateError(f"ci/hosts.toml: {h}: a role with ci_advisory names its lanes ci_advisory_lanes")
+        limits = spec.get("ci_job_timeouts", {})
+        if limits and not spec.get("ci_advisory") or not isinstance(limits, dict) or \
+                not all(type(v) is int and v > 0 for v in limits.values()):
+            raise GateError(f"ci/hosts.toml: {h}: ci_job_timeouts maps jobs to whole minutes, beside ci_advisory, "
+                            f"not {limits!r}")
+        heads = spec.get("ci_pull_requests")
+        if heads is not None and not (spec.get("ci_advisory") and re.fullmatch(r"[A-Za-z0-9_./-]*\*[A-Za-z0-9_./-]*", str(heads))):
+            # a required check that a pull request skips would refuse its landing
+            raise GateError(f"ci/hosts.toml: {h}: ci_pull_requests is a branch glob with one `*`, beside ci_advisory, not {heads!r}")
+        bounds = spec.get("ci_test_timeouts", {})
+        if not isinstance(bounds, dict) or not all(re.fullmatch(r"[A-Za-z0-9_.-]+", k) and type(v) is int and v > 0
+                                                   for k, v in bounds.items()):
+            raise GateError(f"ci/hosts.toml: {h}: ci_test_timeouts maps ctest tests to whole seconds, not {bounds!r}")
+        if "ci_setup" in spec and not re.fullmatch(r"ci/[a-z0-9-]+\.sh", str(spec["ci_setup"])):
+            raise GateError(f"ci/hosts.toml: {h}: ci_setup is a script ci/<name>.sh, not {spec['ci_setup']!r}")
         if "ci_lanes" in spec:
-            if not spec.get("ci"):
+            if not hosted_image(spec):
                 raise GateError(f"ci/hosts.toml: {h}: ci_lanes split the hosted check, and {h} has no `ci`")
             if why := lanes_problem(spec["ci_lanes"]):
                 raise GateError(f"ci/hosts.toml: {h}: ci_lanes: {why}")
@@ -308,7 +333,7 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                         entry.manifest = gate_blobs.load_manifest(root, entry.blobs)
                 except gate_blobs.BlobError as e:
                     raise GateError(f"{path}: job {raw['name']!r}: {e}")
-                hosted = [h for h in raw["hosts"] if hosts[h].get("ci")]
+                hosted = [h for h in raw["hosts"] if hosted_image(hosts[h])]
                 if hosted:
                     raise GateError(f"{path}: job {raw['name']!r} reads blobs, so it never runs on the hosted "
                                     f"runner, and {', '.join(hosted)} is that runner's host")
@@ -324,6 +349,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         if g in cfg.jobs:
             raise GateError(f"{g!r} is both a group and a job")
     for h, spec in hosts.items():
+        for j in spec.get("ci_job_timeouts", {}):
+            if j not in cfg.jobs or h not in cfg.job_hosts(j):
+                raise GateError(f"ci/hosts.toml: {h}: ci_job_timeouts names {j!r}, no job of this role")
         for lane in spec.get("ci_lanes", []):
             for j in lane.get("jobs", []):
                 if j not in cfg.jobs:
@@ -382,6 +410,11 @@ def left_out(cfg: Config, names: list[str], hosts: list[str]) -> list[Entry]:
             else cfg.jobs.get(n, [])
         out += [e for e in asked if not set(e.hosts) & set(hosts) and e not in out]
     return out
+
+
+def hosted_image(spec: dict) -> str:
+    """The GitHub-hosted image a role's check runs on, required (`ci`) or not (`ci_advisory`), or ""."""
+    return spec.get("ci") or spec.get("ci_advisory") or ""
 
 
 def lanes_problem(lanes) -> str:
@@ -3351,14 +3384,24 @@ def parse_overrides(cfg: Config, pairs: list[str]) -> dict[str, str]:
 HOSTED_MIN_FREE_GB = 10
 
 
+def role_timeouts(cfg: Config, host: str) -> None:
+    """The limits a run of one advisory role alone gives its jobs (`ci_job_timeouts`)."""
+    for j, minutes in cfg.hosts[host].get("ci_job_timeouts", {}).items():
+        for e in cfg.jobs[j]:
+            e.timeout = float(minutes)
+
+
 def cmd_run(a) -> int:
     cfg = load_config(ROOT)
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
-    hosts = a.host.split(",") if a.host else list(cfg.hosts)
+    # a role that is only an advisory hosted check runs where it is named, never in an unfiltered run
+    hosts = a.host.split(",") if a.host else [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")]
     for h in hosts:
         if h not in cfg.hosts:
             raise GateError(f"unknown host {h!r}; hosts: {', '.join(cfg.hosts)}")
     here = a.as_.split(",") if a.as_ else local_hosts(cfg)
+    if len(hosts) == 1:
+        role_timeouts(cfg, hosts[0])
     nodes = plan(cfg, a.names, hosts)
     dropped = left_out(cfg, a.names, hosts)
     left_says = "; ".join(f"{e.name} from {e.source} on {', '.join(e.hosts)}" for e in dropped)
@@ -3411,7 +3454,7 @@ def cmd_run(a) -> int:
             raise GateError(f"--post: {head[:12]} is not on GitHub yet; push it first")
     lane_rec = None
     if a.lane:
-        lanes = ci_lanes(cfg.hosts[hosts[0]]) if len(hosts) == 1 and cfg.hosts[hosts[0]].get("ci") else None
+        lanes = ci_lanes(cfg.hosts[hosts[0]]) if len(hosts) == 1 and hosted_image(cfg.hosts[hosts[0]]) else None
         if not lanes:
             raise GateError("--lane runs one lane of a hosted check (ci_lanes, ci/hosts.toml): name that host alone "
                             "with --host")
@@ -4076,6 +4119,10 @@ def cmd_sweep(a) -> int:
 WORKFLOW = ".github/workflows/gate.yml"
 
 
+def advisory_workflow(h: str) -> str:
+    return f".github/workflows/{h}.yml"
+
+
 # The hosted check of a role with `ci` (ci/hosts.toml) runs on several runners at once: one job per
 # lane of its `ci_lanes` (one per shard of a sharded lane), then the job named `premerge (<host>)`,
 # the check tools/land reads, which passes only when `tools/gate ci-verify` finds that the lanes
@@ -4094,17 +4141,30 @@ WORKFLOW = ".github/workflows/gate.yml"
 # - deps: the packages under pkgs/, one directory per recipe. A lock that changes restores
 #   main's newest by prefix, and tools/bootstrap builds only the recipes it lacks. Every lane
 #   restores it; the first lane saves it.
+#   A role's `ci_setup` install is cached the same way, under the script's hash.
 # - sccache: one per lane that builds (a lane without `after`; its first shard saves), a new key
 #   per main run (a key is immutable once saved). Before the save, every entry the run neither
 #   read nor wrote is dropped (sccache stamps an entry's mtime when it reads it), so a saved
 #   cache is one commit's build of that lane and does not grow with history. Saved only after a
-#   gate that passed. A lane with `after` restores its builder's (a hand-on that is not up to
+#   gate that passed (in a lane that also tests, whose builds passed). A lane with `after` restores its builder's (a hand-on that is not up to
 #   date then rebuilds from it) and saves none. The prefix ends in `.` so no lane's matches
 #   another's; the last restore key is the one cache of the runs before lanes.
-DEPS_DIR = "~/.local/share/palladion-deps/linux-x86_64"
-SCCACHE_DIR = f"{DEPS_DIR}/cache/sccache"
 SCCACHE_MARK = "$RUNNER_TEMP/sccache-restored"
-SCCACHE_KEY = "sccache-linux-x86_64"
+
+
+def ci_platform(spec: dict) -> str:
+    """The platform (tools/env --platform) of a role's hosted image."""
+    return "macos-arm64" if hosted_image(spec).startswith(("macos-", "xcode-")) else "linux-x86_64"
+
+
+def deps_dir(plat: str) -> str:
+    return f"~/.local/share/palladion-deps/{plat}"
+
+
+def sccache_dir(plat: str) -> str:
+    return f"{deps_dir(plat)}/cache/sccache"
+
+
 ON_MAIN = "github.ref == 'refs/heads/main'"
 SAVES = f"{ON_MAIN} && !cancelled()"  # not led by `!`, which YAML reads as a tag
 HANDOFF = "$RUNNER_TEMP/handoff"
@@ -4122,12 +4182,55 @@ SOURCES_TIME = "2000-01-01T00:00:00Z"  # in the form GNU and BSD touch -d both r
 DEFAULT_LANES = [{"name": "all"}]
 
 
+WORKFLOW_ON = [
+    "on:",
+    "  pull_request:",
+    "  push:",
+    "    branches: [main]",
+    "    paths-ignore: ['docs/**']",
+    "  workflow_dispatch:",
+]
+WORKFLOW_TOP = [
+    "  # a pull request's superseded run is cancelled; a run on main finishes, and saves the caches",
+    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+    "permissions:",
+    "  contents: read",
+    "env:",
+    "  PALLADION_SCCACHE_CACHE_SIZE: 3G",
+    "  # the server outlives the gate's builds, so the stats step reads the whole run's",
+    "  SCCACHE_IDLE_TIMEOUT: 0",
+    "  # a fresh runner gains nothing from incremental state, and sccache caches no incremental compile",
+    "  CARGO_INCREMENTAL: 0",
+    "jobs:",
+]
+
+
 def ci_lanes(spec: dict) -> list[dict]:
     return spec.get("ci_lanes") or DEFAULT_LANES
 
 
 def lane_job_id(h: str, lane: dict) -> str:
     return f"{h}-{lane['name']}"
+
+
+def render_advisory(h: str, spec: dict) -> str:
+    """The workflow of a role with `ci_advisory`: its lanes alone. No job judges them together, since
+    tools/land reads none of them and a judge would hold one of the image's few concurrent runners."""
+    lanes = ci_lanes(spec)
+    out = [
+        "# Generated by `tools/gate ci-workflow` from ci/hosts.toml; edit that and regenerate.",
+        f"# Advisory: the hosted lanes of the role `{h}` report on a pull request and tools/land requires",
+        "# none of them. Otherwise as gate.yml: the same commands an agent runs by hand, GitHub-hosted",
+        "# runners only, and only a run on main saves the caches.",
+        f"name: {h}",
+        *WORKFLOW_ON,
+        "concurrency:",
+        f"  group: {h}-${{{{ github.event.pull_request.number || github.ref }}}}",
+        *WORKFLOW_TOP,
+    ]
+    for i, lane in enumerate(lanes):
+        out += lane_job(h, spec, lane, first=i == 0, builder=any(x.get("after") == lane["name"] for x in lanes))
+    return "\n".join(out) + "\n"
 
 
 def render_workflow(cfg: Config) -> str:
@@ -4144,25 +4247,10 @@ def render_workflow(cfg: Config) -> str:
         "# a fork's workflow run (.doperpowers/repo-facts.md).",
         "# Caches: only a run on main saves; a pull request restores main's (tools/lib/gate.py).",
         "name: gate",
-        "on:",
-        "  pull_request:",
-        "  push:",
-        "    branches: [main]",
-        "    paths-ignore: ['docs/**']",
-        "  workflow_dispatch:",
+        *WORKFLOW_ON,
         "concurrency:",
         "  group: gate-${{ github.event.pull_request.number || github.ref }}",
-        "  # a pull request's superseded run is cancelled; a run on main finishes, and saves the caches",
-        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-        "permissions:",
-        "  contents: read",
-        "env:",
-        "  PALLADION_SCCACHE_CACHE_SIZE: 3G",
-        "  # the server outlives the gate's builds, so the stats step reads the whole run's",
-        "  SCCACHE_IDLE_TIMEOUT: 0",
-        "  # a fresh runner gains nothing from incremental state, and sccache caches no incremental compile",
-        "  CARGO_INCREMENTAL: 0",
-        "jobs:",
+        *WORKFLOW_TOP,
     ]
     for h, spec in cfg.hosts.items():
         if not spec.get("ci"):
@@ -4182,6 +4270,29 @@ def checkout_step() -> list[str]:
     ]
 
 
+# What a role's `ci_setup` script installs is kept here, cached whole under the script's own hash.
+CI_SETUP_DIR = "~/.local/share/palladion-ci-setup"
+
+
+def setup_key(h: str, setup: str) -> str:
+    return f"setup-{h}-${{{{ hashFiles('{setup}') }}}}"
+
+
+def pull_requests_if(heads: str) -> str:
+    """A job's `if`: every event but a pull request whose head branch `heads` does not match. GitHub's own
+    `branches` filter of a pull_request trigger reads the base, never the head."""
+    before, after = heads.split("*")
+    return (f"github.event_name != 'pull_request' || (startsWith(github.head_ref, '{before}') "
+            f"&& endsWith(github.head_ref, '{after}'))")
+
+
+def gate_step_env(spec: dict) -> dict[str, str]:
+    env = dict(spec.get("ci_env", {}))
+    if bounds := spec.get("ci_test_timeouts"):
+        env["PALLADION_TEST_TIMEOUTS"] = " ".join(f"{t}={s}" for t, s in sorted(bounds.items()))
+    return env
+
+
 def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list[str]:
     name, n, after = lane["name"], lane.get("shards", 1), lane.get("after")
     shard = " --shard ${{ matrix.shard }}/" + str(n) if n > 1 else ""
@@ -4189,7 +4300,8 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         f"  {lane_job_id(h, lane)}:",
         f"    name: {h} {name}" + (f" ${{{{ matrix.shard }}}}/{n}" if n > 1 else ""),
         *([f"    needs: [{h}-{after}]"] if after else []),
-        f"    runs-on: {spec['ci']}",
+        *([f"    if: {pull_requests_if(spec['ci_pull_requests'])}"] if spec.get("ci_pull_requests") else []),
+        f"    runs-on: {hosted_image(spec)}",
         "    timeout-minutes: 180",
         *(["    strategy:", "      fail-fast: false", "      matrix:", f"        shard: [{', '.join(map(str, range(1, n + 1)))}]"]
           if n > 1 else []),
@@ -4209,7 +4321,19 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
             "&& df -h .",
         ]
     first_shard = "matrix.shard == 1" if n > 1 else ""
-    out += cache_steps(after or name, saves=not after, only=first_shard)
+    plat = ci_platform(spec)
+    out += cache_steps(plat, after or name, saves=not after, only=first_shard)
+    if setup := spec.get("ci_setup"):
+        out += [
+            "      - id: setup-cache",
+            "        uses: actions/cache/restore@v6",
+            "        with:",
+            f"          path: {CI_SETUP_DIR}",
+            f"          key: {setup_key(h, setup)}",
+            "      # what the image lacks: the script says what and why",
+            "      - id: setup",
+            f"        run: {setup}",
+        ]
     out += [
         "      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none",
         "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
@@ -4218,8 +4342,8 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         "      - id: gate",
         f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
         f" --run-dir \"$RUNNER_TEMP/gate\" --lane {name}{shard}",
-        *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(spec["ci_env"].items())]
-          if spec.get("ci_env") else []),
+        *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(gate_step_env(spec).items())]
+          if gate_step_env(spec) else []),
         "      - if: always() && steps.bootstrap.outcome == 'success'",
         "        run: tools/env sccache --stop-server || true",
         "      - if: always()",
@@ -4251,7 +4375,16 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
                 "          compression-level: 0",
                 "          overwrite: true",
             ]
-    out += cache_save_steps(name, deps=first, sccache=not after, only=first_shard)
+    out += cache_save_steps(plat, name, deps=first, sccache=not after, only=first_shard, tests=not builder and not after)
+    if first and (setup := spec.get("ci_setup")):
+        out += [
+            f"      - if: {SAVES} && steps.setup.outcome == 'success' && steps.setup-cache.outputs.cache-hit != 'true'"
+            + (f" && {first_shard}" if first_shard else ""),
+            "        uses: actions/cache/save@v6",
+            "        with:",
+            f"          path: {CI_SETUP_DIR}",
+            f"          key: {setup_key(h, setup)}",
+        ]
     return out
 
 
@@ -4279,29 +4412,37 @@ def verdict_job(h: str, spec: dict, lanes: list[dict]) -> list[str]:
     ]
 
 
-def cache_steps(key_lane: str, saves: bool, only: str) -> list[str]:
+def deps_key(plat: str) -> str:
+    return f"deps-{plat}-${{{{ hashFiles('deps.lock', 'deps.d/*.lock') }}}}"
+
+
+def cache_steps(plat: str, key_lane: str, saves: bool, only: str) -> list[str]:
     mark = " && ".join(x for x in (ON_MAIN, only) if x)
     return [
         "      - id: deps",
         "        uses: actions/cache/restore@v6",
         "        with:",
         "          path: |",
-        f"            {DEPS_DIR}/pkgs",
-        f"            {DEPS_DIR}/tools",
-        "          key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}",
-        "          restore-keys: deps-linux-x86_64-",
+        f"            {deps_dir(plat)}/pkgs",
+        f"            {deps_dir(plat)}/tools",
+        f"          key: {deps_key(plat)}",
+        f"          restore-keys: deps-{plat}-",
         "      - uses: actions/cache/restore@v6",
         "        with:",
-        f"          path: {SCCACHE_DIR}",
-        f"          key: {SCCACHE_KEY}.{key_lane}.${{{{ github.run_id }}}}",
+        f"          path: {sccache_dir(plat)}",
+        f"          key: sccache-{plat}.{key_lane}.${{{{ github.run_id }}}}",
         "          restore-keys: |",
-        f"            {SCCACHE_KEY}.{key_lane}.",
-        f"            {SCCACHE_KEY}-",
+        f"            sccache-{plat}.{key_lane}.",
+        f"            sccache-{plat}-",
         *([f"      - if: {mark}", f"        run: touch \"{SCCACHE_MARK}\""] if saves else []),
     ]
 
 
-def cache_save_steps(lane: str, deps: bool, sccache: bool, only: str) -> list[str]:
+# Whether every build node of a gate run passed (jq, over its summary.json); the build jobs' names are fixed (FD2).
+BUILDS_PASSED = '[.nodes[] | select(.job | test("^build(-|$)")) | .status == "pass"] | length > 0 and all'
+
+
+def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str, tests: bool = False) -> list[str]:
     out: list[str] = []
     if deps:
         cond = f"{SAVES} && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'"
@@ -4313,28 +4454,38 @@ def cache_save_steps(lane: str, deps: bool, sccache: bool, only: str) -> list[st
             "        uses: actions/cache/save@v6",
             "        with:",
             "          path: |",
-            f"            {DEPS_DIR}/pkgs",
-            f"            {DEPS_DIR}/tools",
-            "          key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}",
+            f"            {deps_dir(plat)}/pkgs",
+            f"            {deps_dir(plat)}/tools",
+            f"          key: {deps_key(plat)}",
         ]
     if sccache:
-        # only after a gate that passed: one that failed may have built nothing, and the trim
-        # would then leave less than was restored, which the next pull request would restore
-        cond = f"{SAVES} && steps.gate.outcome == 'success'" + (f" && {only}" if only else "")
+        # only after a build that passed: one that failed may have built nothing, and the trim
+        # would then leave less than was restored, which the next pull request would restore. A lane
+        # that tests on the runner it builds on asks the gate's record, or one failing test would
+        # leave every later run cold.
+        built = "steps.gate.outcome == 'success'"
+        if tests:
+            built = "steps.built.outputs.all == 'true'"
+            out += [
+                f"      - if: {SAVES}" + (f" && {only}" if only else ""),
+                "        id: built",
+                f"        run: echo \"all=$(jq '{BUILDS_PASSED}' \"$RUNNER_TEMP/gate/summary.json\")\" >> \"$GITHUB_OUTPUT\"",
+            ]
+        cond = f"{SAVES} && {built}" + (f" && {only}" if only else "")
         out += [
             f"      - if: {cond}",
             "        id: trim",
             "        run: |",
-            f"          find {SCCACHE_DIR} -type f ! -newer \"{SCCACHE_MARK}\" -delete",
-            f"          find {SCCACHE_DIR} -mindepth 1 -type d -empty -delete",
-            f"          du -sh {SCCACHE_DIR}",
+            f"          find {sccache_dir(plat)} -type f ! -newer \"{SCCACHE_MARK}\" -delete",
+            f"          find {sccache_dir(plat)} -mindepth 1 -type d -empty -delete",
+            f"          du -sh {sccache_dir(plat)}",
             f"      - if: {cond} && steps.trim.outcome == 'success'",
             "        uses: actions/cache/save@v6",
             "        with:",
-            f"          path: {SCCACHE_DIR}",
+            f"          path: {sccache_dir(plat)}",
             # the run's id, not its attempt: a rerun of a run that saved (an older commit, perhaps)
             # finds the key taken and saves nothing over the newer commits' cache
-            f"          key: {SCCACHE_KEY}.{lane}.${{{{ github.run_id }}}}",
+            f"          key: sccache-{plat}.{lane}.${{{{ github.run_id }}}}",
         ]
     return out
 
@@ -4354,16 +4505,19 @@ def required_statuses(cfg: Config) -> list[str]:
 
 
 def cmd_ci_workflow(a) -> int:
-    text = render_workflow(load_config(ROOT))
-    path = ROOT / WORKFLOW
-    if a.check:
-        if not path.is_file() or path.read_text() != text:
-            print(f"{WORKFLOW} is out of date: run tools/gate ci-workflow", file=sys.stderr)
-            return 1
-        return 0
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    print(f"wrote {WORKFLOW}")
+    cfg = load_config(ROOT)
+    files = {WORKFLOW: render_workflow(cfg)}
+    files |= {advisory_workflow(h): render_advisory(h, spec) for h, spec in cfg.hosts.items() if spec.get("ci_advisory")}
+    for name, text in files.items():
+        path = ROOT / name
+        if a.check:
+            if not path.is_file() or path.read_text() != text:
+                print(f"{name} is out of date: run tools/gate ci-workflow", file=sys.stderr)
+                return 1
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        print(f"wrote {name}")
     return 0
 
 

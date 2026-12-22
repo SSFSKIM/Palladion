@@ -11,6 +11,7 @@
 #include "loop_request.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
+#include "palladion/render/frame/view_transform.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -72,7 +73,9 @@ class LoopChunks final : public ChunkPath {
     m_.render_epoch = by_.render_epoch;
     m_.preset_key = by_.preset->key;
     m_.shader_pack = by_.drawing.registry->content_hash();
-    m_.colour_config = build_id(a.q);  // source::render_epoch says why
+    // The configuration that the present renderer's names is the loop's too. Its colour code is the build's, which is in
+    // the epoch, and in engine_build where a chunk made elsewhere is judged.
+    m_.colour_config = render::frame::colour_configuration_hash();
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = by_.device;
     m_.shutter = by_.shutter;
@@ -85,30 +88,45 @@ class LoopChunks final : public ChunkPath {
   ChunkCounts draw(const ChunkOrder& order, ir::Diagnostics& d) override {
     if (order.cache_write)
       d.add(ir::code("FRAME_CACHE_UNUSED"), "the frame loop keeps no frames yet, so none was stored or looked up");
-    try {
-      return drawn(order);
-    } catch (const std::runtime_error& e) {
-#ifdef PLD_LOOP_ENCODER
-      g_.encoder.reset();  // one that failed takes no other stream
-      if (g_.host && !g_.host->opened().empty()) g_.host.reset();
-#endif
-      by_.refuse(e);
-    }
+    std::size_t whole = 0;
+    ChunkOrder counted = order;
+    counted.whole = [&](std::size_t i) { order.whole(i), ++whole; };
+    for (bool again = false;; again = true) try {
+        return drawn(counted);
+      } catch (const LoopRefusal& e) {
+        ended();
+        if (errors()) by_.refuse(e);  // something did fail
+        // It may be the daemon's own other renderer that holds the memory.
+        if (again || whole || !drop_present_renderers()) throw LoopRefusal(by_.in_job(e));
+        std::fprintf(stderr, "palladiond: the frame loop tries again without what the present renderer kept: %s\n", e.what());
+        for (ChunkFile& f : order.files) f.sources.clear();
+      } catch (const std::runtime_error& e) {
+        ended();
+        by_.refuse(e);
+      }
   }
 
  private:
+  // After a draw that did not end well.
+  void ended() {
+#ifdef PLD_LOOP_ENCODER
+    g_.encoder.reset();  // one that failed takes no other stream
+    if (g_.host && !g_.host->opened().empty()) g_.host.reset();
+#endif
+  }
+
   std::string hardware_stream() {
 #ifdef PLD_LOOP_ENCODER
     std::string why;
     // Opens beside the plan: most of what a first session costs.
     if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, &why);
-    if (!g_.host) throw JobError(std::string(a_.job) + ": no hardware sink on this device: " + why);
+    if (!g_.host) throw LoopRefusal(std::string(a_.job) + ": no hardware sink on this device: " + why);
     media::LoopEncoderOptions o;
     o.format = m_.format;
     return media::streamSettings(o);
 #else
-    throw JobError(std::string(a_.job) + ": the frame loop has no hardware encoder on this platform yet; --sink readback "
-                   "makes a lossless video");
+    throw LoopRefusal(std::string(a_.job) + ": the frame loop has no hardware encoder on this platform yet; --sink readback "
+                      "makes a lossless video");
 #endif
   }
   // The loop's command line is the present sink's (cpp/media's readback_args.h), and so is its name.
@@ -171,7 +189,7 @@ class LoopChunks final : public ChunkPath {
       const auto s = source_of(by, run.engine, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
       const loop::JobId id = run.add(by_.job_of(by, s, sink));
       run.wait();
-      by_.refuse_failure(id);
+      run.refuse_failure();
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
         throw JobError("the readback sink failed: " + sink->failure());
       by_.refuse_on_errors();
@@ -202,7 +220,7 @@ class LoopChunks final : public ChunkPath {
       by_.let_go();
       g_.encoder = media::createLoopEncoder(*g_.device, session, &why);
     }
-    if (!g_.encoder) throw JobError("no hardware sink on this device: " + why);
+    if (!g_.encoder) throw LoopRefusal("no hardware sink on this device: " + why);
 
     PartFiles parts(order.files);  // before the sink, which calls it until it has finished
     media::LoopEncoderSinkOptions o;
@@ -235,7 +253,9 @@ class LoopChunks final : public ChunkPath {
     run.settle();
     sink->finish();  // the engine's own call came first, or the job was stopped: nothing is collected from here on
     take();
-    if (!stopped || run.engine.failure(id) != loop::Failure::Cancelled) by_.refuse_failure(id);
+    const loop::Failure failure = run.engine.failure(id);
+    if (failure == loop::Failure::Sink && !g_.encoder->opened().empty()) throw LoopRefusal(run.engine.failureText(id));
+    if (!stopped || failure != loop::Failure::Cancelled) run.refuse_failure();
     if (!sink->failure().empty()) throw JobError("the hardware sink failed: " + sink->failure());
     if (!stopped && made != order.files.size())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(order.files.size()) +

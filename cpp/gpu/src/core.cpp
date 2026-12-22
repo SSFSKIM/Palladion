@@ -2958,6 +2958,7 @@ public:
     Serial nextSerial_ = 1;
     Serial delivered_ = 0;  // every serial up to it has been delivered
     bool delivering_ = false;
+    std::thread::id deliverer_;  // the thread that delivers, while delivering_
     std::atomic<uint64_t> errors_{0};
     uint64_t memIds_ = 0;
     uint64_t recordingIds_ = 0;
@@ -5668,11 +5669,12 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
 //     the pools' idle chunks). Last, the backend stops naming the core.
 DeviceImpl::~DeviceImpl() {
     std::vector<Upload> queued;
-    if (!tlDelivering) {
+    {
         // wait returns as soon as its submission is delivered, and the delivering thread lets go of the submission after
-        // that: the last handle of a recording, or of its frame, may still be that thread's.
+        // that: the last handle of a recording, or of its frame, may still be that thread's. This device's own delivery
+        // alone is not waited for on its own thread; a callback of another device's waits as any thread does.
         DeviceUniqueLock l(m_);
-        l.waitOn(cv_, [&] { return !delivering_; });
+        l.waitOn(cv_, [&] { return !delivering_ || deliverer_ == std::this_thread::get_id(); });
     }
     {
         DeviceLock l(m_);
@@ -7586,6 +7588,7 @@ void DeviceImpl::pump() {
     DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
+    deliverer_ = std::this_thread::get_id();
     for (;;) {
         auto it = subs_.find(delivered_ + 1);
         if (it == subs_.end() || !it->second->finished) break;
