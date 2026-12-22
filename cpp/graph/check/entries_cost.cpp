@@ -445,14 +445,21 @@ TEST(EntriesCostPages, Steady) {
 }
 
 // What reuse would give: a resident byte range let go with frames in flight is kept for the next of its size (gpu.h),
-// which a product is not. Sizes as they come, then rounded up to classes.
+// which a product is not. Sizes as they come, then rounded up to classes. Nothing bounds what is kept but the device's
+// refusal: a budget is credited at the drop. So each row has a device of its own, and sizes as they come, which hardly
+// ever meet again, stop at 4 MB (0.7 GB kept by the row's end; 5.3 GB at 32 MB).
 TEST(EntriesCostPages, KeptForReuse) {
-  PLD_ENTRIES_DEVICE(d, true);
-  for (const std::uint64_t n : kSizes) {
-    pages_row(*d, {Made::Range, n, true}, false);
-    pages_row(*d, {Made::Range, n, true, true}, false);
-  }
-  EXPECT_TRUE(testkit::noErrors(*d));
+  for (const std::uint64_t n : kSizes)
+    for (const bool classes : {false, true}) {
+      if (!classes && n > (4 << 20)) continue;
+      PLD_ENTRIES_DEVICE(d, true);
+      pages_row(*d, {Made::Range, n, true, classes}, false);
+      if (HasFatalFailure()) return;
+      const gpu::Outstanding o = d->outstanding();
+      std::printf("entries-cost pages, kept for reuse at that row's end: %llu ranges, %.0f MB\n",
+                  (unsigned long long)o.spareRanges, double(o.spareBytes) / double(1 << 20));
+      EXPECT_TRUE(testkit::noErrors(*d));
+    }
 }
 
 // The free itself, which the reclaim thread makes otherwise: on the loop's thread, timed.
