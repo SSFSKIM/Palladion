@@ -114,7 +114,8 @@ struct Account<'a, 'input> {
     /// The kind of element each id names.
     ids: HashMap<&'a str, &'a str>,
     sheets: Vec<simplecss::StyleSheet<'a>>,
-    reports: Reports,
+    reports: &'a mut Reports,
+    options: usvg::Options,
 }
 
 /// Reports, each once, with all its lines.
@@ -126,6 +127,19 @@ impl Reports {
         let lines = self.0.entry((code, name.to_string(), text.into())).or_default();
         if lines.last() != Some(&line) && !lines.contains(&line) {
             lines.push(line);
+        }
+    }
+
+    /// Adds another file's reports; `inside` stands for all its lines when it is a picture embedded here.
+    pub(super) fn take(&mut self, other: Reports, inside: Option<u32>) {
+        for ((code, name, text), lines) in other.0 {
+            match inside {
+                Some(line) => {
+                    let text = format!("{text}{}in an embedded picture", if text.is_empty() { "" } else { ", " });
+                    self.add(code, &name, text, line);
+                }
+                None => lines.into_iter().for_each(|line| self.add(code, &name, text.clone(), line)),
+            }
         }
     }
 
@@ -237,8 +251,8 @@ pub(super) fn style_texts(xml: &roxmltree::Document) -> Vec<(usize, String)> {
 pub(super) fn account<'a>(
     xml: &'a roxmltree::Document,
     styles: &'a [(usize, String)],
-    reports: Reports,
-) -> Reports {
+    reports: &'a mut Reports,
+) {
     let mut account = Account {
         xml,
         lines: line_starts(xml.input_text()),
@@ -246,6 +260,7 @@ pub(super) fn account<'a>(
         ids: HashMap::new(),
         sheets: styles.iter().map(|(_, text)| simplecss::StyleSheet::parse(text)).collect(),
         reports,
+        options: usvg::Options::default(),
     };
     account.collect_references(styles);
     account.collect_ids();
@@ -262,7 +277,6 @@ pub(super) fn account<'a>(
         }
     }
     account.walk(xml.root_element(), true, has_text);
-    account.reports
 }
 
 impl<'a, 'input> Account<'a, 'input> {
@@ -379,10 +393,13 @@ impl<'a, 'input> Account<'a, 'input> {
             let last = |wanted: &str| declared.iter().rev().find(|d| d.name == wanted).map(|d| d.value.trim());
             // Drawn where it stands, or drawn where something refers to it.
             let referred = node.attribute("id").is_some_and(|id| self.referred.contains(id));
-            let hidden = last("display") == Some("none")
-                || DEFINITIONS.contains(&name)
-                || node.has_attribute("requiredExtensions");
-            let active = referred || (above && !hidden);
+            let hidden = last("display") == Some("none") || DEFINITIONS.contains(&name);
+            let mut active = referred || (above && !hidden);
+            if active && !usvg::passes_conditions(node, &self.options) {
+                let text = "not drawn: it asks for a language, a feature or an extension that isn't there";
+                self.reports.add("SVG_NOT_DRAWN", name, text, line);
+                active = false;
+            }
             if active && !ELEMENTS.contains(&name) {
                 self.reports.add("SVG_UNSUPPORTED", name, "an element", line);
                 continue;
@@ -395,12 +412,20 @@ impl<'a, 'input> Account<'a, 'input> {
                 self.element(node, &declared, line, has_text);
             }
             if name == "switch" {
-                // One branch is drawn, and usvg picks it by the same attributes.
-                let mut open = true;
+                // The first branch that passes is drawn, of those usvg knows.
+                let mut open = active;
                 for child in node.children().filter(is_svg) {
-                    let takes = open && takes_branch(child);
+                    let known = ELEMENTS.contains(&child.tag_name().name());
+                    let passes = open && usvg::passes_conditions(child, &self.options);
+                    if passes && !known && !SILENT_ELEMENTS.contains(&child.tag_name().name()) {
+                        let (name, line) = (child.tag_name().name(), self.line(child));
+                        self.reports.add("SVG_UNSUPPORTED", name, "an element; its switch draws another branch", line);
+                    }
+                    let takes = passes && known;
                     open &= !takes;
-                    stack.push((child, active && takes));
+                    if known {
+                        stack.push((child, takes));
+                    }
                 }
                 continue;
             }
@@ -542,12 +567,6 @@ impl<'a, 'input> Account<'a, 'input> {
     }
 }
 
-/// usvg's own test, for the languages it is given.
-fn takes_branch(node: Node) -> bool {
-    let language = |list: &str| list.split(',').any(|l| l.trim() == "en" || l.trim().starts_with("en-"));
-    !node.has_attribute("requiredExtensions") && node.attribute("systemLanguage").is_none_or(language)
-}
-
 #[derive(Clone, Copy)]
 struct Selected<'a, 'input>(Node<'a, 'input>);
 
@@ -571,11 +590,6 @@ impl simplecss::Element for Selected<'_, '_> {
     fn pseudo_class_matches(&self, class: simplecss::PseudoClass) -> bool {
         matches!(class, simplecss::PseudoClass::FirstChild) && self.prev_sibling_element().is_none()
     }
-}
-
-/// Lines by element, for what usvg notes.
-pub(super) fn element_lines(names: &Names) -> HashMap<u32, u32> {
-    names.iter().map(|(&e, s)| (e, s.line)).collect()
 }
 
 #[cfg(test)]

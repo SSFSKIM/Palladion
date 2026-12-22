@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use svgtypes::{Align, AspectRatio};
 
+use super::converter::State;
 use super::svgtree::SvgNode;
 use crate::{
     Color, ColorInterpolation, Group, MaskType, NonZeroRect, Opacity, Rect, SpreadMethod, Transform,
@@ -184,19 +185,57 @@ pub struct Note {
 #[derive(Default)]
 pub(crate) struct Definitions {
     pub(crate) list: Vec<Definition>,
-    by_element: HashMap<ElementIndex, DefinitionIndex>,
+    by_element: HashMap<ElementIndex, Vec<(Option<Viewport>, DefinitionIndex)>>,
 }
 
+/// The bits of a viewport's numbers.
+type Viewport = [u32; 4];
+
+fn viewport(state: &State) -> Viewport {
+    let v = state.view_box;
+    [v.x(), v.y(), v.width(), v.height()].map(f32::to_bits)
+}
+
+/// Only an element with an id can be referred to, and copies made by `use` have none, so an element is enough
+/// of a key; except that a share of the viewport (`width="100%"`) means another length for a user in another
+/// viewport, which then has a definition of its own.
 impl Definitions {
+    /// Of a paint server, which the converter makes once for all users.
     pub(crate) fn find(&self, node: SvgNode) -> Option<DefinitionIndex> {
-        self.by_element.get(&node.element()).copied()
+        Some(self.by_element.get(&node.element())?.first()?.1)
     }
 
-    /// Only an element with an id can be referred to, and copies made by `use` have none, so an element
-    /// is enough of a key.
     pub(crate) fn add(&mut self, node: SvgNode, kind: DefinitionKind) -> DefinitionIndex {
-        self.by_element.insert(node.element(), self.list.len());
-        self.add_unnamed(node, kind)
+        self.insert(node, None, kind)
+    }
+
+    pub(crate) fn find_in(&self, node: SvgNode, state: &State) -> Option<DefinitionIndex> {
+        let all = self.by_element.get(&node.element())?;
+        let &(of, found) = all.iter().find(|(v, _)| v.is_none_or(|v| v == viewport(state)))?;
+        if of.is_some() {
+            // What uses this one depends on the viewport too.
+            let reads = &node.document().viewport_reads;
+            reads.set(reads.get() + 1);
+        }
+        Some(found)
+    }
+
+    /// `before` is the document's count of viewport reads when the conversion of `node` began.
+    pub(crate) fn add_in(
+        &mut self,
+        node: SvgNode,
+        state: &State,
+        before: u64,
+        kind: DefinitionKind,
+    ) -> DefinitionIndex {
+        let depends = node.document().viewport_reads.get() > before;
+        self.insert(node, depends.then(|| viewport(state)), kind)
+    }
+
+    fn insert(&mut self, node: SvgNode, of: Option<Viewport>, kind: DefinitionKind) -> DefinitionIndex {
+        let index = self.add_unnamed(node, kind);
+        self.by_element.entry(node.element()).or_default().push((of, index));
+        index
     }
 
     pub(crate) fn add_unnamed(&mut self, node: SvgNode, kind: DefinitionKind) -> DefinitionIndex {

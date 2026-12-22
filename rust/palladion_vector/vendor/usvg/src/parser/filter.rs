@@ -165,6 +165,7 @@ fn convert_url(
     object_bbox: Option<NonZeroRect>,
     cache: &mut converter::Cache,
 ) -> Result<Option<Arc<Filter>>, ()> {
+    let before = node.document().viewport_reads.get();
     let units = convert_units(node, AId::FilterUnits, Units::ObjectBoundingBox);
     let primitive_units = convert_units(node, AId::PrimitiveUnits, Units::UserSpaceOnUse);
 
@@ -250,7 +251,7 @@ fn convert_url(
     }
     let id_copy = id.get().to_string();
 
-    let definition = match cache.definitions.find(node) {
+    let definition = match cache.definitions.find_in(node, state) {
         Some(definition) => definition,
         None => {
             // Boxed numbers stay fractions in a box of one unit.
@@ -273,7 +274,7 @@ fn convert_url(
                 primitives_boxed: is_boxed(primitive_units),
                 primitives,
             };
-            cache.definitions.add(node, DefinitionKind::Filter(def))
+            cache.definitions.add_in(node, state, before, DefinitionKind::Filter(def))
         }
     };
     let filter = Arc::new(Filter { id, definition, filter });

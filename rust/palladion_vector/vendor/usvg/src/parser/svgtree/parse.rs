@@ -81,6 +81,7 @@ fn parse<'input>(
         links: HashMap::new(),
         circular_references: HashSet::new(),
         notes: Default::default(),
+        viewport_reads: Default::default(),
     };
 
     // build a map of id -> node for resolve_href

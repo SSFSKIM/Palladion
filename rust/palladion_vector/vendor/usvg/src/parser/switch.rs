@@ -58,6 +58,13 @@ pub(crate) fn convert(
     Some(())
 }
 
+/// Whether an element's conditions let it be drawn: the extensions, features and languages it asks for.
+pub fn passes_conditions(node: roxmltree::Node, opt: &Options) -> bool {
+    !node.has_attribute("requiredExtensions")
+        && node.attribute("requiredFeatures").is_none_or(has_features)
+        && node.attribute("systemLanguage").is_none_or(|v| has_language(v, opt))
+}
+
 pub(crate) fn is_condition_passed(node: SvgNode, opt: &Options) -> bool {
     if !node.is_element() {
         return false;
@@ -73,10 +80,8 @@ pub(crate) fn is_condition_passed(node: SvgNode, opt: &Options) -> bool {
     // If all of the given features are supported, then the attribute evaluates to true;
     // otherwise, the current element and its children are skipped and thus will not be rendered.'
     if let Some(features) = node.attribute::<&str>(AId::RequiredFeatures) {
-        for feature in features.split(' ') {
-            if !FEATURES.contains(&feature) {
-                return false;
-            }
+        if !has_features(features) {
+            return false;
         }
     }
 
@@ -87,6 +92,10 @@ pub(crate) fn is_condition_passed(node: SvgNode, opt: &Options) -> bool {
     true
 }
 
+fn has_features(features: &str) -> bool {
+    features.split(' ').all(|f| FEATURES.contains(&f))
+}
+
 /// SVG spec 5.8.5
 fn is_valid_sys_lang(node: SvgNode, opt: &Options) -> bool {
     // 'The attribute value is a comma-separated list of language names
@@ -94,32 +103,17 @@ fn is_valid_sys_lang(node: SvgNode, opt: &Options) -> bool {
     //
     // But we support only simple cases like `en` or `en-US`.
     // No one really uses this, especially with complex BCP 47 values.
-    if let Some(langs) = node.attribute::<&str>(AId::SystemLanguage) {
-        let mut has_match = false;
-        for lang in langs.split(',') {
-            let lang = lang.trim();
+    node.attribute::<&str>(AId::SystemLanguage)
+        .is_none_or(|langs| has_language(langs, opt))
+}
 
-            // 'Evaluates to `true` if one of the languages indicated by user preferences exactly
-            // equals one of the languages given in the value of this parameter.'
-            if opt.languages.iter().any(|v| v == lang) {
-                has_match = true;
-                break;
-            }
-
-            // 'If one of the languages indicated by user preferences exactly equals a prefix
-            // of one of the languages given in the value of this parameter such that
-            // the first tag character following the prefix is `-`.'
-            if let Some(idx) = lang.bytes().position(|c| c == b'-') {
-                let lang_prefix = &lang[..idx];
-                if opt.languages.iter().any(|v| v == lang_prefix) {
-                    has_match = true;
-                    break;
-                }
-            }
-        }
-
-        has_match
-    } else {
-        true
-    }
+fn has_language(langs: &str, opt: &Options) -> bool {
+    langs.split(',').map(str::trim).any(|lang| {
+        // 'Evaluates to `true` if one of the languages indicated by user preferences exactly
+        // equals one of the languages given in the value of this parameter', or 'exactly equals a prefix
+        // of one of the languages given in the value of this parameter such that
+        // the first tag character following the prefix is `-`.'
+        let prefix = lang.split_once('-').map(|(prefix, _)| prefix);
+        opt.languages.iter().any(|v| v == lang || Some(v.as_str()) == prefix)
+    })
 }

@@ -833,8 +833,9 @@ fn collect_normals(
             // When we have a tiny path scaled by a large value,
             // we have to increase out accuracy accordingly.
             let (sx, sy) = text.abs_transform.get_scale();
-            // 1.0 acts as a threshold to prevent division by 0 and/or low accuracy.
-            base_arclen_accuracy / (sx * sy).sqrt().max(1.0)
+            // 1.0 acts as a threshold to prevent division by 0 and/or low accuracy, and the upper one keeps
+            // the work finite.
+            base_arclen_accuracy / (sx * sy).sqrt().clamp(1.0, 1.0e6)
         };
 
         let curve_len = curve.arclen(arclen_accuracy as f64);

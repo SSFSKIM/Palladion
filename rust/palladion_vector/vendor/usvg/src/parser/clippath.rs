@@ -25,6 +25,7 @@ fn convert_inner(
     cache: &mut converter::Cache,
 ) -> Option<Arc<ClipPath>> {
     // The whole clip path should be ignored when a transform is invalid.
+    let before = node.document().viewport_reads.get();
     let own_transform = resolve_clip_path_transform(node, state)?;
     let mut transform = own_transform;
 
@@ -90,14 +91,14 @@ fn convert_inner(
     converter::convert_clip_path_elements(node, &clip_state, cache, &mut clip.root);
 
     if clip.root.has_children() {
-        clip.definition = Some(cache.definitions.find(node).unwrap_or_else(|| {
+        clip.definition = Some(cache.definitions.find_in(node, state).unwrap_or_else(|| {
             let def = ClipDef {
                 boxed: is_boxed(units),
                 transform: own_transform,
                 clip: clip.clip_path.as_ref().and_then(|c| c.definition),
                 content: clip.root.clone(),
             };
-            cache.definitions.add(node, DefinitionKind::Clip(def))
+            cache.definitions.add_in(node, state, before, DefinitionKind::Clip(def))
         }));
         let clip = Arc::new(clip);
         cache.clip_paths.insert(id_copy, clip.clone());

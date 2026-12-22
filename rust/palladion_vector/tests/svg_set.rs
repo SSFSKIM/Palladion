@@ -136,6 +136,8 @@ impl<'a, 'i> Reading<'a, 'i> {
         } else if name == "switch" {
             let takes = |c: &Element| {
                 c.is_element()
+                    && (matches!(c.tag_name().name(), "g" | "a" | "svg" | "use" | "switch" | "text" | "image")
+                        || SHAPES.contains(&c.tag_name().name()))
                     && !c.has_attribute("requiredExtensions")
                     && c.attribute("systemLanguage").is_none_or(|l| l.split(',').any(|l| l.trim() == "en"))
             };

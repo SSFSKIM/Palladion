@@ -25,6 +25,7 @@ pub use defs::{
     ClipDef, Definition, DefinitionIndex, DefinitionKind, ElementIndex, FilterDef, FilterImage, Fit, Gradient,
     GradientEnds, MaskDef, Note, NoteKind, PatternDef, ServerUse, SourceStop,
 };
+pub use switch::passes_conditions;
 pub use image::{ImageHrefDataResolverFn, ImageHrefResolver, ImageHrefStringResolverFn};
 pub use options::{DEFAULT_MAX_DEPTH, Options, Resolvers};
 #[cfg(feature = "writer")]

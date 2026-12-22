@@ -32,6 +32,8 @@ pub struct Document<'input> {
     circular_references: HashSet<(NodeId, AId)>,
     /// What the source says and the tree does not.
     pub(crate) notes: RefCell<Vec<Note>>,
+    /// How many lengths were a share of the viewport, so far.
+    pub(crate) viewport_reads: std::cell::Cell<u64>,
 }
 
 impl<'input> Document<'input> {

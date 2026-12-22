@@ -33,6 +33,7 @@ fn convert_inner(
         return None;
     }
 
+    let before = node.document().viewport_reads.get();
     let units = node
         .attribute(AId::MaskUnits)
         .unwrap_or(Units::ObjectBoundingBox);
@@ -83,6 +84,9 @@ fn convert_inner(
     let id_copy = id.get().to_string();
 
     if mask_all {
+        // What it is doesn't depend on the box: any other one gives its definition.
+        let unit = || NonZeroRect::from_xywh(0.0, 0.0, 1.0, 1.0);
+        let definition = convert_inner(node, state, &unit, cache).and_then(|m| m.definition);
         let mask = Arc::new(Mask {
             id,
             rect,
@@ -90,7 +94,7 @@ fn convert_inner(
             color_interpolation: ColorInterpolation::SRGB,
             mask: None,
             root: Group::empty(),
-            definition: None,
+            definition,
         });
         cache.masks.insert(id_copy, mask.clone());
         return Some(mask);
@@ -166,7 +170,7 @@ fn convert_inner(
         cache,
     );
 
-    mask.definition = Some(cache.definitions.find(node).unwrap_or_else(|| {
+    mask.definition = Some(cache.definitions.find_in(node, state).unwrap_or_else(|| {
         let content = match mask.root.children.first() {
             Some(Node::Group(g)) if is_boxed(content_units) => Group {
                 children: g.children.clone(),
@@ -183,7 +187,7 @@ fn convert_inner(
             mask: mask.mask.as_ref().and_then(|m| m.definition),
             content,
         };
-        cache.definitions.add(node, DefinitionKind::Mask(def))
+        cache.definitions.add_in(node, state, before, DefinitionKind::Mask(def))
     }));
 
     let mask = Arc::new(mask);

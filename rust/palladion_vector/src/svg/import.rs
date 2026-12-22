@@ -212,14 +212,7 @@ impl Builder<'_> {
             ImageKind::JPEG(d) => ("image/jpeg", d),
             ImageKind::GIF(d) => ("image/gif", d),
             ImageKind::WEBP(d) => ("image/webp", d),
-            ImageKind::SVG(tree) => {
-                let root = self.tree(tree, false);
-                let mut node = self.nodes[root].clone();
-                if !i.is_visible() {
-                    node.children.clear();
-                }
-                return node;
-            }
+            ImageKind::SVG(tree) => return self.picture(tree, i.is_visible()),
         };
         Node::new(Kind::Image(Image {
             size: [wide(i.size().width()), wide(i.size().height())],
@@ -231,6 +224,45 @@ impl Builder<'_> {
             ),
             visible: i.is_visible(),
         }))
+    }
+
+    /// An embedded SVG file: its nodes, cut to its size and blended among themselves, as one picture.
+    fn picture(&mut self, tree: &usvg::Tree, visible: bool) -> Node {
+        let root = self.tree(tree, false);
+        let mut node = self.nodes[root].clone();
+        if !visible {
+            node.children.clear();
+        }
+        let blends = |id: &NodeId| self.nodes[*id].blend != Blend::Normal;
+        let mut below = node.children.clone();
+        while let Some(id) = below.pop() {
+            node.isolate |= blends(&id);
+            below.extend(&self.nodes[id].children);
+        }
+        let size = tree.size();
+        let all = tree.root().abs_layer_bounding_box();
+        // Less than anyone sees may stick out: a curve's end off by its last bit is no reason to cut.
+        let slack = 1e-4 * size.width().max(size.height());
+        let inside = all.is_none_or(|b| {
+            b.left() >= -slack
+                && b.top() >= -slack
+                && b.right() <= size.width() + slack
+                && b.bottom() <= size.height() + slack
+        });
+        if !inside {
+            let edge = Rect::new(0.0, 0.0, wide(size.width()), wide(size.height()));
+            let fill = Fill { paint: Paint::Color(Color { r: 0, g: 0, b: 0 }), opacity: 1.0, even_odd: false };
+            let edge = self.add(Node::new(Kind::Path(Path {
+                outline: kurbo::Shape::to_path(&edge, 0.1),
+                fill: Some(fill),
+                stroke: None,
+                stroke_first: false,
+                antialias: true,
+                visible: true,
+            })));
+            node.clip = Some(plain_use(self.define(Node { children: vec![edge], ..Node::new(Kind::Clip) })));
+        }
+        node
     }
 
     /// A paint that names no definition: a color, or a gradient a font's glyph made.

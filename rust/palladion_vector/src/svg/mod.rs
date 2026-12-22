@@ -87,6 +87,12 @@ pub fn import(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
     })
 }
 
+fn parse(text: &str) -> Result<usvg::roxmltree::Document<'_>, usvg::roxmltree::Error> {
+    let options =
+        usvg::roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: 4_000_000, ..Default::default() };
+    usvg::roxmltree::Document::parse_with_options(text, options)
+}
+
 fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
     let unreadable = |e: &dyn std::fmt::Display| Unreadable(e.to_string());
     let unpacked;
@@ -97,12 +103,7 @@ fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
         data
     };
     let text = std::str::from_utf8(data).map_err(|_| Unreadable("not UTF-8 text".into()))?;
-    let options = usvg::roxmltree::ParsingOptions {
-        allow_dtd: true,
-        nodes_limit: 4_000_000,
-        ..Default::default()
-    };
-    let xml = usvg::roxmltree::Document::parse_with_options(text, options).map_err(|e| unreadable(&e))?;
+    let xml = parse(text).map_err(|e| unreadable(&e))?;
 
     let resolvers = usvg::Resolvers {
         image_href: usvg::ImageHrefResolver {
@@ -119,65 +120,105 @@ fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
         return Err(Unreadable("a number in it is too large".into()));
     }
     let mut reports = source::Reports::default();
-    let lines = source::element_lines(&names);
-    for note in tree.notes() {
-        let line = lines.get(&note.element).copied().unwrap_or(0);
-        match note.kind {
-            // `letter-spacing: normal` is no length, and no fault.
-            usvg::NoteKind::Value if source::INITIAL.contains(&note.text.as_str()) => {}
-            usvg::NoteKind::Value => reports.add("SVG_VALUE_INVALID", &note.name, &note.text, line),
-            usvg::NoteKind::Skipped => {
-                let element = names.get(&note.element).map_or("", |s| &s.element);
-                reports.add("SVG_NOT_DRAWN", element, &note.text, line);
+    fonts.gather(&xml, &tree, None, &mut reports);
+    Ok(Import { document, reports: reports.finish() })
+}
+
+/// A text or a picture in a tree, with its element.
+enum Part<'a> {
+    Text(&'a usvg::Text),
+    Picture(&'a usvg::Tree, u32),
+}
+
+/// Every text and every embedded SVG picture, those in definitions included.
+fn parts(tree: &usvg::Tree) -> Vec<Part<'_>> {
+    use usvg::DefinitionKind as K;
+    let mut open: Vec<(&usvg::Group, u32)> = vec![(tree.root(), 0)];
+    for d in tree.definitions() {
+        match &d.kind {
+            K::Pattern(p) => open.push((&p.content, d.element)),
+            K::Clip(c) => open.push((&c.content, d.element)),
+            K::Mask(m) => open.push((&m.content, d.element)),
+            K::Filter(f) => {
+                let pictures = f.primitives.nodes().iter().filter_map(|p| match &p.primitive {
+                    filter::Primitive::Image(i) => Some((&i.content, d.element)),
+                    _ => None,
+                });
+                open.extend(pictures);
+            }
+            K::Gradient(_) => {}
+        }
+    }
+    let mut out = Vec::new();
+    while let Some((group, element)) = open.pop() {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(g) => open.push((g, g.element().unwrap_or(element))),
+                usvg::Node::Text(t) => out.push(Part::Text(t)),
+                usvg::Node::Image(i) => {
+                    if let usvg::ImageKind::SVG(tree) = i.kind() {
+                        out.push(Part::Picture(tree, element));
+                    }
+                }
+                usvg::Node::Path(_) => {}
             }
         }
     }
-    for (code, name, element) in fonts.missing(&tree) {
-        reports.add(code, &name, "", lines.get(&element).copied().unwrap_or(0));
-    }
-    let styles = source::style_texts(&xml);
-    let reports = source::account(&xml, &styles, reports).finish();
-    Ok(Import { document, reports })
+    out
 }
 
 impl Fonts {
-    /// What the texts ask for that is not here: the first family of each whose families are all absent, and
-    /// characters no font has. Each with its code and its text's element.
-    fn missing(&self, tree: &usvg::Tree) -> Vec<(&'static str, String, u32)> {
-        let mut out = Vec::new();
-        self.visit(tree.root(), &mut out);
-        for d in tree.definitions() {
-            use usvg::DefinitionKind as K;
-            match &d.kind {
-                K::Pattern(p) => self.visit(&p.content, &mut out),
-                K::Clip(c) => self.visit(&c.content, &mut out),
-                K::Mask(m) => self.visit(&m.content, &mut out),
-                K::Gradient(_) | K::Filter(_) => {}
+    /// Everything in a file that its tree doesn't carry. `inside` is the line of the picture the file is
+    /// embedded as.
+    fn gather(
+        &self,
+        xml: &usvg::roxmltree::Document,
+        tree: &usvg::Tree,
+        inside: Option<u32>,
+        out: &mut source::Reports,
+    ) {
+        let names = source::names(xml);
+        let line_of = |element: u32| names.get(&element).map_or(0, |s| s.line);
+        let mut reports = source::Reports::default();
+        for note in tree.notes() {
+            let line = line_of(note.element);
+            match note.kind {
+                // `letter-spacing: normal` is no length, and no fault.
+                usvg::NoteKind::Value if source::INITIAL.contains(&note.text.as_str()) => {}
+                usvg::NoteKind::Value => reports.add("SVG_VALUE_INVALID", &note.name, &note.text, line),
+                usvg::NoteKind::Skipped => {
+                    let element = names.get(&note.element).map_or("", |s| &s.element);
+                    reports.add("SVG_NOT_DRAWN", element, &note.text, line);
+                }
             }
         }
-        out
+        for part in parts(tree) {
+            match part {
+                Part::Text(t) => self.missing(t, line_of(t.element()), &mut reports),
+                Part::Picture(tree, element) => {
+                    let text = tree.source().unwrap_or("");
+                    if let Ok(xml) = parse(text) {
+                        self.gather(&xml, tree, Some(line_of(element)), &mut reports);
+                    }
+                }
+            }
+        }
+        let styles = source::style_texts(xml);
+        source::account(xml, &styles, &mut reports);
+        out.take(reports, inside);
     }
 
-    fn visit(&self, group: &usvg::Group, out: &mut Vec<(&'static str, String, u32)>) {
-        for node in group.children() {
-            let t = match node {
-                usvg::Node::Group(g) => {
-                    self.visit(g, out);
-                    continue;
-                }
-                usvg::Node::Text(t) => t,
-                _ => continue,
-            };
-            for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
-                let named = font.families().iter().map(|f| f.to_string().trim_matches('"').to_string());
-                let named: Vec<String> = named.collect();
-                if !named.iter().any(|n| self.families.contains(n)) {
-                    let first = named.into_iter().next();
-                    out.extend(first.map(|n| ("SVG_FONT_SUBSTITUTED", n, t.element())));
-                }
+    /// What a text asks for that is not here: its family, when none of those it names is, and characters
+    /// no font has.
+    fn missing(&self, t: &usvg::Text, line: u32, reports: &mut source::Reports) {
+        for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
+            let named = font.families().iter().map(|f| f.to_string().trim_matches('"').to_string());
+            let named: Vec<String> = named.collect();
+            if let Some(first) = named.first().filter(|_| !named.iter().any(|n| self.families.contains(n))) {
+                reports.add("SVG_FONT_SUBSTITUTED", first, "", line);
             }
-            let glyphs = t.layouted().iter().flat_map(|s| &s.positioned_glyphs);
-            out.extend(glyphs.filter(|g| g.id.0 == 0).map(|g| ("SVG_CHARACTER_MISSING", g.text.clone(), t.element())));
         }
+        let glyphs = t.layouted().iter().flat_map(|s| &s.positioned_glyphs);
+        glyphs.filter(|g| g.id.0 == 0).for_each(|g| reports.add("SVG_CHARACTER_MISSING", &g.text, "", line));
     }
 }

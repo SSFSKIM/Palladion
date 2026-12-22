@@ -12,7 +12,8 @@ wants what the author wrote: which element a node came from, and one definition 
 `Tree::definitions()` holds each gradient, pattern, clip, mask and filter once, read before the bounding box is
 multiplied in, stops are merged or moved, or a gradient of one stop becomes its color. `Fill` and `Stroke`
 say which one they use, with what opacity, place and box (`server()`); `ClipPath`, `Mask` and `Filter` by
-`definition()`. The tree itself is as before.
+`definition()`. The tree itself is as before. A definition with a length that is a share of the viewport is held
+once for each viewport it is used in, since it isn't the same length there.
 
 ## 2. Elements
 
@@ -24,7 +25,9 @@ in the source is one node.
 
 What the parser logged as a warning, and elements it dropped in silence, are in `Tree::notes()` with their
 element. What is left of the log concerns files outside the document, which the import never reads, and
-fonts, which it reports itself.
+fonts, which it reports itself. For the same account an embedded SVG picture keeps its text
+(`Tree::source()`), and `passes_conditions` says what the parser does with `systemLanguage`, `requiredFeatures` and
+`requiredExtensions`.
 
 ## 4. Bounds
 
@@ -32,7 +35,7 @@ Definitions that each use the next one twice double the work at every step. Conv
 1,024 through definitions and at a million elements converted (the largest of 880 illustrations takes 12,636),
 and the file is refused. The walks that list a tree's definitions enter a shared one once. `tspan`s nest to
 a limit, an svgz unpacks to 256 MB at most, and a path with a number above 1e12 isn't drawn, since arcs and
-lengths are worked out to a fixed error. A box that times a fraction leaves the range of numbers is no panic.
+lengths are worked out to a fixed error (and text on a path under a scale above 1e6 as at 1e6). A box that times a fraction leaves the range of numbers is no panic.
 
 ## 5. The same bits on every host
 

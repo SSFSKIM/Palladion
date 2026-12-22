@@ -176,36 +176,42 @@ impl Writer<'_> {
         }
     }
 
-    fn paint(&mut self, name: &str, paint: Option<&Paint>, user: NodeId) {
+    /// The paint and its opacity.
+    fn paint(&mut self, name: &str, paint: &Paint, opacity: f64, user: NodeId) {
         let doc = self.doc;
-        let def = match paint {
-            None => return self.attr(name, "none"),
-            Some(Paint::Color(c)) => return self.attr(name, hex(*c)),
-            Some(Paint::Server(u)) => match &doc.nodes[u.node].kind {
-                Kind::Pattern(_) => doc
-                    .pattern_in(u, user)
-                    .map(|(tile, place, content)| Def::Pattern { node: u.node, tile, place, content }),
-                _ => doc.gradient_map(u, user).map(|map| Def::Gradient(u.node, map)),
-            },
-        };
-        match def {
-            Some(def) => self.refer(name, def),
-            None => self.attr(name, "none"),
+        let (mut opacity, mut color, mut def) = (opacity, None, None);
+        match paint {
+            Paint::Color(c) => color = Some(*c),
+            Paint::Server(u) => {
+                if let Some(stop) = doc.solid(u.node) {
+                    color = Some(stop.color);
+                    opacity *= stop.opacity;
+                } else if let Some((tile, place, content)) = doc.pattern_in(u, user) {
+                    def = Some(Def::Pattern { node: u.node, tile, place, content });
+                } else {
+                    def = doc.gradient_map(u, user).map(|map| Def::Gradient(u.node, map));
+                }
+            }
         }
+        match (color, def) {
+            (Some(c), _) => self.attr(name, hex(c)),
+            (_, Some(def)) => self.refer(name, def),
+            _ => self.attr(name, "none"),
+        }
+        self.attr(&format!("{name}-opacity"), opacity);
     }
 
     fn path(&mut self, p: &Path, id: NodeId) {
         self.attr("d", p.outline.to_svg());
-        self.paint("fill", p.fill.as_ref().map(|f| &f.paint), id);
-        if let Some(f) = &p.fill {
-            self.attr("fill-opacity", f.opacity);
-            if f.even_odd {
-                self.attr("fill-rule", "evenodd");
-            }
+        match &p.fill {
+            Some(f) => self.paint("fill", &f.paint, f.opacity, id),
+            None => self.attr("fill", "none"),
+        }
+        if p.fill.as_ref().is_some_and(|f| f.even_odd) {
+            self.attr("fill-rule", "evenodd");
         }
         if let Some(s) = &p.stroke {
-            self.paint("stroke", Some(&s.paint), id);
-            self.attr("stroke-opacity", s.opacity);
+            self.paint("stroke", &s.paint, s.opacity, id);
             self.attr("stroke-width", s.width);
             if !s.dash.is_empty() {
                 self.numbers("stroke-dasharray", &s.dash);

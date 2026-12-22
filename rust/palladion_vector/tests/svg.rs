@@ -269,6 +269,101 @@ fn text_is_its_outlines_and_says_what_its_font_lacks() {
     assert_eq!((u.unit, u.frame), (Unit::Box, Some(text.bounds)));
 }
 
+/// A branch another program was to draw, content for another language, and an unknown feature.
+#[test]
+fn conditions_decide_what_is_drawn_and_say_so() {
+    let i = read(
+        r##"
+<switch><title>t</title><foreignObject width="9" height="9"/><g id="taken"><rect width="9" height="9" wibble="1"/></g><blink/></switch>
+<g id="korean" systemLanguage="ko"><blink/></g>
+<rect id="own" width="9" height="9" requiredFeatures="http://example.org/mine"/>
+<switch><g systemLanguage="ko"><blink/></g><g id="english" systemLanguage="ko, en-GB"/></switch>"##,
+    );
+    let doc = &i.document;
+    assert_eq!(["taken", "english", "korean", "own"].map(|id| doc.find(id).is_some()), [true, true, false, false]);
+    let expected = [
+        "SVG_NOT_DRAWN g: not drawn: it asks for a language, a feature or an extension that isn't there [4]",
+        "SVG_NOT_DRAWN rect: not drawn: it asks for a language, a feature or an extension that isn't there [5]",
+        "SVG_UNSUPPORTED foreignObject: an element; its switch draws another branch [3]",
+        "SVG_UNSUPPORTED wibble: 1 [3]",
+    ];
+    assert_eq!(reports(&i), expected);
+}
+
+fn embedded(svg: &str) -> String {
+    let code: String = svg.bytes().map(|b| format!("%{b:02x}")).collect();
+    format!("data:image/svg+xml,{code}")
+}
+
+#[test]
+fn an_embedded_picture_is_cut_and_isolated_and_accounted_for() {
+    let inner = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="30" height="5" style="mix-blend-mode:multiply" wibble="1"/><blink/></svg>"##;
+    let tidy = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="5"/></svg>"##;
+    let i = read(&format!(
+        "\n<image id='over' width='20' height='20' href='{}'/><image id='tidy' width='20' height='20' href='{}'/>",
+        embedded(inner),
+        embedded(tidy)
+    ));
+    let doc = &i.document;
+    let over = node(doc, "over");
+    let group = doc.descendants(over).into_iter().find(|&n| doc.nodes[n].clip.is_some()).unwrap();
+    assert!(doc.nodes[group].isolate);
+    let clip = doc.clip_region(&doc.clips(&doc.nodes[group].clip.unwrap(), group)).unwrap().unwrap();
+    assert_eq!(clip.path.bounding_box(), Rect::new(0.0, 0.0, 10.0, 10.0));
+    let tidy = node(doc, "tidy");
+    assert!(doc.descendants(tidy).iter().all(|&n| doc.nodes[n].clip.is_none() && !doc.nodes[n].isolate));
+    let expected = [
+        "SVG_UNSUPPORTED blink: an element, in an embedded picture [3]",
+        "SVG_UNSUPPORTED wibble: 1, in an embedded picture [3]",
+    ];
+    assert_eq!(reports(&i), expected);
+}
+
+/// A swatch is a gradient of one stop, and a level line has no height to stretch a box over.
+#[test]
+fn a_gradient_of_one_color_paints_a_line() {
+    let doc = read(
+        r##"<linearGradient id="g"><stop stop-color="#123456" stop-opacity="0.5"/></linearGradient>
+<path id="line" d="M0 5H50" stroke="url(#g)" stroke-opacity="0.5"/>"##,
+    )
+    .document;
+    let Kind::Path(p) = &doc.nodes[node(&doc, "line")].kind else { panic!() };
+    let Paint::Server(u) = p.stroke.as_ref().unwrap().paint else { panic!() };
+    assert_eq!(doc.solid(u.node).unwrap().opacity, 0.5);
+    let svg = doc.to_svg();
+    assert!(svg.contains(r##"stroke="#123456" stroke-opacity="0.25""##), "{svg}");
+}
+
+/// A share of the viewport is another length in another viewport; nothing else splits a definition.
+#[test]
+fn a_definition_splits_only_where_its_lengths_differ() {
+    let doc = read(
+        r##"<mask id="share"><rect width="100%" height="100%" fill="#fff"/></mask>
+<mask id="same"><rect width="50" height="50" fill="#fff"/></mask>
+<svg width="10" height="10"><rect id="a" width="9" height="9" mask="url(#share)"/><rect id="b" width="9" height="9" mask="url(#same)"/></svg>
+<rect id="c" width="90" height="90" mask="url(#share)"/><rect id="d" width="90" height="90" mask="url(#same)"/>"##,
+    )
+    .document;
+    let mask = |id: &str| doc.nodes[node(&doc, id)].mask.unwrap().node;
+    assert_eq!(mask("b"), mask("d"));
+    let extent = |id: &str| doc.bounds(mask(id)).unwrap().width();
+    assert_eq!((extent("a"), extent("c")), (10.0, 100.0));
+}
+
+/// The first user has no height, which decides nothing for the second.
+#[test]
+fn a_mask_in_a_mask_is_kept_whoever_comes_first() {
+    let doc = read(
+        r##"<mask id="inner"><rect width="50" height="50" fill="#fff"/></mask>
+<mask id="outer" maskUnits="userSpaceOnUse" width="100" height="100" mask="url(#inner)"><rect width="80" height="80" fill="#fff"/></mask>
+<path d="M0 5H50" id="line" stroke="red" mask="url(#outer)"/><rect id="r" width="60" height="60" mask="url(#outer)"/>"##,
+    )
+    .document;
+    let masks = |id: &str| doc.masks(&doc.nodes[node(&doc, id)].mask.unwrap(), node(&doc, id));
+    assert_eq!(masks("r").unwrap().len(), 2);
+    assert!(masks("line").is_none());
+}
+
 #[test]
 fn what_is_no_svg_is_an_error() {
     let fonts = Fonts::new([]);
@@ -337,11 +432,14 @@ fn drawn(doc: &Document) -> Vec<String> {
         let node = &doc.nodes[id];
         let place = place * node.place;
         if let Kind::Path(p) = &node.kind {
-            let paint = match &p.fill.as_ref().map(|f| f.paint) {
-                Some(Paint::Server(u)) => format!("{:?} {:?}", doc.gradient_map(u, id), doc.ramp(u.node)),
-                other => format!("{other:?}"),
-            };
-            out.push(format!("{} {place:?} {paint} {:?}", p.outline.to_svg(), p.stroke));
+            let paint = p.fill.as_ref().map(|f| match &f.paint {
+                Paint::Color(c) => format!("{c:?} {}", f.opacity),
+                Paint::Server(u) => match doc.solid(u.node) {
+                    Some(s) => format!("{:?} {}", s.color, s.opacity * f.opacity),
+                    None => format!("{:?} {:?} {}", doc.gradient_map(u, id), doc.ramp(u.node), f.opacity),
+                },
+            });
+            out.push(format!("{} {place:?} {paint:?} {:?}", p.outline.to_svg(), p.stroke));
         }
         stack.extend(node.children.iter().rev().map(|&c| (c, place)));
     }

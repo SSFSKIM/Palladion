@@ -349,6 +349,7 @@ pub(crate) fn convert_doc(
         fonts: Default::default(),
         definitions: Vec::new(),
         notes: Vec::new(),
+        source: None,
     };
 
     if !svg.is_visible_element(opt) {

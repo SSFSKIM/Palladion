@@ -360,12 +360,23 @@ fn get_image_data_format(data: &[u8]) -> Option<ImageFormat> {
 /// Tries to load the `ImageData` content as an SVG image or emits a warning and returns `None`.
 pub(crate) fn load_sub_svg(data: &[u8], opt: &Options, resolvers: &Resolvers) -> Option<ImageKind> {
     match Tree::from_data_nested(data, opt, resolvers) {
-        Ok(tree) => Some(ImageKind::SVG(tree)),
+        Ok(mut tree) => {
+            tree.source = source_text(data);
+            Some(ImageKind::SVG(tree))
+        }
         Err(_) => {
             log::warn!("Failed to load nested SVG image.");
             None
         }
     }
+}
+
+fn source_text(data: &[u8]) -> Option<String> {
+    #[cfg(feature = "svgz")]
+    if data.starts_with(&[0x1f, 0x8b]) {
+        return String::from_utf8(crate::decompress_svgz(data).ok()?).ok();
+    }
+    String::from_utf8(data.to_vec()).ok()
 }
 
 /// Fits size into a viewbox.

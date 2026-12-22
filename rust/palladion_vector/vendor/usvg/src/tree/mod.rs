@@ -1723,6 +1723,7 @@ pub struct Tree {
     pub(crate) fonts: std::collections::HashMap<crate::FontKey, crate::FontData>,
     pub(crate) definitions: Vec<Definition>,
     pub(crate) notes: Vec<Note>,
+    pub(crate) source: Option<String>,
 }
 
 impl Tree {
@@ -1734,6 +1735,11 @@ impl Tree {
     /// What the source says and the tree does not.
     pub fn notes(&self) -> &[Note] {
         &self.notes
+    }
+
+    /// The text of the file, for a picture embedded in another.
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
     }
 
     /// Image size.
