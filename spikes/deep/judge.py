@@ -116,19 +116,28 @@ def judge(name, frames):
         smooth[n] = blur((g > .5).astype(np.float32)) < .002
     result = {"smooth share": float(np.mean([s.mean() for s in smooth.values()]))}
     for v, (bits, twice, dither, qp) in VARIANTS.items():
+        given = []
         path, fmt = out / f"{name}-{v}.mp4", "nv12" if bits == 8 else "p010le"
         size = ["-f", "rawvideo", "-pix_fmt", fmt, "-s", f"{W}x{H}", "-r", "30"]
         tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
-        p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", *size, "-i", "-", "-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc", "constqp", "-qp", str(qp),
+        p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", *size, *tags, "-i", "-", "-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc", "constqp", "-qp", str(qp),
                               "-bf", "0", "-g", "96", "-profile:v", "main" if bits == 8 else "main10", *tags, "-tag:v", "hvc1", path], stdin=subprocess.PIPE)
-        for f in frames:
-            for plane in planes(np.asarray(f, np.float64), bits, twice, dither):
-                p.stdin.write(plane.tobytes())
+        for i, f in enumerate(frames):
+            two = [plane.tobytes() for plane in planes(np.asarray(f, np.float64), bits, twice, dither)]
+            for plane in two:
+                p.stdin.write(plane)
+            if i in keep:
+                given.append(b"".join(two))
         p.stdin.close()
         if p.wait():
             sys.exit(f"{name} {v}: the encoder failed")
         raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", fmt, "-"], capture_output=True, check=True).stdout
         a = np.frombuffer(raw, np.uint8 if bits == 8 else np.uint16).reshape(-1, H * 3 // 2, W)
+        # No step beside the encoder may move a level: the mean of what it gave back is that of what it was given.
+        for n, g in zip(keep, given):
+            off = np.frombuffer(g, a.dtype).astype(np.float64).mean() - a[n].mean()
+            if abs(off) > (.3 if bits == 8 else 77):
+                sys.exit(f"{name} {v}: the decoded picture is {off} away from its source")
         seen = {"decoded": [], "shown": []}
         worst = {"decoded": 0, "shown": 0}
         for n in keep:
