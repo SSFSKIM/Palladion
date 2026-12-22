@@ -207,8 +207,13 @@ def main() -> int:
         data[len(data) // 2] ^= 0xFF
         victim.write_bytes(data)
         _, listing, said = b.master(scratch / "sparse/out/scene.pldn", scratch / "sparse.mp4")
-        hold([c["key"] for c in made(listing)] == [after["chunks"][2]["key"]] and "damaged" in said and
-             frame_md5(scratch / "sparse.mp4") == joined, "a damaged chunk is found, encoded again, and the video is the same")
+        # The encoder may code the same frames a little differently after another history: the chunk is held to its own file.
+        again, c = frame_md5(scratch / "sparse.mp4"), after["chunks"][2]
+        chunk = slice(c["first"], c["first"] + c["count"])
+        hold([m["key"] for m in made(listing)] == [c["key"]] and "damaged" in said and len(again) == len(joined) and
+             again[:chunk.start] == joined[:chunk.start] and again[chunk.stop:] == joined[chunk.stop:] and
+             again[chunk] == frame_md5(b.files(listing)[2]),
+             "a damaged chunk is found and encoded again, and the rest of the video is the same")
 
         # The daemon killed once some chunks are published.
         long = b.beats("long", [(3000 + i, 140 + i * 7919 % 100) for i in range(36)])

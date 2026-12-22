@@ -349,7 +349,8 @@ bool encodePieces(const Mix& m, const std::string& output, std::string* error, c
     std::vector<std::string> errors(pieces);
     std::atomic<size_t> next{0};
     const auto work = [&] {
-        for (size_t i; (i = next++) < pieces;) {
+        for (size_t k; (k = next++) < pieces;) {
+            const size_t i = pieces - 1 - k;  // the last first: the longest
             const int64_t a = from(i) * kPacket;
             const int64_t b = i + 1 == pieces ? n : (int64_t(i + 1) * kPiece + kOverlap) * kPacket;
             const Temporary file(output, ".aac");
