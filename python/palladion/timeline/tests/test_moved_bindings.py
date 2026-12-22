@@ -533,3 +533,11 @@ def test_an_instant_turn_after_an_updater_finds_where_it_left_the_object(pld_ir)
     s.wait(.1)
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     assert center(ev, "sq", -1) == pytest.approx([np.cos(.5), np.sin(.5), 0])
+
+
+@pytest.mark.parametrize("verb, args", [("put_start_and_end_on", (P.DOWN, P.UP)), ("set_angle", (1.,))])
+def test_a_line_drawn_from_expressions_says_what_to_animate(verb, args):
+    t = P.ValueTracker(1.)
+    line = P.Line(P.LEFT, (t.value, 0., 0.))
+    with pytest.raises(NotImplementedError, match="Animate what the ends follow"):
+        getattr(line.animate, verb)(*args)

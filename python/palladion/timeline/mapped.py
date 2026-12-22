@@ -27,7 +27,6 @@ from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
-from .animation import TRANSFORM
 from .presence import _read_targets, _subtree
 
 _CLOCK = (.08, .3, .5, .7, .92, 1.)  # where a move is tried: the members of a lagged one start apart
@@ -266,12 +265,12 @@ class Move:
         from .compile import _name
 
         names = "xyz" if c.prop == "translation" else [f"{c.prop}[{i}]" for i in range(len(already))]
-        held, free = (" and ".join(n for n, a in zip(names, already) if a is np.bool_(side)) for side in (True, False))
+        held, free = (" and ".join(n for n, a in zip(names, already) if bool(a) == side) for side in (True, False))
         name = _name(c.node)
         raise MoveRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"{type(self.writer).__name__} turns {name} in one group with an object it follows: its {held} follows that "
-            f"object, which the turn moves already, and its {free} does not, so the turn cannot be made of the two. "
+            f"{type(self.writer).__name__} turns {name} in one group with an object it follows: its {held} follows "
+            f"that object, which the turn moves already, and its {free} does not, so the turn cannot be made of the two. "
             f"Turn the group without {name}, or let {name} follow in every direction "
             "(`label.always.next_to(dot)`, `P.Dot(dot.live.get_center())`)", *self.writer.site[:2])
 
@@ -576,7 +575,8 @@ class _Before:
                 setattr(node, name, before(v))
         for clip in node.clips():
             for name in ("start", "end", "expr"):
-                if isinstance(v := getattr(clip, name), tuple):
+                v = getattr(clip, name)
+                if isinstance(v, tuple) and any(isinstance(e, X.Expr) for e in v):
                     if id(clip.interval) in self.compiler.brief:
                         v = X.replace_leaves(v, lambda e: X.read(replace(e.owner, node=node))
                                              if e.op == X.Op.Read and e.owner.captured and e.owner.node is old

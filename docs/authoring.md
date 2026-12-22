@@ -326,10 +326,10 @@ P.run(scene)
 
 Now move the point outside the rim, and roll twice as fast: `RADIUS, REACH, TURNS = .8, 1.4, 2` and `run_time=2`. The path becomes a chain of loops that dip below the ground, and still ends under the dot at every frame. No line about the trail changes. The same holds when you add, reorder or replace motions, in `scene.play` or in a tree.
 
-- **When.** It starts where it comes on the scene: `scene.play(P.FadeIn(trail))` later, and the path starts there. `trail.until(roll.end)` stops the drawing and keeps the line, while the dot goes on. `dissipating_time=.5` keeps only the last half second, for a comet's tail.
+- **When.** It starts where it comes on the scene: `scene.play(P.FadeIn(trail))` later, and the path starts there. `trail.until(roll.end)` stops the drawing and keeps the line, while the dot goes on (`roll.end - .5` stops it half a second earlier). `dissipating_time=.5` keeps only the last half second, for a comet's tail.
 - **Of what.** An object (its centre), or a point that follows the scene: `rim.live.get_top()`, `ax.live.i2gp(x.value, g.live)`. A plain `rim.get_center()` is one place, and is refused.
 - **On what.** In a group, `P.VGroup(ax, curve, dot, trail)`, moving, scaling or fading the group carries the line, and the next part lands under the dot. On the scene, the line stays where the dot was.
-- **Jumps.** A move with `run_time=0` lifts the pen. No line joins the two places. The same for a `MoveAlongPath` that begins somewhere else.
+- **Jumps.** A move with `run_time=0`, or a row laid out anew at once, lifts the pen. No line joins the two places. The same for a `MoveAlongPath` that begins somewhere else.
 
 There is one vertex a frame, so a circle run in half a second shows its corners at 30 fps: raise `fps`. The line cannot be undrawn (`Uncreate`) or morphed; fade it out.
 
@@ -429,9 +429,13 @@ scene.play(P.Rotate(dot, P.PI / 2, about_point=P.ORIGIN))
 scene.play(x.animate.set_value(3))  # from (-1, 1) to (-1, 3)
 ```
 
-Scale or turn a single object about its own centre and the centre travels with it. A group uses one pivot, taken when the play starts. An attachment such as `label.always.next_to(dot)` already follows the dot: a group shift that includes both moves it once. For an accent that comes back, use `P.Indicate(dot)` or `dot.animate(rate_func=P.there_and_back).shift(P.UP)`.
+Scale or turn a single object about its own centre and the centre travels with it. An arrow, a table or a pair of axes is one object too. A `VGroup` is not, even of one member: it uses one pivot, taken when the play starts.
 
-To **replace** a live position, use `dot.animate.move_to(point)`. The dot stays at the destination instead of returning to the tracker. `set_x` replaces just x; `put_start_and_end_on` sets the ends of a line. Move a group with `move_to` and its members keep their individual bindings. Omit `suspend_mobject_updating` for these rules: an explicit hold (`True`) gives the binding back at the cut, and `False` lets the binding take precedence over a position change.
+An attachment such as `label.always.next_to(dot)` already follows the dot: a group move that includes both moves it once. So does each coordinate by itself. In a group with its dot, `P.Dot((dot.live.get_x(), -1, 0))` takes x from the dot and is moved in y. A turn cannot take such a pair apart and is refused: turn the group without that object, or let it follow in both directions. For an accent that comes back, use `P.Indicate(dot)` or `dot.animate(rate_func=P.there_and_back).shift(P.UP)`.
+
+To **replace** a live position, use `dot.animate.move_to(point)`. The dot stays at the destination instead of returning to the tracker. So do `next_to` and `to_corner`; `set_x` replaces just x, `to_edge(P.UP)` just y. In a chain, edits apply as written: after `dot.animate.set_x(3).rotate(P.PI / 2, about_point=P.ORIGIN)` y stays at 3 and x still follows the tracker. Move a group with `move_to` and its members keep their individual bindings.
+
+`put_start_and_end_on` sets the ends of a line drawn between fixed points, `P.Line(a, b).shift((x.value, 0, 0))`. A line whose ends are themselves expressions refuses it: animate what the ends follow. Omit `suspend_mobject_updating` for these rules: an explicit hold (`True`) gives the binding back at the cut (so with `run_time=0` nothing moves), and `False` lets the binding take precedence over a position change.
 
 ## Follow a plot by its input
 

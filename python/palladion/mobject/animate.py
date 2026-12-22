@@ -1292,6 +1292,14 @@ class _View:
         """The line's start and end when the animation starts, through the class's own
         `get_start` and `get_end` (an arrow's tip-aware ones), the only reads of the
         points the chain answers."""
+        real = self._real
+        if any(is_expr(c) for c in getattr(real.node, "points", ())):
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {real!r}, whose own ends are expressions: its "
+                                      "shape is drawn from what they read, which the edit cannot take over. Animate "
+                                      "what the ends "
+                                      "follow (a tracker, or two dots: `P.Line(a.live.get_center(), "
+                                      "b.live.get_center())`), or draw the line between fixed ends and give only its "
+                                      "place a driver, `P.Line(a, b).shift((x.value, 0, 0))`")
         vs = self._vs
         vs.reading_ends = True
         try:

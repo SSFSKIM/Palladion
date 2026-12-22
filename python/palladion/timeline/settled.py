@@ -19,7 +19,8 @@ from palladion.mobject.membership import reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
-from .mapped import TRANSFORM, Move, maps
+from .animation import TRANSFORM
+from .mapped import Move, maps
 
 _UNKNOWN = plain_reads._NotNumbers
 
