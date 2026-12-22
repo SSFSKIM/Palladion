@@ -99,13 +99,13 @@ At 30 fps, the original crosses the vertex at frame 30 and reaches the right end
 
 ## Show a distribution
 
-Ask more people and the answers draw together. Each row below is the exact chance of every share a poll can find, and the bars within ten points of the truth stay bright:
+Ask more people and the answers draw together. Each row below is the exact chance of every share a poll can find, and the bars close to the truth stay bright:
 
 ```python
 import math
 import palladion as P
 
-TRUTH, SIZES = .5, (10, 40, 160)
+TRUTH, NEAR, SIZES = .5, .1, (10, 40, 160)
 COLORS = ("#ff8d6a", "#f4c95d", "#5cc6e0")
 
 def chances(n):
@@ -122,14 +122,16 @@ rows = P.aligned_axes([page.area(f"plot{n}") for n in SIZES], x_range=P.bar_rang
 for n, poll, ax, color in zip(SIZES, polls, rows, COLORS):
     name = page.area(f"name{n}").place(P.MathTex(f"n = {n}", font_size=44, color=color), align=P.LEFT)
     bars = ax.plot_bars(poll, color=color)
-    far = bars.select(lambda share: abs(share - TRUTH) > .1 + 1e-9)
+    far = bars.select(lambda share: abs(share - TRUTH) > NEAR + 1e-9)
     scene.play(P.FadeIn(ax, name, run_time=.5), P.GrowBars(bars))
     scene.play(far.animate.set_opacity(.3))
 scene.wait(1)
 P.run(scene)
 ```
 
-For the edit, ask about something rare and ask more people: `TRUTH, SIZES = .04, (25, 100, 400)`. The axis now runs from 0% to 20%, numbered at the bars of the smallest poll. The bar at 0% is as wide as the others and the vertical axis stands to its left. The bars of the largest poll are too fine for gaps, so they are drawn as one outline, and `select` still finds its share of it.
+The bars of the largest poll are too fine for gaps between them, so they are drawn as one outline, and `select` still finds its share of it.
+
+For the edit, ask about something rare and ask more people: `TRUTH, NEAR, SIZES = .04, .02, (25, 100, 400)`. The axis now runs from 0% to 20%, numbered at the bars of the smallest poll. The bar at 0% is as wide as the others, and the vertical axis stands to its left.
 
 - `ax.plot_bars` takes a dict by place, `{0: .2, 1: .5}`, or by name, `{"walk": 12, "bus": 7}`; a list with `at=[...]`; or a function with `at=range(11)`. A value may be an expression of trackers: its bar follows.
 - `P.bar_range(values)` is the axis for them, with room for the whole first and last bar and the names of named bars. `trim=.002` leaves off the tails, the bars at either end under that share of the tallest.

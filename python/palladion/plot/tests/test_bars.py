@@ -412,3 +412,20 @@ def test_a_bar_chart_takes_manims_arguments_and_is_axes_with_bars() -> None:
     assert fitted.y_range[0] == -2 and P.BarChart([1, 2]).bars[1].height > 0
     with pytest.raises(ValueError, match="2 values for 3 names"):
         chart.plot_bars([1, 2])
+
+
+def test_a_chart_on_screen_changes_its_bars_twice_moves_and_leaves(release, pld_ir, tmp_path) -> None:
+    chart = P.BarChart({"walk": 12, "bus": 7, "car": 3}, y_range=(0, 15), within=AREA, key="chart")
+    labels = chart.get_bar_labels()
+    s = Scene(fps=30)
+    s.add(chart, labels)
+    more = chart.plot_bars({"walk": 14, "bus": 9, "car": 2}, key="more")
+    last = chart.plot_bars({"walk": 5, "bus": 6, "car": 7}, key="last")
+    s.play(P.ReplacementTransform(chart.bars, more), P.ReplacementTransform(labels, more.get_bar_labels(font_size=24)))
+    s.play(P.ReplacementTransform(more, last))
+    s.play(chart.animate(run_time=.2).shift(.5 * P.DOWN))
+    s.wait(.1)
+    s.play(P.FadeOut(chart, run_time=.2))
+    ev = _built(s, tmp_path, pld_ir)
+    np.testing.assert_allclose(_extent(ev, "last.bar.walk", len(ev.frames) - 8)[3], chart.c2p(1, 5)[1] - .5, atol=1e-4)
+    assert not ev.visible("last.bar.walk", len(ev.frames) - 1)

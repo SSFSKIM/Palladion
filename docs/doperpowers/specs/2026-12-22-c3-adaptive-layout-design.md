@@ -78,7 +78,7 @@ Asked for by the sampling trial, whose revision (another share, larger samples) 
 - **Bars finer than their gaps** are one outline, since two-pixel gaps shimmer. A bar or a range is still taken by key: the outline is cut there, which is possible only before the first animation has it.
 - **A change of the number of bars** is matched by place: both sets are cut at the edges of all their bars, and each piece changes height where it stands. A morph in Manim's order would slide bars along the axis, which says something false about the data. Named bars are matched by name.
 - **Edges** are shared by fitting each plot alone, taking the innermost edges, and fitting again between them, so `aligned_axes` makes the plots together: a plot made alone cannot know what another's numbers need.
-- **`BarChart`** exists for authors who know Manim CE: its arguments and look over the same bars. It does not animate `change_bar_values`; `ReplacementTransform(chart.bars, chart.plot_bars(values))` does.
+- **`BarChart`** exists for authors who know Manim CE: its arguments and look over the same bars. It is a group of the axes and the bars and not axes that hold bars, since a replacement inside axes leaves them unusable as one object after it, and a group follows it. It does not animate `change_bar_values`; `ReplacementTransform(chart.bars, chart.plot_bars(values))` does.
 
 ### 4. The guide teaches this first
 
