@@ -478,15 +478,40 @@ extrapolation adds the `W-math-bs` rows' extra cost per byte, which differs
 between 1080p and 4K. So a wholly empty
 4K frame still costs about 0.2 ms, and 33 MB, to write.
 
-**Those times leave out the bus.** The spike wrote device-local memory. A
+**Those times leave out the bus.** The spike wrote device-local memory; a
 Readback slot on the L4 prefers cached host memory
-(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`), so a fused output
-stored straight into it sends 33.2 MB (RGBA8) or 12.4 MB (NV12) per 4K
-frame over the bus, whatever is empty. That may cost more than all the shading
-of a maths frame. gpu-driven-rendering's L4 pair (device-local encode plus a
-copy, against direct stores) decides where the fused output writes. Until
-then charge 0.125 ns per output byte to a host-memory destination in E, S,
-C32 and P6: an allowance, not a measurement.
+(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`). Measured there by
+gpu-driven-rendering's pair (`1516a36c0`, job `n4-loop-output-pair`, medians
+of 8), whole output pass from a stored picture, in ms:
+
+| Sparse picture | Bytes | Stored straight to host | Device-local, then one copy |
+|---|---|---|---|
+| RGBA8, 1080p / 4K | 8.3 / 33.2 MB | 1.61 / 6.51 | 0.69 / 4.09 |
+| NV12, 1080p / 4K | 3.1 / 12.4 MB | 0.25 / 3.4 | 0.34 / 4.4 |
+
+The fused output reads no picture, so only the cost of the destination
+carries over.
+
+- **What a direct store costs depends on its shape, not only on its bytes.**
+  RGBA8 takes 0.195 ns a byte at both sizes, dense or sparse. At that rate
+  the 1080p NV12 would need 0.61 ms, and it took 0.25 with all its shading.
+  Per word stored a gap remains (0.78 against 0.32 ns). What differs is that the RGBA8 kernel
+  is 8×8 threads, so its rows come in runs of 32 bytes, and the NV12 kernel
+  is 64×1, with runs of 256. That the runs are the cause is an inference;
+  no arm has varied them alone.
+- **A 16×16 tile of fused NV12 has runs of 16 bytes,** shorter than either.
+  If a run is what costs (6.3 ns each, from RGBA8), direct stores take up to
+  1.2 / 4.9 ms a frame at 1080p / 4K. A copy takes at most 0.083 ns a byte
+  (the whole 0.69 ms), or about 0.26 / 1.0 ms.
+
+**So G's first arm on the L4 writes the fused output to device memory and
+copies it once, for RGBA8 and NV12 alike.** The pair's win for direct NV12
+belongs to a kernel that writes long rows. Direct stores from tiles stay a
+second arm. An output the GPU encodes itself never crosses the bus.
+
+Prices: no destination charge for device memory, and the copy is not a
+compute cost. For stores into host memory charge 0.2 ns a byte for RGBA8 and
+0.4 for NV12 in E, S, C32 and P6. The earlier 0.125 was too low.
 
 **How: a tile list, not a fill.**
 
@@ -504,8 +529,8 @@ C32 and P6: an allowance, not a measurement.
 - **Why not fill the output first.** A fill writes every nonempty tile
   twice, over the bus if the slot is host memory. It needs a barrier before
   the fine pass, and `List::fill` takes byte slots only, so not NV12 planes
-  or `ids.v1`. It becomes the better choice if the output is encoded in
-  device-local memory and one fill measures faster than E.
+  or `ids.v1`. With the output now in device memory first, a fill of RGBA8
+  is worth one timed arm against E.
 - **Worth trying in E:** several words per thread. Tripling the bytes per
   pixel cost far less than three times as much, which suggests launching
   threads is a large part of the 6 ns.
