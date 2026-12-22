@@ -411,7 +411,7 @@ def cmd_run(a, q: Queue) -> int:
     if not gate_announce.REASON.fullmatch(a.name):
         raise SystemExit("--name is one line of text without '#'")
     say = lambda s: print(f"queue: {s}", file=sys.stderr, flush=True)  # noqa: E731
-    who = Who(a.name, a.name, a.limit)
+    who = Who(a.name, "a command", a.limit)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the slot and the line go with it
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
     slot = q.take(who, say)
