@@ -480,9 +480,9 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
           present.erase(events[k].item);
       emit(frame);
       if (o.walk_ranges.size() + o.walk_movers.size() > kMostRanges) {  // every item and mover, asked of present()
-        o.walk_epoch_first.assign(1, kMin);
-        o.walk_ranges.assign(o.walk.empty() ? 0 : 1, Range{0, std::uint32_t(o.walk.size())});
-        o.walk_movers.assign(movers ? 1 : 0, Range{0, movers});
+        o.walk_epoch_first = {kMin};  // fresh tables: the capped ones' memory freed
+        o.walk_ranges = std::vector<Range>(o.walk.empty() ? 0 : 1, Range{0, std::uint32_t(o.walk.size())});
+        o.walk_movers = std::vector<Range>(movers ? 1 : 0, Range{0, movers});
         o.walk_epoch_at = {0, std::uint32_t(o.walk_ranges.size())};
         o.walk_mover_at = {0, std::uint32_t(o.walk_movers.size())};
         break;
