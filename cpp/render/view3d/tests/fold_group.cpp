@@ -21,6 +21,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
@@ -171,6 +172,7 @@ struct Arm {
 };
 
 void register_views(Registry& r, const Arm& arm) {
+  exprnodes::ensure_streams_form(r);
   Registry source = r;
   Registry& to = arm.drop ? source : r;
   register_view3d(to, ViewStorage::Recyclable, CountLinks::Granted, arm.tiles);
