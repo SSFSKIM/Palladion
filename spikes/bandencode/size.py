@@ -10,7 +10,8 @@ The rows that differ from the frame before are recorded on the way: how much of 
     python3 size.py OUT                                   # L4: the four videos and a slow pan, untimed
     python3 size.py OUT --synthetic --codec mpeg4         # no GPU: checks this program, not an encoder
 
-Settings are the shipped sink's: P1, high quality, constant QP 20, I and P pictures, a key frame every two seconds.
+Settings are the shipped sink's: P1, high quality, constant QP 20, I and P pictures, a key frame every two seconds
+(`keys-2` and `keys-4`: every second and every half).
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -95,7 +96,7 @@ def rendered(shot, count, width, height, out, first=0):
         fifo.unlink()
 
 
-def encode(source, fps, rows, qp, constrained, slices, path, ffmpeg, codec):
+def encode(source, gop, rows, qp, constrained, slices, path, ffmpeg, codec):
     top, bottom = rows
     options, env = [], dict(os.environ)
     if codec == "nvenc":
@@ -111,7 +112,7 @@ def encode(source, fps, rows, qp, constrained, slices, path, ffmpeg, codec):
         options = ["-c:v", codec, "-qscale:v", qp - 14, "-f", "nut"]
     with path.with_suffix(".log").open("w") as log:
         subprocess.run([str(c) for c in (ffmpeg, "-v", "warning", "-y", "-i", source, "-vf", f"crop=iw:{bottom - top}:0:{top}",
-                                         *options[:2], "-bf", "0", "-g", 2 * fps, *options[2:], path)],
+                                         *options[:2], "-bf", "0", "-g", gop, *options[2:], path)],
                        env=env, stderr=log, check=True)
 
 
@@ -239,20 +240,24 @@ def study(name, source, masks, fps, width, height, out, ffmpeg, codec):
         splice.wrapper(folder)
     all_rows = (0, height)
     jobs = {f"whole-{qp}": (all_rows, qp, False, 1) for qp in QPS}
+    # Closer key frames, for edits: a replaced stretch is rounded out to them.
+    closer = {f"{arm}-keys-{part}": (*jobs_for, 2 * fps // part) for part in (2, 4)
+              for arm, jobs_for in (("whole-20", (all_rows, 20, False, 1)), ("slices-4", (all_rows, 20, True, 4)))}
+    jobs.update(closer)
     jobs.update({f"slices-{k}": (all_rows, 20, True, k) for k in CUTS[1:]})
     for k in CUTS:
         jobs.update({f"strips-{k}-{i}": (rows, 20, True, 1) for i, rows in enumerate(cut(height, k))})
     jobs.update({f"plain-4-{i}": (rows, 20, False, 1) for i, rows in enumerate(cut(height, 4))})
 
     def run(item):
-        arm, (rows, qp, constrained, slices) = item
+        arm, (rows, qp, constrained, slices, *gop) = item
         path = folder / f"{arm}.{suffix}"
-        encode(source, fps, rows, qp, constrained, slices, path, ffmpeg, codec)
+        encode(source, *(gop or [2 * fps]), rows, qp, constrained, slices, path, ffmpeg, codec)
         mse, by_frame = error(path, source, rows, width, height, ffmpeg)
         sizes, rest = picture_bytes(path, slices) if codec == "nvenc" else (np.full(n, path.stat().st_size / n), 0)
         if len(sizes) != n or len(by_frame) != n:
             raise ValueError(f"{name} {arm}: {len(sizes)} pictures and {len(by_frame)} decoded, not {n}")
-        return arm, dict(path=path, rows=rows, mse=mse, by_frame=by_frame, sizes=sizes, rest=rest)
+        return arm, dict(path=path, rows=rows, gop=gop[0] if gop else 2 * fps, mse=mse, by_frame=by_frame, sizes=sizes, rest=rest)
 
     with ThreadPoolExecutor(4) as pool:
         got = dict(pool.map(run, jobs.items()))
@@ -264,13 +269,14 @@ def study(name, source, masks, fps, width, height, out, ffmpeg, codec):
         mse = sum(r["mse"] * s for r, s in zip(parts, share))
         sizes = sum(r["sizes"] for r in parts)
         return dict(bytes=int(sizes.sum()) + parts[0]["rest"], psnr=[round(psnr(m), 3) for m in mse],
-                    bytes_in_held_frames=int(sizes[held].sum()), bytes_in_key_frames=int(sizes[::2 * fps].sum()))
+                    bytes_in_held_frames=int(sizes[held].sum()), bytes_in_key_frames=int(sizes[::parts[0]["gop"]].sum()))
 
     report = dict(frames=n, held=int(held.sum()), fps=fps, size=[width, height],
                   whole={qp: total([got[f"whole-{qp}"]]) for qp in QPS}, arms={}, changed={})
     arms = {f"slices-{k}": [got[f"slices-{k}"]] for k in CUTS[1:]}
     arms.update({f"strips-{k}": [got[f"strips-{k}-{i}"] for i in range(k)] for k in CUTS})
     arms["plain-4"] = [got[f"plain-4-{i}"] for i in range(4)]
+    arms.update({arm: [got[arm]] for arm in closer})
     for arm, parts in arms.items():
         r = total(parts)
         need = equal_quality(report["whole"].values(), r["psnr"][0])
