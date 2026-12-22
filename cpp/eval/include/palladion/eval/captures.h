@@ -223,6 +223,13 @@ class ClipGraph {
   /// the left limit: the external stage's check of a clip ending at a cut (step_bake.h).
   void steps_reached_from(const Memo& m, std::int64_t at, std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const;
 
+  /// Marks no walk's needs made: the evaluator dropped the values it made them for
+  /// (SceneEvaluator::Impl::forget_instants).
+  void forget_ensured() const {
+    std::lock_guard lock(walks_->mutex);
+    for (const auto& [key, walk] : walks_->by_key) walk->ensured.store(false, std::memory_order_release);
+  }
+
   /// EXPR_READ_CYCLE for computations that need one another, AMBIGUOUS_PREDECESSOR
   /// for a tie a state exposes (the header); true when there is neither.
   bool check(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) const;

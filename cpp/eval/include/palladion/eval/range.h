@@ -126,9 +126,9 @@ struct RangeWork {
   std::uint64_t boundaries = 0;
   /// Whole evaluated frames held now (a trimmed path's points are kept per node): 0 or 1.
   std::uint64_t frames_held = 0;
-  /// Packages packed with place()'s rows: once per scene evaluator made after a
-  /// place(), none while no value at an instant is needed.
-  std::uint64_t repacks = 0;
+  /// Scene evaluators made (each prepares the whole package): one at most, however many
+  /// nodes are placed, and none while no value at an instant is needed.
+  std::uint64_t scenes = 0;
   /// Nodes whose reach sets are held (one per node tried at a trial origin; place()
   /// keeps none of its own).
   std::uint64_t reach_sets_held = 0;
@@ -232,8 +232,8 @@ class RangeEvaluator {
   /// already has a pose (in the package or the batch), a travel whose frames are out of
   /// order, that overlaps another of the node's or whose rate reads; a Glyph's
   /// placement is its item's and is refused.
-  /// Answers of nodes the placed node's origin cannot change stay cached; the rows are
-  /// packed only when a value at an instant is next needed (RangeWork::repacks).
+  /// Answers of nodes the placed node's origin cannot change stay cached, and the scene
+  /// evaluator, once made, takes the rows in place (RangeWork::scenes).
   bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics,
              std::span<const PlacedTravel> travels = {});
 

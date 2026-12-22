@@ -14,6 +14,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
 #include "equal_steps.h"
+#include "node_marks.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -793,6 +794,49 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   if (kind == Memo::Kind::Capture && c.kind == S::ClipContent::WarpClip) lease.touch(tr.node);
 }
 
+namespace {
+thread_local std::uint64_t t_node_steps = 0;
+}  // namespace
+std::uint64_t node_steps_run() { return t_node_steps; }
+
+std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_t t, InstantState state,
+                                                                     std::span<const std::uint32_t> whole,
+                                                                     std::span<const std::uint32_t> placed) const {
+  // Every step the nodes' own wait for with every clip in force, as a walk's closure (ClipGraph::walk):
+  // more than this state reads, never less. What a clip takes once is computed apart (ensure).
+  const ReadGraph& graph = clip_graph->steps();
+  std::vector<std::uint32_t> steps, stack;
+  auto seed = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId p = S::PropertyId::Translation) {
+    stack.push_back(graph.position[step_index(node, kind, p)]);
+  };
+  for (std::uint32_t n : whole) {
+    for (std::size_t k = 0; k < kPropertyCount; ++k) seed(n, EvalStep::Kind::Property, S::PropertyId(k));
+    seed(n, EvalStep::Kind::Transform);
+    seed(n, EvalStep::Kind::Geometry);
+  }
+  for (std::uint32_t n : placed) seed(n, EvalStep::Kind::Transform);
+  {
+    NodeMarks seen(graph.order.size());
+    while (!stack.empty()) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (!seen.mark(s)) continue;
+      if (order_of[s] >= 0) steps.push_back(std::uint32_t(order_of[s]));
+      stack.insert(stack.end(), graph.waits[s].begin(), graph.waits[s].end());
+    }
+  }
+  std::sort(steps.begin(), steps.end());
+  t_node_steps += steps.size();
+  const Activation activation{t, nullptr, state == InstantState::LeftLimit};
+  const auto lease = std::make_shared<Lease>(*this, t);
+  const StepScene view(lease->scene());
+  for (std::uint32_t s : steps) {
+    lease->touch(order[s].node);
+    run_step(view, s, t, activation);
+  }
+  return {lease, &lease->scene()};
+}
+
 void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   // A state no longer kept, once no computation holds it: its scene back to the
   // free list.
@@ -809,6 +853,20 @@ void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   Lease::give(*this, std::move(st->scene), touched);
   std::lock_guard pool(scratch.mutex);
   scratch.free_done.push_back(std::move(st->done));
+}
+
+void SceneEvaluator::Impl::forget_instants() {
+  for (TrackEval& tr : tracks)
+    for (ClipEval& c : tr.clips)
+      if (c.memo && std::any_of(std::begin(c.memo->made), std::end(c.memo->made),
+                                [](const auto& made) { return made.load(std::memory_order_acquire); }))
+        c.memo = std::make_shared<ClipMemo>();
+  if (clip_graph) clip_graph->forget_ensured();
+  for (auto& kept = states.kept; !kept.empty();) {
+    std::shared_ptr<SharedState> st = std::move(kept.back().second);
+    kept.pop_back();
+    recycle(std::move(st));
+  }
 }
 
 const Vec4& SceneEvaluator::Impl::start_of(const TrackEval& tr, const ClipEval& c) const {

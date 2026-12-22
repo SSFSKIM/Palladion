@@ -11,7 +11,9 @@
 #include <map>
 #include <random>
 
+#include "../src/node_marks.h"
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/testing/reference_exprs.h"
 
 namespace palladion::eval {
@@ -733,6 +735,51 @@ TEST(F32Bound, ModCoversItsKernelForm) {
   p->bound(Point{0, at}, v, err);
   EXPECT_EQ(v[0].v, 0x1p126);
   EXPECT_TRUE(err[0].unbounded);
+}
+
+TEST(Program, CompilingEveryExpressionOfAGraphCostsTheGraphOnce) {
+  // An evaluator compiles each of a package's expressions from the package's one graph, so what a
+  // compile costs beyond the nodes it reaches must not grow with the graph (a table of the graph's
+  // length per compile made opening a package quadratic in its length). The slots cleared over all
+  // compiles and all read walks: the graph's length, once.
+  Builder b;
+  const E x = b.param(0);  // shared by every expression
+  std::vector<std::uint32_t> outs;
+  for (int i = 0; i < 2000; ++i) outs.push_back((x * double(i + 2) + b.read(std::uint32_t(i))).id);
+  const std::uint64_t before = NodeMarks::slots_cleared();
+  std::vector<double> reads(outs.size());
+  for (std::size_t i = 0; i < reads.size(); ++i) reads[i] = double(i) / 8;
+  for (std::uint32_t i = 0; i < outs.size(); ++i) {
+    const std::uint32_t out[1] = {outs[i]};
+    std::string error;
+    const auto p = Program::compile(b.graph, out, 1, error);
+    ASSERT_TRUE(p) << error;
+    const double at[1] = {3};
+    double v = 0;
+    p->evaluate(Point{0, at, reads}, std::span<double>(&v, 1));
+    ASSERT_EQ(v, 3.0 * (i + 2) + reads[i]) << i;
+    ASSERT_EQ(reads_of(b.graph, out), std::vector<std::uint32_t>{i});
+  }
+  EXPECT_LE(NodeMarks::slots_cleared() - before, b.graph.nodes.size());
+}
+
+TEST(NodeMarks, AWalkSeesNoMarkOfAnother) {
+  // Walks one after another, and one inside another, over graphs of different lengths.
+  for (int k = 0; k < 3; ++k) {
+    NodeMarks outer(8);
+    EXPECT_TRUE(outer.mark(7));
+    outer.value(7) = 70;
+    {
+      NodeMarks inner(20);
+      EXPECT_TRUE(inner.mark(7));
+      EXPECT_FALSE(inner.mark(7));
+      EXPECT_TRUE(inner.mark(19));
+      inner.value(7) = 1;
+    }
+    EXPECT_FALSE(outer.mark(7));
+    EXPECT_EQ(outer.value(7), 70u);
+    EXPECT_TRUE(outer.mark(0));
+  }
 }
 
 }  // namespace
