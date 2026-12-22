@@ -635,6 +635,46 @@ pass.
   14 ns a tile, where 1080p takes 5. The ink itself is 12 to 88 µs on a maths frame.
   That is what `motion.overlay.v2` removes.
 
+### The overlay names its empty and flat tiles
+
+Agreed with incremental-animation on 2026-12-22. The form is
+`motion.overlay.v2` (contract in `regions/composite.h`, its read in
+`shaders/regions/overlay_record.slang`): one 16-byte record a tile, either the
+value of all its pixels or `{0xffffffff, first, 0, 0}`, and pixels stored only for
+the tiles that say so, a tile's 256 together. N5 writes it instead of v1:
+
+| Dispatch | Tiles | Group | Writes |
+|---|---|---|---|
+| `coverage_records` | all | 64 tiles, a lane each | the tile's record |
+| `coverage_flat_ids`, only with ids | empty and flat | 256 pixels | their ids |
+| `coverage_edged` | edged | as before | the simple pixels |
+| `coverage_complex` | complex | as before | the complex pixels |
+
+**The node's time, for direction only** (a third L4, shared, natural clocks, 11 laps
+in turns with today's node, median µs, 1080p / 4K; `65978face` of `c12/n5-tiles`).
+Today's node read within 4% of the held-clock run above, so the size of the gain
+is not in doubt; its exact figure waits for a quiet run.
+
+| Frame | Today's node | v1, quiet run | **v2** |
+|---|---|---|---|
+| linearity 1203 | 70 / 468 | 42 / 424 | **6 / 7** |
+| linearity 2163 | 72 / 471 | 43 / 435 | **8 / 15** |
+| recap 604 | 77 / 487 | 45 / 437 | **13 / 24** |
+| recap 899 | 81 / 501 | 53 / 447 | **22 / 37** |
+| projectile 1474 | 75 / 482 | 47 / 438 | **14 / 23** |
+| projectile 2628 | 80 / 486 | 49 / 446 | **18 / 35** |
+| illustration 173 | 219 / 786 | 95 / 520 | **77 / 164** |
+
+- **Most of the gain on the maths frames is the empty tiles.** On illustration
+  at 4K it is more than those: v1 spent 283 µs on empty and flat tiles and 243
+  on the rest, and v2 takes 164 for all of it. The stored tiles are the same
+  ones, so storing a tile's 4 KB together, not in 16 rows 61 KB apart, is the
+  likely reason.
+- **What is saved here is only the write.** The composite's read of the overlay
+  goes the same way, and is measured with the composite.
+- **Equal to the CPU:** every pixel, id and tile record on the 94 frames of
+  lavapipe's row above, and the made and video frames on the third L4.
+
 **Left for later:** the very deep tile through the loop needs request C and the
 L4's dispatch limit, so it closes with G.2. Until then this group refuses such
 a frame by name on Apple, and runs it unbounded on Vulkan, which has no limit. The upload of invisible draws' paints stays
