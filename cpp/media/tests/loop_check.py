@@ -268,7 +268,9 @@ def main() -> int:
                 files, table = b.files(listing), scratch / "tall.txt"
                 counts = [n for f in files for n in slices(f.read_bytes())]
                 out_of([tool("ffmpeg"), "-v", "error", "-i", tight, "-i", loose, "-lavfi",
-                        "[1:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[b];[0:v][b]psnr=stats_file=" + str(table),
+                        # By their number: the two files round a frame's time differently.
+                        "[0:v]settb=1/60,setpts=N[a];[1:v]settb=1/60,setpts=N,scale=out_color_matrix=bt709:out_range=tv,"
+                        "format=yuv420p[b];[a][b]psnr=stats_file=" + str(table),
                         "-f", "null", "-"])
                 near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
                 shown.append(frame_md5(tight))
