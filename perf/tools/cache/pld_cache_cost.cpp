@@ -257,7 +257,7 @@ int main(int argc, char** argv) {
   const fs::path raw = run / "frame.rgba";
   for (std::int64_t f : frames) {
     ir::Diagnostics dd;
-    const auto snap = pkg->snapshot(f, delegate.shutter_steps(), dd);
+    const auto snap = pkg->snapshot(f, delegate.shutter(), dd);
     const auto fkey = snap ? ir::frame_key(*snap) : std::nullopt;
     if (!fkey) {
       std::fprintf(stderr, "pld-cache-cost: frame %lld has no snapshot or frame key\n", (long long)f);

@@ -29,7 +29,7 @@ class SceneWorkers final {
  public:
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened);
   const std::shared_ptr<const scene::OpenedScene> scene;
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, std::uint32_t steps,
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                           ir::Diagnostics& diagnostics);
 
  private:

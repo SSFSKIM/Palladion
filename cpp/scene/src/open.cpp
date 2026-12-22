@@ -124,7 +124,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.stages.analysis_ms = ms_since(t);
 
   t = Clock::now();
-  o.resident_time = o.evaluator->step_times(0, 1)[0];
+  o.resident_time = o.evaluator->step_times(0, {})[0];
   o.resident = e.evaluate(o.resident_time);
   o.resident.in_frame.clear();
   o.stages.resident_ms = ms_since(t);
@@ -634,11 +634,11 @@ RealizedSlots OpenedScene::realized() const {
   return out;
 }
 
-bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const {
+bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const {
   const eval::SceneEvaluator& ev = *impl_->evaluator;
-  if (shutter_steps == 0 || !ev.grid().frame_in_range(a) || !ev.grid().frame_in_range(b)) return false;
+  if (!shutter.fault().empty() || !ev.grid().frame_in_range(a) || !ev.grid().frame_in_range(b)) return false;
   if (a > b) std::swap(a, b);
-  const std::vector<std::int64_t> ta = ev.step_times(a, shutter_steps), tb = ev.step_times(b, shutter_steps);
+  const std::vector<std::int64_t> ta = ev.step_times(a, shutter), tb = ev.step_times(b, shutter);
   if (ta.front() == tb.back()) return true;  // one instant: nothing can change inside it
   detail::Varies::Scratch scratch = impl_->varies->scratch();
   return impl_->varies->holds(a, b, detail::Span{ta.front(), tb.back()}, scratch);
@@ -646,9 +646,9 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, std::uint32_t sh
 
 // Two neighbours are one run when they need the same steps and none of those changes from the first step of the one to
 // the last of the other. Neighbours' spans overlap, so what holds over each of them holds over all of them together.
-std::vector<OpenedScene::Run> OpenedScene::runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const {
+std::vector<OpenedScene::Run> OpenedScene::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter) const {
   std::vector<Run> out;
-  impl_->varies->runs(first, end, shutter_steps, out);
+  impl_->varies->runs(first, end, shutter, out);
   return out;
 }
 

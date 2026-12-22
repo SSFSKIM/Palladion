@@ -16,7 +16,7 @@ SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened) : s
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
 }
 
-std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, std::uint32_t steps,
+std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                                      ir::Diagnostics& diagnostics) {
   std::optional<scene::Worker> worker;
   {
@@ -28,7 +28,7 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   }
   if (!worker) worker.emplace(scene);
   // Don't return a worker that threw partway through advancing the scene.
-  auto description = worker->describe(frame, steps, diagnostics);
+  auto description = worker->describe(frame, shutter, diagnostics);
   {
     std::lock_guard lock(mutex_);
     idle_.push_back(std::move(*worker));
@@ -57,7 +57,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       runs_.push_back({frames[at], std::int64_t(end - at)});
     } else {
       while (end < frames.size() && follows(frames[end - 1], frames[end])) ++end;
-      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
+      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, eval::Shutter::of(*preset_->table.settings));
       runs_.insert(runs_.end(), runs.begin(), runs.end());
     }
     at = end;
@@ -86,7 +86,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + settings.output_transform +
                   "'; the output kinds encode sRGB only");
   ir::Diagnostics diagnostics;
-  auto description = workers_->describe(frame, settings.shutter_steps, diagnostics);
+  auto description = workers_->describe(frame, eval::Shutter::of(settings), diagnostics);
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();

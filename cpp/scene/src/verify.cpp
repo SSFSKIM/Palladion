@@ -57,24 +57,24 @@ std::vector<VerifyMode> all_modes() {
   for (std::uint32_t steps : {1u, 8u})
     for (O order : {O::InOrder, O::Shuffled, O::Random}) {
       VerifyMode m;
-      m.steps = steps;
+      m.shutter = {steps};
       m.order = order;
       m.name = std::string(order == O::InOrder ? "in-order" : order == O::Shuffled ? "shuffled" : "random") + "-s" +
                std::to_string(steps);
       out.push_back(m);
     }
-  VerifyMode capped{"random-s8-threads4-memo1", 8, O::Random};
+  VerifyMode capped{"random-s8-threads4-memo1", {8}, O::Random};
   capped.threads = 4;
   capped.memo_cap = 1;
   out.push_back(capped);
-  VerifyMode every{"every-step-s1-threads3", 1, O::InOrder};
+  VerifyMode every{"every-step-s1-threads3", {1}, O::InOrder};
   every.every_step_varies = true;
   every.threads = 3;
   out.push_back(every);
-  VerifyMode plain{"no-shortcut-s1", 1, O::InOrder};
+  VerifyMode plain{"no-shortcut-s1", {1}, O::InOrder};
   plain.shortcut = false;
   out.push_back(plain);
-  VerifyMode nomemo{"in-order-s8-no-memo", 8, O::InOrder};
+  VerifyMode nomemo{"in-order-s8-no-memo", {8}, O::InOrder};
   nomemo.memos = false;
   out.push_back(nomemo);
   return out;
@@ -140,18 +140,18 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       ++r.frames;
       ir::Diagnostics got_d, want_d;
       std::shared_ptr<const FrameDescription> got;
-      if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.steps)) {
+      if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.shutter)) {
         got = previous;
         ++r.shortcut;
       } else {
-        got = worker.describe(f, mode.steps, got_d);
+        got = worker.describe(f, mode.shutter, got_d);
         if (mode.empty_memos) worker.empty_memos();
       }
       previous = got;
       previous_frame = f;
-      const auto want = oracle->snapshot(f, mode.steps, want_d);
+      const auto want = oracle->snapshot(f, mode.shutter, want_d);
       ++r.oracle_frames;
-      const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
+      const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.shutter.steps) + " steps";
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;
@@ -166,7 +166,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         return;
       }
       // Against production: byte for byte, or after composing where a draw is in view (D18).
-      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.steps, opened->impl().view_depth);
+      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.shutter.steps, opened->impl().view_depth);
       if (!c.difference.empty()) {
         ++r.differing;
         example(at + ": " + c.difference);
@@ -182,7 +182,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         // With a view group, the description's own definition is its oracle's (D18): the same
         // writer over the full evaluations with nothing kept, digest and entities equal; on every
         // frame, those whose steps hold no draw in view (and so carry no header) included.
-        const auto oracle = worker.describe_oracle(f, mode.steps);
+        const auto oracle = worker.describe_oracle(f, mode.shutter);
         const std::string d = oracle ? detail::compare_with_oracle(*got, *oracle) : "its oracle refused the frame";
         if (!d.empty()) {
           ++r.differing;
@@ -224,12 +224,12 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   VerifyResult r;
   r.mode = mode.name;
   std::int64_t at = first;
-  for (const OpenedScene::Run& run : opened->runs(first, last, mode.steps)) {
+  for (const OpenedScene::Run& run : opened->runs(first, last, mode.shutter)) {
     const std::int64_t end = at + run.length;
     bool same = run.first == at && run.length > 0 && end <= last;
-    if (run.length > 1) same = same && opened->holds_between(at, end - 1, mode.steps);
+    if (run.length > 1) same = same && opened->holds_between(at, end - 1, mode.shutter);
     for (std::int64_t f = std::max(at, first + 1); same && f < end; ++f)
-      same = opened->holds_between(f - 1, f, mode.steps) == (f > at);
+      same = opened->holds_between(f - 1, f, mode.shutter) == (f > at);
     r.runs_differing += !same;
     at += run.length;
   }
@@ -319,11 +319,10 @@ std::string summary(const VerifyResult& r) {
 }
 
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
-                                         std::uint32_t shutter_steps, ir::Diagnostics& diagnostics) {
-  if (frames == 0 || shutter_steps == 0) {
+                                         const eval::Shutter& shutter, ir::Diagnostics& diagnostics) {
+  if (const std::string fault = shutter.fault(); frames == 0 || !fault.empty()) {
     diagnostics.add(ir::code("SNAPSHOT_INVALID"), std::string("contact sheet: ") +
-                                                      (frames == 0 ? "0 frames" : "shutter_steps: 0") +
-                                                      "; a sheet has at least one frame and one shutter step");
+                                                      (frames == 0 ? "0 frames; a sheet has at least one" : fault));
     return std::nullopt;
   }
   const auto t0 = std::chrono::steady_clock::now();
@@ -344,7 +343,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
     Worker w(opened);
     for (std::int64_t f : r.frames) {
       ir::Diagnostics x;
-      if (auto d = w.describe(f, shutter_steps, x))
+      if (auto d = w.describe(f, shutter, x))
         held.push_back(std::move(d));
       else
         r.refused.emplace_back(f, messages(x));
@@ -375,7 +374,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
     Worker w(again);
     for (std::int64_t f : r.frames) {
       ir::Diagnostics x;
-      w.describe(f, shutter_steps, x);
+      w.describe(f, shutter, x);
     }
   }
   r.opened_again = cache.counts().opened - opened_before;

@@ -46,7 +46,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
     scene::Worker worker(opened);
     ir::Hash last{};
     for (int64_t i = 0, end = std::max<int64_t>(opened->duration(), 1); i < end; ++i) {
-      const auto f = worker.describe(i, 1, diag);
+      const auto f = worker.describe(i, {1}, diag);
       require(f && !diag.has_errors(), "cannot describe a frame");
       if (!changed.empty() && last == f->overlay.at(0)->hash) continue;
       last = f->overlay[0]->hash;
@@ -68,7 +68,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
         CpuExecutor a(1, kept), b(1, other);
         auto& sum = sums[id];
         for (size_t i; (i = next++) < changed.size();) {
-          const auto f = worker.describe(changed[i], 1, own);
+          const auto f = worker.describe(changed[i], {1}, own);
           require(f && !own.has_errors(), "cannot describe a frame");
           const bool evict = mode == "evict" && i % 5 == 0;
           CpuFrame with(f, w, h, resources, .05f, Keys::Write, reuse);

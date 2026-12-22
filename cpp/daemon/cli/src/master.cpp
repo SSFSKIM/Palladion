@@ -336,6 +336,7 @@ bool master(Client& client, const MasterOptions& o) {
   PictureOptions po;
   po.package = o.package, po.package_hash = plan->package_hash;
   po.preset = o.preset, po.sink = o.sink, po.width = o.width, po.height = o.height;
+  po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps;
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path();
   if (o.cache) po.store = chunks;

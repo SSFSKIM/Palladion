@@ -335,7 +335,7 @@ std::vector<std::int64_t> instants(const SceneEvaluator& e, std::int64_t t0, std
   std::set<std::int64_t> s = {t0, t1 - 1};
   for (std::int64_t f = g.frame_at(t0); f <= g.frame_at(t1 - 1); ++f) {
     const std::int64_t start = g.frame_start(f), length = g.frame_start(f + 1) - start;
-    for (std::int64_t t : e.step_times(f, 8)) s.insert(t);
+    for (std::int64_t t : e.step_times(f, {8})) s.insert(t);
     s.insert(start + length / 3);
     s.insert(start + length - 1);
   }

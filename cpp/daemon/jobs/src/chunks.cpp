@@ -48,7 +48,7 @@ std::unique_ptr<ChunkPath> path_of(const ChunkAsk& a) {
 // same; their snapshots then differ at most in the last place of a product (scene/compose.h). Shared out among threads in
 // blocks, since a shot's frames cost many times another's; a worker describes a frame by what changed since its last
 // one, so a block is long. Nothing when a frame has none.
-std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, const ir::Hash& hash, std::uint32_t steps,
+std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, const ir::Hash& hash, const eval::Shutter& shutter,
                                                      ir::Diagnostics& d) {
   constexpr std::int64_t kBlock = 128;
   const std::shared_ptr<const scene::OpenedScene> opened = scene::OpenedScene::open_file(package, d);
@@ -70,9 +70,9 @@ std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, co
         for (std::int64_t first; !failed && (first = next.fetch_add(kBlock)) < count;)
           for (std::int64_t f = first; f < std::min(first + kBlock, count) && !failed; ++f) {
             ir::Hash& key = keys[std::size_t(f)];
-            if (f > first && opened->holds_between(f - 1, f, steps))
+            if (f > first && opened->holds_between(f - 1, f, shutter))
               key = keys[std::size_t(f) - 1];
-            else if (const auto shown = worker.describe(f, steps, said[t]))
+            else if (const auto shown = worker.describe(f, shutter, said[t]))
               key = scene::sections_digest(*shown);
             else
               failed = true;
@@ -93,18 +93,18 @@ std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, co
 
 using FrameKeys = std::shared_ptr<const std::vector<ir::Hash>>;
 
-// The same, those of the last few packages remembered: they follow from the package and the shutter's steps alone, so a
+// The same, those of the last few packages remembered: they follow from the package and the shutter as it is drawn, so a
 // master run again, resumed, or made at another size does not describe a long video twice.
-FrameKeys frame_keys(const fs::path& path, const ir::Hash& package, std::uint32_t steps, ir::Diagnostics& d) {
+FrameKeys frame_keys(const fs::path& path, const ir::Hash& package, const eval::Shutter& shutter, ir::Diagnostics& d) {
   struct Kept {
     ir::Hash package;
-    std::uint32_t steps;
+    eval::Shutter shutter;
     FrameKeys keys;  // 32 bytes a frame
   };
   static std::mutex m;
   static std::vector<Kept> kept;  // the last used first
   const auto find = [&]() -> FrameKeys {
-    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.steps == steps; });
+    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.shutter == shutter; });
     if (it == kept.end()) return nullptr;
     std::rotate(kept.begin(), it, it + 1);
     return kept.front().keys;
@@ -113,11 +113,11 @@ FrameKeys frame_keys(const fs::path& path, const ir::Hash& package, std::uint32_
     std::lock_guard lock(m);
     if (FrameKeys keys = find()) return keys;
   }
-  std::optional<std::vector<ir::Hash>> all = describe_frames(path, package, steps, d);
+  std::optional<std::vector<ir::Hash>> all = describe_frames(path, package, shutter, d);
   if (!all) return nullptr;
   std::lock_guard lock(m);
   if (FrameKeys keys = find()) return keys;
-  kept.insert(kept.begin(), {package, steps, std::make_shared<const std::vector<ir::Hash>>(std::move(*all))});
+  kept.insert(kept.begin(), {package, shutter, std::make_shared<const std::vector<ir::Hash>>(std::move(*all))});
   if (kept.size() > 8) kept.pop_back();
   return kept.front().keys;
 }
@@ -157,7 +157,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, file, r.settings(), sink});
   const ChunkMaker& maker = path->maker();
   const media::VideoFormat& format = maker.format;
-  const FrameKeys keys = frame_keys(file, pkg->container().package_hash, maker.shutter_steps, d);
+  const FrameKeys keys = frame_keys(file, pkg->container().package_hash, maker.shutter, d);
   if (!keys) return refused();
   const std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
@@ -267,7 +267,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
 
   ChunkCounts counts;
   if (!todo.empty()) {
-    const FrameKeys keys = frame_keys(package, pkg->container().package_hash, maker.shutter_steps, d);
+    const FrameKeys keys = frame_keys(package, pkg->container().package_hash, maker.shutter, d);
     if (!keys) throw JobError("chunk_encode: the package has a frame that cannot be drawn");
     const auto keys_of = [&](const Chunk& c) { return std::span(*keys).subspan(std::size_t(c.first), std::size_t(c.count)); };
     // A chunk under a key its frames do not have is never made.

@@ -182,6 +182,7 @@ class LoopChunks final : public ChunkPath {
     try {
       preset_ = source::make_preset(name, *g_.registry, *g_.device, [&](schema::PresetT& p) {
         if (w && h) p.settings->output_width = w, p.settings->output_height = h;
+        set_shutter(*p.settings, a.settings);
       });
     } catch (const std::runtime_error& e) {
       throw JobError("preset " + name + ": " + e.what());
@@ -195,7 +196,7 @@ class LoopChunks final : public ChunkPath {
     m_.colour_config = build;  // source::render_epoch says why
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = m_.backend + " " + g_.device->facts().adapter;
-    m_.shutter_steps = std::max(1u, preset_->table.settings->shutter_steps);
+    m_.shutter = eval::Shutter::of(*preset_->table.settings);
   }
 
   const ChunkMaker& maker() const override { return m_; }

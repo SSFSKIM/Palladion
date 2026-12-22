@@ -37,7 +37,7 @@ void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, s
   require(opened != nullptr, "cannot open the package");
   scene::Worker worker(opened);
   const CpuResources resources = [&](const ir::Hash& h) { return opened->evaluator().resource(h).value(); };
-  const auto before = worker.describe(pair.frame - 1, 1, diag), now = worker.describe(pair.frame, 1, diag);
+  const auto before = worker.describe(pair.frame - 1, {1}, diag), now = worker.describe(pair.frame, {1}, diag);
   require(before && now && !diag.has_errors() && now->overlay.size() == 1, "cannot describe the frames");
 
   const bool timed = laps > 0;

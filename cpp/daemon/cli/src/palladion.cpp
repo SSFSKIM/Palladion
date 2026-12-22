@@ -2,28 +2,33 @@
 // that starts from a .pldn, with no Python; it never renders in process (the daemon owns the
 // device, the pipelines and the caches, and one rendering executable keeps FD6's build id true).
 //
-//   palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST]
+//   palladion render <package> [--preset NAME] [--size WxH] [BLUR] [--out DIR] [--frames LIST]
 //                    [--no-reuse] [--entity] [--no-cache]
-//   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N]
+//   palladion sheet  <package> [--preset NAME] [--size WxH] [BLUR] [--out PNG] [--frames LIST] [--cells N]
 //                    [--no-cache]
-//   palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
+//   palladion encode <package> [--preset NAME] [--size WxH] [BLUR] [--out FILE] [--sink hardware|readback|nv12]
 //                    [--frames LIST] [--no-cache] [--cache-write]
-//   palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
+//   palladion master <package> [--preset NAME] [--size WxH] [BLUR] [--out FILE] [--sink hardware|readback]
 //                    [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //                    [--chunks DIR ...] [--accept-build HEX ...]
-//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH]
+//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [BLUR]
 //                    [--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]
-//   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
-//   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
+//   palladion frame  <package> --preset NAME [--size WxH] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]
+//   palladion keys   <package> --preset NAME [--size WxH] [BLUR] --frames FILE
 //   palladion lint   <package>
-//   palladion storyboard <package> [--preset NAME] [--size WxH] [--out DIR] [--no-cache]
+//   palladion storyboard <package> [--preset NAME] [--size WxH] [BLUR] [--out DIR] [--no-cache]
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
-//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]
+//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [BLUR]
 //   palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
+//
+// BLUR is [--shutter-angle DEGREES] [--shutter-steps N]. --shutter-angle draws motion blur of that shutter length, 1 to
+// 360 degrees: 180 is a film camera's, 360 the whole frame. --shutter-steps, 1 to 8, asks for plain steps instead, for
+// whoever wants a certain number of them: over the angle, or over 180 degrees with none given. Neither, or one step, is
+// no blur.
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -46,7 +51,7 @@
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
-// made, given the same package, preset, size and sink, and encodes only what no DIR has. A chunk of
+// made, given the same package, preset, size, shutter and sink, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
 // unless --accept-build names it, which says that build's shaders are this one's (nothing else tells).
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
@@ -113,26 +118,28 @@ using namespace cli::io;
 constexpr int kOk = 0, kError = 1, kUsage = 2, kDaemon = 3;
 
 const char* kUsageText =
-    "usage: palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST] [--no-reuse] "
+    "usage: palladion render <package> [--preset NAME] [--size WxH] [BLUR] [--out DIR] [--frames LIST] [--no-reuse] "
     "[--entity] [--no-cache]\n"
-    "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
-    "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
+    "       palladion sheet  <package> [--preset NAME] [--size WxH] [BLUR] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
+    "       palladion encode <package> [--preset NAME] [--size WxH] [BLUR] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
-    "       palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
+    "       palladion master <package> [--preset NAME] [--size WxH] [BLUR] [--out FILE] [--sink hardware|readback] "
     "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
-    "       palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] "
+    "       palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [BLUR] "
     "[--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]\n"
-    "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
-    "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
+    "       palladion frame  <package> --preset NAME [--size WxH] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]\n"
+    "       palladion keys   <package> --preset NAME [--size WxH] [BLUR] --frames FILE\n"
     "       palladion lint   <package>\n"
-    "       palladion storyboard <package> [--preset NAME] [--size WxH] [--out DIR] [--no-cache]\n"
+    "       palladion storyboard <package> [--preset NAME] [--size WxH] [BLUR] [--out DIR] [--no-cache]\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
-    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]\n"
+    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH] [BLUR]\n"
     "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
-    "       palladion daemon start|stop|status [--wait SECONDS]\n";
+    "       palladion daemon start|stop|status [--wait SECONDS]\n"
+    "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
+    "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle)\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -145,6 +152,7 @@ struct Args {
   bool cache = true;
   bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
   std::uint32_t width = 0, height = 0, cells = 12;
+  std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   std::int64_t frame = -1;
@@ -163,6 +171,12 @@ std::uint32_t positive(const std::string& s, const std::string& what) {
   const std::optional<std::int64_t> v = cli::args::whole(s);
   if (v && *v > 0 && *v < (1L << 20)) return std::uint32_t(*v);
   throw Usage(what + " takes a positive number, got " + s);
+}
+
+std::uint32_t up_to(std::int64_t most, const std::string& s, const std::string& what) {
+  const std::optional<std::int64_t> v = cli::args::whole(s);
+  if (v && *v > 0 && *v <= most) return std::uint32_t(*v);
+  throw Usage(what + " takes a whole number from 1 to " + std::to_string(most) + ", got " + s);
 }
 
 Args parse(int argc, char** argv) {
@@ -210,7 +224,9 @@ Args parse(int argc, char** argv) {
       if (x == std::string::npos) throw Usage("--size takes WxH, got " + v);
       a.width = positive(v.substr(0, x), "--size");
       a.height = positive(v.substr(x + 1), "--size");
-    } else if (s == "--out") a.out = value();
+    } else if (s == "--shutter-angle") a.shutter_angle = up_to(360, value(), s);
+    else if (s == "--shutter-steps") a.shutter_steps = up_to(8, value(), s);
+    else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
       a.descriptor = value();
@@ -331,7 +347,7 @@ std::string write_json(const cli::json::Value& v) {
 }
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
-  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height);
+  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, a.shutter_angle, a.shutter_steps);
 }
 
 fs::path project_of(const fs::path& p) {
@@ -446,6 +462,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   o.package = a.package;
   o.package_hash = a.expected_hash.empty() ? package_hash(a) : a.expected_hash;
   o.preset = a.preset, o.sink = a.sink, o.width = a.width, o.height = a.height;
+  o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -679,6 +696,7 @@ int main(int argc, char** argv) {
       m.package_hash = a.expected_hash;
       m.build_id = a.expected_build;
       m.preset = a.preset, m.width = a.width, m.height = a.height;
+      m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

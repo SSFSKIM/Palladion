@@ -155,12 +155,20 @@ void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& 
     throw JobError("preset " + name + ": " + error);
 }
 
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::uint32_t steps = s ? s->shutter_steps() : 0, angle = s ? s->shutter_angle() : 0;
+  if (steps > 8) throw JobError("shutter steps: from 1 to 8, not " + std::to_string(steps));
+  if (angle > 360) throw JobError("shutter angle: from 1 to 360 degrees, not " + std::to_string(angle));
+  eval::choose_shutter(settings, steps, angle);
+}
+
 // The request's preset resolved against this device, before any renderer is made for it.
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
-  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
+  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
+      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s); });
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }
@@ -1083,18 +1091,13 @@ JobReply keys_job(const JobRequest& q) {
   require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
   // The preset is resolved for this device without building a renderer: keys render nothing.
-  const W::RenderSettings* s = r.settings();
-  const std::string name = preset_name(s);
-  std::string error;
-  std::optional<rhi::ResolvedPreset> preset =
-      dl::resolve_builtin(name, g.device->caps(), s ? s->width() : 0, s ? s->height() : 0, &error);
-  if (!preset) throw JobError("preset " + name + ": " + error);
+  const rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
-  const std::uint32_t steps = preset->table.settings ? std::max(1u, preset->table.settings->shutter_steps) : 1u;
+  const eval::Shutter shutter = eval::Shutter::of(*preset.table.settings);
   std::vector<std::string> fk, rk;
   std::vector<flatbuffers::Offset<W::ClipKeys>> within;
   for (std::int64_t f : frames) {
-    std::optional<std::vector<std::uint8_t>> snap = pkg->snapshot(f, steps, d);
+    std::optional<std::vector<std::uint8_t>> snap = pkg->snapshot(f, shutter, d);
     if (!snap) {
       const auto oc = outcome(fbb, false, d);
       W::KeysReplyBuilder b(fbb);
@@ -1103,7 +1106,7 @@ JobReply keys_job(const JobRequest& q) {
     }
     const ir::Hash k = *ir::frame_key(*snap);
     fk.push_back(k.hex());
-    rk.push_back(ir::render_key(k, preset->key, epoch).hex());
+    rk.push_back(ir::render_key(k, preset.key, epoch).hex());
     std::vector<flatbuffers::Offset<flatbuffers::String>> keys;
     for (std::string_view key : eval::clips_within(*pkg->container().package(), f))
       keys.push_back(fbb.CreateString(key.data(), key.size()));
@@ -1111,7 +1114,7 @@ JobReply keys_job(const JobRequest& q) {
   }
   const auto oc = outcome(fbb, true, d);
   const auto ep = fbb.CreateString(epoch.hex());
-  const auto pk = fbb.CreateString(preset->key.hex());
+  const auto pk = fbb.CreateString(preset.key.hex());
   const auto fv = fbb.CreateVector(frames);
   const auto fkv = fbb.CreateVectorOfStrings(fk);
   const auto rkv = fbb.CreateVectorOfStrings(rk);

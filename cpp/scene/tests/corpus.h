@@ -214,7 +214,7 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
     for (std::uint32_t steps : {1u, 8u})
       for (std::int64_t f = 0; f < e->duration() && (!reduced_corpus() || steps == walk_steps); ++f) {
         ir::Diagnostics x;
-        const auto desc = w.describe(f, steps, x);
+        const auto desc = w.describe(f, {steps}, x);
         if (!desc) continue;
         auto check = [&](const Draw2& r) {
           std::uint8_t buf[kRecordMax];
