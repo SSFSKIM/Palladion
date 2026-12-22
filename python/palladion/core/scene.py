@@ -795,6 +795,9 @@ class _Emitter:
         self.s = scene
         self.b = builder(1 << 20)
         self.b.ForceDefaults(True)
+        # The compiled writer's own way with a property of numbers, None for any other: what `property` does
+        # with one, its sharing included.
+        self._constant = getattr(self.b, "ConstantProperty", None)
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._resource_index: dict[bytes, int] = {}
@@ -857,11 +860,7 @@ class _Emitter:
         return fb.Value.ExprRef, self.expr_ref(tuple(lift(x) for x in v))
 
     def expr_ref(self, exprs) -> int:
-        b = self.b
-        vec = b.CreateNumpyVector(np.asarray([self.expr_index(e) for e in exprs], dtype=np.uint32))
-        fb.ExprRefStart(b)
-        fb.ExprRefAddOutputs(b, vec)
-        return fb.ExprRefEnd(b)
+        return self.graph.write_ref(self.b, exprs)
 
     @staticmethod
     def _flat_resource(start, fields, end) -> bytes:
@@ -1235,6 +1234,8 @@ class _Emitter:
         return fb.AvoidEnd(b)
 
     def property(self, pid: int, v) -> int:
+        if self._constant is not None and (off := self._constant(pid, v, fb.Value.Constant)) is not None:
+            return off
         key = None
         if not isinstance(v, N.FromCurrent) and all(isinstance(x, float) for x in v):
             key = ("prop", pid, struct.pack(f"<{len(v)}d", *v))  # exact bits: -0.0 is not 0.0
@@ -1331,8 +1332,11 @@ class _Emitter:
 
     def vector(self, start, offsets: list[int]) -> int:
         start(self.b, len(offsets))
-        for o in reversed(offsets):
-            self.b.PrependUOffsetTRelative(o)
+        if self._constant is not None:
+            self.b.PrependUOffsetTRelatives(offsets)  # the last first, as below
+        else:
+            for o in reversed(offsets):
+                self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
     def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
@@ -1686,11 +1690,10 @@ class _Emitter:
 
     def expr_graph(self) -> int:
         b = self.b
-        for e in self.graph.nodes:
-            if e.op in (fb.ExprOp.LoopIndex, fb.ExprOp.LoopState) and e.owner is not None:
-                raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
-                                   "use `k` and the state only inside the body, and use what `loop(...)` returns "
-                                   "after it", self._holder_site(e))
+        if self.graph.unbound is not None:
+            raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
+                               "use `k` and the state only inside the body, and use what `loop(...)` returns "
+                               "after it", self._holder_site(self.graph.unbound))
         # A Sampled node's table is a resource of the package (K1.h): the same bytes as an
         # equal table's, or a SampledCurve's over the same samples, so stored once.
         tables = {t: self.resource(t.resource_bytes()) for t in self.graph.tables}

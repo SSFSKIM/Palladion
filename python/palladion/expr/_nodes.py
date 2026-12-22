@@ -6,8 +6,9 @@ made beside this very file (it carries the file's SHA-256), else this module, wi
 (`report()`). $PALLADION_EXPR_NODES overrides the choice: `python`, or `compiled`, which refuses to run without it.
 
 Both have `Node`, the base class of `Expr`, with the operators whose operands are numbers; the functions `const`, `lift`,
-`f64`, `boolean`, `unary`, `binary` and `compare`; and `setup`, called with `Expr` once it is made. What needs numpy or
-the author's file stays in `palladion.expr`, for both: `slow_lift` and `slow_operator` below.
+`f64`, `boolean`, `unary`, `binary` and `compare`; `Graph`, the base class of `palladion.expr.Graph`; and `setup`, called
+with `Expr` once it is made. What needs numpy or the author's file stays in `palladion.expr`, for both: `slow_lift` and
+`slow_operator` below.
 """
 
 from __future__ import annotations
@@ -193,3 +194,39 @@ def binary(op: int, a, b):
 
 def compare(op: int, a, b):
     return Expr(op, Type.Bool, (f64(a), f64(b)))
+
+
+class Graph:
+    """A graph's nodes and their numbers, the operands of a node before it."""
+
+    def __init__(self) -> None:
+        self.nodes: list = []
+        self.reads: list = []  # the targets of Read leaves, in order of first use
+        self.tables: list = []  # the tables of Sampled nodes, in order of first use
+        self.unbound = None  # the first loop variable numbered that no loop has bound
+        self._index: dict[int, int] = {}
+        self._seen: set = set()
+
+    def index(self, e) -> int:
+        """`e`'s number: the one it has, or the next after those of the operands it adds."""
+        i = self._index.get(id(e))
+        if i is not None:
+            return i
+        stack = [(e, False)]
+        while stack:
+            x, ready = stack.pop()
+            if id(x) in self._index:
+                continue
+            if ready:
+                self._index[id(x)] = len(self.nodes)
+                self.nodes.append(x)
+                if x.op in (Op.Read, Op.Sampled):
+                    if (x.op, x.owner) not in self._seen:
+                        self._seen.add((x.op, x.owner))
+                        (self.reads if x.op == Op.Read else self.tables).append(x.owner)
+                elif x.op in (Op.LoopIndex, Op.LoopState) and x.owner is not None and self.unbound is None:
+                    self.unbound = x
+            else:
+                stack.append((x, True))
+                stack.extend((a, False) for a in reversed(x.args) if id(a) not in self._index)
+        return self._index[id(e)]
