@@ -114,6 +114,10 @@ const char* name(Mutation m) {
     case Mutation::LayoutEndsJob: return "layout-ends-job";
     case Mutation::DeviceTurnOutlivesWinner: return "device-turn-outlives-winner";
     case Mutation::ProductTurnOutlivesWinner: return "product-turn-outlives-winner";
+    case Mutation::DeviceAdmitAsRoom: return "device-admit-as-room";
+    case Mutation::JudgeBesideReturns: return "judge-beside-returns";
+    case Mutation::LayerSaysNever: return "layer-says-never";
+    case Mutation::JudgeFirstAsk: return "judge-first-ask";
     case Mutation::ImmediateReplay: return "immediate-replay";
     case Mutation::ReadmitTogether: return "readmit-together";
     case Mutation::ReleasedTicket: return "released-ticket";
@@ -925,7 +929,7 @@ void Core::maybeGone(Attempt& a) {
   if (p.returning == a.id) p.returning = 0;
   ++returnsEpoch_;
   a.phase = Phase::Gone;
-  if (productWaiters_) reclaimDue_ = true;  // its last reader or producer pin can now go
+  if (ticketWaiters_) reclaimDue_ = true;  // its last reader or producer pin can now go
   gone_.push_back(a.id);  // erased when the step ends: callers up the stack may still hold the reference
 }
 
@@ -1150,7 +1154,9 @@ void Core::coverWinner() {
   const std::vector<Unit> units = w->rounds.empty() ? std::vector<Unit>{} : w->rounds.back().units;
   for (std::uint32_t i = 0; i < units.size(); ++i) {
     const Unit& u = units[i];
-    if (u.wait == Unit::Wait::Room) {
+    if (u.wait == Unit::Wait::Room && u.obstacle == Obstacle::Device) {
+      continue;  // the frame budget's room is not what it waits for
+    } else if (u.wait == Unit::Wait::Room) {
       if (!jointLimit(*w, u, false) && !winnerCover(*w, u.spec.bytes) && heldBy(*w) > 0) {
         markNoLoan(*w);
         unwindCold(*w);
@@ -1258,7 +1264,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Tick: break;  // the pump's reserve step reads the new time
   }
   // A frame-less effect can finish a return too. Recheck a parked Device judgement on its answer.
-  if ((!bindPending_.empty() || productWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
+  if ((!bindPending_.empty() || ticketWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
       e.kind != Event::Kind::LoadSampled && deviceWait()) reclaimDue_ = true;
   if (charged && config_.mutation != Mutation::ForecastCharges)
     if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(chargedBefore, e.reserved);
@@ -1316,7 +1322,7 @@ void Core::onDescribed(const Event& e) {
 // after the answer while it is parked. The invalidated walk must not
 // wait for a return: the unmade claim itself may have nothing to drop.
 void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete, Obstacle refused) {
-  if (productWaiters_) reclaimDue_ = true;
+  if (ticketWaiters_) reclaimDue_ = true;
   if (obsolete) {
     if (config_.mutation == Mutation::EraseBeforeDetach) pending_.erase(obsolete);
     else pending_.at(obsolete).att = 0;  // drain separately from this attempt
@@ -1358,10 +1364,10 @@ void Core::onInstantiated(const Event& e) {
     Pending w;
     w.att = e.att;
     w.kind = kind;
-    w.deviceProduct = e.obstacle == Obstacle::Device;
+    w.onDevice = e.obstacle == Obstacle::Device;
     w.roomWait = true;
     pending_[e.req] = w;
-    ++productWaiters_;
+    ++ticketWaiters_;
     reclaimDue_ = true;
   }
   Attempt* a = attempt(e.att);
@@ -1508,6 +1514,9 @@ void Core::onAdmitted(const Event& e) {
   tally_.coverAnswered(e.req);
   const bool early = earlyRoom_.erase(e.req) > 0;
   Attempt* a = attempt(pd.att);
+  if (a && pd.round < a->rounds.size())
+    if (Unit& u = a->rounds[pd.round].units[pd.unit]; std::exchange(u.deviceAsk, false) && lead_.deviceTurn == a->id)
+      lead_.deviceTurn = 0;  // the retry of an admission the device had refused is answered
   if (e.answer == Answer::Granted) {
     frames_[e.frame] = FrameRec{pd.att, e.value, false, false, 0};
     if (a && pd.round < a->rounds.size() && pd.unit < a->rounds[pd.round].units.size())
@@ -1530,6 +1539,7 @@ void Core::onAdmitted(const Event& e) {
     u.wait = Unit::Wait::None;
     u.admitted = true;
     u.frame = e.frame;
+    u.postponed = {};
     streams_[a->stream].positions[a->pos].lostToWinner = false;  // readmitted: the cover rule's wait is over
     if (u.spec.publishes)
       for (const auto& [key, gen] : a->claims)
@@ -1543,9 +1553,14 @@ void Core::onAdmitted(const Event& e) {
   // for it) until it runs, since the engine is quiescent only once every callback it registered has run.
   const auto keepWaiter = [&] {
     if (e.answer != Answer::Wait || early) return;
-    pending_[e.req] = pd;
-    pending_[e.req].kind = Effect::Kind::Admit;
-    pending_[e.req].roomWait = true;
+    Pending& w = pending_[e.req] = pd;
+    w.kind = Effect::Kind::Admit;
+    w.roomWait = true;
+    if (e.obstacle != Obstacle::Device || config_.mutation == Mutation::DeviceAdmitAsRoom) return;
+    w.onDevice = true;  // nothing may ever call it: detached once its attempt is dead
+    tally_.add(&CoreCounters::deviceAdmitWaits);
+    ++ticketWaiters_;
+    reclaimDue_ = true;
   };
   if (!a || pd.round >= a->rounds.size()) {
     keepWaiter();
@@ -1573,11 +1588,18 @@ void Core::onAdmitted(const Event& e) {
     return;
   }
   u.wait = Unit::Wait::Room;
+  u.obstacle = config_.mutation == Mutation::DeviceAdmitAsRoom ? Obstacle::Root : e.obstacle;
   u.requestBytes = e.value;
-  pending_[e.req] = pd;  // the room waiter's answer
-  pending_[e.req].kind = Effect::Kind::Admit;
-  pending_[e.req].roomWait = true;
-  if (isWinner(*a)) {
+  keepWaiter();
+  if (isWinner(*a) && u.obstacle == Obstacle::Device) {
+    // Room under the frame budget would not help it: judged as a placement the device refused (judgeDevice). As there,
+    // a pending free buys one retry, and a retry refused again revokes what holds the device.
+    if (u.postponed && u.postponed != e.req && config_.mutation != Mutation::PostponeEveryFree) {
+      u.postponed = {};
+      poolFallback();
+      if (a->death == Death::None) revokeDeviceHolders(*a);
+    }
+  } else if (isWinner(*a)) {
     if (!jointLimit(*a, u, false) && !winnerCover(*a, u.spec.bytes)) {
       // Nothing independent can cover it: unwind its own partial set and go cold, unless it holds nothing (then the
       // layer's own return covers it, or the layer answers never).
@@ -1613,19 +1635,19 @@ void Core::maybeReclaim() {
   // reclaim evidence: fallback for the winner and a genuine return for a parked non-winner.
   // No layer thread can evict store-only products. A Device ticket can
   // originate at creation as well as placement, before any frame exists.
-  if (config_.reclaimThread && !productWaiters_ && !winnerRoomWait() && bindWaiting_.empty()) return;
+  if (config_.reclaimThread && !ticketWaiters_ && !winnerRoomWait() && bindWaiting_.empty()) return;
   if (inFlight()) return;
   reclaimOut_ = true;
   reclaimDue_ = false;  // asked again only after something could have made idle memory (or a fresh refusal)
   tally_.add(&CoreCounters::reclaims);
   Effect r;
   r.kind = Effect::Kind::Reclaim;
-  r.productPressure = productWaiters_ && config_.mutation != Mutation::PlacementEvictionOnly;
+  r.productPressure = ticketWaiters_ && config_.mutation != Mutation::PlacementEvictionOnly;
   // A published resident may never be retired (M2). Detach the owner's
   // interest only after death or supersession; the layer can still call.
-  if (productWaiters_ && config_.mutation != Mutation::NoProductDetach)
+  if (ticketWaiters_ && config_.mutation != Mutation::NoProductDetach)
     for (const auto& [req, wait] : pending_)
-      if (wait.deviceProduct && (attemptDead(wait.att) || config_.mutation == Mutation::DetachLiveProduct))
+      if (wait.onDevice && (attemptDead(wait.att) || config_.mutation == Mutation::DetachLiveProduct))
         r.detach.push_back(req);
   r.req = next();
   Pending p;
@@ -1648,7 +1670,7 @@ void Core::onReclaimed(const Event& e) {
   pending_.erase(it);
   reclaimOut_ = false;
   for (Req q : e.detached)
-    if (pending_.erase(q)) --productWaiters_;
+    if (pending_.erase(q)) --ticketWaiters_;
   // Something freed is not this waiter's retry getting further: asked again (while a wait remains) until a reclaim
   // frees nothing, which then reaches the pool fallback.
   if (e.flag) reclaimDue_ = true;
@@ -1699,21 +1721,21 @@ void Core::onReclaimed(const Event& e) {
 }
 
 Req Core::deviceWait() const {
-  if (productWaiters_) {
+  if (ticketWaiters_) {
     const Attempt* w = attempt(winnerAttempt());
     if (w && w->death == Death::None && !w->reresolve && w->productObstacle == Obstacle::Device)
       return w->productWait;
   }
-  if (const Unit* u = devicePlacement()) return u->req;
+  if (const Unit* u = deviceUnit()) return u->req;
   return {};
 }
 
-const Core::Unit* Core::devicePlacement() const {
-  if (bindPending_.empty()) return nullptr;
+const Core::Unit* Core::deviceUnit() const {
+  if (bindPending_.empty() && !ticketWaiters_) return nullptr;
   const Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None || w->rounds.empty()) return nullptr;
   for (const Unit& u : w->rounds.back().units)
-    if (u.obstacle == Obstacle::Device && u.wait == Unit::Wait::Placement) return &u;
+    if (u.obstacle == Obstacle::Device && (u.wait == Unit::Wait::Placement || u.wait == Unit::Wait::Room)) return &u;
   return nullptr;
 }
 
@@ -1752,13 +1774,16 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   if (deviceWait() != probe || inFlight()) return;
   Attempt& w = *attempt(winnerAttempt());
   const bool creation = w.productWait == probe;
-  const Unit* u = creation ? nullptr : devicePlacement();
-  if (!creation && (!u || !frames_.contains(u->frame))) return;
+  const Unit* u = creation ? nullptr : deviceUnit();
+  const bool admission = u && u->wait == Unit::Wait::Room;
+  const bool placement = u && !admission;  // the one of the three with a frame of its own
+  if (!creation && !u) return;
+  if (placement && !frames_.contains(u->frame)) return;
   // S3 records the entire round before submitting any unit. Its sibling frames cannot
   // return independently. A frame outside this set (even one draining) still can.
   for (const auto& [id, f] : frames_)
-    if (f.att != w.id || f.releasing) return;
-  const bool joint = frames_.size() > (creation ? 0u : 1u);
+    if ((f.att != w.id || f.releasing) && config_.mutation != Mutation::JudgeBesideReturns) return;
+  const bool joint = frames_.size() > (placement ? 1u : 0u);
   if (config_.mutation == Mutation::ReturnOwnHoldings && (joint || room.pinnedProducts)) return;
   if (config_.mutation == Mutation::BareDeviceWait) return;
   if (revokeDeviceHolders(w)) {
@@ -1768,7 +1793,8 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   // A grant or an allocation already made but still in the inbox is a possible return too. A queued
   // upload's staging is drained by the pump; an in-progress revocation can still own an effect lease.
   for (const auto& [id, a] : attempts_)
-    if (id != w.id && (a.leases || a.commitReq || a.phase == Phase::Final)) return;
+    if (id != w.id && (a.leases || a.commitReq || a.phase == Phase::Final) &&
+        config_.mutation != Mutation::JudgeBesideReturns) return;
   for (const auto& [req, p] : pending_)
     if (!p.roomWait && (p.kind == Effect::Kind::Admit || p.kind == Effect::Kind::Allocate ||
                         p.kind == Effect::Kind::CommitCopy || p.kind == Effect::Kind::Stage)) return;
@@ -1785,32 +1811,39 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
                    " (" + std::to_string(r.need.bytes) + " bytes)";
   }
   if (residents && config_.mutation == Mutation::ResidentsCanReturn) return;
-  // Only a lone frame without permanent holdings can get the layer's own nothing-back verdict.
-  if (!joint && !residents && !room.pinnedProducts) return;
+  if (config_.mutation == Mutation::LayerSaysNever && !joint && !residents && !room.pinnedProducts) return;
+  // Nothing in flight, nothing of the loop's left to give back or evict: the refusal stands if it repeats on a fresh ask.
+  // The cold round's asks are that. A position that was cold already gets one more round. What memory the loop does not
+  // own is on the device is not known here and changes no verdict (its use is told in the text).
+  Position& p = streams_[w.stream].positions[w.pos];
+  const bool again = w.cold && !p.judged && config_.mutation != Mutation::JudgeFirstAsk;
+  p.judged = true;
   // Between attempts an unpinned hit can be evicted. The cold replay must
   // admit even a newly required producer without loans: it gets one cold turn.
-  if (!w.cold && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
-    streams_[w.stream].positions[w.pos].exactReplay = true;
-  if (creation && !w.cold) {
+  if ((!w.cold || again) && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
+    p.exactReplay = true;
+  if (creation && (!w.cold || again)) {
     // A product refusal has no owning frame. Retire the failed walk's
     // partial charges before the fresh cold walk, including a retry's carry.
     cause(w, Cause::BindRefused);
     selfUnwind(w);
     return;
   }
-  if (joint && !coldWithoutLoans(w)) {
+  if (again || (joint && !coldWithoutLoans(w))) {
     selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
     return;
   }
-  const std::uint64_t siblings = heldBy(w) - (creation ? 0 : frameCharged(u->frame));
+  const std::uint64_t siblings = heldBy(w) - (placement ? frameCharged(u->frame) : 0);
   const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
       : config_.reportedBudget ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
-  std::string why = (creation ? "a product creation of " : "a placement of ") +
+  const std::string others = room.residentUsed > residents ? std::to_string(room.residentUsed - residents) +
+      " resident bytes that are not the loop's, " : "";
+  std::string why = (creation ? "a product creation of " : admission ? "an admission of " : "a placement of ") +
       std::to_string(creation ? w.productRequest : u->requestBytes) +
       " bytes with " + std::to_string(siblings) + " sibling frame bytes for position " + std::to_string(w.pos) +
       " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
-      reported + ", residents " + std::to_string(residents) + " bytes, pinned products " +
+      reported + ", residents " + std::to_string(residents) + " bytes, " + others + "pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
   if (!published.empty()) why += "; published ranges have no eviction until the store's:" + published;
   if (creation) {
@@ -1926,7 +1959,8 @@ std::vector<Req> Core::winnerWaitReqs() const {
   const Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None || w->rounds.empty()) return out;
   for (const Unit& u : w->rounds.back().units)
-    if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone) out.push_back(u.req);
+    if ((u.wait == Unit::Wait::Room && u.obstacle != Obstacle::Device) || u.wait == Unit::Wait::GrowDone)
+      out.push_back(u.req);
   return out;
 }
 
@@ -1935,7 +1969,8 @@ std::vector<std::uint64_t> Core::winnerRoomNeeds() const {
   const Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None || w->rounds.empty()) return out;
   for (const Unit& u : w->rounds.back().units)
-    if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone) out.push_back(u.spec.bytes);
+    if ((u.wait == Unit::Wait::Room && u.obstacle != Obstacle::Device) || u.wait == Unit::Wait::GrowDone)
+      out.push_back(u.spec.bytes);
   return out;
 }
 
@@ -2272,6 +2307,7 @@ bool Core::coldWithoutLoans(const Attempt& w) const {
 bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
   const bool admission = u.wait == Unit::Wait::Room;
   if (!u.requestBytes || config_.mutation == Mutation::PerFrameOnly) return false;
+  if (u.obstacle == Obstacle::Device) return false;  // no limit of the loop's refused it
   if (admission && config_.mutation == Mutation::SkipJointAdmission) return false;
   if (!admission && (u.obstacle != Obstacle::Root || u.remake)) return false;
   const auto own = frames_.find(u.frame);
@@ -2332,7 +2368,7 @@ void Core::poolFallback() {
     // The layer decides the lone case. Device waits need the matching post-reclaim
     // sample in judgeDevice, not an unconditional unwind of their siblings.
     for (const Unit& u : w->rounds.back().units) {
-      if (u.wait == Unit::Wait::Room && jointLimit(*w, u, true)) return;
+      if (u.wait == Unit::Wait::Room && (u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
       if (u.wait == Unit::Wait::Placement &&
           (frames_.size() == 1 || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
     }
@@ -2508,7 +2544,7 @@ void Core::onRoom(const Event& e) {
   if (pd.kind == Effect::Kind::Instantiate || pd.kind == Effect::Kind::Retry) {
     // A derived product's ticket: the waiting attempt instantiates again; a waiter whose attempt is gone has run.
     Attempt* a = attempt(pd.att);
-    if (config_.mutation != Mutation::SkipSupersededRoomCount || (a && !a->reresolve)) --productWaiters_;
+    if (config_.mutation != Mutation::SkipSupersededRoomCount || (a && !a->reresolve)) --ticketWaiters_;
     pending_.erase(pit);
     if (a && a->death == Death::None && a->productWait == e.req && a->phase == Phase::Instantiating && !a->req) {
       // Asked again in the winner's turn, a non-winner would make its product in the room the winner's retry asks for.
@@ -2566,6 +2602,7 @@ void Core::onRoom(const Event& e) {
     }
     return;
   }
+  if (pd.onDevice) --ticketWaiters_;
   Attempt* a = attempt(pd.att);
   if (!a || pd.round >= a->rounds.size() || pd.unit >= a->rounds[pd.round].units.size() ||
       a->rounds[pd.round].units[pd.unit].req != e.req) {
@@ -2574,7 +2611,15 @@ void Core::onRoom(const Event& e) {
   }
   Unit& u = a->rounds[pd.round].units[pd.unit];
   if (u.wait == Unit::Wait::Room) {
+    // As a placement's: the turn is the winner's until its retry is answered.
+    if (u.obstacle == Obstacle::Device && isWinner(*a) && a->death == Death::None &&
+        config_.mutation != Mutation::DeviceTurnEndsAtRoom) {
+      passLead();
+      lead_.deviceTurn = a->id;
+      u.deviceAsk = true;
+    }
     u.wait = Unit::Wait::None;
+    u.obstacle = Obstacle::None;
     u.requestBytes = 0;
     pending_.erase(pit);
   } else if (u.wait == Unit::Wait::Admit) {
@@ -3359,7 +3404,7 @@ void Core::finalCheck(Attempt& a) {
   ++returnsEpoch_;
   a.phase = Phase::Eligible;
   a.holdsOutput = true;
-  if (productWaiters_) reclaimDue_ = true;
+  if (ticketWaiters_) reclaimDue_ = true;
 }
 
 void Core::onTrustCount(const Event& e) {
@@ -4251,6 +4296,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     p.countedReplay = false;
     p.noLoanUnits.clear();
     p.exactReplay = false;
+    p.judged = false;
     p.reclaimWoke = p.reclaimDeaf = false;
     bindPending_.erase({a.stream, a.pos});
     return true;
@@ -4389,7 +4435,7 @@ bool Core::advance(Attempt& a, bool winner) {
     case Phase::Candidate: {
       // Authorize the new walk only once the failed walk's pins were
       // reaped. The admission guard alone is too late for product creation.
-      if (productWaiters_ && streams_[a.stream].positions[a.pos].unwindWait) return false;
+      if (ticketWaiters_ && streams_[a.stream].positions[a.pos].unwindWait) return false;
       if (!winner && !mayTake(a, Take::Walk)) return false;
       if (!takeSurface(a, winner)) return false;
       if (!takeRanges(a, winner)) return false;
@@ -4804,7 +4850,7 @@ void Core::pump() {
     reclaimDue_ = true;
     maybeReclaim();
   } else if (config_.reclaimThread) {
-    if (productWaiters_ || winnerRoomWait() || !bindWaiting_.empty()) maybeReclaim();
+    if (ticketWaiters_ || winnerRoomWait() || !bindWaiting_.empty()) maybeReclaim();
   } else {
     bool waiting = false;
     for (const auto& [id, a] : attempts_)
@@ -5055,6 +5101,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(p.returning);
       for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
       if (p.exactReplay) h(0x105a0000ull);
+      if (p.judged) h(0x105b0000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
     }
     for (auto s : st.surfaces) h(std::uint64_t(s));
@@ -5084,7 +5131,11 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(0xabcd);
       for (const Unit& u : r.units) {
         h(u.frame);
-        if (u.wait == Unit::Wait::Room) h(u.requestBytes);
+        if (u.wait == Unit::Wait::Room) {
+          h(u.requestBytes);
+          h(std::uint64_t(u.obstacle));
+          h(u.postponed);
+        }
         if (u.kept) {
           h(0x4b45505400000000ull | std::uint64_t(u.obstacle));
           h(u.requestBytes);
@@ -5094,6 +5145,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         h(u.req);
         h(u.grant);
         h(u.trustReq);
+        if (u.deviceAsk) h(0x105c0000ull);
         h(std::uint64_t(u.wait) | u.admitted << 8 | u.grownOk << 9 | u.roomSeen << 10 | u.prepared << 11 |
           u.preparing << 12 | u.recording << 13 | u.recorded << 14 | u.recLive << 15 | u.submitting << 16 |
           u.submitted << 17 | u.done << 18 | u.dropped << 19 | u.retry << 20 | u.reject << 21 | u.trustAsked << 22 |
@@ -5146,8 +5198,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   }
   for (const auto& [r, p] : pending_) {
     h(r);
-    h(std::uint64_t(p.kind) | std::uint64_t(p.roomWait) << 8 | std::uint64_t(p.deviceProduct) << 9);
-    if (p.deviceProduct) h(p.att);
+    h(std::uint64_t(p.kind) | std::uint64_t(p.roomWait) << 8 | std::uint64_t(p.onDevice) << 9);
+    if (p.onDevice) h(p.att);
     if (p.kind == Effect::Kind::Reclaim) {
       h(p.probe);
       if (p.probe) h(p.returnsEpoch != returnsEpoch_);  // equality matters, not the absolute epoch

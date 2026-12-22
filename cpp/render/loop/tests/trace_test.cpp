@@ -864,6 +864,18 @@ TEST(TraceLoop, JointDevicePlacementEndsByName) {
   EXPECT_TRUE(r.w.td->submitted().empty());
 }
 
+// A frame of no products: the composite's background alone.
+graph::BuildResult loneComposite(const graph::RegistrySnapshot& s) {
+  graph::GraphBuilder b(s);
+  const std::array<float, 2> size{64, 64};
+  const graph::NodeRef comp =
+      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
+            {{graph::Input::absent()}, {graph::Input::absent()}});
+  b.picture(comp);
+  b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
+  return b.build();
+}
+
 // The lineage carried (gpu.h, the gate form): the device refuses every make, with nothing else held on the device. The
 // first call is refused and puts the device under pressure (Wait), the second makes a gated entry and is refused again
 // (Wait, handing back a lineage), and the third, presenting that lineage with nothing moved, gets the standing refusal:
@@ -880,17 +892,7 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
   };
   const std::vector<Site> sites = {
       {"product", Failure::Instantiation, {}, {}},
-      {"admission", Failure::Impossible, [](const graph::RegistrySnapshot& s) {
-         // A frame of no products: the composite's background alone.
-         graph::GraphBuilder b(s);
-         const std::array<float, 2> size{64, 64};
-         const graph::NodeRef comp =
-             b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
-                   {{graph::Input::absent()}, {graph::Input::absent()}});
-         b.picture(comp);
-         b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
-         return b.build();
-       }, {}},
+      {"admission", Failure::Impossible, loneComposite, {}},
       {"allocation", Failure::Impossible, {}, {RangeNeed{1, 1 << 20, false, true, 0}}},
   };
   for (const Site& site : sites) {
@@ -903,6 +905,57 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
         << site.name << ": " << r.failureText();
     EXPECT_TRUE(r.sink->committed().empty()) << site.name;
   }
+}
+
+// The device refuses a frame's admission (its chunks are made there) while something no return of a frame can free is
+// held: the loop's own published range, or a range a store outside the loop made. The layer answers Wait for ever, since
+// a budget is in use, so the owner's judgement ends the job by name. Every count of allocations let through before the
+// device is full, for a frame of no products and for today's 3D frame.
+struct RefusedAdmission {
+  bool ended = false;
+  Failure failure = Failure::None;
+  std::string text;
+  std::uint64_t refusals = 0;  // admissions the device refused
+};
+RefusedAdmission refusedAdmission(bool products, bool outside, std::uint64_t allowed, Mutation m = Mutation::None) {
+  Rig r(0, 0, 3, 0, products ? std::function<graph::BuildResult(const graph::RegistrySnapshot&)>{} : loneComposite);
+  if (m != Mutation::None) r.reopen([m](EngineOptions& o) { o.core.mutation = m; });
+  std::shared_ptr<gpu::ResidentRange> store;
+  if (outside) store = r.w.td->device().allocate(r.w.td->device().residentBudget(), 1 << 20, "outside store", {});
+  else r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan, std::vector<RangeNeed>{RangeNeed{1, 1 << 20, false, true, 0}});
+  r.w.td->refuseAllocationsAfter(allowed);
+  r.start(1, 1);
+  RefusedAdmission out;
+  out.ended = r.engine->wait(kJob, 1500ms);
+  r.engine->read([&](const Core& c) { out.refusals = counters(c).deviceAdmitWaits; });
+  if (out.ended) {
+    out.failure = r.engine->failure(kJob);
+    out.text = r.failureText();
+  } else {
+    r.engine->cancel(kJob);
+  }
+  return out;
+}
+TEST(TraceLoop, RefusedAdmissionEndsByName) {
+  for (const bool products : {false, true})
+    for (const bool outside : {false, true}) {
+      std::uint64_t refused = 0;
+      for (std::uint64_t allowed = 0; allowed < 8; ++allowed) {
+        const RefusedAdmission a = refusedAdmission(products, outside, allowed);
+        const std::string at = std::string(products ? "today's frame" : "no products") + (outside ? ", outside store" : ", own range") +
+                               ", allowed " + std::to_string(allowed) + ": ";
+        std::printf("[trace] refused admission: %s%s %s\n", at.c_str(), a.ended ? name(a.failure) : "WAITING", a.text.substr(0, 200).c_str());
+        EXPECT_TRUE(a.ended) << at << "still waiting";
+        if (!a.ended || !a.refusals || a.text.find("an admission of ") == std::string::npos) continue;
+        ++refused;
+        EXPECT_EQ(a.failure, Failure::Impossible) << at << a.text;
+        EXPECT_EQ(a.text.find("resident bytes that are not the loop's") != std::string::npos, outside) << at << a.text;
+      }
+      EXPECT_GT(refused, 0u) << (products ? "today's frame" : "no products") << (outside ? ", outside store" : ", own range");
+    }
+}
+TEST(TraceLoop, RefusedAdmissionAsRoomWaitsForEver) {
+  EXPECT_FALSE(refusedAdmission(false, true, 0, Mutation::DeviceAdmitAsRoom).ended);
 }
 
 TEST(TraceLoopDeathTest, PoolTaskCannotWait) {

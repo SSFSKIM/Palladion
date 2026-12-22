@@ -140,6 +140,7 @@ struct WorldConfig {
   bool delayTrust = false;  // a completed mark's callback races the head's reclaim
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
+  std::uint64_t foreignBytes = 0;  // held on the device by nobody the core knows of, for good
   bool checkReplayOrder = false, checkDeviceTurn = false;
   bool countRevocations = false;  // count, by winner's job, the revocations each position met on the device
   // Another source keeps a make or a free outstanding at every snapshot. A maker gives no wake;
@@ -233,9 +234,9 @@ struct Witness {
                 // A Gate answer to an attempt whose cancel is pending, whose count read then stopped its job.
                 cancelGateStops = 0,
                 stopThenCancel = 0,  // a cancel that came after its attempt's job had stopped (too late: the stop decides)
-                // An edit's arrival that passed the lead inside a turn: a placement's, a Device creation's, a creation's at
-                // the derived budget.
-                leadPassedInPlacement = 0, leadPassedInDeviceCreation = 0, leadPassedInCreation = 0,
+                // An edit's arrival that passed the lead inside a turn: a placement's, an admission's, a Device
+                // creation's, a creation's at the derived budget.
+                leadPassedInPlacement = 0, leadPassedInAdmission = 0, leadPassedInDeviceCreation = 0, leadPassedInCreation = 0,
                 generationsResized = 0,  // left for another layout (the core's)
                 // Device turns begun; positions held out after losing on the device, by how they lost; how holds
                 // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
@@ -244,6 +245,7 @@ struct Witness {
                 deviceTurns = 0, heldRevoked = 0, heldAtBind = 0, holdsServed = 0, holdsCancelled = 0,
                 holdsEndedByName = 0, holdsStopped = 0, holdsDisplaced = 0, madeByWinner = 0, revokedAgain = 0,
                 mostRevocations = 0,
+                deviceAdmitWaits = 0,  // admissions the device refused
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -465,6 +467,7 @@ class World {
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
   std::set<Req> productWaiters;
+  std::set<Req> deviceAdmits;  // admissions the device refused: called on a return to it, or detached
   std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
   // At device close, a detached callback can run on the last resident
   // drop after the inbox dies. A weak callback cannot enter then.
@@ -529,6 +532,7 @@ class World {
   AttemptId turnOf = 0;
   bool turnDevice = false;
   FrameId turnFrame = 0;
+  bool walksOnly = false;  // the turn is a creation's
   std::set<Req> walksBefore;
   // S4's hold as the world derives it: the positions that lost to the winner's position while it waited on the device.
   std::optional<Core::PositionKey> lostTo;
@@ -541,7 +545,13 @@ class World {
   void endTurn();
   void acquisition(const Core&, const Effect&, bool product = false);
   void retryTurn(const Core&, const Event&, const std::vector<Effect>&);
-  std::map<NeedKey, unsigned> frontier;
+  struct Rung {
+    unsigned at = 0;
+    AttemptId att = 0;
+    bool again = false;  // a cold round asked once more at the same rung (the verdict's fresh ask)
+  };
+  std::map<NeedKey, Rung> frontier;
+  std::map<Core::PositionKey, AttemptId> quietAt;  // the attempt first unwound because its Device refusal stood
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
   std::uint64_t productSize(Key key, bool large) const;  // what a walk asks for
   std::uint64_t productUsed() const;

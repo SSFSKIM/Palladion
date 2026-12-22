@@ -245,6 +245,10 @@ enum class Mutation : std::uint8_t {
   WaitSkipsDeviceRetry,      // ... called, its retry not answered                                          -> hold
   WaitSkipsProducts,         // the products a walk would make in its room                                  -> return
   WalkBesideDerivedWait,     // ... of that, its creation's standing wait at the derived root               -> return
+  DeviceAdmitAsRoom,         // an admission the device refused waits as for the frame budget's room            -> return
+  JudgeBesideReturns,        // ends a job while another job's memory is on its way back                       -> return
+  LayerSaysNever,            // leaves a lone frame to the layer's Never, which memory it cannot see delays     -> return
+  JudgeFirstAsk,             // ends an already cold position on its first refusal, not on a fresh ask           -> device finality
   WaitSkipsChild,            // its frame need at the master class's child                                  -> return
 };
 const char* name(Mutation);
@@ -309,6 +313,7 @@ struct CoreCounters {
   std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
   std::uint64_t reserveLowers = 0, reserveRaises = 0;
   std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
+  std::uint64_t deviceAdmitWaits = 0;  // admissions the device refused (not the frame budget)
   // Parks that hold nothing (S4's winner's room): attempts parked behind a refused bind at admission and at growth;
   // those unwound cold for the frames they held; master rounds the edit reserve unwound cold.
   std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
@@ -411,8 +416,8 @@ struct StreamSpec {
 struct JobSpec {
   JobId id = 0;
   Class cls = Class::Master;
-  std::vector<StreamSpec> streams;  // M1: one
-  std::uint32_t window = 4;         // positions ahead of the head with an attempt at once
+  std::vector<StreamSpec> streams;  // each delivered in its own order, side by side
+  std::uint32_t window = 4;         // of each stream: how many positions from its head on may have an attempt at once
 };
 
 // Why a job failed, by name (S4's impossible requests, S7's stop).
@@ -452,11 +457,12 @@ struct IncidentNote {
 };
 
 // A Device refusal needs owner evidence about permanent holdings (including sibling frames).
-// Only Bound/Budget admissions and placements carry a request for the joint frame-limit comparison.
+// Only Bound/Budget admissions and placements are compared with the joint frame limit.
 enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate, Other };
 struct DeviceRoom {
   std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
   std::uint64_t pinnedProducts = 0;
+  std::uint64_t residentUsed = 0;  // for the failure's text alone: no verdict reads it
   bool outstanding() const { return pendingFrees || makersInFlight || idleBytes || stagingBytes || spareRanges; }
 };
 
@@ -466,7 +472,7 @@ struct Event {
     Cancel,          // job
     Described,       // stream, pos; ranges the position needs
     Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket kept)
-    Admitted,        // att, req; answer; frame; value = reserved bytes, or a Bound/Budget Wait's whole charge
+    Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
     Room,            // req: the room waiter of an admission, an allocation, a staging, a placement or a product
     GrowAnswer,      // att, req; answer (Granted, Wait, Never = Refused)
     GrowDone,        // att, req; flag = granted
@@ -916,6 +922,7 @@ class Core {
     Req req;                               // admission, growth or kept placement request outstanding
     bool kept = false;  // keep this frame and retry with Wait until the placement succeeds or the attempt ends
     Obstacle obstacle = Obstacle::None;  // only a registered Wait retry can give caller-side evidence
+    bool deviceAsk = false;  // an admission asked again after its Device ticket was called: its answer ends the turn
     std::uint64_t requestBytes = 0;  // placement or Bound/Budget admission, never an incremental shortfall
     bool remake = false;
     Req postponed;  // first Device ticket on which a pending free was given one more retry
@@ -1010,6 +1017,7 @@ class Core {
     // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
     std::set<std::uint64_t> noLoanUnits;
     bool exactReplay = false;  // fresh Device replay, including any newly required producer
+    bool judged = false;  // a Device refusal of it was judged once: what it asks since is the fresh ask of the verdict
   };
   struct Stream {
     JobId job = 0;
@@ -1077,7 +1085,7 @@ class Core {
     std::uint32_t pos = 0;
     std::uint64_t returnsEpoch = 0;
     Req probe;  // Reclaim: only this placement or product refusal can be judged from its answer
-    bool deviceProduct = false;
+    bool onDevice = false;  // a Device ticket of a creation or an admission: detached when its attempt is dead
     bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
@@ -1195,7 +1203,7 @@ class Core {
   void instanceFinal(Attempt&, const Unit&, const std::string&);
   void placementFinal(Attempt& a, const std::string& text);
   Req deviceWait() const;
-  const Unit* devicePlacement() const;
+  const Unit* deviceUnit() const;  // the winner's unit whose placement or admission waits on a Device ticket
   void judgeDevice(Req probe, const DeviceRoom& room);
   bool revokeDeviceHolders(Attempt& winner);
   void served(AttemptId id);
@@ -1285,7 +1293,9 @@ class Core {
     std::set<std::pair<std::uint32_t, std::uint32_t>> heldOut;  // S4's hold: the positions that lost to it on the device
     bool operator==(const Lead&) const = default;
   } lead_;
-  std::size_t productWaiters_ = 0;  // pending Instantiate/Retry room tickets, including cancelled attempts'
+  // Room tickets of creations, and of admissions the device refused, cancelled attempts' included. The layer may never
+  // call one: a return the loop makes itself (an eviction, a detachment) ends them.
+  std::size_t ticketWaiters_ = 0;
   std::uint64_t returnsEpoch_ = 0;  // changes to possible returns invalidate a Device probe
   bool reclaimOut_ = false;  // a reclaim is out
   bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory

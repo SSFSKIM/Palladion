@@ -85,7 +85,7 @@ struct Engine::Inbox {
   std::condition_variable cv;
   std::deque<Event> q;
   // A Device judgement can register the same ticket again. Its first callback wins, and even a
-  // synchronous callback waits for Recorded or Instantiated. Erasing and queuing are one FIFO operation: a second
+  // synchronous callback waits for Recorded, Instantiated or Admitted. Erasing and queuing are one FIFO operation: a second
   // callback cannot see a delivery claimed but not yet posted and let Reclaimed overtake it.
   struct Placement {
     gpu::RoomTicket ticket;
@@ -135,7 +135,8 @@ struct Engine::Inbox {
       q.push_back(std::move(e));
       const auto& answer = q.back();
       if ((answer.kind == Event::Kind::Recorded && answer.flag) ||
-          (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait)) {
+          (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait) ||
+          (answer.kind == Event::Kind::Admitted && answer.obstacle == Obstacle::Device)) {
         auto& placement = placements.at(answer.req);
         placement.recorded = true;
         if (placement.due) queueRoom(answer.req);
@@ -1042,6 +1043,13 @@ void Engine::execSched(const Effect& e) {
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) it->second->frames[{e.round, e.unit}] = a.frame;
         post(a);
+      } else if (adm.refused.waits() && obstacle(adm.refused.obstacle()) == Obstacle::Device) {
+        // As a creation's: its ticket is rechecked before a judgement and detached once its attempt is dead.
+        registerPlacement(e.req, adm.refused.ticket(), true);
+        a.answer = Answer::Wait;
+        a.obstacle = Obstacle::Device;
+        a.value = adm.refused.bytes();
+        post(a);
       } else if (adm.refused.waits() && budget.whenRoom(adm.refused.ticket(), [in = inbox_, req = e.req] {
                    Event r;
                    r.kind = Event::Kind::Room;
@@ -1051,7 +1059,8 @@ void Engine::execSched(const Effect& e) {
         // Registered before the answer is posted: a ticket already due posts its Room first, which the core keeps for
         // the answer (the waiter ran before the answer was processed).
         a.answer = Answer::Wait;
-        if (obstacle(adm.refused.obstacle()) == Obstacle::Root) a.value = adm.refused.bytes();
+        a.obstacle = obstacle(adm.refused.obstacle());
+        if (a.obstacle == Obstacle::Root) a.value = adm.refused.bytes();
         post(a);
       } else {
         // Never: the layer's text says why it is final. Anything else breaks the admission's contract (gpu.h).
@@ -1361,7 +1370,7 @@ void Engine::execSched(const Effect& e) {
         // is read after pressure has evicted the store entries no live instance still holds.
         const auto o = dev_.outstanding();
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
-                            dev_.derivedBudget().used()};
+                            dev_.derivedBudget().used(), dev_.residentBudget().used()};
         // A release can already be visible under the device lock while its callback has not yet
         // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,

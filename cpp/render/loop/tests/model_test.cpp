@@ -3278,6 +3278,106 @@ TEST(DeviceRoom, HoldOutlivesWinner) {
   for (const HoldEnd end : {HoldEnd::Displaced, HoldEnd::Cancelled, HoldEnd::ByName, HoldEnd::DeviceLost})
     expectHeldRed(holdEnds(end), toTheHold(end), Mutation::HoldOutlivesWinner, "lead: its lead's record");
 }
+// An admission the device refuses is judged as a placement it refuses (S4): what the loop can give back is given back,
+// and the job ends by name only when the refusal repeats on a fresh ask with nothing left to come.
+WorldConfig deviceAdmit(const char* name, std::uint64_t device) {
+  WorldConfig w = world(std::string("admit/") + name, 16);  // the frame root never refuses here
+  w.pooled = true;
+  w.deviceLimit = device;
+  w.productBytes = 1;
+  return w;
+}
+// The second position's frame, whole, beside the first's product: pinned when the position reads it (no return can admit
+// the frame), evicted when it does not.
+WorldConfig admitBesideProduct(bool pinned) {
+  WorldConfig w = deviceAdmit(pinned ? "pinned-product" : "evicted-product", 3);
+  w.jobs = {job(1, 2, 1, 0, 1)};
+  w.products[kK] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  if (pinned) w.jobs[0].positions[1].reads = {kK};
+  w.jobs[0].positions[1].frame.bytes = 3;
+  w.impossibleAllowed = pinned;
+  return w;
+}
+// Memory the loop knows nothing of (a store's outside it) holds what the frame needs, for good.
+WorldConfig admitBesideForeign() {
+  WorldConfig w = deviceAdmit("foreign-memory", 3);
+  w.foreignBytes = 1;
+  w.jobs = {job(1, 1, 3)};
+  w.impossibleAllowed = true;
+  return w;
+}
+// The producer's frame is in and the frame unit's is refused, beside the product both units are for.
+WorldConfig admitSecondUnit() {
+  WorldConfig w = deviceAdmit("second-unit", 2);
+  w.products[kK] = UnitPlan{};
+  w.jobs = {job(1, 1)};
+  w.jobs[0].positions[0].reads = {kK};
+  w.impossibleAllowed = true;
+  return w;
+}
+// Another job's memory comes back: its frame drains; or the edit gate holds it admitted and not submitted; or it is
+// parked with a product pinned. Each time the edit's admission is refused first and every job finishes.
+WorldConfig admitBesideJob(const char* name, bool pins) {
+  WorldConfig w = deviceAdmit(name, 3);
+  w.jobs = {job(1, 1, pins ? 1 : 2), editJob(2, 1, 1, true)};
+  w.jobs[1].positions[0].frame.bytes = pins ? 3 : 2;
+  if (!pins) return w;
+  w.products[kK] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  return w;
+}
+// The master is cold before it is ever judged: the edit's admission revoked it for the product it pins, while its second
+// product, which no room can hold beside the first, was refused. Its first refusal after that is not a fresh ask, so it
+// asks once more before it ends by name.
+WorldConfig admitColdAlready() {
+  WorldConfig w = deviceAdmit("cold-already", 3);
+  w.products[kK] = w.products[kK + 1] = UnitPlan{};
+  w.productSizes[kK + 1] = 3;
+  w.jobs = {job(1, 1), editJob(2, 1, 1, true)};
+  w.jobs[0].positions[0].reads = {kK, kK + 1};
+  w.jobs[1].positions[0].frame.bytes = 3;
+  w.impossibleAllowed = true;
+  return w;
+}
+// Two masters: the later one's admission is refused beside the winner's frame. It is never judged, and it runs later.
+WorldConfig admitNonWinner() {
+  WorldConfig w = deviceAdmit("non-winner", 3);
+  w.jobs = {job(1, 1, 2), job(2, 1, 2)};
+  return w;
+}
+TEST(DeviceAdmit, Worlds) {
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
+           {admitBesideProduct(true), {"impossible;"}},
+           {admitBesideProduct(false), {"none;"}},
+           {admitBesideForeign(), {"impossible;"}},
+           {admitSecondUnit(), {"impossible;"}},
+           {admitBesideJob("draining-frame", false), {"none;none;"}},
+           {admitBesideJob("parked-pins", true), {"none;none;"}},
+           {admitColdAlready(), {"impossible;none;"}},
+           {admitNonWinner(), {"none;none;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(r.witness.deviceAdmitWaits, 0u) << w.name;
+    // The master's frame that the edit gate held unsubmitted came back: revoked, its recording dropped.
+    if (w.name == "admit/draining-frame") EXPECT_GT(r.witness.droppedUnits, 0u);
+  }
+}
+TEST(DeviceAdmit, AsRoom) {
+  expectRed(admitBesideForeign(), Mutation::DeviceAdmitAsRoom, "return: stranded Device ticket");
+  expectRed(admitBesideProduct(false), Mutation::DeviceAdmitAsRoom, "progress: job 1 never finished");
+}
+TEST(DeviceAdmit, JudgeBesideReturns) {
+  expectRed(admitBesideJob("draining-frame", false), Mutation::JudgeBesideReturns, "return: false Device judgement");
+}
+TEST(DeviceAdmit, LayerSaysNever) {
+  expectRed(admitBesideForeign(), Mutation::LayerSaysNever, "return: stranded Device ticket");
+}
+TEST(DeviceAdmit, JudgeFirstAsk) {
+  expectRed(admitColdAlready(), Mutation::JudgeFirstAsk, "device finality: the position did not have exactly one fresh ask");
+}
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
@@ -3486,6 +3586,7 @@ TEST(DeviceRoom, RootBesideDeviceWait) {
 TEST(DeviceRoom, CoverSkipsPlacement) {
   expectRed(rootBesideDeviceWait(), Mutation::CoverSkipsPlacement, "return: non-winner admitted into the winner's");
 }
+WorldConfig besideDerivedWait();
 // The same under the master class's child, where the root has room for both.
 WorldConfig childBesideDeviceWait() {
   WorldConfig w = rootBesideDeviceWait();
@@ -3505,7 +3606,7 @@ TEST(DeviceRoom, ChildBesideDeviceWait) {
 TEST(DeviceRoom, WaitTerms) {
   expectRed(pinsRevoked(), Mutation::WaitSkipsDevice, "hold");
   expectRed(editStream(), Mutation::WaitSkipsDeviceRetry, "hold");
-  expectRed(heldMaker(false), Mutation::WaitSkipsProducts, "return: non-winner's product walk started");
+  expectRed(besideDerivedWait(), Mutation::WaitSkipsProducts, "progress: position 0 of job 3 took more than 6 attempts");
   expectRed(childBesideDeviceWait(), Mutation::WaitSkipsChild, "return: non-winner admitted into the winner's room");
 }
 // (two-refused-binds no longer shows it: what the winner's placement still asks counts there, so the cover rule keeps the
@@ -3601,8 +3702,8 @@ WorldConfig productDevice(bool returns) {
   auto w = splitProducts(true);
   w.name = returns ? "product/device-return" : "product/device-impossible";
   w.derivedLimit = 2;
-  w.deviceLimit = returns ? 2 : 1;
-  w.initialPending = returns ? 1 : 0;
+  w.deviceLimit = returns ? 5 : 1;  // two products and a frame for each unit, or one product
+  w.initialPending = returns ? 4 : 0;
   w.impossibleAllowed = !returns;
   return w;
 }
@@ -3727,12 +3828,19 @@ TEST(DeviceRoom, BesideDerivedWait) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
 }
 // What the winner has by leading goes with the lead: an edit may arrive at any step, inside the winner's turn among
-// them, for each kind of turn (a placement's, a creation's at the device, a creation's at the derived budget). A master
-// whose turn stayed with it would be judged against its own turn at its ticket's next call.
+// them, for each kind of turn (a placement's, an admission's, a creation's at the device, a creation's at the derived
+// budget). A master whose turn stayed with it would be judged against its own turn at its ticket's next call.
 WorldConfig editInPlacementTurn() {
   WorldConfig w = deviceWorld(true);
   w.name = "lead/edit-in-placement-turn";
   w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+WorldConfig editInAdmission() {
+  WorldConfig w = deviceAdmit("", 3);
+  w.name = "lead/edit-in-admission";
+  w.initialPending = 2;  // comes back during the turn, before it or after it
+  w.jobs = {job(1, 1, 2), editJob(2, 1, 1, true)};
   return w;
 }
 WorldConfig editInDeviceCreation() {
@@ -3763,6 +3871,7 @@ TEST(Lead, EditInATurn) {
     bool walk = false;
   };
   for (const Case& c : {Case{editInPlacementTurn(), &Witness::leadPassedInPlacement, "none;none;"},
+                        Case{editInAdmission(), &Witness::leadPassedInAdmission, "none;none;"},
                         Case{editInDeviceCreation(), &Witness::leadPassedInDeviceCreation, "none;none;"},
                         Case{editInCreation(), &Witness::leadPassedInCreation, "none;none;none;", true}}) {
     const auto prefix = c.walk ? toTheRefusedCreation(c.world) : std::optional(std::vector<Action>{});
@@ -3776,6 +3885,7 @@ TEST(Lead, EditInATurn) {
 }
 TEST(Lead, TurnOutlivesWinner) {
   expectRed(editInPlacementTurn(), Mutation::DeviceTurnOutlivesWinner, "lead: the device's turn");
+  expectRed(editInAdmission(), Mutation::DeviceTurnOutlivesWinner, "lead: the device's turn");
   expectRed(editInDeviceCreation(), Mutation::ProductTurnOutlivesWinner, "lead: the products' turn");
   expectRed(editInCreation(), Mutation::ProductTurnOutlivesWinner, "lead: the products' turn");
 }
@@ -4127,7 +4237,7 @@ TEST(DeviceRoom, StaleProduct) {
       const Result fault = explore(w, *prefix);
       const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
       std::printf("[mutant] %s -> %s\n", name(m), first.c_str());
-      EXPECT_TRUE(first.starts_with("return: false Device finality")) << first;
+      EXPECT_TRUE(first.starts_with("return: false Device judgement")) << first;
     }
   }
 }
@@ -4194,7 +4304,7 @@ TEST(DeviceRoom, LiveReaderPinsProduct) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
 }
 TEST(DeviceRoom, WarmRolesOnly) {
-  expectRed(pinnedProduct(), Mutation::WarmRolesOnly, "device finality: the position did not have exactly one cold");
+  expectRed(pinnedProduct(), Mutation::WarmRolesOnly, "device finality: the position did not have exactly one fresh ask");
 }
 TEST(DeviceRoom, ReturnOwnPins) { expectRed(pinnedProduct(), Mutation::ReturnOwnHoldings, "return: stranded Device ticket"); }
 TEST(DeviceRoom, EvictsLiveRead) { expectRed(pinnedProduct(), Mutation::EvictPinned, "product: pressure evicted"); }
@@ -4287,7 +4397,7 @@ TEST(DeviceRoom, ReleasedTicket) {
   expectRed(stagedDevice(false), Mutation::ReleasedTicket, "progress: position 0");
 }
 TEST(DeviceRoom, KeepsProducts) {
-  expectRed(evictProduct(), Mutation::KeepProducts, "return: false Device finality");
+  expectRed(evictProduct(), Mutation::KeepProducts, "return: false Device judgement");
 }
 
 // The hang guard: a GPU that never completes. Without the layer's watchdog the run's wait has no exit, and the progress
