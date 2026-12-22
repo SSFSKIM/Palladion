@@ -45,6 +45,7 @@ const char* name(Mutation m) {
     case Mutation::ColdOnPassOpen: return "cold-on-pass-open";
     case Mutation::BothWait: return "both-wait";
     case Mutation::DisplacedPlacementWaits: return "displaced-placement-waits";
+    case Mutation::AgeEndsWithReplay: return "age-ends-with-replay";
     case Mutation::ReAgeReplays: return "re-age-replays";
     case Mutation::DoubleCountPlacement: return "double-count-placement";
     case Mutation::PassingLimitFinal: return "passing-limit-final";
@@ -163,6 +164,11 @@ const char* name(Mutation m) {
     case Mutation::GpuDoneOfDead: return "gpu-done-of-dead";
     case Mutation::LastCauseWins: return "last-cause-wins";
     case Mutation::CreationUnreported: return "creation-unreported";
+    case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
+    case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
+    case Mutation::SecondWaits: return "second-waits";
+    case Mutation::WaitsBesideEdit: return "waits-beside-edit";
+    case Mutation::WaitsInQuiet: return "waits-in-quiet";
   }
   return "?";
 }
@@ -352,8 +358,8 @@ bool Ledger::fits(Class c, std::uint64_t charged) const {
   return backlog == 0 || backlog + charged <= tq;            // S6, no backfill: master work, lent an edit's class or not
 }
 
-void Ledger::grant(Req r, std::uint64_t charged, bool debt) {
-  grants[r] = Grant{charged, 0, debt};
+void Ledger::grant(Req r, std::uint64_t charged, bool debt, Req submission) {
+  grants[r] = Grant{charged, 0, debt, submission};
   backlog += charged;
 }
 
@@ -384,6 +390,20 @@ std::uint64_t Ledger::uncarriedDebt() const {
   std::uint64_t d = 0;
   for (const auto& [r, g] : grants)
     if (g.debt && g.serial == 0) d += g.estimate + 1;  // +1: a debt of no estimate still needs its carrier
+  return d;
+}
+
+std::uint32_t Ledger::submissions() const {
+  std::uint32_t n = 0;
+  Req last;  // a submission's grants are made together, so they stand together
+  for (const auto& [r, g] : grants)
+    if (g.submission && g.submission != last) ++n, last = g.submission;
+  return n;
+}
+
+std::uint64_t Ledger::debt() const {
+  std::uint64_t d = 0;
+  for (const auto& [r, g] : grants) d += g.debt ? g.estimate : 0;
   return d;
 }
 
@@ -1944,13 +1964,15 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
 // S5's edit reserve: held always (Standing), or while an edit job is live and for the linger after the last one ends
 // (WhileLive, on the events' time); lowering and raising the master class's limit are effects (Budget::setLimit).
 void Core::reserveStep() {
-  if (config_.reserveForm == ReserveForm::None || !config_.reserveBytes) return;
+  const bool reserve = config_.reserveForm != ReserveForm::None && config_.reserveBytes;
+  if (!reserve && !config_.mastersAhead) return;
   bool editLive = false;
   for (const auto& [id, j] : jobs_) editLive |= j.spec.cls == Class::Edit && !j.finished;
   // The linger runs from the step at which the last edit job ended (its own event's time), not from the last step
   // that saw one live.
   if (editLive || editLive_) lastEditNs_ = std::max(lastEditNs_, nowNs_ ? nowNs_ : 1);
   editLive_ = editLive;
+  if (!reserve) return;
   const bool want = config_.reserveForm == ReserveForm::Standing || editLive ||
                     (lastEditNs_ && nowNs_ < lastEditNs_ + config_.reserveLingerNs);
   if (want == reserveHeld_) return;
@@ -2332,10 +2354,11 @@ bool Core::unwindReclaimDue() const {
   return false;
 }
 
-// A replay owns the turn until service or end. A wake alone is not service.
+// A replay owns the turn until service or end. A wake alone is not service. Its position's age outlives the turn: it ends
+// where the whole round is recorded, and a replay that ends before (its own loans end, an edit passes it) leaves it.
 void Core::served(AttemptId id) {
   if (readmitting_ == id) {
-    if (const Attempt* a = attempt(id)) {
+    if (const Attempt* a = attempt(id); a && config_.mutation == Mutation::AgeEndsWithReplay) {
       Position& p = streams_[a->stream].positions[a->pos];
       if (p.bindWait != id) p.refused = 0;
     }
@@ -4107,7 +4130,11 @@ bool Core::takeRanges(Attempt& a, bool winner) {
         ledger_.editWaiting = editUnsubmitted();
         if (copyCls == Class::Master && config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
         if (copyCls == Class::Master && loadPaused_ && config_.mutation != Mutation::LoadGuardIgnored) break;
-        if (!ledger_.fits(copyCls, masterCharge ? need.estimate : 0)) {
+        // A copy goes ahead where a frame may (else the frames behind it would, one after another), and the copies ahead
+        // are bounded as the backlog is, by themselves.
+        const std::uint64_t debt = ledger_.debt();
+        if (!ledger_.fits(copyCls, masterCharge ? need.estimate : 0) &&
+            !(mastersMayWait() && (!debt || debt + need.estimate <= ledger_.tq))) {
           tally_.add(&CoreCounters::creditWaits);
           if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
             Effect f;
@@ -4439,6 +4466,17 @@ bool Core::admitUnits(Attempt& a, bool winner) {
   return changed;
 }
 
+// S6 beyond T_q: whether master work may be granted behind what the GPU runs, whatever the estimates.
+bool Core::mastersMayWait() const {
+  if (!config_.mastersAhead || ledger_.editWaiting) return false;
+  if (editLive_) {
+    if (config_.mutation != Mutation::WaitsBesideEdit) return false;
+  } else if (lastEditNs_ && nowNs_ < lastEditNs_ + config_.editQuietNs) {
+    if (config_.mutation != Mutation::WaitsInQuiet) return false;
+  }
+  return ledger_.submissions() <= config_.mastersAhead + (config_.mutation == Mutation::SecondWaits);
+}
+
 // Every unit of the round in one submission, in unit order, after one credit decision (S6); with packMax above one,
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
@@ -4474,7 +4512,7 @@ bool Core::submitUnits(Attempt& a) {
   ledger_.editWaiting = editUnsubmitted();
   const bool underEdit = cls == Class::Master && ledger_.editWaiting > 0;
   if (config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
-  if (!ledger_.fits(cls, charged)) {
+  if (!ledger_.fits(cls, charged) && !mastersMayWait()) {
     tally_.add(&CoreCounters::creditWaits);
     if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
       // Uncarried debt stops the grant, and its backlog has no serial to complete: flush it (no grant needed).
@@ -4522,7 +4560,7 @@ bool Core::submitUnits(Attempt& a) {
       u.submitting = true;
       u.grant = next();
       // The backlog carries a master job's estimate whatever class it was decided at; an edit's is counted apart.
-      ledger_.grant(u.grant, g->cls == Class::Master ? u.spec.estimate : 0);
+      ledger_.grant(u.grant, g->cls == Class::Master ? u.spec.estimate : 0, false, g->cls == Class::Master ? x.req : Req{});
       tally_.add(&CoreCounters::grants);
       if (lent) tally_.add(&CoreCounters::inheritedEstimate, u.spec.estimate);
       x.entries.push_back(Effect::Entry{g->id, i, ri});
@@ -4638,6 +4676,26 @@ bool Core::advance(Attempt& a, bool winner) {
   }
 }
 
+Core::Head Core::head(std::uint32_t stream) const {
+  const Stream& st = streams_.at(stream);
+  const Attempt* a = st.head < st.positions.size() ? attempt(st.positions[st.head].current) : nullptr;
+  if (!a || a->death != Death::None) return {st.head};
+  return {st.head, a->phase, std::uint32_t(a->rounds.size())};
+}
+
+// Read from what is there: the first position is judged (its round is clean, or its retry's instance stands, whose sizes
+// are learned) or committed, or a later one has begun (so the window was open).
+bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
+  if (!config_.firstAlone || config_.mutation == Mutation::WindowOpensAtOnce) return true;
+  if (st.head) return true;
+  const Attempt* a = attempt(st.positions[0].current);
+  const Phase opens = config_.mutation == Mutation::WindowOpensAtSubmit ? Phase::Submitted : Phase::Final;
+  if (a && a->death == Death::None && (a->phase >= opens || a->rounds.size() > 1)) return true;
+  for (std::uint32_t p = 1; p < end; ++p)
+    if (const Position& later = st.positions[p]; later.describing || later.described) return true;
+  return false;
+}
+
 void Core::startAttempts() {
   // One position: described first, then given an attempt.
   const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
@@ -4696,7 +4754,8 @@ void Core::startAttempts() {
     for (std::uint32_t si : j.streams) {
       Stream& st = streams_[si];
       if (st.finishing || st.finished) continue;
-      const std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+      std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+      if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
       for (std::uint32_t p = st.head; p < end; ++p) startAt(jid, si, p);
     }
   }
@@ -5369,12 +5428,14 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   h(reserveHeld_);
   h(lastEditNs_ ? 1 : 0);
   h(editLive_);
+  if (config_.mastersAhead) h(lastEditNs_ && nowNs_ < lastEditNs_ + config_.editQuietNs);
   for (const auto& [st, ps] : bindPending_) h(std::uint64_t(st) << 32 | ps | std::uint64_t(1) << 63);
   for (const auto& [r, g] : ledger_.grants) {
     h(r);
     h(g.estimate);
     h(g.serial);
     h(g.debt);
+    if (config_.mastersAhead) h(g.submission);
   }
 }
 

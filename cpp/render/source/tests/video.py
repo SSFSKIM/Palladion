@@ -17,7 +17,9 @@ ROOT = rate.ROOT
 BUILD = ROOT / "build/release"  # where perf/c11/suite.py finds the package tools
 SHOTS = ("linearity_native", "recap_native", "projectile_native", "illustration")
 TODAY = ("draw", "reuse")
-FUNCTIONS = {"core": "tier0", "coverage": "coverage2d"}  # the new core's rows by 2D function: the overlay node's group
+# The new core's families of rows: the 2D function (the overlay node's group), and whether a run of equal frames is drawn once.
+FAMILIES = {"core": ("tier0", "frames"), "runs": ("tier0", "runs"),
+            "coverage": ("coverage2d", "frames"), "coverage-runs": ("coverage2d", "runs")}
 # N5's registered bound against today's function (below-package design, section 13): the flat row's worst, in 8-bit codes.
 MOST_CODES = 14
 KINDS = ("new", "held", "repeat")
@@ -76,9 +78,10 @@ def check_references(refs, package, distinct_runs):
         raise ValueError("reuse changed the video's pixels")
 
 
-def check_core(refs, package):
+def check_core(refs, package, distinct_runs):
     """The new core against today's renderer: the same video and device. Its pixels are its own, reported in
-    `difference` and never required to match; but its own rows of one 2D function must agree with each other."""
+    `difference` and never required to match; but its own rows of one 2D function must agree with each other. A `runs`
+    row draws a held frame once. What the scene proves equal may be less than what the keys show, never more."""
     core = [row for row in refs.values() if row["arm"] == "core"]
     today, hashes = refs.get("draw", core[0]), {}
     for row in core:
@@ -86,8 +89,12 @@ def check_core(refs, package):
             raise ValueError("device or video differs between renderers")
         if row["hash"] != hashes.setdefault(row["overlay"], row["hash"]):
             raise ValueError("the new core's settings changed its pixels")
-        if row["drawn"] != row["count"]:
-            raise ValueError("the new core left out frames")
+    every = [row for name, row in refs.items() if row["arm"] == "core" and "runs" not in name.split("-")]
+    if any(row["drawn"] != row["count"] for row in every):
+        raise ValueError("the new core left out frames")
+    held = [row["drawn"] for name, row in refs.items() if "runs" in name.split("-")]
+    if any(drawn != held[0] or drawn < distinct_runs for drawn in held):
+        raise ValueError(f"the new core drew {held} runs of equal frames; the package has {distinct_runs}")
 
 
 def check_coverage(row):
@@ -100,10 +107,13 @@ def check_coverage(row):
 
 
 def default_settings():
-    """The first run's, a window of 16, the loop's planned default (twice a pool that leaves three CPUs) and beyond."""
+    """The first run's, a window of 16, the loop's default (twice a pool that leaves three CPUs) and beyond."""
     cpus = os.cpu_count() or 4
-    planned = 2 * max(2, cpus - 3)
-    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS) for window in sorted({16, planned, 32}))]
+    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS, rate.AHEAD) for window in sorted({16, *default_window(), 32}))]
+
+
+def default_window():
+    return [2 * max(3, (os.cpu_count() or 4) - 3)]
 
 
 def nodes(row, kind):
@@ -142,7 +152,7 @@ def metrics(row, kind):
         result["loop_cpu_by_kind"] = {thread: {k: v["ms_per_frame"] for k, v in by_kind(ns, kind).items()}
                                       for thread, ns in at.items() if ns}
         result["loop_cpu_by_quarter"] = {thread: quarters(ns) for thread, ns in at.items() if ns}
-    result.update({k: row[k] for k in ("live_frames", "frame_bytes_at_submission", "store_bytes_at_submission", "queue_ms",
+    result.update({k: row[k] for k in ("live_frames", "frame_bytes_at_submission", "store_bytes_at_submission", "queue_ms", "ahead",
                                       "gpu_gap_ns", "frame_gpu_ns", "estimated_unit_ns", "frame_budget_bytes")
                    if k in row})
     if row["mode"] == "profile" and row["arm"] == "legacy":
@@ -207,19 +217,26 @@ def main():
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
-    parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS]",
+    parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
-    parser.add_argument("--functions", nargs="+", choices=list(FUNCTIONS), default=["core"],
-                        help="the new core's rows by 2D function: with today's (core), with N5's (coverage) or both")
+    parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d"], default=["tier0"],
+                        help="the new core's rows by 2D function: today's, N5's (rows named coverage-...) or both")
+    parser.add_argument("--runs", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
+                        default=[(os.cpu_count() or 4, window, rate.QUEUE_MS, rate.AHEAD) for window in default_window()],
+                        help="the new core's rows that draw a run of equal frames once, as it does by default (needs a "
+                             "--settings row)")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
                              "copy only the last 16")
     parser.add_argument("--cpu", action="store_true",
                         help="only the new core, on lavapipe: a check of the program and its stability, never a rate")
     args = parser.parse_args()
-    core = {row: arm for name in dict.fromkeys(args.functions) for row, arm in rate.loop_arms(name, args.settings).items()}
-    firsts = {}  # each function's first row
+    core = {}  # a row's name: its family, then its settings
+    for name, (function, positions) in FAMILIES.items():
+        if args.settings and function in args.functions:
+            core.update(rate.loop_arms(name, args.runs if positions == "runs" else args.settings))
+    firsts = {}  # each family's first row
     for row, arm in core.items():
         firsts.setdefault(arm[0], row)
     rows = [*([] if args.cpu else TODAY), *core]
@@ -240,7 +257,7 @@ def main():
         path = out / f"{height}-{shot}-{row}-{mode}-{index}.json"
         if row in core:
             cmd = [BUILD / "bin/pld-source-2d", package["path"], path, *map(str, (count, width, height)), mode,
-                   "cpu" if args.cpu else "hardware", *map(str, core[row][1:]), FUNCTIONS[core[row][0]]]
+                   "cpu" if args.cpu else "hardware", *map(str, core[row][1:]), *FAMILIES[core[row][0]]]
         else:
             cmd = [BUILD / "bin/pld-source-legacy", package["path"], path,
                    *map(str, (0, count, width, height, 1)), mode, row]
@@ -260,7 +277,7 @@ def main():
         if (got["row"], got["mode"], got["count"], got["width"], got["height"]) != (
                 "core" if row in core else row, "profile" if mode == "passes" else mode, len(packages[shot]["keys"]), width, height):
             raise ValueError(f"{path.name}: wrong sample identity")
-        if row in core and got["overlay"] != FUNCTIONS[core[row][0]]:
+        if row in core and got["overlay"] != FAMILIES[core[row][0]][0]:
             raise ValueError(f"{path.name}: drawn by {got['overlay']}")
         return dict(got, row=row)
 
@@ -280,7 +297,15 @@ def main():
             for end in ends:
                 os.close(end)  # so that either program sees the other end early
             ends = ()
-            return [finish(shot, row, "verify", width, height, path, process) for row, path, process in running]
+            done, failed = [], []
+            for row, path, process in running:
+                try:
+                    done.append(finish(shot, row, "verify", width, height, path, process))
+                except (RuntimeError, ValueError) as error:  # one that ends early breaks the other's pipe: show both
+                    failed.append(str(error))
+            if failed:
+                raise RuntimeError("\n".join(failed))
+            return done
         finally:
             for end in ends:
                 os.close(end)
@@ -288,14 +313,17 @@ def main():
                 process.kill()
                 process.wait()
 
+    def against(name):
+        """The row a family's first is compared with, if there is one."""
+        return firsts["core"] if name == "coverage" and "core" in firsts else None if args.cpu else "draw"
+
     def verify(shot, width, height):
         """Every row once, validated. The first row of each of the new core's functions runs with the row it is compared
         with: today's nodes with `draw`, and N5's with today's nodes, which differ in nothing else, or else with `draw`."""
         refs, again = {}, []
-        against = {"core": None if args.cpu else "draw", "coverage": firsts.get("core") or (None if args.cpu else "draw")}
-        for name in FUNCTIONS:
-            if name in firsts and against[name]:
-                writer, reader = joined(shot, against[name], firsts[name], width, height)
+        for name in ("core", "coverage"):
+            if name in firsts and against(name):
+                writer, reader = joined(shot, against(name), firsts[name], width, height)
                 refs[firsts[name]] = reader
                 again.append(writer)
         for row in rows:
@@ -322,11 +350,12 @@ def main():
             if not args.cpu:
                 check_references({row: refs[shot][row] for row in TODAY}, package["hash"], runs(package["keys"]))
             if core:
-                check_core(refs[shot], package["hash"])
-                for name, row in firsts.items():
-                    print(f"{height} {shot} {name} against {'core' if name == 'coverage' and 'core' in firsts else 'today'}:",
-                          json.dumps(refs[shot][row].get("difference")), flush=True)
-                if "coverage" in firsts and ("core" in firsts or not args.cpu):
+                check_core(refs[shot], package["hash"], runs(package["keys"]))
+                for name in ("core", "coverage"):
+                    if name in firsts and against(name):
+                        print(f"{height} {shot} {name} against {against(name)}:",
+                              json.dumps(refs[shot][firsts[name]].get("difference")), flush=True)
+                if "coverage" in firsts and against("coverage"):
                     check_coverage(refs[shot][firsts["coverage"]])
             print(f"{height} {shot} verified, {time.monotonic() - began:.0f} s", flush=True)
         report["sizes"][height] = data = {"references": {
@@ -346,7 +375,7 @@ def main():
         profiles = {shot: {row: sample(shot, row, "profile", 0) for row in rows} for shot in packages}
         data["nodes"] = {shot: {} for shot in packages}
         for shot in packages:
-            for row in dict.fromkeys((rows[0], *firsts.values())):  # where the time goes does not depend on the settings
+            for row in dict.fromkeys((rows[0], *(firsts[name] for name in ("core", "coverage") if name in firsts))):  # where the time goes does not depend on the settings
                 got = launch(shot, row, "passes", width, height)
                 match(refs[shot][row], got)
                 data["nodes"][shot][row] = by_node = nodes(got, kinds(packages[shot]["keys"]))

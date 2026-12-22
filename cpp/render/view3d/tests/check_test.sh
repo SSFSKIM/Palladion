@@ -46,7 +46,7 @@ STUB
 cat > bin <<'STUB'
 #!/usr/bin/env bash
 set -eu
-if [[ $1 == --gtest_filter=ViewTiming.* ]]; then exec ./stub "$@"; fi
+if [[ $1 == --gtest_filter=*Timing.* ]]; then exec ./stub "$@"; fi
 [[ $PALLADION_GPU_EXECUTOR == "$expected" && $PALLADION_GPU_NO_VALIDATION == 1 && $PALLADION_VIEW_TIMING == 1 ]]
 [[ $1 == --gtest_filter=ViewCost.ParallelTail && -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-} ]]
 echo ViewCost.ParallelTail >> calls
@@ -58,9 +58,10 @@ export expected mode timing PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time breakdown breakdown-time tail; do
+  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time breakdown breakdown-time foldgroup foldgroup-time tail; do
     timing=ViewTiming.LargeColour
     if [[ $job == breakdown-time ]]; then timing=ViewTiming.Breakdown; fi
+    if [[ $job == foldgroup-time ]]; then timing=FoldGroupTiming.Passes; fi
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -74,6 +75,14 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == foldgroup-time ]]; then
+          diff -u - calls <<'CASES'
+FoldGroupTiming.Passes
+CASES
+        elif [[ $job == foldgroup ]]; then
+          diff -u - calls <<'CASES'
+FoldGroup.Validated
 CASES
         elif [[ $job == breakdown-time ]]; then
           diff -u - calls <<'CASES'

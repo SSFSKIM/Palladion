@@ -60,13 +60,16 @@ struct VerifyResult {
   std::string largest_composed_at;  // its frame and entity
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
+  /// Frames where OpenedScene::runs and holds_between disagree: whether a frame joins the one before it, and whether
+  /// a whole run holds from its first frame to its last.
+  std::uint64_t runs_differing = 0;
   std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker
   std::uint64_t records_made = 0, records_kept = 0;
   std::uint64_t own_by_range = 0;  // draws in view written own at exceptional values (WorkerCounts::own_by_range)
   MemoCounts geometry, narrow, cut, lattice;  // over every worker
   std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader
-  bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0; }
+  bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0 && runs_differing == 0; }
 };
 
 /// Runs `mode` over frames [first, last) of the package (`last` < 0: the scene's duration, at

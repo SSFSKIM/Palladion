@@ -104,7 +104,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     };
     std::map<uint64_t, Mem> live;
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
-    uint64_t nextId = 0, made = 0;
+    // Ids start far from any count: a list's check reads the ids it names out of the upper half of a pushed block's
+    // words (TraceList::notePush), and two counts side by side make such a word too. Below bit 30, which placed
+    // textures' own numbers and a storage handle's mark stay clear of once an id is shifted into an address.
+    static constexpr uint64_t kFirstId = 0x2d0d0000;
+    uint64_t nextId = kFirstId, made = 0;
     uint64_t nextTexture = 0, texturesLive = 0, texturesMade = 0, texturesReused = 0;
     uint64_t full = 0;  // full dependencies in what was submitted (Oracle's; none under Derived), as a backend counts
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
