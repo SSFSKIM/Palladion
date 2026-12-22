@@ -109,6 +109,120 @@ class GpuTimes {
   std::int64_t gap_ = 0, longGap_ = 0;
 };
 
+// GPU time by node, from the graph's own timestamps (its tuning `timed`, which runs each unit in program order, so the
+// total is not a production frame's). The unit with the output is named by its passes' labels; one that publishes a
+// product has only that product's node in it.
+class PassTimes {
+ public:
+  explicit PassTimes(gpu::Device& device) : device_(device) {}
+  // After Facts, whose hooks it calls.
+  void hook(loop::EngineOptions& options) {
+    options.heldSlotOf = [this, before = std::move(options.heldSlotOf)](const graph::Unit& unit, std::uint32_t chosen) {
+      std::vector<Bracket> found;
+      std::optional<std::uint32_t> open;
+      std::string name;
+      for (std::uint32_t p = 0; p < unit.passes.size(); ++p) {
+        if (unit.passes[p].kind == graph::PassSite::Kind::Work) {
+          if (open && name.empty()) name = unit.labels.passes.at(p);
+        } else if (unit.passes[p].kind == graph::PassSite::Kind::Timestamp) {
+          if (open) found.push_back({*std::exchange(open, std::nullopt), p, std::exchange(name, {})});
+          else open = p;
+        }
+      }
+      {
+        std::lock_guard l(m_);
+        shown_[std::this_thread::get_id()] = std::move(found);
+      }
+      return before(unit, chosen);
+    };
+    options.onOutputSlots = [this, before = std::move(options.onOutputSlots)](loop::AttemptId att, std::uint32_t round, const auto& s) {
+      {
+        std::lock_guard l(m_);
+        if (auto shown = shown_.extract(std::this_thread::get_id())) brackets_[att] = std::move(shown.mapped());
+      }
+      before(att, round, s);
+    };
+    options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
+      before(serial, segments);
+      std::lock_guard l(m_);
+      for (const auto& s : segments) {
+        if (s.segment) continue;
+        auto named = s.producer ? decltype(brackets_)::node_type{} : brackets_.extract(s.att);
+        waiting_.push_back({serial, s.pos, s.recording, named ? std::move(named.mapped()) : std::vector<Bracket>{}});
+      }
+      if (waiting_.size() >= 256) read(128);
+    };
+  }
+  void clear() {
+    std::lock_guard l(m_);
+    waiting_.clear(), spent_.clear();
+  }
+  // Once settled: per node, each frame's nanoseconds, 0 where it did not run.
+  std::string json(std::uint32_t count) {
+    std::lock_guard l(m_);
+    read(0);
+    if (spent_.empty()) throw std::runtime_error("no node was timed");
+    std::string out = ",\"node_ns\":{";
+    for (const auto& [name, frames] : spent_) {
+      if (out.back() != '{') out += ',';
+      out += "\"" + name + "\":[";
+      for (std::uint32_t i = 0; i < count; ++i) {
+        const auto it = frames.find(i);
+        out += (i ? "," : "") + std::to_string(it == frames.end() ? 0 : it->second);
+      }
+      out += ']';
+    }
+    return out + "}";
+  }
+
+ private:
+  struct Bracket {
+    std::uint32_t open = 0, close = 0;
+    std::string name;
+  };
+  struct Waiting {
+    gpu::Serial serial;
+    std::uint32_t pos;
+    std::shared_ptr<gpu::Recording> recording;
+    std::vector<Bracket> brackets;  // empty: a unit that publishes a product
+  };
+  void read(std::size_t keep) {
+    for (; waiting_.size() > keep; waiting_.pop_front()) {
+      auto& w = waiting_.front();
+      device_.wait(w.serial);
+      if (w.brackets.empty()) {
+        std::optional<std::uint32_t> open;
+        for (std::uint32_t p = 0; p < 256; ++p)
+          if (w.recording->timestamp(p)) {
+            if (open) w.brackets.push_back({*std::exchange(open, std::nullopt), p, "published product"});
+            else open = p;
+          }
+      }
+      for (const auto& b : w.brackets) {
+        const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
+        if (!from || !to || *to == gpu::kTimestampNotYet || *to < *from)
+          throw std::runtime_error("a node's timestamps are missing");
+        spent_[b.name][w.pos] += *to - *from;
+      }
+    }
+  }
+
+  gpu::Device& device_;
+  std::mutex m_;
+  std::map<std::thread::id, std::vector<Bracket>> shown_;
+  std::map<loop::AttemptId, std::vector<Bracket>> brackets_;
+  std::deque<Waiting> waiting_;
+  std::map<std::string, std::map<std::uint32_t, std::uint64_t>> spent_;
+};
+
+// For PassTimes: the preset with the graph's node timestamps on.
+inline void time_nodes(schema::PresetT& preset) {
+  auto timed = std::make_unique<schema::TuningEntryT>();
+  timed->name = "timed", timed->value = 1;
+  if (!preset.tuning) preset.tuning = std::make_unique<schema::TuningT>();
+  preset.tuning->entries.push_back(std::move(timed));
+}
+
 // What the frames of one job were made of, read through the engine's test hooks. Only in the
 // untimed verify and the separate profile: a rate run installs none of it.
 class Facts {
@@ -241,8 +355,10 @@ class EngineThreads {
 
 inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr<const scene::OpenedScene>& scene,
                 std::uint32_t first, const media::VideoFormat& format, const std::filesystem::path& output,
-                std::string_view mode, std::string_view arm, std::uint32_t pool,
+                std::string_view asked, std::string_view arm, std::uint32_t pool,
                 std::uint32_t window, std::uint32_t queueMs) {
+  const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
+  const std::string_view mode = passes ? "profile" : asked;
   // Twice what a job holds at once, so that no measured frame is the first to ask for its memory.
   const std::uint32_t warm = std::max(6u, 2 * window);
   if (first < warm) throw std::invalid_argument("need " + std::to_string(warm) + " preceding warm frames");
@@ -277,6 +393,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   if (mode == "verify" || mode == "profile") facts.emplace(device, options);
   std::optional<GpuTimes> gpu;
   if (mode == "profile") gpu.emplace(device), gpu->hook(options);
+  std::optional<PassTimes> nodes;
+  if (passes) nodes.emplace(device), nodes->hook(options);
   std::optional<EngineThreads> threads;
   if (mode == "long") threads.emplace();
   std::vector<std::uint64_t> cpuAt;  // the long job's: as its first and last 500 frames begin and end
@@ -345,12 +463,14 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   const auto before = counts();
   if (facts) facts->clear();
   if (gpu) gpu->clear();
+  if (nodes) nodes->clear();
   submit(2, first, count, measured, window);
   const auto after = counts();
   if (after.loadPauses) throw std::runtime_error("load guard interrupted measurement");
   std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs);
   if (facts) extra += facts->json(count, alone);
   if (gpu) gpu->finish(), extra += gpu->json();
+  if (nodes) extra += nodes->json(count);
   if (threads) {
     if (cpuAt.size() != 4) throw std::runtime_error("missing engine CPU samples");
     std::ostringstream o;
