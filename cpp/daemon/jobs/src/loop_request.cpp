@@ -54,6 +54,25 @@ std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache
 #endif
 }
 
+// Other programs use the device too, and an edit loads its meshes again in some 20 ms: so an engine that nobody has asked
+// for a minute gives its idle memory back. A thread of its own, which the process's end does not wait for.
+void rest(LoopGpu& g) {
+  constexpr auto kIdle = 60s;
+  for (auto next = kIdle + 0ms;;) {
+    std::this_thread::sleep_for(next);
+    next = kIdle;
+    const std::unique_lock l(g.requests, std::try_to_lock);
+    if (!l || !g.engine || g.last_request == std::chrono::steady_clock::time_point{}) continue;
+    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g.last_request);
+    if (since < kIdle) {
+      next = kIdle - since;
+      continue;
+    }
+    g.engine->letGoIdle();
+    g.last_request = {};
+  }
+}
+
 // The daemon's one device on this path. Never destroyed, as gpu()'s is not: the process's end releases it.
 LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   static LoopGpu& g = *new LoopGpu;
@@ -80,6 +99,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
   g.kept_in = o.pipelineCache;
+  std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
 
@@ -150,13 +170,38 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 
 }  // namespace
 
+Running::~Running() {
+  if (last_ && !engine.wait(last_, 0ms)) {
+    engine.cancel(last_);
+    settle();
+  }
+  by_.g.held = nullptr;
+}
+
+loop::JobId Running::add(loop::EngineJob job) {
+  const bool guarded = job.spec.cls == loop::Class::Master;
+  job.spec.id = last_ = ++by_.g.last_job;
+  for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
+  by_.g.held = guarded ? by_.job : nullptr;
+  bool paused = false;
+  engine.read([&](const loop::Core& c) { paused = c.loadPaused(); });
+  if (guarded && paused) std::fprintf(stderr, "palladiond: %s waits: the host's load is above PALLADION_LOAD_CEILING=%s\n",
+                                      by_.job, setting("PALLADION_LOAD_CEILING").c_str());
+  engine.add(std::move(job));
+  return last_;
+}
+
+void Running::wait() {
+  while (!engine.wait(last_, 1h)) {}
+}
+
 void Running::settle() {
-  if (!engine.settle(kSettles)) end_daemon(q_, "the frame loop did not settle after a job; the daemon ends");
+  if (!engine.settle(kSettles)) end_daemon(by_.q, "the frame loop did not settle after a job; the daemon ends");
 }
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
                          const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), drawing(drawing_of(g, overlay_name(settings))), package_(package),
+    : q(request), job(name), g(loop_gpu(q.roots.cache)), alone(g.requests), drawing(drawing_of(g, overlay_name(settings))), package_(package),
       settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_name(settings); !overlay.empty() && preset->group("engine.overlay2d") != overlay)
@@ -209,14 +254,36 @@ LoopRequest::Making LoopRequest::make() {
                  seconds_since(start));
     lap("formulas");
   }
-  out.engine.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
-  out.window = loop::defaultWindow(out.engine.poolThreads, 1);
-  out.engine.onLoadGuard = [name = std::string(job)](bool held, double load) {
-    std::fprintf(stderr, held ? "palladiond: %s waits: the host's load is %.1f, above PALLADION_LOAD_CEILING=%s\n"
-                              : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
-                 name.c_str(), load, setting("PALLADION_LOAD_CEILING").c_str());
-  };
   return out;
+}
+
+loop::Engine& LoopRequest::engine() {
+  // The engine remembers a little of every position it ever had: another in its place now and then costs less than that.
+  constexpr std::uint64_t kPositions = 200'000;
+  if (g.engine && g.positions > kPositions) {
+    let_go();
+    g.engine.reset();
+  }
+  if (g.engine) return *g.engine;
+  loop::EngineOptions o;
+  o.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
+  o.onLoadGuard = [&g = g](bool held, double load) {
+    if (const char* name = g.held)
+      std::fprintf(stderr, held ? "palladiond: %s waits: the host's load is %.1f, above PALLADION_LOAD_CEILING=%s\n"
+                                : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
+                   name, load, setting("PALLADION_LOAD_CEILING").c_str());
+  };
+  g.window = loop::defaultWindow(o.poolThreads, 1);
+  g.positions = 0;
+  g.engine = std::make_unique<loop::Engine>(*g.device, std::move(o));
+  return *g.engine;
+}
+
+void LoopRequest::let_go() {
+  if (!g.engine) return;
+  g.engine->letGoIdle();
+  if (!g.engine->settle(kSettles)) end_daemon(q, "the frame loop did not settle; the daemon ends");
+  g.device->reclaim();
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::PackageSource> from,
@@ -227,7 +294,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::Pa
   out.pipelines = by.pipelines;
   out.renderEpoch = render_epoch;
   out.spec.cls = cls;
-  out.spec.window = std::min(by.window, from->positions());
+  out.spec.window = std::min(g.window, from->positions());
   out.spec.streams.push_back({from->positions(), 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
@@ -240,7 +307,8 @@ void LoopRequest::refuse_on_errors() const {
                    " error(s) during this job (see palladiond's log), so its frames are not trusted");
 }
 
-void LoopRequest::refuse_failure(loop::Engine& engine, loop::JobId id) const {
+void LoopRequest::refuse_failure(loop::JobId id) const {
+  loop::Engine& engine = *g.engine;
   const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
   throw JobError(engine.failureText(id) + (failure == loop::Failure::Impossible ? kElsewhere : ""));

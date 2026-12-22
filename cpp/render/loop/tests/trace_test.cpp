@@ -2463,6 +2463,27 @@ TEST(TraceLoop, ASteadyShotAllocatesNothing) { steadyShotAllocatesNothing(false,
 TEST(TraceLoop, ASteadyShotOfRecycledViewsAllocatesNothing) { steadyShotAllocatesNothing(true, 0); }
 TEST(TraceLoop, ASteadyShotAllocatesNothingUnderASmallStore) { steadyShotAllocatesNothing(false, 4 << 20); }
 
+// A capacity's name holds no scene. So what one heavy job's frames needed is what the next three jobs start from, none of
+// their frames drawn twice, and a job after those starts as the first one did.
+TEST(TraceLoop, AJobsSizesFollowWhatTheLastJobsNeeded) {
+  ShotRig w;
+  const auto frame = [](std::uint32_t, auto...) { return std::string("first"); };
+  const auto job = [&](JobId id) {
+    const auto sink = w.add(id, Class::Master, 4, 1, 1, frame, frame);
+    w.delivered(id, *sink, 1);
+    return w.of(id);
+  };
+  const std::uint64_t light = job(1).back().charge;
+  const std::map<std::string, std::uint64_t> heavy = w.teach();
+  ASSERT_FALSE(heavy.empty());
+  for (const JobId id : {10, 11, 12}) {
+    const std::vector<ShotRig::Made> made = job(id);
+    ASSERT_EQ(made.size(), 1u);
+    EXPECT_GT(made[0].charge, light) << "job " << id;
+  }
+  for (const JobId id : {13, 14}) EXPECT_EQ(job(id).back().charge, light) << "job " << id;
+}
+
 // The charge of one frame of eight views, by what it stores: every view published (a unit each, with scratch of its own),
 // every view kept, and every view kept in one slot in turn.
 TEST(TraceLoop, AFrameOfItsOwnIsOneUnit) {

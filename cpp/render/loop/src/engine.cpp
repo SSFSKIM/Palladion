@@ -224,8 +224,9 @@ struct Engine::Inbox {
 
 // The capacity table the loop owns (L6; the cold route's interim: demands written into it, `capacities` on): the most
 // that a frame of this job, or of the last three that used the capacity, needed. A heavy scene's sizes would otherwise
-// be every later scene's, since a capacity's id names no package. Read and learned from pool threads, and from the hooks
-// of a recording, which may outlive the engine.
+// be every later scene's, since a capacity's id names no package. Where a first frame's guess is not known to be too
+// small for that, it says nothing: the guess leaves room for the frames to come, and this does not. Read and learned from
+// pool threads, and from the hooks of a recording, which may outlive the engine.
 class Engine::Capacities final : public graph::CapacityTable {
  public:
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
@@ -233,13 +234,19 @@ class Engine::Capacities final : public graph::CapacityTable {
     const auto it = t_.find(id);
     if (it == t_.end()) return std::nullopt;
     const std::uint64_t most = std::ranges::max(it->second.needed);
-    return most ? std::optional(most) : std::nullopt;  // none needed yet: a first frame's guess
+    return most >= it->second.past ? std::optional(most) : std::nullopt;
   }
+  // What a frame's size did not hold.
   void learn(const graph::CapacityId& id, std::uint64_t demand) override {
     std::lock_guard l(m_);
     Needs& n = t_[id];
-    n.needed[0] = std::max(n.needed[0], demand);
-    n.asked = true;
+    n.past = std::min(n.past, demand);  // a size read here is no less than the guess, so this is above it as well
+    n.need(demand);
+  }
+  // What one that held its size needed.
+  void needed(const graph::CapacityId& id, std::uint64_t demand) {
+    std::lock_guard l(m_);
+    t_[id].need(demand);
   }
   void jobEnded() {
     std::lock_guard l(m_);
@@ -254,6 +261,11 @@ class Engine::Capacities final : public graph::CapacityTable {
   struct Needs {
     std::array<std::uint64_t, 4> needed{};  // by job, this one first
     bool asked = false;                     // a frame of this job said what it needed
+    std::uint64_t past = ~std::uint64_t(0);  // the least that was more than the guess
+    void need(std::uint64_t demand) {
+      needed[0] = std::max(needed[0], demand);
+      asked = true;
+    }
   };
   mutable std::mutex m_;
   std::map<graph::CapacityId, Needs> t_;
@@ -946,7 +958,7 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
     whole += dev_.frameCharge(r);
     // Each part is one chunk: its size is the charge of a reservation of that part alone.
     for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures})
-      if (most && dev_.frameCharge({.scratch = part}) > most) return false;
+      if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
   return whole <= room;
 }
@@ -1813,6 +1825,11 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
     ++dropping_;
   }
   return room;
+}
+
+void Engine::letGoIdle() {
+  letGoResidents();
+  evictProducts();
 }
 
 void Engine::evictProducts() {
@@ -2785,7 +2802,7 @@ void Engine::doRecord(const Effect& e) {
     if (c.outcome == gpu::Outcome::Completed) {
       so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
       for (std::size_t k = 0; k < so.verdict.needed; ++k)
-        sizes->learn(tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
+        sizes->needed(tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {

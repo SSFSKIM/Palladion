@@ -128,19 +128,17 @@ class LoopPictures final : public PicturePath {
 
     const LoopRequest::Making& by = making();
     if (drawn.empty()) return stats;
-    Running run(by_.q, *by_.g.device, by.engine);
+    Running run(by_);
     const auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(drawn), by.registry, by.preset,
                                                            run.engine.residents(),
                                                            graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
-                                                           source::ViewBounds::Whole, source::Positions::Frames);
+                                                           source::ViewBounds::Whole, source::Positions::Frames,
+                                                           std::span<const ir::Hash>{}, source::Rows::None, by_.g.overlay);
     by_.lap("engine");
     const loop::JobId id = run.add(by_.job_of(by, s, sink, order.many ? loop::Class::Master : loop::Class::Edit));
-    while (!run.engine.wait(id, 1h)) {}
-    run.settle();
-    sink->finish();
-    by_.lap("the engine's end");
+    run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
     if (thrown) std::rethrow_exception(thrown);
-    by_.refuse_failure(run.engine, id);
+    by_.refuse_failure(id);
     by_.refuse_on_errors();
     return stats;
   }

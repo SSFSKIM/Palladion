@@ -1,4 +1,4 @@
-// Chunks drawn by the frame loop (chunk_path.h, loop_request.h): one engine a request, and the loop's sinks.
+// Chunks drawn by the frame loop (chunk_path.h, loop_request.h): jobs in the daemon's engine, and the loop's sinks.
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -140,7 +140,7 @@ class LoopChunks final : public ChunkPath {
     auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(frames), by.registry, by.preset,
                                                      engine.residents(),
                                                      graph::TodayRoots{{kind}, false, false}, source::ViewBounds::Whole,
-                                                     source::Positions::Runs, keys);
+                                                     source::Positions::Runs, keys, source::Rows::None, g_.overlay);
     tell_sources(*s, files);
     return s;
   }
@@ -159,7 +159,7 @@ class LoopChunks final : public ChunkPath {
 
   // Losslessly, one job a chunk, each into a file of its own muxer. How many files were made.
   std::size_t readback(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
-    Running run(a_.q, *g_.device, by.engine);
+    Running run(by_);
     std::size_t i = 0;
     for (; i < order.files.size() && (i == 0 || !order.make_room()); ++i) {
       media::LoopReadbackSinkOptions o;
@@ -170,9 +170,8 @@ class LoopChunks final : public ChunkPath {
       if (!sink) throw JobError("no readback sink: " + why);
       const auto s = source_of(by, run.engine, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
       const loop::JobId id = run.add(by_.job_of(by, s, sink));
-      while (!run.engine.wait(id, 1h)) {}
-      run.settle();
-      by_.refuse_failure(run.engine, id);
+      run.wait();
+      by_.refuse_failure(id);
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
         throw JobError("the readback sink failed: " + sink->failure());
       by_.refuse_on_errors();
@@ -190,7 +189,8 @@ class LoopChunks final : public ChunkPath {
     std::string why;
     media::LoopEncoderOptions session;
     session.format = m_.format;
-    session.ring = by.window + kEncoderDepth;
+    by_.engine();
+    session.ring = g_.window + kEncoderDepth;
     session.host = g_.host;
     const auto same = [&](const media::VideoFormat& f) {
       return f.width == session.format.width && f.height == session.format.height && f.rate.num == session.format.rate.num &&
@@ -198,6 +198,10 @@ class LoopChunks final : public ChunkPath {
     };
     if (g_.encoder && !(same(g_.encoder->format()) && g_.encoder->ring() == session.ring)) g_.encoder.reset();
     if (!g_.encoder) g_.encoder = media::createLoopEncoder(*g_.device, session, &why);
+    if (!g_.encoder) {  // where the engine's idle memory has the room it needs
+      by_.let_go();
+      g_.encoder = media::createLoopEncoder(*g_.device, session, &why);
+    }
     if (!g_.encoder) throw JobError("no hardware sink on this device: " + why);
 
     PartFiles parts(order.files);  // before the sink, which calls it until it has finished
@@ -208,7 +212,7 @@ class LoopChunks final : public ChunkPath {
     const std::shared_ptr<media::LoopEncoderSink> sink = media::createLoopEncoderSink(g_.encoder, o, &why);
     if (!sink) throw JobError("no hardware sink on this device: " + why);
 
-    Running run(a_.q, *g_.device, by.engine);
+    Running run(by_);
     std::size_t made = 0;
     const auto take = [&] {
       for (const std::uint32_t part : parts.take()) {
@@ -231,7 +235,7 @@ class LoopChunks final : public ChunkPath {
     run.settle();
     sink->finish();  // the engine's own call came first, or the job was stopped: nothing is collected from here on
     take();
-    if (!stopped || run.engine.failure(id) != loop::Failure::Cancelled) by_.refuse_failure(run.engine, id);
+    if (!stopped || run.engine.failure(id) != loop::Failure::Cancelled) by_.refuse_failure(id);
     if (!sink->failure().empty()) throw JobError("the hardware sink failed: " + sink->failure());
     if (!stopped && made != order.files.size())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(order.files.size()) +

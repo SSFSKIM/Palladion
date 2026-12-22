@@ -220,6 +220,8 @@ class Engine {
   // loop needs, or an engine with nothing to do. The memory is back at the device once settle() returns true. What a
   // later frame needs of it is loaded again.
   void letGoResidents();
+  // The same for all that the engine keeps between jobs: the products nobody reads too. No job may be running.
+  void letGoIdle();
 
   void add(EngineJob job);
   void cancel(JobId job);
