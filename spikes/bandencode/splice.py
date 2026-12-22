@@ -201,6 +201,7 @@ def splice(x, y, top, bottom, start):
 
 def readdress(nal, own, whole, row):
     """A slice that was a whole picture, as the slice of `whole`'s picture that starts at `row`, unfiltered at its edges."""
+    first = row == 0
     rbsp = unescape(nal)
     Reader.flags, plain_reader = [], hevc.BitReader
     hevc.BitReader = Reader
@@ -219,16 +220,17 @@ def readdress(nal, own, whole, row):
     r, w = BitReader(rbsp, 16), BitWriter()
     w.copy_bits(rbsp, 0, 16)
     r.flag()
-    w.flag(0)
+    w.flag(first)
     if hevc.is_irap(info.nal_type):
         w.flag(r.flag())
     r.ue()
     w.ue(pps_id)
-    if pps["dependent_slices"]:
-        w.flag(0)
-    block = 1 << sps["log2_ctb"]
-    across, down = -(-sps["width"] // block), -(-sps["height"] // block)
-    w.u(hevc.ceil_log2(across * down), row // block * across)
+    if not first:
+        if pps["dependent_slices"]:
+            w.flag(0)
+        block = 1 << sps["log2_ctb"]
+        across, down = -(-sps["width"] // block), -(-sps["height"] // block)
+        w.u(hevc.ceil_log2(across * down), row // block * across)
     at = r.pos
     if pps_own["loop_filter_across_slices"]:
         w.copy_bits(rbsp, at, Reader.flags[-1])

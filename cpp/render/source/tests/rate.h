@@ -3,11 +3,15 @@
 // A whole video does not fit in memory: with `ring`, keep only that many
 // frames. A verify run then digests every frame as it arrives. A timed one
 // samples a few KiB of each, and digests what is left once the clock stops.
+// PLD_FRAMES_OUT names a file or pipe that also gets every frame of a whole
+// video, as RGBA8. Such a run's times mean nothing.
 #pragma once
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -42,6 +46,13 @@ class Capture {
     stride_ = std::size_t(width) * height * 4;
     bytes_.resize(stride_ * kept_);
     if (ring_ && !measure_) frames_.reserve(count * sizeof(ir::Hash::bytes));
+    const char* tap = std::getenv("PLD_FRAMES_OUT");
+    if (ring_ && tap && !(tap_ = std::fopen(tap, "wb"))) throw std::runtime_error("cannot open PLD_FRAMES_OUT");
+  }
+  Capture(const Capture&) = delete;
+  Capture& operator=(const Capture&) = delete;
+  ~Capture() {
+    if (tap_) std::fclose(tap_);
   }
 
   void start() {
@@ -53,6 +64,7 @@ class Capture {
     if (pos != next_ || pos >= times_.size() || bytes.size() != stride_) return false;
     auto* frame = bytes_.data() + pos % kept_ * stride_;
     std::memcpy(frame, bytes.data(), stride_);
+    if (tap_ && std::fwrite(frame, 1, stride_, tap_) != stride_) return false;
     if (ring_) {
       sample(frame, pos);
       if (!measure_) {
@@ -124,6 +136,7 @@ class Capture {
 
   std::uint32_t width_, height_;
   bool measure_, ring_;
+  std::FILE* tap_ = nullptr;
   std::uint32_t kept_;
   std::uint64_t sampled_ = 0xcbf29ce484222325ull;
   std::vector<std::uint8_t> frames_;  // each frame's digest, in order (ring, verify)
