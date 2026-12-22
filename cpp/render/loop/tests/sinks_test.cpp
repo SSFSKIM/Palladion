@@ -1134,7 +1134,7 @@ TEST(SinkLoop, HoldRefusedWithoutALoanEndsTheJob) {
 // kept, and the core counts its chunk (S4), until the commit. Trust waits on the submissions made before it was asked:
 // the last one in flight is held back until the core has been seen to count such a hold.
 TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
-  Rig r(true, 0, 0, {}, {}, /*pool=*/true);
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.narrowStart = false; }, {}, /*pool=*/true);
   r.seedEach(4);
   r.estimateNs = 1000;  // several submissions in flight at once
   std::atomic<std::uint64_t> charged{0};
@@ -1316,7 +1316,7 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
   gpu::DeviceOptions d;
   // Two first tries fit; position 0's grown retry fits only once position 1's frame and held chunk have gone.
   d.budgets.frame = grown;
-  Rig r(true, 0, 0, {}, d, true);
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.narrowStart = false; }, d, true);
   std::atomic<bool> forced{false};
   r.gpu->scale = kScale;
   r.gpu->overflow = [&](const SubmittedSegment& s, bool peek) {
