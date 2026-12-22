@@ -64,7 +64,7 @@ class VideoTest(unittest.TestCase):
 
     def test_the_new_core_may_differ_from_today_but_not_from_itself(self):
         def core(**changes):
-            return verified("core", arm="core", drawn=100, reused=0, hash="other", **changes)
+            return verified("core", arm="core", drawn=100, reused=0, **{"hash": "other", "overlay": "tier0", **changes})
         refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8)}
         video.check_core(refs, "p")
         video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p")  # on lavapipe there is no other renderer
@@ -72,6 +72,29 @@ class VideoTest(unittest.TestCase):
                             (dict(adapter="cpu"), "video"), (dict(drawn=99), "left out")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, why):
                 video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p")
+
+    def test_each_function_keeps_its_own_pixels(self):
+        def core(overlay, hash):
+            return verified("core", arm="core", drawn=100, reused=0, hash=hash, overlay=overlay)
+        refs = {"core-3x3": core("tier0", "a"), "core-3x8": core("tier0", "a"),
+                "coverage-3x3": core("coverage2d", "b"), "coverage-3x8": core("coverage2d", "b")}
+        video.check_core(refs, "p")
+        for row in ("core-3x8", "coverage-3x8"):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, "settings"):
+                video.check_core(dict(refs, **{row: dict(refs[row], hash="c")}), "p")
+
+    def test_n5_stays_within_the_registered_bound_on_every_frame(self):
+        def row(**changes):
+            return verified("core", difference=dict(compared=100, frames=90, pixels=5000, largest=14, **changes))
+        video.check_coverage(row())
+        bad = row()
+        bad["difference"]["largest"] = 15
+        with self.assertRaisesRegex(ValueError, "15 codes"):
+            video.check_coverage(bad)
+        bad["difference"].update(largest=0, compared=99)
+        for sample in (bad, verified("core")):
+            with self.assertRaisesRegex(ValueError, "every frame"):
+                video.check_coverage(sample)
 
     def test_loop_cpu_is_split_by_kind_and_by_quarter(self):
         # The scheduler spends 1 ms on a new frame, .1 on a held one and .5 on a repeat.
