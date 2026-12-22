@@ -2345,7 +2345,8 @@ TEST(RecycleNeeded, TheFillReachesEveryLifetimeOfEverySlotOfAView) {
 }
 
 // A granted view alone in its slots (one step: no lifetime before it, none after) is filled all the same, since what it
-// leaves unwritten is whatever the memory held; a view needed whole, alone in its slots, is not.
+// leaves unwritten is whatever the memory held; of a view needed whole, alone in its slots, only the textures (every
+// frame-local texture is: nothing else fills one), and not its byte component, which the layer's poison reaches.
 TEST(RecycleNeeded, TheFillReachesAGrantedViewWithOneLifetime) {
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (const bool part : {false, true}) {
@@ -2364,10 +2365,10 @@ TEST(RecycleNeeded, TheFillReachesAGrantedViewWithOneLifetime) {
       for (std::uint32_t i = 0; i < u.passes.size(); ++i)
         if (u.passes[i].kind == PassSite::Kind::LifetimeFill) {
           const std::uint32_t s = u.graph.uses[u.graph.passes[i].firstUse].slot;
-          EXPECT_TRUE(is_view_product(u, *m->planned.plan, s)) << u.labels.slots[s];
-          EXPECT_TRUE(filled.insert(u.slots[s].component).second);
+          if (is_view_product(u, *m->planned.plan, s)) EXPECT_TRUE(filled.insert(u.slots[s].component).second);
+          else EXPECT_TRUE(textures_to_fill(u).contains(s)) << u.labels.slots[s];
         }
-      EXPECT_EQ(filled, part ? (std::set<std::uint32_t>{0, 1, 2, 3, 4}) : std::set<std::uint32_t>{});
+      EXPECT_EQ(filled, part ? (std::set<std::uint32_t>{0, 1, 2, 3, 4}) : (std::set<std::uint32_t>{0, 1, 2, 3}));
       Runner run(*w.td);
       std::string e;
       ASSERT_FALSE(run.run(*m->in.instance, m->ctx, &e).empty()) << e;
@@ -2841,7 +2842,7 @@ TEST(RecycleBatches, GroupsThatWaitOnEachOtherGiveWayByName) {
 
 // The per-lifetime fill inside a batch: every slot of every view that shares its storage or is granted less than the whole
 // is filled just before its view's first Write, once. Batches of 4 put two views in a slot, so all are; of 8, one, so
-// only the granted are.
+// only the granted are, and of the others the four textures.
 TEST(RecycleBatches, TheFillReachesEveryLifetimeInsideABatch) {
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (std::uint32_t batch : {4u, 8u}) {
@@ -2881,7 +2882,7 @@ TEST(RecycleBatches, TheFillReachesEveryLifetimeInsideABatch) {
         }
       }
       EXPECT_TRUE(pending.empty());
-      for (std::uint32_t e = 0; e < 8; ++e) EXPECT_EQ(filled[e], batch == 8 && e < 2 ? 0u : 5u) << "view " << e;
+      for (std::uint32_t e = 0; e < 8; ++e) EXPECT_EQ(filled[e], batch == 8 && e < 2 ? 4u : 5u) << "view " << e;
       EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
       Runner run(*w.td);
       std::string e;

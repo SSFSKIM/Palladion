@@ -210,7 +210,7 @@ def main() -> int:
                 "PALLADION_BLOB_ROOT": str(away / "blobs"), "PALLADION_CACHE_DIR": str(away / "cache")}
         # What the binaries load and run from the dependency install: its libraries and its ffmpeg.
         for k in ("PALLADION_INSTALL", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES",
-                  "PALLADION_LOAD_CEILING", "PALLADION_LOAD_STOP", "PALLADION_FRAME_PATH", "PALLADION_GPU_ADAPTER"):
+                  "PALLADION_LOAD_CEILING", "PALLADION_LOAD_STOP", "PALLADION_FRAME_PATH", "PALLADION_2D", "PALLADION_GPU_ADAPTER"):
             if k in os.environ:
                 bare[k] = os.environ[k]
         offline = ["/usr/bin/unshare", "-rn"] if sys.platform == "linux" else []

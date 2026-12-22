@@ -42,9 +42,12 @@
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build.
+// The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
+// --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
+// (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
-// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash"}. It keeps no
+// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
 // made, given the same package, preset, size and sink, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
@@ -98,6 +101,7 @@
 #include "master.h"
 #include "preview.h"
 #include "palladion/daemon/cli/client.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/media/store.h"
@@ -331,7 +335,7 @@ std::string write_json(const cli::json::Value& v) {
 }
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
-  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height);
+  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str());
 }
 
 fs::path project_of(const fs::path& p) {
@@ -467,9 +471,10 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   if (!p) return kError;
   std::uint64_t made = 0, frames = 0;
   for (const cli::Picture::Chunk& k : p->chunks) made += k.made, frames += std::uint64_t(k.count);
-  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, \"package_hash\": %s}\n",
+  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, \"package_hash\": %s, \"renderer\": %s}\n",
               p->chunks.size(), (unsigned long long)made, (unsigned long long)frames, (unsigned long long)p->rendered,
-              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), escape(o.package_hash).c_str());
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), escape(o.package_hash).c_str(),
+              escape(p->renderer).c_str());
   return kOk;
 }
 

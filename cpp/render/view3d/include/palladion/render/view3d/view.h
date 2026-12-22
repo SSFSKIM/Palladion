@@ -44,12 +44,10 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
-// How a list of 9 to 32 links is ordered: its four samples one after another,
-// or all four at once. The bytes are the same. The list member that carries the
-// group's own name uses the device's sort.
+// How lists of 9 to 32 links are ordered: a list to a group and its four samples one after another (tail.slang), or four
+// lists to a group, each sorted once for the samples that see one order (tail_fours.slang). The bytes are the same. The
+// list member that carries the group's own name uses the device's sort. The second is not yet timed on Apple.
 enum class TailSort { Serial, Parallel };
-// Timed on the L4: all four at once takes 22 to 31% off whole 4K frames of
-// W-3d (#641). Not yet timed on Apple.
 inline TailSort device_tail_sort(gpu::DeviceClass cls) {
   return cls == gpu::DeviceClass::VulkanCore ? TailSort::Parallel : TailSort::Serial;
 }

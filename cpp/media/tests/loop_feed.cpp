@@ -12,15 +12,23 @@
 
 namespace palladion::media::loopfeed {
 
-Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation, bool repeats) : format_(format) {
-    gpu::DeviceOptions o;
-    o.validation = validation;
-    device_ = gpu::Device::create(o, &why_);
-    if (!device_) return;
+namespace {
+LoopEncoderOptions options(const VideoFormat& format, uint32_t ring, bool repeats) {
     LoopEncoderOptions e;
     e.format = format;
     e.ring = ring;
     e.repeats = repeats;
+    return e;
+}
+}  // namespace
+
+Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation, bool repeats)
+    : Feeder(options(format, ring, repeats), validation) {}
+Feeder::Feeder(const LoopEncoderOptions& e, bool validation) : format_(e.format) {
+    gpu::DeviceOptions o;
+    o.validation = validation;
+    device_ = gpu::Device::create(o, &why_);
+    if (!device_) return;
     encoder_ = createLoopEncoder(*device_, e, &why_);
     if (encoder_) why_.clear();
 }
@@ -32,7 +40,8 @@ Feeder::~Feeder() {
 
 uint32_t Feeder::errors() const { return uint32_t(device_->errorCount()); }
 
-// The frame, its rows padded as the encoder reads them, copied into the surface by the GPU and given.
+// The frame, its rows padded, copied into the surface by the GPU and given: into its one plane of bytes, or the luma and
+// the chroma rows each into their texture.
 bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> frame) {
     using namespace gpu;
     const std::shared_ptr<Surface> surface = sink_->surface(index);
@@ -41,11 +50,16 @@ bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> fram
     testing::Builder b;
     constexpr uint32_t kKey = 1;
     const uint32_t from = b.stream(bytes, kKey);
-    SlotDecl s;
-    s.own = Ownership::EncoderSurface, s.kind = SlotKind::Bytes, s.bytes = bytes;
-    const uint32_t to = b.add(s);
-    b.copy(from, to);
-    b.handOff({to});
+    std::vector<uint32_t> to;
+    for (uint32_t p = 0; p < surface->planes(); ++p) {
+        SlotDecl s;
+        s.own = Ownership::EncoderSurface, s.kind = surface->plane(p).kind;
+        if (s.kind == SlotKind::Bytes) s.bytes = bytes;
+        else s.texture = surface->plane(p).texture, s.texture.usage = kTexCopyDst;
+        to.push_back(b.add(s));
+        b.copy(from, to.back());
+    }
+    const uint32_t last = to.size() == 1 ? b.handOff({to[0]}) : b.handOff({to[0], to[1]});
     const PassGraph g = b.build();
 
     Reservation need = d.need(g);
@@ -58,10 +72,14 @@ bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> fram
         std::memcpy(into.data() + size_t(row) * pitch, frame.data() + size_t(row) * w, w);
     Bindings bind;
     bind.slots.resize(g.slots.size());
-    bind.slots[to].surface = surface;
+    for (uint32_t p = 0; p < to.size(); ++p) bind.slots[to[p]].surface = surface, bind.slots[to[p]].plane = p;
     const auto r = d.record(a.frame, g, bind);
     List* l = r->list(0);
-    if (!l || !l->copy(0, 0, 0, bytes) || !l->handOff(1) || !l->end()) return why_ = r->refusal(), false;
+    bool ok = l != nullptr;
+    for (uint32_t p = 0; ok && p < to.size(); ++p)
+        ok = surface->plane(p).kind == SlotKind::Bytes ? l->copy(p, 0, 0, bytes)
+                                                       : l->copy(p, p ? uint64_t(pitch) * h : 0, 0, 0, 0, pitch);
+    if (!ok || !l->handOff(last) || !l->end()) return why_ = r->refusal(), false;
     const SegmentRef ref{r, 0};
     const Serial at = d.submit({&ref, 1});
     if (!at || d.wait(at).outcome != Outcome::Completed) return why_ = "a frame's submission failed", false;
@@ -123,6 +141,7 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
         out.count = f < counts.size() ? counts[f] : 1;
         position += out.count;
         out.surface = free;
+        if (f < rows.size()) out.rows = rows[f];
         if (broken.empty()) sink->commit(out);
         if (std::string why = sink->failure(); !why.empty()) break;
     }

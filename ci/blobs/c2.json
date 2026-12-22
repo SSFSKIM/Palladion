@@ -1,0 +1,15 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "s2-illustrations.tar.gz",
+      "blob": "sha256:1bd68d64566135be280771c762037f86cf519a78057cd9cab393d2203a57e117",
+      "size": 10750858
+    },
+    {
+      "name": "resvg-0.51.0.tar.gz",
+      "blob": "sha256:ea1217acbbc07a5260ebf824503cb75d4080493485235cbe67f97e7921b076ba",
+      "size": 8944927
+    }
+  ]
+}

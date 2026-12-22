@@ -284,10 +284,11 @@ struct Frame {
   }
 };
 
-inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
-                              const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
-                              const Ask& ask, Frame& f) {
-  auto p = builtin_preset("preview", *reg);
+/// The preset that `ask` names, with `extra` tuning over its own.
+inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const Ask& ask,
+                      const std::vector<std::pair<std::string, A>>& extra, std::optional<ResolvedPreset>& out,
+                      std::shared_ptr<const schema::PresetSettingsT>* settings = nullptr) {
+  auto p = builtin_preset("preview", reg);
   ASSERT_TRUE(p);
   p->settings->output_width = ask.width;
   p->settings->output_height = ask.height;
@@ -303,26 +304,46 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   };
   if (ask.dispatch_ns) tune("dispatch_ns", ask.dispatch_ns);
   tune("unfused", !ask.fused);
+  for (const auto& [name, value] : extra) tune(name.c_str(), value);
   std::string why;
-  f.preset = resolve_preset(*p, *reg, d.deviceClass(), d.facts(), &why);
-  ASSERT_TRUE(f.preset) << why;
+  out = resolve_preset(*p, reg, d.deviceClass(), d.facts(), &why);
+  ASSERT_TRUE(out) << why;
+  if (settings) *settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
+}
+
+/// Every pixel may be an edge: the stored view needs no second attempt under that preset.
+inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPreset& preset, LocalCapacityTable& capacities) {
+  const std::string view = view_implementation(d.deviceClass(), CountLinks::Granted);
+  for (const std::string& member : {view, view + ".opaque"})
+    capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+}
+
+/// The frame's graph, what its nodes read and its capacities: everything before a plan.
+inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg,
+                        const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
+                        const Ask& ask, Frame& f) {
+  std::shared_ptr<const schema::PresetSettingsT> settings;
+  ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
   f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
+  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+  regions::Producers producers;
+  producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
+  producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
+  f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
+  learn_edges(d, ask, *f.preset, f.capacities);
+}
+
+inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
+                              const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
+                              const Ask& ask, Frame& f) {
+  ASSERT_NO_FATAL_FAILURE(build_frame(d, reg, desc, meshes, store, ask, f));
   f.canon = canonical(*f.built.graph);
   f.lowered = lower(f.canon.shape, *f.preset, *reg);
   ASSERT_TRUE(f.lowered.plan) << f.lowered.error;
-  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
-  regions::Producers producers;
-  producers.view = std::make_shared<const FrameData>(desc, *p->settings, resources, store);
-  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
-  producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
-  f.data = std::make_shared<const regions::FrameContext>(desc, *p->settings, resources, producers);
   f.resolver = std::make_unique<LocalResolver>(d, d.derivedBudget());
   f.resolver->policy = ask.store;
-  // Every pixel may be an edge: the stored view needs no second attempt.
-  const std::string view = view_implementation(d.deviceClass(), CountLinks::Granted);
-  for (const std::string& member : {view, view + ".opaque"})
-    f.capacities.learn({"engine.view3d", member, "edges", f.preset->key}, A(ask.width) * ask.height);
   f.ctx.graph = &*f.built.graph;
   f.ctx.canonical = &f.canon;
   f.ctx.plan = f.lowered.plan.get();

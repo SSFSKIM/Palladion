@@ -7,8 +7,15 @@ import statistics
 from collections import defaultdict
 from itertools import product
 
-POOLS = ("nodes", "edges", "tail32", "tail128", "tail512", "tail4096")
+POOLS = ("nodes", "edges", "tail32", "tail128", "tail512", "tail4096", "lists")
 ARMS = set(product(range(2), repeat=2))
+
+
+def _names(n):
+    """The pools of a row of n: the logs from before the short lists had a queue of their own have six."""
+    if n not in (len(POOLS) - 1, len(POOLS)):
+        raise ValueError("invalid per-step demand")
+    return POOLS[:n]
 
 
 def compare(first, before, after):
@@ -29,7 +36,8 @@ def _phase(first, n, frames, totals):
     if any(set(f) != ARMS or len({v["pools"] for v in f.values()}) != 1 for f in rows):
         raise ValueError("missing arm or inconsistent final demands")
     pools = {}
-    for name, series in zip(POOLS, zip(*(r[0, 0]["pools"] for r in rows), strict=True), strict=True):
+    names = _names(len(rows[0][0, 0]["pools"]))
+    for name, series in zip(names, zip(*(r[0, 0]["pools"] for r in rows), strict=True), strict=True):
         varying = len(set(series[1:])) > 1 and len(set(series[:-1])) > 1
         pools[name] = dict(active=sum(x > 0 for x in series), peak=max(series),
                            adjacent_r=statistics.correlation(series[1:], series[:-1]) if varying else None)
@@ -112,7 +120,7 @@ def accepted(log, frames):
         if key not in frames or key in result:
             raise ValueError("unexpected or duplicate accepted position")
         steps = list(map(tuple, _steps(raw)))
-        if len(steps) != 8 or any(len(step) != len(POOLS) or min(step) < 0 for step in steps):
+        if len(steps) != 8 or any(len(step) != len(_names(len(steps[0]))) or min(step) < 0 for step in steps):
             raise ValueError("invalid per-step demand")
         if tuple(map(max, zip(*steps))) != frames[key][0, 0]["pools"]:
             raise ValueError("accepted demand disagrees with summary")
@@ -131,7 +139,7 @@ def transfer_counts(small, large):
         raise ValueError("missing lower-resolution counterpart")
     pairs = [pair for frame in sorted(large) for pair in zip(small[frame], large[frame], strict=True)]
     pools = {}
-    for k, name in enumerate(POOLS):
+    for k, name in enumerate(_names(len(pairs[0][0]))):
         x, y = zip(*((a[k], b[k]) for a, b in pairs))
         pools[name] = dict(total_320=sum(x), total_4k=sum(y), peak_320=max(x), peak_4k=max(y),
                            ratio_of_totals=sum(y)/sum(x) if sum(x) else None,
@@ -164,7 +172,7 @@ def _paired(rows):
     for key in ("low", "high"):
         frames = {r["frame"]: r[key] for r in rows}
         for steps in frames.values():
-            if len(steps) != 8 or any(len(s) != len(POOLS) or
+            if len(steps) != 8 or any(len(s) != len(_names(len(steps[0]))) or
                                       any(type(n) is not int or n < 0 for n in s) for s in steps):
                 raise ValueError("invalid paired view")
         result.append(frames)
@@ -178,7 +186,7 @@ def predict(calibration, later):
     if low.keys() & {r["frame"] for r in calibration}:
         raise ValueError("calibration and later positions overlap")
     result = {}
-    for i, name in enumerate(POOLS):
+    for i, name in enumerate(rates):
         num, den = rates[name]["total_4k"], rates[name]["total_320"]
         pairs = [(a[i], b[i]) for f in low for a, b in zip(low[f], high[f], strict=True)]
         total = sum(y for x, y in pairs)

@@ -118,6 +118,7 @@
 #include <vector>
 
 #include "palladion/render/tier0/gpu_resolve.h"
+#include "palladion/render/tier0/thread_pool.h"
 #include "palladion/render/tier1/tier1.h"
 #include "palladion/rhi/preset.h"
 #include "palladion/rhi/rhi.h"
@@ -290,6 +291,10 @@ class FrameRenderer {
   ~FrameRenderer();
   FrameRenderer(const FrameRenderer&) = delete;
   FrameRenderer& operator=(const FrameRenderer&) = delete;
+
+  // The threads that build a frame's strips (FrameOptions::worker_threads). They are idle outside submit(), so the
+  // recording thread may give them its own work between calls.
+  tier0::ThreadPool& workers();
 
   Ticket submit(const FrameInput&);
   FrameOutput finish(Ticket);

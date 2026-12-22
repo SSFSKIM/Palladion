@@ -40,6 +40,7 @@ const char* name(HevcRefusal r) {
         case HevcRefusal::OrderFollowsTime: return "order follows time";
         case HevcRefusal::PictureBuffer: return "picture buffer";
         case HevcRefusal::Region: return "region";
+        case HevcRefusal::Strips: return "strips";
         case HevcRefusal::Output: return "output";
         case HevcRefusal::CallOrder: return "call order";
     }
@@ -58,17 +59,6 @@ constexpr uint8_t kStartCode[] = {0, 0, 0, 1};
 constexpr int64_t kMaxOrderDistance = 1 << 15;  // a reference picture set's
 constexpr uint32_t kSpacedOrderBits = 16;
 constexpr size_t kMaxConfigurations = 4;
-
-// The first NAL unit behind a start code at or after `from`; npos without one.
-size_t nextUnit(Bytes b, size_t from) {
-    for (size_t at = from + 2; at < b.size(); ++at) {
-        const void* one = std::memchr(b.data() + at, 1, b.size() - at);
-        if (!one) break;
-        at = size_t(static_cast<const uint8_t*>(one) - b.data());
-        if (!b[at - 1] && !b[at - 2]) return at + 1;
-    }
-    return std::string::npos;
-}
 
 // Picture order counts as a decoder derives them from the low bits a slice carries (8.3.1).
 struct OrderCounter {

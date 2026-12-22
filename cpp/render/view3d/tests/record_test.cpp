@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <set>
 
 #include "palladion/gpu/trace.h"
@@ -20,6 +21,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
@@ -251,7 +253,7 @@ struct Pools {
       rendered[k] = true;
       ASSERT_EQ(j.readbacks.size(), 1u);
       auto b = trace.bytes(rec, j.readbacks.front());
-      std::array<U, 26> report{};
+      std::array<U, 30> report{};
       ASSERT_GE(b.size(), sizeof report);
       // A correct dependency on view k is insufficient if the upload always
       // uses the first pose. Check the actual bytes the draw will consume.
@@ -283,7 +285,7 @@ struct Pools {
       }
       if (fault == Fault::Queue && replay) EXPECT_EQ(report[11], tickets);
       if (fault == Fault::Deferred) {
-        // Both large queues start at zero under 50 us. Only tail4096
+        // Both large queues start at zero under 30 us. Only tail4096
         // gets a request. Read the headers uploaded for every reissued view.
         EXPECT_EQ(report[19], 0u);
         EXPECT_EQ(report[23], replay ? 6u : 0u);
@@ -386,7 +388,7 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
       ASSERT_TRUE(record(instance, ui, *rec, d, ctx, &why)) << why;
       for (const auto& j : unit.judged) {
         ASSERT_EQ(j.readbacks.size(), 1u);
-        const std::array<U, 26> report{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
+        const std::array<U, 30> report{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
         auto b = trace.bytes(*rec, j.readbacks.front());
         ASSERT_GE(b.size(), sizeof report);
         std::memcpy(b.data(), report.data(), sizeof report);
@@ -461,6 +463,33 @@ TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
       EXPECT_EQ(verdict.overflows[0].capacity, 0u);
       EXPECT_EQ(verdict.overflows[0].demand, 3u);
     }
+  }
+}
+
+// A thread a pixel on Vulkan and one a sample on Apple, and the groups that record counts are the kernels' own.
+TEST(View3dRecord, TheOpaqueResolveStartsAThreadAPixelOnVulkanAlone) {
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_view3d(r);
+  const auto built = r.freeze();
+  using Group = std::array<U, 3>;
+  const std::tuple<gpu::DeviceClass, Group, Group> cases[] = {
+      {gpu::DeviceClass::VulkanCore, {abi::kPixelsSide, abi::kPixelsSide, 1}, {abi::kPixelsSide, abi::kPixelsSide, 1}},
+      {gpu::DeviceClass::AppleTile, {32, 1, 1}, {32, 1, 1}}};
+  for (const auto& [cls, whole, tiles] : cases) {
+    const std::string id = view_implementation(cls, CountLinks::Granted);
+    const auto* member = built->implementation("engine.view3d", id + ".opaque");
+    ASSERT_TRUE(member);
+    std::map<std::string, Group> got;
+    for (const auto& p : member->exec.pipelines)
+      if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) {
+        const auto e = std::ranges::find(c->module->entries, c->entry, &gpu::ShaderEntry::name);
+        ASSERT_NE(e, c->module->entries.end()) << c->entry;
+        got[c->label] = {e->threads[0], e->threads[1], e->threads[2]};
+      }
+    EXPECT_EQ(got["view3d.resolve.opaque"], whole) << gpu::className(cls);
+    EXPECT_EQ(got["view3d.resolve.opaque.tiles"], tiles) << gpu::className(cls);
   }
 }
 
@@ -778,7 +807,9 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
         }
         ++pages;
       }
-      EXPECT_EQ(pages, 3 + tickets);  // one page for each smaller class
+      // One page for each smaller class; the short lists' own pages follow.
+      const auto& lists = *std::ranges::find(work.sizes.counts, "lists", &Count::name);
+      EXPECT_EQ(pages, 3 + tickets + (lists.total + *lists.worst - 1) / *lists.worst);
       if (tickets) {
         EXPECT_GE(instance.over_bound_chunks, pages);
       }
@@ -796,8 +827,9 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
     const auto& work = cold.instance->works.at(point.work);
     // Synthetic guarded report for 97 stacks of 513 links; no shader
     // ran. Feed the actual ticket grant to the production judge.
-    std::array<U, 26> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
+    std::array<U, 30> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
     for (U i = 0; i < 4; ++i) data[11 + i * 4] = 2 * U(work.sizes.counts.at(i).total);
+    data[27] = 2 * 7200;  // the short lists' queue, empty
     ASSERT_LT(data[23], 2 * 97u);
     data[22] = data[23];
     data[24] = 2 * 97u - data[23];
@@ -958,8 +990,9 @@ TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
 
 TEST(CapacityForecast, OnlyCurrentOverTargetTicketsConsumeSlotBudget) {
   // At 100 us the smaller queues get 57, 8 and 1 cold tickets. There
-  // is room for those after the two pixel planes but no large ticket.
-  PoolLimits limits{57600, (57600 + 66) * 8, 100'000'000, 65535, true};
+  // is room for those and the short lists' 7200 after the two pixel
+  // planes but no large ticket.
+  PoolLimits limits{57600, (57600 + 66 + 7200) * 8, 100'000'000, 65535, true};
   const PoolLimits::Records counts{100, 3600, 0, 0, 0, 97};
   EXPECT_EQ(limits.active_pages()[3], 0u);
   EXPECT_TRUE(limits.fit(counts));  // the old 97 is ignored
@@ -977,12 +1010,12 @@ TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBou
   EXPECT_EQ(caps[0], 32768u);
   EXPECT_EQ(caps[1], 16384u);
   EXPECT_EQ(bounds.active_pages()[1], 693u);
-  EXPECT_TRUE(bounds.fit({32768, 16384, 40000, 30000, 1, 1}));
+  EXPECT_TRUE(bounds.fit({32768, 16384, 32800, 30000, 1, 1}));
   EXPECT_FALSE(bounds.fit({32769, 16384}));
   EXPECT_FALSE(bounds.fit({32768, 16385}));
-  EXPECT_FALSE(bounds.fit({32768, 16384, 40000, 35000, 1, 1}));
-  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets.
-  bounds.slot_bytes = (57600 + 1922) * 8;
+  EXPECT_FALSE(bounds.fit({32768, 16384, 32800, 35000, 1, 1}));
+  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets, and the short lists' 7200.
+  bounds.slot_bytes = (57600 + 1922 + 7200) * 8;
   EXPECT_TRUE(bounds.fit({100}));
   --bounds.slot_bytes;
   EXPECT_FALSE(bounds.fit({100}));
@@ -995,7 +1028,7 @@ TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBou
   // One ticket per page: the indirect arguments can exceed the
   // limit even when all tickets and both pixel planes fit.
   bounds.dispatch_limit = 1;
-  bounds.slot_bytes = (57600 + 4 * 40000) * 8;
+  bounds.slot_bytes = (57600 + 7200 + 4 * 40000) * 8;
   EXPECT_TRUE(bounds.fit({100, 0, 40000, 40000, 40000, 20000}));
   EXPECT_FALSE(bounds.fit({100, 0, 40000, 40000, 40000, 40000}));
 }
@@ -1309,7 +1342,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   if (tight) {
     auto limit = std::make_unique<schema::TuningEntryT>();
     limit->name = "dispatch_ns";
-    limit->value = 50'000;
+    limit->value = 30'000;
     preset->tuning->entries.push_back(std::move(limit));
   }
   const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = !edges_only});
@@ -1503,7 +1536,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // but carry view 0's opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
-                        sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
+                        sizeof(U) * view.words.size() + 30 * sizeof(U);  // seven guarded counters and diagnostics
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
                 (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
@@ -1529,7 +1562,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
                   << " draws=" << attempt.view_draws << " triangles=" << attempt.view_triangles
                   << " stream=" << attempt.view_stream_bytes << " charge=" << a.frame->reserved() << "\n";
 
-      if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 50'000'000, true));
+      if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 30'000'000, true));
       if (restart) {
         ASSERT_NO_FATAL_FAILURE(check_recycled(instance, *ctx.plan));
         if (replay && !edges_only) {
@@ -1770,7 +1803,7 @@ TEST(View3dRecord, APicksMergedViewsStayWithinTheJudgesCapacityLimit) {
   std::cout << "pick frames: at most " << most << " distinct capacities in a judged segment, of "
             << kMaxCapacitiesPerSegment << ", with up to " << merged << " views judged in the last segment\n";
   EXPECT_GT(merged, 8u);  // the sweep reached a segment judging many views
-  EXPECT_EQ(most, 6u);
+  EXPECT_EQ(most, 7u);
 }
 
 TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
@@ -1782,7 +1815,7 @@ TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
   ASSERT_TRUE(impl && impl->exec.judge);
   // Only 8 links fit. Request-counting still knows a 513-link stack
   // needs a tail4096 ticket, even if the cold target reserved none.
-  std::array<U, 26> data{64,64,(513 - 8) * 8,0, 0,16,0,0, 0,0};
+  std::array<U, 30> data{64,64,(513 - 8) * 8,0, 0,16,0,0, 0,0};
   // Edges from partial shallow lists are not a proven lower bound.
   // Even an overflow there must not poison the next fit.
   data[4] = 16;
@@ -1815,7 +1848,7 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   register_view3d(r);
   const auto* impl = r.implementation("engine.view3d", "abuf_px_cs");
   ASSERT_TRUE(impl && impl->exec.judge);
-  std::array<U, 26> data{80,80,24,0, 160,160,16,0, 5,0};
+  std::array<U, 30> data{80,80,24,0, 160,160,16,0, 5,0};
   const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
   auto v = impl->exec.judge(0, words);
   // Complementary coverage can erase every edge once the missing
@@ -1838,6 +1871,13 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   EXPECT_EQ(q.overflows[0].capacity, 2u);
   EXPECT_EQ(q.overflows[0].demand, 14u);
   data[12] = 0;
+  data[27] = 32;  // the short lists' queue: sixteen tickets of room, 21 asked for
+  data[28] = 10;
+  q = impl->exec.judge(0, words);
+  ASSERT_EQ(q.count, 1u);
+  EXPECT_EQ(q.overflows[0].capacity, 6u);
+  EXPECT_EQ(q.overflows[0].demand, 21u);
+  data[28] = 0;
   data[24] = 2;  // injected zero grant on Vulkan: not an Apple deferral
   q = impl->exec.judge(0, words);
   ASSERT_EQ(q.count, 1u);

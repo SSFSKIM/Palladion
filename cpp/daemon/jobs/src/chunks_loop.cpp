@@ -1,20 +1,25 @@
 // Chunks drawn by the frame loop (chunk_path.h; C12's plan, M3): the daemon's own gpu::Device, one engine a request, and
-// the loop's sinks. A daemon on this path never opens an rhi::Device (render_job.h, gpu()).
+// the loop's sinks. The present renderer's rhi::Device may stand beside it with memory of its own (render_job.h, gpu()).
 //
 // While an engine runs, nothing else allocates on its device. So a request loads the package's meshes and makes the
 // encoder's surfaces first, then makes the engine with what the budget has left, and lets it settle before it goes. The
 // device, its pipelines, the encoder's host and the last session stay for the next request.
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <future>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <utility>
 
 #include "chunk_path.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/today.h"
 #ifdef PLD_LOOP_ENCODER
@@ -22,6 +27,8 @@
 #endif
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
+#include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/frame/view_transform.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
@@ -38,11 +45,21 @@ using namespace std::chrono_literals;
 // An engine has nothing left to do once its jobs ended, so one that has not settled by then never will.
 constexpr auto kSettles = 60s;
 
-struct LoopGpu {
-  std::unique_ptr<gpu::Device> device;
+// What the frames of one 2D function are drawn with.
+struct Drawing {
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
-  std::shared_ptr<const graph::Pipelines> pipelines;        // the plain one's, from the first chunk on
+  // The plain one's by the groups a preset chose, being made since the first request for one, which is a plan: beside the
+  // frames' keys. Asked for by make(), before anything is drawn. The process's end waits for no thread of it
+  // (palladiond.cpp).
+  using Pipelines = std::shared_future<std::shared_ptr<const graph::Pipelines>>;
+  std::map<std::string, Pipelines> pipelines;
+};
+
+struct LoopGpu {
+  std::unique_ptr<gpu::Device> device;
+  std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
+  std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
   std::shared_ptr<media::LoopEncoder> encoder;
@@ -54,9 +71,39 @@ std::string setting(const char* name) {
   return v ? v : "";
 }
 
+// The folder under the first request's cache root for the pipelines of the daemons to come, made here. Every build's are in
+// it, since most of one build's are the last one's too; past the bound all go, and the next daemon compiles once more.
+// They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less.
+std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
+#ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
+  constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
+  if (cache_root.empty()) return {};
+  namespace fs = std::filesystem;
+  const fs::path dir = cache_root / "pipelines";
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  if (ec) return {};
+  std::uintmax_t bytes = 0;
+  std::vector<fs::path> files;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code gone;  // another daemon's, moved to its place meanwhile
+    if (const auto size = it->file_size(gone); !gone) bytes += size, files.push_back(it->path());
+  }
+  if (bytes > kBound)
+    for (const fs::path& f : files) fs::remove(f, ec);
+  return dir.string();
+#else
+  return {};
+#endif
+}
+
 // The daemon's one device on this path. Never destroyed, as gpu()'s is not: the process's end releases it.
-LoopGpu& loop_gpu() {
+LoopGpu& loop_state() {
   static LoopGpu& g = *new LoopGpu;
+  return g;
+}
+LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
+  LoopGpu& g = loop_state();
   if (g.device) return g;
   gpu::DeviceOptions o;
 #ifdef __APPLE__
@@ -66,19 +113,88 @@ LoopGpu& loop_gpu() {
 #endif
   // Part of a device's name. For the checks: the CPU's driver is taken only when it is asked for ("llvmpipe").
   o.adapter = setting("PALLADION_GPU_ADAPTER");
+  // A machine's cap on what the frames of a job may take, in MB, where others need the device's memory too.
+  if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
+    o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
+  o.pipelineCache = pipelines_folder(cache_root);
   std::string why;
   std::unique_ptr<gpu::Device> device = gpu::Device::create(o, &why);
-  if (!device) throw JobError("the frame loop has no device on this host: " + why);
+  if (!device) throw LoopRefusal("the frame loop has no device on this host: " + why);
+  end_at_once();  // palladiond.cpp says why
   const gpu::DeviceFacts& f = device->facts();
   std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
                gpu::backendName(f.backend), f.adapter.c_str(), f.driver.c_str(),
                device->validationState().on() ? "on" : "off");
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
-  g.registry = source::make_registry(device->deviceClass());
-  g.plain = source::add_kernels(*g.registry, std::make_shared<const render::exprnodes::Package>());
   g.device = std::move(device);
+  g.kept_in = o.pipelineCache;
   return g;
+}
+
+// The request's 2D function, by its name in make_registry's Parts.
+std::string overlay_of(const W::RenderSettings* s) {
+  const std::string asked = overlay_name(s);
+  return asked.empty() ? render::coverage2d::kGroup : asked;
+}
+
+// A registry names the epoch, so the frames and chunks of two functions never share a key.
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
+  if (const auto it = g.drawings.find(overlay); it != g.drawings.end()) return it->second;
+  // Not one of N5's members either: the epoch does not tell them apart.
+  if (overlay != ipc::kTodaysOverlay && overlay != render::coverage2d::kGroup)
+    throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + " names no 2D function: \"" +
+                   render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
+  source::Parts parts;
+  parts.overlay = overlay;
+  Drawing d;
+  d.registry = source::make_registry(g.device->deviceClass(), parts);
+  d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
+  return g.drawings.emplace(overlay, std::move(d)).first->second;
+}
+
+// Into the log: what the backend reported since it had counted `before` errors.
+void tell_errors(const gpu::Device& device, std::uint64_t before) {
+  int told = 0;
+  for (const gpu::Incident& i : device.errors(before).incidents)
+    if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
+}
+
+// A preset's pipelines: started, or started again where that failed. The driver's reason is in the log, since the request
+// that meets the failure may count its errors from after it.
+Drawing::Pipelines warm(LoopGpu& g, Drawing& by, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
+  std::string groups;
+  for (const auto& i : preset->table.implementations) groups += i->node + "=" + i->group + ";";
+  // Where they are there; null while they are made, or where that failed.
+  const auto made_by = [](const Drawing::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
+    if (p.wait_for(0s) == std::future_status::ready) try {
+        return p.get();
+      } catch (const std::exception&) {
+      }
+    return nullptr;
+  };
+  if (const auto it = by.pipelines.find(groups);
+      it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
+    return it->second;
+  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
+  for (const auto& [_, other] : by.pipelines)
+    if (!base) base = made_by(other);
+  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
+    const auto start = std::chrono::steady_clock::now();
+    const std::uint64_t before = g.device->errorCount();
+    try {
+      auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
+                   seconds_since(start), made->created());
+      tell_errors(*g.device, before);
+      if (!g.kept_in.empty() && !g.device->savePipelines())
+        std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
+      return made;
+    } catch (...) {
+      tell_errors(*g.device, before);
+      throw;
+    }
+  });
 }
 
 [[noreturn]] void end_daemon(const JobRequest& q, const std::string& why) {
@@ -87,9 +203,6 @@ LoopGpu& loop_gpu() {
   (*q.hung)(why);
   for (;;) std::this_thread::sleep_for(1h);  // the daemon ends with this thread still here
 }
-
-// The end of a refusal of what the present renderer does draw.
-constexpr const char* kElsewhere = "; without PALLADION_FRAME_PATH=loop the present renderer draws it";
 
 // The request's engine. However the request ends, its jobs end and settle first: no callback of the device's may reach an
 // engine that is gone.
@@ -162,18 +275,24 @@ class PartFiles {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), g_(loop_gpu()), errors_(g_.device->errorCount()) {
-    preset_ = preset_on(*g_.plain);
+  explicit LoopChunks(const ChunkAsk& a) : a_(a), g_(loop_gpu(a.q.roots.cache)), by_(drawing_of(g_, overlay_of(a.settings))),
+                                       errors_(g_.device->errorCount()) {
+    preset_ = preset_on(*by_.plain);
+    if (const std::string overlay = overlay_of(a.settings); preset_->group("engine.overlay2d") != overlay)
+      throw LoopRefusal("preset " + preset_name(a.settings) + " does not draw with the 2D function " + overlay);
     m_.format = video_format(a.package, *preset_->table.settings, a.job);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     const ir::Hash build = build_id(a.q);
-    m_.render_epoch = source::render_epoch(build, *g_.registry, *g_.device);
+    m_.render_epoch = source::render_epoch(build, *by_.registry, *g_.device);
     m_.preset_key = preset_->key;
-    m_.shader_pack = g_.registry->content_hash();
-    m_.colour_config = build;  // source::render_epoch says why
+    m_.shader_pack = by_.registry->content_hash();
+    // The configuration that the present renderer's names is the loop's too. Its colour code is the build's, which is in
+    // the epoch, and in engine_build where a chunk made elsewhere is judged.
+    m_.colour_config = render::frame::colour_configuration_hash();
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = m_.backend + " " + g_.device->facts().adapter;
     m_.shutter_steps = std::max(1u, preset_->table.settings->shutter_steps);
+    warm(g_, by_, preset_);
   }
 
   const ChunkMaker& maker() const override { return m_; }
@@ -182,20 +301,49 @@ class LoopChunks final : public ChunkPath {
   ChunkCounts draw(const ChunkOrder& order, ir::Diagnostics& d) override {
     if (order.cache_write)
       d.add(ir::code("FRAME_CACHE_UNUSED"), "the frame loop keeps no frames yet, so none was stored or looked up");
-    try {
-      return drawn(order);
-    } catch (const std::runtime_error& e) {
-#ifdef PLD_LOOP_ENCODER
-      g_.encoder.reset();  // one that failed takes no other stream
-      if (g_.host && !g_.host->opened().empty()) g_.host.reset();
-#endif
-      tell_errors();
-      const std::string why = e.what(), job = a_.job;
-      throw JobError(why.starts_with(job) ? why : job + ": " + why);
-    }
+    std::size_t whole = 0;
+    ChunkOrder counted = order;
+    counted.whole = [&](std::size_t i) { order.whole(i), ++whole; };
+    for (bool again = false;; again = true) try {
+        return drawn(counted);
+      } catch (const LoopRefusal& e) {
+        ended();
+        if (errors()) throw JobError(in_job(e.what()));  // something did fail
+        // It may be the daemon's own other renderer that holds the memory.
+        if (again || whole || !drop_present_renderers()) throw LoopRefusal(in_job(e.what()));
+        std::fprintf(stderr, "palladiond: the frame loop tries again without what the present renderer kept: %s\n", e.what());
+        for (ChunkFile& f : order.files) f.sources.clear();
+      } catch (const std::runtime_error& e) {
+        ended();
+        throw JobError(in_job(e.what()));
+      }
   }
 
  private:
+  // After a draw that did not end well.
+  void ended() {
+#ifdef PLD_LOOP_ENCODER
+    g_.encoder.reset();  // one that failed takes no other stream
+    if (g_.host && !g_.host->opened().empty()) g_.host.reset();
+#endif
+    tell_errors(*g_.device, errors_);
+  }
+  std::string in_job(const std::string& why) const { return why.starts_with(a_.job) ? why : std::string(a_.job) + ": " + why; }
+
+  // A job of the loop's that did not finish: refused where it asked for what the loop cannot make or never has the memory
+  // for, or the encoder never opened.
+  [[noreturn]] void not_drawn(const source::PreloadedStore& meshes, const loop::Engine& engine, loop::Failure failure,
+                              const std::string& why) const {
+    if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted() &&
+        !meshes.failed())
+      throw LoopRefusal(why);
+#ifdef PLD_LOOP_ENCODER
+    if (failure == loop::Failure::Sink && a_.sink == "hardware" && g_.encoder && !g_.encoder->opened().empty())
+      throw LoopRefusal(why);
+#endif
+    throw JobError(why);
+  }
+
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot& registry) const {
     const std::uint32_t w = a_.settings ? a_.settings->width() : 0, h = a_.settings ? a_.settings->height() : 0;
     const std::string name = preset_name(a_.settings);
@@ -204,7 +352,7 @@ class LoopChunks final : public ChunkPath {
         if (w && h) p.settings->output_width = w, p.settings->output_height = h;
       });
     } catch (const std::runtime_error& e) {
-      throw JobError("preset " + name + ": " + e.what());
+      throw LoopRefusal("preset " + name + ": " + e.what());
     }
   }
 
@@ -213,13 +361,13 @@ class LoopChunks final : public ChunkPath {
     std::string why;
     // Opens beside the plan: most of what a first session costs.
     if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, &why);
-    if (!g_.host) throw JobError(std::string(a_.job) + ": no hardware sink on this device: " + why);
+    if (!g_.host) throw LoopRefusal(std::string(a_.job) + ": no hardware sink on this device: " + why);
     media::LoopEncoderOptions o;
     o.format = m_.format;
     return media::streamSettings(o);
 #else
-    throw JobError(std::string(a_.job) + ": the frame loop has no hardware encoder on this platform yet; --sink readback "
-                   "makes a lossless video");
+    throw LoopRefusal(std::string(a_.job) + ": the frame loop has no hardware encoder on this platform yet; --sink readback "
+                      "makes a lossless video");
 #endif
   }
   // The loop's command line is the present sink's (cpp/media's readback_args.h), and so is its name.
@@ -230,11 +378,6 @@ class LoopChunks final : public ChunkPath {
     return media::streamSettings(o);
   }
 
-  void tell_errors() const {
-    int told = 0;
-    for (const gpu::Incident& i : g_.device->errors(errors_).incidents)
-      if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
-  }
   void refuse_on_errors() const {
     if (const std::uint32_t n = errors())
       throw JobError(std::string(a_.job) + ": the GPU backend reported " + std::to_string(n) +
@@ -267,26 +410,25 @@ class LoopChunks final : public ChunkPath {
     std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open_file(a_.package_file, said);
     if (!scene || scene->package_hash() != a_.package.container().package_hash)
       throw JobError("the package at " + a_.package_file.string() + " changed while it was read");
-    if (!g_.pipelines) {
-      const auto start = std::chrono::steady_clock::now();
-      g_.pipelines = source::warm_pipelines(*g_.plain, *g_.device);
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", g_.pipelines->size(),
-                   seconds_since(start));
-    }
+    const std::shared_ptr<const graph::Pipelines> pipelines = warm(g_, by_, preset_).get();  // throws what the compile threw
     Making out;
     out.store = std::make_shared<source::PreloadedStore>(*g_.device);
     try {
       out.store->load(*scene);
       out.engine.core.residentLimit = out.store->seal();
     } catch (const std::runtime_error& e) {
-      throw JobError(std::string(e.what()) + kElsewhere);
+      if (out.store->failed()) throw;
+      throw LoopRefusal(e.what());
     }
     out.workers = std::make_shared<source::SceneWorkers>(std::move(scene));
-    out.registry = g_.plain, out.preset = preset_, out.pipelines = g_.pipelines;
+    out.registry = by_.plain, out.preset = preset_, out.pipelines = pipelines;
     if (preset_->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !out.workers->formulas->surfaces().empty()) {
-      out.registry = source::add_kernels(*g_.registry, out.workers->formulas);
+      const auto start = std::chrono::steady_clock::now();
+      out.registry = source::add_kernels(*by_.registry, out.workers->formulas);
       out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
-      out.pipelines = source::warm_pipelines(*out.registry, *g_.device, g_.pipelines.get());
+      out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g_.device, pipelines.get());
+      std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
+                   seconds_since(start));
     }
     out.engine.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
     out.window = loop::defaultWindow(out.engine.poolThreads, 1);
@@ -347,7 +489,8 @@ class LoopChunks final : public ChunkPath {
       const loop::JobId id = run.add(job_of(by, s, sink));
       while (!run.engine.wait(id, 1h)) {}
       run.settle();
-      if (run.engine.failure(id) != loop::Failure::None) throw JobError(run.engine.failureText(id));
+      if (const loop::Failure f = run.engine.failure(id); f != loop::Failure::None)
+        not_drawn(*by.store, run.engine, f, run.engine.failureText(id));
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
         throw JobError("the readback sink failed: " + sink->failure());
       refuse_on_errors();
@@ -373,7 +516,7 @@ class LoopChunks final : public ChunkPath {
     };
     if (g_.encoder && !(same(g_.encoder->format()) && g_.encoder->ring() == session.ring)) g_.encoder.reset();
     if (!g_.encoder) g_.encoder = media::createLoopEncoder(*g_.device, session, &why);
-    if (!g_.encoder) throw JobError("no hardware sink on this device: " + why);
+    if (!g_.encoder) throw LoopRefusal("no hardware sink on this device: " + why);
 
     PartFiles parts(order.files);  // before the sink, which calls it until it has finished
     media::LoopEncoderSinkOptions o;
@@ -408,7 +551,7 @@ class LoopChunks final : public ChunkPath {
     take();
     const loop::Failure failure = run.engine.failure(id);
     if (failure != loop::Failure::None && !(stopped && failure == loop::Failure::Cancelled))
-      throw JobError(run.engine.failureText(id));
+      not_drawn(*by.store, run.engine, failure, run.engine.failureText(id));
     if (!sink->failure().empty()) throw JobError("the hardware sink failed: " + sink->failure());
     if (!stopped && made != order.files.size())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(order.files.size()) +
@@ -423,12 +566,30 @@ class LoopChunks final : public ChunkPath {
 
   const ChunkAsk a_;
   LoopGpu& g_;
+  Drawing& by_;
   const std::uint64_t errors_;
   std::shared_ptr<const graph::ResolvedPreset> preset_;
   ChunkMaker m_;
 };
 
 }  // namespace
+
+void drop_loop_memory() {
+  LoopGpu& g = loop_state();
+  if (!g.device) return;
+#ifdef PLD_LOOP_ENCODER
+  g.encoder.reset();  // and its ring of surfaces
+#endif
+  // Idle memory goes at once only for a lowered limit (gpu.h, Release).
+  const std::array<gpu::Budget*, 3> budgets{&g.device->frameBudget(), &g.device->derivedBudget(), &g.device->residentBudget()};
+  std::array<std::uint64_t, 3> limits;
+  for (std::size_t i = 0; i < budgets.size(); ++i) limits[i] = budgets[i]->limit(), budgets[i]->setLimit(1);
+  // The device's own thread may have the frees in hand: until they are done the memory is not another renderer's to take.
+  const auto until = std::chrono::steady_clock::now() + 1s;
+  while (g.device->reclaim(), g.device->outstanding().pendingFrees && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(1ms);
+  for (std::size_t i = 0; i < budgets.size(); ++i) budgets[i]->setLimit(limits[i]);
+}
 
 std::unique_ptr<ChunkPath> loop_chunks(const ChunkAsk& a) { return std::make_unique<LoopChunks>(a); }
 

@@ -1253,6 +1253,7 @@ public:
     std::vector<Allocation> allocs;
     std::vector<uint64_t> memIds;
     uint64_t charged = 0;
+    uint64_t importKey = 0;      // its entry in DeviceImpl::imports_ (0: its memory is the device's)
     FrameImpl* frame = nullptr;  // the frame holding it (Held, Bound, Finished)
     SegRef finisher;             // Bound or Finished: the segment with its hand-off
     Serial finishSerial = 0;
@@ -1873,6 +1874,7 @@ public:
     bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total);
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
+    bool savePipelines() override { return backend_->savePipelines(); }
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
@@ -1886,6 +1888,7 @@ public:
     void raiseUnscoped(Incident e) override;
     IncidentRead errors(uint64_t sinceId) const override;
     detail::SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) override;
+    detail::SurfaceAnswer importSurface(SurfaceImport) override;
     std::span<std::byte> slotBytes(Recording&, uint32_t slot) override;
 
     // Under the lock.
@@ -2900,6 +2903,7 @@ public:
     DeviceClass class_;
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
+    std::unordered_map<uint64_t, std::weak_ptr<SurfaceImpl>> imports_;  // surfaces over other APIs' memory, by its key
     std::map<Serial, std::unique_ptr<SubmissionState>> subs_;  // made and not yet delivered
     // Delivered completions (core.h, completions; gpu.h, Device::wait), in memory made once: the whole Completion of
     // the last kWindow serials at window_[serial % kWindow], and the last kFailures failures, oldest at failuresHead_.
@@ -2954,6 +2958,7 @@ public:
     Serial nextSerial_ = 1;
     Serial delivered_ = 0;  // every serial up to it has been delivered
     bool delivering_ = false;
+    std::thread::id deliverer_;  // the thread that delivers, while delivering_
     std::atomic<uint64_t> errors_{0};
     uint64_t memIds_ = 0;
     uint64_t recordingIds_ = 0;
@@ -4516,6 +4521,9 @@ SurfaceImpl::~SurfaceImpl() {
         DeviceLock l(dev_->m_);
         for (const Allocation& a : allocs) dev_->freeAlloc(a);
         dev_->surface_->credit(charged);
+        // Its entry, unless its memory has been imported again since its last reference went.
+        if (auto it = dev_->imports_.find(importKey); it != dev_->imports_.end() && it->second.expired())
+            dev_->imports_.erase(it);
     }
     dev_->m_.settle(d);
 }
@@ -5661,6 +5669,13 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
 //     the pools' idle chunks). Last, the backend stops naming the core.
 DeviceImpl::~DeviceImpl() {
     std::vector<Upload> queued;
+    {
+        // wait returns as soon as its submission is delivered, and the delivering thread lets go of the submission after
+        // that: the last handle of a recording, or of its frame, may still be that thread's. This device's own delivery
+        // alone is not waited for on its own thread; a callback of another device's waits as any thread does.
+        DeviceUniqueLock l(m_);
+        l.waitOn(cv_, [&] { return !delivering_ || deliverer_ == std::this_thread::get_id(); });
+    }
     {
         DeviceLock l(m_);
         const char* what = nullptr;
@@ -7573,6 +7588,7 @@ void DeviceImpl::pump() {
     DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
+    deliverer_ = std::this_thread::get_id();
     for (;;) {
         auto it = subs_.find(delivered_ + 1);
         if (it == subs_.end() || !it->second->finished) break;
@@ -7775,6 +7791,7 @@ void DeviceImpl::pump() {
         lastDeliveredAtNs_ = nowNs();
     }
     delivering_ = false;
+    cv_.notify_all();  // a close waits for it
 }
 
 void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {
@@ -8308,6 +8325,49 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
     for (const Allocation& a : made) sf->allocs.push_back(a), sf->memIds.push_back(nextMemId());
     sf->charged = total;
     leaveMaker(guard.entry, needplan::Exit::Published, 0);
+    out.surface = std::move(sf);
+    return out;
+}
+
+// Its textures made with no lock held, then charged and published in one hold: nothing is reserved meanwhile, so no
+// maker enters. What a refusal or a throw leaves goes with the surface that holds it, which has been charged nothing.
+detail::SurfaceAnswer DeviceImpl::importSurface(SurfaceImport in) {
+    detail::SurfaceAnswer out;
+    const uint64_t bytes = alignUpSat(in.bytes);
+    // Under the lock: answered with the live surface of this memory, or for want of the budget's room.
+    auto answered = [&] {
+        BudgetImpl* sb = surface_.get();
+        if (auto it = imports_.find(in.key); it != imports_.end()) out.surface = it->second.lock();
+        if (out.surface) return true;
+        if (!sb->everFits(bytes)) out.refused = TA::never();
+        else if (!sb->fits(bytes)) out.refused = roomWait(needplan::Obstacle::Budget, sb, bytes);
+        else return false;
+        return true;
+    };
+    {
+        DeviceLock l(m_);
+        if (answered()) return out;
+    }
+    auto sf = std::make_shared<SurfaceImpl>(this, std::move(in.planes), std::move(in.label));
+    sf->allocs.reserve(sf->planes_.size()), sf->memIds.reserve(sf->planes_.size());
+    for (size_t i = 0; i < sf->planes_.size(); ++i) {
+        Allocation a;
+        const std::string why = backend_->importPlane(in.object, i, sf->planes_[i].texture, a);
+        if (!why.empty()) {
+            out.refused = TA::never();
+            out.what = "surface '" + sf->label_ + "' plane " + std::to_string(i) + ": " + why;
+            return out;
+        }
+        a.kind = MemKind::Surface;
+        sf->allocs.push_back(a);
+    }
+    DeviceLock l(m_);
+    if (answered()) return out;  // imported by another call meanwhile, or its room taken
+    imports_[in.key] = sf;
+    sf->importKey = in.key;
+    for (size_t i = 0; i < sf->allocs.size(); ++i) sf->memIds.push_back(nextMemId());
+    surface_->charge(bytes);
+    sf->charged = bytes;
     out.surface = std::move(sf);
     return out;
 }

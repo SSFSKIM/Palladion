@@ -1,6 +1,7 @@
 // What a job of the frame loop needs beside its source and its sinks, made one way for everything that draws: the
 // daemon and the programs that measure and compare it, so that what is timed is what ships.
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -46,10 +47,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,
                                                          gpu::Device&,
                                                          const std::function<void(schema::PresetT&)>& change = {});
-// Every pipeline of the registry, compiled: the slow part, and the same for every preset. `base`: those of the registry
-// it was made from, taken as they are.
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&,
-                                                       const graph::Pipelines* base = nullptr);
+// Every pipeline a job of the preset can use, compiled: the slow part, and the same for two presets that choose the same
+// groups. `base`: a set of this device's whose pipelines are taken where it has them. On so many threads; 0 is as many as
+// help on the device's class and this host.
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
+                                                       gpu::Device&, const graph::Pipelines* base = nullptr,
+                                                       std::uint32_t threads = 0);
 
 // Whose frames these are. The registry's content is the shader pack, without a scene's kernels (make_registry's): a
 // surface's node holds its formula, and the engine's build the generator. The colour code has no hash of its own yet, so the

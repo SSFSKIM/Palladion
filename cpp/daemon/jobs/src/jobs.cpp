@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <random>
 #include <memory>
@@ -63,11 +62,23 @@ bool env_on(const char* name) {
 // Never destroyed: at exit the GPU driver's own teardown may already have run (the L4's
 // Vulkan driver segfaulted under a static Gpu's destructor), and the daemon is crash-only, so
 // the process's end releases the device.
+Gpu& present_gpu() {
+  static Gpu& g = *new Gpu;
+  return g;
+}
+
+bool drop_present_renderers() {
+  Gpu& g = present_gpu();
+  if (g.delegates.empty()) return false;
+  g.delegates.clear();
+  return true;
+}
+
 Gpu& gpu() {
   if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
     throw JobError("this daemon draws through the frame loop (PALLADION_FRAME_PATH=loop), which makes only the chunks of "
                    "a master so far: unset the variable for this command");
-  static Gpu& g = *new Gpu;
+  static Gpu& g = present_gpu();
   if (!g.device) {
 #ifdef __APPLE__
     const rhi::Backend backend = rhi::Backend::Metal;
@@ -142,11 +153,16 @@ std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
 
-// #360: an output of another aspect than the package's frame is refused from the request alone,
+std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
+
+// A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is refused from the request alone,
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
 // The delegate decides (output_matches_frame), and its render_frames holds callers that do not
 // come through here to the same check. An unknown preset is resolve_builtin's to refuse.
-void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg) {
+void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop) {
+  if (const std::string overlay = overlay_name(s); !by_loop && !overlay.empty() && overlay != ipc::kTodaysOverlay)
+    throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + ": the present renderer has one 2D function, " +
+                   ipc::kTodaysOverlay + "; another is the frame loop's to draw with");
   const std::string name = preset_name(s);
   const std::optional<std::array<std::uint32_t, 2>> size =
       dl::builtin_output_size(name, s ? s->width() : 0, s ? s->height() : 0);
@@ -166,6 +182,7 @@ rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
 }
 
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d) {
+  drop_loop_memory();  // one that is kept takes more as it draws, too
   const std::string key = preset.key.hex();
   auto it = std::find_if(g.delegates.begin(), g.delegates.end(), [&](const auto& e) { return e.first == key; });
   if (it != g.delegates.end()) {
@@ -566,7 +583,7 @@ JobReply render_job(const JobRequest& q) {
   }
   require_frames(*pkg, "render");
   const fs::path out = resolve(q, r.out(), "output directory");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
@@ -715,7 +732,7 @@ JobReply sheet_job(const JobRequest& q) {
                    " of " + std::to_string(r.cell_width()));
   const std::vector<std::int64_t> frames = named ? frames_of(r.frames(), *pkg) : spread(last - first + 1, cells, first);
 
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
@@ -767,7 +784,7 @@ JobReply sheet_job(const JobRequest& q) {
     fs::remove(sidecar, ec);
     if (ec) throw JobError("removing the old " + sidecar.string() + ": " + ec.message());
   }
-  write(out, encode_png(sheet, sw, sh, 3));
+  write(out, encode_png(sheet, sw, sh, 3, &delegate.workers()));
   std::string cells_json;
   const auto& grid = pkg->evaluator().grid();
   for (std::uint32_t k = 0; k < cells; ++k) {
@@ -824,7 +841,7 @@ JobReply encode_job(const JobRequest& q) {
   const std::string sink_kind = r.sink() && r.sink()->size() ? r.sink()->str() : "hardware";
   if (sink_kind != "hardware" && sink_kind != "readback" && sink_kind != "nv12")
     throw JobError("encode: sink " + sink_kind + " is not \"hardware\", \"readback\" or \"nv12\"");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
@@ -999,13 +1016,12 @@ JobReply frame_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const fs::path out = resolve(q, r.out(), "PNG");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
   const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
-  std::vector<std::uint8_t> png;
   ir::Hash frame_key, render_key;
   std::string source;
   std::uint32_t width = 0, height = 0;
@@ -1017,7 +1033,10 @@ JobReply frame_job(const JobRequest& q) {
       const render::frame::CpuFrame& px = f.pixels();
       width = px.width;
       height = px.height;
-      png = encode_png(px.rgba8, px.width, px.height, 4);
+      // The picture is what the job is asked for, so it is written before the frame's cache entry, which takes longer
+      // to compress than to draw; the reply still waits for the entry. pixels() has thrown if a submission the frame
+      // depends on failed. After any other backend error nothing is written, and the job is refused below.
+      if (backend_errors(g) == errors) write(out, encode_png(px.rgba8, px.width, px.height, 4, &delegate.workers()));
       frame_key = f.frame_key;
       render_key = f.render_key;
       source = source_name(f);
@@ -1032,7 +1051,6 @@ JobReply frame_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "frame");
   report_store_errors(stats, d);
-  write(out, png);
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fk = fbb.CreateString(frame_key.hex());
@@ -1080,7 +1098,7 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   // The preset is resolved for this device without building a renderer: keys render nothing.
   const W::RenderSettings* s = r.settings();
@@ -1221,7 +1239,7 @@ JobReply pick_job(const JobRequest& q) {
     throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
                    std::to_string(pkg->frame_count() - 1) + ")");
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
@@ -1315,9 +1333,10 @@ JobReply blobs_job(const JobRequest& q) {
   std::vector<std::uint8_t> bytes;
   {
     const fs::path path = resolve(q, r.package(), "package");
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw JobError("cannot read the package " + path.string());
-    bytes.assign(std::istreambuf_iterator<char>(in), {});
+    std::string error;
+    std::optional<std::vector<std::uint8_t>> read = ir::read_file(path, error);
+    if (!read) throw JobError("cannot read the package " + path.string());
+    bytes = std::move(*read);
     // Full: a built container whose package hash describes its IR, as the other readers require.
     c = ir::parse_container(bytes, ir::Verify::Full, d);
     if (c && !c->built()) {

@@ -3,8 +3,10 @@
 **Question (2026-12-22):** the engine blurs by averaging eight sharp instants, which read as eight ghosts. How few 3D
 views, each blurred along its own motion, look like a long exposure?
 
-**Answer: two, with the lookup below and a second layer, over a shutter open for half a frame.** Everything here is the
-CPU's work: pictures, errors and read counts. No GPU time has been measured with it.
+**Answer: two, with the lookup below and a second layer.** Fast things leave one smooth sweep instead of eight bands. Edges
+that move by only a pixel or two step slightly more than with eight steps, unless each view has 8 samples a pixel.
+Everything here is the CPU's work: pictures, errors and read counts, with the shutter open for half a frame unless said
+otherwise.
 
 ## The lookup
 
@@ -14,81 +16,96 @@ view's instant, the surface at `x` is the pixel `q` with `q + f v(q) = x`, the n
 
 - **Views** lie in the middle of equal parts of the shutter. Their motion comes from the scene's own matrices at the ends
   of each part: K views need K + 1 instants.
-- **Motions to try:** each 16-px tile lists up to 8 motions, at least 2 px apart, of the tiles that can reach it. A search
-  starts from each, and from what it found at the sub-instant before, and repeats `q = x - f v(q)` until it holds still.
-- **Sub-instants:** one every 2.5 px of the tile's longest motion, at least 4, evenly spaced. A tile with less than 1 px of
-  motion copies its pixel; one that lists a single motion needs no search.
+- **A margin** round each view, for what comes in from outside the picture: 48 px at 1080p here. A view needs half the
+  longest motion over its part of the shutter.
+- **Still tiles** (16 px; under 0.02 px of motion in every view) are view 0's pixels, so a held shot does not change when
+  something else starts to move.
+- **Motions to try:** each other tile lists up to 8, at least 2 px apart, of the tiles that can reach it. A search starts
+  from each, and from what it found at the sub-instant before, and repeats `q = x - f v(q)` until it holds still.
+- **No search** where a tile lists one motion and every tile its reads can land in holds only that motion.
+- **Sub-instants:** one every 2.5 px of the tile's longest motion, at least 4 a view, evenly spaced.
 - **Hidden in this view:** ask the others, nearest in time first. Hidden in all: the second layer, if what lies beside the
   hiding object is farther away than it; else the light beside it.
 - **The second layer** is view 0's opaque surfaces drawn again, each pixel without the object nearest there.
 - **Transparent surfaces** are a layer of their own with their own motion, put over the solid one at each sub-instant.
-- **An overlay** goes over the light at each sub-instant, so the root spec's "Correlated resolve across the shutter" holds
-  as written.
+- **An overlay** goes over the light at each sub-instant, so it stays matched to the light across the shutter.
 
 ## Error
 
-RMS in 8-bit codes over the pixels in motion, against 128 instants. 1080p, half-frame shutter, `2.5,8,2,0,4,0`. `+`: with
-the second layer.
+RMS in 8-bit codes against 128 instants whose samples together fill each pixel, over the pixels that differ from one
+instant's picture. 1080p, `2.5,8,2,0,4,0`. `+`: with the second layer.
 
-| frame (longest motion) | 8 steps | 16 steps | game filter, K=2 | K=1 | K=2 | **K=2+** | K=3 | K=4 |
+| frame (longest motion) | 8 steps | 32 steps | game filter, K=2 | K=1+ | K=2 | **K=2+** | K=3 | K=4 |
 |---|---|---|---|---|---|---|---|---|
-| flight 14, cube (69 px) | 4.57 | 1.98 | 8.33 | 0.90 | 0.76 | **0.77** | 0.78 | 0.94 |
-| flight 18, cube over boxes (53) | 3.38 | 1.42 | 6.48 | 5.67 | 3.85 | **1.31** | 3.28 | 1.93 |
-| flight 22, the same, slower (21) | 2.47 | 0.86 | 6.20 | 3.66 | 1.63 | **1.65** | 1.22 | 1.32 |
-| flight 44, tumbling (87) | 3.67 | 1.52 | 7.64 | 3.55 | 1.94 | **1.94** | 1.36 | 1.17 |
-| flight 50, tumbling (41) | 3.85 | 1.45 | 8.36 | 11.87 | 3.81 | **3.81** | 2.27 | 2.23 |
-| flight 74, glass (83) | 2.46 | 1.07 | 8.01 | 0.36 | 0.36 | **0.36** | 0.39 | 0.31 |
-| flight 104, thin legs over glass (81) | 2.95 | 1.32 | 9.72 | 3.23 | 1.20 | **1.05** | 0.99 | 0.75 |
-| flight 106, thin legs (79) | 4.66 | 1.83 | 10.16 | 3.98 | 1.15 | **1.15** | 0.96 | 0.94 |
-| flight 110, the same, slower (42) | 2.96 | 0.97 | 6.70 | 8.87 | 1.89 | **1.81** | 1.13 | 1.07 |
-| Classroom, 13 frames (2–136) | 0.46–1.14 | 0.22–0.43 | 1.49–3.21 | 1.45–2.98 | 0.98–1.84 | **0.98–1.84** | 0.92–1.22 | 0.79–1.05 |
+| flight 14, cube (69 px) | 5.78 | 4.06 | 8.59 | 4.12 | 4.08 | **4.08** | 4.08 | 4.11 |
+| flight 18, cube over boxes (53) | 5.69 | 4.89 | 7.44 | 5.13 | 5.90 | **4.97** | 5.64 | 5.15 |
+| flight 22, the same, slower (21) | 6.64 | 6.37 | 7.92 | 6.59 | 6.49 | **6.49** | 6.43 | 6.44 |
+| flight 44, tumbling (88) | 5.54 | 4.51 | 8.03 | 5.05 | 4.80 | **4.80** | 4.65 | 4.60 |
+| flight 50, tumbling (41) | 6.44 | 5.66 | 8.85 | 11.23 | 6.44 | **6.44** | 5.93 | 5.91 |
+| flight 74, glass (83) | 4.54 | 3.96 | 8.30 | 3.96 | 3.96 | **3.96** | 3.96 | 3.96 |
+| flight 104, thin legs over glass (81) | 3.80 | 2.56 | 9.71 | 3.12 | 2.76 | **2.70** | 2.68 | 2.61 |
+| flight 106, thin legs (79) | 5.14 | 2.60 | 10.06 | 2.96 | 2.77 | **2.77** | 2.67 | 2.67 |
+| flight 110, the same, slower (42) | 4.22 | 3.21 | 7.02 | 4.08 | 3.66 | **3.61** | 3.37 | 3.35 |
+| Classroom, 13 frames (3–151) | 0.69–2.04 | 0.27–1.99 | 1.49–3.30 | 1.47–2.99 | 1.00–2.45 | **1.01–2.45** | 0.94–2.20 | 0.82–2.15 |
 
-- **Classroom's rows measure edge smoothing more than blur.** Eight steps have 32 samples a pixel, two views 8. At 2 px of
-  motion two views equal two plain steps. At 4K two views are below eight steps on frames 90 and 110 and above on 38.
-- **One view is not enough:** what turns, and what is hidden, has no other view to ask.
+**Every frame of both shots** (`CLIP=1`), which is the check to keep: frames picked by hand hid three defects that this
+found or would have found (a tile that skipped its search, things that enter the picture, slow motion).
+
+| | 8 steps, mean | K=2+, mean | K=2+ worse in | K=2+, 8 samples a view |
+|---|---|---|---|---|
+| flight, 120 frames | 7.25 | 6.99 | 25 frames, by at most 1.3 | 2.98, never worse |
+| Classroom, 120 frames | 1.73 | 2.09 | 90 frames, mostly by 0.05 to 0.7; 114–119 by 1.8 to 2.9 | on 25–119, 1.27 against 1.18 with eight steps; 115–119 by 1.7 to 2.3 |
+
+- **What is left is edge smoothing.** Eight steps have 32 samples a pixel, two views 8, and where nothing moves both have
+  the same four. That floor is why no arm goes below 4 on the cube. Reading between pixels also softens an edge that
+  moves by about a pixel, by up to some 12 codes; reading the nearest pixel hides motion of under half a pixel instead.
+- **One view is not enough** for what turns (flight 50).
 - **The game filter** (McGuire 2012, Guertin 2014) shows plateaus at the blur's ends and grain, at every K.
-- **What is left at K=2+:** a face that turns out of sight between the views (flight 50) has a slightly ragged edge, and
-  there are faint one-pixel dashes behind the thin legs.
+- **To be seen at K=2+ if one looks for it:** faint one-pixel dashes in glass behind thin legs.
 
-FULL_SHUTTER
+**A shutter open for the whole frame,** each arm against its own truth, on the same frames: flight 3.77–6.25 with eight
+steps, 2.55–6.48 with K=2+, which is worse only on the tumbling cube in frame 50 (6.48 against 5.25). Classroom 0.75–1.56
+and 0.76–2.07.
 
 ## Reads
 
 Per pixel at 3840x2160, K=2 without the second layer, `5,8,4,0,4,0` (5 px apart). Kinds are shares of the picture.
 
-| | copied | one motion | searched | motion reads | colour reads |
+| | still | one motion | searched | motion reads | colour reads |
 |---|---|---|---|---|---|
-| Classroom 38 | 20.3% | 72.9% | 6.9% | 2.5 | 5.9 |
-| Classroom 90 | 0.9% | 87.8% | 11.3% | 4.9 | 9.7 |
-| Classroom 110 | 0.3% | 93.1% | 6.5% | 7.5 | 9.9 |
-| flight 104 | 95.1% | 0.5% | 4.3% | 6.4 | 4.0 |
+| Classroom 38 | 0.9% | 91.9% | 7.2% | 2.9 | 7.9 |
+| Classroom 90 | 0.0% | 88.0% | 12.0% | 5.0 | 9.9 |
+| Classroom 110 | 0.0% | 93.4% | 6.6% | 7.2 | 10.0 |
+| flight 104 | 94.5% | 1.1% | 4.5% | 6.7 | 3.1 |
 
-The tile lists take one more pass over each view's motion, not counted. A view stores 8 bytes a pixel and layer beside its
+The tile lists take one more pass over each view's motion, not counted. A view keeps 8 bytes a pixel and layer beside its
 colour (motion as two half floats, nearness as a float) until the frame is composited.
 
 ## A label that travels with an object
 
-An opaque label pinned to the fast cube's outline (`LABEL=6`), error over the pixels it touches:
+An opaque label pinned to the fast cube's outline (`LABEL=6`), error over the pixels it touches, against 128 instants with
+a step's own samples:
 
 | | flight 14 | 18 | 22 |
 |---|---|---|---|
-| truth, the overlay linked per pixel and not per 3D sample | 0.03 | 0.06 | 0.02 |
+| truth, the overlay matched per pixel and not per 3D sample | 0.03 | 0.06 | 0.02 |
 | 8 plain steps | 4.85 | 4.68 | 2.66 |
-| K=2, the label at every sub-instant | 1.08 | 1.71 | 1.63 |
-| K=2, the label at 8 instants | 5.17 | 5.05 | 3.64 |
-| each view blurred first, then the label at 32 instants over it | 1.56 | 2.60 | 0.49 |
+| K=2, the label at every sub-instant | 1.08 | 1.71 | 1.64 |
+| K=2, the label at 8 instants | 5.17 | 5.05 | 3.71 |
+| each view blurred first, then the label at 32 instants over it | 1.56 | 2.60 | 0.87 |
 
-The link to each 3D sample inside a pixel is lost where the lookup runs, and is worth nothing there. The label needs as
-many states as the light has sub-instants, or it shows its own ghosts.
+The label needs about as many states as the light has sub-instants, or it shows its own ghosts.
 
 ## Tried and dropped
 
 - **Views at the shutter's two ends** (the last setting, `1`), to show what an object uncovers: streaks behind the thin
   legs and dirt on the tumbling cube. The second layer does it better.
-- **Sub-instants jittered from pixel to pixel:** grain, and a larger error at every setting.
+- **Sub-instants jittered from pixel to pixel** (the fourth setting): grain, and a larger error.
+- **The views' samples at different places of a pixel,** for 8 in all: shifted by 1/16 px each way, two views beat eight steps on all
+  eight flight frames tried, but a still edge then changes when something starts to move. With view 0 unshifted, taking view 1's
+  shift out again blurs as much as the samples gain.
 - **The second layer for every hidden place:** a turning object's new face got the background.
-- **Fewer motions a tile:** two do as well as four, except on what tumbles (flight 50, 1 px apart: 6.89 with two, 5.07 with
-  four, 3.58 with eight).
+- **Fewer motions a tile:** two do as well as four, except on what tumbles.
 
 ## Is the rasterizer the engine's?
 
@@ -104,7 +121,8 @@ pld-motion-blur flight.pldn 1920 1080 16 2.5,8,2,0,4,0 0.5 OUT- 14 18 50 104
 python perf/tools/motionblur/crops.py sheet.png OUT-18- 680 420 300 260 3 2 truth steps8 trace2 trace2+
 ```
 
-The settings are: px between sub-instants, motions a tile, px between two motions, jitter, fewest sub-instants, views at
-the ends. Then the shutter, 0.5 or 1 frame. `LABEL=<draw>` scores the label, `CLIP=1` draws only what a clip shows. `flight`
-is 120 frames, a second each of a cube, a tumbling cube, glass, and a table; `classroom` is the shipped scene with a
-4-second move.
+The settings are: px between sub-instants, motions a tile, px between two motions, jitter, fewest sub-instants a view,
+views at the ends. Then the shutter, 0.5 or 1 frame. In the environment: `CLIP=1` draws only what a clip shows, `SAMPLES`
+is 4, 8 or 16 a view, `MARGIN` and `STILL` are in px, `NEAREST=1` reads one pixel, `FOUR_PLACES=1` gives the truth a step's
+own samples, `LABEL=<draw>` scores the label. `flight` is 120 frames, a second each of a cube, a tumbling cube, glass, and
+a table; `classroom` is the shipped scene with a 4-second move.

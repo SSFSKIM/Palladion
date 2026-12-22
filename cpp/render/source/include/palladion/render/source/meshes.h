@@ -2,6 +2,7 @@
 // allocate there, so the store takes no more once sealed, and evicts nothing: a package whose meshes do not fit is
 // refused before a frame is drawn. A store that serves a loop as it runs comes later (the plan's NX9).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -27,12 +28,16 @@ class PreloadedStore final : public loop::ResidentStore {
   // Takes no more. What is left for the engine's own (EngineOptions::core.residentLimit), never 0, which there would
   // mean the whole device's; throws where nothing is left, or an upload failed.
   std::uint64_t seal();
+  // Whether an upload failed, or a mesh was asked for that load() did not find. Otherwise what load() or seal() threw says
+  // that the scene's meshes are not ones the device can hold.
+  bool failed() const { return failed_; }
 
  private:
   struct Entry;
   gpu::Device& device_;
   bool sealed_ = false;
   std::uint64_t asked_ = 0;   // the bytes of everything asked for
+  std::atomic<bool> failed_ = false;
   std::string full_;          // the first refusal for want of room; from then on requests are only measured
   std::map<std::tuple<ir::Hash, std::string, std::uint32_t>, std::shared_ptr<Entry>> entries_;
 };

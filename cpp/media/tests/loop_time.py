@@ -6,11 +6,12 @@ each, at each size, in blocks that alternate which path goes first: a daemon sta
 then the same video again (`again`). No frame or chunk is kept between the two (--no-cache), and only one daemon is alive.
 
     tools/env python3 cpp/media/tests/loop_time.py --out DIR [--blocks 3] [--presets master-1080p,master-4k]
-        [--packages film,shot,titled] [--cold-driver]
+        [--packages film,shot,titled] [--cold-driver] [--kept-pipelines]
 
 A package made beforehand goes in as NAME=FILE.pldn (perf/c11/film.py's eleven minutes: long=film.pldn).
---cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. Under a host hold: it
-takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
+--cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. --kept-pipelines
+gives all daemons one cache directory, as a user's have, so that the loop's but the first find their pipelines there. Under
+a host hold: it takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
 command's wall time, the plan's and the jobs' own seconds, and the frames drawn beside the frames of the video.
 """
 
@@ -75,6 +76,7 @@ def main() -> int:
     ap.add_argument("--presets", default=",".join(PRESETS))
     ap.add_argument("--packages", default="film,shot,titled")
     ap.add_argument("--cold-driver", action="store_true")
+    ap.add_argument("--kept-pipelines", action="store_true")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="pld-loop-time-"))
@@ -88,7 +90,7 @@ def main() -> int:
                     for path in ("present", "loop") if block % 2 == 0 else ("loop", "present"):
                         runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
                         env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
-                               "PALLADION_CACHE_DIR": str(runtime / "cache")}
+                               "PALLADION_CACHE_DIR": str((scratch if a.kept_pipelines else runtime) / "cache")}
                         if path == "loop":
                             env["PALLADION_FRAME_PATH"] = "loop"
                         if a.cold_driver:
@@ -119,7 +121,8 @@ def main() -> int:
                             shutil.rmtree(runtime, ignore_errors=True)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-        (a.out / "loop-time.json").write_text(json.dumps({"cold_driver": a.cold_driver, "rows": rows}, indent=1) + "\n")
+        told = {"cold_driver": a.cold_driver, "kept_pipelines": a.kept_pipelines, "rows": rows}
+        (a.out / "loop-time.json").write_text(json.dumps(told, indent=1) + "\n")
     print("\nmedian wall seconds (jobs' own), frames drawn of the video's")
     for key in dict.fromkeys((r["preset"], r["package"], r["turn"]) for r in rows):
         line = []

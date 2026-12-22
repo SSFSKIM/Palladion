@@ -187,6 +187,11 @@ bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 // `test.pause_store` and `test.throwing_verifier` (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
 
+// Called by a job that leaves behind what no static destructor or library's own exit may meet: the daemon then ends by
+// _Exit, waiting for nobody. From any thread.
+void end_at_once() noexcept;
+bool ends_at_once() noexcept;
+
 // Self-registration of linked job libraries (PALLADION_DAEMON_JOBS).
 using JobRegistrar = void (*)(JobRegistry&);
 int add_registrar(JobRegistrar registrar) noexcept;

@@ -1,0 +1,21 @@
+# C2's jobs (docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md, M4). The crate's own tests run in `unit`.
+
+[[job]]
+# SVG import on real files: S2's 880 illustrations (blobs, mixed licences, never committed) and resvg 0.51.0's own
+# suite. Each is imported and written back as plain SVG, and the unpatched resvg draws both: at most 20 pixels may
+# differ by more than 2 codes, except in the files compare/known.tsv lists with their reasons. The illustrations
+# are read a second time too, and every element and use must be where that reading puts it. Under two minutes, most
+# of it compiling. In no group: nothing links the import yet, so for a change to
+# rust/palladion_vector/src/svg or vendor/usvg run `svg-import-identity` by name, which runs this one first.
+name = "svg-import"
+hosts = ["mac", "l4"]
+blobs = "ci/blobs/c2.json"
+run = 'CARGO_TARGET_DIR="$PWD/build/svg-import" rust/palladion_vector/compare/check.sh "$PALLADION_GATE_BLOBS/s2-illustrations.tar.gz" "$PALLADION_GATE_BLOBS/resvg-0.51.0.tar.gz" "$PALLADION_ARTIFACTS"'
+timeout = 20
+
+[[job]]
+# Both hosts write the same bytes: an import is baked into a package.
+name = "svg-import-identity"
+hosts = ["cross"]
+consumes = [{ job = "svg-import", hosts = ["mac", "l4"] }]
+run = 'cmp "$PALLADION_GATE_INPUTS/svg-import/mac/written.sha256" "$PALLADION_GATE_INPUTS/svg-import/l4/written.sha256"'
