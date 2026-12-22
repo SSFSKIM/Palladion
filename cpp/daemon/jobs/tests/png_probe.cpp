@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
   const auto n = [&](int i) { return std::uint32_t(std::strtoul(argv[i], nullptr, 10)); };
   std::vector<double> ms;
   std::vector<std::uint8_t> png;
-  for (std::uint32_t k = 0, r = argc > 6 ? n(6) : 1; k < r; ++k) {
+  for (std::uint32_t k = 0, r = argc > 6 ? std::max(1u, n(6)) : 1; k < r; ++k) {
     const auto t0 = std::chrono::steady_clock::now();
     png = palladion::daemon::jobs::encode_png(raw, n(2), n(3), n(4));
     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());

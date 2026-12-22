@@ -155,6 +155,8 @@ void match(Bits& bits, std::size_t n, std::uint64_t distance_code) {
 }
 
 void chunk_end(std::vector<std::uint8_t>& out, std::size_t type_at) {
+  // A chunk holds 2^31 - 1 bytes. Past about 477 million pixels of noise the picture does not fit its one IDAT.
+  if (out.size() - type_at - 4 > 0x7FFFFFFFu) throw std::length_error("encode_png: the picture is too large for a PNG chunk");
   const std::uint32_t n = std::uint32_t(out.size() - type_at - 4);
   for (std::size_t i = 0; i < 4; ++i) out[type_at - 4 + i] = std::uint8_t(n >> (24 - 8 * i));
   be32(out, crc32(std::span(out).subspan(type_at)));
