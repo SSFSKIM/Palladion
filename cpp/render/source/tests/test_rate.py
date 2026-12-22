@@ -134,7 +134,7 @@ class RateTest(unittest.TestCase):
         self.assertIsNone(absent.over(dict(began_ns=now, elapsed_ns=1)))
 
     def test_overview_reads_without_a_figure(self):
-        sample = dict(cpu_by_thread=None, clocks=None, driver_allocations_per_frame=0., fps=83.2, retries=0)
+        sample = dict(cpu_by_thread=None, clocks=None, driver_allocations_per_frame=0., fps=83.2, steady_fps=84., retries=0)
         line = rate.overview("legacy", dict(hash="h"), [sample] * 3, dict(fps=82., gpu_ms_per_frame=12.2, bracket_fraction=.9))
         self.assertEqual((line["arm"], line["units"], line["fps"], line["GPU busy %"]), ("legacy", None, 83.2, 90.))
         text = rate.table([line, dict(line, arm="regions-16x4", units="1")])
