@@ -9,7 +9,10 @@ struct FusedBytesPush {
     float* tables;
     uint4* samples;
     uint4* overlay;
-    VideoRows rows;
+    float4 yRow;
+    float4 cbRow;
+    float2 crRest;
+    uint4* overlayTiles;
     uint extent;
     uint chunk;
     uint stride;      // words from one luma row to the next (csFusedBlocks)
@@ -34,8 +37,14 @@ void fusedRgba8(uint3 t) {
 void fusedBlocks(uint3 t) {
     const uint2 e = even();
     if (t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
+    const uint pair = low(g.chunk) + t.y;
+    float3 linear;
+    if (flatAt(uint2(t.x * 4u, pair * 2u), linear)) {
+        nv12Flat(linear, videoRows(), g.bytes, g.stride, e.y * g.stride, pair, t.x);
+        return;
+    }
     const Composed picture = {};
-    nv12Block(picture, source(), g.rows, g.bytes, g.stride, e.y * g.stride, low(g.chunk) + t.y, t.x);
+    nv12Block(picture, source(), videoRows(), g.bytes, g.stride, e.y * g.stride, pair, t.x);
 }
 
 [shader("compute")]
@@ -60,5 +69,5 @@ void csFusedWords(uint3 t : SV_DispatchThreadID) {
     if (t.y >= high(g.chunk)) return;
     const uint2 e = even();
     const Composed picture = {};
-    nv12Word(picture, source(), g.rows, g.bytes, e.x, e.y, low(g.chunk) + t.y, t.x);
+    nv12Word(picture, source(), videoRows(), g.bytes, e.x, e.y, low(g.chunk) + t.y, t.x);
 }
