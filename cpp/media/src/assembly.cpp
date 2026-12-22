@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <random>
 #include <span>
@@ -332,70 +333,95 @@ struct Adts {
     }
 };
 
-// ffmpeg's AAC encoder runs at some forty times real time on one core, so a long mix is encoded as pieces side by side
-// and their packets joined. Packet k holds the transform of samples (k-1) x 1024 to (k+1) x 1024 and nothing of other
+// ffmpeg's AAC encoder runs at some forty times real time on one core, so a mix is encoded as pieces side by side and
+// their packets joined. Packet k holds the transform of samples (k-1) x 1024 to (k+1) x 1024 and nothing of other
 // packets, so on one grid of 1024 samples the packets of two encodes are interchangeable, given that the windows of the
 // two that meet are those each encode had beside it: the aliasing of their shared half cancels as inside one encode.
-// Neighbouring pieces therefore overlap, and the join is where both chose the same windows. The pieces depend on the
-// length alone, never on the machine. False with no error when some pair has no such place.
-constexpr int64_t kPacket = 1024, kPiece = 20 * int64_t(kMixRate) / kPacket, kOverlap = 32;
+// Neighbouring pieces therefore overlap, and the join is where both chose the same windows; two that have no such place
+// are encoded again as one. The pieces depend on the sound alone, never on the machine. False with no error for a track
+// too short for two.
+constexpr int64_t kPacket = 1024, kPiece = 5 * int64_t(kMixRate) / kPacket, kOverlap = 32;
 
-bool encodePieces(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
+struct Piece {
+    int64_t cut = 0;  // the track's packet where it should begin; it is encoded from kOverlap before
+    Adts aac;         // empty until it is encoded
+    int64_t from() const { return cut ? cut - kOverlap : 0; }
+};
+
+// Encodes the pieces that are not encoded yet, side by side.
+bool encodeMissing(const Mix& m, std::vector<Piece>& pieces, const std::string& output, std::string* error,
+                   const std::string& ffmpeg) {
     const int64_t n = int64_t(m.frames());
-    const size_t pieces = size_t(std::max<int64_t>(1, n / kPacket / kPiece));  // the last is up to twice as long
-    if (pieces < 2) return false;
-    const auto from = [&](size_t i) { return i == 0 ? 0 : int64_t(i) * kPiece - kOverlap; };  // in packets
-    std::vector<Adts> aac(pieces);
-    std::vector<std::string> errors(pieces);
+    const auto end = [&](size_t i) { return i + 1 == pieces.size() ? n : std::min(n, (pieces[i + 1].cut + kOverlap) * kPacket); };
+    std::vector<size_t> todo;
+    for (size_t i = 0; i < pieces.size(); ++i)
+        if (pieces[i].aac.at.empty()) todo.push_back(i);
+    // The longest first.
+    std::ranges::stable_sort(todo, std::greater{}, [&](size_t i) { return end(i) - pieces[i].from() * kPacket; });
+    std::vector<std::string> errors(todo.size());
     std::atomic<size_t> next{0};
     const auto work = [&] {
-        for (size_t k; (k = next++) < pieces;) {
-            const size_t i = pieces - 1 - k;  // the last first: the longest
-            const int64_t a = from(i) * kPacket;
-            const int64_t b = i + 1 == pieces ? n : (int64_t(i + 1) * kPiece + kOverlap) * kPacket;
+        for (size_t k; (k = next++) < todo.size();) {
+            Piece& p = pieces[todo[k]];
+            const int64_t a = p.from() * kPacket, b = end(todo[k]);
             const Temporary file(output, ".aac");
-            if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(std::min(b, n) - a) * m.channels),
-                               m.channels, {"-c:a", "aac", "-b:a", "192k", "-f", "adts"}, file.path.string(), &errors[i],
-                               ffmpeg))
+            if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(b - a) * m.channels), m.channels,
+                               {"-c:a", "aac", "-b:a", "192k", "-f", "adts"}, file.path.string(), &errors[k], ffmpeg))
                 continue;
             // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
-            const int64_t packets = (std::min(b, n) - a + kPacket - 1) / kPacket + 1;
-            if (!aac[i].read(file.path.string()) || int64_t(aac[i].frames()) != packets)
-                errors[i] = "ffmpeg wrote " + std::to_string(aac[i].at.empty() ? 0 : aac[i].frames()) +
+            const int64_t packets = (b - a + kPacket - 1) / kPacket + 1;
+            if (!p.aac.read(file.path.string()) || int64_t(p.aac.frames()) != packets)
+                errors[k] = "ffmpeg wrote " + std::to_string(p.aac.at.empty() ? 0 : p.aac.frames()) +
                             " packets of a piece of the sound in place of " + std::to_string(packets);
         }
     };
     std::vector<std::thread> threads;
-    for (size_t t = std::min<size_t>({16, pieces, std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
+    for (size_t t = std::min<size_t>({16, todo.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
         threads.emplace_back(work);
     work();
     for (std::thread& t : threads) t.join();
     for (const std::string& e : errors)
         if (!e.empty()) return fail(error, e);
+    return true;
+}
 
-    std::string joined;
-    int64_t begin = 0;  // of piece i, in the track's packets
-    for (size_t i = 0; i < pieces; ++i) {
-        const Adts& a = aac[i];
-        int64_t end = from(i) + int64_t(a.frames());
-        if (i + 1 < pieces) {
-            // A few packets in from both ends of the overlap: an encoder's choices settle after its start, and look
-            // ahead of its end.
-            const Adts& b = aac[i + 1];
-            const int64_t middle = int64_t(i + 1) * kPiece;
-            const auto same = [&](int64_t k) {
-                const int w = a.windows(size_t(k - from(i)));
-                return w >= 0 && w == b.windows(size_t(k - from(i + 1)));
-            };
-            end = 0;
-            for (int64_t d = 0; d < kOverlap - 8 && !end; ++d)
-                for (const int64_t k : {middle + d, middle - d})
-                    if (same(k - 1) && same(k)) end = k;
-            if (!end) return false;
+// The track's packet nearest to b's cut from which b's packets can follow a's, or 0. A few packets in from both ends of
+// the overlap: an encoder's choices settle after its start, and look ahead of its end.
+int64_t joinOf(const Piece& a, const Piece& b) {
+    const auto same = [&](int64_t k) {
+        const int w = a.aac.windows(size_t(k - a.from()));
+        return w >= 0 && w == b.aac.windows(size_t(k - b.from()));
+    };
+    for (int64_t d = 0; d < kOverlap - 8; ++d)
+        for (const int64_t k : {b.cut + d, b.cut - d})
+            if (same(k - 1) && same(k)) return k;
+    return 0;
+}
+
+bool encodePieces(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
+    const int64_t n = int64_t(m.frames());
+    // The last is between a half and one and a half as long.
+    std::vector<Piece> pieces(size_t(std::max<int64_t>(1, (n / kPacket + kPiece / 2) / kPiece)));
+    if (pieces.size() < 2) return false;
+    for (size_t i = 0; i < pieces.size(); ++i) pieces[i].cut = int64_t(i) * kPiece;
+    std::vector<int64_t> joins;  // where each piece's packets begin, and the end of the last's
+    for (bool joined = false; !joined;) {
+        if (!encodeMissing(m, pieces, output, error, ffmpeg)) return false;
+        joined = true;
+        joins = {0};
+        for (size_t i = 1; i < pieces.size(); ++i) joins.push_back(joinOf(pieces[i - 1], pieces[i]));
+        for (size_t i = pieces.size(); --i > 0;) {
+            if (joins[i]) continue;
+            pieces[i - 1].aac = {};  // from its own beginning to the end of the one after it
+            pieces.erase(pieces.begin() + std::ptrdiff_t(i));
+            joined = false;
         }
-        for (int64_t k = begin; k < end; ++k) joined += a.frame(size_t(k - from(i)));
-        begin = end;
     }
+    joins.push_back(pieces.back().from() + int64_t(pieces.back().aac.frames()));
+    std::string joined;
+    for (size_t i = 0; i < pieces.size(); ++i)
+        for (int64_t k = joins[i]; k < joins[i + 1]; ++k) joined += pieces[i].aac.frame(size_t(k - pieces[i].from()));
+    const int64_t begin = joins.back();
     // The first packet's first half is before the track, and the last ends with it: what one encode's file states.
     const auto clock = [](const std::string& samples) { return "round((" + samples + ")/48000/TB)"; };
     const std::string at = clock("N*1024-1024"), rest = std::to_string(n + kPacket - (begin - 1) * kPacket);
