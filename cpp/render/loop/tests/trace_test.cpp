@@ -1732,10 +1732,10 @@ struct HookedSource final : JobSource {
 // job has): once settled, the living engine holds nothing the job was added with and no thread of its streams. It still
 // answers how the job ended, and the next job runs.
 TEST(TraceLoop, AnEndedJobIsLetGo) {
+  std::atomic<bool> cancelled{false}, late{false};
   Rig r(/*jitterUs=*/100, /*shuffle=*/31, /*threads=*/3);
   const auto today = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
   r.gpu->start();
-  std::atomic<bool> cancelled{false}, late{false};
   struct Case {
     Failure ends;
     std::string text;
@@ -1759,7 +1759,10 @@ TEST(TraceLoop, AnEndedJobIsLetGo) {
     r.engine->add(std::move(j));
     j = {};
     if (c.ends == Failure::Cancelled) {
-      while (!late) std::this_thread::sleep_for(100us);
+      const auto until = std::chrono::steady_clock::now() + 10s;
+      while (!late && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+      EXPECT_TRUE(late) << "position 2 was never described";
+      EXPECT_EQ(r.engine->holding().streamThreads, 1u);  // uncancelled, it waits for that description
       r.engine->cancel(id);
     }
     ASSERT_TRUE(r.engine->wait(id, 10s));
@@ -1781,7 +1784,6 @@ TEST(TraceLoop, AnEndedJobIsLetGo) {
     sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
     r.engine->add(jobAt(r, id, Class::Master, 64, 2, 2, sinks.back()));
   }
-  EXPECT_GE(r.engine->holding().streamThreads, 1u);
   ASSERT_TRUE(r.engine->settle(30s));
   EXPECT_EQ(r.engine->holding().streamThreads, 0u);
   for (JobId id = kFirst; id < kFirst + kMany; ++id) {
@@ -1791,38 +1793,59 @@ TEST(TraceLoop, AnEndedJobIsLetGo) {
 }
 
 // A source that takes long to destroy holds up its own job's settling alone: wait() has answered, and another job runs
-// to its end on the one pool thread meanwhile.
-TEST(TraceLoop, ASlowSourceHoldsUpNoOtherJob) {
+// to its end on the one pool thread meanwhile. `inside`: the job is cancelled, and ends, while its source describes.
+void slowSourceHoldsUpNoOtherJob(bool inside) {
+  struct Flags {
+    std::atomic<bool> described{false}, leave{false}, going{false}, go{false};
+  };
+  static const auto within = [](std::chrono::seconds bound, const std::atomic<bool>& f) {
+    const auto until = std::chrono::steady_clock::now() + bound;
+    while (!f && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+    return f.load();
+  };
   struct Slow final : JobSource {
     std::shared_ptr<JobSource> rest;
-    std::atomic<bool>*going, *go;
-    Slow(std::shared_ptr<JobSource> r, std::atomic<bool>* a, std::atomic<bool>* b) : rest(std::move(r)), going(a), go(b) {}
+    Flags& f;
+    Slow(std::shared_ptr<JobSource> r, Flags& flags) : rest(std::move(r)), f(flags) {}
     ~Slow() override {
-      *going = true;
-      const auto until = std::chrono::steady_clock::now() + 20s;
-      while (!*go && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(1ms);
+      f.going = true;
+      within(20s, f.go);
     }
-    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override { return rest->describe(s, pos); }
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      f.described = true;
+      within(10s, f.leave);
+      return rest->describe(s, pos);
+    }
   };
-  std::atomic<bool> going{false}, go{false};
+  Flags f;
+  f.leave = !inside;
   Rig r(0, 0, /*threads=*/1);
   r.gpu->start();
   EngineJob slow = jobAt(r, 1, Class::Master, 64, 2, 2, std::make_shared<TestSink>(0, Consumer::Eager));
-  slow.source = std::make_shared<Slow>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), &going, &go);
+  slow.source = std::make_shared<Slow>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), f);
   r.engine->add(std::move(slow));
   slow = {};
+  if (inside) {
+    EXPECT_TRUE(within(10s, f.described));
+    r.engine->cancel(1);
+  }
   EXPECT_TRUE(r.engine->wait(1, 10s));
-  const auto until = std::chrono::steady_clock::now() + 10s;
-  while (!going && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
-  EXPECT_TRUE(going) << "the source is not let go of though its job has ended";
+  if (inside) {
+    std::this_thread::sleep_for(50ms);  // time for the reaper to take the job from under the description, if it would
+    EXPECT_FALSE(f.going);
+    f.leave = true;
+  }
+  EXPECT_TRUE(within(10s, f.going)) << "the source is not let go of though its job has ended";
   const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
   r.engine->add(jobAt(r, 2, Class::Edit, 64, 3, 2, sink));
   EXPECT_TRUE(r.engine->wait(2, 10s)) << "a job waited for another's source to be destroyed";
   EXPECT_EQ(sink->committed().size(), 3u);
   EXPECT_FALSE(r.engine->settle(20ms));
-  go = true;
+  f.go = true;
   EXPECT_TRUE(r.engine->settle(10s));
 }
+TEST(TraceLoop, ASlowSourceHoldsUpNoOtherJob) { slowSourceHoldsUpNoOtherJob(false); }
+TEST(TraceLoop, ASlowSourceEndedInsideDescribeHoldsUpNoOtherJob) { slowSourceHoldsUpNoOtherJob(true); }
 
 // The conservative scheduler on the trace device (M2's baseline): two jobs, one attempt at a time, every position
 // committed in order.

@@ -287,6 +287,7 @@ struct Engine::AttRt {
 struct Engine::JobRt {
   EngineJob job;
   bool ended = false;  // under eM_: every stream of it has finished
+  std::uint32_t describing = 0;  // under eM_: pool tasks inside its source, which it must outlive
   std::uint32_t firstStream = 0;
   // By the core's stream index and the position: two streams of a job describe the same positions.
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const Described>> described;
@@ -1173,10 +1174,11 @@ void Engine::reapLoop() {
 }
 
 // What a job can still wait for once its streams have finished: an attempt of it (whose context points into the job,
-// InstanceContext::preset), and an output's holds not yet dropped. Both ends call reapDue after they take the last one
-// away. An attempt the core killed before the engine made it finds no description and makes nothing.
+// InstanceContext::preset), an output's holds not yet dropped, and a description still running. Whatever takes the last
+// of these away calls reapDue after it. An attempt the core killed before the engine made it finds no description and makes nothing.
 void Engine::reapJob(JobId job) {
   EngineJob gone;
+  decltype(JobRt::described) described;
   std::vector<StreamRt*> streams;
   JobRt* j = nullptr;
   {
@@ -1186,13 +1188,14 @@ void Engine::reapJob(JobId job) {
   {
     std::lock_guard jl(j->lock);  // the job's lock before the engine's
     std::lock_guard l(eM_);
-    if (dropping_ || !j->described.empty()) return;
+    if (dropping_ || j->describing) return;
     for (const auto& [id, a] : atts_)
       if (a->job == job) return;
     for (const auto& [id, k] : kept_)
       if (k->job == job) return;
     for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
     std::swap(gone, j->job);
+    described.swap(j->described);
     j->current.clear();
     j->cancelled.clear();
     j->committed.clear();
@@ -1212,7 +1215,8 @@ void Engine::reapJob(JobId job) {
     std::lock_guard l(eM_);
     s->sink.reset();  // `gone` has it still
   }
-  gone = {};  // destroyed here, under no lock
+  described.clear();  // destroyed here, under no lock
+  gone = {};
   std::lock_guard l(eM_);
   std::erase(accepted_, job);
 }
@@ -1676,11 +1680,31 @@ void Engine::execPool(const Effect& e) {
   PoolTaskScope scope;
   switch (e.kind) {
     case Effect::Kind::Describe: {
-      std::shared_ptr<JobSource> src;
       std::uint32_t local = 0;
+      // The job keeps its source while a task is inside it, so the last reference never goes on this thread.
+      struct Inside {
+        Engine& engine;
+        JobRt* job = nullptr;
+        std::shared_ptr<JobSource> src;
+        ~Inside() {
+          if (!src) return;
+          src.reset();
+          bool ended = false;
+          {
+            std::lock_guard l(engine.eM_);
+            --job->describing;
+            ended = job->ended;
+          }
+          if (ended) engine.reapDue();
+        }
+      } in{*this};
       {
         std::lock_guard l(eM_);
-        if (auto it = jobs_.find(e.job); it != jobs_.end()) src = it->second->job.source;
+        if (auto it = jobs_.find(e.job); it != jobs_.end() && it->second->job.source) {
+          in.job = it->second.get();
+          in.src = in.job->job.source;
+          ++in.job->describing;
+        }
         if (e.stream < streams_.size()) local = streams_[e.stream]->local;
       }
       Event d;
@@ -1688,8 +1712,8 @@ void Engine::execPool(const Effect& e) {
       d.job = e.job;
       d.stream = e.stream;
       d.pos = e.pos;
-      if (src) {
-        std::shared_ptr<const Described> desc = describe(*src, local, e.pos);
+      if (in.src) {
+        std::shared_ptr<const Described> desc = describe(*in.src, local, e.pos);
         if (!desc->refusal.empty()) {
           // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
           failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + desc->refusal);
@@ -1697,8 +1721,7 @@ void Engine::execPool(const Effect& e) {
         }
         d.ranges = desc->ranges;
         std::lock_guard l(eM_);
-        // An ended job keeps nothing that comes late: `desc`, and `src` with it, then go with this task.
-        if (JobRt& j = *jobs_.at(e.job); !j.ended) j.described[{e.stream, e.pos}] = desc;
+        in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
       }
       post(d);
       return;

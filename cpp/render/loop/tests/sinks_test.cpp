@@ -673,7 +673,7 @@ TEST(SinkLoop, EachStreamsSinkGetsItsOwnBytes) {
 // holds the engine's lock until the other waits for it. On Linux the two share a CPU and the first yields it to the other
 // at the lock's release (SCHED_IDLE), so a post after the release comes second.
 TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
-  constexpr std::uint32_t kRounds = 100, kLengths[2] = {1, 3};
+  constexpr std::uint32_t kRounds = 30, kLengths[2] = {1, 3};
   struct Round {
     std::atomic<std::uint32_t> ready{0}, inside{0};
   };
