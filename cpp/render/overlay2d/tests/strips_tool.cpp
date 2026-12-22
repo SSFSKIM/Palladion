@@ -14,10 +14,11 @@
 // With --estimate, nothing is compared: per package and step count (or capture scale) and wide-tile width, one JSON
 // line of the resolve's estimate under apple_tile's production row (cost.cpp) against the class default, from each
 // built section's Work as N3's lowering computes it (finest.h): the frames with a section whose finest chunk (one
-// group, at its heaviest counts) is over the bound (refused there, DispatchBound), the largest finest-chunk estimate
-// with its frame, and the heaviest single group (its list, index, commands and data words, estimated alone with the
-// frame's depth: its one-dispatch figure against the bound, and its total), the most
-// chunks a frame's sections take, and the frames' total commands and data words (least and most).
+// group, at its heaviest counts) is over the class's hard ceiling (refused, DispatchBound), the largest finest-chunk
+// estimate with its frame, and the heaviest single group (its list, index, commands and data words, estimated alone
+// with the frame's depth: its one-dispatch figure against the bound, and its total), the most
+// chunks a frame's sections take and the chunks over the run, the frames' total commands and data words (least and
+// most), and the largest and mean chunk at the rates the mini measured (measured_ns), which the row's ceiling is over.
 //
 // With --sweep-depth <log>, pld-overlay2d-sweep's timed lines (Overlay2dSweep.Timed) are read back: each chunk's frame
 // is rebuilt from its pattern, n, size and width (sweep_patterns.h, the sweep's own frames) and its strips built as the
@@ -82,11 +83,26 @@ std::string escape(const std::string& s) {
   return o;
 }
 
+/// About what one fused chunk takes on the mini, from what it holds of each list: the complex list at its fitted prices
+/// (sitting 20261222-012630, docs/doperpowers/ledgers/2026-12-22-c12-n4-2d-calibration.md: volume counts, so they hold
+/// past its swept sizes), the simple list at the largest rate a large fused dispatch of simple tiles showed for each
+/// (sitting 20261216-214946: 109 ns a group, 28 ns a command, 0.25 ns a data word) with the fitted depth. Report only:
+/// it says how far a cut's chunks are from the bound, and prices nothing.
+double measured_ns(const overlay2d::ListWork& simple, const overlay2d::ListWork& complex) {
+  return 10'700 + 109.0 * double(simple.groups) + 28.0 * double(simple.commands) + 0.25 * double(simple.data_words) +
+         4'380.0 * double(simple.worst_tile_commands) + 278.0 * double(complex.groups) +
+         0.1286 * double(complex.data_words) + 0.0445 * double(complex.bound_blends) +
+         0.766 * double(complex.bound_cuts) + 207.0 * double(complex.worst_tile_commands) +
+         2'210.0 * double(complex.worst_thread_data_words);
+}
+
 /// One summary line's state for --estimate.
 struct Estimate {
   graph::Cost row;
   std::uint64_t bound_ps = graph::kAppleTileDispatchNs * 1000;
-  std::uint64_t frames = 0, sections = 0, refused_frames = 0, chunks_most = 0;
+  std::uint64_t frames = 0, sections = 0, refused_frames = 0, chunks_most = 0, chunks_total = 0;
+  double measured_most = 0, measured_total = 0;
+  std::string measured_at;
   std::uint64_t finest_max = 0;
   std::string finest_at;
   std::uint64_t group_max = 0, group_total = 0, group_commands = 0, group_words = 0;
@@ -120,8 +136,19 @@ struct Estimate {
       const overlay2d::Work w = overlay2d::work_of(strips);
       const overlay2d::test::Cut c = overlay2d::test::cut_of(row, w, bound_ps);
       if (!c.error.empty() && error.empty()) error = c.error;
-      refused |= c.over;
+      refused |= c.refused;
       chunks += c.chunks;
+      for (std::uint64_t i = 0, groups = std::uint64_t(w.simple.groups) + w.complex.groups; i < c.chunks; ++i) {
+        overlay2d::ListWork part[2];
+        for (const overlay2d::ListRange& r : overlay2d::chunk_ranges(w, i * c.most, std::min((i + 1) * c.most, groups)))
+          part[r.complex] = overlay2d::range_work(strips, r, w.tiles_per_group);
+        const double ns = measured_ns(part[0], part[1]);
+        measured_total += ns;
+        if (ns > measured_most) {
+          measured_most = ns;
+          measured_at = label + " step " + std::to_string(k) + " chunk " + std::to_string(i) + " of " + std::to_string(c.chunks);
+        }
+      }
       cmds += w.simple.commands + w.complex.commands;
       words += w.simple.data_words + w.complex.data_words;
       if (c.finest_ps > finest_max) {
@@ -157,6 +184,7 @@ struct Estimate {
     }
     refused_frames += refused;
     chunks_most = std::max(chunks_most, chunks);
+    chunks_total += chunks;
     cmd_min = std::min(cmd_min, cmds);
     cmd_max = std::max(cmd_max, cmds);
     words_min = std::min(words_min, words);
@@ -168,7 +196,9 @@ struct Estimate {
                 "\"refused_frames\": %llu, \"bound_ns\": %llu, \"finest_max_ns\": %.1f, \"finest_at\": \"%s\", "
                 "\"group_max_ns\": %.1f, \"group_total_ns\": %.1f, \"group_at\": \"%s\", \"group_commands\": %llu, "
                 "\"group_data_words\": %llu, "
-                "\"chunks_most\": %llu, \"frame_commands\": [%llu, %llu], \"frame_data_words\": [%llu, %llu], "
+                "\"chunks_most\": %llu, \"chunks_total\": %llu, \"measured_chunk_most_ns\": %.0f, "
+                "\"measured_at\": \"%s\", \"measured_chunk_mean_ns\": %.0f, "
+                "\"frame_commands\": [%llu, %llu], \"frame_data_words\": [%llu, %llu], "
                 "\"error\": \"%s\"}\n",
                 escape(what).c_str(), width, height, wide_w, (unsigned long long)frames,
                 (unsigned long long)sections, (unsigned long long)refused_frames,
@@ -176,6 +206,8 @@ struct Estimate {
                 double(group_max) / 1000.0, double(group_total) / 1000.0, escape(group_at).c_str(),
                 (unsigned long long)group_commands,
                 (unsigned long long)group_words, (unsigned long long)chunks_most,
+                (unsigned long long)chunks_total, measured_most, escape(measured_at).c_str(),
+                chunks_total ? measured_total / double(chunks_total) : 0.0,
                 (unsigned long long)(frames ? cmd_min : 0), (unsigned long long)cmd_max,
                 (unsigned long long)(frames ? words_min : 0), (unsigned long long)words_max, escape(error).c_str());
     std::fflush(stdout);
