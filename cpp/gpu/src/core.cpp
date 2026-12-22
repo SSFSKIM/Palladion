@@ -52,10 +52,17 @@ struct InstrumentCounters {
     std::atomic<uint64_t> ticketCalls{0}, waitsNothingScheduled{0}, batches{0}, loansDeclined{0};
     std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
     std::atomic<uint64_t> lockHoldMaxNs{0};
+    std::atomic<uint64_t> backendAllocs[kMemKinds], backendFrees[kMemKinds], backendFreesOffReclaimThread{0};
     std::atomic<bool> timeHolds{false};  // the instrumented arm: the device's lock's holds are timed
 };
 InstrumentCounters inst;
-thread_local bool tlInRecord = false;  // inside Device::record: its lock waits are counted apart from Recording's
+thread_local bool tlInRecord = false;
+thread_local bool tlReclaimThread = false;  // a device's own reclaim thread (DeviceImpl::reclaimLoop)
+void countBackendAlloc(MemKind k) { inst.backendAllocs[size_t(k)].fetch_add(1, std::memory_order_relaxed); }
+void countBackendFree(MemKind k) {
+    inst.backendFrees[size_t(k)].fetch_add(1, std::memory_order_relaxed);
+    if (!tlReclaimThread) inst.backendFreesOffReclaimThread.fetch_add(1, std::memory_order_relaxed);
+}  // inside Device::record: its lock waits are counted apart from Recording's
 
 uint64_t nowNs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -159,6 +166,8 @@ Instruments instruments() {
     o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
     o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
     o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
+    for (size_t k = 0; k < kMemKinds; ++k) o.backendAllocs[k] = inst.backendAllocs[k], o.backendFrees[k] = inst.backendFrees[k];
+    o.backendFreesOffReclaimThread = inst.backendFreesOffReclaimThread;
     return o;
 }
 
@@ -170,8 +179,10 @@ void resetInstruments() {
                     &inst.heldBehindEarlierNs, &inst.heldBehindEarlierMaxNs, &inst.hooks,
                     &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.ticketCalls,
                     &inst.waitsNothingScheduled, &inst.batches, &inst.loansDeclined, &inst.endedOnHost, &inst.recordLockWaits,
-                    &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs})
+                    &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs,
+                    &inst.backendFreesOffReclaimThread})
         a->store(0);
+    for (size_t k = 0; k < kMemKinds; ++k) inst.backendAllocs[k] = 0, inst.backendFrees[k] = 0;
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
 }
 
@@ -2152,8 +2163,8 @@ public:
     // ---- Memory the device takes and gives back (the plan's NX3 Budget: "A steady frame frees nothing and creates
     // nothing"). Every device allocation is made by the caller (outside the lock where it can wait); a refusal is not
     // retried here: it marks pressure, the reclaim step frees idle memory, and the caller waits for room. Every free goes
-    // through `retire`: at once on an owner's thread with no frame in flight (an idle point), else to the retire list,
-    // which only the reclaim step frees. Under the lock.
+    // through `retire`, which frees nothing: to the retire list, which only the reclaim step frees (a plain resident
+    // range let go with a frame in flight to the kept ranges instead). Under the lock.
     struct Retired {
         Allocation alloc;                    // its memory (id 0: none)
         uint64_t placed = 0;                 // a placed texture object (a kept image)
@@ -2172,6 +2183,7 @@ public:
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) {
         if (!backend_->allocate(k, bytes, out)) return notePressure(), false;
         out.kind = k;
+        countBackendAlloc(k);
         return true;
     }
     // An owner's object's memory, made with no lock of the layer's held (the threading model: a creating driver call
@@ -2182,7 +2194,7 @@ public:
         parkAt(ParkPoint::Create);  // testing: a reservation held while its memory is made
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
         parkAt(ParkPoint::Driven);  // testing: made by the driver, not yet counted
-        if (ok) out.kind = k;
+        if (ok) out.kind = k, countBackendAlloc(k);
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         return ok;
     }
@@ -2193,13 +2205,13 @@ public:
         retire({a});
         return a.bytes;
     }
-    // At once (an idle point on an owner's thread), else to the retire list. A resident byte range retired on a frame's
-    // path is kept for the next allocation of its size (the steady loop that replaces a range each frame).
+    // To the retire list, for the reclaim step to free (never on the caller's thread). A resident byte range retired
+    // on a frame's path or with a frame in flight is kept for the next allocation of its size (the steady loop that
+    // replaces a range each frame).
     void retire(Retired r);
     struct CreationGuard;  // a creation's exceptional exit (allocate, allocateTexture, stage, product, makeSurface)
     void keepHeld(const Retired& r);
     void freeAlloc(const Allocation& a) { retire({a}); }
-    bool freesHere() const { return role() == Role::Other && framesInFlight_ == 0; }
     // The backend calls, in order: objects, entries, then memory. Each entry comes back, in order, with what the
     // backend still holds of it and its `after` (0: all of it freed).
     std::vector<Retired> freeNow(const std::vector<Retired>& rs);
@@ -5649,6 +5661,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);  // a throw: the call's exit gives the reservation back
+    if (ok) countBackendAlloc(g.kind);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     {
         DeviceLock l(m_);
@@ -5749,27 +5762,23 @@ void DeviceImpl::giveStaging(const Allocation& a) {
 
 void DeviceImpl::retire(Retired r) {
     if (!r.alloc.id && !r.placed && r.entry == kNoTableIndex) return;
-    // At an idle point an owner's drop is freed at once, but once its hold of the lock is released (a freeing driver call
-    // runs under no lock of the layer's): deferred like a callback. A closing device runs nothing deferred, so its are
-    // kept below and freed by the destructor.
-    if (freesHere() && !m_.closing()) {
-        ++freesInProgress_;  // counted as able to come back until it is published
-        return m_.defer([this, r] {
-            const std::vector<Retired> left = freeNow({r});
-            DeviceLock l(m_);
-            --freesInProgress_;
-            m_.changed();  // no longer in progress (E6: nothingBack)
-            noteReleases();  // memory came back where the backend released it (its reclaim's parked removals too)
-            if (left[0].after) return keepHeld(left[0]);
-        });
-    }
+    // Never freed here: a freeing driver call is the reclaim step's (the device's reclaim thread, an explicit
+    // Device::reclaim, the destructor), so no owner's or frame's thread pays for one, at an idle point or not. The
+    // wake below reaches the reclaim thread, whose step takes what is takeable; a device without one frees it at its
+    // owner's next Device::reclaim.
     // A speculative range (made by a refused call) goes to its free: kept, it would never come back as the return its
-    // pending count waits for (needplan::Pressure::pendingSpec).
+    // pending count waits for (needplan::Pressure::pendingSpec). So does a range an owner lets go at an idle point
+    // (no frame in flight, off a frame's path), as it always did: its memory returns to the device, which a wait on
+    // the device may be waiting for. Only its free moved, from the owner's thread to the reclaim step.
+    const bool idleOwner = role() == Role::Other && framesInFlight_ == 0;
     if (r.alloc.id && !r.alloc.texture && residentKind(r.alloc.kind) && r.entry == kNoTableIndex &&
-        !r.alloc.speculative) {
+        !r.alloc.speculative && !idleOwner) {
         spare_.emplace(std::make_pair(int(r.alloc.kind), r.alloc.bytes), r.alloc);  // reused by its own kind only
     } else {
         retired_.push_back(r);
+        // Nothing reuses what is retired, so its free gains nothing by waiting for an idle point: due now unless a
+        // submission still holds it (the reclaim thread's next step takes it, with frames in flight or not).
+        if (takeable(r)) dueHeld_ = true;
     }
     reclaimCv_.notify_all();
 }
@@ -5788,13 +5797,17 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
     for (size_t i = 0; i < left.size(); ++i) {
         Retired& r = left[i];
         if (!r.alloc.id) continue;
+        const MemKind kind = r.alloc.kind;
         const uint64_t before = backend_->releasedHereSoFar();
         const Serial s = backend_->free(r.alloc);
         r.after = std::max(r.after, s);
         if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
         // A first ask answered 0 is released in this step on this thread (at once, or, on Metal, at the step's
         // residency commit below); one asked again only if the backend released it in this call.
-        if (!s) r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
+        if (!s) {
+            countBackendFree(kind);  // the answer that ends it: once for an allocation, however often it was asked
+            r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
+        }
     }
     backend_->reclaim();
     return left;
@@ -5964,12 +5977,16 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
 }
 
 void DeviceImpl::reclaimLoop() {
+    tlReclaimThread = true;
     DeviceUniqueLock l(m_);
     while (!stopping_) {
         // A held free that is due runs now, idle or not; a root's held mark only when something under it is idle (a
         // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread).
         if (pressure_ || dueHeldLocked() || poolRetired_) {
-            const bool idle = idleLocked();
+            // A due free alone is no idle point: the pools' trim to their floors waits for the idle time, as below.
+            const bool idle = idleLocked() && (pressure_ || poolRetired_ ||
+                                               std::chrono::steady_clock::now() >=
+                                                   idleSince_ + std::chrono::milliseconds(opts_.reclaimIdleMs));
             l.unlock();
             l.runTaken();
             reclaimStep(idle);
@@ -6199,6 +6216,7 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         parkAt(ParkPoint::Growth);
         Allocation a;
         const bool ok = backend_->allocate(kind, c.parts[k], a);
+        if (ok) countBackendAlloc(kind);
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         {
             DeviceLock l(m_);
@@ -7829,6 +7847,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     // A size the pool has none of idle: made outside the lock, and the pool's from now.
     Allocation a;
     const bool ok = backend_->allocate(MemKind::Staging, size, a);
+    if (ok) countBackendAlloc(MemKind::Staging);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     DeviceLock l(m_);
     guard.active = false;
