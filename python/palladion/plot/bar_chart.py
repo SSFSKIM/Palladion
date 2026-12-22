@@ -12,8 +12,9 @@ from palladion.theme.constants import MED_SMALL_BUFF
 from palladion.theme.default import current_theme
 
 from ._ranges import data_range
+from ._values import varies
 from .axes import Axes
-from .bars import Bars, bar_range
+from .bars import Bars, _few, _refuse_twice, bar_range
 
 _COLORS = ("#003f5c", "#58508d", "#bc5090", "#ff6361", "#ffa600")
 
@@ -35,7 +36,12 @@ class BarChart(KeyedGroup):
     are the chart's too: `chart.c2p(1, 7)`, `chart.y_axis`.
 
     To change the values on screen, make the new bars and transform the old ones into them, as
-    above; values given as expressions of trackers move the bars by themselves."""
+    above. A bar stands over its name, whatever the order of the dict; a name left out has no bar
+    (fade its label out). A name that comes in later needs its place from the start: 0 in the
+    first values.
+
+    Values given as expressions of trackers move the bars by themselves. The axis stays, so give it
+    the least and the greatest value they reach, `y_range=(0, 15)`."""
 
     ONE_OBJECT = True
 
@@ -47,10 +53,15 @@ class BarChart(KeyedGroup):
             raise TypeError("BarChart: a dict of values has the names already: leave out bar_names=")
         super().__init__(key=key)
         self._bar_names = tuple(values) if isinstance(values, Mapping) else None if bar_names is None else tuple(bar_names)
+        _refuse_twice(self._bar_names or (), "BarChart")
         self._look = dict(color=list(bar_colors) if isinstance(bar_colors, tuple) else bar_colors, width=bar_width,
                           fill_opacity=bar_fill_opacity, stroke_width=bar_stroke_width)
         values = self._by_name(values)
         if y_range is None:
+            moving = next((k for k, v in values.items() if varies(v)), None)
+            if moving is not None:
+                raise ValueError(f"BarChart: the value of the bar {moving!r} moves, and the axis stays: say how far the "
+                                 "values reach, y_range=(0, 15) or y_range=P.data_range([least, greatest], zero=True)")
             y_range = data_range(values, zero=True)
         if within is None:  # Manim's lengths
             theme = current_theme()
@@ -71,6 +82,11 @@ class BarChart(KeyedGroup):
     def _by_name(self, values):
         """`values` by the names of this chart's bars, or in order where they have none."""
         if isinstance(values, Mapping):
+            for k in values:
+                if isinstance(k, str) and self._bar_names is not None and k not in self._bar_names:
+                    raise ValueError(f"BarChart: this chart has no place for the bar {k!r}: its bars are "
+                                     f"{_few(self._bar_names)}. Keep those names, or make the chart with every name it "
+                                     "will show, 0 where there is no value yet")
             return values
         values = list(values)
         names = range(len(values)) if self._bar_names is None else self._bar_names

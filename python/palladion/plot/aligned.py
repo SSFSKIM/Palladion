@@ -36,7 +36,8 @@ def aligned_axes(areas, x_range=None, y_range=None, *, one_scale: bool = False, 
     `one_scale=True` also draws the shared direction to one scale, so that equal values stand
     level and a unit is as long in every plot, whatever their ranges: a circle beside a graph
     of its height, with `equal_units=[True, False]` to keep the circle round. The ground line
-    of both is then one line.
+    of both is then one line. Plots whose shared range is a `LiveRange` take the same one, so
+    that they stay at one scale.
 
     Returns the axes in the order of the areas. A name or label given as an object goes to
     one plot only."""
@@ -92,12 +93,18 @@ def _places(plans, origins, one_scale: bool) -> list[Shared]:
     ends = [s + p.length for p, s in zip(plans, starts)]
     if one_scale:
         for p in plans:
-            if type(p.scaling) is not LinearBase:
-                raise ValueError(f"{_SAYS}: one_scale= compares lengths, and {p.name} is not a linear axis: leave it out")
+            if type(p.scaling) is not LinearBase or not p.scaling.scale_factor > 0:
+                raise ValueError(f"{_SAYS}: one_scale= compares lengths, and {p.name} is not a linear axis with its numbers "
+                                 "going up: leave it out")
+        if len({id(getattr(p, "view", None)) for p in plans}) > 1:
+            raise ValueError(f"{_SAYS}: one_scale= is one scale the whole time, and {plans[0].name} does not move alike in "
+                             "these plots: give them all the same LiveRange, or all fixed ranges, or leave out one_scale=")
         # The largest unit that keeps each range inside the place its plot has for it.
-        unit = min((e - s) / (q.high - p.low) for p, s in zip(plans, starts) for q, e in zip(plans, ends) if q.high > p.low)
-        zero = max(s - unit * p.low for p, s in zip(plans, starts))
-        out = [Shared(zero + unit * p.low, zero + unit * p.high) for p in plans]
+        shown = [p.shown for p in plans]
+        unit = min((e - s) / (high - low) for (low, _), s in zip(shown, starts) for (_, high), e in zip(shown, ends)
+                   if high > low)
+        zero = max(s - unit * low for (low, _), s in zip(shown, starts))
+        out = [Shared(zero + unit * low, zero + unit * high) for low, high in shown]
     else:
         out = [Shared(max(starts), min(ends))] * len(plans)
     for p, place in zip(plans, out):

@@ -207,8 +207,12 @@ class MovingRegion(Mobject):
         return self._vertex(0)
 
     def _vertex(self, index):
+        return self._placed_point(self._vertices[index])
+
+    def _placed_point(self, p):
+        """A point of the region's own coordinates in the scene's."""
         member_read(self)
-        return _row(to_scene(self, frame_of(self).map_groups([(self._vertices[index:index+1], _NONE3)])), 0)
+        return _row(to_scene(self, frame_of(self).map_groups([(p.reshape(1, 3), _NONE3)])), 0)
 
     def get_end(self):
         return self.get_start()
