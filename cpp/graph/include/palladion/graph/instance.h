@@ -337,8 +337,8 @@ struct InstanceContext {
   /// The layer's poison (gpu::DeviceOptions::poison) covers bytes, on the CPU: a frame-local slot when it is bound, so
   /// its first lifetime alone, unless it is carried in or Stream (which the CPU writes); a published product's component
   /// when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
-  /// discards clear to its pattern, a transient texture's included. So what neither fills is a surface's texture plane,
-  /// and a published product's texture but one named above.
+  /// discards clear to its pattern, a transient texture's included. Neither fills a surface's texture plane, nor a
+  /// published product's texture but one named above; DeviceOptions::poison lists what else its own fill misses.
   /// A byte slot's fill is a Fill with lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole
   /// words: a last word the slot holds part of is not filled. A texture's is a Render pass with no draw that clears it to
   /// lifetime_fill_texel, for which the slot's usage gains a target bit while this is on; an integer format's texel is 0
