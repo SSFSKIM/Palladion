@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -41,6 +42,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::DeviceLost: return "device-lost";
     case Action::Kind::ExpireReserve: return "expire-reserve";
     case Action::Kind::EvictProduct: return "evict-product";
+    case Action::Kind::Learn: return "learn";
     case Action::Kind::WorkerReturn: return "worker-return";
   }
   return "?";
@@ -392,6 +394,7 @@ std::vector<Action> World::actions(const Core& core) const {
   // Plan holdings :202, residency :354. A store MAY evict after the last
   // reader. Never rely on this optional action to satisfy a winner's wait.
   for (std::uint32_t i = 0; i < workerTails.size(); ++i) v.push_back({Action::Kind::WorkerReturn, i});
+  if (!cfg.learnedSizes.empty() && !learned) v.push_back({Action::Kind::Learn, 0});
   if (cfg.productBytes) {
     std::uint32_t i = 0;
     for (const auto& [kg, product] : products) {
@@ -515,6 +518,7 @@ bool World::final(const Core& core) const {
       case Action::Kind::CancelJob:
       case Action::Kind::LoadHigh:
       case Action::Kind::EvictProduct:
+      case Action::Kind::Learn:
       case Action::Kind::ReturnInWindow: continue;
       default: return false;  // a late job yet to arrive is not a final state
     }
@@ -655,7 +659,7 @@ void World::dropHolds(AttemptId att, std::optional<FrameId> of) {
   }
 }
 
-void World::memoryReturned() {
+void World::memoryReturned(bool elsewhere) {
   // Product tickets on Device, unlike those on Derived, also wake on
   // independent frame or resident returns.
   for (Req req : deviceProducts)
@@ -665,15 +669,22 @@ void World::memoryReturned() {
       r.req = req;
       post(r);
     }
+  for (Req req : std::exchange(deviceAdmits, {})) {
+    Event r;
+    r.kind = Event::Kind::Room;
+    r.req = req;
+    post(r);
+  }
   // Root tickets resolve on a marked return, not on the placement's own rollback.
   for (auto& [id, f] : frames) {
     f.deviceEntered = false;
-    if (!f.placement) continue;
+    if (!f.placement || (elsewhere && f.onRoot)) continue;
     Event r;
     r.kind = Event::Kind::Room;
     r.req = f.placement;
     f.placement = {};
     f.waiting = false;
+    f.onRoot = false;
     post(r);
   }
   if (cfg.pooled) {
@@ -803,15 +814,42 @@ bool World::workerRuns(const Core& core, const Effect& x) const {
          x.att == core.winnerAttempt() || productWaiters.empty();
 }
 
-std::uint64_t World::productSize(Key key) const {
+std::uint64_t World::productSize(Key key, bool large) const {
+  if (large)
+    if (const auto it = cfg.learnedSizes.find(key); it != cfg.learnedSizes.end()) return it->second;
   const auto it = cfg.productSizes.find(key);
   return it != cfg.productSizes.end() ? it->second : cfg.productBytes;
 }
 
+std::uint64_t World::heldBytes(Generation kg, std::uint64_t otherwise) const {
+  const auto it = products.find(kg);
+  return it != products.end() ? it->second.bytes : otherwise;
+}
+
 std::uint64_t World::productUsed() const {
   std::uint64_t total = 0;
-  for (const auto& [kg, p] : products) total += productSize(kg.first);
+  for (const auto& [kg, p] : products) total += p.bytes;
   return total;
+}
+
+// A generation left for another layout: the store gives its handle up before the new one is asked for. Its charge comes
+// back then, or when the last instance reading it goes (collectProducts).
+void World::leaveProduct(Generation kg) {
+  for (const auto& [att, inst] : insts)
+    if (std::ranges::find(inst.reads, kg) != inst.reads.end()) return;
+  if (workerPin(kg)) return;
+  products.erase(kg);
+  moved(Derived);
+  moved(Device);
+  witness_.leftBesideDeviceWait +=
+      !deviceAdmits.empty() || std::ranges::any_of(frames, [](const auto& f) { return f.second.placement && !f.second.onRoot; });
+  for (Req req : std::exchange(productWaiters, {})) {
+    Event x;
+    x.kind = Event::Kind::Room;
+    x.req = req;
+    post(x);
+  }
+  memoryReturned(true);
 }
 
 bool World::workerPin(Generation kg) const {
@@ -890,6 +928,19 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         if (e.value > cfg.core.frameLimit || (master && e.value > masterLim())) {
           a.answer = Answer::Never;
           a.text = "larger than the frame budget could ever hold";
+        } else if (d && cfg.deviceLimit &&
+                   held3() + residentUsed + pendingDevice + productUsed() + cfg.foreignBytes +
+                           std::accumulate(d->begin(), d->end(), std::uint64_t(0),
+                                           [](std::uint64_t s, const auto& x) {
+                                             return s + (x.second < 0 ? x.first.second : 0);
+                                           }) > cfg.deviceLimit) {
+          // The layer's plan makes new chunks, and the device refuses one: the call is undone, its ticket the device's.
+          a.answer = Answer::Wait;
+          a.obstacle = Obstacle::Device;
+          a.value = e.value;
+          deviceAdmits.insert(e.req);
+          needs.erase(owner);
+          ++witness_.deviceAdmitWaits;
         } else if (d) {
           // Overtaking: a live older waiter of another position still waits (asleep, or called and not yet retried).
           const auto older = [&](Req r) {
@@ -930,6 +981,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           needs.erase(owner);  // served: the handle's need is consumed
         } else {
           a.answer = Answer::Wait;
+          a.obstacle = growWaiting ? Obstacle::Other : Obstacle::Root;
           if (!growWaiting && !idle3.empty() && credit3(e.value, master)) ++witness_.idleWaits;
           if (!growWaiting) a.value = e.value;  // Bound or Budget: the whole charge
           if (witness_.silentCharges) ++witness_.admitAfterCharge;
@@ -1075,6 +1127,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
             evicted = collectProducts(core);
             room.pinnedProducts = productUsed();
           }
+          room.residentUsed = residentUsed + cfg.foreignBytes;
           if (e.flag) r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
         }
@@ -1092,16 +1145,25 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         // A worker still between posting Recorded and registering would miss the drop until after
         // Reclaimed. Likewise a queued callback loses that race without the late registration.
         const bool registered = cfg.core.mutation != Mutation::RecordedBeforeRegister;
-        bool rechecked = deviceProducts.contains(e.probe);
+        bool rechecked = deviceProducts.contains(e.probe) || deviceAdmits.contains(e.probe);
         if (registered && e.probe && r.room && !r.room->outstanding())
           for (const auto& [id, f] : frames) rechecked |= f.placement == e.probe;
         const bool wake = r.flag || (evicted && registered) || (delayed && rechecked);
         if (wake) memoryReturned();
         for (Req q : e.detach) {
+          if (deviceAdmits.erase(q)) {
+            if (auto t = tickets.find(q); t != tickets.end() && !core.attemptDead(t->second.att))
+              violation = "return: stranded wait: detached a live admission";
+            r.detached.push_back(q);
+            continue;
+          }
           if (!productWaiters.erase(q)) continue;  // Room already in the FIFO
           if (!deviceProducts.erase(q)) violation = "return: detached a non-Device product";
           if (auto t = tickets.find(q); t != tickets.end() && !core.attemptDead(t->second.att) &&
-              std::ranges::all_of(asked.at(q), [&](const auto& kg) { return core.claims().at(kg.first).gen == kg.second; }))
+              std::ranges::all_of(asked.at(q), [&](const auto& kg) {  // nothing it asked for was replaced or abandoned
+                const Claim& c = core.claims().at(kg.first);
+                return c.gen == kg.second && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed;
+              }))
             violation = "return: stranded wait: detached a live product";
           lateAccess = cfg.core.mutation == Mutation::RawProductCallback ? LateAccess::Borrowed : LateAccess::Weak;
           r.detached.push_back(q);
@@ -1449,35 +1511,47 @@ void World::execPool(Core& core, const Effect& e) {
       ProductWalk state;
       state.epoch = e.req;
       std::vector<Generation> accepted;
+      const bool large = resume ? insts.at(e.att).learned : learned;
+      inst.learned = large;
       const auto ask = [&](Key key) {
-        ProductOffer offer;
-        if (auto c = core.claims().find(key); c != core.claims().end() && products.contains({key, c->second.gen}))
-          offer.stored = c->second.gen;
-        auto step = core.productAsk(e.att, state, key, offer);
+        const std::uint64_t size = productSize(key, large);
+        const auto once = [&] {
+          ProductOffer offer;
+          if (auto c = core.claims().find(key); c != core.claims().end())
+            if (auto p = products.find({key, c->second.gen}); p != products.end()) {
+              offer.stored = c->second.gen;
+              offer.sameLayout = p->second.bytes == size;
+            }
+          return core.productAsk(e.att, state, key, offer);
+        };
+        auto step = once();
+        while (step.reopened) {
+          leaveProduct({key, step.reopened});
+          step = once();
+        }
+        if (step.explain) d.text = "a product held at another layout";
         const auto gen = step.gen;
         if (step.acquire && (cfg.derivedLimit || (cfg.deviceLimit && cfg.productBytes))) {
-          const auto total = productUsed() + productSize(key);
+          const auto total = productUsed() + size;
           const bool root = cfg.derivedLimit && total > cfg.derivedLimit;
-          if (root || (cfg.deviceLimit && held3() + residentUsed + pendingDevice + total > cfg.deviceLimit)) {
+          if (root || (cfg.deviceLimit && held3() + residentUsed + pendingDevice + cfg.foreignBytes + total > cfg.deviceLimit)) {
             const auto why = root ? Obstacle::Root : Obstacle::Device;
             if (!root) deviceProducts.insert(e.req);
-            step = core.productRefused(e.att, state, key, step, true, why, productSize(key));
+            step = core.productRefused(e.att, state, key, step, true, why, size);
             if (step.takeTicket) {
               ++witness_.productWaits;
               productWaiters.insert(e.req);
               asked[e.req] = accepted;
               asked[e.req].emplace_back(key, gen);
+              refusedBytes[e.req] = size;
             }
             return step;
           }
-          auto kg = std::pair{key, gen};
-          if (cfg.core.mutation == Mutation::ReplaceSharedGeneration && !retryTurns.empty() &&
-              e.att != core.winnerAttempt()) ++kg.second;
-          acquisition(core, e, kg);
-          products.emplace(kg, Product{});
+          acquisition(core, e, true);
+          products[{key, gen}].bytes = size;
         }
         if (!step.pin) return step;
-        core.productAccepted(state, key, step, {productSize(key)}, 1);
+        core.productAccepted(state, key, step, {heldBytes({key, gen}, size)}, 1);
         accepted.emplace_back(key, gen);
         return step;
       };
@@ -1494,7 +1568,7 @@ void World::execPool(Core& core, const Effect& e) {
         accepted = inst.reads;
         for (const auto& [k, gen] : inst.reads) {
           seen.insert(k);
-          core.productAccepted(state, k, ProductStep{Resolved::Read, gen, false, true}, {productSize(k)}, 1);
+          core.productAccepted(state, k, ProductStep{Resolved::Read, gen, false, true}, {heldBytes({k, gen}, 0)}, 1);
           if (std::find(inst.publishes.begin(), inst.publishes.end(), k) != inst.publishes.end()) {
             if (auto it = cfg.productInputs.find(k); it != cfg.productInputs.end())
               walk.insert(walk.end(), it->second.begin(), it->second.end());
@@ -1616,6 +1690,7 @@ void World::execPool(Core& core, const Effect& e) {
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
+      inst.learned = false;
       insts[e.att] = inst;
       post(d);
       break;
@@ -1684,7 +1759,7 @@ void World::execPool(Core& core, const Effect& e) {
       const bool carried = e.unit < inst.continues.size() && inst.continues[e.unit] >= 0;
       Frame& fr = it->second;
       if (fr.refused) ++witness_.placementRetries;
-      fr.waiting = false;
+      fr.waiting = fr.onRoot = false;
       if (e.remake) {
         ++witness_.passOpenRemakes;
         if (!e.waitOnRefusal || !fr.passOpens) violation = "pass-open: retry lost its frame or policy";
@@ -1722,6 +1797,7 @@ void World::execPool(Core& core, const Effect& e) {
           const bool otherWait = !winner && (cfg.core.mutation == Mutation::NonWinnerWait ||
                                                cfg.core.mutation == Mutation::TwoWaiting);
           fr.waiting = e.waitOnRefusal || otherWait;
+          fr.onRoot = fr.waiting && obstacle == Obstacle::Root;
           r.obstacle = obstacle;
           r.placementBytes = bytes;
           if (fr.waiting && (!fr.refused || !winner) && cfg.core.mutation != Mutation::TwoWaiting && violation.empty())
@@ -1847,7 +1923,7 @@ void World::execPool(Core& core, const Effect& e) {
         for (const auto& [fid, fr] : frames) growthWaits |= bool(fr.growReq);
         const Part chunk{partsOf(e.att, e.unit, 0).front().first, extra};
         if (cfg.deviceLimit && !growthWaits && credit3(extra, fr.master) &&
-            held3() + residentUsed + pendingDevice + productUsed() + extra > cfg.deviceLimit) {
+            held3() + residentUsed + pendingDevice + cfg.foreignBytes + productUsed() + extra > cfg.deviceLimit) {
           placementRefusal(Refusal::Bind, Obstacle::Device, fr.bytes + extra);
           break;
         }
@@ -1923,7 +1999,7 @@ void World::execPool(Core& core, const Effect& e) {
           violation = "single flight: a second producer bound a generation already produced";
           break;
         }
-        p = Product{};
+        p = Product{.bytes = p.bytes};
         p.state = Product::State::Producing;
       }
       if (e.unit + 1 == inst.plans.size()) {
@@ -2479,7 +2555,15 @@ void World::apply(Core& core, const Action& a) {
       if (!deadBefore) observeWait(core, e);
       std::string badEnd;
       JobId judged = 0;
+      bool returnLeft = false;  // ... though another's return could still serve it
+      std::optional<std::pair<Core::PositionKey, AttemptId>> quiet;  // its Device refusal stood through a dry reclaim
       if (!tickets.empty() && (e.kind == Event::Kind::Reclaimed || e.kind == Event::Kind::Instantiated)) {
+        if (e.kind == Event::Kind::Reclaimed && !e.flag && e.room && !e.room->outstanding())
+          for (const auto& [req, t] : tickets)
+            if (t.att == core.winnerAttempt() && deviceTicket(t)) {
+              quiet.emplace(std::get<1>(t.key), t.att);
+              returnLeft = enabled(core, t, true);
+            }
         for (const auto& [req, t] : tickets) {
           if (e.kind == Event::Kind::Instantiated ? req != e.req : t.att != core.winnerAttempt()) continue;
           judged = core.jobOf(t.att);
@@ -2487,6 +2571,26 @@ void World::apply(Core& core, const Action& a) {
           if (badEnd.empty()) break;  // any one actual impossible need proves the numeric case
         }
       }
+      // S4 on the device: the attempts that wait on a Device ticket, or whose ticket's retry is out, and who can
+      // lose to one of them that is the winner.
+      std::set<AttemptId> onDevice{turnDevice ? turnOf : 0};
+      for (const auto* m : {&tickets, &retryTurns})
+        for (const auto& [q, t] : *m)
+          if (deviceTicket(t)) onDevice.insert(t.att);
+      onDevice.erase(0);
+      std::vector<AttemptId> rivals;
+      if (!onDevice.empty() && !holdOff(cfg.core.mutation))
+        for (const auto& [id, r] : core.attemptRecords())
+          if (!core.attemptDead(id)) rivals.push_back(id);
+      const auto headBefore = winnerPosition(core);
+      const AttemptId winnerBefore = core.winnerAttempt();
+      const bool inPlacement = core.deviceTurn(), inTurn = core.productTurn();
+      const std::uint64_t taken = counters(core).editTakeovers;
+      bool candidateBefore = false;  // a candidate that has not lost to the winner
+      if (waitingForRetryAnswer && !holdOff(cfg.core.mutation))
+        for (const auto& [id, r] : core.attemptRecords())
+          candidateBefore |= id != winnerBefore && !core.attemptDead(id) && core.phase(id) == Phase::Candidate &&
+                             !lostOut.contains(pk(r.job, r.stream, r.pos));
       std::vector<AttemptId> atFinal;
       for (const auto& [key, h] : outHolds)
         if (core.phase(key.first) == Phase::Final && core.holdCharged(key.first)) atFinal.push_back(key.first);
@@ -2509,17 +2613,64 @@ void World::apply(Core& core, const Action& a) {
           violation = "charge: the core counts the holds attempt " + std::to_string(e.att) + " keeps at " +
                       std::to_string(core.holdCharged(e.att)) + ", and the layer charges " + std::to_string(kept);
       }
+      if (quiet && core.attemptDead(quiet->second)) {  // judged: it asks afresh
+        quietAt.insert(*quiet);
+        if (returnLeft && violation.empty())
+          violation = "return: false Device judgement: an independent return remains";
+      }
       for (Req q : e.detached) {
         tickets.erase(q);
         asked.erase(q);
+        refusedBytes.erase(q);
       }
       if (e.kind == Event::Kind::Room) {
         asked.erase(e.req);
+        refusedBytes.erase(e.req);
         deviceProducts.erase(e.req);
       }
       if (judged && !badEnd.empty() && core.failure(judged) == Failure::Impossible && violation.empty())
         violation = badEnd;
-      if (!tickets.empty() || !retryTurns.empty()) retryTurn(core, e, out);
+      if (!tickets.empty() || !retryTurns.empty() || turnOf) retryTurn(core, e, out);
+      if (inTurn && e.kind == Event::Kind::AddJob && winnerPosition(core) != headBefore)
+        ++(turnDevice ? witness_.leadPassedInDeviceCreation : witness_.leadPassedInCreation);
+      if (inPlacement && e.kind == Event::Kind::AddJob && winnerPosition(core) != headBefore)
+        ++(turnFrame ? witness_.leadPassedInPlacement : witness_.leadPassedInAdmission);
+      if (turnOf && (core.attemptDead(turnOf) || turnOf != core.winnerAttempt())) endTurn();
+      // A creation the derived root refused keeps its room from the step the core learns of it: whatever a walk makes,
+      // that budget has too little for both.
+      if (!turnOf)
+        for (const auto& [q, t] : tickets)
+          if (t.att == core.winnerAttempt() && t.generation && !deviceTicket(t) &&
+              std::ranges::none_of(events, [&](const Event& o) { return o.req == q; }))
+            beginTurn(t);
+      // The winner of this step's pump: the one before it, whatever became of its attempt, or the one that took its
+      // place, whose wait stands from before. What another edit took over in this step it lost to that edit.
+      const auto head = winnerPosition(core);
+      const AttemptId placing = head == headBefore ? winnerBefore : core.winnerAttempt();
+      if (!onDevice.contains(placing) || counters(core).editTakeovers != taken) rivals.clear();
+      std::erase(rivals, placing);
+      for (AttemptId id : rivals) {
+        const AttemptRecord& r = core.attemptRecords().at(id);
+        const bool refused = e.kind == Event::Kind::Recorded && e.att == id && e.refusal != Refusal::None &&
+                             (r.cause == Cause::BindRefused || r.cause == Cause::HolderEnds);
+        const bool revoked = r.cause == Cause::Revoked && !(e.kind == Event::Kind::Revoke && e.att == id);
+        if (!core.attemptDead(id) || !(refused || revoked)) continue;
+        if (lostTo != head) lostOut.clear();
+        lostTo = head;
+        lostOut.insert(pk(r.job, r.stream, r.pos));
+        ++(refused ? witness_.heldAtBind : witness_.heldRevoked);
+        if (cfg.countRevocations && revoked) {
+          auto& by = revokedFor[pk(r.job, r.stream, r.pos)];
+          if (by.contains(core.jobOf(placing))) ++witness_.revokedAgain;
+          by.insert(core.jobOf(placing));
+          witness_.mostRevocations = std::max<std::uint64_t>(witness_.mostRevocations, by.size());
+        }
+      }
+      settleLost(core);
+      for (const Effect& x : out)
+        if (x.kind == Effect::Kind::Instantiate && violation.empty() && lostOut.contains(pk(x.job, x.stream, x.pos)))
+          violation = "hold: attempt " + std::to_string(x.att) +
+                      " starts a walk before the winner its position lost to on the device is served";
       if (!tickets.empty()) {
         if (e.kind == Event::Kind::Room || e.kind == Event::Kind::GrowDone) tickets.erase(e.req);
         std::erase_if(tickets, [&](const auto& v) { return core.attemptDead(v.second.att); });
@@ -2572,14 +2723,16 @@ void World::apply(Core& core, const Action& a) {
               violation = "progress: a younger replay overtook the oldest unserved refusal";
         }
       }
-      if (waitingForRetryAnswer && e.kind == Event::Kind::Recorded && e.att == core.winnerAttempt()) {
+      if (waitingForRetryAnswer && candidateBefore && e.kind == Event::Kind::Recorded &&
+          e.att == core.winnerAttempt()) {
         waitingForRetryAnswer = false;
         if (e.flag && e.obstacle == Obstacle::Device) {
-          bool allocated = false;
+          bool started = false;
           for (const Effect& x : out)
-            allocated |= x.kind == Effect::Kind::Allocate || x.kind == Effect::Kind::Stage;
-          if (allocated) ++witness_.reopenedOnWait;
-          else if (violation.empty()) violation = "device turn: a standing Wait kept the revoked candidate out";
+            started |= x.kind == Effect::Kind::Instantiate && x.att != e.att;
+          if (started) ++witness_.reopenedOnWait;
+          else if (violation.empty())
+            violation = "device turn: a standing Wait kept out a candidate that has not lost to it";
         }
       }
       if (cfg.core.firstAlone && violation.empty())
@@ -2843,11 +2996,12 @@ void World::apply(Core& core, const Action& a) {
         freeing.clear();
         moved(FrameRoot);
       }
-      memoryReturned();
+      memoryReturned(a.index);
       break;
     case Action::Kind::WorkerReturn:
       workerTails.erase(std::next(workerTails.begin(), a.index));
       break;
+    case Action::Kind::Learn: learned = true; break;
     case Action::Kind::EvictProduct:
       if (collectProducts(core, a.index)) memoryReturned();
       break;
@@ -2937,6 +3091,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.staleOther = std::max(witness_.staleOther, c.staleOther);
   witness_.coverExclusionPasses = std::max(witness_.coverExclusionPasses, c.coverExclusionPasses);
   witness_.coverLostAsksTogether = std::max(witness_.coverLostAsksTogether, c.coverLostAsksTogether);
+  witness_.generationsResized = std::max(witness_.generationsResized, c.generationsResized);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
@@ -3045,11 +3200,19 @@ std::string World::coverCheck(const Core& core) const {
 // to have reserved the turn. A new Wait itself answers the prior turn.
 void World::retryTurn(const Core& core, const Event& e, const std::vector<Effect>& out) {
   retryTurns.erase(e.req);
+  const bool answered = turnFrame ? e.kind == Event::Kind::Recorded && e.frame == turnFrame
+                        : walksOnly ? e.kind == Event::Kind::Instantiated : e.kind == Event::Kind::Admitted;
+  if (turnOf && e.att == turnOf && answered) endTurn();
   if (!retryTurns.empty()) std::erase_if(retryTurns, [&](const auto& v) { return core.attemptDead(v.second.att); });
   if (e.kind != Event::Kind::Room) return;
   const auto it = tickets.find(e.req);
   if (it == tickets.end() || it->second.att != core.winnerAttempt()) return;
   const auto& t = it->second;
+  // The retry is queued now, though it goes out only once its refused recording is done too.
+  if (t.generation || deviceTicket(t)) {
+    witness_.deviceTurns += deviceTicket(t);
+    beginTurn(t);
+  }
   for (const auto& x : out)
     if (x.att == t.att && ((t.frame && x.frame == t.frame && x.kind == Effect::Kind::Record) ||
                            (!t.frame && x.kind == Effect::Kind::Admit) ||
@@ -3058,29 +3221,78 @@ void World::retryTurn(const Core& core, const Event& e, const std::vector<Effect
       retryTurns.emplace(x.req, t);
 }
 
+// The Device tickets S4's hold is about: a kept placement's, a product creation's, or an admission's.
+bool World::deviceTicket(const Ticket& t) {
+  return std::get<0>(t.key) == Device && !t.growth;
+}
+
+std::optional<Core::PositionKey> World::winnerPosition(const Core& core) {
+  const auto h = core.winnerHead();
+  return h ? std::optional(core.keyOf(h->first, h->second)) : std::nullopt;
+}
+
+// A position that lost on the device is held out until its winner's round is recorded or the winner is another.
+void World::settleLost(const Core& core) {
+  if (lostOut.empty()) return;
+  std::erase_if(lostOut, [&](const auto& k) { return core.failure(std::get<0>(k)) != Failure::None; });
+  const AttemptId w = core.winnerAttempt();
+  const bool same = winnerPosition(core) == lostTo;
+  if (same && !(w && !core.attemptDead(w) && core.phase(w) >= Phase::Recorded)) return;
+  if (!lostOut.empty()) {
+    if (same)
+      for (const auto& [k, c] : core.claims()) witness_.madeByWinner += c.producer == w && c.gen > 1;
+    const Failure f = core.failure(std::get<0>(*lostTo));
+    ++(same ? witness_.holdsServed : f == Failure::Cancelled ? witness_.holdsCancelled :
+       f == Failure::Impossible ? witness_.holdsEndedByName : f != Failure::None ? witness_.holdsStopped :
+       witness_.holdsDisplaced);
+  }
+  lostOut.clear();
+  lostTo.reset();
+}
+
+void World::beginTurn(const Ticket& t) {
+  turnOf = t.att;
+  turnDevice = deviceTicket(t);
+  turnFrame = t.frame;
+  walksOnly = t.generation;
+  walksBefore.clear();
+  for (const Effect& walk : pool)
+    if (walk.kind == Effect::Kind::Instantiate || walk.kind == Effect::Kind::Retry) walksBefore.insert(walk.req);
+}
+
+void World::endTurn() {
+  turnOf = 0;
+  turnDevice = false;
+  turnFrame = 0;
+  walksOnly = false;
+  walksBefore.clear();
+}
+
 // S4 :115–117: a position that lost to the winner may re-enter beside
 // a standing wait only with room for both. Reconstruct the two charges
 // from the layer, excluding the placement's existing reservation.
-void World::acquisition(const Core& core, const Effect& x, std::optional<std::pair<Key, std::uint64_t>> product) {
-  if ((tickets.empty() && retryTurns.empty()) || !violation.empty()) return;
+void World::acquisition(const Core& core, const Effect& x, bool product) {
+  if ((tickets.empty() && retryTurns.empty() && !turnOf) || !violation.empty()) return;
   const AttemptId winner = core.winnerAttempt();
   if (!winner || x.att == winner || core.attemptDead(x.att)) return;
   const auto conflict = [&](const Ticket& t, bool queued) {
     if (t.att != winner) return false;
     const auto scope = std::get<0>(t.key);
-    if (scope != Device && (scope == Derived) != product.has_value()) return false;
-    // A reader can be first to create a shared generation. That is service:
-    // the winner gets the same product, not a second charge for the same key.
-    if (product && t.generation && product->first == std::get<2>(t.key) && product->second == t.generation)
-      return false;
+    if (scope == Derived) return false;
     if (queued) return true;
-    if (product) return scope == Derived && productUsed() + productSize(product->first) + t.bytes > cfg.derivedLimit;
     if (scope == MasterChild && !x.flag) return false;
     const auto held = t.frame && !t.growth && frames.contains(t.frame) ? frames.at(t.frame).bytes : 0;
     const auto add = t.bytes - std::min(t.bytes, held);
     return frameUsed + x.value + add > cfg.core.frameLimit ||
            (t.child && x.flag && masterUsed() + x.value + add > masterLim());
   };
+  // A creation is judged by its walk: one started in the winner's turn makes its products in the winner's room, one
+  // already out when the turn began makes them as it was started.
+  if (product) {
+    if (turnOf == winner && !walksBefore.contains(x.req))
+      violation = "return: non-winner's product walk started in the winner's turn";
+    return;
+  }
   for (const auto& [q, t] : retryTurns)
     if (conflict(t, true)) {
       violation = "return: non-winner admitted into the winner's room during the queued retry";
@@ -3129,14 +3341,15 @@ void World::observeWait(const Core& core, const Event& e) {
   if (!(product || admit || grow || place)) return;
   // A callback before the answer, including one already in the inbox, has
   // discharged this exact ticket. It says nothing about a different ticket.
-  if (admit && std::ranges::none_of(roomWaiters, [&](auto p) { return p.first == e.req; })) return;
+  if (admit && e.obstacle != Obstacle::Device &&
+      std::ranges::none_of(roomWaiters, [&](auto p) { return p.first == e.req; })) return;
   if (grow && (!frames.contains(e.frame) || frames.at(e.frame).growReq != e.req)) return;
   if (place && !frames.contains(e.frame)) return;
   const auto& a = core.attemptRecords().at(e.att);
   const auto pos = pk(a.job, a.stream, a.pos);
   const auto role = product ? asked.at(e.req).back().first : std::get<2>(ownerOf(e.att, e.unit, nullptr));
   const bool child = admit ? masterWaiters.contains(e.req) : e.frame && frames.at(e.frame).master;
-  const auto bytes = product ? productSize(role) : admit ? insts.at(e.att).plans.at(e.unit).bytes :
+  const auto bytes = product ? refusedBytes.at(e.req) : admit ? insts.at(e.att).plans.at(e.unit).bytes :
                      grow ? frames.at(e.frame).growBytes : e.placementBytes;
   const auto added = place ? bytes - std::min(bytes, frames.at(e.frame).bytes) : bytes;
   const bool deviceProduct = product && deviceProducts.contains(e.req);
@@ -3147,16 +3360,23 @@ void World::observeWait(const Core& core, const Event& e) {
   const Ticket t{e.att, {scope, pos, role}, e.frame, bytes, child, grow, product ? asked.at(e.req).back().second : 0, e.req};
   tickets.emplace(e.req, t);
   if (place && frames.at(e.frame).placement != e.req) return;
+  if (product && !productWaiters.contains(e.req)) return;
+  if (admit && e.obstacle == Obstacle::Device && !deviceAdmits.contains(e.req)) return;
   if (e.att != core.winnerAttempt() || enabled(core, t, false)) return;
   // A refused creation has no Instance. Its attempt record still tells
   // whether this was the one fresh cold walk, unlike an ordinary retry.
   const unsigned rung = product && a.cold ? 8u : mode(t);
-  const auto [it, first] = frontier.emplace(t.key, rung);
-  if (!first && rung <= it->second && violation.empty()) {
+  const auto [it, first] = frontier.emplace(t.key, Rung{rung, e.att});
+  Rung& was = it->second;
+  // The owner's verdict wants the refusal to repeat on a fresh ask: a position that was cold already asks once more.
+  if (!first && scope == Device && a.cold && rung == was.at && e.att != was.att && !was.again) {
+    was.again = true;
+    was.att = e.att;
+  } else if (!first && rung <= was.at && violation.empty()) {
     const char* kind = product ? "product" : scope == Device ? "Device" : "frame";
     violation = std::string("return: stranded ") + kind + " ticket: repeated Wait without an independent return or escalation";
   }
-  it->second = rung;
+  if (first || rung > was.at) was = Rung{rung, e.att};
 }
 
 // A submitted serial, a releasing victim or a posted trust/commit can drain
@@ -3309,9 +3529,9 @@ std::string World::finalError(const Core& core, const Ticket& t) const {
     std::uint64_t sum = 0;
     for (const auto& [key, gen] : asked.at(t.request)) {
       if (core.claims().at(key).gen != gen) return "return: false product finality: superseded resolution";
-      sum += productSize(key);
+      sum += heldBytes({key, gen}, 0);
     }
-    if (sum <= cfg.derivedLimit)
+    if (sum + refusedBytes.at(t.request) <= cfg.derivedLimit)
       return "return: false product finality: the required generations fit";
     return {};
   }
@@ -3404,6 +3624,30 @@ std::string World::check(const Core& core) const {
     return "cover-need: a refused bind's learned need is above the limit of the budget that refused it";
   if (const std::vector<AttemptId> d = core.staleCoverDeferrals(); !d.empty())
     return "cover-wait: attempt " + std::to_string(d.front()) + " is deferred by the cover rule past its end";
+  // S4: what a position has for being the winner ends when it is the winner no more, whatever passed the lead.
+  for (const auto& [pos, what] : core.leadHolds())
+    if (std::optional(pos) != winnerPosition(core))
+      return "lead: " + what + " stays with position " + std::to_string(std::get<2>(pos)) + " of job " +
+             std::to_string(std::get<0>(pos)) + ", which is not the winner";
+  // S4: a device turn has an end. It stands only from its winner's placement ticket's Room to that retry's answer.
+  if (const AttemptId turn = core.deviceTurn(); turn && turn != turnOf)
+    return "device turn: attempt " + std::to_string(turn) + " holds it past its retry's answer";
+  if (const AttemptId turn = core.productTurn(); turn && core.phase(turn) != Phase::Instantiating)
+    return "device turn: attempt " + std::to_string(turn) + " holds it with no walk of its own out";
+  // S4's hold on the device is for the current winner only, holds exactly those that lost to it, and what it holds has
+  // nothing the winner could wait for.
+  if (const auto held = core.heldOut(); !held.empty() || !lostOut.empty()) {
+    if (core.heldFor() && core.heldFor() != winnerPosition(core))
+      return "hold: a position is held for one that is not the current winner";
+    if (!std::ranges::equal(std::set<Core::PositionKey>(held.begin(), held.end()), lostOut))
+      return "hold: the positions held are not those that lost on the device (" + std::to_string(held.size()) +
+             " held, " + std::to_string(lostOut.size()) + " lost)";
+    for (const auto& [j, st, pos] : held) {
+      const AttemptId id = core.current(j, st, pos);
+      if (id && !core.attemptDead(id) && core.phase(id) != Phase::Candidate)
+        return "hold: attempt " + std::to_string(id) + " of a held position is past its candidate step";
+    }
+  }
   if (!tickets.empty())
     if (std::string v = returnCheck(core); !v.empty()) return v;
   // Progress inside a run: every attempt id is new, so a cycle of attempts that makes no progress never revisits a
@@ -3532,7 +3776,8 @@ std::string World::checkFinal(const Core& core) const {
       if (s.state == Surface::State::Bound || s.state == Surface::State::Finished)
         return "no leak: a surface was never returned";
   if (!queuedCopies.empty()) return "no leak: a queued copy was never carried";
-  if (!roomWaiters.empty() || !residentWaiters.empty() || !productWaiters.empty()) return "no leak: a room waiter the layer keeps was never called";
+  if (!roomWaiters.empty() || !residentWaiters.empty() || !productWaiters.empty() || !deviceAdmits.empty())
+    return "no leak: a room waiter the layer keeps was never called";
   if (core.ledger().backlog || !core.ledger().grants.empty()) return "no leak: credit was never returned";
   if (!core.quiescent()) return "no leak: an attempt still holds something";
   // Shutdown can precede the device owner's last resident release. This
@@ -3601,7 +3846,7 @@ std::string World::recordStep(const Core& core, const RecordsBefore& before, std
 }
 
 // The owner's judgement of a job failed as impossible under device pressure, in the step that fails it: it names the
-// holdings and the device's report, and its position had exactly one cold attempt.
+// holdings and the device's report, and its position's refusal repeated on exactly one fresh ask.
 std::string World::deviceFinality(const Core& core, const JobPlan& jp) const {
   if (!cfg.impossibleAllowed || !cfg.deviceLimit ||
       (cfg.passOpen != WorldConfig::PassOpen::None && jp.positions.front().ranges.empty()))
@@ -3615,10 +3860,16 @@ std::string World::deviceFinality(const Core& core, const JobPlan& jp) const {
   const auto budget =
       report ? std::to_string(report) + " bytes (as the device reported it at open)" : "not reported by the device";
   if (why.find(budget) == std::string::npos) return "device finality: missing device report: " + why;
-  std::size_t cold = 0;
+  // Its refusal stood through a dry reclaim, and repeated on the one fresh ask after it: a cold round's. Rounds the
+  // position lost to another in between count for nothing.
   const auto failed = core.committed(j, 0);
-  for (const auto& [id, a] : core.attemptRecords()) cold += a.job == j && a.pos == failed && a.cold;
-  if (cold != 1) return "device finality: the position did not have exactly one cold attempt";
+  const auto quiet = quietAt.find(pk(j, 0, failed));
+  if (quiet == quietAt.end()) return "device finality: no refusal of the position stood through a dry reclaim";
+  std::size_t asks = 0;
+  for (const auto& [id, a] : core.attemptRecords())
+    asks += a.job == j && a.pos == failed && id > quiet->second && a.cold && a.cause != Cause::Revoked &&
+            a.cause != Cause::BindRefused && a.cause != Cause::HolderEnds;
+  if (asks != 1) return "device finality: the position did not have exactly one fresh ask after its judgement";
   if (cfg.jobs.size() > 1 && why.find("job 1") == std::string::npos)
     return "device finality: missing owner of published ranges: " + why;
   return {};
@@ -3774,7 +4025,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     R(f.growReq);
     R(f.placement);
     if (f.passOpens) w.push_back(0x5a1a000000000000ull | f.passOpens);
-    if (f.refused) w.push_back(0x5a16000000000000ull | std::uint64_t(f.deviceEntered) |
+    if (f.refused) w.push_back(0x5a16000000000000ull | std::uint64_t(f.deviceEntered) | std::uint64_t(f.onRoot) << 32 |
                                 std::uint64_t(f.waiting) << 1);
   }
   for (const auto& [key, h] : outHolds) {
@@ -3796,9 +4047,17 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     R(q);
     w.insert(w.end(), {0x5a1eull, t.att, std::get<0>(t.key), std::get<2>(t.key), t.generation});
   }
+  if (turnOf) w.insert(w.end(), {0x5a1full, turnOf, turnFrame, std::uint64_t(turnDevice) | std::uint64_t(walksOnly) << 1});
+  for (Req r : walksBefore) w.push_back(0x5a2full), R(r);
+  if (lostTo) w.push_back(hk(*lostTo) ^ 0x5a21000000000000ull);
+  for (const auto& k : lostOut) w.push_back(hk(k) ^ 0x5a22000000000000ull);
+  for (const auto& [k, by] : revokedFor) {
+    w.push_back(hk(k) ^ 0x5a30000000000000ull);
+    for (JobId j : by) w.push_back(j);
+  }
   for (const auto& [k, rung] : frontier) {
     const auto& [scope, pos, role] = k;
-    w.insert(w.end(), {0x5a1dull, scope, hk(pos), role, rung});
+    w.insert(w.end(), {0x5a1dull, scope, hk(pos), role, rung.at | std::uint64_t(rung.again) << 32, rung.att});
   }
   for (const auto& [k, age] : unserved) w.push_back(hk(k) ^ 0x5a20000000000000ull), w.push_back(age);
   if (cfg.pooled) {
@@ -3839,6 +4098,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(0x7790);
     R(req);
     for (const auto& [key, gen] : keys) w.insert(w.end(), {key, gen});
+    w.push_back(refusedBytes.at(req));
   }
   for (const auto& [req, keys] : workerTails) {
     w.push_back(0x7791);
@@ -3846,6 +4106,8 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     for (const auto& [key, gen] : keys) w.insert(w.end(), {key, gen});
   }
   for (Req r : productWaiters) w.push_back(0x7788), R(r);
+  for (Req r : deviceAdmits) w.push_back(0x77a1), R(r);
+  for (const auto& [k, att] : quietAt) w.push_back(hk(k) ^ 0x5a23000000000000ull), w.push_back(att);
   for (Req r : deviceProducts) w.push_back(0x7792), R(r);
   if (lateAccess != LateAccess::None) w.push_back(0x7794 + unsigned(lateAccess));
   for (AttemptId id : retiredInstances) w.push_back(0x7799000000000000ull ^ id);
@@ -3855,13 +4117,14 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                        std::uint64_t(r.submitted) | std::uint64_t(r.delivered) << 8 | std::uint64_t(r.state) << 16 |
                            std::uint64_t(r.failed) << 24 | std::uint64_t(r.doneSent) << 25,
                        r.pendingErrors, r.gen, std::uint64_t(r.surface + 1)});
+  if (learned) w.push_back(0x77a0);
   w.push_back(0x8888);
   for (const Sub& s : subs)
     w.insert(w.end(), {s.serial, s.errors, std::uint64_t(s.hooks | s.final << 1 | s.rejected << 2) | std::uint64_t(s.outcome) << 4,
                        s.copies.size()});
   for (const Sub& s : subs)
     for (Req c : s.copies) R(c);
-  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by});
+  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by, p.bytes});
   w.push_back(0x9999);
   for (const auto& ss : surfaces)
     for (const Surface& s : ss) w.insert(w.end(), {std::uint64_t(s.state), s.att, s.by});
@@ -3888,7 +4151,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   }
   for (const Commit& c : commits) w.push_back(hk(pk(c.job, c.stream, c.pos)) ^ std::uint64_t(c.att) << 50);
   for (const auto& [a, i] : insts) {
-    w.push_back(a | std::uint64_t(i.cold) << 60);
+    w.push_back(a | std::uint64_t(i.cold) << 60 | std::uint64_t(i.learned) << 61);
     for (const auto& [k, g] : i.reads) w.push_back(k << 32 | g);
     for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.overflow) << 60);
   }
@@ -4254,8 +4517,11 @@ std::string endOf(const WorldConfig& config, const Core& core) {
 
 // The coverage run's seeded walks from `root`: each step picks among the enabled actions by its seed's sequence, until
 // no action is left or (at a final state, by the sequence) it stops; every step is checked as the exploration checks.
+// `late`: more walks, in which each late event (a job's arrival, a size learned) comes at a step drawn below it. An even
+// pick takes one, always enabled, within a few steps, so what one does deep in a run goes unseen.
 void walks(const WorldConfig& config, const std::vector<Action>& prefix, const Core& root, const World& rootWorld,
-           std::uint32_t count, Result& res) {
+           std::uint32_t count, Result& res, std::uint64_t late = 0) {
+  const auto arrival = [](const Action& a) { return a.kind == Action::Kind::AddJob || a.kind == Action::Kind::Learn; };
   for (std::uint32_t seed = 1; seed <= count; ++seed) {
     Core core = root;
     World world = rootWorld;
@@ -4267,8 +4533,14 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
       return z ^ (z >> 31);
     };
+    std::uint64_t at = late ? next() % late : 0;  // the next late event's step
     for (std::uint32_t depth = 0;; ++depth) {
-      const std::vector<Action> acts = world.actions(core);
+      std::vector<Action> acts = world.actions(core);
+      if (late && std::ranges::any_of(acts, arrival) && !std::ranges::all_of(acts, arrival)) {
+        const bool now = depth >= at;
+        std::erase_if(acts, [&](const Action& a) { return arrival(a) != now; });
+        if (now) at = depth + 1 + next() % late;
+      }
       if (world.final(core)) {
         ++res.finals;
         if (std::string v = world.checkFinal(core); !v.empty()) {
@@ -4307,7 +4579,7 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       }
     }
   }
-  res.walks = count;
+  res.walks += count;
 }
 
 }  // namespace
@@ -4471,7 +4743,11 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
   }
   res.complete = closed && !coverage;  // under coverage a budget, never a closure
   if (coverage) {
-    walks(config, prefix, *rootCore, *rootWorld, config.coverageWalks ? config.coverageWalks : coverageWalks(), res);
+    const std::uint32_t count = config.coverageWalks ? config.coverageWalks : coverageWalks();
+    const std::uint64_t explored = res.states;
+    walks(config, prefix, *rootCore, *rootWorld, count, res);
+    if (res.ok && count && (!config.learnedSizes.empty() || std::ranges::any_of(config.jobs, &JobPlan::late)))
+      walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res, (res.states - explored) / count + 1);  // a walk's length
   }
   return res;
 }
@@ -4494,7 +4770,7 @@ std::optional<std::vector<Action>> steer(const WorldConfig& config, const Pick& 
     if (i >= acts.size()) return lost("no action the walk takes");
     trace.push_back(acts[i]);
     world.apply(core, acts[i]);
-    if (!world.check(core).empty()) return lost("a check broke");
+    if (const std::string broke = world.check(core); !broke.empty()) return lost(("a check broke: " + broke).c_str());
   }
   return lost("out of steps");
 }

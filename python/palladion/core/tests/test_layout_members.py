@@ -102,10 +102,9 @@ def container_scene() -> Scene:
 
 def wire_structure_scene() -> Scene:
     s = Scene(fps=30)
-    k = s.runtime_input("k", 0.5)
     a = Path([0, 1, 4], [[0, 0], [1, 0]], key="a")
     a.fill_color = (1.0, 0.0, 0.0)
-    a.opacity = E.sin(E.time()) * k
+    a.opacity = E.sin(E.time()) * 0.5
     curve = ParametricCurve(lambda t: (t, t * t), (0, 1))
     s.add(Group(a, curve), Equation(r"\frac{1}{2}"), Surface(lambda u, v: (u, v, 0.0)),
           SampledCurve(lambda x: x ** 3, (0, 1), 5))
@@ -126,12 +125,14 @@ def default_containers_scene() -> Scene:
 # emitted them, with every provenance, the script's name and the schema version held fixed
 # (sites move with this file's lines, the version with landing order). A change to the
 # emitter's output for packages without layout members fails here: re-record only from
-# the head this applies to, before its own core change.
+# the head this applies to, before its own core change. Retaken at schema 36, which has no
+# runtime inputs (ops renumbered, no table of inputs): every other wire dumps equal to the one before,
+# and wire_structure_scene's opacity has the number 0.5 where it had an input of that default.
 BASE = {
-    timeline_scene: "c3aadcd817420f7c7f6dc01afc11a73058c99333b93bf24c6a9685e29206b4f7",
-    container_scene: "456ef19bfd2ac3dd92fe0f734d1cf0e5620efe7c755b4e15476e555575706400",
-    wire_structure_scene: "4cdc80e71f557f97c099eb864de6f2e435c0e5fec2074b2a6afb97b93b305d6c",
-    default_containers_scene: "44bb7b4eefcefc030a6a1a6b260a9e887fa9c4f7f50caa1a79474817ab6da4a4",
+    timeline_scene: "0b628fe963a1be81f9e57b7b0c302e402a97ad3ce3f633f3b21477c674591b25",
+    container_scene: "257f223df0053a3efa0c4bbf6bca8a558d7e7af87a42fa3bc4dab968b87b9437",
+    wire_structure_scene: "2c00df816dddf8f931c03cc86e4df7584f23557ef65899e57fd229c8d7dba6b0",
+    default_containers_scene: "916a42c0c44329c26b71064e0b625ec0ed43864365c5d020b8b2ded22d4c6ccf",
 }
 
 

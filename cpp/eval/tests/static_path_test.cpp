@@ -2,7 +2,7 @@
 // steps are evaluated once or at every shutter step, and whether the overlay's steps
 // are compared by value or by canonical encoding (the reference path, set_static_path).
 // A generated set: static steps under moving ancestors, live and captured reads (in
-// the world and in a moving frame), constant expressions, runtime inputs with two input sets, ProgressClips reading
+// the world and in a moving frame), constant expressions, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
 // poses and travels, morphs (in and out of their spans, chained, painted after their end,
 // trimmed and dashed, under a moving parent and a view group, captured by a step, and
@@ -86,8 +86,8 @@ struct Spans {
 /// Every frame of the scene and two past its end, at 1, 2 and 8 steps: the snapshot
 /// and the reference are equal, byte for byte, and so are their diagnostics. Prints
 /// one digest over every snapshot, so two builds can be compared on the same set.
-void same_as_reference(const std::string& name, const Built& built, std::span<const double> inputs = {}) {
-  auto e = evaluator(built, inputs);
+void same_as_reference(const std::string& name, const Built& built) {
+  auto e = evaluator(built);
   ASSERT_TRUE(e);
   std::vector<std::uint8_t> all;
   int moving = 0;  // frames whose overlay keeps more than one step: the set exercises both paths
@@ -334,33 +334,31 @@ TEST(StaticPath, CapturedReadsAndProgressClips) {
   same_as_reference("captures-and-progress", *built);
 }
 
-TEST(StaticPath, ConstantExpressionsAndRuntimeInputs) {
+TEST(StaticPath, ConstantExpressions) {
   Package s;
   Spans span{s, {}};
-  const E k = s.slider("k");
+  const E k = s.b.constant(0.25);
   const auto a = s.path(0, unit_square());
   s.base(a, P::Translation, expr({(k * 2.0).id, s.b.constant(1).id, s.b.constant(0).id}));
   s.base(a, P::Opacity, expr({sqrt(s.b.constant(0.25)).id}));
   const E t = s.b.param(0);
-  s.curve(0, t, sin(t * 3.0) * k, 0, 2);                  // static for a given input
+  s.curve(0, t, sin(t * 3.0) * k, 0, 2);                  // static
   s.curve(0, t, sin(t * 3.0 + s.b.time()) * k, 0, 2);    // moving
   const auto b = s.path(0, unit_square());
   s.tween(b, P::Translation, span(10, 10), constant({0, 0, 0}), expr({k.id, k.id, s.b.constant(0).id}));
   span.finish(30);
   auto built = build(s);
   ASSERT_TRUE(built);
-  const double low[1] = {0.25}, high[1] = {0.75};
-  same_as_reference("inputs-low", *built, low);
-  same_as_reference("inputs-high", *built, high);
+  same_as_reference("constants", *built);
 }
 
 TEST(StaticPath, ExpressionPaths) {
-  // An ExprPath's points: constant, a runtime input's (realized once), and time's
+  // An ExprPath's points: constant, a constant expression's (realized once), and time's
   // (realized at each instant, the geometry step varying through its own points).
   using PV = S::PathVerb;
   Package s;
   Spans span{s, {}};
-  const E k = s.slider("k");
+  const E k = s.b.constant(0.25);
   const E t = s.b.time();
   const E zero = s.b.constant(0), one = s.b.constant(1);
   s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo, PV::LineTo, PV::Close}), {zero, zero, one, zero, one, one});
@@ -379,9 +377,7 @@ TEST(StaticPath, ExpressionPaths) {
   span.finish(30);
   auto built = build(s);
   ASSERT_TRUE(built);
-  const double low[1] = {0.25}, high[1] = {0.75};
-  same_as_reference("expr-paths-low", *built, low);
-  same_as_reference("expr-paths-high", *built, high);
+  same_as_reference("expr-paths", *built);
 }
 
 TEST(StaticPath, AClippedPlotUnderAParentMovingWithinAFrame) {
@@ -489,7 +485,7 @@ TEST(StaticPath, ThreeDContentAndAnInWorldCard) {
     const E u = s.b.param(0), v = s.b.param(1);
     s.surface(0, u, v, u);
     if (waving) s.surface(0, u, v, sin(u + s.b.time()));
-    s.surface(0, u, v, u * s.slider("h"));
+    s.surface(0, u, v, u * 0.5);
     const auto mover = s.group();
     s.tween(mover, P::Translation, span(5, 10), constant({0, 0, 0}), constant({3, 0, 0}));
     s.mesh(mover);
@@ -1329,7 +1325,7 @@ TEST(StaticPathMorph, AtLayoutWithItsBakeDeferred) {
   ASSERT_TRUE(so_far) << messages(d);
   auto c = ir::parse_container(so_far->file, ir::Verify::Full, d);
   ASSERT_TRUE(c) << messages(d);
-  auto e = SceneEvaluator::create(*c, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  auto e = SceneEvaluator::create(*c, d, EvaluatorOptions{.defer_missing_bakes = true});
   ASSERT_TRUE(e) << messages(d);
   ASSERT_TRUE(d.items().empty()) << messages(d);
   for (const std::uint32_t steps : {1u, 8u})

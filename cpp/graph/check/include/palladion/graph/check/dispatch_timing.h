@@ -37,7 +37,9 @@
 //    judge_dispatches's, over the job's repeats.
 //  - A bracketed dispatch whose stamps the device did not answer (Vulkan answers 64 stamps a list) counts in
 //    `unanswered`, apart from the failures; the caller fails its arm when it is above 0 ("the device did not answer N of
-//    M brackets; lower the dispatch count"), so the rule never compares the first dispatches alone.
+//    M brackets; lower the dispatch count"), so the rule never compares the first dispatches alone. A stamp still pending
+//    after its retries, or a pair reversed or zero-length, is `error`, named by the shared validator (take.h,
+//    stampInterval); no such bracket gives an interval.
 //  - A kept dispatch without a bracket of its own (an instance made without the option) is `error`, not compared; a
 //    device whose facts report no timestamps compares nothing and says so in `lines`.
 #pragma once
@@ -104,6 +106,11 @@ using DispatchFilter = std::function<bool(const PassSite&)>;
 DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance, std::uint32_t unit,
                              const gpu::Recording& recording, std::string_view name, const DispatchFilter& keep = {},
                              const std::vector<std::uint32_t>* recorded = nullptr);
+
+/// The count rule read where the sample is taken: empty when every bracketed dispatch of `t` was answered, else
+/// "<name>: the device did not answer N of M brackets; lower the dispatch count". A caller whose intervals are required
+/// fails its take with it (take.h), so a sample that lost a stamp is never voided by a wait and then retaken clean.
+std::string unanswered_error(const DispatchTimes& t, std::string_view name);
 
 // ---- Case (f)'s judgement: repeats of one job, each dispatch judged on its median -------------------------------
 
@@ -230,7 +237,9 @@ struct RunTime {
   std::vector<std::uint64_t> chunk_units;       // per chunk, its units
   /// Per chunk, its columns at one dispatch (what PassCut::single charges), in `columns`' order.
   std::vector<std::vector<std::uint64_t>> chunk_columns;
-  std::optional<std::uint64_t> measured_ns;  // none where the device did not answer both stamps
+  /// Set on every bracket run_times returns: an invalid bracket refuses the whole reading by name (RunTimes::error).
+  /// None only in a RunTime made otherwise (judge_runs reads none as an interval not answered).
+  std::optional<std::uint64_t> measured_ns;
 };
 
 struct RunTimes {
@@ -240,10 +249,11 @@ struct RunTimes {
   RunGranularity granularity = RunGranularity::Node;
   std::vector<RunTime> runs;            // the empty bracket first where the unit holds one, then each bracket in pass order
   std::vector<std::uint32_t> commits;   // per segment (submission): its commits, counted as kCalibrationMaxCommits says
-  std::size_t unanswered = 0;           // brackets whose stamps were not both answered
   std::vector<std::string> lines;       // one per bracket
   std::string error;  // refused (nothing read): over kCalibrationMaxCommits, a bracket against the granularity, an
-                      // unbracketed dispatch
+                      // unbracketed dispatch, or a bracket the shared validator refuses (take.h, stampInterval: a stamp
+                      // missing or pending, the pair reversed, or a bracket of work zero-length; the hand-over and
+                      // the empty bracket, empty by construction, may read zero), named
 };
 
 /// Per segment of a unit, the commits its submission makes, counted as kCalibrationMaxCommits says.

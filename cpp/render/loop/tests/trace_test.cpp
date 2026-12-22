@@ -60,6 +60,52 @@ struct EngineTestPeer {
   static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
     e.onCommitChecked_ = std::move(f);
   }
+  // An engine without threads, its events, effects and tasks taken one at a time in a fixed order.
+  struct Sync {
+    Engine::ProductProbe probe{[](Key) {}, [](auto&&...) {}, [](const Event&) {}, {}};
+    std::unique_ptr<Engine> engine;
+    std::deque<Effect> pool, stream;
+    std::function<void(const Event&)> stepped;  // after each step of the core
+    Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
+    const Core& core() const { return engine->core_; }
+    void learn(const graph::CapacityId& id, std::uint64_t demand) { engine->learnCapacity(id, demand); }
+    void beforeProduct(std::function<void()> f) { probe.before = [f = std::move(f)](Key) { f(); }; }
+    void run(const Effect& x) {
+      if (x.lane == Lane::Stream) engine->execStream(*engine->streams_.at(x.stream), x);
+      else engine->execPool(x);
+    }
+    // next(), or what comes from outside it: a completion, or an event the device's own reclaim thread posts at any moment.
+    // False after ten seconds with neither.
+    bool go(gpu::trace::TraceDevice& td) {
+      for (int i = 0; i < 10'000; ++i) {
+        if (next() || td.complete()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      return false;
+    }
+    // One event or, when there is none, one task: false when neither is left, so only the GPU can go on.
+    bool next() {
+      Event ev;
+      if (engine->takePosted(ev)) {
+        engine->readCharge(ev);
+        engine->learnTiming(ev);
+        std::vector<Effect> out;
+        engine->core_.step(ev, out);
+        if (stepped) stepped(ev);
+        for (Effect& x : out)
+          if (x.lane == Lane::Scheduler) engine->execSched(x);
+          else (x.lane == Lane::Pool ? pool : stream).push_back(std::move(x));
+        engine->reclaim();
+        return true;
+      }
+      std::deque<Effect>& q = stream.empty() ? pool : stream;
+      if (q.empty()) return false;
+      const Effect x = std::move(q.front());
+      q.pop_front();
+      run(x);
+      return true;
+    }
+  };
 };
 namespace {
 
@@ -855,6 +901,18 @@ TEST(TraceLoop, JointDevicePlacementEndsByName) {
   EXPECT_TRUE(r.w.td->submitted().empty());
 }
 
+// A frame of no products: the composite's background alone.
+graph::BuildResult loneComposite(const graph::RegistrySnapshot& s) {
+  graph::GraphBuilder b(s);
+  const std::array<float, 2> size{64, 64};
+  const graph::NodeRef comp =
+      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
+            {{graph::Input::absent()}, {graph::Input::absent()}});
+  b.picture(comp);
+  b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
+  return b.build();
+}
+
 // The lineage carried (gpu.h, the gate form): the device refuses every make, with nothing else held on the device. The
 // first call is refused and puts the device under pressure (Wait), the second makes a gated entry and is refused again
 // (Wait, handing back a lineage), and the third, presenting that lineage with nothing moved, gets the standing refusal:
@@ -871,17 +929,7 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
   };
   const std::vector<Site> sites = {
       {"product", Failure::Instantiation, {}, {}},
-      {"admission", Failure::Impossible, [](const graph::RegistrySnapshot& s) {
-         // A frame of no products: the composite's background alone.
-         graph::GraphBuilder b(s);
-         const std::array<float, 2> size{64, 64};
-         const graph::NodeRef comp =
-             b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
-                   {{graph::Input::absent()}, {graph::Input::absent()}});
-         b.picture(comp);
-         b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
-         return b.build();
-       }, {}},
+      {"admission", Failure::Impossible, loneComposite, {}},
       {"allocation", Failure::Impossible, {}, {RangeNeed{1, 1 << 20, false, true, 0}}},
   };
   for (const Site& site : sites) {
@@ -894,6 +942,64 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
         << site.name << ": " << r.failureText();
     EXPECT_TRUE(r.sink->committed().empty()) << site.name;
   }
+}
+
+// The device refuses a frame's admission (its chunks are made there) while something no return of a frame can free is
+// held: the loop's own published range, or a range a store outside the loop made. The layer answers Wait for ever, since
+// a budget is in use, so the owner's judgement ends the job by name. Every count of allocations let through before the
+// device is full, up to the one that is enough for the job, for a frame of no products and for today's 3D frame. The
+// latter's products are made before its chunks; the refused admission has them evicted, and it is their remaking the
+// job ends by.
+struct RefusedAdmission {
+  bool ended = false;
+  Failure failure = Failure::None;
+  std::string text;
+  std::uint64_t refusals = 0;  // admissions the device refused
+};
+RefusedAdmission refusedAdmission(bool products, bool outside, std::uint64_t allowed, Mutation m = Mutation::None) {
+  Rig r(0, 0, 3, 0, products ? std::function<graph::BuildResult(const graph::RegistrySnapshot&)>{} : loneComposite);
+  if (m != Mutation::None) r.reopen([m](EngineOptions& o) { o.core.mutation = m; });
+  std::shared_ptr<gpu::ResidentRange> store;
+  if (outside) store = r.w.td->device().allocate(r.w.td->device().residentBudget(), 1 << 20, "outside store", {});
+  else r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan, std::vector<RangeNeed>{RangeNeed{1, 1 << 20, false, true, 0}});
+  r.w.td->refuseAllocationsAfter(allowed);
+  r.start(1, 1);
+  RefusedAdmission out;
+  out.ended = r.engine->wait(kJob, m == Mutation::None ? 10s : 1500ms);
+  r.engine->read([&](const Core& c) { out.refusals = counters(c).deviceAdmitWaits; });
+  if (out.ended) {
+    out.failure = r.engine->failure(kJob);
+    out.text = r.failureText();
+  } else {
+    r.engine->cancel(kJob);
+  }
+  return out;
+}
+TEST(TraceLoop, RefusedAdmissionEndsByName) {
+  for (const bool products : {false, true})
+    for (const bool outside : {false, true}) {
+      std::uint64_t refused = 0;
+      bool enough = false;
+      for (std::uint64_t allowed = 0; allowed < 64 && !enough; ++allowed) {
+        const RefusedAdmission a = refusedAdmission(products, outside, allowed);
+        const std::string at = std::string(products ? "today's frame" : "no products") + (outside ? ", outside store" : ", own range") +
+                               ", allowed " + std::to_string(allowed) + ": ";
+        std::printf("[trace] refused admission: %s%s, %llu admissions refused, %s\n", at.c_str(),
+                    a.ended ? name(a.failure) : "WAITING", (unsigned long long)a.refusals, a.text.substr(0, 200).c_str());
+        EXPECT_TRUE(a.ended) << at << "still waiting";
+        enough = a.ended && a.failure == Failure::None;
+        if (!a.ended || !a.refusals || enough) continue;
+        ++refused;
+        EXPECT_EQ(a.failure, Failure::Impossible) << at << a.text;
+        EXPECT_NE(a.text.find(products ? "a product creation of " : "an admission of "), std::string::npos) << at << a.text;
+        EXPECT_EQ(a.text.find("resident bytes that are not the loop's") != std::string::npos, outside) << at << a.text;
+      }
+      EXPECT_TRUE(enough);
+      EXPECT_GT(refused, 0u) << (products ? "today's frame" : "no products") << (outside ? ", outside store" : ", own range");
+    }
+}
+TEST(TraceLoop, RefusedAdmissionAsRoomWaitsForEver) {
+  EXPECT_FALSE(refusedAdmission(false, true, 0, Mutation::DeviceAdmitAsRoom).ended);
 }
 
 TEST(TraceLoopDeathTest, PoolTaskCannotWait) {
@@ -2404,6 +2510,12 @@ TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
       std::uint32_t instances = 0;
       for (const ShotRig::Made& x : w.of(1)) instances += x.pos == 2;
       EXPECT_EQ(instances, 1u) << "a frame was made that reads the overlay nobody made";
+      std::uint32_t waits = 0;
+      w.r.engine->read([&](const Core& c) {
+        for (const auto& [k, p] : c.positionRecords())
+          for (const StageNote& n : p.stages) waits += std::get<2>(k) == 2 && n.reason == "a derived product waits for room";
+      });
+      EXPECT_GE(waits, 1u) << "the overlay was not refused";
     }
     EXPECT_EQ(w.r.w.td->device().errorCount(), 0u);
   }
@@ -2840,6 +2952,140 @@ TEST(TraceLoop, LoneBindWithFreeHeldPastTheLoopIsNotImpossible) {
   const HeldFreeRun run = loneBindWithHeldFree(1000, "LoneBindHeldFree/past", 2s);
   EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
   EXPECT_NE(run.failure, Failure::Impossible) << run.text;
+}
+
+// ---- S4's hold on the device ----------------------------------------------------------------------------------------
+
+// A master holds a product and its frames when an edit's placement is refused by the device: it is revoked for the edit
+// and held out until the edit has recorded. The record counts the hold once, for the master's job, and its time is that
+// between the two events, on their own clock.
+TEST(TraceLoop, DeviceHoldIsCountedAndTimed) {
+  Rig r;
+  r.engine.reset();
+  gpu::trace::TraceDevice& td = *r.w.td;
+  EngineOptions o;
+  o.publishAll = true;  // the master holds a product
+  EngineTestPeer::Sync s(td.device(), std::move(o));
+  std::uint64_t lost = 0, served = 0;
+  s.stepped = [&](const Event& e) {
+    const bool held = !s.core().heldOut().empty();
+    if (held && !lost) lost = e.ns;
+    if (lost && !held && !served) served = e.ns;
+  };
+  const auto until = [&](const std::function<bool()>& done) {
+    for (int i = 0; i < 2000 && !done(); ++i)
+      if (!s.go(td)) return done();
+    return done();
+  };
+  const auto a = std::make_shared<TestSink>(0, Consumer::Eager), b = std::make_shared<TestSink>(0, Consumer::Eager);
+  s.engine->add(jobAt(r, 1, Class::Master, 64, 1, 1, a));
+  ASSERT_TRUE(until([&] { return !s.core().claims().empty() && s.core().phase(1) == Phase::Admitting; }));
+  auto edit = jobAt(r, 2, Class::Edit, 64, 1, 1, b);
+  edit.renderEpoch = ir::blake3(std::span<const std::uint8_t>{});  // products of its own
+  s.engine->add(std::move(edit));
+  td.refuseTexturePlacementsAfter(0);
+  ASSERT_TRUE(until([&] { return lost != 0; })) << s.core().describe();
+  EXPECT_EQ(s.core().heldOut(), std::vector<PositionKey>{Core::positionKey(1, 0, 0)});
+  EXPECT_EQ(s.core().heldFor(), Core::positionKey(2, 0, 0));
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHoldNs, 0u);
+  td.refuseTexturePlacementsAfter(~std::uint64_t(0));
+  ASSERT_TRUE(until([&] { return s.core().jobDone(1) && s.core().jobDone(2); })) << s.core().describe();
+  while (s.next()) {}
+  ASSERT_GT(served, lost);
+  std::printf("[trace] device hold: %llu, %llu ns\n", (unsigned long long)jobCounts(s.core(), 1).deviceHolds,
+              (unsigned long long)jobCounts(s.core(), 1).deviceHoldNs);
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHolds, 1u);
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHoldNs, served - lost);
+  EXPECT_EQ(jobCounts(s.core(), 2).deviceHolds, 0u);
+  EXPECT_EQ(counters(s.core()).deviceHolds, 1u);
+  EXPECT_EQ(counters(s.core()).deviceHoldNs, served - lost);
+  EXPECT_EQ(a->committed().size() + b->committed().size(), 2u);
+}
+
+// ---- A size learned while a frame waits ------------------------------------------------------------------------------
+
+// A frame's first view is made, and the store refuses its second. While it waits, another frame's overflow teaches a
+// larger size for every view (written straight into the loop's table here). Its ticket is called, and it asks for its
+// first view again, unproduced and held at the old size: it goes on in a new generation of the new size.
+// `reader`: the next position's frame reads that first view, and holds the old one when the producer leaves it.
+// `limit`: the store's once the size is learned (0: ample).
+struct Resized {
+  Failure failure = Failure::None;
+  std::string text;
+  std::uint64_t used = 0;  // the store's charge at the end
+};
+Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation = Mutation::None) {
+  class ByPosition final : public JobSource {
+   public:
+    std::vector<std::shared_ptr<TodaySource>> at;
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      return at.at(pos)->describe(stream, pos);
+    }
+  };
+  Rig r(0, 0, 3, 0, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 2); });
+  r.engine.reset();
+  gpu::trace::TraceDevice& td = *r.w.td;
+  gpu::Budget& store = td.device().derivedBudget();
+  // Another owner's memory: the frame's own products fit the store beside nothing, so its refusal is a wait.
+  const auto other = td.device().product(store, {{gpu::SlotKind::Bytes, 1 << 20, {}, "other"}}, "another owner's");
+  EngineOptions o;
+  o.core.mutation = mutation;
+  o.publishAll = true;  // the first view is asked for again
+  EngineTestPeer::Sync s(td.device(), std::move(o));
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  const std::uint32_t positions = reader ? 2 : 1;
+  EngineJob j = jobAt(r, 1, Class::Master, 64, positions, positions, sink);
+  auto source = std::make_shared<ByPosition>();
+  source->at.push_back(std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  if (reader) {  // one view, the first of the two, under the same overlay
+    auto g = std::make_shared<const graph::Graph>(graph::test::built(graph::test::today_3d(*r.w.snapshot(), 1)));
+    graph::test::Planned p = graph::test::plan_of(*g, *j.preset, r.w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    source->at.push_back(std::make_shared<TodaySource>(g, std::make_shared<const graph::Canonical>(std::move(p.canonical)), p.plan));
+  }
+  j.source = source;
+  const graph::CapacityId stores{"engine.view3d", "standin.abuf", "store", j.preset->key};
+  std::uint32_t asks = 0;
+  s.beforeProduct([&] {
+    ++asks;
+    if (asks == 2) store.setLimit(store.used());       // the frame's second view is refused
+    if (asks == 3 && reader) store.setLimit(1 << 30);  // the reader's overlay has room, and the frame's ticket is called
+  });
+  bool learned = false;
+  s.stepped = [&](const Event& e) {
+    if (learned || e.kind != Event::Kind::Instantiated || e.answer != (reader ? Answer::Granted : Answer::Wait)) return;
+    learned = true;
+    if (reader) EXPECT_EQ(s.core().phase(e.att), Phase::WaitingClaims);
+    s.learn(stores, 1024);  // four times the first size
+    store.setLimit(limit ? limit : 1 << 30);
+  };
+  s.engine->add(std::move(j));
+  for (int i = 0; i < 4000 && !s.core().jobDone(1); ++i)
+    if (!s.go(td)) break;
+  while (s.next()) {}
+  EXPECT_TRUE(learned);
+  EXPECT_TRUE(s.core().jobDone(1)) << s.core().describe();
+  Resized out{s.core().failure(1), s.core().failureText(1), store.used()};
+  if (mutation == Mutation::None) {
+    EXPECT_EQ(counters(s.core()).generationsResized, 1u);
+    EXPECT_EQ(sink->committed().size(), positions);
+    EXPECT_EQ(td.device().errorCount(), 0u);
+  }
+  std::printf("[trace] resized while waiting%s, store %llu: %s, used %llu, attempts %zu %s\n", reader ? " with a reader" : "",
+              (unsigned long long)limit, name(out.failure), (unsigned long long)out.used,
+              s.core().attemptRecords().size(), out.text.c_str());
+  return out;
+}
+TEST(TraceLoop, ResizedWhileWaiting) {
+  for (const bool reader : {false, true}) {
+    const Resized ample = resizedWhileWaiting(reader, 0);
+    EXPECT_EQ(ample.failure, Failure::None) << ample.text;
+    // What the new sizes need and nothing more: the old view's room has to come back first.
+    const Resized tight = resizedWhileWaiting(reader, ample.used);
+    EXPECT_EQ(tight.failure, Failure::None) << tight.text;
+    EXPECT_EQ(tight.used, ample.used);
+    EXPECT_EQ(resizedWhileWaiting(reader, 0, Mutation::LayoutEndsJob).failure, Failure::Instantiation);
+  }
 }
 
 }  // namespace

@@ -273,6 +273,12 @@ std::set<std::string> shapesOf(const GenGraph& G) {
         }
     }
     if (signature343(G).first != ~0u) out.insert("#343's signature");
+    // An indexed draw's fetch, whose writer is the upload of its pack's index range (at the head of the pack's first
+    // submission): the reader first in its list or not.
+    for (uint32_t p = 0; p < g.passes.size(); ++p)
+        if (g.passes[p].flags & kPassIndexPinned)
+            out.insert(std::string("upload -> indexed render, reader ") +
+                       (g.lists[listOf[p]].firstPass == p ? "first in its list" : "after its list's first"));
     return out;
 }
 
@@ -282,6 +288,7 @@ std::set<std::string> shapesOf(const GenGraph& G) {
 TEST(BatteryShapes, TheFixedSeedsHoldTheWindowsShapes) {
     GenOptions o;
     o.vertexWrites = true;
+    o.indexedPercent = 33;  // as Differential.IndexedDerivedEqualsOracleAndItsPlainTwin draws them; nothing else moves
     std::map<std::string, std::string> fixed, window;  // shape -> the first seed/graph holding it
     std::vector<std::string> signatureGraphs;
     const uint32_t seeds = envOr("PALLADION_SHAPES_SEEDS", 1024);

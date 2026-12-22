@@ -62,7 +62,7 @@ ir::Diagnostics choices(Package& s) {
   const S::ScenePackage& pkg = s.pack();
   const Graph graph = from_schema(pkg.composition()->expr());
   std::string error;
-  const auto own = validate(graph, std::uint32_t(s.pkg->runtime_inputs.size()), error);
+  const auto own = validate(graph, error);
   EXPECT_TRUE(!own.empty() || graph.nodes.empty()) << error;
   ir::Diagnostics d;
   const auto through = facts_through_reads(pkg, graph, own, d);
@@ -178,9 +178,9 @@ TEST(GlyphChoice, ThatVariesWithTimeUnderAWarpIsRefused) {
 }
 
 TEST(GlyphChoice, ThatDoesNotVaryWithTimeOrHasNoWarpIsNotRefused) {
-  enum Form { ConstantUnderAWarp, RuntimeInputUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph };
+  enum Form { ConstantUnderAWarp, ExpressionUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph };
   for (Form form :
-       {ConstantUnderAWarp, RuntimeInputUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph}) {
+       {ConstantUnderAWarp, ExpressionUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph}) {
     SCOPED_TRACE(int(form));
     Choosing c;
     switch (form) {
@@ -188,9 +188,9 @@ TEST(GlyphChoice, ThatDoesNotVaryWithTimeOrHasNoWarpIsNotRefused) {
         c.warp(c.iv);
         c.s.base(c.glyph, P::Choice, constant({1}));
         break;
-      case RuntimeInputUnderAWarp:
+      case ExpressionUnderAWarp:
         c.warp(c.iv);
-        c.s.base(c.glyph, P::Choice, expr({c.s.slider("digit").id}));
+        c.s.base(c.glyph, P::Choice, expr({(c.s.b.constant(1) + 0.0).id}));
         break;
       case UnsetUnderAWarp: c.warp(c.iv); break;
       case TimeWithoutAWarp: c.s.tween(c.glyph, P::Choice, c.iv, constant({0}), constant({2})); break;
@@ -237,7 +237,7 @@ TEST(GlyphChoice, AConstantMustSelectAnItemOrExplicitlySelectEmpty) {
       if (k.refused)
         EXPECT_TRUE(has(d, ("an integer from 0 to " + std::to_string(k.alternates)).c_str())) << messages(d);
     }
-  // Not constant: a value tracked over time, or given by a runtime input, is the empty choice where
+  // Not constant: a value tracked over time, or an expression of time, is the empty choice where
   // it selects nothing, and no refusal.
   {
     Choosing c;
@@ -247,7 +247,7 @@ TEST(GlyphChoice, AConstantMustSelectAnItemOrExplicitlySelectEmpty) {
   }
   {
     Choosing c;
-    c.s.base(c.glyph, P::Choice, expr({(c.s.slider("digit") - 7.5).id}));
+    c.s.base(c.glyph, P::Choice, expr({(c.s.b.time() - 7.5).id}));
     EXPECT_FALSE(has(choices(c.s), kConstant));
   }
 }

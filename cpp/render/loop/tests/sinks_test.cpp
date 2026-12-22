@@ -3,11 +3,9 @@
 // What each position's output root would hold is written by the test into the slot the hook holds; the sink's bytes
 // must equal it, through the readback hold, in position order.
 //
-// The output root's own Readback slot is kept by N3's lowering today (instance.cpp's `|| root`), and the layer refuses
-// a hold on a kept slot for good, so until N3's readback-root row (branch c12/n3-readback-root) lands, the hold is shown
-// on a slot no frame keeps: the stand-in output kind is wrapped here (test-only) to copy its product into an own
-// Readback slot, and EngineOptions::outputSlots names that slot. The same run through the root itself is
-// DISABLED_ThroughTheOutputRoot below, to be enabled when that row lands.
+// Most runs hold a slot of the test's own, so that a run can have several slots, of sizes it chooses: the stand-in output
+// kind is wrapped here (test-only) to copy its product into an own Readback slot, and EngineOptions::outputSlots names
+// that slot. ThroughTheOutputRoot below holds the output root's own slot, by the production rule.
 #include <gtest/gtest.h>
 
 #include <stdlib.h>
@@ -177,9 +175,9 @@ TEST(LoopSinks, AChildThatNeverReadsFailsItsOwnPosition) {
 
 // ---- The engine on the trace device -------------------------------------------------------------------------------
 
-// The output kind's implementation (the stand-in's, t.encode's or, outside graph's test kinds, the loop's own) wrapped, test-only, to copy its product into `slots`
-// own Readback slots, `held_frame`, which no frame keeps: the slots the hook holds until N3's readback-root row makes the
-// root's own slot holdable.
+// The output kind's implementation (the stand-in's, t.encode's or, outside graph's test kinds, the loop's own) wrapped,
+// test-only, to copy its product into `slots` own Readback slots, `held_frame`, which no frame keeps: the slots the hook
+// holds in place of the root's own.
 void heldFrameSlot(const std::string& id, graph::Executable& x, std::uint32_t slots) {
   const bool nv12 = id == output_implementation(graph::OutputKind::Nv12);
   if (id != "standin.encode" && id != "t.encode" && !nv12 && id != output_implementation(graph::OutputKind::Rgba8)) return;
@@ -294,8 +292,10 @@ class SeededSource final : public JobSource {
  public:
   explicit SeededSource(std::vector<std::shared_ptr<TodaySource>> each) : each_(std::move(each)) {}
   std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    if (before) before(pos);
     return each_.at(pos)->describe(s, pos);
   }
+  std::function<void(std::uint32_t)> before;  // called as a position's description starts, on its thread
 
  private:
   std::vector<std::shared_ptr<TodaySource>> each_;
@@ -1035,6 +1035,10 @@ class HeldRing final : public Sink {
     }
     if (held >= 0) wake_(std::uint32_t(held));
   }
+  bool holds() {
+    std::lock_guard l(m_);
+    return held_ >= 0;
+  }
   bool drain() override { return false; }
   std::uint32_t finish() override { return 0; }
 
@@ -1064,21 +1068,30 @@ TEST(SinkLoop, AColdReplayKeepsWhatItsPositionKept) {
         units.push_back(i.units.size());
       }
       if (!first) return;
-      // The other job's second position wants what this one keeps.
+      // The other job's second position wants what this one keeps, and is described only once its first holds the ring's
+      // surface and is let go of: it can't draw the product itself.
+      const auto until = [end = std::chrono::steady_clock::now() + 10s](const std::function<bool()>& f) {
+        while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(100us);
+        EXPECT_TRUE(f());
+      };
+      const auto alone = std::make_shared<std::atomic<bool>>(false);
+      const auto source = std::make_shared<SeededSource>(std::vector{rig->each.at(1), rig->each.at(0)});
+      source->before = [until, alone](std::uint32_t pos) {
+        if (pos) until([&] { return alone->load(); });
+      };
       EngineJob j;
       j.spec.id = kJob + 1;
       j.spec.window = 2;
       j.spec.streams.push_back(StreamSpec{2, 0});
-      j.source = std::make_shared<SeededSource>(std::vector{rig->each.at(1), rig->each.at(0)});
+      j.source = source;
       j.registry = rig->w.snapshot();
       j.preset = rig->preset;
       j.pipelines = rig->w.pipelines();
       j.sinks.push_back(other);
       rig->engine->add(std::move(j));
-      const auto until = std::chrono::steady_clock::now() + 10s;
-      while (rig->engine->holding().described < 3 && std::chrono::steady_clock::now() < until)
-        std::this_thread::sleep_for(100us);
-      EXPECT_EQ(rig->engine->holding().described, 3u);
+      until([&] { return other->holds() && rig->engine->holding().described == 1; });
+      *alone = true;
+      until([&] { return rig->engine->holding().described == 2; });
     };
   }, {}, /*pool=*/true);
   rig = &r;
@@ -1325,10 +1338,9 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
   expectDelivered(r, 4);
 }
 
-// The same raw and FFV1 runs with the production rule: the hook holds the output root's own Readback slot. Disabled
-// until N3's readback-root row (branch c12/n3-readback-root) lands: today N3 keeps every root's slot, the layer refuses a
-// hold on a kept slot for good, and so every loop-path output job ends by name (HoldRefused) at its first frame.
-TEST(SinkLoop, DISABLED_ThroughTheOutputRoot) {
+// The same raw and FFV1 runs with the production rule: the hook holds the output root's own Readback slot, which lies in
+// its unit's last segment and is kept by nothing.
+TEST(SinkLoop, ThroughTheOutputRoot) {
   Rig r(false, 300, 11, {}, {}, false, 1, {graph::OutputKind::Rgba8});
   Collected c;
   r.start(12, 4, c.sink());
