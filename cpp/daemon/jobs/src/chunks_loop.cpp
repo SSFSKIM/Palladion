@@ -369,7 +369,8 @@ class LoopChunks final : public ChunkPath {
     session.host = g_.host;
     const auto same = [&](const media::VideoFormat& f) {
       return f.width == session.format.width && f.height == session.format.height && f.rate.num == session.format.rate.num &&
-             f.rate.den == session.format.rate.den;
+             f.rate.den == session.format.rate.den &&
+             f.bits == session.format.bits;
     };
     if (g_.encoder && !(same(g_.encoder->format()) && g_.encoder->ring() == session.ring)) g_.encoder.reset();
     if (!g_.encoder) g_.encoder = media::createLoopEncoder(*g_.device, session, &why);
@@ -393,7 +394,7 @@ class LoopChunks final : public ChunkPath {
       }
       if (const std::string failure = parts.failure(); !failure.empty()) throw JobError(failure);
     };
-    const loop::JobId id = run.add(job_of(by, source_of(by, order.files, graph::OutputKind::Surface), sink));
+    const loop::JobId id = run.add(job_of(by, source_of(by, order.files, session.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface), sink));
     bool stopped = false;
     while (!run.engine.wait(id, 10ms)) {
       const std::size_t before = made;
