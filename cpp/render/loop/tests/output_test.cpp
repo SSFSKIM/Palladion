@@ -954,6 +954,7 @@ TEST(FusedOutputs, TheEnginesFramesTakeTheForm) {
         const EngineRun r = run_engine(f.w, {k}, 2, false, 3, {}, 0, 0, 64, 64, of);
         EXPECT_EQ(r.failure, Failure::None) << r.text;
         EXPECT_EQ(r.committed.size(), 3u);
+        if (k == OutputKind::Surface) EXPECT_EQ(r.given, 3u);  // the form's surfaces are the consumer's before its commits
         EXPECT_GE(f.counts->fused, 3u);
         EXPECT_EQ(f.counts->composite, 0u);
         EXPECT_EQ(f.counts->output, 0u);
