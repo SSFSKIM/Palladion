@@ -414,6 +414,11 @@ streams as a time estimate.
 
 ## Edits during a master
 
+Distinguish sheet completion from inspection of a revision. In the
+[12-cell audit](sheet-audit.md) three edits never appear at the
+default positions, even before downsampling. An overview can still
+complete successfully without showing the changed passage.
+
 Use `suite: revision`, `endpoint: master`, `method: wall` and a nonempty
 `requests` list on the case. See [one complete synthetic take](test_interaction.py)
 and [the reader](interaction.py). This is the C11 projection of the loop's
