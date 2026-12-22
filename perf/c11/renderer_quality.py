@@ -1,4 +1,4 @@
-"""Are the new renderer's 2D pictures as accurate as today's, on shots nobody tuned? No speed. See renderer-quality.md."""
+"""Are the new renderer's 2D pictures as accurate as the old one's, on shots nobody tuned? No speed. See renderer-quality.md."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import gzip
@@ -20,7 +20,7 @@ from .evidence import require
 RECORD = Path(__file__).with_name("renderer-quality.json.gz")
 HEIGHTS = (1080, 2160)
 PER_SHOT = 6
-PASSES = dict(tier0="today's", coverage2d="the new one")
+PASSES = dict(tier0="the old one", coverage2d="the new one")
 OVER = 8  # codes of 255: where a pixel's error can be seen on a flat ground
 
 
