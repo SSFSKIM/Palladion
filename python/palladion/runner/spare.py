@@ -287,6 +287,7 @@ class _Run:
         for finder in filter(None, sys.path_importer_cache.values()):
             finder.invalidate_caches()  # a directory listed during the load may have gained a file
         signal.pthread_sigmask(signal.SIG_SETMASK, self.blocked)
+        gc.set_threshold(200_000, 20, 100)  # as `run` does, before the script makes its objects: they stay
         main = types.ModuleType("__main__")
         main.__loader__ = importlib.machinery.SourceFileLoader("__main__", path)
         main.__dict__.update(__builtins__=sys.modules["builtins"], __annotations__={}, __file__=path, __cached__=None)

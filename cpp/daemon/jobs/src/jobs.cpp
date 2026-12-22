@@ -828,7 +828,7 @@ JobReply sheet_job(const JobRequest& q) {
     });
     path = pictures({q, "sheet", *pkg, r.settings()});
     if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
-    path->ready(d);  // only a sheet that can be made takes (or evicts) a renderer
+    naming(part, [&] { path->ready(d); });  // only a sheet that can be made takes (or evicts) a renderer
     if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
 
     const auto seconds = [&](std::int64_t f) {
