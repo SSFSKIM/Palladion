@@ -142,7 +142,7 @@ private:
             if (uint32_t(d.kind) > uint32_t(PassKind::Timestamp)) return fail(0, pass(p) + " has an unknown kind");
             if (d.firstUse != next) return fail(0, pass(p) + "'s uses do not follow the previous pass's");
             if (uint64_t(d.firstUse) + d.useCount > g_.uses.size()) return fail(0, pass(p) + "'s uses run past the graph's");
-            if (d.flags & ~uint32_t(kPassNoAddress)) return fail(0, pass(p) + " has an unknown flag");
+            if (d.flags & ~uint32_t(kPassNoAddress | kPassIndexPinned)) return fail(0, pass(p) + " has an unknown flag");
             next = d.firstUse + d.useCount;
         }
         if (next != g_.uses.size()) return fail(0, "a use belongs to no pass");
@@ -150,6 +150,10 @@ private:
             const UseDecl& u = g_.uses[i];
             if (u.slot >= g_.slots.size()) return fail(0, "use " + std::to_string(i) + " names no slot");
             if (uint32_t(u.access) > uint32_t(Access::ReadWrite)) return fail(0, "use " + std::to_string(i) + " has an unknown access");
+            if (u.stages & kStageIndex)
+                return fail(8, "use " + std::to_string(i) + " of " + slot(u.slot) +
+                                   " names kStageIndex: an indexed draw reads its indices from a pinned resident range "
+                                   "(kPassIndexPinned); its slot source is not built");
             if (u.stages & ~kStagesPhase1)
                 return fail(8, "use " + std::to_string(i) + " of " + slot(u.slot) + " names a stage Phase 1 does not have");
         }
@@ -228,6 +232,8 @@ private:
                 }
                 if (x.stages & ~allowed) return void(fail(8, where + " names a stage its pass's kind does not have"));
             }
+            if ((d.flags & kPassIndexPinned) && d.kind != PassKind::Render)
+                return void(fail(8, pass(p) + " is flagged kPassIndexPinned: only a Render pass draws indexed"));
             if (d.kind == PassKind::Timestamp && d.useCount != 0) return void(fail(8, pass(p) + ": a timestamp has no use"));
             if (d.kind == PassKind::Fill &&
                 (d.useCount != 1 || u[0].access != Access::Write || g_.slots[u[0].slot].kind != SlotKind::Bytes))

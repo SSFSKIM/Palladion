@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from palladion import expr as X
 from palladion.animation import FadeIn
 from palladion.core import Dash
 from palladion.core import Path as CorePath
@@ -216,8 +217,7 @@ def test_split_iteration_and_slicing_are_manims() -> None:
 
 
 def test_an_expression_translation_reaches_the_node() -> None:
-    s = Scene()
-    r = s.core.runtime_input("x", 0.0, min=-1, max=1)
+    r = X.time()
     p = tri().shift(point([r, 0, 0]))
     assert p.node.translation[0] is r and p.node.translation[1:] == (0.0, 0.0)
     assert p.points.dtype == object

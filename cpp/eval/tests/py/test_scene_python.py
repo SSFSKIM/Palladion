@@ -1,6 +1,6 @@
 """Scene evaluation end to end (K1.d): a scene written with the SDK, built by
 `pld-ir`, evaluates in fresh processes, in either frame order, to the same snapshot
-bytes and keys; a hold keeps its key; a runtime input moves only what it drives; and
+bytes and keys; a hold keeps its key; a changed number moves only what it draws; and
 the evaluated scene is printed in the doubles evaluation holds.
 
 Run by ctest (`pld_eval_python`), which passes the built `pld-ir` in PALLADION_PLD_IR.
@@ -33,9 +33,9 @@ def run(*args: str) -> subprocess.CompletedProcess:
     return p
 
 
-def build(tmp: Path, name: str) -> Path:
+def build(tmp: Path, name: str, amplitude: float = 0.5) -> Path:
     wire, pldn = tmp / f"{name}.wire", tmp / f"{name}.pldn"
-    make_scene().write_wire(wire)
+    make_scene(amplitude).write_wire(wire)
     run("build", str(wire), "-o", str(pldn))
     return pldn
 
@@ -60,11 +60,9 @@ def test_fresh_processes_in_either_order_give_equal_snapshots(tmp_path: Path) ->
         assert after[0]["frame_key"] != forward[-1]["frame_key"]
 
 
-def test_a_runtime_input_moves_only_what_it_drives(tmp_path: Path) -> None:
-    a = build(tmp_path, "a")
-    default = keys(a, "--frames", "20:21")[0]
-    assert keys(a, "--frames", "20:21", "--input", "0.5")[0] == default
-    moved = keys(a, "--frames", "20:21", "--input", "0.75")[0]
+def test_a_changed_number_moves_only_what_it_draws(tmp_path: Path) -> None:
+    default = keys(build(tmp_path, "a"), "--frames", "20:21")[0]
+    moved = keys(build(tmp_path, "b", 0.75), "--frames", "20:21")[0]
     assert moved["overlay"] != default["overlay"]
     assert (moved["view"], moved["tier1"]) == (default["view"], default["tier1"])
 
@@ -83,7 +81,7 @@ def test_a_snapshot_is_written_or_dumped(tmp_path: Path) -> None:
 def test_malformed_numbers_are_refused(tmp_path: Path) -> None:
     a = build(tmp_path, "a")
     for args in (["--frames", "0:2", "--steps", "-1"], ["--frames", "0:2x"], ["--frames", "x:2"],
-                 ["--frames", "0:2", "--steps", "2.5"], ["--frames", "0:2", "--input", "0.5q"]):
+                 ["--frames", "0:2", "--steps", "2.5"]):
         p = subprocess.run([PLD_IR, "keys", str(a), *args], capture_output=True, text=True)
         assert p.returncode == 2, (args, p.stderr)
     for args in (["--frame", "12x"], ["--frame", ""], ["--frame", "99999999999999999999"]):
@@ -135,9 +133,9 @@ def test_the_evaluated_scene_is_printed_in_doubles(tmp_path: Path) -> None:
     ys = [(x, y) for x, y in zip(xy[::2], xy[1::2]) if 0.1 < x < 3.0]
     assert ys and all(y == pytest.approx(0.5 * math.sin(x), abs=1e-15) for x, y in ys)
     assert any(struct.unpack("f", struct.pack("f", y))[0] != y for _, y in ys)
-    # A range of frames, and a runtime input, which moves what it drives.
+    # A range of frames, and another amplitude, which moves what it draws.
     assert evaluated(a, "--frames", "20:21") == [frames[20]]
-    _, same, moved = nodes_of(evaluated(a, "--frames", "20:21", "--input", "0.75")[0])
+    _, same, moved = nodes_of(evaluated(build(tmp_path, "b", 0.75), "--frames", "20:21")[0])
     assert same == bumps
     scaled = [num(v) for v in moved["geometry"]["points"]]
     assert all(y == pytest.approx(0.75 * math.sin(x), abs=1e-15) for x, y in zip(scaled[::2], scaled[1::2]))
@@ -146,7 +144,7 @@ def test_the_evaluated_scene_is_printed_in_doubles(tmp_path: Path) -> None:
 def test_evaluate_refuses_malformed_arguments_and_frames_out_of_range(tmp_path: Path) -> None:
     a = build(tmp_path, "a")
     for args in (["--frames", "0:2x"], ["--frames", "x:2"], ["--frames", "3"], ["--frame", "3"],
-                 ["--frames", "0:2", "--input", "0.5q"], ["--steps", "2"], ["--frames", "21:20"]):
+                 ["--steps", "2"], ["--frames", "21:20"]):
         p = subprocess.run([PLD_IR, "evaluate", str(a), *args], capture_output=True, text=True)
         assert p.returncode == 2, (args, p.stderr)
     # A range is checked at both ends before a frame is printed.
