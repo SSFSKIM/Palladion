@@ -40,9 +40,10 @@ _PAINT_READS = frozenset({
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
     "get_opacity", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color", "stroke_color"})
 _BOX_READS = frozenset({
-    "get_critical_point", "get_edge_center", "get_corner", "get_center", "get_bounding_box", "get_top",
-    "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir", "length_over_dim", "get_width", "get_height",
-    "get_depth", "get_coord", "get_x", "get_y", "get_z", "width", "height", "depth"})
+    "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
+    "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",
+    "length_over_dim", "get_width", "get_height", "get_depth", "get_coord", "get_x", "get_y", "get_z",
+    "width", "height", "depth"})
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
@@ -332,6 +333,7 @@ class ScriptState:
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
         self.controls = {}
+        self._sources = {}  # nodes taken by the scene or a play, not by a selection read
         self._updater_seen = False
         self.reading = False
         self._include(scene._handles)
@@ -390,16 +392,41 @@ class ScriptState:
         from palladion.mobject.tracker import ValueTracker
 
         for h in reachable(subjects):
+            if h.node is not None:
+                self._sources[id(h.node)] = h.node
             if isinstance(h, ValueTracker):
                 self.controls[id(h.node)] = h
             if _carries_updater(h) is not None:
                 self._updater_seen = True
 
-    def resolve_controls(self, roots, writing=()):
+    def _reads_control(self, node):
+        """An implicit tracker must be reachable from an actual declaration,
+        not just from an offstage handle in a mixed read. Walk the compiler's
+        authored roots only on an index miss, following dependent trackers."""
+        from palladion.core import Tracker
+
+        from .presence import _read_targets, _stated_exprs
+
+        stack, seen = list(self._sources.values()), set()
+        while stack:
+            current = stack.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            for read in _read_targets(_stated_exprs(current)):
+                if read.node is node:
+                    return True
+                if isinstance(read.node, Tracker):
+                    stack.append(read.node)
+        return False
+
+    def resolve_controls(self, roots, writing=None):
         """Fold only tracker components proved constant at this cut. Like
         the compiler, follow the read, even for an implicit tracker with
         no explicit handle on stage. An updater can write a different
-        handle through a closure: before admission there is no write set."""
+        handle through a closure: before admission there is no write set.
+        A lowered play supplies the affected node IDs in writing (possibly
+        empty); a plain read supplies no such authority."""
         from palladion import expr as X
         from palladion.core import Tracker
         from palladion.mobject.handle import Mobject, take
@@ -408,6 +435,9 @@ class ScriptState:
         if self._updater_seen or self.updated:
             return roots
         held = {}
+        from_read = writing is None
+        if from_read:
+            writing = ()
 
         def resolve(e):
             if e.op != X.Op.Read:
@@ -423,6 +453,10 @@ class ScriptState:
             held[key] = None  # a cycle has no proved literal
             h = self.controls.get(id(node))
             if h is None:
+                # Lowered writes are timeline declarations. Plain reads
+                # need independent evidence before they may take a node.
+                if from_read and not self._reads_control(node):
+                    return None
                 # The compiler includes implicit trackers. Take the same
                 # base-edit guard here so later edits cannot rewrite the cut.
                 h = self.controls[id(node)] = Mobject(node)

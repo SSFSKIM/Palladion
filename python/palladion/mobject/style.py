@@ -92,6 +92,7 @@ def _one_value(v, name: str):
 def _or_none(color: Color, opacity):
     """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
     transparent reads as no colour."""
+    opacity = plain_reads.for_decision(opacity)
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
     if any(is_expr(c) for c in color):
@@ -463,13 +464,14 @@ class StyleMixin:
         return self.get_stroke_colors() if self._has_stroke() else self.get_fill_colors()
 
     def _has_fill(self) -> bool:
-        return any(self.get_fill_opacities())
+        return any(plain_reads.for_decision(self.get_fill_opacities()))
 
     def _has_stroke(self) -> bool:
-        return bool(self.get_stroke_width()) and any(self.get_stroke_opacities())
+        return (bool(plain_reads.for_decision(self.get_stroke_width())) and
+                any(plain_reads.for_decision(self.get_stroke_opacities())))
 
     def get_color(self) -> Color:
-        if np.all(np.array([float(self.get_fill_opacity())]) == 0):
+        if float(plain_reads.for_decision(self.get_fill_opacity())) == 0:
             return self.get_stroke_color()
         return self.get_fill_color()
 

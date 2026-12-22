@@ -32,6 +32,7 @@ from palladion.core import Dash
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_view
+from palladion.mobject.plain_reads import for_decision
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.values import as_point, fold
@@ -198,7 +199,7 @@ class Line(TipableVMobject):
         return start + distance * unit_vect
 
     def get_slope(self) -> float:
-        return float(np.tan(self.get_angle()))
+        return float(np.tan(for_decision(self.get_angle())))
 
     def set_angle(self, angle: float, about_point=None):
         if is_view(self):  # under `.animate` (a subclass delegating here): the view's own form

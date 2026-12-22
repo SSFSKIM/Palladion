@@ -763,3 +763,96 @@ def test_slot_projection_rebinds_companion_selections_without_reparenting():
     np.testing.assert_allclose(same[0].get_center(), P.UR)
     assert not new._parents
     assert s.to_wire()
+
+
+def test_cut_proves_fill_before_python_selects_the_visible_paint():
+    t = P.ValueTracker(.25)
+    a = P.Dot().set_fill(P.BLACK, opacity=t.value).set_stroke(P.RED, width=1, opacity=.7)
+    s = P.Scene(fps=10)
+    s.add(a, t)
+    s.play(t.animate.set_value(0))
+    assert a.get_color() == a.color == P.RED
+    assert a.get_opacity() == pytest.approx(.7)
+    assert a.get_fill_color() is a.fill_color is None
+    assert a.get_style(simple=True)["fill_color"] is None
+    assert a.get_style()["fill_color"] == [None]
+    s.play(t.animate.set_value(.4))
+    assert a.get_color() == P.BLACK
+    assert a.get_opacity() == pytest.approx(.4)
+
+
+@pytest.mark.parametrize("width", [False, True])
+def test_cut_proves_stroke_before_width_opacity_and_black_checks(width):
+    t = P.ValueTracker(.25)
+    a = P.Dot().set_fill(P.RED, opacity=.7).set_stroke(P.BLACK, width=t.value if width else 2, opacity=t.value)
+    a.set_background_stroke(color=P.BLACK, opacity=t.value)
+    s = P.Scene(fps=10)
+    s.add(a, t)
+    s.play(t.animate.set_value(0))
+    assert a.get_colors() == [P.RED]
+    assert a.get_stroke_color() is a.stroke_color is None
+    assert a.get_stroke_color(background=True) is None
+    style = a.get_style()
+    assert style["background_stroke_color"] == style["stroke_color"] == [None]
+    assert style["stroke_opacity"] == style["background_stroke_opacity"] == 0
+    s.play(t.animate.set_value(.4))
+    assert a.get_colors() == [P.BLACK]
+
+
+def test_unproved_style_keeps_its_symbolic_components():
+    t = P.ValueTracker(.25)
+    a = P.Dot().set_fill(P.RED, opacity=t.value).set_stroke(P.BLACK, opacity=P.expr.time())
+    s = P.Scene(fps=10)
+    s.add(a, t)
+    s.play(t.animate.set_value(.45))
+    style = a.get_style(simple=True)
+    assert isinstance(style["stroke_opacity"], P.expr.Expr)
+    assert isinstance(style["fill_opacity"], P.expr.Expr)
+    assert a.get_fill_opacity() == pytest.approx(.45)
+
+
+def test_nested_numeric_line_read_consumes_the_proved_angle():
+    t = P.ValueTracker(.25)
+    a = P.Line(P.ORIGIN, (1, t.value, 0), expression_points=True)
+    s = P.Scene(fps=10)
+    s.add(a, t)
+    s.play(t.animate.set_value(.7))
+    assert a.get_slope() == pytest.approx(.7)
+    np.testing.assert_allclose(a.get_gradient_start_and_end_points(), [[1, 0, 0], [0, .7, 0]], atol=1e-9)
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_mixed_selection_does_not_take_an_offstage_control(moved):
+    s = P.Scene(fps=10)
+    a = P.Dot()
+    s.add(a)
+    if moved:
+        s.play(a.animate.shift(P.UP))
+    else:
+        s.wait(.5)
+    t = P.ValueTracker(2)
+    b = P.Dot((t.value, 0, 0))
+    point = P.VGroup(a, b).get_center()
+    t.set_value(3)
+    assert isinstance(point[0], P.expr.Expr)
+    s.play(P.Add(b))
+    assert b.get_x() == pytest.approx(3)
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        t.set_value(4)
+
+
+def test_implicit_dependency_follows_the_scene_not_other_selection_members():
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    u = P.ValueTracker(2 * t.value)
+    a = P.Dot((u.value, 0, 0))
+    s.add(a)
+    s.wait(.5)
+    extra = P.ValueTracker(3)
+    b = P.Dot((0, extra.value, 0))
+    point = P.VGroup(a, b).get_center()
+    assert all(isinstance(v, P.expr.Expr) for v in point[:2])
+    extra.set_value(4)
+    assert a.get_x() == pytest.approx(.5)
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        t.set_value(.4)
