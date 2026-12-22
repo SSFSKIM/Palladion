@@ -358,7 +358,7 @@ def main():
     def save():  # after every size
         (out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
 
-    began = time.monotonic()
+    began, over = time.monotonic(), []
     for width, height in sizes:
         refs = {}
         for shot, package in packages.items():
@@ -372,14 +372,19 @@ def main():
                         print(f"{height} {shot} {name} against {against(name)}:",
                               json.dumps(refs[shot][firsts[name]].get("difference")), flush=True)
                 if "coverage" in firsts and against("coverage"):
-                    check_coverage(refs[shot][firsts["coverage"]])
+                    try:
+                        check_coverage(refs[shot][firsts["coverage"]])
+                    except ValueError as error:  # after every shot of the size, and before any is timed
+                        over.append(f"{height} {shot}: {error}")
             print(f"{height} {shot} verified, {time.monotonic() - began:.0f} s", flush=True)
         report["sizes"][height] = data = {"references": {
             shot: {row: {k: v for k, v in r.items() if k != "delivered_ns"} for row, r in rows.items()}
             for shot, rows in refs.items()}}
-        if args.verify_only:
+        if args.verify_only or over:
             save()
-            continue
+            if args.verify_only:
+                continue
+            break
 
         def sample(shot, row, mode, index):
             with rate.Clocks() as clocks:
@@ -415,6 +420,8 @@ def main():
             lines = [rate.overview(row, refs[shot][row], d["samples"], d["profile"]) for row, d in data["rows"][shot].items()]
             print(f"{height} {shot}\n{rate.table(lines)}", flush=True)
         save()
+    if over:
+        raise ValueError("\n".join(over))
     print(f"complete, {time.monotonic() - began:.0f} s", flush=True)
 
 

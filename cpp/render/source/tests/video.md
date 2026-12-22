@@ -67,7 +67,7 @@ frames would pass a timed run, but not the validated one.
 
 The new core's validated run is compared with `draw` pixel by pixel while both render: today's
 program writes its frames into a pipe. `difference` has the frames and pixels that differ,
-the largest channel difference, and how many pixels differ by at least 2, 5 and 17. It is a
+the largest channel difference, and how many pixels differ by at least 2, 5, 15 and 17. It is a
 report and fails nothing: the new 2D nodes need not match today's bytes. The rows of one
 2D function must match each other's bytes, whatever their settings.
 
@@ -76,7 +76,8 @@ alone, or with `draw` if `core` is not run. There the largest difference may be 
 the worst registered for N5's function
 ([section 13](../../../../docs/doperpowers/specs/2026-12-11-below-package-design.md)). The
 row was registered on three workloads' frames; a video above it is a finding to explain,
-not a bound to raise.
+not a bound to raise. The run stops at one, after comparing every video of that size and
+before timing any; `named` lists the first 64 such pixels with both colours.
 
 ## Reading the numbers
 
