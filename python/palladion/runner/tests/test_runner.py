@@ -45,6 +45,21 @@ def test_a_time_that_is_none_is_a_usage_error(at, capsys):
     assert e.value.code == runner.EXIT_USAGE and "--at" in capsys.readouterr().err
 
 
+def test_the_shutter_is_carried_as_it_was_given():
+    for argv, given in (([], (0, 0)), (["--shutter-angle", "180"], (180, 0)), (["--shutter-steps", "1"], (0, 1)),
+                        (["--shutter-angle", "360", "--shutter-steps", "8"], (360, 8))):
+        f = runner.main_flags(argv)
+        assert (f.shutter_angle, f.shutter_steps) == given
+
+
+@pytest.mark.parametrize("flag, value", [("--shutter-angle", "0"), ("--shutter-angle", "361"), ("--shutter-angle", "90.5"),
+                                         ("--shutter-steps", "0"), ("--shutter-steps", "9"), ("--shutter-steps", "")])
+def test_a_shutter_that_cannot_be_drawn_is_a_usage_error(flag, value, capsys):
+    with pytest.raises(SystemExit) as e:
+        runner.main_flags([flag, value])
+    assert e.value.code == runner.EXIT_USAGE and flag in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("size", ["0x360", "640x0", "4294967296x360", f"{1 << 20}x360", "640x+360", "640",
                                   "640x360x2", "-640x360", ""])
 def test_a_bad_size_is_a_usage_error_before_anything_is_written(tmp_path, capsys, size):

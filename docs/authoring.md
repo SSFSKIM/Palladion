@@ -29,6 +29,8 @@ From a checkout with the release tools built, run `tools/env python3 scene.py --
 
 While you are changing a scene, run `tools/env build/release/bin/palladion preview scene.py --at 1.5` instead. It writes the frame at 1.5 s to `scene.out/scene.frame.png` first and says so, then the contact sheet (`--no-sheet` leaves it out). From the second run on it starts faster than `python3 scene.py`, and does the same otherwise.
 
+`--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 180 is a film camera's, 360 the whole frame. Without it there is none. `--shutter-steps N` is for a certain number of plain steps instead.
+
 ## Make an edit
 
 Change `.5 * u**2` to `.25 * u**2` and the sweep from `run_time=2` to `run_time=3`. Nothing else needs retiming. The curve and the point both read `on_curve`. The label reads the point, and neither follower uses a Python loop.
