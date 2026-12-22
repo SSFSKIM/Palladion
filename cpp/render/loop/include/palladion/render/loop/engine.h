@@ -95,7 +95,9 @@ struct Described {
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
   std::vector<RangeNeed> ranges;  // resident ranges the position needs (NX9)
-  std::uint64_t frameKey = 0;     // the record's join key beside the position
+  // The record's join key beside the position. Two neighbours of a stream have the same one only where every pixel is the
+  // same, so a sink need not encode the second. 0: nothing is said.
+  std::uint64_t frameKey = 0;
   // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
   // depend on. Null, for a sink to take the whole picture as changed, is always right.
   std::shared_ptr<const RowHashes> rows;

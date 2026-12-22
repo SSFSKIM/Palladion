@@ -74,7 +74,7 @@ struct Output {
   AttemptId attempt = 0;
   std::int32_t surface = -1;          // the ring's surface given to the consumer (-1: bytes)
   std::shared_ptr<OutputHold> bytes;  // a bytes sink's output (null on a surface sink)
-  std::uint64_t frameKey = 0;         // the record's join key beside the position (never the render key alone)
+  std::uint64_t frameKey = 0;         // Described::frameKey: the same as the commit's before it, and not 0: the same pixels
   std::shared_ptr<const RowHashes> rows;  // null: not known, so nothing is said about which rows changed
 };
 

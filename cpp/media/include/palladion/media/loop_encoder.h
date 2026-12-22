@@ -62,6 +62,8 @@ struct LoopEncoderOptions {
     uint32_t keyframeInterval = 0;
     uint32_t qp = 20;               // NVENC's constant QP, at preset P1 (sink.h's HardwareSinkOptions, B18)
     uint32_t ring = 16;             // surfaces
+    // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
+    // run, and a commit whose frameKey, or whose rows, are those of the commit before (sink.h).
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
     // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
@@ -97,6 +99,7 @@ std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device&, const LoopEncoderOp
 struct LoopEncoderStats {
     uint64_t frames = 0;          // pictures written, repeats included
     uint64_t coded = 0;           // of them, the encoder's own
+    uint64_t equal = 0;           // commits that were not encoded because they show what the one before does
     std::string repeatsRefused;   // why the writer takes none of this session's streams: every frame was encoded instead
     uint64_t bitstreamBytes = 0;
     uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open

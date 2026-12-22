@@ -40,6 +40,7 @@ public:
                  std::span<const uint32_t> counts = {});
     LoopEncoderSinkOptions sink;  // each run's, beside `output`
     std::vector<std::shared_ptr<const render::loop::RowHashes>> rows;  // each run's: of its frames, where there are any
+    std::vector<uint64_t> keys;  // each run's: its frames' keys, where there are any
     // Of the last run's releases, those that came before the surface was free again. The rule says none.
     uint32_t wokenEarly() const { return wokenEarly_; }
     uint32_t released() const { return released_; }  // how many the last run's sink made

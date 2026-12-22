@@ -710,12 +710,19 @@ public:
             const bool cut = first == partEnd_;
             if (cut) partEnd_ += parts_[++part_];
             n = std::min({o.count - at, most, partEnd_ - first});
-            const Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == partEnd_};
+            Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == partEnd_};
             const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach ||
                              (rule_ && rule_->restarts());
+            // The source draws every position of a time in which something may change, also where nothing does.
+            if (!at && !key && encoder_->repeats() && shows(o)) {
+                hold(q);
+                continue;
+            }
             if (key) key_ = first;
             last_ = first;
             any_ = true;
+            shownKey_ = o.frameKey;
+            shownRows_ = o.rows;
             if (!rule_) {
                 encode(q, key, false, 0);
                 continue;
@@ -774,7 +781,31 @@ private:
         bool again = false;             // an earlier picture is of the same surface
         bool last = true;               // the surface goes back once this picture's bitstream is here
         bool ends = false;              // its part
+        bool equal = false;             // no picture for the encoder, and no surface: `count` more of the one before
     };
+
+    // Whether a commit shows what the last picture does.
+    bool shows(const render::loop::Output& o) const {
+        return (o.frameKey && o.frameKey == shownKey_) || (o.rows && shownRows_ && *o.rows == *shownRows_);
+    }
+    // The last picture stands for these frames too, and their own surface is free at once. The committer's own.
+    void hold(Queued q) {
+        if (q.last) release(q.index);  // else a later part of the same run is a key frame made from it
+        q.equal = true;
+        Queued* before = rule_ ? rule_->newest() : nullptr;
+        {
+            std::lock_guard l(m_);
+            ++stats_.equal;
+            if (!before) {
+                queue_.push_back(q);
+                work_.notify_one();
+                return;
+            }
+        }
+        before->count += q.count;
+        before->ends = q.ends;
+        if (q.ends) decide();
+    }
 
     // The committer's own, with every picture in order: gives one to the encoder. Whatever becomes of it, its surface
     // comes back with the last picture of its commit.
@@ -802,7 +833,7 @@ private:
                 stats_.inStrips += strips;
                 stats_.strips += uint32_t(std::popcount(changed));
                 queue_.push_back(q);
-                stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
+                stats_.mostQueued = std::max(stats_.mostQueued, ++encoding_);
                 work_.notify_one();
                 return;
             }
@@ -889,6 +920,24 @@ private:
                 if (!ok) fail();
                 break;
             }
+            if (q.equal) {
+                bool good = false;
+                {
+                    std::lock_guard l(m_);
+                    queue_.pop_front();
+                    good = failure_.empty();
+                }
+                freed_.notify_all();
+                if (!good) continue;
+                bool ok = repeats_.more(q.count);
+                if (ok && q.ends) ok = repeats_.endPart(), open = false;
+                if (ok && q.ends) partWritten();
+                if (!ok) {
+                    std::lock_guard l(m_);
+                    fail();
+                }
+                continue;
+            }
             auto t = Clock::now();
             std::string why = encoder_->collect(encoder_->slots[q.index], q.which, parts);
             const uint64_t waited = since(t);
@@ -902,6 +951,7 @@ private:
             {
                 std::lock_guard l(m_);
                 queue_.pop_front();
+                --encoding_;
                 stats_.waitNs += waited;
                 write = failure_.empty();
                 stats_.coded += write;
@@ -919,16 +969,18 @@ private:
             } else {  // the encoder's own bytes, which the writer might refuse
                 ok = putOut({{&whole, 1}, whole.size()});
             }
-            if (ok && q.ends) {
-                if (written_) written_(writing_);
-                ++writing_;
-            }
+            if (ok && q.ends) partWritten();
             std::lock_guard l(m_);
             stats_.writeNs += since(t);
             if (!ok) fail();
         }
         std::lock_guard l(m_);
         stats_.collectCpuNs = threadCpu();
+    }
+
+    void partWritten() {
+        if (written_) written_(writing_);
+        ++writing_;
     }
 
     // One access unit of the encoder's bitstreams. On the collecting thread.
@@ -984,9 +1036,12 @@ private:
     mutable std::mutex m_;
     std::condition_variable work_, freed_;
     std::function<void(std::uint32_t)> wake_;
-    std::deque<Queued> queue_;  // pictures with the encoder, oldest first
+    std::deque<Queued> queue_;  // pictures with the encoder and frames equal to one of them, oldest first
+    uint32_t encoding_ = 0;     // of them, pictures
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
+    uint64_t shownKey_ = 0;        // the last picture's, as its commit gave them; the committer's own
+    std::shared_ptr<const render::loop::RowHashes> shownRows_;
     uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     uint64_t slotsBefore_ = 0;     // the committer's own
@@ -1008,7 +1063,7 @@ private:
 }  // namespace
 
 std::string streamSettings(const LoopEncoderOptions& o) {
-    return "loop/1 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
+    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
            (o.repeats ? " repeats" : " every") + 
            (stripRows(o).empty() ? "" : " strips/1 " + std::to_string(kStrips) + " ahead " + std::to_string(ahead(std::max(o.ring, 1u))));
 }
