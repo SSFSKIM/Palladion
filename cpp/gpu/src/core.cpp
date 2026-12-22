@@ -866,7 +866,7 @@ struct FramePool {
     // call that leaves one unused publishes it idle as it returns (ClaimScope).
     std::vector<Chunk> claimed;
     // `held` and `retiring` by kind, for what the system's budget counts (BudgetImpl::systemBound).
-    uint64_t heldBy[4] = {}, retiringBy[4] = {};
+    uint64_t heldBy[kMemKinds] = {}, retiringBy[kMemKinds] = {};
     void hold(MemKind k, uint64_t bytes) { held += bytes, heldBy[size_t(k)] += bytes; }
     void unhold(MemKind k, uint64_t bytes) { held -= bytes, heldBy[size_t(k)] -= bytes; }
     void retire(MemKind k, uint64_t bytes) { retiring += bytes, retiringBy[size_t(k)] += bytes; }
@@ -875,10 +875,10 @@ struct FramePool {
         retiring -= gone, retiringBy[size_t(k)] -= gone;
     }
     // Sums over the kinds in `kinds` (one bit a MemKind).
-    static constexpr uint32_t kAll = 0xf;
-    static uint64_t sum(const uint64_t (&by)[4], uint32_t kinds) {
+    static constexpr uint32_t kAll = (1u << kMemKinds) - 1;
+    static uint64_t sum(const uint64_t (&by)[kMemKinds], uint32_t kinds) {
         uint64_t n = 0;
-        for (int k = 0; k < 4; ++k) n += kinds >> k & 1 ? by[k] : 0;
+        for (size_t k = 0; k < kMemKinds; ++k) n += kinds >> k & 1 ? by[k] : 0;
         return n;
     }
     uint64_t idleOf(uint32_t kinds) const {
