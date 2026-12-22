@@ -95,6 +95,7 @@ def main() -> int:
     present = {k: v for k, v in env.items() if k != "PALLADION_FRAME_PATH"}
     b = Bench(scratch, env, "preview", a.size)
     failed: list[str] = []
+    its_own: list[dict] = []
     measured: dict = {}
 
     def hold(ok: bool, what: str) -> None:
@@ -108,17 +109,26 @@ def main() -> int:
     def pid(env) -> int:
         return int(re.search(r"palladiond pid (\d+)", run("daemon", "status", env=env).stdout)[1])
 
-    def ready() -> int:
-        return sum(f.read_text().count("pipelines were ready") for f in runtime.glob("*loop*.log"))
+    def daemon(name: str, **more) -> tuple[dict, subprocess.Popen, Path]:
+        """A loop's daemon as this process's own child, so that how it ends is seen: its environment, it, its log."""
+        at, log = runtime / name, scratch / f"{name}.log"
+        at.mkdir(mode=0o700)
+        socket = at / f"palladiond-loop-{out_of([BIN / 'palladiond', '--print-build-id']).stdout.decode()[:32]}.sock"
+        its = {**env, "PALLADION_RUNTIME_DIR": str(at), **more}
+        its_own.append(its)
+        with log.open("w") as f:
+            p = subprocess.Popen([str(BIN / "palladiond"), "--socket", str(socket)], env=its, stdout=f, stderr=f)
+        while p.poll() is None and not socket.exists():
+            time.sleep(0.02)
+        return its, p, log
 
-    def ends(was: int) -> bool:
-        """Whether the daemon's process goes by itself."""
-        for _ in range(120):
-            if not Path(f"/proc/{was}").exists():
-                return True
-            time.sleep(0.1)
-        os.kill(was, signal.SIGKILL)
-        return False
+    def ends(p: subprocess.Popen) -> str:
+        """Empty where the daemon ends by itself and in order."""
+        try:
+            return "" if p.wait(15) == 0 else f"exit {p.returncode}"
+        except subprocess.TimeoutExpired:
+            p.kill()
+            return "still there after 15 s"
 
     def pixels(video: Path) -> np.ndarray:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -212,31 +222,31 @@ def main() -> int:
                 measured[f"{name} against the present renderer"] = {"rms": rms, "most": int(by.max())}
             hold(pid(present) != loops and pid(env) == loops and len(epochs) == 2 and made,
                  "one build, two daemons side by side, and neither takes a chunk of the other's")
-        # The three ways a daemon ends, each with an encoder open where the device has one.
-        sink = "hardware" if encoder else "readback"
-        last = pid(env)
-        run("daemon", "stop", env=env)
-        gone = [ends(last)]
-        idle = {**env, "PALLADION_RUNTIME_DIR": str(runtime / "idle"), "PALLADION_DAEMON_IDLE_EXIT": "4"}
-        (runtime / "idle").mkdir(mode=0o700)
-        master = ("master", packages["shapes"], "--sink", sink, "--no-cache", "--out", scratch / f"ends.{'mp4' if encoder else 'mkv'}")
-        made = run(*master, "--size", a.size, env=idle).returncode == 0
-        gone.append(ends(pid(idle)))
-        before = ready()
-        p = subprocess.Popen([str(x) for x in (BIN / "palladion", *master, "--size", "3840x2160")], env=env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        while p.poll() is None and ready() == before:
+        # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
+        master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
+                  scratch / f"ends.{'mp4' if encoder else 'mkv'}")
+        its, p, _ = daemon("told")
+        made = run(*master, "--size", a.size, env=its).returncode == 0
+        stopped = [run("daemon", "stop", env=its)]
+        bad = [ends(p)]
+        its, p, _ = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
+        made &= run(*master, "--size", a.size, env=its).returncode == 0
+        bad.append(ends(p))
+        its, p, log = daemon("during")
+        client = subprocess.Popen([str(x) for x in (BIN / "palladion", *master, "--size", "3840x2160")], env=its,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while client.poll() is None and "pipelines were ready" not in log.read_text():
             time.sleep(0.02)
-        last, during = pid(env), p.poll() is None
-        run("daemon", "stop", env=env)
-        gone.append(ends(last))
-        p.wait()  # it goes on with a daemon of its own
-        hold(made and during and all(gone), f"the loop's daemon ends: told to after a master, idle after one, told to "
-             f"during one ({', '.join(map(str, gone))})")
+        during = client.poll() is None
+        stopped.append(run("daemon", "stop", env=its))
+        bad.append(ends(p))
+        client.wait()  # it goes on with a daemon of its own
+        hold(made and during and not any(bad) and not any("killed" in x.stdout + x.stderr for x in stopped),
+             f"the loop's daemon ends in order: told to after a master, idle after one, told to during one ({bad})")
         measured.update(encoder=encoder, failed=failed)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        for e in (env, present):
+        for e in (env, present, *its_own):
             subprocess.run([BIN / "palladion", "daemon", "stop"], env=e, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)
