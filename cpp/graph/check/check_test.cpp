@@ -1348,7 +1348,7 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
       // Reuse puts both nodes' staging in one slot, whose two lifetimes each begin with a fill under a fill.
       if (!reuse) separate = o.own_byte_slots;
       EXPECT_EQ(o.own_byte_slots + (reuse ? 1 : 0), separate) << r.name << " reuse " << reuse;
-      EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << r.name << " fill " << fill;
+      EXPECT_EQ(o.fills(".staging"), fill ? 2u : 0u) << r.name << " fill " << fill;
     }
   }
 }

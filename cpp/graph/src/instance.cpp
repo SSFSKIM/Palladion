@@ -376,11 +376,11 @@ std::uint32_t pattern_mix(std::uint32_t a, std::uint32_t b) {
 }
 
 /// InstanceContext::lifetime_fill: a pass before the first use of each lifetime of each Scratch slot reuse made hold
-/// several, or that `always` marks (physical slots). `slot_of`: each slot as it was, the physical slot it became;
-/// `first_use`: each one's first use, by the uses' order, which reuse keeps. The lists keep their passes and gain the
-/// fills before them. A texture is cleared by a Render pass rather than copied into: a staging slot would be read by a
-/// copy and filled again, the write after a copy read that #343 keeps off vulkan_core. The lowering makes no texture of
-/// several levels or layers, so one clear is the whole slot.
+/// several, or that `always` marks (physical slots, which the fill covers however few they hold). `slot_of`: each slot as
+/// it was, the physical slot it became; `first_use`: each one's first use, by the uses' order, which reuse keeps. The
+/// lists keep their passes and gain the fills before them. A texture is cleared by a Render pass rather than copied into:
+/// a staging slot would be read by a copy and filled again, the write after a copy read that #343 keeps off vulkan_core.
+/// The lowering makes no texture of several levels or layers, so one clear is the whole slot.
 void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const std::vector<std::uint32_t>& first_use,
                     const std::vector<std::uint8_t>& always, std::uint32_t fill) {
   gpu::PassGraph& g = u.graph;
@@ -1313,6 +1313,12 @@ class Build {
                           std::to_string(comp.record_bytes) + "-byte records");
       bytes = std::max<std::uint64_t>(bytes, comp.record_bytes);
       const std::uint32_t parts = parts_of(bytes, comp.record_bytes, limit_);
+      // A surface's plane is bound whole (slot_product): every part would be given the same plane, from its start.
+      if (form->surface && parts > 1)
+        return refuse(Refusal::Kind::Defect, pp.node,
+                      who(pp.node) + ": component '" + comp.name + "' of its surface form '" + pp.form + "' is " +
+                          std::to_string(bytes) + " bytes, which slot_bytes_limit (" + std::to_string(limit_) +
+                          ") would cut into " + std::to_string(parts) + " parts, and a surface's plane is bound whole");
       const std::uint64_t per = parts > 1 ? std::max<std::uint64_t>(limit_ / comp.record_bytes, 1) * comp.record_bytes : bytes;
       for (std::uint32_t k = 0; k < parts; ++k) {
         Piece pc;
@@ -3491,6 +3497,14 @@ class Build {
         std::iota(slot_of.begin(), slot_of.end(), 0u);
       }
       std::vector<std::uint8_t> always(g.slots.size());
+      // A frame-local texture, which nothing else fills (the layer's poison reaches no texture): but one carried in,
+      // which holds an earlier unit's texels, and a transient one, which only one pass may use (pass_graph.h, rule 10).
+      for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+        const gpu::SlotDecl& d = g.slots[s];
+        if (d.kind == gpu::SlotKind::Texture && d.own == gpu::Ownership::FrameLocal && !d.carried &&
+            !(d.texture.usage & gpu::kTexTransient))
+          always[s] = 1;
+      }
       for (const auto& [slot, at] : member)
         for (const NeededInput& in : u.needed)
           if (in.verdict == NeededInput::Verdict::Granted && in.product == rc.groups[at.first].products[at.second])
