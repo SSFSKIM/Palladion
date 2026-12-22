@@ -17,7 +17,6 @@
 
 #include "cpu_flat.h"
 #include "cpu_lanes.h"
-#include "palladion/curve/stroke.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/key.h"
 #include "palladion/render/tier0/pattern.h"
@@ -192,40 +191,55 @@ scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash)
   return result;
 }
 
-curve::Affine affine(const scene::Affine2& a) { return {a[0],a[1],a[2],a[3],a[4],a[5]}; }
-
-scene::Path32 outline(const scene::Draw2& draw, const scene::Path32& path, const curve::Affine& transform,
-                      float width, float tolerance) {
-  const auto& s = *draw.stroke;
-  curve::StrokeStyle style;
-  style.width = width;
-  style.miter_limit = s.miter_limit;
-  style.join = curve::Join(s.join);
-  style.cap = s.cap == schema::LineCap::Square ? curve::Cap::Square :
-              s.cap == schema::LineCap::Round ? curve::Cap::Round : curve::Cap::Butt;
-  std::vector<curve::Verb> verbs;
-  std::vector<curve::Point> points;
-  verbs.reserve(path.verbs.size());
-  points.reserve(path.points.size());
-  for (auto v : path.verbs) verbs.push_back(curve::Verb(v));
-  for (auto p : path.points) points.push_back({p[0], p[1]});
-  auto local = curve::Path::from(verbs, points);
-  for (auto& p : points) p = transform.apply(p);
-  auto expanded = curve::stroke_draw(local, affine(scene::scene_units_map(draw)),
-                                     curve::Path::from(verbs, points), style, tolerance);
-  scene::Path32 result;
-  result.verbs.reserve(expanded.verbs().size());
-  result.points.reserve(expanded.points().size());
-  for (auto v : expanded.verbs()) result.verbs.push_back(uint8_t(v));
-  for (auto p : expanded.points()) result.points.push_back({p.x, p.y});
-  return result;
-}
 
 struct Input {
   const scene::Draw2* draw;
-  const scene::Path32* path;
+  const scene::Path32* path;  // null: clear, or its segments are held
 };
 // ------------------------------------------------------------------ per frame
+// All that a draw's segments by tile depend on, but for the step's extent,
+// scale, tolerance and header. Bits, so a zero's sign counts.
+struct DrawName {
+  std::array<uint64_t, 19> words{};
+  uint64_t hash = 0;
+
+  explicit DrawName(const scene::Draw2& d) {
+    // Every field by name: one added to either struct stops the build here
+    // until it is in the name or known not to matter.
+    [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, fill_rule, stroke, width_in_view,
+                                  paint, color, opacity, entity] = d;
+    std::byte* at = reinterpret_cast<std::byte*>(words.data());
+    auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
+    put(geometry.hash.bytes);
+    uint64_t bits = uint64_t(geometry.kind) | uint64_t(place) << 8 | uint64_t(fill_rule) << 16 |
+                    uint64_t(scene_map.has_value()) << 24 | uint64_t(stroke.has_value()) << 25;
+    std::array<float, 2> own{};
+    if (stroke) {
+      const auto& [width, join, cap, miter_limit] = *stroke;
+      bits |= uint64_t(join) << 32 | uint64_t(cap) << 40;
+      own = {width, miter_limit};
+    }
+    put(bits);
+    put(own);
+    put(transform);
+    put(scene_map.value_or(scene::Affine2{}));
+    put(placement);
+    put(width_in_view);
+    hash = words[0];  // the path's hash: mixed already, and often shared
+    for (size_t i = 4; i < words.size(); ++i) {
+      hash = (hash ^ words[i]) * 0x9e3779b97f4a7c15u;
+      hash ^= hash >> 32;
+    }
+  }
+  bool operator==(const DrawName& o) const { return hash == o.hash && words == o.words; }
+};
+
+bool same_bits(const std::optional<scene::OverlayHeader>& a, const std::optional<scene::OverlayHeader>& b) {
+  using Bits = std::array<uint64_t, 7>;
+  static_assert(sizeof(Bits) == sizeof(scene::OverlayHeader));
+  return a.has_value() == b.has_value() && (!a || std::bit_cast<Bits>(*a) == std::bit_cast<Bits>(*b));
+}
+
 struct DrawW {
   bool visible = false;
   bool opaque = false;
@@ -239,6 +253,43 @@ struct DrawW {
   std::vector<Ent> ents;           // its path tiles that make tile entries (edged, or solid where its winding covers)
   std::vector<uint32_t> ent_row;   // per tile row of its box: the first of them
 };
+// A finished draw's segments by tile, in one block of their own.
+struct Binned {
+  bool visible = false;
+  int32_t ty0 = 0, ty1 = -1;
+  uint32_t ent_count = 0, seg_count = 0;
+  std::unique_ptr<std::byte[]> block;
+  const Seg* pseg = nullptr;
+  const DrawW::Ent* ents = nullptr;
+  const uint32_t* ent_row = nullptr;
+
+  explicit Binned(const DrawW& w) : visible(w.visible) {
+    if (!visible) return;
+    ty0 = w.ty0, ty1 = w.ty1;
+    ent_count = checked(w.ents.size()), seg_count = checked(w.pseg.size());
+    const auto segs = std::as_bytes(std::span(w.pseg)), entries = std::as_bytes(std::span(w.ents)),
+               rows = std::as_bytes(std::span(w.ent_row));
+    block = std::make_unique_for_overwrite<std::byte[]>(segs.size() + entries.size() + rows.size());
+    auto put = [at = block.get()](auto from) mutable {
+      if (!from.empty()) std::memcpy(at, from.data(), from.size());
+      return std::exchange(at, at + from.size());
+    };
+    pseg = reinterpret_cast<const Seg*>(put(segs));  // all of 32-bit words
+    ents = reinterpret_cast<const DrawW::Ent*>(put(entries));
+    ent_row = reinterpret_cast<const uint32_t*>(put(rows));
+  }
+  size_t rows() const { return visible ? size_t(ty1 - ty0) + 2 : 0; }
+  size_t bytes() const {
+    return sizeof(Binned) + seg_count * sizeof(Seg) + ent_count * sizeof(DrawW::Ent) + rows() * sizeof(uint32_t);
+  }
+  bool same(const Binned& o) const {
+    return visible == o.visible && ty0 == o.ty0 && ty1 == o.ty1 && ent_count == o.ent_count && seg_count == o.seg_count &&
+           (!visible || (!std::memcmp(pseg, o.pseg, seg_count * sizeof(Seg)) &&
+                         !std::memcmp(ents, o.ents, ent_count * sizeof(DrawW::Ent)) &&
+                         !std::memcmp(ent_row, o.ent_row, rows() * sizeof(uint32_t))));
+  }
+};
+
 struct DrawHead {  // what the list phase reads of a draw, dense by draw index (DrawW spans several cache lines)
   const DrawW::Ent* ents;
   const uint32_t* ent_row;
@@ -254,6 +305,7 @@ struct Entry {  // a tile entry with what its coverage reads, so a tile's work t
   uint8_t rule;
   bool opaque, edged;
 };
+inline uint32_t entry_flags(const Entry& e) { return e.edged ? kEdged : e.opaque ? kOpaqueSolid : 0; }
 
 // a tile's edged entry being computed
 struct EE {
@@ -283,6 +335,9 @@ struct Scratch {
   // Per-worker staging of complete X2 records, no per-tile payload vectors.
   std::vector<uint32_t> region;
   size_t entries = 0;  // of the draws this worker binned
+  size_t strokes = 0, built = 0;
+  size_t copied = 0, held = 0;  // tiles and draws taken from an earlier step
+  StrokePlan plan;
   std::vector<curve::Point> fb;
   std::vector<curve::Segment> raw;
   std::vector<Seg> segs;
@@ -293,8 +348,85 @@ struct Scratch {
 
 }  // namespace
 
+struct CpuReuse::Held {
+  struct Draw {
+    DrawName name;
+    bool clear;  // not drawn: no segments, not in the table
+    bool again;  // the step before it also had this draw
+    // Kept from the second sighting on. Most draws of a busy scene move in
+    // every frame, and a copy of theirs would never be used.
+    std::shared_ptr<const Binned> kept;
+  };
+  std::shared_ptr<const CpuStep> step;
+  float frame_width = 0, tolerance = 0;
+  std::optional<scene::OverlayHeader> header;
+  std::vector<Draw> draws;      // by draw index
+  std::vector<uint32_t> table;  // index + 1, open addressing by the name's hash
+
+  void index() {
+    table.assign(std::bit_ceil(draws.size() * 2 + 1), 0);
+    for (size_t i = 0; i < draws.size(); ++i) {
+      if (draws[i].clear) continue;
+      size_t at = draws[i].name.hash & (table.size() - 1);
+      while (table[at]) at = (at + 1) & (table.size() - 1);
+      table[at] = uint32_t(i) + 1;
+    }
+  }
+  // `next`: where the draw after the last one found would be; most draws
+  // keep their order.
+  const Draw* find(const DrawName& name, size_t& next) const {
+    if (next < draws.size() && !draws[next].clear && draws[next].name == name) return &draws[next++];
+    for (size_t at = name.hash & (table.size() - 1); table[at]; at = (at + 1) & (table.size() - 1))
+      if (const size_t i = table[at] - 1; draws[i].name == name) return next = i + 1, &draws[i];
+    return nullptr;
+  }
+  // The step's record of this tile if the same kept draws made it, by
+  // identity: a record is a function of its entries.
+  Record same_draws(const std::vector<Draw>& now, size_t tile, std::span<const Entry> entries) const {
+    const Record r = step->view().tile(tile);
+    if (r.empty() || r[0] != entries.size()) return {};
+    const uint32_t* w = r.data() + 2 + (r[1] ? 8 : 0);
+    for (const auto& e : entries) {
+      const auto& kept = now[e.draw].kept;  // null proves nothing
+      if (!kept || (*w & ~kIndexMask) != entry_flags(e) || draws[*w & kIndexMask].kept != kept) return {};
+      ++w;
+    }
+    return r;
+  }
+  size_t bytes() const {
+    const auto b = step->bytes();
+    size_t n = sizeof(Held) + sizeof(CpuStep) + b.index + b.words + b.paint + draws.size() * sizeof(Draw) +
+               table.size() * sizeof(uint32_t);
+    for (const auto& d : draws) n += d.kept ? d.kept->bytes() : 0;
+    return n;
+  }
+};
+
+namespace {
+// The earlier step's record of this tile if it is proven to be the one these
+// entries give, but for the draw indices; else empty.
+Record held(const CpuStep& from, size_t tile, const Key& key, std::span<const Entry> entries) {
+  const auto v = from.view();
+  if (v.index[tile].key != key || key == Key{}) return {};
+  const Record r = v.tile(tile);
+  if (r.empty() || r[0] != entries.size()) return {};
+  const uint32_t* e = r.data() + 2 + (r[1] ? 8 : 0);
+  for (const auto& now : entries)
+    if ((*e++ & ~kIndexMask) != entry_flags(now)) return {};
+  return r;
+}
+
+void copy_held(Record from, std::span<const Entry> entries, uint32_t* to) {
+  std::memcpy(to, from.data(), from.size_bytes());
+  to += 2 + (from[1] ? 8 : 0);
+  for (const auto& e : entries) *to++ = e.draw | entry_flags(e);
+}
+
+}  // namespace
+
 struct CpuExecutor::Impl {
   tier0::ThreadPool pool;
+  std::shared_ptr<OutlineStore> outlines;
   std::vector<DrawW> draws;
   std::vector<DrawHead> heads;
   std::vector<Scratch> scratch;
@@ -312,7 +444,8 @@ struct CpuExecutor::Impl {
   int8_t lane_ge[kGrid + 2];
   const Lanes* lk = &lanes();
 
-  explicit Impl(int threads) : pool(threads), scratch(pool.size()) {
+  Impl(int threads, std::shared_ptr<OutlineStore> store)
+      : pool(threads), outlines(std::move(store)), scratch(pool.size()) {
     const auto& pat = tier0::standard_pattern();
     for (int k = 0; k < kLanes; ++k) {
       sxq[k] = int32_t(pat.x[k] * kGrid);
@@ -325,7 +458,7 @@ struct CpuExecutor::Impl {
       lane_ge[v] = int8_t(k);
     }
   }
-  void geometry(const scene::Path32& path, const curve::Affine& transform, DrawW& w, const Grid& grid,
+  void geometry(const scene::Path32& path, const LastMap& map, DrawW& w, const Grid& grid,
                 int TX, int TY, float tolerance, Scratch& s) {
     w.visible = !path.verbs.empty();
     if (!w.visible) return;
@@ -336,7 +469,7 @@ struct CpuExecutor::Impl {
         const curve::Point p = fl::flushed(curve::Point{p0[0], p0[1]});
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
-      const curve::Affine m = fl::flushed(transform);
+      const LastMap m = fl::flushed(map);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
       for (int k = 0; k < 4; ++k) {
@@ -348,7 +481,7 @@ struct CpuExecutor::Impl {
       float y0 = std::min(std::min(ys[0], ys[1]), std::min(ys[2], ys[3]));
       float y1 = std::max(std::max(ys[0], ys[1]), std::max(ys[2], ys[3]));
       float mag = std::max(std::max(std::max(std::fabs(x0), std::fabs(x1)), std::max(std::fabs(y0), std::fabs(y1))),
-                           std::max(std::fabs(m.e), std::fabs(m.f)));
+                           std::max(std::fabs(m.at.x), std::fabs(m.at.y)));
       float margin = 1.f + mag * 0x1p-16f;
       auto tile_of = [](float v, int n) {
         float t = std::floor(v * 0.0625f);
@@ -364,7 +497,7 @@ struct CpuExecutor::Impl {
       return;
     }
     s.raw.clear();
-    fl::flatten(path, transform, tolerance, s.raw, grid.v, s.fb);
+    fl::flatten(path, map, tolerance, s.raw, grid.v, s.fb);
     for (const auto& line : s.raw) clip(grid, line.x0, line.y0, line.x1, line.y1, 0, s.segs);
     // A winding can include the corner, both endpoint corrections and a side per segment.
     if (s.segs.size() > INT32_MAX / 4) throw std::length_error("coverage2d: winding overflow");
@@ -474,12 +607,9 @@ struct CpuExecutor::Impl {
     return key;
   }
 
-  // seed: null without keys
-  void coverage(int ti, int TX, int W, int H, const Key* seed, Scratch& s, Index& index) {
+  void coverage(int ti, int TX, int W, int H, std::span<const Entry> entries, Scratch& s, Index& index) {
     const int tx = ti % TX, ty = ti / TX;
     const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
-    const auto entries = surviving(ti, TX);
-    if (seed) index.key = tile_key(*seed, tx, ty, entries);
     // the in-frame pixels of the tile, per row
     const int wcols = std::min(kTile, W - tx * kTile), hrows = std::min(kTile, H - ty * kTile);
     const uint16_t colmask = uint16_t((1u << wcols) - 1);
@@ -580,9 +710,7 @@ struct CpuExecutor::Impl {
     words.push_back(s.ee.size() >= 2 ? kHasComplex : 0);
     if (s.ee.size() >= 2)
       for (int r = 0; r < 16; r += 2) words.push_back(twice[r] | (uint32_t(twice[r+1]) << 16));
-    for (const auto& e : entries) {
-      words.push_back(e.draw | (e.edged ? kEdged : e.opaque ? kOpaqueSolid : 0));
-    }
+    for (const auto& e : entries) words.push_back(e.draw | entry_flags(e));
     size_t tab = words.size();
     words.resize(checked(tab + s.ee.size() * 8));
     for (const EE& ee : s.ee) {
@@ -962,7 +1090,8 @@ struct CpuExecutor::Impl {
   }
 
   void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
-             const CpuResources& resources, CpuStep& out, CpuProfile* profile) {
+             const CpuResources& resources, const CpuReuse::Held* from, CpuReuse::Held* keep, bool check,
+             CpuStep& out, CpuProfile* profile) {
     Clock::time_point start;
     if (profile) start = Clock::now();
     if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
@@ -974,9 +1103,23 @@ struct CpuExecutor::Impl {
     const float b = guard_band(WA, HA);
     const Grid grid{{-b, -b, float(WA) + b, float(HA) + b}, {-1, -1, float(WA + 1), float(HA + 1)}};
     const float scale = float(W) / fw;
-    const curve::Affine view{scale, 0, 0, -scale, float(W)*.5f, float(H)*.5f};
+    std::optional<OutlineStore::Reader> kept;
+    if (outlines) kept = outlines->read();
     out.width_ = W;
     out.height_ = H;
+
+    if (from && !(from->step->width_ == W && from->step->height_ == H &&
+                  std::bit_cast<uint32_t>(from->frame_width) == std::bit_cast<uint32_t>(fw) &&
+                  from->tolerance == tolerance))
+      from = nullptr;
+    const bool still = from && same_bits(from->header, step.header);
+    size_t next = 0;
+    if (keep) {
+      keep->frame_width = fw;
+      keep->tolerance = tolerance;
+      keep->header = step.header;
+      keep->draws.reserve(step.draws.size());
+    }
 
     std::map<ir::Hash, scene::Path32> decoded;
     std::vector<Input> inputs;
@@ -986,13 +1129,20 @@ struct CpuExecutor::Impl {
       const auto& ref = d->geometry;
       const scene::Path32* path = ref.path.get();
       const bool clear = d->color[3] * d->opacity == 0;  // values are checked below
-      if (clear) path = nullptr;
+      bool held = false;
+      if (keep) {
+        auto& now = keep->draws.emplace_back(DrawName(*d), clear, false, nullptr);
+        if (!clear && from && (still || d->place != scene::Place::InView))
+          if (const auto* was = from->find(now.name, next)) now.again = true, now.kept = was->kept;
+        held = now.kept != nullptr;
+      }
+      if (clear || (held && !check)) path = nullptr;
       else if (ref.kind == scene::GeometryRef::Kind::Resource) {
         auto [it, inserted] = decoded.try_emplace(ref.hash);
         if (inserted) it->second = resource_path(resources, ref.hash);
         path = &it->second;
       }
-      if (!path && !clear) throw std::invalid_argument("coverage2d: missing Path32");
+      if (!path && !clear && (!held || check)) throw std::invalid_argument("coverage2d: missing Path32");
       inputs.push_back({d, path});
     }
     const size_t ND = inputs.size();
@@ -1000,7 +1150,7 @@ struct CpuExecutor::Impl {
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
-    for (auto& s : scratch) s.entries = 0;
+    for (auto& s : scratch) s.entries = s.strokes = s.built = s.held = 0;
     pool.parallel_for(int((ND + grain - 1) / grain), [&](int ch, int tid) {
       const size_t begin = size_t(ch) * grain;
       for (size_t i = begin; i < std::min(ND, begin + grain); ++i) {
@@ -1013,23 +1163,57 @@ struct CpuExecutor::Impl {
         const float a = c[3] * d.opacity;
         out.paints_[i] = {{c[0]*a, c[1]*a, c[2]*a, a}, d.entity};
         w.visible = false;
-        if (!p) continue;
-        // Path::from checks a stroke's path in outline().
-        if ((!d.stroke || p->verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated) check_path(*p);
-        if (p->verbs.empty()) continue;
-        w.rule = !d.stroke && d.fill_rule == schema::FillRule::EvenOdd;
         w.opaque = a == 1;
-        const auto transform = view * affine(scene::composed_transform(d, step.header));
+        auto& s = scratch[tid];
+        auto* const mine = keep ? &keep->draws[i] : nullptr;
+        const auto take = [&] {
+          const Binned& b = *mine->kept;
+          w.visible = b.visible, w.ty0 = b.ty0, w.ty1 = b.ty1;
+          heads[i] = {b.ents, b.ent_row, b.pseg, b.ty0,
+                      uint8_t(!d.stroke && d.fill_rule == schema::FillRule::EvenOdd), w.opaque};
+          s.entries += b.ent_count;
+        };
+        if (mine && mine->kept && !check) {
+          ++s.held;
+          take();
+          continue;
+        }
+        if (!p) continue;
+        // plan_stroke and build_outline check a stroke's path.
+        if ((!d.stroke || p->verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated) check_path(*p);
+        if (p->verbs.empty()) {
+          if (mine && mine->kept && mine->kept->visible) throw std::logic_error("coverage2d: a reused draw differs");
+          continue;
+        }
+        w.rule = !d.stroke && d.fill_rule == schema::FillRule::EvenOdd;
         if (d.stroke) {
-          auto stroke = outline(d, *p, transform, scene::composed_width(d, step.header) * scale, tolerance);
-          geometry(stroke, {}, w, grid, TX, TY, tolerance, scratch[tid]);
-        } else geometry(*p, transform, w, grid, TX, TY, tolerance, scratch[tid]);
+          plan_stroke(d, step.header, *p, scale, W, H, tolerance, s.plan);
+          ++s.strokes;
+          if (kept) {
+            const auto got = kept->get(s.plan.key, *p);
+            s.built += got.built;
+            geometry(*got.outline, s.plan.to_px, w, grid, TX, TY, tolerance, s);
+          } else {
+            ++s.built;
+            geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
+          }
+        } else geometry(*p, fill_map(d, step.header, scale, W, H), w, grid, TX, TY, tolerance, s);
+        if (mine && mine->again) {
+          auto made = std::make_shared<const Binned>(w);
+          if (!mine->kept) mine->kept = std::move(made);
+          else if (!made->same(*mine->kept)) throw std::logic_error("coverage2d: a reused draw differs");
+          else ++s.held;
+          take();
+          continue;
+        }
         heads[i] = {w.ents.data(), w.ent_row.data(), w.pseg.data(), w.ty0, uint8_t(w.rule), w.opaque};
-        scratch[tid].entries += w.visible ? w.ents.size() : 0;
+        s.entries += w.visible ? w.ents.size() : 0;
       }
     });
     if (profile) {
       profile->geometry_ns = nanos(start);
+      profile->strokes = profile->outlines_built = 0;
+      for (const auto& s : scratch) profile->strokes += s.strokes, profile->outlines_built += s.built;
       start = Clock::now();
     }
     // per tile row the draws reaching it, in paint order (chunks of draws counted and scattered in parallel); per
@@ -1150,18 +1334,41 @@ struct CpuExecutor::Impl {
     const Key seed = keyed ? frame_seed(W, H, tolerance, sxq, syq, pos) : Key{};
     out.index_.resize(NT);
     owner.resize(NT);
-    for (auto& s : scratch) s.region.clear();
+    for (auto& s : scratch) s.region.clear(), s.copied = 0;
     if (keyed) {
       size_empty_keys(TX, TY);
-      for (size_t t = 0; t < NT; ++t)  // coverage writes the busy tiles' own
+      for (size_t t = 0; t < NT; ++t)  // the busy tiles write their own
         for (size_t l = 0; l < seed.size(); ++l) out.index_[t].key[l] = seed[l] + empty_keys[t][l];
     }
     pool.parallel_for(int(busy), [&](int k, int tid) {
       int t = order[k];
-      owner[t] = tid;
       Clock::time_point tile;
       if (profile) tile = Clock::now();
-      coverage(t, TX, W, H, keyed ? &seed : nullptr, scratch[tid], out.index_[t]);
+      auto& s = scratch[tid];
+      auto& ix = out.index_[t];
+      const auto entries = surviving(t, TX);
+      Record old = from ? from->same_draws(keep->draws, size_t(t), entries) : Record{};
+      if (!old.empty()) ix.key = from->step->index_[size_t(t)].key;
+      else if (keyed) {
+        ix.key = tile_key(seed, t % TX, t / TX, entries);
+        if (from) old = held(*from->step, size_t(t), ix.key, entries);
+      }
+      if (old.empty() || check) coverage(t, TX, W, H, entries, s, ix);
+      if (old.empty()) owner[t] = tid;
+      else {
+        if (check) {
+          if (ix.key != tile_key(seed, t % TX, t / TX, entries))
+            throw std::logic_error("coverage2d: a reused tile's key differs");
+          std::vector<uint32_t> copy(old.size());
+          copy_held(old, entries, copy.data());
+          if (!std::ranges::equal(copy, std::span(s.region).subspan(ix.offset)))
+            throw std::logic_error("coverage2d: a reused tile differs");
+          s.region.resize(ix.offset);
+        }
+        owner[t] = -1;  // pack copies it from the earlier step
+        ix.length = uint32_t(old.size());
+        ++s.copied;
+      }
       if (profile) profile->tile_ns[t] = nanos(tile);
     });
 
@@ -1185,12 +1392,15 @@ struct CpuExecutor::Impl {
       for (uint32_t c : band_busy[size_t(r)]) {  // an empty tile's offset stays zero
         const size_t t = size_t(r) * size_t(TX) + c;
         auto& ix = out.index_[t];
-        std::memcpy(out.words_.get() + targets[t], scratch[owner[t]].region.data() + ix.offset, size_t(ix.length) * 4);
+        uint32_t* to = out.words_.get() + targets[t];
+        if (owner[t] < 0) copy_held(from->step->view().tile(t), surviving(int(t), TX), to);
+        else std::memcpy(to, scratch[owner[t]].region.data() + ix.offset, size_t(ix.length) * 4);
         ix.offset = targets[t];
       }
     };
     if (at >= 65536) pool.parallel_for(TY, pack);
     else for (int r = 0; r < TY; ++r) pack(r, 0);
+    for (const auto& s : scratch) out.reused_ += s.copied, out.reused_draws_ += s.held;
     if (profile) {
       profile->pack_ns = nanos(start);
       start = Clock::now();
@@ -1206,26 +1416,56 @@ struct CpuExecutor::Impl {
   }
 };
 
-CpuExecutor::CpuExecutor(int threads) : impl_(std::make_unique<Impl>(threads)) {}
+CpuExecutor::CpuExecutor(int threads, std::shared_ptr<OutlineStore> outlines)
+    : impl_(std::make_unique<Impl>(threads, std::move(outlines))) {}
 CpuExecutor::~CpuExecutor() = default;
+
+CpuReuse::Turn CpuReuse::begin() {
+  std::lock_guard lock(mutex_);
+  return {++begun_, newest_};
+}
+
+void CpuReuse::finished(uint64_t number, std::shared_ptr<const Held> step) {
+  std::lock_guard lock(mutex_);
+  if (number < newest_number_) return;
+  newest_number_ = number;
+  newest_.swap(step);  // the old one is freed outside the lock
+}
+
+void CpuReuse::clear() {
+  std::shared_ptr<const Held> old;
+  std::lock_guard lock(mutex_);
+  old = std::exchange(newest_, nullptr);
+}
+
+size_t CpuReuse::bytes() const {
+  std::shared_ptr<const Held> held;
+  {
+    std::lock_guard lock(mutex_);
+    held = newest_;
+  }
+  return held ? held->bytes() : 0;
+}
 
 struct CpuFrame::Impl {
   struct Slot {
     std::once_flag once;
     std::atomic<bool> ready{false};
-    CpuStep value;
+    std::shared_ptr<const CpuStep> value;
   };
   std::shared_ptr<const scene::FrameDescription> frame;
   int width, height;
   float tolerance;
   Keys keys;
   CpuResources resources;
+  std::shared_ptr<CpuReuse> reuse;
   std::unique_ptr<Slot[]> steps;
   std::atomic<size_t> retained{0};
 };
 
 CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
-                   CpuResources resources, float tolerance, Keys keys) : impl_(std::make_unique<Impl>()) {
+                   CpuResources resources, float tolerance, Keys keys,
+                   std::shared_ptr<CpuReuse> reuse) : impl_(std::make_unique<Impl>()) {
   if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
   impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
   impl_->frame = std::move(f);
@@ -1234,6 +1474,7 @@ CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, 
   impl_->tolerance = tolerance;
   impl_->keys = keys;
   impl_->resources = std::move(resources);
+  if (keys == Keys::Write) impl_->reuse = std::move(reuse);
 }
 
 CpuFrame::~CpuFrame() = default;
@@ -1244,22 +1485,31 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
   if (!overlay) throw std::invalid_argument("coverage2d: missing overlay step");
   auto& slot = f.steps[step];
   std::call_once(slot.once, [&] {
-    CpuStep value;
-    value.keyed_ = f.keys == Keys::Write;
-    worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources, value, profile);
-    f.retained += value.index_.capacity()*sizeof(Index) + size_t(value.word_count_)*sizeof(uint32_t)
-                  + value.paints_.capacity()*sizeof(Paint);
+    auto value = std::make_shared<CpuStep>();
+    value->keyed_ = f.keys == Keys::Write;
+    CpuReuse::Turn turn{};
+    std::shared_ptr<CpuReuse::Held> keep;
+    if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
+    worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
+                        turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check, *value, profile);
+    if (keep) {
+      keep->step = value;
+      keep->index();
+    }
+    const auto n = value->bytes();
+    f.retained += sizeof(CpuStep) + n.index + n.words + n.paint;
     slot.value = std::move(value);
+    if (keep) f.reuse->finished(turn.number, std::move(keep));
     slot.ready.store(true, std::memory_order_release);
   });
-  return slot.value;
+  return *slot.value;
 }
 
 const CpuStep& CpuFrame::prepared(size_t step) const & {
   if (step >= impl_->frame->overlay.size()) throw std::out_of_range("coverage2d: no such step");
   const auto& slot = impl_->steps[step];
   if (!slot.ready.load(std::memory_order_acquire)) throw std::logic_error("coverage2d: step not prepared");
-  return slot.value;
+  return *slot.value;
 }
 
 size_t CpuFrame::retained_bytes() const {

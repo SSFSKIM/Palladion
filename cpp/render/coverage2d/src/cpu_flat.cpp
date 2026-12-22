@@ -105,17 +105,16 @@ void flatten_curve(const Point* cp, int npts, float tolerance, const Bounds* vie
 
 }  // namespace detail
 
-Affine flushed(const Affine& m) {  // G2's rule 1: denormal inputs read as a zero of the same sign
-  Affine o = m;
-  o.a = flush_denormal(m.a), o.b = flush_denormal(m.b), o.c = flush_denormal(m.c);
-  o.d = flush_denormal(m.d), o.e = flush_denormal(m.e), o.f = flush_denormal(m.f);
-  return o;
-}
+// G2's rule 1: denormal inputs read as a zero of the same sign
 Point flushed(Point p) { return {flush_denormal(p.x), flush_denormal(p.y)}; }
+LastMap flushed(const LastMap& m) {
+  return {flush_denormal(m.a), flush_denormal(m.b), flush_denormal(m.c), flush_denormal(m.d),
+          flushed(m.about), flushed(m.at)};
+}
 
-void flatten(const scene::Path32& path, const Affine& m0, float tolerance, std::vector<Segment>& out,
+void flatten(const scene::Path32& path, const LastMap& m0, float tolerance, std::vector<Segment>& out,
              const Bounds& view, std::vector<Point>& buf) {
-  const Affine m = flushed(m0);
+  const LastMap m = flushed(m0);
   size_t next = 0;
   auto read = [&] {
     const auto& p = path.points.at(next++);

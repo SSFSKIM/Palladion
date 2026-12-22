@@ -3,14 +3,17 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <mutex>
 
+#include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/coverage2d/record.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::coverage2d {
 
 // Tile keys serve only a later lookup, and cost a few percent. Skip them
-// for a frame nobody will pin or look up.
+// for a frame nobody will pin or look up. Such a frame takes no part in
+// reuse either.
 enum class Keys { Write, Skip };
 
 struct CpuBytes {
@@ -26,6 +29,10 @@ class CpuStep {
   // False: every key is zero, so they equal any other keyless frame's.
   // Never look up in, or from, such a step.
   bool keyed() const { return keyed_; }
+  // Taken from an earlier step: tiles copied, and draws whose geometry was
+  // neither read nor binned again.
+  size_t reused() const { return reused_; }
+  size_t reused_draws() const { return reused_draws_; }
   CpuBytes bytes() const;
   // One copy in cpu, from the result retained in sizes. A zero-byte
   // stream may have a nonempty sentinel, which remains untouched.
@@ -37,15 +44,57 @@ class CpuStep {
   friend class CpuFrame;
   int width_ = 0, height_ = 0;
   bool keyed_ = true;
+  size_t reused_ = 0, reused_draws_ = 0;
   std::vector<Index> index_;
   uint32_t word_count_ = 0;
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
 };
 
+// One stream's reuse, shared by its workers. Holds one finished step, the
+// last to have started of those that finished, and its draws' segments by
+// tile, kept for draws seen in two steps. A new step takes over the segments
+// of each such draw whose geometry and place are the same, copies the tiles
+// that the same draws make or whose keys match, and draws the rest. The
+// bytes are those of a fresh step.
+//
+// A step owns its copies. Draws' segments are shared between steps, each
+// draw's on its own, so nothing refers back to an older step. What is held
+// pins neither a description nor its resources. A step never waits for
+// another: a later shutter step finds an earlier one only if that has
+// finished.
+class CpuReuse {
+ public:
+  // Check: also bin every draw and draw every tile that would be taken, and
+  // throw std::logic_error if a word differs.
+  enum class Mode { Copy, Check };
+  explicit CpuReuse(Mode mode = Mode::Copy) : mode_(mode) {}
+  // Forget the finished step; the next one is drawn in full.
+  void clear();
+  size_t bytes() const;  // of the finished step held here, and its draws
+
+ private:
+  friend class CpuFrame;
+  friend class CpuExecutor;
+  struct Held;
+  struct Turn {
+    uint64_t number;
+    std::shared_ptr<const Held> from;
+  };
+  Turn begin();
+  void finished(uint64_t number, std::shared_ptr<const Held> step);
+
+  const Mode mode_;
+  mutable std::mutex mutex_;
+  std::shared_ptr<const Held> newest_;
+  uint64_t begun_ = 0, newest_number_ = 0;
+};
+
 class CpuExecutor {
  public:
-  explicit CpuExecutor(int threads = 1);
+  // `outlines`: one store for all the workers of a render. Without one
+  // every stroke is expanded afresh, to the same bytes.
+  explicit CpuExecutor(int threads = 1, std::shared_ptr<OutlineStore> outlines = nullptr);
   ~CpuExecutor();
 
  private:
@@ -63,13 +112,14 @@ using CpuResources = std::function<std::span<const uint8_t>(const ir::Hash&)>;
 struct CpuProfile {
   uint64_t geometry_ns, lists_ns, tiles_ns, pack_ns;
   uint64_t key_replay_ns;  // wall time to recompute the busy tiles' keys from finished lists; in no phase above, 0 without keys
+  size_t strokes, outlines_built;  // strokes drawn, and those whose outline no store held
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
-           float tolerance = .05f, Keys keys = Keys::Write);
+           float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;

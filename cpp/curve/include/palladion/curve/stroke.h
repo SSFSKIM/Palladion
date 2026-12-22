@@ -14,7 +14,10 @@
 // the two offset lines when it lies on both, and routed through the vertex otherwise. Vertices
 // where two pieces meet with one tangent take a round join whatever the style says.
 #pragma once
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 #include "palladion/curve/path.h"
@@ -124,5 +127,22 @@ std::vector<SubpathClosure> stroker_closures(const Path& local, const Affine& to
 // it with the draw.
 Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
                  float tolerance);
+
+// The strokes of N5's 2D function (C12; the design's *Strokes*). There a stroke's outline does not
+// depend on where the draw is, so what stroke_draw decides at once comes in two parts, with the
+// rest of the work in stroke():
+//
+// closed_subpaths: which subpaths close, stroker_closures' own decision, one bit per subpath that
+// draws something (bit n % 32 of word n / 32). It reads verbs and end points only. Throws
+// std::invalid_argument for arrays that are not a path; it does not look for non-finite points.
+void closed_subpaths(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
+                     const Affine& to_scene, std::vector<uint32_t>& closed);
+// stroke_outline: the outline of `path`, which carries the linear part of its map and no
+// translation. A closing subpath's last point, and any control point of its last curve as near,
+// moves onto its first when they are at most `closing` apart in each axis. (stroke_draw's test, one
+// step of Cairo's 1/256 px grid, depends on where the path lies on that grid; this one does not.)
+// Throws as stroke() does, and std::invalid_argument when a subpath has no bit in `closed`.
+Path stroke_outline(const Path& path, std::span<const uint32_t> closed, float closing, const StrokeStyle& style,
+                    float tolerance);
 
 }  // namespace palladion::curve

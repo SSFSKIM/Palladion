@@ -117,10 +117,12 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
   Model oracle(pool);
   for (int scale : {1, 2}) {
     for (auto fr : {0u, input.source.frame_count/2}) {
-      auto [list, desc] = input.picture(fr, float(scale));
+      auto [list, maps, desc] = input.picture(fr, float(scale));
       Output ref;
       oracle.render(list, ref);
-      auto expected = digest(ref.view());
+      const auto before = digest(ref.view());  // the prototype has no last map
+      oracle.render(list, ref, {}, .05f, maps);
+      const auto expected = digest(ref.view());
       for (int threads : {1, width}) {
         corrected::Executor prototype(threads);
         corrected::Kept kept;
@@ -134,7 +136,7 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
           prototype.render(list, bg, nullptr);
           prototype.emit(kept);
           auto ns = timed ? elapsed(start) : 0;
-          require(digest(kept) == expected, "prototype hash mismatch");
+          require(digest(kept) == before, "prototype hash mismatch");
           // Its team spins for 2 ms; don't charge that contention to P
           // on AB laps where checking a sparse picture took less time.
           if (timed && threads > 1) std::this_thread::sleep_until(start + nanoseconds(ns) + milliseconds(3));
@@ -245,7 +247,7 @@ void loop(const std::string& file, uint32_t fr, int scale, int threads, int laps
   require(laps > 0, "LAPS must be positive");
   Corpus input(file);
   const auto bg = pdl::background(input.source);
-  auto [list, desc] = input.picture(fr, float(scale));
+  auto [list, maps, desc] = input.picture(fr, float(scale));
   corrected::Executor prototype(threads);
   corrected::Kept kept;
   CpuExecutor exec(threads);
