@@ -464,10 +464,28 @@ class NumberLine(Line):
                 kept[i] = value.copy()
         return value
 
+    _range_view = None
+
+    def _follow(self, view):
+        self._range_view = view
+        lo, hi, step = self.x_range
+        self._data_fraction = (hi - lo) / (hi - lo + self._over)
+        self._cross_at = (min(max(0., lo), hi) - lo) / (hi - lo + self._over)
+        self.x_range = (view.low, view.high, step)
+        self.x_min, self.x_max = view.low, view.high
+
+    def _crossing(self):
+        if self._range_view is not None:
+            return interpolate(self.get_start(), self.get_end(), self._cross_at)
+        return self.number_to_point(max(self.x_min, min(0., self.x_max)))
+
     # -- conversions --------------------------------------------------------------------
     def number_to_point(self, number):
         """The scene point of `number` (or a column of points for a list of numbers), on
         the line wherever it now is; an expression gives a point that follows it."""
+        if self._range_view is not None and (isinstance(number, Expr) or np.ndim(number) == 0):
+            alpha = (number - self.x_min) / (self.x_max - self.x_min)
+            return interpolate(self.get_start(), self.get_end(), alpha * self._data_fraction)
         if isinstance(number, Expr):
             number = self.scaling.inverse_function(number)
             alpha = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0] + self._over)
@@ -496,6 +514,8 @@ class NumberLine(Line):
         unit_vect = normalize(along)
         offset = difference(point, start) if has_expr(point) or has_expr(start) else point - start
         proportion = dot(offset, unit_vect) / np.dot(along, unit_vect)
+        if self._range_view is not None:
+            return interpolate(self.x_min, self.x_max, proportion / self._data_fraction)
         if isinstance(self.scaling, LinearBase):
             if self._over:
                 return self.x_min + proportion * (self.x_range[1] - self.x_range[0] + self._over)
@@ -512,7 +532,7 @@ class NumberLine(Line):
         return self.point_to_number(point)
 
     def _moved_by_expr(self) -> bool:
-        return has_expr(self.get_start()) or has_expr(self.get_end())
+        return self._range_view is not None or has_expr(self.get_start()) or has_expr(self.get_end())
 
     def get_vector(self) -> np.ndarray:
         """End minus start: constant however an expression moved the line."""

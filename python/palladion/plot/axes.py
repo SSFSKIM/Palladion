@@ -50,6 +50,7 @@ from ._values import contains_expr, difference, expr_batch, has_expr, merge_dict
 from .functions import ParametricFunction
 from .graphing import GraphMethods, plot_line_graph
 from .number_line import NumberLine
+from .live_range import LiveRange
 from .scale import LinearBase, LogBase
 
 # Manim's defaults, each an object of its own: one that arrives is a default left alone.
@@ -288,6 +289,8 @@ class Axes(Owner, CoordinateSystem):
                  x_axis_config: dict | None = None, y_axis_config: dict | None = None, key: str | None = None,
                  within=None, names=None, numbers=None, equal_units: bool = False):
         Owner.__init__(self, Group(key=key, type_name=type(self).__name__))
+        views = [r if isinstance(r, LiveRange) else None for r in (x_range, y_range)]
+        x_range, y_range = (v.stops[0] if v else r for v, r in zip(views, (x_range, y_range)))
         fit = None
         CoordinateSystem.__init__(self, x_range, y_range, x_length, y_length)
         self.axis_config = {"include_tip": tips, "numbers_to_exclude": [0]}
@@ -313,6 +316,15 @@ class Axes(Owner, CoordinateSystem):
         self.shift(-self.coords_to_point(*lines_center_point))
         if fit is not None:
             self._finish_fit(fit, within is not None)
+
+        if any(views):
+            self._live_ranges = True
+            for name, line, view in zip("xy", self.axes, views):
+                if view:
+                    line._follow(view)
+                    setattr(self, f"{name}_range", line.x_range)
+
+    _live_ranges = False
 
     def _settle_fit(self, within, names, numbers_, ranges, configs, equal: bool = False) -> _fit.AxesFit:
         """Has the fit (`_fit.py`) settle the ranges, lengths and labels, and gives them to
@@ -406,7 +418,7 @@ class Axes(Owner, CoordinateSystem):
 
     def _moved_by_expr(self) -> bool:
         """Whether an expression moved an end of any axis (the line or its tip alone)."""
-        return any(has_expr(axis.get_start()) or has_expr(axis.get_end()) for axis in self.axes)
+        return self._live_ranges or any(has_expr(axis.get_start()) or has_expr(axis.get_end()) for axis in self.axes)
 
     def _held_map(self):
         """`coords_to_point` for many (x, y) numbers at once, the axes read once, where they
@@ -461,7 +473,7 @@ class Axes(Owner, CoordinateSystem):
         return out if transposed else out.T
 
     def _point_expr(self, coords):
-        origin = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
+        origin = self.x_axis._crossing()
         points = self.x_axis.number_to_point(coords[0])
         for axis, nums in zip(self.axes.submobjects[1:], coords[1:], strict=False):
             points = points + difference(axis.number_to_point(nums), origin)

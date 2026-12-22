@@ -862,6 +862,8 @@ class GraphMethods:
     # -- graphing ----------------------------------------------------------------------------
     def _plot(self, function, x_range=None, use_vectorized: bool = False, colorscale=None, colorscale_axis: int = 1,
               samples: int | None = None, key: str | None = None, **kwargs) -> ParametricFunction:
+        if getattr(self, "_live_ranges", False):
+            return self._window_plot(function, x_range, samples, key, **kwargs)
         t_range = list(np.array(self.x_range, dtype=float))
         if x_range is not None:
             t_range[: len(x_range)] = list(x_range)  # an end may be an expression: the plot's reveal
@@ -879,6 +881,43 @@ class GraphMethods:
         graph._formula = formula.expression if hasattr(graph.node, "components") else None
         graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
         return graph
+
+    def _window_plot(self, function, x_range, samples, key, **kwargs):
+        a, b = self.x_range[:2]
+        lo, hi = self.y_range[:2]
+        if x_range is not None:
+            a, b = (X.minimum(b, X.maximum(a, x)) for x in x_range[:2])
+        formula = _GraphFormula(function)
+
+        def point(x):
+            y = formula(x)
+            return self.c2p(x, X.where((y >= lo) & (y <= hi), y, math.nan))
+
+        graph = ParametricFunction(point, t_range=(a, b), samples=samples, key=key, **kwargs)
+        graph.underlying_function = function
+        graph._formula = formula.expression
+        graph._windowed = True
+        graph._plotted_on = (self, self._probe())
+        return graph
+
+    def _window_area(self, graph, x_range, color, opacity, **kwargs):
+        a, b = graph.t_min, graph.t_max
+        if x_range is not None:
+            a, b = (X.minimum(b, X.maximum(a, x)) for x in x_range)
+        lo, hi = self.y_range[:2]
+
+        def point(x, y):
+            return self.c2p(x, X.minimum(hi, X.maximum(lo, y)))
+
+        points = [point(a, 0.)]
+        for i in range(129):
+            x = a + (i / 128) * (b - a)
+            y, = X.substitute((graph._formula,), {0: X.lift(x)})
+            points.append(point(x, y))
+        points.append(point(b, 0.))
+        if _colour_sequence(color):
+            color = _midpoint_colour(color)
+        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
 
     def _held_samples(self, function):
         """For the samples a plot takes while it is made: `ts -> points`, each row
@@ -1141,6 +1180,8 @@ class GraphMethods:
         gradient."""
         from palladion.geometry import Polygon
 
+        if getattr(self, "_live_ranges", False):
+            return self._window_area(graph, x_range, color, opacity, **kwargs)
         if x_range is None:
             a, b = _plotted_ends(graph)
         else:
