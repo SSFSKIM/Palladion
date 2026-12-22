@@ -66,14 +66,20 @@ requirements and never relaxes a plan.
     and where it came from. The variable reaches a daemon only through the environment of
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
-  - `PALLADION_FRAME_PATH=loop` draws through the frame loop (C12) instead of the present
-    renderer; unset or empty is the present one, and any other value is refused. A daemon has
-    one of the two devices for its life, and its socket's name carries which, so one build can
-    have a daemon of each in one runtime directory: `palladion daemon status` and `stop` reach
-    the one the variable names. `master` (and `scene.py --encode`), `render`, `sheet`, `frame`
-    and `keys` run on it; `pick`, `encode` and `render --entity` are refused there so far, and
-    it keeps no frames in the frame cache. `PALLADION_GPU_ADAPTER` picks its device by a part of the name; Mesa's CPU driver is
-    taken only so (`llvmpipe`, with `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
+    `scene.py --encode`). Unset: on Linux the frame loop (C12), and the present renderer for
+    what the loop refuses, which `--json`'s `renderer` and `loop_refused`, standard error and
+    a line with `FRAME_LOOP_REFUSED` in the daemon's log all say; on a Mac the present
+    renderer. `present`: the present renderer. `loop`: the loop alone, whose refusal is an
+    error, and `render`, `sheet`, `frame` and `keys` draw through it too, while `pick`, `encode`
+    and `render --entity` are refused there so far. Every other command draws with the present
+    renderer where the variable isn't `loop`. One daemon serves unset and
+    `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
+    `stop` reach it only with the variable set. `PALLADION_2D` picks the loop's 2D function:
+    `coverage2d` (N5's, also when unset) or `tier0` (today's). `PALLADION_LOOP_FRAMES_MB`
+    caps the GPU memory the loop's frames may take. `PALLADION_GPU_ADAPTER` picks its device
+    by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
+    `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective

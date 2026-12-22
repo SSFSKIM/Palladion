@@ -20,7 +20,7 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a) : by_(a.q, a.job, a.package, a.settings, a.laps) {
-    if (a.entity) throw JobError(std::string(a.job) + ": the frame loop gives no entity ids yet" + kElsewhere);
+    if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
   }
@@ -36,7 +36,13 @@ class LoopPictures final : public PicturePath {
     return out;
   }
 
-  void ready(ir::Diagnostics&) override { making(); }
+  void ready(ir::Diagnostics&) override {
+    try {
+      making();
+    } catch (const LoopRefusal& e) {
+      refuse_elsewhere(e);
+    }
+  }
 
   render::tier0::ThreadPool& threads() override {
     if (!by_.g.threads) by_.g.threads = std::make_unique<render::tier0::ThreadPool>(int(loop::usableCpus()));
@@ -47,15 +53,28 @@ class LoopPictures final : public PicturePath {
                        const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) override {
     try {
       return drawn(frames, order, deliver, d);
+    } catch (const LoopRefusal& e) {
+      refuse_elsewhere(e);
     } catch (const std::runtime_error& e) {
       by_.refuse(e);
     }
   }
 
  private:
+  // Only a daemon of the loop alone draws pictures through it.
+  [[noreturn]] static void refuse_elsewhere(const std::string& why) {
+    throw LoopRefusal(why + "; without PALLADION_FRAME_PATH=loop the present renderer draws it");
+  }
+  [[noreturn]] void refuse_elsewhere(const LoopRefusal& e) const {
+    if (errors()) by_.refuse(e);  // something did fail
+    refuse_elsewhere(by_.in_job(e));
+  }
+
   const LoopRequest::Making& making() {
     if (!making_) try {
         making_ = by_.make();
+      } catch (const LoopRefusal&) {
+        throw;
       } catch (const std::runtime_error& e) {
         by_.refuse(e);
       }
@@ -139,7 +158,7 @@ class LoopPictures final : public PicturePath {
     sink->finish();
     by_.lap("the engine's end");
     if (thrown) std::rethrow_exception(thrown);
-    if (run.engine.failure(id) != loop::Failure::None) throw JobError(run.engine.failureText(id));
+    by_.refuse_failure(by, run.engine, id);
     by_.refuse_on_errors();
     return stats;
   }

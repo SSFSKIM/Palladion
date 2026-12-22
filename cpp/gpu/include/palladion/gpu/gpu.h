@@ -1834,8 +1834,9 @@ public:
     // check sees. Every other object the device made (frames and the answers that hold them, ranges, products, staged
     // copies, surfaces and budgets) is let go before the device too: one that outlives it is the caller's error, which
     // no check sees, and a held room answer (an Admission's frame) is the usual way one does. The close waits for the
-    // delivering thread to end what it still does after wait's return (onComplete callbacks, the submission's own handles).
-    // It calls no room waiter and runs nothing deferred.
+    // delivering thread to end what it still does after wait's return (onComplete callbacks, the submission's own
+    // handles), as joining that thread does: do not close a device while holding a lock that its callbacks take. It
+    // calls no room waiter and runs nothing deferred.
     virtual ~Device() = default;
     // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
     static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);

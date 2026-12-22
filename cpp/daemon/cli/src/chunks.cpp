@@ -58,29 +58,31 @@ flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& 
                                        o.shutter_angle, o.shutter_steps);
 }
 
-}  // namespace
-
-std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
+// make_picture by one renderer, or by the daemon's choice for an empty `renderer`. `refused`: why the frame loop, that
+// choice, does not draw it after all; then there is no picture, and nothing is wrong.
+std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::string renderer, std::string& refused) {
   Picture p;
   media::Facts maker;  // what a chunk made here says of its maker, the build left out
   {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-                                             settings(b, o), o.sink.c_str()));
+                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write, o.first, o.end));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
     if (!print_outcome(r->outcome())) return std::nullopt;
     if (!r->frame_keys() || !r->chunks()) throw DaemonError("the daemon's chunk plan is empty");
     p.render_epoch = text(r->render_epoch()), p.preset_key = text(r->preset_key()), p.device = text(r->device());
+    p.renderer = text(r->renderer()), p.loop_refused = text(r->refused());
+    if (p.renderer == "present") renderer = p.renderer;
     p.width = r->width(), p.height = r->height(), p.rate = {r->rate_num(), r->rate_den()};
     p.frame_keys.assign(r->frame_keys()->begin(), r->frame_keys()->end());
     p.plan_seconds = p.job_seconds = r->job_seconds();
     maker = {{"backend", text(r->backend())}, {"shader_pack", text(r->shader_pack())}, {"colour_config", text(r->colour_config())}};
     std::int64_t at = 0;
     for (const W::ChunkSpec* c : *r->chunks()) {
-      if (c->first() != at || c->count() <= 0) throw DaemonError("the daemon's chunk plan leaves frames out");
-      p.chunks.push_back({c->first(), c->count(), text(c->key()), "", "", false, {}});
+      if (c->first() != o.first + at || c->count() <= 0) throw DaemonError("the daemon's chunk plan leaves frames out");
+      p.chunks.push_back({at, c->count(), text(c->key()), "", "", false, {}});
       at += c->count();
     }
     if (std::uint64_t(at) != p.frames()) throw DaemonError("the daemon's chunk plan leaves frames out");
@@ -88,7 +90,10 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
 
   if (o.range) std::erase_if(p.chunks, [&](const Picture::Chunk& c) { return c.first < o.range->first || c.first >= o.range->second; });
 
-  const media::EntryDir mine(o.out, false);
+  const fs::path out = o.by_epoch ? o.out / p.render_epoch.substr(0, 16) : o.out;
+  if (std::error_code ec; o.by_epoch && (fs::create_directory(out, ec), ec))
+    throw DaemonError("cannot create " + out.string() + ": " + ec.message());
+  const media::EntryDir mine(out, false);
   std::optional<media::EntryDir> kept;
   if (!o.store.empty()) kept = media::chunkStore(o.store, p.render_epoch);
   // One of each key: a sequence of frames that comes twice is encoded once.
@@ -123,7 +128,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
       const auto from = [&] { return "chunk " + key + " in " + dir.string(); };
       for (const auto& [name, value] : maker)
         if (e->fact(name) != value) {
-          std::fprintf(stderr, "palladion: %s was made with %s %s, and this engine has %s: its frames are another renderer's\n",
+          std::fprintf(stderr, "palladion: %s was made with %s %s, and this engine has %s: its frames are another renderer's (PALLADION_FRAME_PATH=loop or =present names one for `chunks` and `master` alike)\n",
                        from().c_str(), name.c_str(), e->fact(name).c_str(), value.c_str());
           return std::nullopt;
         }
@@ -154,13 +159,15 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
     flatbuffers::FlatBufferBuilder b;
     std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
     for (const std::string& k : todo)
-      specs.push_back(W::CreateChunkSpecDirect(b, wanted[k]->first, wanted[k]->count, k.c_str()));
+      specs.push_back(W::CreateChunkSpecDirect(b, o.first + wanted[k]->first, wanted[k]->count, k.c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(
         b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write));
+        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, out.c_str(), o.store.c_str(), o.cache, o.cache_write,
+        renderer.c_str()));
     const Reply reply = client.call("chunk_encode", bytes(b));
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);
     collect(r->outcome(), p.diagnostics);
+    refused = text(r->refused());
     if (!print_outcome(r->outcome()) || r->backend_errors()) return std::nullopt;
     if (!r->done() || r->done()->size() == 0) throw DaemonError("the daemon encoded none of the chunks it was asked for");
     ++p.jobs;
@@ -193,11 +200,87 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
   }
   for (Picture::Chunk& c : p.chunks) {
     const std::optional<media::Entry> e = mine.find(c.key);
-    if (!e) throw DaemonError("chunk " + c.key + " went missing from " + o.out.string());
+    if (!e) throw DaemonError("chunk " + c.key + " went missing from " + out.string());
     c.file = e->file.string(), c.render_epoch = e->fact("render_epoch");
     if (!c.made) p.kept += std::uint64_t(c.count);
   }
   return p;
+}
+
+}  // namespace
+
+std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
+  std::string refused;
+  std::string renderer;
+  try {
+    renderer = ipc::renderer_from_env();
+  } catch (const std::invalid_argument& e) {
+    throw DaemonError(e.what());
+  }
+  std::optional<Picture> p = picture_by(client, o, renderer, refused);
+  if (p || refused.empty()) return p;
+  // The present renderer's from the first frame to the last: the loop's chunks have another epoch, and stay in the store.
+  std::string none;
+  try {
+    p = picture_by(client, o, "present", none);
+  } catch (const DaemonError& e) {
+    throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + refused);
+  }
+  if (p) p->loop_refused = refused;
+  return p;
+}
+
+std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
+                                                  const std::vector<Film::Shot>& shots) {
+  std::vector<Picture> out;
+  for (const Film::Shot& s : shots) {
+    PictureOptions o = options;
+    o.package = s.package, o.package_hash = s.package_hash;
+    o.first = s.first, o.end = s.end;
+    if (options.range) {
+      o.range = {options.range->first - s.at, options.range->second - s.at};
+      if (o.range->second <= 0 || (s.end && o.range->first >= s.frames())) {
+        out.emplace_back();
+        continue;
+      }
+    }
+    std::optional<Picture> p;
+    try {
+      p = make_picture(client, o);
+    } catch (const DaemonError& e) {
+      throw DaemonError(e.kind, "shot \"" + s.name + "\": " + e.what());
+    }
+    if (!p) {
+      std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
+      return std::nullopt;
+    }
+    const auto drawn = std::ranges::find_if(out, [](const Picture& x) { return x.width != 0; });
+    if (drawn != out.end() && (p->width != drawn->width || p->height != drawn->height || p->rate.str() != drawn->rate.str())) {
+      std::fprintf(stderr, "palladion: shot \"%s\" is %ux%u at %s, and the shots before it are %ux%u at %s\n", s.name.c_str(),
+                   p->width, p->height, p->rate.str().c_str(), drawn->width, drawn->height, drawn->rate.str().c_str());
+      return std::nullopt;
+    }
+    out.push_back(std::move(*p));
+  }
+  return out;
+}
+
+Picture together(const std::vector<Picture>& pictures) {
+  Picture t;
+  for (const Picture& p : pictures) {
+    if (!p.width) continue;  // outside the range
+    if (!t.width) t.device = p.device, t.renderer = p.renderer, t.width = p.width, t.height = p.height, t.rate = p.rate;
+    if (p.renderer != t.renderer) t.renderer = "both";
+    if (t.loop_refused.empty()) t.loop_refused = p.loop_refused;
+    t.rendered += p.rendered, t.reused += p.reused, t.cached += p.cached, t.kept += p.kept, t.taken += p.taken;
+    t.bitstream_bytes += p.bitstream_bytes, t.frame_bytes_read_on_cpu += p.frame_bytes_read_on_cpu;
+    t.host_barriers += p.host_barriers, t.readbacks += p.readbacks, t.cache_readback_bytes += p.cache_readback_bytes;
+    t.typeset_calls += p.typeset_calls, t.backend_errors += p.backend_errors;
+    t.plan_seconds += p.plan_seconds, t.job_seconds += p.job_seconds, t.jobs += p.jobs;
+    t.diagnostics.insert(t.diagnostics.end(), p.diagnostics.begin(), p.diagnostics.end());
+    t.chunks.insert(t.chunks.end(), p.chunks.begin(), p.chunks.end());
+  }
+  return t;
 }
 
 }  // namespace palladion::daemon::cli

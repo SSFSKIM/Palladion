@@ -47,9 +47,14 @@
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build.
+// Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
+// shot's first, its sound mixed once.
+// The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
+// --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
+// (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
-// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash"}. It keeps no
+// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
 // made, given the same package, preset, size, shutter and sink, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
@@ -124,10 +129,10 @@ const char* kUsageText =
     "       palladion sheet  <package> [--preset NAME] [--size WxH] [BLUR] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
     "       palladion encode <package> [--preset NAME] [--size WxH] [BLUR] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
-    "       palladion master <package> [--preset NAME] [--size WxH] [BLUR] [--out FILE] [--sink hardware|readback] "
+    "       palladion master <package|film> [--preset NAME] [--size WxH] [BLUR] [--out FILE] [--sink hardware|readback] "
     "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
-    "       palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [BLUR] "
+    "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [BLUR] "
     "[--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] [BLUR] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] [BLUR] --frames FILE\n"
@@ -456,13 +461,40 @@ int encode(cli::Client& c, const Args& a) {
   return ok && r->backend_errors() == 0 ? kOk : kError;
 }
 
+// scene.pldn's and scene.film.json's video is scene.mp4.
+fs::path video_name(const fs::path& package) {
+  const fs::path stem = package.stem();
+  return stem.extension() == ".film" ? stem.stem() : stem;
+}
+
 int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   if (a.out.empty()) throw Usage("palladion chunks needs --out DIR");
   if (a.sink == "nv12") throw Usage("palladion chunks encodes: --sink takes hardware or readback");
   const auto start = std::chrono::steady_clock::now();
   cli::PictureOptions o;
-  o.package = a.package;
-  o.package_hash = a.expected_hash.empty() ? package_hash(a) : a.expected_hash;
+  std::vector<cli::Film::Shot> shots;
+  std::string what;  // the JSON's word for what was encoded
+  {
+    std::ifstream in(a.package, std::ios::binary);
+    char open[64];
+    in.read(open, sizeof open);
+    if (cli::looks_like_film({open, std::size_t(in.gcount())})) {
+      in.clear(), in.seekg(0);
+      std::string error;
+      std::optional<cli::Film> film =
+          cli::parse_film(std::string(std::istreambuf_iterator<char>(in), {}), a.package.parent_path(), error);
+      if (!film || !a.expected_hash.empty()) {
+        std::fprintf(stderr, "palladion: %s: %s\n", a.package.c_str(),
+                     film ? "--package-hash is a package's, and this is a film" : error.c_str());
+        return kError;
+      }
+      shots = std::move(film->shots);
+      what = "\"shots\": " + std::to_string(shots.size());
+    } else {
+      shots.push_back({"", a.package, a.expected_hash.empty() ? package_hash(a) : a.expected_hash, 0, 0, 0});
+      what = "\"package_hash\": " + escape(shots[0].package_hash);
+    }
+  }
   o.preset = a.preset, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps;
   o.cache = a.cache, o.cache_write = a.cache_write;
@@ -475,20 +507,22 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
     std::fprintf(stderr, "palladion: cannot create %s: %s\n", o.out.c_str(), ec.message().c_str());
     return kError;
   }
-  std::optional<cli::Picture> p;
+  std::optional<std::vector<cli::Picture>> pictures;
   try {
-    p = cli::make_picture(c, o);
+    pictures = cli::make_pictures(c, o, shots);
   } catch (...) {
     if (a.cache) palladion::media::boundStore(o.store, palladion::media::storeBound());
     throw;
   }
   if (a.cache) palladion::media::boundStore(o.store, palladion::media::storeBound());
-  if (!p) return kError;
+  if (!pictures) return kError;
+  const cli::Picture p = cli::together(*pictures);
   std::uint64_t made = 0, frames = 0;
-  for (const cli::Picture::Chunk& k : p->chunks) made += k.made, frames += std::uint64_t(k.count);
-  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, \"package_hash\": %s}\n",
-              p->chunks.size(), (unsigned long long)made, (unsigned long long)frames, (unsigned long long)p->rendered,
-              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), escape(o.package_hash).c_str());
+  for (const cli::Picture::Chunk& k : p.chunks) made += k.made, frames += std::uint64_t(k.count);
+  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, %s, \"renderer\": %s}\n",
+              p.chunks.size(), (unsigned long long)made, (unsigned long long)frames, (unsigned long long)p.rendered,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), what.c_str(),
+              escape(p.renderer).c_str());
   return kOk;
 }
 
@@ -691,7 +725,7 @@ int main(int argc, char** argv) {
       if (a.sink == "nv12") throw Usage("palladion master writes a video: --sink takes hardware or readback");
       cli::MasterOptions m;
       m.package = a.package;
-      m.out = a.out.empty() ? a.package.parent_path() / a.package.stem().concat(a.sink == "readback" ? ".mkv" : ".mp4")
+      m.out = a.out.empty() ? a.package.parent_path() / video_name(a.package).concat(a.sink == "readback" ? ".mkv" : ".mp4")
                             : fs::absolute(a.out).lexically_normal();
       m.blobs = o.roots.blobs;
       m.cache_root = o.roots.cache;
