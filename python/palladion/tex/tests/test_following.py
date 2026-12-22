@@ -10,7 +10,7 @@ import random
 import numpy as np
 import pytest
 
-from palladion.expr import Expr, Op, const, runtime_input, time
+from palladion.expr import Expr, Op, const, read, time
 from palladion.mobject.typeset import TypesetRequest
 from palladion.tex import DecimalNumber, Integer, Variable
 from palladion.tex.arrangement import GLYPHS, lay_out
@@ -83,8 +83,7 @@ def test_registers_hold_the_shared_arithmetic() -> None:
     value read only by the first), and every glyph's place and state reads registers and
     constants only. The remainder here is an opaque leaf: this checks the shape of the
     programs, not their values."""
-    slots = iter(range(10 ** 6))
-    opaque = ExprOps(remainder=lambda a, b: runtime_input(next(slots)))
+    opaque = ExprOps(remainder=lambda a, b: read(object()))
     regs = TrackerRegisters()
     layout = lay_out(opaque, time(), NumberFormat(), BOXES, buff=0.048, anchor=(0.0, 0.0), store=regs)
     assert [t.label for t in regs.trackers] == ["R0", *(f"S{i}" for i in range(8)), "Rh", "Rl"]

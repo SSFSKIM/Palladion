@@ -1,6 +1,6 @@
 // From the package alone (K1.d): a .pldn written by the SDK holds a function the
 // builder could not trace, sampled in Python at build time into a SampledFunction
-// resource, and a traced curve under a slider; this process, which has no Python,
+// resource, and a traced curve; this process, which has no Python,
 // evaluates both into its snapshots. The package is the fixture
 // `pld_eval_sampled_package` writes (tests/py/sampled_scene.py); its path is the
 // first argument.
@@ -58,15 +58,10 @@ TEST(SampledPackage, SampledAndTracedCurvesEvaluateWithNoPython) {
   // The tween on its opacity, 1 -> 0.25 over the fade [15, 45).
   EXPECT_DOUBLE_EQ(sc.nodes[bumps].opacity, 1.0 + (0.25 - 1.0) * (5.0 / 30));
 
-  // The traced curve under the slider's default, and under another value.
+  // The traced curve.
   const EvaluatedPath& w = *sc.nodes[wave].geometry.path;
   ASSERT_GT(w.verbs.size(), 64u);
   for (std::size_t k = 0; k < w.verbs.size(); ++k) EXPECT_EQ(w.points[2 * k + 1], 0.5 * std::sin(w.points[2 * k]));
-  const double high[1] = {1.0};
-  auto e2 = SceneEvaluator::create(*c, d, high);
-  ASSERT_TRUE(e2);
-  const EvaluatedPath& w2 = *e2->evaluate(0).nodes[wave].geometry.path;
-  for (std::size_t k = 0; k < w2.verbs.size(); ++k) EXPECT_EQ(w2.points[2 * k + 1], std::sin(w2.points[2 * k]));
 
   // Every frame's snapshot is in its one encoding, the curves inline.
   for (std::int64_t frame = 0; frame < 50; ++frame)

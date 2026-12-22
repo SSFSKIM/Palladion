@@ -11,9 +11,9 @@ and `!=` excepted); a 0-d array is lifted as its `.item()`, and a list or tuple 
 
 Leaves: `time()` (absolute scene time in seconds), `param(i)` (a domain parameter
 whose meaning the consumer states: a curve's t, a surface's u and v, a rate
-function's progress), runtime inputs (`Scene.runtime_input`), constants, and reads
-of another node's evaluated state (`read`; C3 AD6), whose target is the leaf's
-`owner` and whose index the emitter assigns. A read is never concrete in Python,
+function's progress), constants, and reads of another node's evaluated state
+(`read`; C3 AD6), whose target is the leaf's `owner` and whose index the emitter
+assigns. A read is never concrete in Python,
 whatever clips are attached later: it counts as varying with time.
 
 `loop(count, init, body)` is a bounded loop with a constant trip count, one node
@@ -25,8 +25,8 @@ Every op the tracer emits has the semantics of the operation table (cpp/eval:
 constant evaluator behind `float()` applies the same rules.
 
 The float/bool escape rule (root I1): `float()`, `int()` and `bool()` succeed on a
-constant expression and raise `TIME_VARYING_READ` or `RUNTIME_INPUT_READ` on a value
-that varies with time or a runtime input, before the script can branch on it;
+constant expression and raise `TIME_VARYING_READ` on a value that varies with time,
+before the script can branch on it;
 `format()`, `round()` and `complex()` follow the same rule, and `math.trunc()` stays
 symbolic like `math.floor()`. A layer above the core can give such a refusal a more
 specific code (`add_escape_case`); it never refuses a constant.
@@ -64,7 +64,7 @@ from palladion.ir.schema_fb import ExprOp as Op
 from palladion.ir.schema_fb import ExprType as Type
 
 __all__ = [
-    "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
+    "Expr", "Op", "Type", "time", "param", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
     "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
@@ -112,8 +112,8 @@ _REPR_NODES = 4000
 class Expr:
     """An ExprIR node. Build with the module's functions and Python operators."""
 
-    __slots__ = ("op", "type", "args", "value", "index", "owner", "has_time", "has_runtime_input", "has_param",
-                 "has_loop", "__weakref__")
+    __slots__ = ("op", "type", "args", "value", "index", "owner", "has_time", "has_param", "has_loop",
+                 "__weakref__")
     __array_priority__ = 1000  # numpy defers binary operators to Expr
 
     op: int
@@ -124,14 +124,12 @@ class Expr:
 
     def __new__(cls, op: int, type_: int, args: tuple = (), value: float = 0.0, index: int = 0,
                 owner: object = None) -> Expr:
-        # `owner` tells apart runtime-input slots of different scenes: slot 0 of one
-        # scene is not slot 0 of another. The arguments are keyed by identity (`==` of an
-        # expression is a condition), and so are the owners the emitter tells apart with
-        # `is` (a runtime input's scene, a loop leaf's loop); a read's target and a sampled
-        # table keep their value equality. An entry lives as long as its node, which holds
+        # The arguments are keyed by identity (`==` of an expression is a condition), and so
+        # is the owner the emitter tells apart with `is` (a loop leaf's loop); a read's
+        # target and a sampled table keep their value equality. An entry lives as long as its node, which holds
         # what its key names: the arguments frozen into a tuple it never gives up.
         args = tuple(args)
-        who = id(owner) if op in (Op.RuntimeInput, Op.LoopIndex, Op.LoopState) else owner
+        who = id(owner) if op in (Op.LoopIndex, Op.LoopState) else owner
         key = (op, type_, tuple(id(a) for a in args), _bits(value), index, who)
         e = _INTERN.get(key)
         if e is not None:
@@ -139,7 +137,6 @@ class Expr:
         e = object.__new__(cls)
         e.op, e.type, e.args, e.value, e.index, e.owner = op, type_, args, float(value), index, owner
         e.has_time = op in (Op.Time, Op.Read) or any(a.has_time for a in args)
-        e.has_runtime_input = op == Op.RuntimeInput or any(a.has_runtime_input for a in args)
         e.has_param = op == Op.Param or any(a.has_param for a in args)
         # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
         # initial values belong to the enclosing body.
@@ -176,7 +173,7 @@ class Expr:
         name = _OP_NAMES[self.op]
         if self.op == Op.Const:
             return repr(self.value)
-        if self.op in (Op.Param, Op.RuntimeInput, Op.LoopState):
+        if self.op in (Op.Param, Op.LoopState):
             return f"{name}({self.index})"
         if self.op == Op.LoopIndex:
             return "loop_index"
@@ -210,16 +207,15 @@ class Expr:
 
     # -- the escape rule -------------------------------------------------
     def _concrete(self, what: str, hint: str = "") -> float:
-        if self.has_time or self.has_runtime_input:  # a Read leaf sets has_time
+        if self.has_time:  # a Read leaf sets has_time
             file, line = call_site()
             for code, (applies, reads, reactive) in _ESCAPES.items():
                 if applies(self):
                     raise DiagnosticError(code, f"{what} of a value that {reads} ({self._shown()}): {reactive}.{hint}",
                                           file, line)
-            code, varies = (("TIME_VARYING_READ", "varies with time") if self.has_time else
-                            ("RUNTIME_INPUT_READ", "depends on a runtime input"))
             reactive = _REACTIVE_FORMS.get(what, _REACTIVE_GENERIC)
-            raise DiagnosticError(code, f"{what} of a value that {varies} ({self._shown()}): {reactive}.{hint}",
+            raise DiagnosticError("TIME_VARYING_READ",
+                                  f"{what} of a value that varies with time ({self._shown()}): {reactive}.{hint}",
                                   file, line)
         if self.has_param:
             raise TypeError(f"{what} of an expression of a domain parameter ({self._shown()}): "
@@ -363,8 +359,8 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
     `bool()`, `format()`...) of an expression for which `applies(e)` is true raises
     `DiagnosticError(code, "<what> of a value that <reads> (<e>): <reactive>.")`.
 
-    Cases are checked in registration order, before the core's own two, and only when
-    the core refuses anyway (the expression has a Time, Read or RuntimeInput leaf): a
+    Cases are checked in registration order, before the core's own, and only when
+    the core refuses anyway (the expression has a Time or Read leaf): a
     constant is never refused, and its read never calls `applies`. `applies` runs
     inside `float()` and the like, so it neither raises nor reads a concrete value
     (walk the expression with `leaves()`). Registering a code again replaces its case
@@ -378,8 +374,8 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
 
 
 def leaves(e: Expr):
-    """The leaves `e` reads (nodes without arguments: time, params, runtime inputs,
-    reads, loop variables, constants), each distinct leaf once, in order of first
+    """The leaves `e` reads (nodes without arguments: time, params, reads,
+    loop variables, constants), each distinct leaf once, in order of first
     appearance. An expression is a shared graph: walking it as a tree is exponential
     on repeated subexpressions."""
     seen, stack = set(), [lift(e)]
@@ -539,12 +535,6 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     if not 0 <= c < table.dims:
         raise ValueError(f"component {component!r} of a sampled function of {table.dims}")
     return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, c, table)
-
-
-def runtime_input(slot: int, owner: object = None) -> Expr:
-    """The value of runtime-input slot `slot` of `owner`. Use `Scene.runtime_input`,
-    which declares the slot; a scene emits only its own slots."""
-    return Expr(Op.RuntimeInput, Type.F64, (), 0.0, int(slot), owner)
 
 
 def _f64(x) -> Expr:
