@@ -8,10 +8,11 @@ members of `Bars` are its bars, or its outlines; `_runs` says which cells each d
 selection inside an outline cuts it there.
 
 **A change of bars** (`Bars._draw_change`, for `ReplacementTransform` between two `Bars` that do
-not match one for one) is a morph by place, not by order. Both sets are cut at the edges of all their cells. A piece keeps
-its part of the axis and goes from the height one set has there to the height the other has;
-where one has no bar it grows from the baseline or shrinks to it. So 10 bars split into the 40
-that stand where they stood, and nothing slides along the axis. Named bars go by name."""
+not match one for one) is a morph by place, not by order. Both sets are cut at the edges of all
+their cells. A piece keeps its part of the axis and goes from the height one set has there to the
+height the other has; where one has no bar it grows from the baseline or shrinks to it. So 10
+bars split into the 40 that stand where they stood, and nothing slides along the axis. Named bars
+go by name."""
 
 from __future__ import annotations
 

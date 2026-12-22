@@ -5,8 +5,9 @@ licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt
 MANIM-LICENSE.community.txt beside this file; NOTICE.md), operation for operation:
 `CoordinateSystem`'s conversions, labels and coordinates, `Axes` (each axis a
 `NumberLine` shifted so the other crosses it at zero, or at the end of a range without
-zero, or where `cross_at=` says, then the whole centred on the middle of its ranges) and `PolarPlane` (axes for the
-radius, with circles and rays behind them and labels around them).
+zero, or where `cross_at=` says, then the whole centred on the middle of its ranges)
+and `PolarPlane` (axes for the radius, with circles and rays behind them and labels
+around them).
 
 **Structure.** The axes are a grouping owner (V3's `Owner` with `RIGID = False`): its
 node holds its members' nodes and scopes their identities, and every edit passes to

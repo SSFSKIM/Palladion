@@ -313,6 +313,44 @@ def test_a_change_of_number_goes_from_one_picture_to_the_other_in_place(n, m, re
     assert middle[0] >= moved.c2p(ax.x_range[0], 0)[0] - 1e-3
 
 
+def test_changes_follow_one_another_and_a_group_that_held_the_old_bars_moves_the_new(release, pld_ir, tmp_path) -> None:
+    """A dimmed bar is dimmed where its pieces begin; the next change starts from the bars the
+    last one left; a move of the plot takes the bars now in it."""
+    sets = [shares(n, .4) for n in (5, 20, 10)]
+    ax = axes(*sets)
+    a, b, c = (ax.plot_bars(d, key=k) for d, k in zip(sets, "abc"))
+    plot = P.VGroup(ax, a)
+    s = Scene(fps=30)
+    s.timeline = P.Sequential(
+        P.Add(plot), P.GrowBars(a, run_time=.2), a.select(lambda k: k > .5).animate(run_time=.2).set_opacity(.3),
+        P.ReplacementTransform(a, b, run_time=.5, key="first"), P.ReplacementTransform(b, c, run_time=.5, key="second"),
+        plot.animate(run_time=.2).shift(P.UP), P.Wait(.1))
+    ev = _built(s, tmp_path, pld_ir)
+    dim = {round(ev.style(k, 13)[3], 2) for k in ev.ids if k.startswith("first.morph.") and
+           _extent(ev, k, 12)[0] > ax.c2p(.5, 0)[0]}
+    assert dim and max(dim) < .5
+    tops = {round(float(_extent(ev, k, 27)[3]), 3) for k in ev.ids if k.startswith("second.morph.")}
+    assert round(float(ax.c2p(0, max(sets[1].values()))[1]), 3) in tops
+    end = len(ev.frames) - 1
+    top = ax.c2p(.4, sets[2][.4])
+    assert ev.visible("c.bar.0.4", end) and not ev.visible("a.bar.0.4", end) and not ev.visible("b.bar.0.4", end)
+    np.testing.assert_allclose(_extent(ev, "c.bar.0.4", end)[3], top[1] + 1, atol=1e-4)
+
+
+def test_plain_reads_after_the_plays_answer_where_the_bars_are() -> None:
+    a, b = shares(4), shares(8)
+    ax = axes(a, b)
+    first, second = ax.plot_bars(a), ax.plot_bars(b)
+    want = box(second[.5])
+    s = Scene(fps=30)
+    s.add(ax)
+    s.play(P.GrowBars(first))
+    np.testing.assert_allclose(box(first[.5])[2:], ax.c2p(.5 + .85 / 8, a[.5])[:2], atol=1e-9)
+    s.play(P.ReplacementTransform(first, second))
+    np.testing.assert_allclose(box(second[.5]), want, atol=1e-9)
+    np.testing.assert_allclose(second.top(.5), ax.c2p(.5, b[.5]))
+
+
 def test_named_bars_change_by_name(release, pld_ir, tmp_path) -> None:
     a, b = {"red": 3., "green": 2., "blue": 1.}, {"red": 1., "blue": 3.}
     ax = P.Axes(P.bar_range(a), (0, 3), within=AREA)
