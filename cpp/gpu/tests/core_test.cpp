@@ -3240,50 +3240,40 @@ TEST(Device, ADropUnderADeviceWaitIsFreedAtOnceByTheReclaimThread) {
 
 // A range let go under a wait on the device strands no waiter. A plain range let go with a frame in flight is kept for
 // reuse, but not while such a wait stands: it is retired, and the reclaim thread frees it at once, with the frame still
-// in flight and the idle time a minute away; its return calls the waiter, whose retry fits. The range is of another size
-// than the request, so no retry could reuse it.
+// in flight and the idle time a minute away. The waiter is on another root, which the drop credits nothing, and asks
+// nothing meanwhile: only the free can call it, and its one retry fits.
 TEST(Device, ARangeLetGoUnderADeviceWaitIsGivenUpAtOnce) {
     DeviceOptions o;
     o.reclaimIdleMs = 60000;
     Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
-    const auto wait = [](auto pred) {
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (!pred() && std::chrono::steady_clock::now() < until)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    };
+    Budget& waiting = f.d().derivedBudget();
     auto range = f.d().allocate(f.d().residentBudget(), 16 * KiB, "range");
     ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
     auto frame = f.admit();
     f.t->capMemory(f.t->liveBytes());
-    auto first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+    auto first = f.d().allocate(waiting, 8 * KiB, "r");
     ASSERT_TRUE(first->refused().waits()) << first->refusal();
-    auto gated = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", first->refused().lineage());
+    auto gated = f.d().allocate(waiting, 8 * KiB, "r", first->refused().lineage());
     ASSERT_TRUE(gated->refused().waits()) << gated->refusal();
     ASSERT_EQ(gated->refused().ticket().obstacle(), RoomObstacle::Device);
     std::atomic<int> calls{0};
-    ASSERT_TRUE(f.d().residentBudget().whenRoom(gated->refused().ticket(), [&] { ++calls; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(waiting.whenRoom(gated->refused().ticket(), [&] { ++calls; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the refusals' own pressure steps, spent
     ASSERT_EQ(calls.load(), 0) << "the ticket did not stay: the case shows nothing";
     const uint64_t live = f.t->liveAllocations();
     detail::resetInstruments();
     range.reset();
     EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "kept beside a wait on the device";
-    wait([&] { return calls.load() >= 1; });
-    ASSERT_GE(calls.load(), 1) << "the range's return did not call the waiter on the device";
-    // The waiter's retries, as its owner makes them: each one refused presents its lineage to the next.
-    std::shared_ptr<ResidentRange> retry;
-    Lineage lineage = gated->refused().lineage();
-    wait([&] {
-        retry = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", lineage);
-        if (retry->state() == RangeState::Allocated) return true;
-        if (retry->refused().waits()) lineage = retry->refused().lineage();
-        return false;
-    });
-    EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
-    EXPECT_EQ(f.t->liveAllocations(), live) << "the range gone, the retry's made";
-    const detail::Instruments in = detail::instruments();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!calls.load() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_EQ(calls.load(), 1) << "nothing freed the range for the waiter";
+    detail::Instruments in = detail::instruments();
     EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 1u);
     EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "freed off the reclaim thread";
+    auto retry = f.d().allocate(waiting, 8 * KiB, "r", gated->refused().lineage());
+    EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
+    EXPECT_EQ(f.t->liveAllocations(), live) << "the range gone, the retry's made";
     frame->release();
 }
 
