@@ -465,7 +465,7 @@ def test_session_short_turns_add_up(rt, pace, noise):
     as long as the daemon's sampling of its sockets, shorter or longer, so no alignment of a
     turn's arrival with the daemon's waits lets it go uncharged; the call times out. With
     `noise`, another connection's traffic wakes the daemon's waits as well. The same queries
-    asked at once build."""
+    asked at once, with room to spare, build."""
     reads = [bytes([i + 1]) * 15 for i in range(40)]
     budget_ms = int(pace * 20 * 1000)
     body = script(f"timeout_ms {budget_ms}", STATES, *serve_lines(*[(r, A) for r in reads]), "call 01")
@@ -493,6 +493,8 @@ def test_session_short_turns_add_up(rt, pace, noise):
             c.call("test.session", body, deadline=60.0, on_call=paced)
     finally:
         stop.set()
+    # With room for a loaded machine under a sanitizer, where 40 undelayed turns alone can pass 100 ms.
+    body = script("timeout_ms 60000", STATES, *serve_lines(*[(r, A) for r in reads]), "call 01")
     reply = c.call("test.session", body, deadline=60.0, on_call=answering(queries={1: [(r, A) for r in reads]}))
     assert transcript(reply.payload)[0] == "call 1 answer 31 queries 40"
 

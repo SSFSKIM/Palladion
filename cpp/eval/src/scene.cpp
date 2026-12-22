@@ -21,6 +21,7 @@
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
 #include "equal_steps.h"
+#include "node_marks.h"
 #include "polyline.h"
 #include "scene_impl.h"
 
@@ -312,12 +313,11 @@ class Preparer {
   bool fixed_map(std::span<const std::uint32_t> outputs) const {
     const auto* reads = comp_->reads();
     std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
-    std::vector<char> seen(e_.graph.nodes.size(), 0);
+    NodeMarks seen(e_.graph.nodes.size());
     while (!stack.empty()) {
       const std::uint32_t x = stack.back();
       stack.pop_back();
-      if (x >= e_.graph.nodes.size() || seen[x]) continue;
-      seen[x] = 1;
+      if (x >= e_.graph.nodes.size() || !seen.mark(x)) continue;
       const ExprNode& n = e_.graph.nodes[x];
       if (n.op == ExprOp::Time || (n.op == ExprOp::Param && n.index == 0)) return false;
       if (n.op == ExprOp::Read && !(reads && n.index < reads->size() && reads->Get(n.index)->captured())) return false;
@@ -1037,28 +1037,27 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
 
 /// The part of `graph` that `outputs` reach, renumbered in the same order.
 Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered) {
-  std::vector<char> live(graph.nodes.size(), 0);
-  std::uint32_t top = 0;
-  for (std::uint32_t o : outputs) {
-    live[o] = 1;
-    top = std::max(top, o);
+  NodeMarks live(graph.nodes.size());
+  std::vector<std::uint32_t> reached, stack(outputs.begin(), outputs.end());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (!live.mark(x)) continue;
+    reached.push_back(x);
+    for (std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
   }
-  for (std::uint32_t i = top + 1; i-- > 0;)
-    if (live[i])
-      for (std::uint32_t k : graph.nodes[i].operands()) live[k] = 1;
-  std::vector<std::uint32_t> index(graph.nodes.size(), kNone);
+  std::sort(reached.begin(), reached.end());  // operands precede their users
   Graph out;
-  for (std::uint32_t i = 0; i <= top; ++i) {
-    if (!live[i]) continue;
-    ExprNode n = graph.nodes[i];
+  for (std::uint32_t k = 0; k < reached.size(); ++k) {
+    live.value(reached[k]) = k;
+    ExprNode n = graph.nodes[reached[k]];
     for (std::uint32_t* o : {&n.a, &n.b, &n.c})
-      if (*o != kNone) *o = index[*o];
-    for (std::uint32_t& o : n.args) o = index[o];
-    index[i] = std::uint32_t(out.nodes.size());
+      if (*o != kNone) *o = live.value(*o);
+    for (std::uint32_t& o : n.args) o = live.value(o);
     out.nodes.push_back(std::move(n));
   }
   renumbered.clear();
-  for (std::uint32_t o : outputs) renumbered.push_back(index[o]);
+  for (std::uint32_t o : outputs) renumbered.push_back(live.value(o));
   return out;
 }
 
@@ -1297,6 +1296,14 @@ bool Preparer::tracks() {
         return invalid(where + ": absolute clips " + std::to_string(out.index.by_start[k - 1]) + " and " +
                            std::to_string(out.index.by_start[k]) + " overlap",
                        std::int32_t(tr.node()));
+    }
+    // By (end, start): clips that end and start alike stand together, one write where all are equal steps.
+    for (std::size_t k = 1; k < out.index.by_end.size(); ++k) {
+      const ClipEval &a = out.clips[out.index.by_end[k - 1]], &b = out.clips[out.index.by_end[k]];
+      if (a.end == b.end && a.start == b.start && (a.equal_step < 0 || a.equal_step != b.equal_step)) {
+        e_.may_tie.push_back(t);
+        break;
+      }
     }
     if (!clip_ends(out, preds, tr.node(), tr.property())) return false;
   }
@@ -2202,6 +2209,17 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   return SceneEvaluator(std::move(impl));
 }
 
+SceneEvaluator::Impl& layout_impl_of(SceneEvaluator& e) { return *e.impl_; }
+
+void set_layout(SceneEvaluator& scene, std::uint32_t node,
+                std::vector<std::pair<std::int64_t, std::array<double, 2>>> poses,
+                std::vector<NodePrep::Travel> travels) {
+  SceneEvaluator::Impl& e = layout_impl_of(scene);
+  e.nodes[node].layout = std::move(poses);
+  e.nodes[node].travels = std::move(travels);
+  e.forget_instants();
+}
+
 bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all) const {
   const auto* nodes = pkg->composition()->nodes();
   auto name = [&](std::uint32_t i) {
@@ -2268,16 +2286,14 @@ std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }
 EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
-EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
-                                           ir::Diagnostics& diagnostics) const {
-  const Impl& e = *impl_;
+void SceneEvaluator::Impl::ties_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const {
   const Activation activation{t, nullptr, state == InstantState::LeftLimit};
   // A hold this state selects with a tie (ClipIndex::Selection::tie): clips at one
   // instant that are not equal steps of each other (equal_steps.h).
-  const auto* nodes = e.pkg->composition()->nodes();
-  const auto* tracks = e.pkg->composition()->tracks();
-  for (std::size_t k = 0; k < e.tracks.size(); ++k) {
-    const TrackEval& tr = e.tracks[k];
+  const auto* nodes = pkg->composition()->nodes();
+  const auto* schema_tracks = pkg->composition()->tracks();
+  for (const std::uint32_t k : may_tie) {
+    const TrackEval& tr = tracks[k];
     const ClipIndex::Selection sel =
         tr.index.select(tr.clips, t, [&](std::uint32_t c) { return activation.leaves_out(tr.clips[c]); });
     if (sel.active >= 0 || sel.tie < 0) continue;
@@ -2293,12 +2309,19 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
             (state == InstantState::LeftLimit ? "left limit" : "state with the steps applied") + " at " +
             std::to_string(t) + " Flicks holds their value.");
     diag.node_id = n.id();
-    if (const auto* p = tracks->Get(std::uint32_t(k))->clips()->Get(std::uint32_t(sel.tie))->provenance()) {
+    if (const auto* p = schema_tracks->Get(k)->clips()->Get(std::uint32_t(sel.tie))->provenance()) {
       if (p->file()) diag.file = p->file()->str();
       diag.line = p->line();
     }
     diag.time_start = t;
   }
+}
+
+EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
+                                           ir::Diagnostics& diagnostics) const {
+  const Impl& e = *impl_;
+  const Activation activation{t, nullptr, state == InstantState::LeftLimit};
+  e.ties_in(t, state, diagnostics);
   if (!e.unbaked.empty()) e.missing_bakes({}, diagnostics, true);  // every node: each spring, on its own
   return e.evaluate(t, activation);
 }
