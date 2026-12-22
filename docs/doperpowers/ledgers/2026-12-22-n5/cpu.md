@@ -282,3 +282,48 @@ everything moves.
   recomputation taken out, one or more of them fail.
 * ThreadSanitizer reports nothing on the unit tests (three runs) or on three of the videos with eight
   workers. An independent review found no way for a copied tile to differ. Not run: ARM, the L4.
+
+## Kept draws
+
+With tiles copied, geometry was most of the rest: 0.52 of 0.93 ms a frame on `projectile`, 0.72 of
+1.57 on `recap`, 0.15 of 0.41 on `linearity` (1080p, one worker, `palladion-eng1`). Of that time
+92, 79 and 62% went to draws with the geometry and place they had in the changed frame before; on
+`illustration` 14%. Asking for the same paint too would lose 1, 13 and 9 points. Against the frame
+16 back the shares fall by 2 to 5 points, against every earlier frame they rise by 3 at most, so one
+step is enough to look in.
+
+The held step therefore also has its draws' segments by tile. A `DrawName` is the bits of every
+field of the draw but its paint and entity, plus the step's extent, scale and tolerance, and for a
+draw in view its header. A draw with a known name is not read, planned, flattened or binned. A tile
+whose entries are all the same kept draws, in the same order with the same flags, is copied with its
+key and nothing is hashed; the key still decides for the others. Each draw's segments are a block of
+their own, shared by the steps that use it, so no step holds an older one.
+
+Segments are kept from a draw's second sighting on. Keeping them at once cost `illustration` 2%,
+since nearly all its draws move in every frame; waiting for the second loses nothing on the others.
+
+**Whole videos**, CPU time per changed frame as in the table above (runs of the same evening, not
+interleaved; interleaved runs under more load gave the same ratios):
+
+| Video | draws kept a frame | 1080p drawn in full | tiles copied | and draws kept | 4K: in full | tiles | and draws |
+|---|---|---|---|---|---|---|---|
+| `linearity` | 25 | 0.97 ms | 0.43 | 0.32 | 1.69 | 0.76 | 0.60 |
+| `projectile` | 131 | 3.40 | 0.87 | 0.32 | 5.62 | 1.42 | 0.64 |
+| `recap` | 146 | 3.98 | 1.41 | 0.82 | 6.23 | 2.17 | 1.37 |
+| `illustration` | 299 | 24.2 | 22.6 | 22.4 | 38.4 | 36.6 | 36.6 |
+
+What is held grows from about 0.4 to 1.1 MB on `projectile` and `recap` at 1080p, and is 4.2 MB on
+`illustration` (7.4 at 4K). There is one such step per stream; the frames of the window keep only
+their records.
+
+**What geometry is left** at 1080p is 0.056, 0.039 and 0.130 ms (`linearity`, `projectile`, `recap`).
+Strokes that grew or were trimmed that frame take 0.018, 0.009 and 0.023 ms of it, all of their
+geometry counted: 6.6, 3.2 and 3.3% of the frame. A range named by `N1` could save part of that, so
+its row stays closed.
+
+**Checks** (`palladion-eng1`, x86, release): `n5-reuse` as above, all three modes on the four videos,
+`Check` also at 4K and on the 18 example scenes; `Check` now bins every draw again and compares its
+segments, and compares the copied keys. Unit tests change each field of a draw and the camera in
+turn, and compare with F. Eight deliberate faults (a field left out of the name, the header ignored,
+two draws without segments taken for the same one, a comparison left out) each fail a test.
+`n5-cpu-pairs` draws the frame before twice for `reuse_ns`, so that its draws are kept.
