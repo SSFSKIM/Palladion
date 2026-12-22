@@ -119,7 +119,8 @@ std::string_view validation_level(const rhi::Caps& caps) {
 }
 
 struct Stats {
-  std::uint64_t gpu_ns = 0;
+  std::uint64_t gpu_ns = 0;   // drawing and copying
+  std::uint64_t copy_ns = 0;  // copying alone
   std::uint32_t retries = 0;
   dl::RenderStats frames;
   rate::DriverMemory memory;  // during the measured stream
@@ -162,6 +163,7 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
       if (device.lastSubmitted() - serial >= 256 || !device.readTimestamps(serial, ns) || ns[1] < ns[0])
         throw std::runtime_error("missing legacy RGBA8 copy timestamps");
       stats.gpu_ns += ns[1] - ns[0];
+      stats.copy_ns += ns[1] - ns[0];
     }
   };
   std::size_t next = 0;
@@ -335,6 +337,7 @@ int main(int argc, char** argv) try {
     if (!row.empty())
       extra = ",\"row\":\"" + row + "\",\"drawn\":" + std::to_string(stats.frames.rendered) +
               ",\"reused\":" + std::to_string(stats.frames.reused) +
+              ",\"copy_gpu_ns\":" + std::to_string(stats.copy_ns) +
               ",\"driver_allocations\":" + std::to_string(stats.memory.allocations) +
               ",\"driver_frees\":" + std::to_string(stats.memory.frees) +
               ",\"driver_bytes\":" + std::to_string(stats.memory.bytes) + ",\"threads\":" + stats.threads;

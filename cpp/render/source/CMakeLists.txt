@@ -7,7 +7,7 @@ pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_ir_build pld_view3d pld_gpu_trace pld_loop_outputs)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m unittest discover
-  -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_rate.py)
+  -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py")
 
 # Explicit test programs: only the legacy process links the old renderer.
 add_executable(pld-first-3d tests/first_3d.cpp)
