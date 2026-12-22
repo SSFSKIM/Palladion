@@ -2,6 +2,7 @@
 #include <chrono>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <utility>
 
 #include "frame_keys.h"
@@ -39,6 +40,8 @@ class LoopPictures final : public PicturePath {
   void ready(ir::Diagnostics&) override { making(); }
 
   render::tier0::ThreadPool& threads() override {
+    // One call at a time, and another request may draw a picture too.
+    if (!threads_.owns_lock()) threads_.lock();
     if (!by_.g.threads) by_.g.threads = std::make_unique<render::tier0::ThreadPool>(int(loop::usableCpus()));
     return *by_.g.threads;
   }
@@ -155,6 +158,7 @@ class LoopPictures final : public PicturePath {
   }
 
   LoopRequest by_;
+  std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;
   std::optional<LoopRequest::Making> making_;
 };

@@ -201,34 +201,45 @@ TEST(CacheJobsGpu, TheFrameJobReportsTheRequestsRenderKeyOnAHitAndAMiss) {
   EXPECT_FALSE(fs::exists(s.daemon.dir / "d.png"));
 }
 
-// An author waits for the picture and not for the cache's entry, so the picture comes first. Shown by asking for it at the
-// path of the directory the entry goes into: written first, it is a file in the entry's way; written second, it finds the
-// directory there and cannot replace it.
-TEST(CacheJobsGpu, TheFrameJobWritesThePictureBeforeTheCachesEntry) {
+// An author waits for the picture and not for the cache's entry: the job answers with the picture written, and leaves the
+// entry for after its reply.
+TEST(CacheJobsGpu, TheFrameJobAnswersBeforeItStoresTheCachesEntry) {
   if (!have_device()) GTEST_SKIP();
   Scene s;
-  const auto* first = s.frame(0, s.daemon.dir / "0.png");
-  ASSERT_TRUE(first->outcome()->ok()) << diagnostics(first->outcome());
-  ASSERT_EQ(first->source()->str(), "rendered");
-  ASSERT_EQ(s.entries(), 1u);  // committed by the time of the reply
-  fs::path epoch;              // <cache>/frames/<epoch>/<the key's first two digits>/<key>.frame
-  for (const auto& e : fs::recursive_directory_iterator(s.daemon.roots.cache))
-    if (e.is_regular_file()) epoch = e.path().parent_path().parent_path();
-  for (std::int64_t f = 1; f < 8; ++f) {
-    const auto* k = s.keys({f});
-    ASSERT_TRUE(k->outcome()->ok());
-    const fs::path in_the_way = epoch / k->render_keys()->Get(0)->str().substr(0, 2);
-    if (fs::exists(in_the_way)) continue;  // another frame's key begins the same
-    const auto* r = s.frame(f, in_the_way);
-    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
-    EXPECT_EQ(r->source()->str(), "rendered");
-    EXPECT_TRUE(has_code(r->outcome(), "FRAME_CACHE_WRITE_FAILED")) << diagnostics(r->outcome());
-    const auto* plain = s.frame(f, s.daemon.dir / "plain.png", false);
-    ASSERT_TRUE(plain->outcome()->ok()) << diagnostics(plain->outcome());
-    EXPECT_EQ(bytes_of(in_the_way), bytes_of(s.daemon.dir / "plain.png"));
-    return;
-  }
-  FAIL() << "every frame's key begins as frame 0's";
+  s.daemon.hold_after = true;
+  const fs::path first = s.daemon.dir / "0.png";
+  const auto* f = s.frame(0, first);
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  EXPECT_EQ(f->source()->str(), "rendered");
+  EXPECT_TRUE(fs::exists(first));
+  EXPECT_EQ(s.entries(), 0u);
+  ASSERT_TRUE(s.daemon.replies.back().after);
+  s.daemon.replies.back().after();
+  EXPECT_EQ(s.entries(), 1u);
+  const auto* again = s.frame(0, s.daemon.dir / "again.png");
+  ASSERT_TRUE(again->outcome()->ok()) << diagnostics(again->outcome());
+  EXPECT_EQ(again->source()->str(), "cached");
+  EXPECT_FALSE(s.daemon.replies.back().after) << "a frame from the cache is stored again";
+  EXPECT_EQ(bytes_of(s.daemon.dir / "again.png"), bytes_of(first));
+  ASSERT_TRUE(s.frame(1, s.daemon.dir / "none.png", false)->outcome()->ok());
+  EXPECT_FALSE(s.daemon.replies.back().after) << "--no-cache stores an entry";
+}
+
+// Shown with a file where the entry's directory goes.
+TEST(CacheJobsGpu, AnEntryTheFrameJobCannotStoreIsSaidInTheLogByItsKey) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  s.daemon.hold_after = true;
+  const auto* f = s.frame(2, s.daemon.dir / "2.png");
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  const std::string key = f->render_key()->str(), epoch = f->render_epoch()->str();
+  const fs::path dir = s.daemon.roots.cache / "frames" / epoch.substr(0, 16);
+  fs::create_directories(dir);
+  std::ofstream(dir / key.substr(0, 2)) << "in the way";
+  ::testing::internal::CaptureStderr();
+  s.daemon.replies.back().after();
+  const std::string log = ::testing::internal::GetCapturedStderr();
+  EXPECT_NE(log.find("frame 2's cache entry " + key + " could not be written"), std::string::npos) << log;
 }
 
 // Each keys row carries the index its descriptor resolved to and the generated clips whose solved

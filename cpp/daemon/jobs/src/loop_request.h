@@ -80,7 +80,8 @@ struct LoopGpu {
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
   std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
-  std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h)
+  std::mutex threads_use;
+  std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
   render::loop::JobId last_job = 0;

@@ -366,7 +366,8 @@ void register_session_build_job(JobRegistry& registry) {
   // No: a builder process that has sent its first turn never submits the build again (Y8),
   // and the bytes may depend on the builder's answers, which a replay could not fix.
   registry.add_flatbuffer<W::SessionBuildRequest>(
-      "session.build", Replay::No, [](const JobRequest& q) { return detail::session_build(q, nullptr); }, Calls::Yes);
+      "session.build", Replay::No, [](const JobRequest& q) { return detail::session_build(q, nullptr); }, Calls::Yes,
+      Patient::No, Lane::Processor);
 }
 
 }  // namespace
