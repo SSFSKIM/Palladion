@@ -39,8 +39,9 @@ trap 'stop 130' INT
 trap 'stop 143' TERM
 trap 'stop 129' HUP
 # SIGKILL runs no trap: a guard in a session of its own outlives this script and releases the clocks then.
-export -f reset
-setsid bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; [ ! -e "$2" ] || { reset; rm -f "$2"; }' \
+# It gets `reset` as text: an exported function is lost if a POSIX shell stands between, and `reset` is also a program.
+setsid bash -c "$(declare -f reset)"'
+while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; [ ! -e "$2" ] || { reset; rm -f "$2"; }' \
   guard "$$" "$log" </dev/null >/dev/null 2>&1 &
 # The sampler starts first: with persistence mode off, the driver forgets the setting once nothing has the GPU open.
 nvidia-smi --query-gpu=clocks.sm,clocks.mem,utilization.gpu --format=csv,noheader,nounits -lms 200 > "$log" 2>/dev/null &
