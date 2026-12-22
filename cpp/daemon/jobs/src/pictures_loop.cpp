@@ -59,8 +59,8 @@ class LoopPictures final : public PicturePath {
 
   // One frame by the worker that then draws it, which has its values at hand.
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
-    if (frames.size() != 1) return describe_frames(by_.scene()->scene, frames, by_.shutter_steps, d);
-    const auto description = by_.scene()->describe(frames[0], by_.shutter_steps, d);
+    if (frames.size() != 1) return describe_frames(by_.scene()->scene, frames, by_.shutter, d);
+    const auto description = by_.scene()->describe(frames[0], by_.shutter, d);
     if (!description) return std::nullopt;
     return std::vector{shown_by(*description)};
   }

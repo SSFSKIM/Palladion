@@ -75,7 +75,7 @@ class LoopChunks final : public ChunkPath {
     m_.colour_config = build_id(a.q);  // source::render_epoch says why
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = by_.device;
-    m_.shutter_steps = by_.shutter_steps;
+    m_.shutter = by_.shutter;
     by_.warm();  // a plan's, beside the frames' keys
   }
 

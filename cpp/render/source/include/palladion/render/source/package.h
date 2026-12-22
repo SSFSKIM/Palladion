@@ -39,7 +39,7 @@ class SceneWorkers final {
   // The scene's surfaces given as a formula, lowered once here. A registry
   // for the scene takes the Kernel evaluator of them from it.
   const std::shared_ptr<const exprnodes::Package> formulas;
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, std::uint32_t steps,
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                           ir::Diagnostics& diagnostics);
 
  private:

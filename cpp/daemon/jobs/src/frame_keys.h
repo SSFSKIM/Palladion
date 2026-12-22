@@ -29,11 +29,11 @@ Shown shown_by(const scene::FrameDescription&);
 
 // Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
-                                                  std::span<const std::int64_t> frames, std::uint32_t steps, ir::Diagnostics&);
+                                                  std::span<const std::int64_t> frames, const eval::Shutter&, ir::Diagnostics&);
 
 using FrameKeys = std::shared_ptr<const std::vector<ir::Hash>>;
 // The keys of a package's every frame, those of the last few packages remembered: they follow from the package and the
-// shutter's steps alone, so a master run again, resumed, or made at another size does not describe a long video twice.
-FrameKeys frame_keys(const dl::PackageFrames&, std::uint32_t steps, ir::Diagnostics&);
+// shutter as it is drawn, so a master run again, resumed, or made at another size does not describe a long video twice.
+FrameKeys frame_keys(const dl::PackageFrames&, const eval::Shutter&, ir::Diagnostics&);
 
 }  // namespace palladion::daemon::jobs::detail

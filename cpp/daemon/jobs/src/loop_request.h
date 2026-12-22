@@ -53,7 +53,7 @@ class LoopRequest {
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter
-  std::uint32_t shutter_steps = 1;
+  eval::Shutter shutter;  // as it is drawn
 
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);

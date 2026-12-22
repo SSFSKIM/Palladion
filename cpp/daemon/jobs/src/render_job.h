@@ -55,6 +55,8 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
 void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg);
+/// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);

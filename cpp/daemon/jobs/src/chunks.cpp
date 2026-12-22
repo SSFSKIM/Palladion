@@ -77,7 +77,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, r.settings(), sink});
   const ChunkMaker& maker = path->maker();
   const media::VideoFormat& format = maker.format;
-  const FrameKeys keys = frame_keys(*pkg, maker.shutter_steps, d);
+  const FrameKeys keys = frame_keys(*pkg, maker.shutter, d);
   if (!keys) return refused();
   const std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
@@ -186,7 +186,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
 
   ChunkCounts counts;
   if (!todo.empty()) {
-    const FrameKeys keys = frame_keys(*pkg, maker.shutter_steps, d);
+    const FrameKeys keys = frame_keys(*pkg, maker.shutter, d);
     if (!keys) throw JobError("chunk_encode: the package has a frame that cannot be drawn");
     const auto keys_of = [&](const Chunk& c) { return std::span(*keys).subspan(std::size_t(c.first), std::size_t(c.count)); };
     // A chunk under a key its frames do not have is never made.

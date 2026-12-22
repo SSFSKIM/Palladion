@@ -31,7 +31,7 @@ Shown shown_by(const scene::FrameDescription& d) {
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
 // changed since its last one, so a block is long.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
-                                                  std::span<const std::int64_t> frames, std::uint32_t steps,
+                                                  std::span<const std::int64_t> frames, const eval::Shutter& shutter,
                                                   ir::Diagnostics& d) {
   constexpr std::size_t kBlock = 128;
   std::vector<Shown> out(frames.size());
@@ -45,9 +45,9 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
       scene::Worker worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
       for (std::size_t first; !failed && (first = next.fetch_add(kBlock)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + kBlock, frames.size()) && !failed; ++i) {
-          if (i > first && scene->holds_between(frames[i - 1], frames[i], steps))
+          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
             out[i] = out[i - 1];
-          else if (const auto description = worker.describe(frames[i], steps, said[t]))
+          else if (const auto description = worker.describe(frames[i], shutter, said[t]))
             out[i] = shown_by(*description);
           else
             failed = true;
@@ -69,17 +69,17 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   return std::nullopt;
 }
 
-FrameKeys frame_keys(const dl::PackageFrames& frames_of, std::uint32_t steps, ir::Diagnostics& d) {
+FrameKeys frame_keys(const dl::PackageFrames& frames_of, const eval::Shutter& shutter, ir::Diagnostics& d) {
   const ir::Hash package = frames_of.container().package_hash;
   struct Kept {
     ir::Hash package;
-    std::uint32_t steps;
+    eval::Shutter shutter;
     FrameKeys keys;  // 32 bytes a frame
   };
   static std::mutex m;
   static std::vector<Kept> kept;  // the last used first
   const auto find = [&]() -> FrameKeys {
-    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.steps == steps; });
+    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.shutter == shutter; });
     if (it == kept.end()) return nullptr;
     std::rotate(kept.begin(), it, it + 1);
     return kept.front().keys;
@@ -91,13 +91,13 @@ FrameKeys frame_keys(const dl::PackageFrames& frames_of, std::uint32_t steps, ir
   const std::shared_ptr<const scene::OpenedScene> scene = opened_scene(frames_of);
   std::vector<std::int64_t> frames(std::size_t(scene->duration()));
   std::iota(frames.begin(), frames.end(), std::int64_t(0));
-  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, steps, d);
+  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, shutter, d);
   if (!shown) return nullptr;
   auto keys = std::make_shared<std::vector<ir::Hash>>();
   for (const Shown& s : *shown) keys->push_back(s.key);
   std::lock_guard lock(m);
   if (FrameKeys other = find()) return other;
-  kept.insert(kept.begin(), {package, steps, std::move(keys)});
+  kept.insert(kept.begin(), {package, shutter, std::move(keys)});
   if (kept.size() > 8) kept.pop_back();
   return kept.front().keys;
 }

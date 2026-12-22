@@ -63,8 +63,22 @@ class RenderSettings(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # RenderSettings
+    def ShutterAngle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # RenderSettings
+    def ShutterSteps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def RenderSettingsStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(5)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -74,6 +88,12 @@ def RenderSettingsAddWidth(builder, width):
 
 def RenderSettingsAddHeight(builder, height):
     builder.PrependUint32Slot(2, height, 0)
+
+def RenderSettingsAddShutterAngle(builder, shutterAngle):
+    builder.PrependUint32Slot(3, shutterAngle, 0)
+
+def RenderSettingsAddShutterSteps(builder, shutterSteps):
+    builder.PrependUint32Slot(4, shutterSteps, 0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()

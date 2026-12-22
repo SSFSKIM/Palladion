@@ -23,8 +23,9 @@ class PresentPictures final : public PicturePath {
 
   std::optional<std::vector<ir::Hash>> keys(std::span<const std::int64_t> frames, ir::Diagnostics& d) override {
     std::vector<ir::Hash> out;
+    const eval::Shutter shutter = eval::Shutter::of(*preset_.table.settings);
     for (const std::int64_t f : frames) {
-      const auto snapshot = a_.package.snapshot(f, std::max(1u, preset_.table.settings->shutter_steps), d);
+      const auto snapshot = a_.package.snapshot(f, shutter, d);
       if (!snapshot) return std::nullopt;
       out.push_back(*ir::frame_key(*snapshot));
     }

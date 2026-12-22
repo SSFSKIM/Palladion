@@ -12,6 +12,8 @@ code of each package's own.
 - a job the loop does not have yet, and a renderer nobody knows: refused by name;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
+- motion blur: the frames of the loop's own program at the steps and the angle that are drawn, other chunks for another
+  shutter and the same for the same one however it was asked for, and the picture of no blur wherever nothing moves;
 - beside it a daemon of the present renderer, from the same binaries and in the same directory: its own process, and
   its frames differ from the loop's by little (`--alone` leaves that out, on a host where it has no device).
 
@@ -143,7 +145,7 @@ def main() -> int:
             p.kill()
             return "still there after 15 s"
 
-    def pixels(video: Path) -> np.ndarray:
+    def pixels(video: Path, width: int = width, height: int = height) -> np.ndarray:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba",
                        "-"]).stdout
         return np.frombuffer(data, np.uint8).reshape(-1, height, width, 4)
@@ -262,6 +264,44 @@ def main() -> int:
             p = run(*command)
             hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr and not (scratch / "ids").exists(),
                  f"`{command[0]}{' --entity' * (command[0] == 'render')}` on this daemon: refused by name")
+        # 90 frames of motion, then 60 that hold. One daemon plans them all, so the frame keys it remembers are asked for too.
+        small, small_at = "320x180", (320, 180)
+
+        def blurred(*flags) -> tuple[dict, list[str], np.ndarray, str]:
+            video = scratch / "blurred.mkv"
+            result, listing, said = b.master(packages["both"], video, "--sink", "readback", *flags, size=small)
+            return result["encode"], [c["key"] for c in listing["chunks"]], pixels(video, *small_at), said
+
+        def programs(shutter: str) -> bytes:
+            oracle = scratch / "blurred.rgba"
+            out_of([ROOT / "build/release/bin/pld-source-runs", packages["both"], *small_at, shutter, 0, 150, oracle],
+                   env={**env, "PALLADION_GPU_ADAPTER": measured["both"]["device"].split(" ", 1)[1]})
+            return oracle.read_bytes()
+
+        _, sharp_keys, sharp, _ = blurred()
+        shots = {f: blurred(*f.split()) for f in ("--shutter-steps 4", "--shutter-angle 90", "--shutter-angle 360")}
+        every = [set(sharp_keys), *(set(keys) for _, keys, _, _ in shots.values())]
+        hold(sum(map(len, every)) == len(set().union(*every)), "another shutter: other chunk keys")
+        for flags, drawn_as in (("--shutter-steps 4", "4/180"), ("--shutter-angle 90", "8/90")):
+            encode, _, shown, _ = shots[flags]
+            moving = np.any(shown != sharp, axis=(1, 2, 3))
+            hold(encode["kept"] == 0 and shown.tobytes() == programs(drawn_as) and moving[1:89].all() and not moving[90:].any(),
+                 f"{flags}: drawn as {drawn_as}, and the picture of no blur where nothing moves")
+        for flags, keys in (("--shutter-angle 90 --shutter-steps 8", shots["--shutter-angle 90"][1]),
+                            ("--shutter-steps 4 --shutter-angle 180", shots["--shutter-steps 4"][1]),
+                            ("--shutter-steps 1", sharp_keys), ("--shutter-angle 90 --shutter-steps 1", sharp_keys)):
+            encode, theirs, _, _ = blurred(*flags.split())
+            hold(theirs == keys and encode["rendered"] == 0, f"{flags}: the chunks there are already")
+        png = scratch / "blurred.png"
+        p = run("frame", packages["both"], "--preset", "preview", "--size", small, "--shutter-angle", 90, "--frame", 30, "--png", png)
+        hold(p.returncode == 0 and np.array_equal(picture(png), shots["--shutter-angle 90"][2][30]),
+             f"`frame` with a shutter is that video's frame {p.stderr.strip()[-200:]}")
+        worker = scratch / "worker"
+        p = run("chunks", packages["both"], "--size", small, "--sink", "readback", "--shutter-angle", 90, "--out", worker)
+        mine, _, _, _ = blurred("--shutter-angle", "90", "--no-cache", "--chunks", str(worker))
+        other, _, _, said = blurred("--no-cache", "--chunks", str(worker))
+        hold(p.returncode == 0 and mine["rendered"] == 0 and mine["chunks_taken"] and not other["chunks_taken"] and
+             f"{worker} holds none of this video's chunks" in said, "a worker's chunks of another shutter: said, and not taken")
         p = run("daemon", "status", env={**env, "PALLADION_FRAME_PATH": "fast"})
         hold(p.returncode != 0 and "PALLADION_FRAME_PATH=fast" in p.stderr, "another value of the variable: refused by name")
 

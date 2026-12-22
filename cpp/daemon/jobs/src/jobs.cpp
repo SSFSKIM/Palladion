@@ -156,12 +156,20 @@ void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& 
     throw JobError("preset " + name + ": " + error);
 }
 
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::uint32_t steps = s ? s->shutter_steps() : 0, angle = s ? s->shutter_angle() : 0;
+  if (steps > 8) throw JobError("shutter steps: from 1 to 8, not " + std::to_string(steps));
+  if (angle > 360) throw JobError("shutter angle: from 1 to 360 degrees, not " + std::to_string(angle));
+  eval::choose_shutter(settings, steps, angle);
+}
+
 // The request's preset resolved against this device, before any renderer is made for it.
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
-  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
+  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
+      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s); });
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }

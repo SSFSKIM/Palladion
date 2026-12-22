@@ -114,7 +114,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::
   preset = preset_on(*g.plain);
   render_epoch = source::render_epoch(build_id(q), *g.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  shutter_steps = std::max(1u, preset->table.settings->shutter_steps);
+  shutter = eval::Shutter::of(*preset->table.settings);
   lap("preset");
 }
 
@@ -128,6 +128,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (const std::uint32_t most = g.device->facts().limits.maxTextureExtent; !width || !height || width > most || height > most)
         throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
+      set_shutter(*p.settings, settings_);
     });
   } catch (const std::runtime_error& e) {
     throw JobError("preset " + named + ": " + e.what());
