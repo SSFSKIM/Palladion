@@ -2461,6 +2461,73 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
   }
 }
 
+// A frame too large for what it keeps is made again with everything published, in the same task. Between its two walks an
+// edit takes over a product the first one published, is cancelled and is gone, and the product's claim with it: the
+// second walk goes on without it, and the frame is made anew.
+TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
+  constexpr std::uint32_t kSteps = 4;
+  // A job's overflow teaches the sizes a kept frame is too large at.
+  const auto learn = [&](ShotRig& w) {
+    std::atomic<bool> forced{false};
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      d.overflow = !forced.exchange(true);
+      d.scale = 64;
+      return d;
+    };
+    const auto sink = w.add(9, Class::Master, kSteps, 1, 1, named("first"), named("first"));
+    w.delivered(9, *sink, 1);
+    w.r.gpu->decide = nullptr;
+  };
+  const std::uint64_t kept = [&] {
+    ShotRig w;
+    learn(w);
+    return w.of(9).back().charge;
+  }();
+  std::atomic<std::uint32_t> walks{0};
+  std::atomic<bool> watched{false}, taken{false}, cancelled{false}, gone{false};
+  const auto until = [](const std::function<bool()>& f) {
+    const auto end = std::chrono::steady_clock::now() + 10s;
+    while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(100us);
+    return f();
+  };
+  ShotRig w(false, {}, [&](EngineOptions& o) {
+    o.onInstance = [&, seen = o.onInstance](JobId job, std::uint32_t pos, bool retry, const graph::Instance& x) {
+      seen(job, pos, retry, x);
+      if (job != 2) return;
+      taken = true;
+      until([&] { return cancelled.load(); });
+    };
+  }, /*maxAllocation=*/kept / 2);
+  const auto claims = [&] {
+    std::size_t n = 0;
+    w.r.engine->read([&](const Core& c) { n = c.claims().size(); });
+    return n;
+  };
+  w.onWalk = [&](std::uint32_t) {  // a walk sizes its views once it has asked for every product
+    if (watched && !walks++) until([&] { return gone.load(); });
+  };
+  const auto sight = w.add(8, Class::Master, 1, 1, 1, named("shared"), named("sight"));
+  w.delivered(8, *sight, 1);  // it keeps the view, which the next to ask for publishes
+  learn(w);
+  watched = true;
+  const auto sink = w.add(1, Class::Master, kSteps, 1, 1,
+                          [](std::uint32_t, std::uint32_t k) { return std::string(k ? "the master's" : "shared"); },
+                          named("the master's"));
+  ASSERT_TRUE(until([&] { return walks == 1; }));
+  const std::size_t before = claims();
+  w.add(2, Class::Edit, 1, 1, 1, named("shared"), named("the edit's"));
+  EXPECT_TRUE(until([&] { return taken.load(); })) << "the edit did not take the view over";
+  w.r.engine->cancel(2);
+  EXPECT_TRUE(until([&] { return w.r.engine->failure(2) == Failure::Cancelled; }));
+  cancelled = true;
+  EXPECT_TRUE(until([&] { return claims() == before - 1; })) << "the taken view's claim has not left";
+  gone = true;
+  w.delivered(1, *sink, 1);
+  EXPECT_EQ(w.of(2).size(), 1u);
+  EXPECT_GT(w.of(1).back().units, 1u) << "the frame was not made again with everything published";
+}
+
 // Everything published into a store a few frames fill: each ask takes the room it needs from what nothing pins, so no
 // product waits, the scheduler never drains the window to empty the store, and the store stays full of the latest.
 TEST(TraceLoop, APublishMakesItsOwnRoom) {
