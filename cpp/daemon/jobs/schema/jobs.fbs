@@ -477,7 +477,7 @@ table ChunkDone {
 }
 table ChunkEncodeReply {
   outcome: Outcome;
-  done: [ChunkDone];     // in the request's order, a prefix of its chunks
+  done: [ChunkDone];     // in the request's order; those it made room before are missing
   frames: ulong;         // of the chunks made
   rendered: ulong;
   reused: ulong;

@@ -12,6 +12,8 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - the same packages with N5's 2D function, the loop's own choice, from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
 - requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
+- a 4K video of N5's is encoded in strips (NVENC): most of its pictures, each close to the lossless one, also after one of
+  its chunks is made again by itself;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
 - the next daemon finds the last one's pipelines in the cache directory, and a file of them cut short costs it a compile;
 - a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
@@ -47,7 +49,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from chunk_check import Bench
+from chunk_check import Bench, frame_md5
 from master_check import BIN, ROOT, out_of, tool
 
 SOLID = '''
@@ -102,6 +104,17 @@ RUN = '''
 if __name__ == "__main__":
     P.run(s)
 '''
+
+
+def slices(stream: bytes) -> list[int]:
+    """How many slices each picture of an HEVC stream in Annex B has."""
+    out: list[int] = []
+    for m in re.finditer(b"\0\0\1", stream):
+        if stream[m.end()] >> 1 & 63 < 32:  # a picture's; its third byte opens with first_slice_segment_in_pic_flag
+            if stream[m.end() + 2] >> 7:
+                out.append(0)
+            out[-1] += 1
+    return out
 
 
 def main() -> int:
@@ -222,7 +235,8 @@ def main() -> int:
                  "neighbour's")
             measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
             listing = json.loads(Path(f"{finished}.json").read_text())
-            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"][:1]),
+            starts = listing["chunks"]  # two encoders, where the card has two engines: one cut more
+            hold(encode["jobs"] == 1 and encode["rendered"] in {rows(listing, [starts[0], c]) for c in starts},
                  f"{name}: {encode['rendered']} drawn for the finished video: one for each row, over the cuts too")
 
         p = run("master", packages["shapes"], "--size", "320x180", "--sink", "readback", "--cache-write", "--out",
@@ -255,6 +269,28 @@ def main() -> int:
             png = scratch / f"{name}-n5.png"
             p = run("frame", packages[name], "--preset", "preview", "--size", a.size, "--frame", 60, "--png", png, env=n5)
             hold(p.returncode == 0 and np.array_equal(picture(png), its), f"{name}: `frame` draws with it too {p.stderr.strip()[-200:]}")
+        if encoder and sys.platform != "darwin":
+            tall, tight, loose = dict(size="3840x2160", env=n5), scratch / "tall.mp4", scratch / "tall.mkv"
+            b.master(packages["shapes"], loose, "--sink", "readback", **tall)
+            shown = []
+            for again in (False, True):
+                result, listing, _ = b.master(packages["shapes"], tight, **tall)
+                files, table = b.files(listing), scratch / "tall.txt"
+                counts = [n for f in files for n in slices(f.read_bytes())]
+                out_of([tool("ffmpeg"), "-v", "error", "-i", tight, "-i", loose, "-lavfi",
+                        # By their number: the two files round a frame's time differently.
+                        "[0:v]settb=1/60,setpts=N[a];[1:v]settb=1/60,setpts=N,scale=out_color_matrix=bt709:out_range=tv,"
+                        "format=yuv420p[b];[a][b]psnr=stats_file=" + str(table),
+                        "-f", "null", "-"])
+                near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
+                shown.append(frame_md5(tight))
+                last = listing["chunks"][-1]
+                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and counts.count(8) > len(counts) // 2 and
+                     min(near) > 40 and result["encode"]["kept"] == (last["first"] if again else 0) and
+                     (not again or shown[0][:last["first"]] == shown[1][:last["first"]]),
+                     f"at 4K {counts.count(8)} of {len(counts)} pictures are made of strips, in {len(files)} chunks, "
+                     f"{result['encode']['kept']} frames of them kept: {min(near):.1f} dB at least")
+                shutil.rmtree(files[-1].parent)
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
                                   (n5, "shared", "preset shared"),  # which the loop has no 3D view for either
                                   ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function"),

@@ -213,13 +213,20 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 
 Running::~Running() {
   if (last_) {
-    const bool ended = engine.wait(last_, 0ms);
-    if (!ended) engine.cancel(last_);
+    bool well = true, learned = true;
+    for (loop::JobId id = first_; id <= last_; ++id) {
+      const bool ended = engine.wait(id, 0ms);
+      if (!ended) engine.cancel(id);
+      well &= ended && engine.failure(id) == loop::Failure::None;
+    }
     // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
     // would be the next request's.
-    if (!ended || engine.failure(last_) != loop::Failure::None) settle();
-    const loop::Failure failure = engine.failure(last_);
-    engine.requestEnded(failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation);
+    if (!well) settle();
+    for (loop::JobId id = first_; id <= last_; ++id) {
+      const loop::Failure failure = engine.failure(id);
+      learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
+    }
+    engine.requestEnded(learned);
   }
   by_.g.held = nullptr;
 }
@@ -227,7 +234,7 @@ Running::~Running() {
 loop::JobId Running::add(loop::EngineJob job) {
   const bool guarded = job.spec.cls == loop::Class::Master;
   job.spec.id = last_ = ++by_.g.last_job;
-  faults_ = engine.faults();
+  if (!first_) first_ = last_, faults_ = engine.faults();
   for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
   by_.g.held = guarded ? by_.job : nullptr;
   bool paused = false;
@@ -246,12 +253,13 @@ void Running::settle() {
   if (!engine.settle(kSettles)) end_daemon(by_.q, "the frame loop did not settle after a job; the daemon ends");
 }
 
-void Running::refuse_failure() const {
-  const loop::Failure failure = engine.failure(last_);
+void Running::refuse_failure(loop::JobId id) const {
+  if (!id) id = last_;
+  const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
   if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && engine.faults() == faults_)
-    throw LoopRefusal(engine.failureText(last_));
-  throw JobError(engine.failureText(last_));
+    throw LoopRefusal(engine.failureText(id));
+  throw JobError(engine.failureText(id));
 }
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
@@ -327,7 +335,6 @@ loop::Engine& LoopRequest::engine() {
                                 : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
                    name, load, setting("PALLADION_LOAD_CEILING").c_str());
   };
-  g.window = loop::defaultWindow(o.poolThreads, 1);
   g.positions = 0;
   g.engine = std::make_unique<loop::Engine>(*g.device, std::move(o));
   return *g.engine;
@@ -340,10 +347,12 @@ void LoopRequest::let_go() {
 LoopRequest::~LoopRequest() {
   bool keeps = g.engine != nullptr;
 #ifdef PLD_LOOP_ENCODER
-  keeps |= g.encoder != nullptr;
+  keeps |= g.encoders[0] != nullptr;
 #endif
   if (keeps) g.last_request = std::chrono::steady_clock::now();
 }
+
+std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::PackageSource> from,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {
@@ -353,7 +362,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::Pa
   out.pipelines = by.pipelines;
   out.renderEpoch = render_epoch;
   out.spec.cls = cls;
-  out.spec.window = std::min(g.window, from->positions());
+  out.spec.window = std::min(window(), from->positions());
   out.spec.streams.push_back({from->positions(), 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
@@ -381,7 +390,7 @@ void drop_loop_memory() {
   const std::lock_guard l(g.requests);
   if (g.last_request == std::chrono::steady_clock::time_point{}) return;
 #ifdef PLD_LOOP_ENCODER
-  g.encoder.reset();  // and its ring of surfaces
+  for (auto& encoder : g.encoders) encoder.reset();  // and its ring of surfaces
 #endif
   if (empty(g)) g.last_request = {};
 }
