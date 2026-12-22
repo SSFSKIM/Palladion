@@ -419,7 +419,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
                                    (a.frames.size() > 1 ? "; so at " + std::to_string(a.frames.size()) + " frames, " + std::to_string(first - 1) +
                                                               " to " + std::to_string(last - 1) : ""),
                                first - 1, last);
-    d.measured = a.far, d.threshold = kJump;
+    d.measured = a.far, d.threshold = least_jump(frame);
   }
 
   dead_air(package, evaluator, diagnostics);

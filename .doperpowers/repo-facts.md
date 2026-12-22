@@ -252,7 +252,7 @@ requirements and never relaxes a plan.
     `tools/gate queue mac` shows what runs, what waits and how long the jobs ahead may take by
     their declared limits, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
     between two of its jobs. Only a landing starts while another project's quiet line is in force,
-    and after 60 minutes of our jobs without a break the other CI gets a turn (`ci_turn` in
+    and after 30 minutes of our jobs without a break the other CI gets a turn of up to 30 (`ci_turn` in
     `ci/hosts.toml`). Every gate machine has the same queue; only the mini has the other CI.
   - A by-hand run on the mini (`tools/on mini …`) is outside the queue: other runs start beside it.
     There, run anything timed or longer than a few minutes as a gate job, or under

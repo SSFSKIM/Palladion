@@ -100,3 +100,12 @@ def test_a_3d_shot_leaves_the_flat_ones_beside_it_as_they_are():
 def test_keys_taken_in_stretches_are_the_whole_videos():
     with film.Built(("area_scale_native",), alone=False) as built:
         assert film.keys(built.film, 625, 3) == film.keys(built.film, 625, 1)
+
+
+def test_a_timed_run_needs_the_compiled_sdk(tmp_path):
+    script = tmp_path/"scene.py"
+    script.write_text("import json, pathlib, sys\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]); out.mkdir()\n"
+                      "(out/'report.json').write_text(json.dumps(dict(expression_nodes=dict(nodes='compiled'),"
+                      " wire_writer=dict(writer='python', reason='not built'))))\n")
+    with pytest.raises(ValueError, match="compiled writer: not built"):
+        film.finish(script, tmp_path/"out", None, "1920x1080")

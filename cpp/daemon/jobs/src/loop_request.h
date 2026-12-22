@@ -38,6 +38,7 @@ struct Drawing {
 
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
+  std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
   std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h)
 #ifdef PLD_LOOP_ENCODER
