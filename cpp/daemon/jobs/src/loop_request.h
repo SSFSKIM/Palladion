@@ -128,8 +128,8 @@ class Running {
   render::loop::JobId add(render::loop::EngineJob job);
   void wait();    // until the last job has ended
   void settle();  // and until nothing of it is left: ends the daemon where that does not come
-  // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the loop cannot make, or never has
-  // the memory for, and nothing failed (loop::Engine::faults).
+  // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
+  // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faults).
   void refuse_failure(render::loop::JobId = 0) const;
   render::loop::Engine& engine;
 
