@@ -369,6 +369,8 @@ class StyleMixin:
         return self
 
     def set_z_index(self, z_index_value, family: bool = True):
+        """What has the higher number lies in front, whenever it came on; the default is 0. Where the
+        numbers are equal, what came on later lies in front."""
         _guard_family(self, family)
         if family:
             for s in self._submobjects:

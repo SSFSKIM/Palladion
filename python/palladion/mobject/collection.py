@@ -48,6 +48,11 @@ class Group(Mobject):
 
 
 class VGroup(VectorFamily, Group):
+    """Objects moved, sized, coloured and shown as one: `VGroup(a, b).arrange(P.DOWN)`, `group[0]`.
+
+    It holds paths, text and equations; a layout goes beside them in a `Group`. What it is told its
+    members do, so each is still an object of its own, and may be in several groups."""
+
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _VECTOR_MEMBERS = True

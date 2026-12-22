@@ -110,6 +110,8 @@ class Polygram(VMobject):
 
 
 class Polygon(Polygram):
+    """The closed shape through the corners given, `Polygon(a, b, c)`. A corner may follow a value."""
+
     @classified(expression=("vertices",))
     def __init__(self, *vertices, **kwargs) -> None:
         super().__init__(vertices, **kwargs)
@@ -149,6 +151,10 @@ class RegularPolygram(Polygram):
 
 
 class RegularPolygon(RegularPolygram):
+    """`n` equal sides. `radius` (1) runs from the centre to a corner, and `start_angle` is the
+    direction of the first corner; both may follow a value. By default an odd one points up and
+    an even one has a corner at the right."""
+
     @classified(structural={"n": "how many vertices it has"})
     def __init__(self, n: int = 6, **kwargs) -> None:
         super().__init__(n, density=1, **kwargs)
@@ -179,6 +185,9 @@ class Star(Polygon):
 
 
 class Triangle(RegularPolygon):
+    """Three equal sides, on its base: `Triangle(radius=1)`, the radius from the centre to a corner.
+    Any other triangle is `Polygon(a, b, c)`."""
+
     @classified()
     def __init__(self, **kwargs) -> None:
         super().__init__(n=3, **kwargs)

@@ -617,6 +617,8 @@ class Axes(Owner, CoordinateSystem):
 
     def plot_line_graph(self, x_values, y_values, z_values=None, line_color=PURE_YELLOW, add_vertex_dots: bool = True,
                         vertex_dot_radius: float | None = None, vertex_dot_style: dict | None = None, **kwargs):
+        """The points of two lists joined by straight lines: a `VDict` with `"line_graph"` and, unless
+        `add_vertex_dots=False`, `"vertex_dots"`."""
         return plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots, vertex_dot_radius,
                                vertex_dot_style, **kwargs)
 

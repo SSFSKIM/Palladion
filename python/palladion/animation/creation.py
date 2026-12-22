@@ -481,7 +481,8 @@ idioms.install(DrawBorderThenFill, "class:DrawBorderThenFill")
 
 class Write(DrawBorderThenFill):
     """Hand-writes `vmobject`: `DrawBorderThenFill` over its drawn members one after
-    another, linear. Manim's defaults come from the number of drawn members `n`: a run
+    another, linear. It takes 1 s, and 2 s for 15 letters or more; `run_time=` says otherwise.
+    Manim's defaults come from the number of drawn members `n` (the letters of a text): a run
     time of 1 s below 15 members and 2 s from 15, a lag ratio of `min(4 / n, 0.2)`.
 
     Manim counts at `Write`'s own line. Here the count waits for the first reader of

@@ -234,8 +234,17 @@ class _SlotGlyph(TexGlyph):
 
 
 class DecimalNumber(SingleStringMathTex):
-    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places. One made
-    with `include_background_rectangle=True` refuses `set_value`: make a new number instead."""
+    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places.
+
+        P.DecimalNumber(v.value, num_decimal_places=1, value_range=(0, 100), unit=r"\\%")
+
+    `number` may be an expression, which it then shows at every frame. `value_range=(low, high)`
+    says how far it goes, so that a layout, an area or a `Readout` keeps the room of its widest
+    value. It grows away from `edge_to_fix`, its left edge by default. `unit` is TeX;
+    `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`.
+
+    A constant one made with `include_background_rectangle=True` refuses `set_value`: make a new
+    number instead."""
 
     _PARTS = True
 
