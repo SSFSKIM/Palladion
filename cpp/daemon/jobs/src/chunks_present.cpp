@@ -140,6 +140,7 @@ class PresentChunks final : public ChunkPath {
       sink.reset();
       feed.release();
       drop_renderers_on_backend_errors(g_, errors_);
+      if (const auto* refusal = dynamic_cast<const LoopRefusal*>(&e)) throw LoopRefusal(refusal->what(), refusal->of_bits);
       throw JobError(e.what());
     }
     refuse_on_backend_errors(g_, errors_, a_.job);
