@@ -289,7 +289,7 @@ When reviewing a revision, check the mathematics at the cuts, the movement betwe
 
 ## Review the whole film
 
-Run `tools/env python3 scene.py --storyboard --strict`. It renders one still for each picture the scene comes to rest in, so an eight-minute film is read in about nine pages, and no equation that comes and goes is missed.
+Run `tools/env python3 scene.py --storyboard --strict`. It renders one still for each picture the scene comes to rest in, so the number of pages depends on the scene, not on its length alone. Whatever rests for a second or longer is in some still, an equation that comes and goes included; what is there for less may be in none.
 
 - **`<stem>.storyboard.<page>.png`**: the stills, twelve a page, each numbered with its frame and time. Open every page. Contrast, clutter and whether the picture says what the narration says are yours to judge; nothing measures them.
 - **`<stem>.storyboard.md`**: for each still, the words spoken since the last one, the texts that came and those that went. Read it against the script: a wrong digit, a label left from the step before and a formula that arrives after its sentence show up here. Below it is every action with its source line and the word it is pinned to. To go from something wrong on screen to the line that made it, find the frame there.

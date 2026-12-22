@@ -4,6 +4,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <tuple>
+
 #include "hand_glyphs.h"
 #include "narrated.h"
 #include "scene_build.h"
@@ -27,6 +32,44 @@ std::string markdown(et::Package& p, const et::HandEquation* equation = nullptr)
   return e ? lint::storyboard(*built->container, *e).markdown : "";
 }
 bool has(const std::string& text, const std::string& what) { return text.find(what) != std::string::npos; }
+
+// A w by h rectangle about (x, y), filled.
+std::uint32_t panel(et::Package& p, double x, double y, double w, double h) {
+  using V = S::PathVerb;
+  const std::uint32_t n = p.path(0, et::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                  {-w / 2, -h / 2, w / 2, -h / 2, w / 2, h / 2, -w / 2, h / 2}));
+  p.base(n, P::Translation, constant({x, y, 0}));
+  p.base(n, P::FillOpacity, constant({1}));
+  return n;
+}
+
+// A path that becomes `target` over `during` and stands for it from then on.
+std::uint32_t morph(et::Package& p, std::uint32_t target, std::uint32_t during) {
+  const std::uint32_t from = p.path(0, et::unit_square());
+  S::MorphT m;
+  m.source = from;
+  m.target = target;
+  m.interval = during;
+  S::Path2DT path;
+  path.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(path));
+  const std::uint32_t n = p.add(std::move(k), 0, "Morph");
+  p.base(from, P::Visible, constant({0}));
+  p.tween(n, P::MorphProgress, during, constant({0}), constant({1}));
+  return n;
+}
+
+// The texts of the only picture of a scene that stands still for two seconds, after `lead`.
+std::string only_picture(et::Package& p, const et::HandEquation& h, std::uint32_t lead) {
+  p.t().root = p.seq({lead, p.frames(2 * kSecond)});
+  const std::string md = markdown(p, &h);
+  const std::size_t last = md.find("\n\n## Actions");
+  const std::size_t row = md.rfind("\n| ", last - 1);
+  const std::string line = md.substr(row + 1, last - row - 1);
+  const std::size_t texts = line.find(" s | ") + 5;
+  return line.substr(texts, line.find(" |", texts - 1) - texts);
+}
 
 // Three items of an equation "abc", each a letter of its own.
 et::HandEquation abc(et::Package& p) {
@@ -63,6 +106,68 @@ TEST(Storyboard, ALiveNumberIsTheDigitsItShows) {
   p.t().root = p.seq({p.frames(2 * kSecond)});
   const std::string md = markdown(p, &h);
   EXPECT_TRUE(has(md, "s | 5 |  |\n")) << md;
+}
+
+TEST(Storyboard, ATextNobodySeesIsNotOnScreen) {
+  auto shows = [](bool letters, double x, const std::function<void(et::Package&)>& over) {
+    et::Package p;
+    if (!letters) panel(p, 0, 0, 10, 4);  // painted before it: hides nothing
+    et::HandEquation h = et::three_items(p, letters);
+    p.pkg->composition->nodes[h.node]->kind.AsEquation()->source = "abc";
+    p.base(h.node, P::Translation, constant({x, 0, 0}));
+    over(p);
+    return only_picture(p, h, p.frames(1));
+  };
+  auto nothing = [](et::Package&) {};
+  for (const bool letters : {true, false}) {
+    EXPECT_EQ(shows(letters, 0, nothing), "abc");
+    EXPECT_EQ(shows(letters, 40, nothing), "");
+    EXPECT_EQ(shows(letters, 0, [](et::Package& p) { panel(p, 0, 0, 10, 4); }), "");
+    EXPECT_EQ(shows(letters, 0, [](et::Package& p) { p.base(panel(p, 0, 0, 10, 4), P::Opacity, constant({0.5})); }), "abc");
+  }
+  EXPECT_EQ(shows(true, 0, [](et::Package& p) { panel(p, 2, 0, 1.6, 4); }), "abc (part)");
+  EXPECT_EQ(shows(true, 7, nothing), "abc (part)");  // its last letter past the edge, at 7.1
+}
+
+TEST(Storyboard, APathThatBecameOneLetterIsPartOfTheText) {
+  // Of three letters, how many a path has become, and whether the others stand there themselves.
+  auto shows = [](std::size_t become, bool others, bool covered) {
+    et::Package p;
+    const et::HandEquation h = abc(p);
+    const std::uint32_t go = p.frames(30);
+    for (std::size_t k = 0; k < 3; ++k) {
+      if (k < become) morph(p, h.glyphs[k], go);
+      if (k < become || !others) p.base(h.glyphs[k], P::Visible, constant({0}));
+    }
+    if (covered) panel(p, 0, 0, 10, 4);
+    return only_picture(p, h, go);
+  };
+  EXPECT_EQ(shows(1, false, false), "abc (part)");
+  EXPECT_EQ(shows(1, true, false), "abc");
+  EXPECT_EQ(shows(3, false, false), "abc");
+  EXPECT_EQ(shows(3, false, true), "");
+}
+
+TEST(Storyboard, TextsAreListedByRowsFromTheLeft) {
+  // Each a tenth lower than the one before it and to its left: the third is a row of its own,
+  // whichever the package has first.
+  std::array<int, 3> order = {0, 1, 2};
+  do {
+    et::Package p;
+    std::vector<et::HandEquation> all;
+    for (int k : order) {
+      all.push_back(et::three_items(p, false));
+      p.pkg->composition->nodes[all.back().node]->kind.AsEquation()->source = std::string(1, char('a' + k));
+      p.base(all.back().node, P::Translation, constant({-0.5 * k, -0.1 * k, 0}));
+    }
+    p.t().root = p.seq({p.frames(2 * kSecond)});
+    auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) {
+      for (const et::HandEquation& h : all) h.typeset(pb);
+    });
+    auto e = et::evaluator(*built);
+    const std::string md = lint::storyboard(*built->container, *e).markdown;
+    EXPECT_TRUE(has(md, "s | b · a · c |  |\n")) << md;
+  } while (std::next_permutation(order.begin(), order.end()));
 }
 
 TEST(Storyboard, AnActionIsARowAndWhatTheSdkAddsToItIsNot) {
@@ -108,6 +213,67 @@ TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
     EXPECT_EQ(has(md, "times are estimated"), !measured) << md;
     EXPECT_TRUE(has(md, "| during quarter |\n")) << md;  // `next` follows it unpinned
   }
+}
+
+TEST(Storyboard, APinNamesEveryWordItMayBeAndTheNarrationsStart) {
+  // Offsets into the narration, from "Half" at its start and "a" two thousandths before "quarter" at 2 s.
+  constexpr std::int64_t s = palladion::eval::kFlicksPerSecond;
+  for (const auto& [offset, half, cue] : {std::tuple{2 * s, std::int64_t(0), "| \"a\" or \"quarter\" |\n"},
+                                          std::tuple{std::int64_t(0), std::int64_t(0), "| the narration's start (\"Half\") |\n"},
+                                          std::tuple{std::int64_t(0), s / 2, "| the narration's start |\n"}}) {
+    et::Package p;
+    const std::uint32_t a = p.path(0, et::unit_square());
+    const std::uint32_t lead = p.frames(kSecond), voice = p.fixed(3 * s, "voice"), tail = p.frames(kSecond);
+    const std::uint32_t before = p.elastic(0), grow = p.frames(6, "grow"), after = p.elastic(0);
+    p.t().root = p.par({p.seq({lead, voice, tail}), p.seq({before, grow, after})});
+    p.constrain({S::TimeAnchorKind::IntervalStart, voice}, {S::TimeAnchorKind::IntervalStart, grow}, offset, offset);
+    p.tween(a, P::Translation, grow, constant({0, 0, 0}), constant({1, 0, 0}));
+    lint::test::narrate(p, voice, true);
+    auto& words = p.pkg->composition->narrations[0]->words;
+    words[0] = {0, 4, half, s};
+    words[2] = {11, 12, 2 * s - s / 500, 2 * s};
+    const std::string md = markdown(p);
+    EXPECT_TRUE(has(md, cue)) << md;
+  }
+}
+
+TEST(Storyboard, WhatIsShownAtACueIsPinnedToIt) {
+  constexpr std::int64_t s = palladion::eval::kFlicksPerSecond;
+  using K = S::TimeAnchorKind;
+  for (const bool at_end : {false, true}) {  // Add(label).at(cue), and an item whose end is held to the cue
+    et::Package p;
+    const std::uint32_t a = p.path(0, et::unit_square());
+    const std::uint32_t lead = p.frames(kSecond), voice = p.fixed(3 * s, "voice"), tail = p.frames(kSecond);
+    const std::uint32_t before = p.elastic(0), add = p.frames(at_end ? 30 : 0, "Add"), after = p.elastic(0);
+    const std::uint32_t wait = p.elastic(0), presence = p.frames(0, "presence"), rest = p.elastic(0);
+    p.t().root = p.par({p.seq({lead, voice, tail}), p.seq({before, add, after}), p.seq({wait, presence, rest})});
+    const K edge = at_end ? K::IntervalEnd : K::IntervalStart;
+    p.constrain({K::IntervalStart, voice}, {edge, add}, 2 * s, 2 * s);  // on "quarter"
+    p.constrain({edge, add}, {K::IntervalStart, presence}, 0, 0, "presence");
+    p.base(a, P::Visible, constant({0}));
+    p.tween(a, P::Visible, presence, constant({1}), constant({1}));
+    lint::test::narrate(p, voice, true);
+    const std::string md = markdown(p);
+    EXPECT_TRUE(has(md, "| 180 | 0:03.0 | 0.0 s | shown |")) << md;
+    EXPECT_TRUE(has(md, "| \"quarter\" |\n")) << md;
+  }
+}
+
+TEST(Storyboard, WordsWhoseTimesDoNotAscendAreEachSaidOnceWhereTheyBegin) {
+  constexpr std::int64_t s = palladion::eval::kFlicksPerSecond;
+  et::Package p;
+  const std::uint32_t a = p.path(0, et::unit_square());
+  const std::uint32_t voice = p.fixed(3 * s, "voice"), go = p.frames(6, "go"), rest = p.frames(kSecond), hold = p.frames(75);
+  p.t().root = p.par({p.seq({voice, p.frames(kSecond)}), p.seq({hold, go, rest})});  // it moves at 1.25 s
+  p.tween(a, P::Translation, go, constant({0, 0, 0}), constant({1, 0, 0}));
+  lint::test::narrate(p, voice, true);
+  auto& words = p.pkg->composition->narrations[0]->words;  // "then" is said last, and "a" as the square moves
+  words[1] = {6, 10, 5 * s / 2, 3 * s};
+  words[2] = {11, 12, s, 3 * s / 2};
+  const std::string md = markdown(p);
+  EXPECT_TRUE(has(md, "s | Half, a |")) << md;
+  EXPECT_TRUE(has(md, "s | then quarter. |")) << md;
+  EXPECT_TRUE(has(md, "| during a |\n")) << md;
 }
 
 }  // namespace

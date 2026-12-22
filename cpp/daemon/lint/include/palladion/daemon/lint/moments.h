@@ -37,7 +37,10 @@ struct Stretch {
   std::int64_t first, last;  // frames
 };
 
-/// Where nothing on screen changes for `least` seconds or longer: the whole picture, not one element.
-std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, double least);
+/// Where nothing on screen changes in the frames `within`: the whole picture, not one element, and
+/// nothing flat outside the frame. To the frame, and every one of `least` seconds or longer; some
+/// shorter ones come along.
+std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Stretch& within,
+                            double least);
 
 }  // namespace palladion::daemon::lint

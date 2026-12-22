@@ -439,17 +439,22 @@ int lint(cli::Client& c, const Args& a) {
 int storyboard(cli::Client& c, const Args& a) {
   const fs::path dir = a.out.empty() ? a.package.parent_path() : fs::absolute(a.out);
   const std::string stem = a.package.stem().string() + ".storyboard.";
-  // An earlier run's pages: a shorter scene would leave its last ones behind.
+  const std::string hash = package_hash(a);  // of the text and every page: a rebuild in between fails the next job
+  // An earlier run's pages, `<page>.png` and its `.png.json`: a shorter scene would leave its last ones behind.
   std::error_code ec;
   std::vector<fs::path> old;
-  for (const auto& f : fs::directory_iterator(dir, ec))
-    if (const std::string n = f.path().filename().string(); n.starts_with(stem) && n.find(".png") != std::string::npos)
-      old.push_back(f.path());
+  for (const auto& f : fs::directory_iterator(dir, ec)) {
+    const std::string n = f.path().filename().string();
+    if (!n.starts_with(stem) || !fs::is_regular_file(f.symlink_status(ec))) continue;
+    const std::size_t digits = n.find_first_not_of("0123456789", stem.size());
+    if (digits == stem.size() || digits == std::string::npos) continue;
+    if (const std::string_view rest = std::string_view(n).substr(digits); rest == ".png" || rest == ".png.json") old.push_back(f.path());
+  }
   for (const fs::path& f : old) fs::remove(f, ec);
   const fs::path text = dir / (stem + "md");
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateStoryboardRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), text.c_str(),
-                                            package_hash(a).c_str()));
+                                            hash.c_str()));
   const cli::Reply reply = c.call("storyboard", bytes(b));
   const auto* r = reply_as<W::StoryboardReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
@@ -461,7 +466,7 @@ int storyboard(cli::Client& c, const Args& a) {
     const fs::path page = dir / (stem + std::to_string(at / page_cells + 1) + ".png");
     flatbuffers::FlatBufferBuilder p;
     p.Finish(W::CreateSheetRequestDirect(p, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(p, a),
-                                         page.c_str(), page_cells, 4, 480, package_hash(a).c_str(), a.cache, &frames, true, at + 1));
+                                         page.c_str(), page_cells, 4, 480, hash.c_str(), a.cache, &frames, true, at + 1));
     const cli::Reply sheet = c.call("sheet", bytes(p));
     const auto* s = reply_as<W::SheetReply>(sheet);
     if (!print_outcome(s->outcome()) || s->backend_errors()) return kError;

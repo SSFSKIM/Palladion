@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 
 #include "elements.h"
+#include "ink.h"
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/lint/moments.h"
 #include "speech.h"
@@ -59,73 +62,95 @@ bool shown(const eval::EvaluatedNode& n) {
          (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0]));
 }
 
+// By node, whether it is ink of a text that a viewer sees: shown, in the frame, and not wholly under
+// something opaque painted later. Letters hide no letters: a copy of one stands where it stood.
+std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
+  std::vector<char> seen(e.nodes.size());
+  std::vector<std::pair<std::uint32_t, Box>> under;
+  for (std::uint32_t i : paint_order(e.children, e.roots, s)) {
+    if (!shown(s.nodes[i])) continue;
+    const S::NodeKind kind = e.nodes[i]->kind_type();
+    if (e.into_text[i] || kind == S::NodeKind::Glyph || kind == S::NodeKind::Text || kind == S::NodeKind::Equation) {
+      const Box b = ink.box(s, i);
+      if (b.empty() || !std::isfinite(b.y1) || ink.off_frame(s, i)) continue;
+      seen[i] = 1;
+      under.emplace_back(i, b);
+    } else {
+      for (std::uint32_t u : ink.cover(s, i, under)) seen[u] = 0;
+    }
+  }
+  return seen;
+}
+
 // The texts on screen, as displayed, top to bottom.
-std::vector<std::string> texts_on_screen(const Elements& e, const eval::EvaluatedScene& s) {
+std::vector<std::string> texts_on_screen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
   struct Run {
-    double y, x;
+    double top = -std::numeric_limits<double>::infinity(), x = -top;
     std::string words;
   };
   std::vector<Run> runs;
-  auto add = [&](std::uint32_t at, std::string words, const char* mark) {
-    const eval::EvaluatedNode& n = s.nodes[at];
-    if (words.empty() || n.bounds.empty() || !std::isfinite(n.bounds.max[1])) return;
-    runs.push_back({n.bounds.max[1], n.bounds.min[0], std::move(words) + mark});
-  };
-  std::map<std::uint32_t, std::pair<std::uint32_t, bool>> morphs;  // a text -> one of its morphs, and whether all have ended
+  const std::vector<char> seen = letters_seen(e, s, ink);
+  std::map<std::uint32_t, std::vector<std::uint32_t>> drawn;  // a text or a letter -> what draws it: itself, morphs into it
+  for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
+    if (seen[i]) drawn[e.into_text[i] ? e.nodes[i]->kind_as_Path2D()->source_as_Morph()->target() : i].push_back(i);
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
     const S::Node& n = *e.nodes[i];
-    if (e.into_text[i] && shown(s.nodes[i])) {
-      const std::uint32_t target = n.kind_as_Path2D()->source_as_Morph()->target();
-      const std::int32_t up = e.nodes[target]->kind_type() == S::NodeKind::Glyph ? e.nodes[target]->parent() : std::int32_t(target);
-      auto& m = morphs.try_emplace(std::uint32_t(up), i, true).first->second;
-      m.second &= s.nodes[i][P::MorphProgress][0] >= 1;
-      continue;
-    }
     if (n.kind_type() != S::NodeKind::Text && n.kind_type() != S::NodeKind::Equation) continue;
     const std::string source = source_of(n);
-    std::vector<std::uint32_t> glyphs;
-    for (std::uint32_t c : e.children[i])
-      if (e.nodes[c]->kind_type() == S::NodeKind::Glyph) glyphs.push_back(c);
-    if (glyphs.empty()) {
-      if (shown(s.nodes[i])) add(i, source, "");
-      continue;
-    }
+    Run run;
+    bool changing = false;
+    // Whether `at`, the text or a letter of it, is on screen, and from which x.
+    auto from_x = [&](std::uint32_t at) -> std::optional<double> {
+      const auto by = drawn.find(at);
+      if (by == drawn.end()) return std::nullopt;
+      double x = std::numeric_limits<double>::infinity();
+      for (std::uint32_t d : by->second) {
+        x = std::min(x, s.nodes[d].bounds.min[0]);
+        run.top = std::max(run.top, s.nodes[d].bounds.max[1]);
+        changing |= e.into_text[d] && s.nodes[d][P::MorphProgress][0] < 1;
+      }
+      run.x = std::min(run.x, x);
+      return x;
+    };
     // Its letters as nodes: which are on screen, and of a slot with choices, which one.
     std::vector<std::pair<double, std::string>> chosen;
-    bool live = false, known = true;
-    std::size_t on = 0;
-    std::uint32_t top = 0;
-    for (std::uint32_t g : glyphs) {
+    bool live = false, known = true, part = false;
+    const bool whole = from_x(i).has_value();
+    for (std::uint32_t g : e.children[i]) {
+      if (e.nodes[g]->kind_type() != S::NodeKind::Glyph) continue;
       const S::Glyph& glyph = *e.nodes[g]->kind_as_Glyph();
-      const eval::EvaluatedNode& x = s.nodes[g];
       const bool choice = glyph.alternates() && glyph.alternates()->size();
       live |= choice;
-      if (!shown(x) || x.bounds.empty()) continue;
-      if (!on || x.bounds.max[1] > s.nodes[top].bounds.max[1] || s.nodes[top].bounds.empty()) top = g;
-      ++on;
+      const std::optional<double> x = from_x(g);
+      part |= !x && !whole;
+      if (!x) continue;
       std::uint32_t from = glyph.source_start(), to = glyph.source_end();
-      if (const double k = x[P::Choice][0]; choice && k >= 1 && k <= glyph.alternates()->size()) {
+      if (const double k = s.nodes[g][P::Choice][0]; choice && k >= 1 && k <= glyph.alternates()->size()) {
         const S::GlyphAlt* a = glyph.alternates()->Get(std::uint32_t(k) - 1);
         from = a->source_start(), to = a->source_end();
       }
       const bool here = from < to && to <= source.size();
       known &= here;
-      chosen.emplace_back(x.bounds.min[0], here ? source.substr(from, to - from) : "");
+      chosen.emplace_back(*x, here ? source.substr(from, to - from) : "");
     }
-    if (chosen.empty()) continue;
-    std::string words = known || !live ? source : e.name(i);  // no telling which digits: its name
-    if (live && known) {
+    if (chosen.empty() && !whole) continue;
+    run.words = !live ? source : known && !chosen.empty() ? "" : e.name(i);  // no telling which digits: its name
+    if (run.words.empty()) {
       std::stable_sort(chosen.begin(), chosen.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-      words.clear();
-      for (const auto& c : chosen) words += c.second;
+      for (const auto& c : chosen) run.words += c.second;
     }
+    if (run.words.empty()) continue;
     // A live number leaves the slots it has no use for empty (its sign, a higher digit).
-    add(top, words, !live && on < glyphs.size() ? " (part)" : "");
+    run.words += changing ? " (changing)" : part && !live ? " (part)" : "";
+    runs.push_back(std::move(run));
   }
-  for (const auto& [text, m] : morphs) add(m.first, source_of(*e.nodes[text]), m.second ? "" : " (changing)");
-  std::stable_sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) {
-    return std::abs(a.y - b.y) > 0.15 ? a.y > b.y : a.x < b.x;
-  });
+  // By rows, each of the texts whose top is near its first one's, and in a row from the left.
+  std::stable_sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) { return a.top > b.top; });
+  for (auto row = runs.begin(); row != runs.end();) {
+    const auto next = std::find_if(row, runs.end(), [&](const Run& r) { return row->top - r.top > 0.15; });
+    std::stable_sort(row, next, [](const Run& a, const Run& b) { return a.x < b.x; });
+    row = next;
+  }
   std::vector<std::string> out;
   for (Run& r : runs) out.push_back(std::move(r.words));
   return out;
@@ -153,23 +178,31 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
 
   // What the script pinned to a spoken word: an interval's start or end held at one offset from a
   // narration's start, which is a word's, rounded to a frame as the SDK rounds it (Scene.frame_offset).
-  std::map<std::pair<std::uint32_t, bool>, std::string> pins;  // an interval and whether its end -> the word
+  using Edge = std::pair<std::uint32_t, bool>;  // an interval, and whether its end
+  std::map<Edge, std::string> pins;             // -> the word
+  std::map<std::uint32_t, Edge> authored;       // the SDK's interval of a presence -> the edge it is held to
   if (const auto* constraints = c.timing()->constraints())
     for (const S::Constraint* k : *constraints) {
-      if (k->lo() != k->hi() || !k->a() || !k->b() || k->a()->kind() != S::TimeAnchorKind::IntervalStart ||
-          (k->b()->kind() != S::TimeAnchorKind::IntervalStart && k->b()->kind() != S::TimeAnchorKind::IntervalEnd))
-        continue;
+      auto edge = [](const S::TimeAnchor* a) {
+        return a && (a->kind() == S::TimeAnchorKind::IntervalStart || a->kind() == S::TimeAnchorKind::IntervalEnd);
+      };
+      if (k->lo() != k->hi() || !edge(k->a()) || !edge(k->b())) continue;
+      const bool from_end = k->a()->kind() == S::TimeAnchorKind::IntervalEnd, to_end = k->b()->kind() == S::TimeAnchorKind::IntervalEnd;
+      if (k->lo() == 0 && !to_end && k->label() && k->label()->string_view() == kPresence)
+        authored[k->b()->index()] = {k->a()->index(), from_end};
+      if (from_end) continue;
       const auto n = std::find_if(speech.clips.begin(), speech.clips.end(),
                                   [&](const Speech::Clip& x) { return x.interval == k->a()->index(); });
       if (n == speech.clips.end()) continue;
       const std::int64_t frame = grid.frame_start(1) - grid.frame_start(0);
-      const auto w = std::find_if(n->words.begin(), n->words.end(), [&](const Speech::Word& x) {
-        return (2 * (x.t0 - n->start) + frame) / (2 * frame) * frame == k->lo();
-      });
-      const std::string to = w != n->words.end() ? "\"" + std::string(w->word) + "\"" + (n->measured || !speech.measured() ? "" : " (its time estimated)")
-                             : k->lo() == 0      ? "the narration's start"
-                                                 : "";
-      if (!to.empty()) pins[{k->b()->index(), k->b()->kind() == S::TimeAnchorKind::IntervalEnd}] = to;
+      std::string to;  // every word that begins in that frame: which one was meant is not written down
+      for (const Speech::Word& w : n->words)
+        if ((2 * (w.t0 - n->start) + frame) / (2 * frame) * frame == k->lo())
+          to += (to.empty() ? "\"" : " or \"") + std::string(w.word) + "\"";
+      const bool estimated = !to.empty() && !n->measured && speech.measured();
+      if (k->lo() == 0) to = "the narration's start" + (to.empty() ? "" : " (" + to + (estimated ? ", its time estimated)" : ")"));
+      else if (estimated) to += " (its time estimated)";
+      if (!to.empty()) pins[{k->b()->index(), to_end}] = to;
     }
   std::vector<std::int32_t> parent(intervals.size(), -1);
   for (std::uint32_t i = 0; i < intervals.size(); ++i)
@@ -177,6 +210,7 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
       for (std::uint32_t x : *children) parent[x] = std::int32_t(i);
   // Pinned itself, or the first (for an end, the last) of a group that is.
   auto pinned = [&](std::uint32_t interval, bool end) -> std::string {
+    if (const auto held = authored.find(interval); held != authored.end() && !end) std::tie(interval, end) = held->second;
     auto edge = [&](std::uint32_t i) { return end ? solved->Get(i)->end() : solved->Get(i)->start(); };
     for (std::int32_t i = std::int32_t(interval); i >= 0 && edge(std::uint32_t(i)) == edge(interval); i = parent[std::size_t(i)])
       if (const auto p = pins.find({std::uint32_t(i), end}); p != pins.end()) return p->second;
@@ -247,8 +281,8 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   const bool spoken = speech.has_words();
 
   std::vector<std::vector<std::string>> texts(out.frames.size());
-  in_parallel(out.frames.size(), [] { return 0; }, [&](std::size_t k, int) {
-    texts[k] = texts_on_screen(e, evaluator.evaluate(grid.frame_start(out.frames[k])));
+  in_parallel(out.frames.size(), [&] { return Ink(evaluator, *pkg.composition()); }, [&](std::size_t k, Ink& ink) {
+    texts[k] = texts_on_screen(e, evaluator.evaluate(grid.frame_start(out.frames[k])), ink);
   });
 
   std::string& md = out.markdown;
@@ -281,7 +315,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   }
 
   md += "\n## Actions\n\n";
-  if (spoken) md += "A word in quotes is one the script pinned the action to; *during* names the word being said as it starts." +
+  if (spoken) md += "A word in quotes is one the script pinned the action to, or one of several that begin in its frame; *during* names the word being said as it starts." +
                     std::string(speech.measured() ? "" : " The words' times are estimated, so an action pinned to one moves when the audio is made.") + "\n\n";
   md += "| frame | time | lasts | action | line | changes |" + std::string(spoken ? " word |" : "") + "\n|--:|--:|--:|---|---|---|" +
         (spoken ? "---|" : "") + "\n";

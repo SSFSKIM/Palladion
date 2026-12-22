@@ -96,6 +96,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -513,8 +514,10 @@ class Runner:
         """`<stem>.storyboard.md`, and the pictures it speaks of, twelve cells a page. An earlier
         run's pages go first: a shorter scene would leave its last ones behind."""
         text = out / f"{package.stem}.storyboard.md"
-        for old in out.glob(f"{package.stem}.storyboard.*.png*"):
-            old.unlink()
+        pages = re.compile(re.escape(package.stem) + r"\.storyboard\.[0-9]+\.png(\.json)?")
+        for old in list(out.glob("*")):  # the stem as it is: it may hold what a glob reads
+            if pages.fullmatch(old.name) and old.is_file() and not old.is_symlink():
+                old.unlink()
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(text))
         ph = b.CreateString(self.package_hash)

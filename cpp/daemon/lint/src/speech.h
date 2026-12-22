@@ -57,27 +57,30 @@ struct Speech {
     return std::any_of(clips.begin(), clips.end(), [](const Clip& c) { return c.measured; });
   }
 
-  // The words that begin in [from, to), as written.
+  // The words that begin in [from, to), in the order of the text and as written there. Their times
+  // need not ascend.
   std::string between(std::int64_t from, std::int64_t to) const {
     std::string out;
     for (const Clip& c : clips) {
-      const auto a = std::partition_point(c.words.begin(), c.words.end(), [&](const Word& w) { return w.t0 < from; });
-      const auto b = std::partition_point(a, c.words.end(), [&](const Word& w) { return w.t0 < to; });
-      if (a == b) continue;
-      std::string_view said = c.text.substr(a->from, std::prev(b)->to - a->from);
-      while (!said.empty() && (said.back() == ' ' || said.back() == '\n')) said.remove_suffix(1);
-      (out += out.empty() ? "" : " ") += said;
+      auto in = [&](const Word& w) { return w.t0 >= from && w.t0 < to; };
+      for (auto a = std::find_if(c.words.begin(), c.words.end(), in); a != c.words.end();) {
+        const auto b = std::find_if_not(a, c.words.end(), in);
+        std::string_view said = c.text.substr(a->from, std::prev(b)->to - a->from);
+        while (!said.empty() && (said.back() == ' ' || said.back() == '\n')) said.remove_suffix(1);
+        (out += out.empty() ? "" : " ") += said;
+        a = std::find_if(b, c.words.end(), in);
+      }
     }
     return out;
   }
 
-  // The word being said at `t`, or none.
+  // The word being said at `t`, of several the one begun last, or none.
   const Word* at(std::int64_t t) const {
-    for (const Clip& c : clips) {
-      const auto after = std::partition_point(c.words.begin(), c.words.end(), [&](const Word& w) { return w.t0 <= t; });
-      if (after != c.words.begin() && t < std::prev(after)->t1) return &*std::prev(after);
-    }
-    return nullptr;
+    const Word* out = nullptr;
+    for (const Clip& c : clips)
+      for (const Word& w : c.words)
+        if (w.t0 <= t && t < w.t1 && (!out || w.t0 >= out->t0)) out = &w;
+    return out;
   }
 };
 

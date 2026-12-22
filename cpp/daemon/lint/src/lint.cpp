@@ -277,21 +277,21 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
   if (c.generated())  // a video plays: no node of the scene shows it
     for (const S::GeneratedClip* g : *c.generated())
       busy.emplace_back(grid.frame_start(solved.Get(g->interval())->start()), grid.frame_start(solved.Get(g->interval())->end()));
+  const std::int64_t end = grid.frame_start(evaluator.duration());
+  busy.emplace_back(end, end);
   std::sort(busy.begin(), busy.end());
 
-  const std::int64_t end = grid.frame_start(evaluator.duration());
   auto report = [&](std::int64_t from, std::int64_t to) {
     if (eval::FrameGrid::seconds(to - from) < kDeadAir || to >= end) return;
     const S::Clip* before = nullptr;
     const S::Track* on = nullptr;
-    std::int64_t latest = -1;
+    const std::int64_t first = grid.frame_at(from), last = grid.frame_at(to - 1);
+    std::int64_t latest = -1;  // before the last frame: a change that starts there shows from the next one
     if (c.tracks())
       for (const S::Track* t : *c.tracks())
         if (t->clips())
           for (const S::Clip* k : *t->clips())
-            if (const std::int64_t e = grid.frame_start(solved.Get(k->interval())->end()); e < to && e > latest)
-              latest = e, before = k, on = t;
-    const std::int64_t first = grid.frame_at(from), last = grid.frame_at(to - 1);
+            if (const std::int64_t e = solved.Get(k->interval())->end(); e < last && e > latest) latest = e, before = k, on = t;
     ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code("DEAD_AIR"),
                                         "nothing on screen changes and no word is spoken for " + seconds(eval::FrameGrid::seconds(to - from)) +
                                             " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")");
@@ -305,16 +305,13 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
       d.line = p->line();
     }
   };
-  for (const Stretch& s : stills(package, evaluator, kDeadAir)) {
-    std::int64_t from = grid.frame_start(s.first);
-    const std::int64_t to = grid.frame_start(s.last + 1);
-    for (const auto& [a, b] : busy) {
-      if (b <= from) continue;
-      if (a >= to) break;
-      if (a > from) report(from, a);
-      from = std::max(from, b);
-    }
-    if (from < to) report(from, to);
+  // The picture is looked at only in a silence long enough to matter.
+  std::int64_t from = 0;
+  for (const auto& [a, b] : busy) {
+    if (const std::int64_t to = std::min(a, end); eval::FrameGrid::seconds(to - from) >= kDeadAir)
+      for (const Stretch& s : stills(package, evaluator, {grid.frame_at(from), grid.frame_at(to - 1)}, kDeadAir))
+        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)));
+    from = std::max(from, b);
   }
 }
 

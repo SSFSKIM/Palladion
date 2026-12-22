@@ -52,3 +52,16 @@ def test_a_page_for_each_twelve_frames(tmp_path, monkeypatch, count, pages):
     assert [s[2] for s in sheets] == [1 + 12 * k for k in range(len(pages))] and all(s[3] for s in sheets)
     assert [s[0] for s in sheets] == [str(tmp_path / f"scene.storyboard.{k + 1}.png") for k in range(len(pages))]
     assert not (tmp_path / "scene.storyboard.9.png").exists() and (tmp_path / "scene.sheet.png").exists()
+
+
+def test_only_an_earlier_runs_pages_are_cleared(tmp_path, monkeypatch):
+    gone = ["a[b].storyboard.3.png", "a[b].storyboard.3.png.json", "a[b].storyboard.12.png"]
+    kept = ["a[b].storyboard.png", "a[b].storyboard.x.png", "a[b].storyboard.3.png.bak", "a[b].storyboard.3x.png",
+            "ab.storyboard.3.png"]  # the last is what a glob would read the stem as
+    for name in gone + kept:
+        (tmp_path / name).write_bytes(b"an earlier file")
+    (tmp_path / "a[b].storyboard.4.png").mkdir()
+    r = runner.Runner(out=tmp_path, stem="a[b]", project=tmp_path)
+    monkeypatch.setattr(r, "_job", lambda *a, **k: (_reply("StoryboardReply"), 0.1))
+    assert r.storyboard(tmp_path / "a[b].pldn", tmp_path, "preview", (0, 0))
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([*kept, "a[b].storyboard.4.png"])

@@ -569,6 +569,73 @@ TEST(Lint, AShortPauseASceneWithoutSpeechAndAMovingOneAreNotDeadAir) {
   EXPECT_NE(et::messages(quiet(7.8)), "");
 }
 
+// A square, and a dot shown only in the frames [from, from + length) of ten seconds, in which "Half" is
+// said in the first and nothing after.
+ir::Diagnostics blink(std::int64_t from, std::int64_t length) {
+  et::Package p;
+  shape(p, 0, 0, 1, 1);
+  const std::uint32_t dot = shape(p, -3, 0, 0.2, 0.2);
+  const std::uint32_t before = p.frames(from), on = p.frames(length), after = p.frames(10 * kSecond - from - length);
+  const std::uint32_t voice = p.frames(3 * kSecond, "voice");
+  p.t().root = p.par({p.seq({before, on, after}), p.seq({voice, p.frames(7 * kSecond)})});
+  p.base(dot, P::Visible, constant({0}));
+  p.tween(dot, P::Visible, on, constant({1}), constant({1}));
+  p.tween(dot, P::Visible, after, constant({0}), constant({0}));
+  lint::test::narrate(p, voice, true);
+  p.pkg->composition->narrations[0]->words.resize(1);  // to 1 s
+  return lint_of(p);
+}
+
+TEST(Lint, DeadAirIsMeasuredToTheFrame) {
+  // Four seconds to the frame, wherever it lies between two instants looked at; and one frame less.
+  for (std::int64_t from = 61; from < 67; ++from) {
+    const ir::Diagnostics d = blink(from, 240);
+    ASSERT_EQ(codes(d), "DEAD_AIR") << from;
+    EXPECT_NE(d.items()[0].message.find("for 4.0 s (frames " + std::to_string(from) + " to " + std::to_string(from + 239) + ")"),
+              std::string::npos) << d.items()[0].message;
+    EXPECT_EQ(codes(blink(from, 239)), "");
+  }
+}
+
+TEST(Lint, AFlashBetweenTwoInstantsBreaksDeadAir) {
+  EXPECT_EQ(codes(blink(361, 3)), "DEAD_AIR");  // five seconds before it, and what follows is the close
+  EXPECT_EQ(codes(quiet(9, [](et::Package& p) {  // 2.7 s on either side
+    const std::uint32_t dot = shape(p, -3, 0, 0.2, 0.2), wait = p.frames(373), flash = p.frames(3), rest = p.elastic(0);
+    p.t().intervals[p.t().root]->children.push_back(p.seq({wait, flash, rest}));
+    p.tween(dot, P::Opacity, flash, constant({0.5}), constant({0.5}));
+    p.tween(dot, P::Opacity, rest, constant({1}), constant({1}));
+  })), "");
+}
+
+TEST(Lint, WhatChangesOutsideTheFrameDoesNotBreakDeadAir) {
+  // A dot 0.2 wide at 7.3 begins at 7.2, and the frame ends at 7.11; its stroke may reach in.
+  auto beside = [](double stroke) {
+    return codes(quiet(9, [&](et::Package& p) {
+      const std::uint32_t dot = p.path(0, box(0.2, 0.2)), wait = p.frames(6 * kSecond), blink = p.frames(12), rest = p.elastic(0);
+      p.base(dot, P::Translation, constant({7.3, 0, 0}));
+      p.base(dot, P::FillOpacity, constant({1}));
+      p.base(dot, P::StrokeWidth, constant({stroke}));
+      p.base(dot, P::StrokeOpacity, constant({1}));
+      p.t().intervals[p.t().root]->children.push_back(p.seq({wait, blink, rest}));
+      p.tween(dot, P::Opacity, blink, constant({1}), constant({0.5}));
+    }));
+  };
+  EXPECT_EQ(beside(0), "DEAD_AIR OFF_FRAME");
+  EXPECT_EQ(beside(0.3), "");
+}
+
+TEST(Lint, DeadAirIsToldOfTheActionBeforeItNotOfTheOneThatEndsIt) {
+  const ir::Diagnostics d = quiet(9, [](et::Package& p) {  // a dot fades in from frame 540: shown there, first seen at 541
+    const std::uint32_t dot = shape(p, -3, 0, 0.2, 0.2), wait = p.frames(540), presence = p.frames(0, "presence");
+    p.t().intervals[p.t().root]->children.push_back(p.seq({wait, presence, p.elastic(0)}));
+    p.t().intervals[presence]->provenance = et::at_line(50);
+    p.base(dot, P::Opacity, constant({0}));
+    p.tween(dot, P::Visible, presence, constant({1}), constant({1}));
+  });
+  ASSERT_EQ(codes(d).find("DEAD_AIR"), 0u) << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 40u);
+}
+
 TEST(Moments, EveryRestOnceAndABuildUpOnlyWhenComplete) {
   et::Package p;  // a, then b beside it, then both leave as c comes: two pictures
   const std::uint32_t a = shape(p, -2, 0, 1, 1), b = shape(p, 0, 0, 1, 1), c = shape(p, 2, 0, 1, 1);

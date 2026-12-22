@@ -4,7 +4,8 @@
 // - Pictures: a row per settled frame (moments.h), which is a cell of the sheets: the time since
 //   the cell before and the words spoken in it (package.fbs NarrationClip), and the texts that came
 //   on screen and went, as displayed: a live number's chosen digits, the text a finished morph has
-//   become. A text partly shown is marked `(part)`, a morph under way `(changing)`.
+//   become. A text partly shown is marked `(part)`, a morph under way `(changing)`; one outside the
+//   frame, or wholly under a later opaque fill, is not on screen.
 // - Actions: a row per action of the timeline in time order: when, how long, what the script calls
 //   it, its source line, the elements it changes, and the spoken word the script pinned it to.
 // - Findings: lint's (lint.h), each with the cells in its time, or none when no cell falls in it.
