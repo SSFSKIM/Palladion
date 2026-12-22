@@ -4,7 +4,10 @@
 // L2. An instance is a function of the plan and of what the plan must not see: the stream data's sizes (each
 //     implementation's `sizes`, which may count from the frame its node belongs to), the resolver's answer per product
 //     the plan stores Shared (read it; produce it here and publish it; produce it here and keep it), the capacity
-//     table, and the chooser's pick per identity group among the members whose needs hold on the device. The extent is
+//     table, and the chooser's pick per identity group among the members whose needs hold on the device and that fit
+//     the frame (Executable::fits, asked when the walk first needs the node, before the resolver is asked for its
+//     product, so on a hit too). Where no member fits, a stored product or a fused form that fits still serves the
+//     node, and a unit that has to produce it refuses the frame by name (DispatchBound). The extent is
 //     the preset's output size (PresetSettings.output_width and output_height, in the preset key), the same for every
 //     frame of the preset. A hit, a miss that publishes and a miss that keeps are one plan and three instances. An
 //     instance is one or more units, each a pass graph with its bindings, its reservation, its CPU work, its record
@@ -36,10 +39,10 @@
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
-//     recycled group (Recycling) no pass of a product's work is taken before every use of the group's previous product
-//     has been, and a reader in a run of one is emitted a step at a time (each template's bands before the next's), so
-//     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
-//     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
+//     recycled group (Recycling) no pass of a product's work is taken before every use of the batch before its own has
+//     been (a batch: the products its reader's passes read together), and a reader in a run of one is emitted a step at
+//     a time (each template's bands before the next's), so the rule never meets the band order; a unit that cannot be
+//     ordered so declines the group by name and is ordered without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     A reader that states what it may read of an input (Executable::input_region) has that rectangle granted to the
 //     input's producer (RecordContext::needed) where the input is a recycled product whose producer writes no ids. The
 //     grant is made after every check that can still decline a group, and is never changed: a
@@ -86,6 +89,9 @@
 //     except for writes by works with a judgment at or beyond the cutoff and their transitive dependents. This
 //     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
 //     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
+//     It keeps the picks and takes exactly the matches of the attempts before it over every node they lowered, and so
+//     asks nothing of the products those matches elide (retry, below). There is no retry for a judge that found more
+//     than its executable promised (Judgement::exceeded): the frame ends by name, a Defect (Verdict::broken_fit).
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
 //     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
@@ -106,7 +112,8 @@
 //     pass above the bound at its finest cut lowers one over-bound chunk per finest unit, on every class, recorded
 //     (PassCut::over, Instance::over_bound_chunks, the print and a named report); a compute dispatch above its class's
 //     hard ceiling (hard_dispatch_ns, registry.h) is refused by name (Refusal::Kind::DispatchBound: cured only by a
-//     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job). A
+//     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job), and
+//     as a Defect where its executable had said it fits (Executable::fits). A
 //     pass with no estimate is reported (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps),
 //     which graph-check compares with its timestamps.
 #pragma once
@@ -151,6 +158,9 @@ struct ProductRequest {
   /// Its place is read at an offset, so other frames' graphs likely read it too (a host node a neighbour reads).
   bool place_read = false;
   std::int32_t frame = 0;  // the frame of its node, as an offset from this frame
+  /// Kept, it would be elided: a match that fits (Executable::fits) and that no answer so far rules out covers it, were
+  /// every product not yet asked for kept too. Published, it is made by its node's own work and that match is not taken.
+  bool elidable = false;
 };
 struct Resolution {
   Answer answer = Answer::Keep;
@@ -176,8 +186,8 @@ class Resolver {
 };
 
 /// Which member of an identity group runs (the plan holds the fragment of every member registered for the class). It is
-/// handed the members whose needs hold on the device (ResolvedPreset::runnable), in registration order. Bytes are equal
-/// whichever.
+/// handed the members whose needs hold on the device (ResolvedPreset::runnable) and that fit the frame
+/// (Executable::fits), in registration order, where that leaves it a choice. Bytes are equal whichever.
 class Chooser {
  public:
   virtual ~Chooser() = default;
@@ -555,15 +565,24 @@ struct StreamWrite {
 };
 
 /// What a unit did with the main products its works declare recyclable (Fragment::recyclable). A group is the declared
-/// products one work reads through one list port, in element order (a shutter's views, read by its fold a step at a
+/// products one work reads through one list port, in element order (a shutter's views, read by its fold a few at a
 /// time). A group is recycled when every product in it is private with that one reader, written whole first by its own
-/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged: L4 then takes no
-/// pass of a product's work before every use of the product before it in the group (L4's recycling rule), so that
-/// product is dead before the next is written, and reuse gives it that product's storage. Its slots are then never kept,
-/// so a retry carries nothing of them. Each declared product that is not recycled is named in `declined`, with why.
+/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged.
+///
+/// Its products then go in batches, consecutive in element order: two neighbours are in one batch where a use of the
+/// first or of one before it waits, through the unit's dependencies, on the work of the second or of one after it (one
+/// pass reading both; a table of every product written by the first pass, which makes one batch of them all). L4 takes
+/// no pass of a batch's work before every use of the batch before it (L4's recycling rule), so those products are dead
+/// before the next are written, and reuse gives them that storage: a group holds its largest batch at a time. Its slots
+/// are never kept, so a retry carries nothing of them. A group of several products that is one batch would only lose
+/// that, so it is recycled only where its reader states less than the whole of one of them (Executable::input_region),
+/// for the grant. Each declared product that is not recycled is named in `declined`, with why.
 struct Recycling {
   std::uint32_t views = 0;   // declared products recycled
   std::uint32_t groups = 0;  // the groups they are in
+  std::uint32_t largest = 1; // the most products a recycled group holds at a time
+  std::string batches;       // empty where that is 1; else each group with a larger batch: its batches, and the use that
+                             // holds its largest together
   std::string declined;      // empty where every declared product was recycled; else each one that was not, and why
 };
 
@@ -629,12 +648,13 @@ struct Unit {
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
-/// a unit of the instance would bind has one (`asked`, or `carried`); one under a read has none. With `offset_read` it
+/// a unit of the instance would bind has one (`asked`, `carried` or `held`); one under a read has none. With `offset_read` it
 /// is N4's list of products another frame of the job wants, in constant time per product.
 struct ProductAnswer {
   bool asked = false;
   Answer answer = Answer::Keep;
   bool carried = false;      // a retry: kept by a unit of the previous instance and carried; answered keep, not asked
+  bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
@@ -649,7 +669,15 @@ struct Instance {
   std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
-  std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
+  std::vector<std::uint32_t> picks;    // per canonical node: the plan's member picked, in this attempt or an earlier one (0: none)
+  /// Per canonical node, what the frame's attempts so far, this one included, settled, which a retry holds to (retry).
+  struct Settled {
+    bool picked = false;      // its member (`picks`), among those that fit
+    bool ran = false;         // an attempt lowered a work that makes its main product or elides it: `chain`'s
+    std::int32_t chain = -1;  // the plan's match; -1: its own work
+    bool operator==(const Settled&) const = default;
+  };
+  std::vector<Settled> settled;
   std::vector<CapacityId> capacities;
   /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or a pass on a class other
   /// than apple_tile, with no estimate; and each pass over dispatch_ns at the finest cut its axis allows, below its
@@ -661,7 +689,8 @@ struct Instance {
   /// Printed where nonzero.
   std::uint32_t over_bound_chunks = 0;
   /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
-  /// the class default where the tuning is absent); 0 where none is held. Not printed.
+  /// the class default where the tuning is absent), or its device's hard ceiling where that is smaller (held_dispatch_ns);
+  /// 0 where neither holds one. Not printed.
   std::uint64_t dispatch_bound_ps = 0;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
@@ -687,6 +716,13 @@ struct Instantiated {
 };
 
 Instantiated instantiate(const InstanceContext& ctx);
+
+/// The keys of the products of `shared` storage that some match of the plan elides where it is taken, in the plan's order
+/// of products: each is ProductRequest::key of that product, by the same function. A product outside it is never
+/// `elidable`; one inside it is, in a frame whose fits and answers leave such a match open. The plan's alone: neither
+/// what fits nor any answer narrows it. `canonical` is the graph's, as InstanceContext's.
+std::vector<ir::Hash> elidable_keys(const Graph& graph, const Canonical& canonical, const Plan& plan,
+                                    const ResolvedPreset& preset, const ir::Hash& render_epoch);
 
 /// The L5 checks on one unit (instantiate runs them on every unit): "" or "L5.<check>: ...".
 std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
@@ -754,6 +790,17 @@ struct Verdict {
   /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
   bool stray = false;
   std::uint32_t stray_work = 0, stray_capacity = 0;
+  /// A judge found more than its executable promised (Judgement::exceeded): the first such report of the segment, by its
+  /// work (Instance::works), the figure's name and both values, `reported` a lower bound. It sets `retry`, and `reject`
+  /// as an overflow would, and leaves the verdict no demands (`count` 0). retry() refuses the frame for it by name, typed
+  /// Defect, before it reads any demand or a stray report of any unit or segment. None of the frame's demands is worth
+  /// learning then: a caller that reads verdicts itself looks for this one first, in all of them.
+  struct BrokenFit {
+    std::uint32_t work = 0;
+    const char* what = "";
+    std::uint64_t promised = 0, reported = 0;
+  };
+  std::optional<BrokenFit> broken_fit;
 };
 
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
@@ -761,7 +808,7 @@ struct Verdict {
 /// every later segment of every frame waits behind it: pure, non-blocking, no lock of its own, no throw, no allocation
 /// (the layer's readback is its one call out). A segment that is not judged is accepted. Every capacity a segment's
 /// judges can report has a place in the verdict (the lowering refuses a unit where they could not: L5.readback), so a
-/// demand is never dropped. N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
+/// demand is never dropped (but where a judge reports a wrong promise, whose segment gives none: broken_fit). N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
 /// reject, it does not give the frame's surface and retries (`retry`, whose Frame::grow is the Admitting role's, once
 /// the hook has returned: when an Owner's `wait(serial)` returns, every onSegment hook and every onDone of that serial and of earlier ones has returned;
 /// onComplete callbacks of that serial run after the waiters wake, and N3 registers none).
@@ -785,8 +832,13 @@ std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 
 /// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with
 /// its accepted products carried whole (L7) and every demand used for new production; a unit with no cutoff is
-/// done and gone. The resolver is asked again for every product the new units read or publish. Every demand is also
+/// done and gone. What is carried, a main product or ids, is not made again. The resolver is asked again for every product the new units read or publish. Every demand is also
 /// in Instance::demands, for the caller to learn into its table.
+/// A frame's stream regions are keyed by node and slot, and another member or fused form could want other bytes under
+/// the same key. So a retry keeps every pick an earlier attempt made, and of the nodes an attempt lowered it takes
+/// exactly the matches that attempt took: no other match over any of them, and no question to the resolver for a product
+/// those matches elide. A node no attempt lowered (it lay under a product that is no longer stored) is picked and
+/// matched as in a fresh instance. Neither a chooser nor a fit check is asked again of what is settled.
 Instantiated retry(const Instance& previous, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx);
 
 }  // namespace palladion::graph

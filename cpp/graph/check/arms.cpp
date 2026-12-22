@@ -667,6 +667,43 @@ void identity_arm(const Exec& ex) {
             0u);
 }
 
+void fit_arm(const Exec& base) {
+  Registry reg(*(base.registry ? base.registry : world()));
+  register_fit(reg);
+  Exec ex = base;
+  ex.registry = reg.freeze();
+  std::string error;
+  ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const auto graph = [](std::optional<std::uint32_t> load) {
+    return [load](const RegistrySnapshot& r) {
+      GraphBuilder b(r);
+      const NodeRef src = b.add("g.source", {Value::u32(3)});
+      const NodeRef field = load ? b.add("g.fit", {Value::u32(9), Value::u32(*load)}) : b.add("g.field", {Value::u32(9)});
+      encode(b, b.add("g.tag", {}, {{Input::of(src)}, {Input::of(field)}}));
+      return b.build();
+    };
+  };
+  const Outcome plain = go(ex, run("fit.field", graph(std::nullopt)));
+  const auto* want = picture(plain, "fit.field");
+  const std::uint64_t ceiling_ns = hard_dispatch_ns(ex.device->deviceClass(), ex.device->facts());
+  const std::uint64_t limit_ps = ceiling_ns ? ceiling_ns * 1000 : kFitOwnPs;
+  const std::uint32_t most = std::uint32_t((limit_ps - placeholder_cost().fixed.value() / 1000) / kFitLoadPs);
+  ASSERT_GT(most, 1u);
+  for (const std::uint32_t load : {1u, most - 1, most, most + 1, ~0u})
+    for (const std::uint32_t pick : {0u, 1u}) {
+      const std::string name = "fit.load" + std::to_string(load) + ".pick" + std::to_string(pick);
+      SCOPED_TRACE(name);
+      const Outcome o = go(ex, run(name, graph(load), {}, pick));
+      EXPECT_FALSE(o.refusal) << o.refused_kind;
+      const bool on_gpu = load <= most && pick == 0;
+      EXPECT_EQ(o.uses("g.fit.gpu"), on_gpu);
+      EXPECT_EQ(o.uses("g.fit.cpu"), !on_gpu);
+      const auto* got = picture(o, name);
+      if (ex.kernels && want && got) EXPECT_EQ(differing(*want, *got), 0u) << "the members differ";
+    }
+}
+
 void roots_arm(const Exec& ex) {
   const Outcomes o = go_all(ex, roots_runs());
   const std::vector<std::uint8_t>* first = nullptr;
