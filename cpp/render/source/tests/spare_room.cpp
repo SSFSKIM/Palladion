@@ -230,11 +230,12 @@ class Film {
     require(engine.failure(1) == loop::Failure::None, engine.failureText(1));
     require(!device.errorCount(), "GPU errors");
     out.frame = sum / count;
-    std::string folds;
+    std::string folds, again;
     for (const std::string& id : out.folds) folds += " " + id;
-    std::printf("spare arm=%s frames=%u again=%zu fps=%.3f frame_B=%llu most_B=%llu held_B=%llu folds=%s\n", arm.name, count,
+    for (const U pos : out.again) again += (again.empty() ? "" : ",") + std::to_string(pos);
+    std::printf("spare arm=%s frames=%u again=%zu fps=%.3f frame_B=%llu most_B=%llu held_B=%llu folds=%s at=%s\n", arm.name, count,
                 out.again.size(), out.fps, (unsigned long long)out.frame, (unsigned long long)out.most,
-                (unsigned long long)out.held, folds.c_str() + !folds.empty());
+                (unsigned long long)out.held, folds.c_str() + !folds.empty(), again.c_str());
     std::fflush(stdout);
     return out;
   }
