@@ -36,6 +36,7 @@ class Clock:
 
     def sleep(self, s: float) -> None:
         self.t += s
+        assert self.t < 1_800_000_000 + 86400, "the queue waits for ever"
         for x in [x for x in self.due if x[0] <= self.t]:
             self.due.remove(x)
             x[1]()

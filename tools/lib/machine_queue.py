@@ -177,6 +177,7 @@ class Queue:
             fcntl.flock(f, fcntl.LOCK_EX)  # before it has its name: a ticket seen unlocked is a dead one
             f.write(json.dumps(who.said()))
             f.flush()
+            os.utime(tmp, (self.now(), self.now()))  # when it last looked (`waiting`)
             tmp.rename(self.q / name)
             try:
                 yield name
