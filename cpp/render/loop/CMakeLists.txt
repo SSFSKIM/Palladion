@@ -203,10 +203,10 @@ pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp
        pld_gpu_testkit LABELS gpu)
 target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)
+# Both GPU tests here open their device with validation, and Metal reads its switches when the process starts.
+set(_pld_loop_metal_validation "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 if(APPLE)
-  # The testkit opens its device with validation, and Metal reads its switches when the process starts.
-  set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+  set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
 endif()
 
 # The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
@@ -216,3 +216,6 @@ pld_test(pld_loop_output_baseline_test SOURCES tests/output_baseline_test.cpp
   DEPS pld_loop_outputs pld_loop_output_reference pld_media LABELS gpu)
 target_include_directories(pld_loop_output_baseline_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/media/src")
 target_compile_options(pld_loop_output_baseline_test PRIVATE ${_pld_loop_prefix_map})
+if(APPLE)
+  set_tests_properties(pld_loop_output_baseline_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
+endif()
