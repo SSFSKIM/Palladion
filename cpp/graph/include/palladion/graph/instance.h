@@ -38,7 +38,8 @@
 //     (Resolution::own_unit), has a recording of its own (a Producer unit) on a frame of its own, holding the
 //     publishing node and every ancestor whose product is neither published nor read; it comes before every unit that
 //     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit.
-//     Inside a unit the passes take a deterministic topological order of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
+//     Inside a unit the passes take a deterministic topological order of their slots' dependencies: work that no judged
+//     point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
@@ -746,7 +747,8 @@ struct Instantiated {
   /// The refusal's type, by which the loop routes it; none on success, and on a refusal of none of the kinds (the
   /// caller's own wiring: a context lacking a field or mismatched with its plan, pipelines not warmed for it, the
   /// resolver's or chooser's answer out of contract (a Read whose split does not describe its product, a product to
-  /// publish into other than the request's, one published with no unit of its own that the frame's cannot host), a root with no surface bound; a frame past the slot key's room).
+  /// publish into other than the request's, one published with no unit of its own that the frame's cannot host), a root
+  /// with no surface bound; a frame past the slot key's room).
   std::optional<Refusal> refusal;
 };
 
