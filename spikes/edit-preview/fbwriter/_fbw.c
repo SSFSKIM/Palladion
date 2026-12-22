@@ -154,9 +154,10 @@ static PyObject *B_new(PyTypeObject *t, PyObject *a, PyObject *k) {
 static void B_del(B *b) { PyMem_Free(b->buf); PyMem_Free(b->cur); for (size_t i = 0; i < b->vcap; i++) PyMem_Free(b->vts[i].v); PyMem_Free(b->vts); Py_TYPE(b)->tp_free(b); }
 static PyTypeObject BT = {PyVarObject_HEAD_INIT(NULL, 0).tp_name = "_fbw.Builder", .tp_basicsize = sizeof(B), .tp_flags = Py_TPFLAGS_DEFAULT, .tp_new = B_new, .tp_dealloc = (destructor)B_del, .tp_methods = Bm};
 // Fn(kind, slot_or_count, default, align): a generated function
-typedef struct { PyObject_HEAD vectorcallfunc vc; int k, s, al; V d; } Fn;
+typedef struct { PyObject_HEAD vectorcallfunc vc; int k, s, al; V d; PyObject *py; } Fn;  // py: the generated function, for a Python builder
 static PyObject *fn_call(PyObject *self, PyObject *const *a, size_t nf, PyObject *kw) {
   Fn *f = (Fn *)self; B *b = (B *)a[0]; Py_ssize_t n = PyVectorcall_NARGS(nf);
+  if (n >= 1 && !Py_IS_TYPE(a[0], &BT) && f->py) return PyObject_Vectorcall(f->py, a, nf, kw);
   if (n < 1 || !Py_IS_TYPE(a[0], &BT) || kw || n < 1 + (f->k != OBJ && f->k != END)) return PyErr_Format(PyExc_TypeError, "a field function takes a _fbw.Builder and a value");
   if (f->k <= F64) return ret(slot(b, f->k, f->s, a[1], f->d));
   switch (f->k) {
@@ -168,9 +169,9 @@ static PyObject *fn_call(PyObject *self, PyObject *const *a, size_t nf, PyObject
   }
 }
 static PyObject *Fn_new(PyTypeObject *t, PyObject *a, PyObject *k) {
-  int kind, s = 0, al = 0; PyObject *d = NULL; if (!PyArg_ParseTuple(a, "i|iOi", &kind, &s, &d, &al)) return NULL;
-  Fn *f = (Fn *)t->tp_alloc(t, 0); f->vc = fn_call; f->k = kind; f->s = s; f->al = al; f->d.u = 0;
-  if (d && kind <= F64 && conv(kind, d, &f->d)) { Py_DECREF(f); return NULL; }
+  int kind, s = 0, al = 0; PyObject *d = NULL, *py = NULL; if (!PyArg_ParseTuple(a, "i|iOiO", &kind, &s, &d, &al, &py)) return NULL;
+  Fn *f = (Fn *)t->tp_alloc(t, 0); f->vc = fn_call; f->k = kind; f->s = s; f->al = al; f->d.u = 0; f->py = Py_XNewRef(py);
+  if (d && d != Py_None && kind <= F64 && conv(kind, d, &f->d)) { Py_DECREF(f); return NULL; }
   return (PyObject *)f;
 }
 static PyMemberDef Fm[] = {{"__vectorcalloffset__", T_PYSSIZET, offsetof(Fn, vc), READONLY}, {0}};

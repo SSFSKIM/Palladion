@@ -10,6 +10,7 @@ os.environ.update(PALLADION_RUNTIME_DIR=str(work/"rt"), PALLADION_CACHE_DIR=str(
 stagedir = work/f"s{os.getpid()}"; stagedir.mkdir(); dest = E.stage(name, stagedir)[0]
 import palladion, palladion.runner as R, palladion.expr as X
 import fbw; fbw.install()
+if os.environ.get("EXPR"): fbw.install_expr()
 if "pre" in sys.argv[3:]:  # preload what the scenes load on first use, from an earlier run's list
     import importlib
     for m in json.loads((work/"late.json").read_text()): importlib.import_module(m)
