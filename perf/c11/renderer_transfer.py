@@ -39,8 +39,12 @@ def _times(report):
     return result
 
 
-def _lengths(report):
-    return {k: (s["frames"], s["runs"]) for k, s in report["shots"].items()}
+def _videos(report):
+    return {k: {f: s[f] for f in ("frames", "runs", "package")} for k, s in report["shots"].items()}
+
+
+def _lengths(videos):
+    return {k: (v["frames"], v["runs"]) for k, v in videos.items()}
 
 
 def _two_costs(lengths, seconds):
@@ -61,11 +65,11 @@ def _two_costs(lengths, seconds):
 
 
 def forecast(tuning, targets):
-    """`targets`: {shot: (positions, runs of equal frames)}. Freeze this before any target is rendered on the device."""
-    lengths = _lengths(tuning)
+    """`targets`: {shot: {frames, runs, package}}, from a CPU build. Freeze this before a target is timed anywhere."""
+    lengths = _lengths(_videos(tuning))
     require(len(lengths) >= 3 and targets, "need three tuning shots and a target")
     require(not lengths.keys() & targets.keys(), "a target was tuned on")
-    result = dict(tuning=digest(tuning), targets={k: list(v) for k, v in targets.items()}, costs={}, sizes={},
+    result = dict(tuning=digest(tuning), targets=targets, costs={}, sizes={},
                   tuning_speedup={})
     for size, shots in _times(tuning).items():
         costs = {}
@@ -76,7 +80,7 @@ def forecast(tuning, targets):
         result["costs"][size] = costs
         result["tuning_speedup"][size] = costs["today"]["one_ratio"][0]/costs["core"]["one_ratio"][0]
         result["sizes"][size] = {shot: {rule: {r: n*costs[r][rule][0] + runs*costs[r][rule][1] for r in RENDERERS}
-                                        for rule in RULES} for shot, (n, runs) in targets.items()}
+                                        for rule in RULES} for shot, (n, runs) in _lengths(targets).items()}
     result["sha256"] = digest(result)
     return result
 
@@ -92,7 +96,7 @@ def score(frozen, report, origins):
     body = {k: v for k, v in frozen.items() if k != "sha256"}
     require(digest(body) == frozen["sha256"], "the forecast changed after it was frozen")
     require(report["shots"].keys() == frozen["targets"].keys(), "need every forecast shot and no other")
-    require(all(list(v) == frozen["targets"][k] for k, v in _lengths(report).items()), "another timeline")
+    require(_videos(report) == frozen["targets"], "another timeline or package")
     times = _times(report)
     require(times.keys() == frozen["sizes"].keys(), "need every forecast size")
     result = {}
@@ -133,7 +137,7 @@ def main():
     listing.add_argument("part", choices=("tuning", "untouched"))
     freeze = commands.add_parser("forecast")
     freeze.add_argument("tuning", type=Path, help="encoded.py's summary.json of the tuned shots")
-    freeze.add_argument("targets", type=Path, help="{shot: [positions, runs]}")
+    freeze.add_argument("targets", type=Path, help="inputs.json: {shot: {frames, runs, package}}")
     freeze.add_argument("output", type=Path)
     judge = commands.add_parser("score")
     judge.add_argument("forecast", type=Path)
