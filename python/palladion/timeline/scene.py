@@ -793,7 +793,7 @@ class Scene:
 
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
-                refuse_misfits([*self._handles, *self._timeline_handles()])
+                refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 return self._handed_over(arm, for_build=for_build, at=at)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()

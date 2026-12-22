@@ -246,13 +246,13 @@ class _Container(LayoutOwner):
         keep: list = []
         joining: list = []
         for m in members:
-            if not _relayout.is_one_object(m) or any(m is o for o, _ in keep) or any(m is o for o in joining):
+            if any(m is o for o, _ in keep) or any(m is o for o in joining):
                 continue
             g = next((g for o, g in before if o is m), None)
-            if g is None:
-                joining.append(m)
-            else:
+            if g is not None:  # a member that stays keeps its group, even with one piece left of it
                 keep.append((m, g))
+            elif _relayout.is_one_object(m):
+                joining.append(m)
         for m in joining:  # the whole batch, before anything is made
             self._check_one_owner(m)
         stale = [(o, g) for o, g in before if not any(o is k for k, _ in keep)]

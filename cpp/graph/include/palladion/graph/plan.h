@@ -30,7 +30,8 @@
 // would ignore that input and report nothing. Matches are ordered longest first, then by the lexically first id, then by the chain
 // whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match
 // holds and each of whose products of `shared` storage the resolver said to keep (and none of whose products a retry
-// carries). With no product of `shared` storage in any match, that is a function of the shape.
+// carries), and each of whose links that names a member (ChainLink::member) has that member picked for its node. With no
+// product of `shared` storage in any match and no member named, that is a function of the shape.
 //
 // Runs (L8). The plan also holds every run of regional nodes: a maximal chain of consecutive nodes, each of whose
 // group's members on the class declares itself regional (Executable::regional) and none of which writes Records (a
@@ -241,8 +242,11 @@ struct Refusal {
   enum class Kind : std::uint8_t {
     /// A unit's finest chunk exceeds what its class may run: a compute dispatch above its class's hard ceiling
     /// (hard_dispatch_ns) at the finest cut its axis allows, or on apple_tile a regional work in parts the time rule
-    /// would cut: cured only by a cut axis or another preset, never by a retry; the loop fails the position by name and
-    /// stops the job.
+    /// would cut; or a node that has to be produced and none of whose members says it fits (Executable::fits; the
+    /// figures are the first member's, 0 where it holds a limit of its own, which need be no dispatch's: the text names
+    /// it). Cured only by a cut axis or another preset, or, where the limit is a member's own, by a member that takes
+    /// the frame; never by a retry; the loop fails the position by name and stops the job. An executable that said it
+    /// fits is refused at the dispatch limits as a Defect, with the same figures.
     DispatchBound,
     /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
     Unsizable,

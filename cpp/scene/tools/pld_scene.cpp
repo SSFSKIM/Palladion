@@ -56,6 +56,9 @@
 //       each worker's memo counts (threads_cmd, below).
 //   pld-scene reruns <package> [--steps n] [--frames a:b]
 //       Per frame, the generator runs N1 makes (reruns_cmd, below).
+//   pld-scene runs <package> [--steps n] [--frames a:b]
+//       The runs of frames the opened scene proves equal (OpenedScene::runs) and what listing them costs, beside a
+//       proof per pair of neighbours (holds_between); exits 1 where the two differ. Untimed figures.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -206,6 +209,39 @@ std::optional<std::vector<std::int64_t>> frame_order(const Args& a, std::int64_t
     return std::nullopt;
   }
   return frames;
+}
+
+int runs_cmd(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) return std::fputs(messages(d).c_str(), stderr), 1;
+  auto [first, last] = frames_of(a);
+  if (last < 0) last = opened->duration();
+  using Clock = std::chrono::steady_clock;
+  const auto ms = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+  double listed = 1e300;
+  std::vector<scene::OpenedScene::Run> runs;
+  for (int k = 0; k < 5; ++k) {
+    const auto t = Clock::now();
+    runs = opened->runs(first, last, steps);
+    listed = std::min(listed, ms(t));
+  }
+  std::vector<scene::OpenedScene::Run> pairs;
+  const auto t = Clock::now();
+  for (std::int64_t f = first; f < last; ++f)
+    if (f > first && opened->holds_between(f - 1, f, steps))
+      ++pairs.back().length;
+    else
+      pairs.push_back({f, 1});
+  const double proved = ms(t);
+  std::int64_t longest = 0;
+  for (const auto& r : runs) longest = std::max(longest, r.length);
+  std::printf("{\"frames\": %lld, \"steps\": %u, \"runs\": %zu, \"longest\": %lld, \"list_ms\": %.4f, \"pairs_ms\": %.3f, "
+              "\"same\": %s}\n",
+              (long long)(last - first), steps, runs.size(), (long long)longest, listed, proved, runs == pairs ? "true" : "false");
+  return runs == pairs ? 0 : 1;
 }
 
 int verify(const Args& a) {
@@ -2013,7 +2049,7 @@ int view_forms(const Args& a) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|record-form|leaf-table|view-forms ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|runs|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -2032,9 +2068,10 @@ int main(int argc, char** argv) {
   else if (cmd == "cost") rc = cost(a);
   else if (cmd == "threads") rc = threads_cmd(a);
   else if (cmd == "reruns") rc = reruns_cmd(a);
+  else if (cmd == "runs") rc = runs_cmd(a);
   else if (cmd == "record-form") rc = record_form(a);
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
   else if (cmd == "view-forms") rc = view_forms(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|record-form|leaf-table|view-forms <package> ...\n");
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|runs|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }

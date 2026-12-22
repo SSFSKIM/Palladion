@@ -270,85 +270,68 @@ Grid fused_grid(std::uint64_t groups) {
 }
 
 std::span<const CostRow> cost_rows() {
-  // apple_tile, PROVISIONAL (not swept). The per-group term, from the mini's unvalidated every-frame Metal run at
-  // 8b672ae23: W-math took 27 s over 250 frames; all of it put on the 120 4K frames (which only overstates) is 225 ms
-  // a 4K frame; each frame's time holds at least three renders of the new chain (control, production, repeat), so
-  // 75 ms; over a 4K frame's 32,400 groups (60 x 540 wide tiles at width 64) that is 2.3 us a group. The performance
-  // record's mini takes (perf/baselines/c1-recomposition/takes/mini) give today's whole-frame GPU time at 1080p as
-  // 0.525 to 0.663 ms, under 0.08 us a group; it has no 4K figure for the 2D resolve. The larger, doubled and rounded
-  // up: 5 us a group. The fixed term, 100 us a dispatch, is generous (the 1080p figure would bound it lower). A chunk is
-  // one dispatch (the fused form, node.h's ResolveForm: its simple groups then its complex groups on one grid, a chunk past
-  // 65,535 groups being the dispatch's second grid row), so the row declares one (Cost::dispatches; the coordinator's
-  // ruling of 2026-12-16 that fused the two lists' dispatches, so a chunk records exactly what it declares). The
-  // comparison arm, ResolveForm::Separate, declares two over the same figures.
-  // The count terms, because the resolve runs every command of a tile for every pixel of it (tier0_resolve_common's
-  // loop), so a group's time grows with its commands and the data words they read, whatever its size: derived the same
-  // way, erring high, by putting the whole 75 ms on each term in turn over the lightest 4K W-math frame at width 64
-  // (pld-overlay2d-strips --estimate: 3,207 commands and 88,840 data words), doubled and rounded up: 2 x 75 ms / 3,207
-  // = 46.8 us, so 47 us a command, and 2 x 75 ms / 88,840 = 1.69 us, so 1.7 us a data word. They are on both lists'
-  // counts (kCommands, kDataWords), whose worst unit is the heaviest group of either list, so a chunk of e groups is
-  // charged min(total, e x that group's): a one-group chunk once, not the heaviest group of each list. Every term
-  // double-counts the same 75 ms. Provisional until the timed sweep's upper envelope, judged in an unvalidated timed
-  // run, calibrates it.
-  // These terms are about 100 times the real figures: the 75 ms a frame they start from is the wall time of a whole
-  // render, readback and comparison included, not GPU time (the perf record's whole 1080p frame is 0.66 ms of GPU
-  // time). No timed figure and no mixed-frame run reads them; they are a safe ceiling, and they cut a 4K W-math frame
-  // into about 10,800 chunks until the sweep (n4-2d-sweep) replaces them.
-  // The depth terms (kDepthThreadCommands, kDepthThreadDataWords: the heaviest tile's commands, which a thread's loop
-  // runs, and the most words one thread reads, 2 a MASK or ALPHA command over its column), because a dispatch costs at
-  // least its deepest thread whatever its group count. PROVISIONAL, from the single-group chunks (k = 1, 160x90) of
-  // the mini's unvalidated Metal sweep, run 20261215-035603-c12-n4-2d-mini-74e708e-64775 at 74e708ec8, their exact
-  // depths recounted by pld-overlay2d-strips --sweep-depth (none of the 17,798 lines refused; the log holds totals,
-  // so they agree in totals, not checked tile by tile), each depth class at the median of its chunks' medians. The
-  // base is width 8's empty group, dot at 21.7 us (width 64's reads 9.1). Solid n32 reads 20.5 / 25.0 us at width
-  // 64 / 8 (32 commands deep, no word), stripes n32 74.9 / 71.6 us (32 commands, 64 words a thread); the classes that
-  // bind are crossing n8 at width 8, 101.2 us at 8 commands and 16 words a thread (the fragment split and merge path
-  // reads its words dearer than stripes do), and mixed n8 at width 8, 26.8 us at 8 commands and none. The least rates
-  // on the 21.7 us base that bound every class are 0.642 us a command and 4.65 us a thread's word, rounded up to
-  // 0.7 us and 5 us. That run's brackets each carry about 6 us of stamping, and single chunks read above these
-  // figures where the stamps fall: 520 of its 2,794 single-group chunk medians, 202 of them in the 100-200 us band at
-  // fixed stamp positions (dispatch indices 6 and 13 mod 20; N3's to explain) and the rest 1.0-2.9 times over, at
-  // chunk positions 5 and 9 mod 20 most. They are bracket artefacts for N3's stamp-free sitting to settle; the row
-  // is provisional until it. The depth counts are per dispatch (Count::per_dispatch): the bound holds one dispatch
-  // with one depth, and totals charge it once a declared dispatch, as the fixed term.
-  // In femtoseconds (graph::Cost::Fs): the picosecond figures above, x 1000 exactly.
+  // apple_tile, PROVISIONAL: a ceiling over what the mini measured, and no fit of it. Together the terms charge every
+  // point of two sittings at least nine times its measured time: 20261216-214946-c12-n4-2d-mini2-64b321c-18707 (the
+  // fused form, 111 points) and 20261222-012630-c12-n4-2d-mini2-9fb7881-53849 (the boundary form, 189 points,
+  // ../calibration/; cost_test.cpp holds the rows to it). Each figure starts from the largest rate a swept pattern
+  // shows for that work, read off a dispatch large enough that its time grows with its size, because the fits of those
+  // points hold only inside their swept ranges: they put a dense pattern's time on the per-dispatch depth terms and
+  // would under-price it over a whole frame.
+  //  - fixed, 100 us a dispatch: a one-group chunk takes 8 to 10 us.
+  //  - unit, 1 us a group: 109 ns with one full command in each (tiled.solid.n1, 32,768 groups in one dispatch).
+  //  - a command, 0.5 us: 20 ns in the simple list (tiled.solid.n32); 88 ns, its group and words included, in the
+  //    complex list, where a fill blends six fragments (tiled.stripes.n4.f28, charged 12 times its time in all).
+  //  - a data word, 8 ns: 0.8 ns where every mask cuts every pixel's fragments (crossing_full), whose time follows its
+  //    words from 32 groups to 64 and from 4 layers to 48; other masks take 0.15 to 0.4 ns.
+  //  - the deepest thread, once a dispatch: 4 us a command and 20 us a data word, for the deep chunks of few groups
+  //    that the volume terms do not cover: 1.8 us a layer over 2 groups (stripes.n8.f24), 7.4 us over 4
+  //    (crossing_full.n8).
+  // Looser is not safer for free: a chunk is a pass with a barrier, and at 50 times the measured group and 2,000 times the
+  // measured word a 1080p frame is cut into up to one chunk a group (8,100), against a few here.
+  // A chunk is one dispatch (the fused form, node.h's ResolveForm: its simple groups then its complex groups on one grid,
+  // a chunk past 65,535 groups being the dispatch's second grid row), so the row declares one (Cost::dispatches). The
+  // comparison arm, ResolveForm::Separate, declares two over the same figures. The command and word terms are on both
+  // lists' counts (kCommands, kDataWords), whose worst unit is the heaviest group of either list, so a chunk of e groups
+  // is charged min(total, e x that group's). The depth counts are per dispatch (Count::per_dispatch): the bound holds one
+  // dispatch with one depth, and totals charge it once a declared dispatch, as the fixed term.
+  // pld-overlay2d-strips --estimate prints a corpus's chunks under this row and its largest chunk at the measured rates.
+  // In femtoseconds (graph::Cost::Fs).
   static const graph::Cost apple{graph::Cost::Fs::fs(100'000'000'000),
-                                 graph::Cost::Fs::fs(5'000'000'000),
-                                 {{kCommands, graph::Cost::Fs::fs(47'000'000'000)},
-                                  {kDataWords, graph::Cost::Fs::fs(1'700'000'000)},
-                                  {kDepthThreadCommands, graph::Cost::Fs::fs(700'000'000)},
-                                  {kDepthThreadDataWords, graph::Cost::Fs::fs(5'000'000'000)}},
+                                 graph::Cost::Fs::fs(1'000'000'000),
+                                 {{kCommands, graph::Cost::Fs::fs(500'000'000)},
+                                  {kDataWords, graph::Cost::Fs::fs(8'000'000)},
+                                  {kDepthThreadCommands, graph::Cost::Fs::fs(4'000'000'000)},
+                                  {kDepthThreadDataWords, graph::Cost::Fs::fs(20'000'000'000)}},
                                  1,
                                  graph::Cost::Provenance::Provisional};
-  // The boundary cut's two rows (ResolveForm::Boundary), PROVISIONAL: the figures above on each list's own counts, a
-  // dispatch of one list charged its own list's depth. No commands term (the coordinator's ruling of 2026-12-16: with
-  // the depth terms present the rehearsal's sweep priced total commands at zero, and time follows per-thread depth; the
-  // 2D plan holds the w8/w64 pairs). They stay a ceiling without it: each term above was derived alone from the whole
-  // 75 ms, so the group term alone charges a 4K W-math frame (32,400 groups) 162 ms, twice that. The mini's sitting of
-  // 2026-12-22 fitted both rows (../calibration/); they are not adopted (node.h's default_form names the ledger).
+  // The boundary cut's two rows (ResolveForm::Boundary), PROVISIONAL, from the same points: the figures above on each
+  // list's own counts, a dispatch of one list charged its own list's depth. No commands term (the coordinator's ruling
+  // of 2026-12-16: with the depth terms present the sweep priced total commands at zero, and time follows per-thread
+  // depth; the 2D plan has the w8/w64 pairs), so the group term is 5 us and covers a deep group's commands: 0.77 us a
+  // group at 48 layers in the fused form, 0.51 us in the simple list's own. A thread's data word is 10 us, half the
+  // fused row's, so that a stack of narrow edges as deep as 1,000 layers in one tile stays under the hard ceiling. The
+  // sitting of 2026-12-22 fitted both rows (../calibration/); they are not adopted (node.h's default_form names the
+  // ledger).
   const auto list_row = [](const char* data_words, const char* depth_commands, const char* depth_words) {
     return graph::Cost{graph::Cost::Fs::fs(100'000'000'000),
                        graph::Cost::Fs::fs(5'000'000'000),
-                       {{data_words, graph::Cost::Fs::fs(1'700'000'000)},
-                        {depth_commands, graph::Cost::Fs::fs(700'000'000)},
-                        {depth_words, graph::Cost::Fs::fs(5'000'000'000)}},
+                       {{data_words, graph::Cost::Fs::fs(8'000'000)},
+                        {depth_commands, graph::Cost::Fs::fs(4'000'000'000)},
+                        {depth_words, graph::Cost::Fs::fs(10'000'000'000)}},
                        1,
                        graph::Cost::Provenance::Provisional};
   };
   static const graph::Cost apple_simple = list_row(kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords);
   // The complex row also prices its fragment bounds (cost.h's kComplexBoundBlends, kComplexBoundCuts), so a Calibrated
   // complex row that fits them has a provisional figure for each (a chunk outside its swept ranges is priced at the
-  // larger). PROVISIONAL: 1 ns a bound blend and 10 ns a bound cut, about 14 and 16 times what the offline refit of
-  // sitting 151105's complex points, rebuilt from its gate log (not a sealed artifact), fitted with its headroom
-  // (69.6 ps, 618 ps). Beside the data-word term they move a frame's charge little: a 4K W-math frame bounds about
-  // 81,000 blends and 6,300 cuts, 0.15 ms here, against its data words' 150 ms. And its deepest thread's bound cuts
-  // (kComplexDepthThreadBoundCuts), per dispatch: PROVISIONAL at 100 us a cut, about 14.5 times the same refit's
-  // 6.89 us, as the two above.
+  // larger): 1 ns a bound blend and 10 ns a bound cut, 22 and 13 times the sitting's fitted 44.5 ps and 766 ps. And its
+  // deepest thread's bound cuts (kComplexDepthThreadBoundCuts), per dispatch, at 20 us a cut, about three times the
+  // 6.89 us of the one fit that priced it (an offline refit of sitting 20261219-151105's points).
   static const graph::Cost apple_complex = [&] {
     graph::Cost c = list_row(kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords);
     c.counts.insert(c.counts.begin() + 1, {{kComplexBoundBlends, graph::Cost::Fs::fs(1'000'000)},
                                            {kComplexBoundCuts, graph::Cost::Fs::fs(10'000'000)}});
-    c.counts.push_back({kComplexDepthThreadBoundCuts, graph::Cost::Fs::fs(100'000'000'000)});
+    c.counts.push_back({kComplexDepthThreadBoundCuts, graph::Cost::Fs::fs(20'000'000'000)});
     return c;
   }();
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.

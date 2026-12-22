@@ -883,6 +883,110 @@ TEST(SinkLoop, FailedIoAtKStopsTheJob) {
   EXPECT_EQ(r.engine->holding().holds, 0u);
 }
 
+// ---- Runs of equal frames (JobSource::frames) ------------------------------------------------------------------------
+
+// The rig's source, each position standing for a run.
+struct RunSource final : JobSource {
+  std::shared_ptr<JobSource> of;
+  std::vector<std::uint32_t> lengths;
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override { return of->describe(s, pos); }
+  std::uint32_t frames(std::uint32_t, std::uint32_t pos) const override { return lengths.at(pos); }
+};
+void startRuns(Rig& r, std::vector<std::uint32_t> lengths, std::uint32_t window, std::shared_ptr<Sink> sink) {
+  auto s = std::make_shared<RunSource>();
+  s->of = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  s->lengths = std::move(lengths);
+  r.source = s;
+  r.start(std::uint32_t(s->lengths.size()), window, std::move(sink));
+}
+
+// A sink that knows nothing of runs gets each frame of one, in its place, with the bytes of the position it stands for.
+TEST(SinkLoop, ASinkGetsEachFrameOfARun) {
+  Rig r(true, 200, 4);
+  Collected c;
+  const std::vector<std::uint32_t> lengths{1, 5, 1, 3};
+  startRuns(r, lengths, 3, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  std::uint32_t frame = 0;
+  {
+    std::lock_guard l(c.m);
+    ASSERT_EQ(c.positions.size(), 10u);
+    for (std::uint32_t p = 0; p < lengths.size(); ++p)
+      for (std::uint32_t k = 0; k < lengths[p]; ++k, ++frame) {
+        EXPECT_EQ(c.positions[frame], frame) << "delivered out of order";
+        EXPECT_TRUE(c.frames[frame] == outputOf(p, c.frames[frame].size())) << "frame " << frame << " is not position " << p << "'s";
+      }
+  }
+  expectDelivered(r, 4);  // a position each, whatever it stands for
+}
+
+// A cancel inside a run is heard at its next frame, and a failed write ends the job there: nothing later is written.
+TEST(SinkLoop, ARunEndsAtAStopOrAFailedWrite) {
+  for (const bool cancel : {true, false}) {
+    SCOPED_TRACE(cancel ? "cancelled" : "a failed write");
+    Rig r(true, 200, 4);
+    Collected c;
+    Engine* engine = r.engine.get();
+    c.gate = [&](std::uint32_t p) {
+      if (p != 40) return true;
+      if (!cancel) return false;
+      engine->cancel(kJob);
+      std::this_thread::sleep_for(50ms);  // the stop reaches the job while this frame's I/O is held
+      return true;
+    };
+    startRuns(r, {1, 1000, 1}, 3, c.sink());
+    ASSERT_EQ(r.end(), cancel ? Failure::Cancelled : Failure::Sink) << r.text();
+    EXPECT_EQ(c.got().size(), cancel ? 41u : 40u);
+    if (!cancel) {
+      EXPECT_NE(r.text().find("position 40 could not be delivered"), std::string::npos) << r.text();
+    }
+    ASSERT_TRUE(r.engine->settle(10s));
+    EXPECT_EQ(r.engine->holding().holds, 0u);
+  }
+}
+
+// A sink with a ring gets a run once, with its length, and has to put that many frames out: one that puts out one for a
+// run ends its job by name, where the video would have been shorter without a word.
+TEST(SinkLoop, ARingSinkTakesARunWithItsLength) {
+  struct RingSink final : Sink {
+    bool ignores = false;
+    std::mutex m;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> got;  // place, count
+    std::uint32_t put = 0;
+    std::function<void(std::uint32_t)> wake;
+    std::uint32_t ring() const override { return 2; }
+    std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+    void onRelease(std::function<void(std::uint32_t)> w) override { wake = std::move(w); }
+    void commit(const Output& o) override {
+      {
+        std::lock_guard l(m);
+        got.emplace_back(o.position, o.count);
+        put += ignores ? 1 : o.count;
+      }
+      if (o.surface >= 0) wake(std::uint32_t(o.surface));
+    }
+    bool drain() override { return false; }
+    std::uint32_t finish() override {
+      std::lock_guard l(m);
+      return put;
+    }
+  };
+  for (const bool ignores : {false, true}) {
+    SCOPED_TRACE(ignores ? "ignores the count" : "takes the count");
+    Rig r(false, 200, 4);
+    auto sink = std::make_shared<RingSink>();
+    sink->ignores = ignores;
+    startRuns(r, {1, 5, 3}, 2, sink);
+    EXPECT_EQ(r.end(), ignores ? Failure::Sink : Failure::None) << r.text();
+    if (ignores) {
+      EXPECT_NE(r.text().find("3 of the 9 frames"), std::string::npos) << r.text();
+    }
+    ASSERT_TRUE(r.engine->settle(10s));
+    std::lock_guard l(sink->m);
+    EXPECT_EQ(sink->got, (std::vector<std::pair<std::uint32_t, std::uint32_t>>{{0, 1}, {1, 5}, {6, 3}}));
+  }
+}
+
 // The same through ffmpeg: an output it cannot open is a failed I/O of the stream, by name, with ffmpeg's words.
 TEST(SinkLoop, FfmpegThatCannotWriteFailsByName) {
   Rig r;
@@ -1021,6 +1125,7 @@ class HeldRing final : public Sink {
     bool now = false;
     {
       std::lock_guard l(m_);
+      put_ += o.count;
       now = free_;
       if (!now) held_ = o.surface;
     }
@@ -1040,10 +1145,14 @@ class HeldRing final : public Sink {
     return held_ >= 0;
   }
   bool drain() override { return false; }
-  std::uint32_t finish() override { return 0; }
+  std::uint32_t finish() override {
+    std::lock_guard l(m_);
+    return put_;
+  }
 
  private:
   std::mutex m_;
+  std::uint32_t put_ = 0;
   std::function<void(std::uint32_t)> wake_;
   bool free_ = false;
   std::int32_t held_ = -1;
@@ -1134,7 +1243,7 @@ TEST(SinkLoop, HoldRefusedWithoutALoanEndsTheJob) {
 // kept, and the core counts its chunk (S4), until the commit. Trust waits on the submissions made before it was asked:
 // the last one in flight is held back until the core has been seen to count such a hold.
 TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
-  Rig r(true, 0, 0, {}, {}, /*pool=*/true);
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.narrowStart = false; }, {}, /*pool=*/true);
   r.seedEach(4);
   r.estimateNs = 1000;  // several submissions in flight at once
   std::atomic<std::uint64_t> charged{0};
@@ -1307,14 +1416,16 @@ std::uint64_t poolFrameBytes(bool overflow, std::uint32_t scale) {
   return std::max(fp.bytes, fp.idleBytes);
 }
 TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
-  constexpr std::uint32_t kScale = 64;
+  // The grown part is over 1 MiB, where the pool rounds a cold frame's parts by little: made again cold at what it
+  // learned, position 0's frame still fits the budget its growth needed.
+  constexpr std::uint32_t kScale = 320;
   const std::uint64_t one = poolFrameBytes(false, kScale), grown = poolFrameBytes(true, kScale);
   ASSERT_GT(one, 0u);
   ASSERT_GE(grown, 2 * one) << "the retry's growth is too small to need position 1's room";
   gpu::DeviceOptions d;
   // Two first tries fit; position 0's grown retry fits only once position 1's frame and held chunk have gone.
   d.budgets.frame = grown;
-  Rig r(true, 0, 0, {}, d, true);
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.narrowStart = false; }, d, true);
   std::atomic<bool> forced{false};
   r.gpu->scale = kScale;
   r.gpu->overflow = [&](const SubmittedSegment& s, bool peek) {

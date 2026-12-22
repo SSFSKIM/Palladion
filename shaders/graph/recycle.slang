@@ -58,7 +58,7 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
     if (t.x < 4u) gResolve.report[t.x] = t.x == 0u ? gResolve.demand : 0u;
 }
 
-// g.rfold and g.rfold.acc: one step's view folded into the sum over the region, in step order: the first step starts
+// g.rfold and g.rfold.acc (g.rfold.4 and .8 write one view's term, a dispatch each): one step's view folded into the sum over the region, in step order: the first step starts
 // the sum, each later one adds to it. Every component is read (the store at the pixel's word, modulo its words), inside
 // the step's rectangle of the view alone (the whole of it but in the needed arm); a pixel outside adds nothing.
 //   flags  1: the first step;  2: the sum written to the output;  4: the sum written to the accumulator
@@ -95,6 +95,47 @@ void csFold(uint3 t : SV_DispatchThreadID) {
     const float4 sum = (gFold.flags & 1u) != 0u ? v : gFold.acc[xy] + v;
     if ((gFold.flags & 4u) != 0u) gFold.acc[xy] = sum;
     if ((gFold.flags & 2u) != 0u) gFold.output[xy] = sum;
+}
+
+// g.rfold.4 and g.rfold.8's second pass: a batch's terms added to the sum in step order.
+//   flags  1: the first batch;  2: the sum written to the output
+struct SumPush {
+    uint2 origin;
+    uint2 extent;
+    uint count;
+    uint flags;
+    uint pad0;
+    uint pad1;
+    DescriptorHandle<Texture2D<float4>> t0;
+    DescriptorHandle<Texture2D<float4>> t1;
+    DescriptorHandle<Texture2D<float4>> t2;
+    DescriptorHandle<Texture2D<float4>> t3;
+    DescriptorHandle<Texture2D<float4>> t4;
+    DescriptorHandle<Texture2D<float4>> t5;
+    DescriptorHandle<Texture2D<float4>> t6;
+    DescriptorHandle<Texture2D<float4>> t7;
+    DescriptorHandle<RWTexture2D<float4>> acc;
+    DescriptorHandle<RWTexture2D<float4>> output;
+};
+[[vk::push_constant]] ConstantBuffer<SumPush> gSum;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSum(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= gSum.extent)) return;
+    const uint2 xy = gSum.origin + t.xy;
+    const int3 at = int3(int2(xy), 0);
+    float4 sum = (gSum.flags & 1u) != 0u ? float4(0) : gSum.acc[xy];
+    sum += gSum.t0.Load(at);
+    if (gSum.count > 1u) sum += gSum.t1.Load(at);
+    if (gSum.count > 2u) sum += gSum.t2.Load(at);
+    if (gSum.count > 3u) sum += gSum.t3.Load(at);
+    if (gSum.count > 4u) sum += gSum.t4.Load(at);
+    if (gSum.count > 5u) sum += gSum.t5.Load(at);
+    if (gSum.count > 6u) sum += gSum.t6.Load(at);
+    if (gSum.count > 7u) sum += gSum.t7.Load(at);
+    gSum.acc[xy] = sum;
+    if ((gSum.flags & 2u) != 0u) gSum.output[xy] = sum;
 }
 
 // g.rsep and g.rpost: input * gain + bias over the region.

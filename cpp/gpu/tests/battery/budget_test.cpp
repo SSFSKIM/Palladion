@@ -16,6 +16,10 @@
 #include <mutex>
 #include <thread>
 
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
 namespace palladion::gpu::battery {
 namespace {
 
@@ -527,7 +531,7 @@ TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress
 constexpr uint64_t kKiB = 1024, kMiB = kKiB * kKiB;
 
 // The reservations whose figure the cases check, each admitted on a fresh child budget: the figure must be what the
-// budget and the frame are charged, part by part across the frame pool's exact sizes and its 12.5% steps.
+// budget and the frame are charged, part by part across the frame pool's powers of two and its 12.5% steps.
 std::vector<std::pair<std::string, Reservation>> chargeTable() {
     std::vector<std::pair<std::string, Reservation>> t;
     auto add = [&](std::string name, uint64_t scratch, uint64_t stream, uint64_t readback, uint64_t textures) {
@@ -537,7 +541,7 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     };
     add("no parts", 0, 0, 0, 0);
     add("one byte", 1, 0, 0, 0);
-    add("exact sizes at or under 1 MiB", 256, 1000, 64 * kKiB + 1, 1 * kMiB);
+    add("powers of two at or under 1 MiB", 256, 1000, 64 * kKiB + 1, 1 * kMiB);
     add("1 MiB + 1", 1 * kMiB + 1, 0, 0, 0);
     add("each side of 1 MiB + 128 KiB", 1 * kMiB + 128 * kKiB, 1 * kMiB + 128 * kKiB + 1, 0, 0);
     add("each side of 2 MiB", 2 * kMiB - 1, 2 * kMiB, 2 * kMiB + 1, 0);
@@ -549,6 +553,33 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     return t;
 }
 
+// A Metal device follows the system's memory level from its opening (gpu.h, "Release"); no other backend hears one.
+TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const auto heard = [&] { return detail::coreOf(*d).systemMemoryHeard(); };
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d)) {
+        EXPECT_FALSE(heard());
+        return;
+    }
+#if defined(__APPLE__)
+    const auto system = [] {
+        int level = 0;
+        size_t size = sizeof level;
+        EXPECT_EQ(sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0), 0);
+        return level == 4   ? detail::SystemMemory::Critical
+               : level == 2 ? detail::SystemMemory::Warning
+                            : detail::SystemMemory::Normal;
+    };
+    // The system may change its level between the two reads: they agree within the time it takes to say so.
+    bool agree = false;
+    for (int i = 0; i < 500 && !agree; ++i) {
+        agree = heard() == system();  // none heard is no level of the system's
+        if (!agree) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(agree) << "the device's level is not the system's";
+#endif
+}
+
 // The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread
 // an idle step may run while an admission makes its chunks outside the lock, take those fresh chunks with the earlier
 // cases' idle ones, and hold them counted in the pool until they are freed; a first ask may then meet the pool's bound
@@ -556,6 +587,7 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
 TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
     DeviceOptions o = budgetOptions();
     o.reclaimThread = false;
+    o.reclaimIdleMs = 0;  // each reclaim below trims
     PLD_GPU_OPEN(d, o);
     const auto table = chargeTable();
     for (const auto& [name, r] : table) {

@@ -658,3 +658,18 @@ def test_base_slots_expose_authors_items_not_the_private_owner_or_its_descendant
     assert [h for h, box in slots] == [a, m, c]
     assert [box.origin_x for h, box in slots] == [1, 2, 3]
     assert len(provider.asked) == 1
+
+
+def test_an_object_left_with_one_piece_keeps_its_place_when_another_item_joins() -> None:
+    from palladion.geometry import Arrow
+
+    arrow, a = Arrow((0, 0, 0), (2, 0, 0), key="arrow"), rect(key="a")
+    row = Flex(arrow, a, key="row")
+    row.layout(arrow, width=5.)
+    group = row._group_of(arrow)
+    assert group is not None
+    arrow.remove(arrow.tip)
+    for change in (lambda: row.add(rect(key="b")), lambda: row.remove(a), lambda: row.add_to_back(rect(key="c"))):
+        change()
+        assert row._group_of(arrow) is group and group.node.layout_item["width"] == (5.,)
+        assert group.node.parent is row.node
