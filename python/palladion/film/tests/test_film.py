@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from fractions import Fraction
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import pytest
 
 import palladion as P
 from palladion.film import run, sheet
-from palladion.film.run import Built, cuts, film_file, frame_of, place_at, worst
+from palladion.film.run import Built, cuts, film_file, frame_of, music_rows, place_at, worst
 from palladion.runner import main_flags
 
 
@@ -80,7 +81,7 @@ def test_the_cuts_and_the_file():
     a, b = built(), built("b", speech=[("early", 0), ("late", 50)])
     shown, wrong = cuts(film, [a, b, a])
     assert (shown, wrong) == ([(0, 300), (30, 150), (0, 300)], [])
-    assert film_file(film, [a, b, a], shown, Path("/film/film.out")) == {
+    assert film_file(film, [a, b, a], shown, [], Path("/film/film.out")) == {
         "format": "palladion.film/1", "rate": [30, 1],
         "shots": [{"name": "a", "package": "a/a.pldn", "package_hash": "a" * 64, "first": 0, "end": 300},
                   {"name": "b", "package": "b/b.pldn", "package_hash": "b" * 64, "first": 30, "end": 150},
@@ -109,6 +110,52 @@ def test_speech_that_would_start_before_the_film_is_refused():
     assert "its speech 'hello' would start 0.5 s before the film" in line
     film = P.Film(P.Shot("a.py", until=.5), P.Shot("b.py", picture_from=1))  # half a second is too little before it
     assert "'hello' would start 0.5 s before" in cuts(film, [built(), built("b", speech=[("hello", 0)])])[1][0]
+
+
+def test_music_is_placed_in_frames_of_the_film():
+    a, b = P.Shot("a.py"), P.Shot("b.py", until=5, picture_from=1)
+    film = P.Film(a, b, "a.py", music=["theme.mp3", P.Music(
+        "sounds/end.wav", start=b.start - .5, end=b.end + 1.01, offset=3.5, gain_db=-18, fade_in=.3, fade_out=2),
+        P.Music("theme.mp3", start=.99, end=12, offset=1 / 3)])
+    rows, wrong = music_rows(film, [(0, 300), (30, 150), (0, 300)], Fraction(30))
+    whole = {"name": "theme", "blob": None, "start": 0, "end": 720, "offset": [0, 1], "gain_db": 0., "fade_in": 0, "fade_out": 0}
+    assert (rows, wrong) == ([whole, {
+        "name": "end", "blob": None, "start": 285, "end": 450, "offset": [7, 2], "gain_db": -18., "fade_in": 9, "fade_out": 60},
+        {**whole, "name": "theme-2", "start": 30, "end": 360, "offset": [1, 3]}], [])
+    # The offset is on a sample of the mix, so that the file holds no larger numbers than its reader takes.
+    (row,), _ = music_rows(P.Film("a.py", music=P.Music("m.wav", offset=7200.123456789)), [(0, 9)], Fraction(24))
+    assert Fraction(*row["offset"]) == Fraction(345605926, 48000) and max(row["offset"]) < 2**32
+
+
+@pytest.mark.parametrize("music, said", [
+    (lambda a, b: P.Music("m.wav", start=a.start - 5), "start=a.start - 5 is 5 s before the film starts"),
+    (lambda a, b: P.Music("m.wav", end=b.end + .1), "end=b.end + 0.1 is at 20.1 s, and the film ends at 20 s"),
+    (lambda a, b: P.Music("m.wav", end=30), "end=30 is at 30 s, and the film ends at 20 s"),
+    (lambda a, b: P.Music("m.wav", start=20), "nothing of it plays, from 20 s to 20 s"),
+    (lambda a, b: P.Music("m.wav", start=b.end, end=b.start), "nothing of it plays"),
+    (lambda a, b: P.Music("m.wav", end=2, fade_in=1, fade_out=1.1), "its fades are longer than the 2 s it plays"),
+])
+def test_music_that_cannot_be_is_refused(music, said):
+    a, b = P.Shot("a.py"), P.Shot("b.py")
+    made = music(a, b)
+    _, (line,) = music_rows(P.Film(a, b, music=made), [(0, 300), (0, 300)], Fraction(30))
+    assert line.startswith(f"{__file__}:{made.site[1]}: music m: ") and said in line
+
+
+@pytest.mark.parametrize("make, error, said", [
+    (lambda a: P.Music(a), TypeError, "a sound file's path"),
+    (lambda a: P.Music("m.wav", start=-1), ValueError, "start is seconds from 0"),
+    (lambda a: P.Music("m.wav", start="a"), TypeError, "seconds"),
+    (lambda a: P.Music("m.wav", offset=a.start), TypeError, "offset=a.start: seconds"),
+    (lambda a: P.Music("m.wav", start=P.Wait(1).end), TypeError, "a scene's own timeline"),
+    (lambda a: P.Music("m.wav", fade_out=None), TypeError, "seconds"),
+    (lambda a: P.Music("m.wav", gain_db="loud"), TypeError, "decibels"),
+    (lambda a: P.Film(a, music=P.Music("m.wav", start=P.Shot("b.py").start)), ValueError, "b.start is a place of a shot this film doesn't list"),
+    (lambda a: P.Film(a, a, music=P.Music("m.wav", end=a.end)), ValueError, "stands more than once"),
+])
+def test_music_is_a_file_and_times_of_the_film(make, error, said):
+    with pytest.raises(error, match=re.escape(said)):
+        make(P.Shot("a.py"))
 
 
 def test_a_time_of_the_film_is_a_shots_frame():
@@ -150,17 +197,17 @@ def test_the_flags_that_reach_a_shot():
                         "--out", "x"])
     assert run._shot_flags(flags) == ["--lint", "--no-cache", "--preset", "preview", "--size", "640x360",
                                       "--shutter-angle", "180"]
+    assert run._shot_flags(main_flags(["--encode", "--sink", "readback", "--cache-write"])) == ["--preset", "preview"]
+    assert run._shot_flags(main_flags(["--all"])) == ["--lint", "--dump", "--sheet", "--render", "--preset", "preview"]
 
 
-@pytest.mark.parametrize("flag, said", [("--encode", "isn't encoded yet"), ("--all", "isn't encoded yet"),
-                                        ("--strip=3-9", "say which")])
-def test_what_a_film_does_not_do_yet_leaves_no_film_file(tmp_path, capsys, flag, said):
+def test_a_flag_for_one_scene_leaves_no_film_file(tmp_path, capsys):
     file = tmp_path / "out" / "film.film.json"
     file.parent.mkdir()
     file.write_text("{}")
     with pytest.raises(SystemExit) as e:
-        P.run(P.Film(question), [flag, "--out", str(file.parent)], script=tmp_path / "film.py")
-    assert e.value.code == 2 and said in capsys.readouterr().err and not file.exists()
+        P.run(P.Film(question), ["--strip=3-9", "--out", str(file.parent)], script=tmp_path / "film.py")
+    assert e.value.code == 2 and "say which" in capsys.readouterr().err and not file.exists()
 
 
 def test_scene_names_one_of_the_films(tmp_path, capsys):

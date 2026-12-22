@@ -5,6 +5,7 @@ docs/doperpowers/specs/2026-12-22-film-of-shots-design.md).
         P.Shot("shots/01_question.py"),
         P.Shot("shots/02_area.py", until=41.5),
         P.Shot("shots/03_formula.py", picture_from=0.8),
+        music=P.Music("theme.mp3", gain_db=-18, fade_out=2),
     )
 
     if __name__ == "__main__":
@@ -17,14 +18,16 @@ no scene is made while it is.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from pathlib import Path
 
 from palladion.core.timing import to_flicks
 from palladion.expr import call_site
+from palladion.timeline.animation import _Anchor
 
-__all__ = ["Film", "Shot"]
+__all__ = ["Film", "Music", "Shot"]
 
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 
@@ -36,7 +39,10 @@ class Shot:
     scene. `scene` picks one of a script that holds several (its `--scene`). `until` and `picture_from`
     are seconds of the scene: its picture shows from the one up to the other, and its speech runs on
     under the next shot, or starts under the one before. `name` is the scene's name, which the file's
-    stem or the function's name gives otherwise."""
+    stem or the function's name gives otherwise.
+
+    `shot.start` and `shot.end` are the times in the film where its picture starts and ends, and
+    `shot.start + .5` is half a second later: where a `Music` may start or end."""
 
     def __init__(self, source, /, *, scene: str | None = None, name: str | None = None, until=None, picture_from=None):
         self.site = call_site()
@@ -69,18 +75,75 @@ class Shot:
                 raise ValueError(f"shot {name}: a cut is at a time of its scene, from 0, not {at!r}")
         self.until, self.picture_from = until, picture_from
 
+    @property
+    def start(self) -> ShotPoint:
+        return ShotPoint(self, "start")
+
+    @property
+    def end(self) -> ShotPoint:
+        return ShotPoint(self, "end")
+
     def _is(self, other: Shot) -> bool:
         """Whether both show one scene."""
         return self.call is other.call and self.path == other.path and self.scene == other.scene
 
 
-class Film:
-    """`Film(shot, ...)`: the shots in order. Each is a `Shot`, or what `Shot` takes first."""
+class ShotPoint(_Anchor):
+    """The start or the end of a shot's picture, a time of the film it is in."""
 
-    def __init__(self, *shots):
+    def __init__(self, shot: Shot, which: str):
+        self.shot, self.which = shot, which
+
+    def __repr__(self) -> str:
+        return self._said(f"{self.shot.name}.{self.which}")
+
+
+class Music:
+    """A sound file that plays under the film, mixed with what the shots say.
+
+    `file` is its path, from the film's own directory. It plays from `start` to `end`: seconds of the
+    film, or a place of a shot in it (`formula.start`, `formula.end - 1`); the whole film when neither
+    is given. One that is shorter than that is over earlier. `offset` is where in the file it begins,
+    in seconds. `gain_db` is its level beside the speech; the film's loudness is set after it, over
+    everything. `fade_in` and `fade_out` are seconds."""
+
+    def __init__(self, file, /, *, start=None, end=None, offset=0, gain_db=0., fade_in=0, fade_out=0):
+        self.site = call_site()
+        if not isinstance(file, (str, os.PathLike)):
+            raise TypeError(f"music is a sound file's path, not {file!r}")
+        self.path = os.path.normpath(os.path.expanduser(os.fspath(file)))
+        self.name = Path(self.path).stem
+        for what, at in (("start", start), ("end", end), ("offset", offset), ("fade_in", fade_in), ("fade_out", fade_out)):
+            if at is None and what in ("start", "end") or isinstance(at, ShotPoint) and what in ("start", "end"):
+                continue
+            if isinstance(at, _Anchor):
+                raise TypeError(f"music {self.name}: {what}={at!r}: "
+                                + ("a point of a scene's own timeline; a film knows where its shots start and end, "
+                                   "P.Shot(...).start and .end" if what in ("start", "end") else "seconds"))
+            if to_flicks(at) < 0:  # TypeError for what is no time
+                raise ValueError(f"music {self.name}: {what} is seconds from 0, not {at!r}")
+        if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)) or not math.isfinite(gain_db):
+            raise TypeError(f"music {self.name}: gain_db is a number of decibels, not {gain_db!r}")
+        self.start, self.end, self.offset = start, end, offset
+        self.gain_db, self.fade_in, self.fade_out = float(gain_db), fade_in, fade_out
+
+
+class Film:
+    """`Film(shot, ...)`: the shots in order. Each is a `Shot`, or what `Shot` takes first. `music` is a
+    `Music`, or what `Music` takes first, or a list of them."""
+
+    def __init__(self, *shots, music=None):
         if not shots:
             raise ValueError("Film(): a film has at least one shot")
         self.shots = tuple(s if isinstance(s, Shot) else Shot(s) for s in shots)
+        given = music if isinstance(music, (list, tuple)) else () if music is None else (music,)
+        self.music = tuple(m if isinstance(m, Music) else Music(m) for m in given)
+        for m in self.music:
+            for point in (m.start, m.end):
+                if isinstance(point, ShotPoint) and (n := sum(s is point.shot for s in self.shots)) != 1:
+                    raise ValueError(f"music {m.name}: {point!r} is a place of " + (
+                        "a shot that stands more than once in this film: give each place a P.Shot of its own" if n else
+                        "a shot this film doesn't list: list the same P.Shot"))
         self.scenes: dict[str, Shot] = {}  # by name, each once, in order
         self.places: list[str] = []  # a name for each shot: the scene's, and `-2`, `-3` after it when it comes again
         times: dict[str, int] = {}

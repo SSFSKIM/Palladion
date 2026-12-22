@@ -853,13 +853,16 @@ class Runner:
                sink: str = "hardware", cache: bool = True, cache_write: bool = False) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
-        its picture as `encode` and, for a narrated scene, the sound and the join as `master`."""
+        its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
+        `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
+        give, and `package_hash` is empty."""
         c = self.connect()
         cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
-               "--package-hash", self.package_hash, "--build-id", c.build_id, "--project", str(self.project),
+               "--build-id", c.build_id, "--project", str(self.project),
                "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
+        cmd += ["--package-hash", self.package_hash] if self.package_hash else []
         for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
             cmd += [flag, str(value)] if value else []
         cmd += [] if cache else ["--no-cache"]
