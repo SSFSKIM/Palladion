@@ -1,6 +1,6 @@
 #include "job_queue.h"
 
-#include "palladion/ir/edit_trace.h"
+#include "../../../ir/include/palladion/ir/edit_trace.h"  // private probe: this library links no ir
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
