@@ -26,6 +26,7 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
@@ -93,6 +94,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   source::test::register_folds(registry, d.deviceClass());
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
+  loop::register_fused_outputs(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
   auto& settings = *preset.settings;

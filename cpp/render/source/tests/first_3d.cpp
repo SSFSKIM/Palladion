@@ -21,6 +21,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/source/package.h"
@@ -171,6 +172,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     register_old_encode(registry);
   else
     loop::register_output_kinds(registry);
+  // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
+  if (mode != "default-contraction" && mode != "old-encode" && mode != "both") loop::register_fused_outputs(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
   auto& settings = *preset.settings;

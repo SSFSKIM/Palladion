@@ -1,0 +1,137 @@
+// What the output kinds' GPU tests share: engine.out.surface's bytes read back. For the two planes, the production executable writes them
+// into frame-local textures in place of a surface's (a two-plane surface on a real device is the hardware sinks'), and
+// a pass after it copies them into Readback memory, one word a byte.
+#pragma once
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "output_reference.h"
+#include "palladion/graph/registry.h"
+#include "palladion/render/loop/outputs.h"
+#include "palladion/shaders/pld_loop_check_shaders.h"
+
+namespace palladion::render::loop::test {
+
+inline constexpr char kPlanesForm[] = "loop.check.planes";
+
+struct CapturePush {
+  std::uint64_t bytes;
+  std::uint32_t width, height, pad0, pad1;
+  std::uint64_t luma, chroma;
+};
+static_assert(sizeof(CapturePush) == check::push::check::gCapture::size);
+
+// A fixture cost: its source is the composite test's fixture rate (twice the ~5 ps/B slope, 32 bytes a texel) and the
+// L4's readback envelope; a test pass, never a node's estimate.
+inline graph::Cost fixture_cost(const graph::PlanContext& pc) {
+  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+  graph::Cost c;
+  c.fixed = graph::Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull);
+  c.counts = {{std::string(graph::kTexels), graph::Cost::Fs::fs(apple ? 320'000 : 19'000'000)}};
+  return c;
+}
+
+inline constexpr char kLinearForm[] = "loop.check.linear";
+
+inline void register_readback_forms(graph::Registry& r) {
+  graph::Component c;
+  c.name = "planes";
+  c.kind = gpu::SlotKind::Bytes;
+  c.record_bytes = 4;
+  c.memory = gpu::Memory::Readback;
+  std::string error;
+  if (!r.add_form({kPlanesForm, {c}, "", false}, &error)) throw std::logic_error(error);
+  c.name = "linear";
+  if (!r.add_form({kLinearForm, {c}, "", false}, &error)) throw std::logic_error(error);
+}
+
+/// `x`, one pass that writes the planes as link `link`'s main product, with that pass after it.
+inline graph::Executable captured(graph::Executable x, const std::string& id, std::uint32_t link = 0) {
+  using namespace graph;
+  const auto m = check::check();
+  x.modules.push_back(m);
+  x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCapturePlanes", id + ".capture"});
+  x.plan = [plan = x.plan, link](std::span<const NodeShape> s, const PlanContext& pc) {
+    Fragment f = plan(s, pc);
+    const std::uint32_t luma = std::uint32_t(f.slots.size()), chroma = luma + 1;
+    for (UseTemplate& u : f.passes.at(0).uses) {
+      if (u.slot == SlotRef::output(Port::Main, 0, link)) u.slot = SlotRef::own(luma);
+      else if (u.slot == SlotRef::output(Port::Main, 1, link)) u.slot = SlotRef::own(chroma);
+    }
+    constexpr auto usage = gpu::kTexStorage | gpu::kTexSampled;
+    f.slots.push_back({"luma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::R8Unorm, usage});
+    f.slots.push_back({"chroma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RG8Unorm, usage});
+    PassTemplate capture;
+    capture.name = "capture";
+    capture.uses = {{SlotRef::own(luma), gpu::Access::Read, gpu::kStageCompute},
+                    {SlotRef::own(chroma), gpu::Access::Read, gpu::kStageCompute},
+                    {SlotRef::output(Port::Main, SlotRef::kAll, link), gpu::Access::Write, gpu::kStageCompute}};
+    capture.cost = fixture_cost(pc);
+    f.passes.push_back(std::move(capture));
+    return f;
+  };
+  x.sizes = [sizes = x.sizes](const SizeContext& c) {
+    Sizes s = sizes(c);
+    const Extent e = even_extent(c.width, c.height);
+    s.extents.resize(s.slots.size());
+    s.extents.push_back({e.width, e.height});
+    s.extents.push_back({e.width / 2, e.height / 2});
+    s.slots.resize(s.extents.size());
+    return s;
+  };
+  x.record = [record = x.record](RecordContext& c) {
+    if (c.template_index == 0) return record(c);
+    auto* e = c.open();
+    if (!e) return;
+    const Extent x = even_extent(c.width, c.height);
+    const CapturePush p{e->address(c.uses[2][0]), x.width, x.height, 0, 0, e->handle(c.uses[0][0]),
+                        e->handle(c.uses[1][0])};
+    e->dispatch(c.pipelines.back(), &p, sizeof p, (x.width + 7) / 8, (x.height + 7) / 8);
+    e->end();
+  };
+  return x;
+}
+
+/// engine.out.surface's production implementation, its planes captured.
+inline graph::Implementation planes_check() {
+  graph::Implementation i = output_implementation_of(graph::OutputKind::Surface);
+  i.id = "check.out.surface";
+  i.forms.main = kPlanesForm;
+  i.exec = captured(std::move(i.exec), i.id);
+  i.exec.outputs = [](const graph::SizeContext& c) -> std::vector<std::vector<std::uint64_t>> {
+    const Extent e = even_extent(c.width, c.height);
+    return {{std::uint64_t(e.width) * e.height * 3 / 2 * 4}, {}};
+  };
+  return i;
+}
+
+/// engine.out.surface's linear implementation writing its padded buffer into Readback memory, on both classes: the
+/// kernel and its record are the production ones, only where the bytes live differs (a sink's surface on a real device
+/// is the encoder sink's test).
+inline graph::Implementation linear_check() {
+  graph::Implementation i = linear_surface_implementation();
+  i.id = "check.out.surface.linear";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms.main = kLinearForm;
+  return i;
+}
+
+/// The capture (one word a byte) as the planes' bytes.
+inline reference::Planes planes_of(const std::vector<std::uint8_t>& words, std::uint32_t width, std::uint32_t height) {
+  const Extent e = even_extent(width, height);
+  reference::Planes p;
+  p.width = e.width;
+  p.height = e.height;
+  const std::size_t luma = std::size_t(e.width) * e.height;
+  std::vector<std::uint32_t> w(words.size() / 4);
+  std::memcpy(w.data(), words.data(), w.size() * 4);
+  for (std::size_t i = 0; i < luma && i < w.size(); ++i) p.luma.push_back(std::uint8_t(w[i]));
+  for (std::size_t i = luma; i < luma * 3 / 2 && i < w.size(); ++i) p.chroma.push_back(std::uint8_t(w[i]));
+  return p;
+}
+
+}  // namespace palladion::render::loop::test
