@@ -1,0 +1,192 @@
+# C12 N4's 2D nodes (plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-2d-nodes.md). On demand; it joins premerge only
+# on the Phase 1 writer's word. On each executor the validated covering battery runs before anything unvalidated.
+#   CPU: the adapter's strips against today's, every frame of every supported scene, 1 and 8 shutter steps, every
+#        wide-tile width (D4). mac and l4 carry the narrated scenes' blobs (k9.json) and require every scene; linux,
+#        which takes no blobs, skips them by name with the reason.
+#   GPU (cpp/render/overlay2d/check.sh): per executor, (a) validated over each scene's covering subset: node-level
+#        identity with today's GpuResolve on the same device (Y5 and opening ids, byte for byte), the forced cut to the
+#        finest chunk, D8's zeros, two poison patterns (with the ids texture prefilled) and the negative controls; then
+#        (b), only if (a) passed: identity and the forced cut over every frame, unvalidated. mac: metal, kosmickrisp;
+#        l4: vulkan; linux: the lock's lavapipe, single-threaded on the shared CPU host, where the harness falls back to
+#        the node's determinism if today's cpp/rhi resolve cannot open there, and says so.
+[[job]]
+name = "n4-2d"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS"'
+timeout = 120
+
+# W-math (D20): the capture's descriptions at 1080p and 4K, one step, through the same parts (its blob is k5's; its
+# artifacts under wmath/). On mac and l4 only, which carry blobs.
+[[job]]
+name = "n4-2d"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath'
+timeout = 60
+
+# The mini's two spans: (a) alone, then, only once its result has been read as passed at the same head, (b) alone.
+[[job]]
+name = "n4-2d-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover'
+timeout = 60
+
+[[job]]
+name = "n4-2d-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover wmath'
+timeout = 45
+
+[[job]]
+name = "n4-2d-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity'
+timeout = 70
+
+[[job]]
+name = "n4-2d-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity wmath'
+timeout = 40
+
+[[job]]
+name = "n4-2d"
+hosts = ["linux"]
+needs = ["build"]
+run = '''tools/bootstrap --require-extra cpu-vulkan || exit $?
+export LP_NUM_THREADS=1
+cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS"'''
+timeout = 240
+
+# On the M2 integration branch beside #402 only (it lands with #402): the frame-level harness (D13b, D13c, N3's reuse),
+# validated over the covering subset, then the control's identity over every frame unvalidated.
+[[job]]
+name = "n4-2d-frames"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes frames'
+timeout = 170
+
+[[job]]
+name = "n4-2d-frames"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath frames'
+timeout = 60
+
+# n4-2d-frames over the scenes on Metal alone: what an offered head owes the mini once its node cover stands. It leaves
+# out KosmicKrisp, whose every-frame arm took five times Metal's, and the CPU strips, which no GPU job needs again, and
+# builds only what it runs (a third of the tree).
+[[job]]
+name = "n4-2d-frames-metal"
+hosts = ["mac"]
+blobs = "ci/blobs/k9.json"
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-overlay2d-frames palladiond palladion pld-ir > /dev/null && echo "n4-2d-frames-metal: built at ${SECONDS} s" && PLD_N4_2D_EXECUTORS=metal PLD_N4_2D_PACKAGES_ONLY=1 cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes frames'
+timeout = 15
+
+# The same as two spans (the mini's way): (a) alone, then (b) alone once (a) was read as passed at the same head.
+[[job]]
+name = "n4-2d-frames-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover scenes frames'
+timeout = 50
+
+[[job]]
+name = "n4-2d-frames-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover wmath frames'
+timeout = 30
+
+[[job]]
+name = "n4-2d-frames-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity scenes frames'
+timeout = 120
+
+[[job]]
+name = "n4-2d-frames-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity wmath frames'
+timeout = 45
+
+# The calibration sitting (D21; on the coordinator's word, Metal on the mini alone): the boundary cut's, N3's stamp-free
+# form over the synthetic frames of tests/calibrate_plan.h, each point one list's run of K chunks bracketed once beside
+# the empty pair, validated once, then timed unvalidated (a warm-up and 7 repeats a point, two passes); calibrate_cost
+# fits apple_tile's two list rows in the binary and prints each fit, B's readings and the single check's form, naming
+# the gate's run id (artifacts: sweep/n4-2d-sweep-fit.txt), and writes every point to its row's artifact,
+# sweep/n4-2d-sweep-points-simple.txt or -complex.txt (calibrate_io.h). It writes no row: cost.cpp's are committed only
+# from pld-overlay2d-refit over both artifacts, after the coordinator's read. No packages and no blobs.
+[[job]]
+name = "n4-2d-sweep"
+hosts = ["mac"]
+needs = ["build"]
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep'
+timeout = 30
+
+# The re-sit: the calibration sitting as n4-2d-sweep runs it (its own validated run, then timed behind N3's keep-awake
+# filler with its warm-up and preflight), and after a sitting that passed, the node harness's covering battery on Metal
+# alone under validation (identity over the covering subset, every channel and ids exact, the forced cut, the straddling
+# cut, the widths, the zeros, the poison and the negative controls; reads the narrated scenes' blobs, k9). The sitting
+# goes first (the coordinator, 2026-12-21): the cover grows with examples/SUPPORTED, and in front of the sitting an
+# overrun of it cost the measurement. The sitting reads nothing of the cover's. A row is offered only with a cover
+# passed at the same head, this job's or a later n4-2d-cover's. The timeout ends the job where a cover overruns, and the
+# gate still copies its artifacts back, the sealed point files among them; a run stopped from the driver copies nothing,
+# so a slot's hard stop goes after this timeout.
+[[job]]
+name = "n4-2d-resit"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep || rc=$?; echo "n4-2d-resit: the sitting ended at ${SECONDS} s, exit $rc"; if [ "$rc" = 0 ]; then PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover || rc=$?; echo "n4-2d-resit: the cover ended at ${SECONDS} s, exit $rc"; else echo "n4-2d-resit: the cover does not run after a sitting that did not pass"; fi; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
+timeout = 40
+
+# The re-sit's rehearsal: n4-2d-resit with PLD_REHEARSAL=1 set in its run line, so its first line says it is a rehearsal
+# (tools/gate run forwards no environment to the mini). It exists for that line alone and measures exactly what
+# n4-2d-resit measures; a rehearsal's artifacts are never offered or refit into a row.
+[[job]]
+name = "n4-2d-resit-rehearsal"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'export PLD_REHEARSAL=1; echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep || rc=$?; echo "n4-2d-resit: the sitting ended at ${SECONDS} s, exit $rc"; if [ "$rc" = 0 ]; then PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover || rc=$?; echo "n4-2d-resit: the cover ended at ${SECONDS} s, exit $rc"; else echo "n4-2d-resit: the cover does not run after a sitting that did not pass"; fi; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
+timeout = 40
+
+# The judge of a row (Metal on the mini alone): production's rows over the corpus, validated over the covering subset,
+# then every frame timed unvalidated, each frame's resolve chunks bracketed once as a run and judged by N3's judge_runs
+# ((a), on a Calibrated row) and the bound at run level.
+[[job]]
+name = "n4-2d-judge"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes judge'
+timeout = 60
+
+[[job]]
+name = "n4-2d-judge"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath judge'
+timeout = 45
