@@ -48,6 +48,14 @@ target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media)
 
+# The PNG writer, read back by Python's zlib. The probe also times it.
+add_executable(pld-png-probe tests/png_probe.cpp src/png.cpp)
+target_include_directories(pld-png-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_options(pld-png-probe PRIVATE -Wall -Wextra)
+add_test(NAME pld_daemon_png
+  COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/png_test.py")
+set_tests_properties(pld_daemon_png PROPERTIES ENVIRONMENT "PALLADION_PNG_PROBE=$<TARGET_FILE:pld-png-probe>")
+
 # The `solve` job (src/solve.cpp, C3 V3 B9, on leave in this path): the timing solve alone, which
 # touches no device, renderer or frame state. Its own object library, and a test that links it
 # alone with the IR build and the daemon core, so a reference from solve.cpp that needs the
