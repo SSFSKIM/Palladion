@@ -88,8 +88,7 @@ int main(int argc, char** argv) try {
         for (int each = 0; each < 2; ++each) {
           pair[size_t(each)] = std::make_unique<test::NodeFrame>(
               *device, warm[i].reg, picture.frame, [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, size, 1,
-              test::Tuning{}, &warm[i].member, warm[i].pipelines, false);
-          pair[size_t(each)]->ic.timed = true;
+              test::Tuning{{"timed", 1}}, &warm[i].member, warm[i].pipelines, false);
           pair[size_t(each)]->ic.time_each_pass = each == 1;
         }
       }
