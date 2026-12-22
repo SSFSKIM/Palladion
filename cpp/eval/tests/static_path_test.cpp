@@ -94,9 +94,9 @@ void same_as_reference(const std::string& name, const Built& built) {
   for (std::uint32_t steps : {1u, 2u, 8u})
     for (std::int64_t f = 0; f < e->duration() + 2; ++f) {
       ir::Diagnostics d, r;
-      const auto got = e->snapshot(f, steps, d);
+      const auto got = e->snapshot(f, {steps}, d);
       set_static_path(false);
-      const auto want = e->snapshot(f, steps, r);
+      const auto want = e->snapshot(f, {steps}, r);
       set_static_path(true);
       ASSERT_EQ(got.has_value(), want.has_value()) << name << " frame " << f << " steps " << steps << "\n"
                                                    << messages(d) << messages(r);
@@ -190,7 +190,7 @@ TEST(StaticPath, APaintRankChangesOnlyTheFramesItChangesWithin) {
   };
   const std::uint32_t step = step_of(stepped), tween = step_of(tweened);
   for (std::int64_t f = 0; f < 30; ++f) {
-    const auto times = e->step_times(f, 8);
+    const auto times = e->step_times(f, {8});
     const auto rerun = impl.varying_steps(times.front(), times.back());
     EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), step)) << "frame " << f;
     EXPECT_EQ(bool(std::count(rerun.begin(), rerun.end(), tween)), f >= 20 && f < 24) << "frame " << f;
@@ -464,7 +464,7 @@ TEST(StaticPath, AHeldTrimUnderAFadeKeepsItsGeometry) {
         if (impl.order[k].kind == EvalStep::Kind::Property && impl.order[k].property == P::Opacity) opacity = k;
       }
     for (std::int64_t f = 8; f < 18; ++f) {
-      const auto times = e->step_times(f, 8);
+      const auto times = e->step_times(f, {8});
       const auto rerun = impl.varying_steps(times.front(), times.back());
       EXPECT_TRUE(std::count(rerun.begin(), rerun.end(), opacity)) << n << " frame " << f;
       EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), geometry)) << n << " frame " << f;
@@ -515,9 +515,9 @@ TEST(StaticPath, AnUnresolvedCurveIsNamedAtEveryStep) {
   ASSERT_TRUE(e);
   for (std::uint32_t steps : {1u, 8u}) {
     ir::Diagnostics d, r;
-    EXPECT_FALSE(e->snapshot(1, steps, d));
+    EXPECT_FALSE(e->snapshot(1, {steps}, d));
     set_static_path(false);
-    EXPECT_FALSE(e->snapshot(1, steps, r));
+    EXPECT_FALSE(e->snapshot(1, {steps}, r));
     set_static_path(true);
     EXPECT_EQ(messages(d), messages(r));
     EXPECT_EQ(d.items().size(), steps);
@@ -627,7 +627,7 @@ E half_frame(Package& s) { return floor(s.b.time() * 120.0) - floor(s.b.time() *
 void steps_of(const SceneEvaluator& e, std::int64_t f, std::vector<EvaluatedScene>& fast,
               std::vector<EvaluatedScene>& full) {
   const SceneEvaluator::Impl& impl = impl_of(e);
-  const auto times = e.step_times(f, 8);
+  const auto times = e.step_times(f, {8});
   impl.evaluate_steps(times, fast);
   full.clear();
   for (std::int64_t t : times) full.push_back(impl.evaluate(t));
@@ -896,7 +896,7 @@ using Steps = std::set<std::pair<Kind, P>>;  // a node's steps, by kind (and pro
 /// The steps that run again over frame `frame`'s shutter steps, by node.
 std::map<std::uint32_t, Steps> rerun_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 8) {
   const SceneEvaluator::Impl& impl = impl_of(e);
-  const std::vector<std::int64_t> times = e.step_times(frame, steps);
+  const std::vector<std::int64_t> times = e.step_times(frame, {steps});
   std::map<std::uint32_t, Steps> out;
   for (std::uint32_t k : impl.varying_steps(times.front(), times.back())) {
     const EvalStep& step = impl.order[k];
@@ -947,7 +947,7 @@ std::string scene_difference(const EvaluatedScene& a, const EvaluatedScene& b) {
 /// bit for bit, the scene evaluated in full at its time.
 void expect_steps_in_full(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 8) {
   const SceneEvaluator::Impl& impl = impl_of(e);
-  const auto times = e.step_times(frame, steps);
+  const auto times = e.step_times(frame, {steps});
   std::vector<EvaluatedScene> fast;
   impl.evaluate_steps(times, fast);
   ASSERT_TRUE(fast.size() == 1 || fast.size() == times.size()) << fast.size();
@@ -1114,7 +1114,7 @@ TEST(StaticPathMorph, TheFramesWhoseShuttersReachTheSpansStartAndEnd) {
                 inside ? kMorphing : Steps{});
       expect_steps_in_full(*e, frame, steps);
       // The progress moves within the frames inside, and holds in those outside.
-      const auto times = e->step_times(frame, steps);
+      const auto times = e->step_times(frame, {steps});
       const double first = impl.evaluate(times.front()).nodes[f.m][P::MorphProgress][0];
       const double last = impl.evaluate(times.back()).nodes[f.m][P::MorphProgress][0];
       EXPECT_EQ(first != last, inside) << first << " " << last;
@@ -1332,9 +1332,9 @@ TEST(StaticPathMorph, AtLayoutWithItsBakeDeferred) {
     for (const std::int64_t frame : {0, 5, 15, 24, 25, 29}) {
       SCOPED_TRACE("frame " + std::to_string(frame) + " at " + std::to_string(steps) + " steps");
       ir::Diagnostics on, off;
-      EXPECT_FALSE(e->snapshot(frame, steps, on));
+      EXPECT_FALSE(e->snapshot(frame, {steps}, on));
       set_static_path(false);
-      EXPECT_FALSE(e->snapshot(frame, steps, off));
+      EXPECT_FALSE(e->snapshot(frame, {steps}, off));
       set_static_path(true);
       EXPECT_EQ(messages(on), messages(off));
       EXPECT_NE(messages(on).find("BAKE_INPUT_UNAVAILABLE"), std::string::npos) << messages(on);
@@ -1344,7 +1344,7 @@ TEST(StaticPathMorph, AtLayoutWithItsBakeDeferred) {
     SCOPED_TRACE(frame);
     expect_steps_in_full(*e, frame);
     std::vector<EvaluatedScene> fast;
-    const auto times = e->step_times(frame, 8);
+    const auto times = e->step_times(frame, {8});
     impl.evaluate_steps(times, fast);
     for (const EvaluatedScene& step : fast)
       for (const auto n : {m, reader, styled}) {
@@ -1440,7 +1440,7 @@ TEST(StaticPath, ADiscreteStepClipHoldsWithinAFrameAndAContinuousOneMoves) {
     if (impl.order[k].node == slide && impl.order[k].property == P::Translation) translation = k;
   }
   for (std::int64_t f = 2; f < 8; ++f) {  // the blink's frames, before and while the slide runs
-    const auto times = e->step_times(f, 8);
+    const auto times = e->step_times(f, {8});
     const auto rerun = impl.varying_steps(times.front(), times.back());
     EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), visible)) << "frame " << f;
     EXPECT_EQ(std::count(rerun.begin(), rerun.end(), translation), f >= 4 ? 1 : 0) << "frame " << f;
@@ -1519,11 +1519,11 @@ TEST(StaticPath, StillDrawsBesideAMoverAreCountedAtEveryStep) {
     for (std::uint32_t steps : {1u, 8u}) {
       ir::Diagnostics d, r;
       const Counts c0 = counts();
-      const auto got = e->snapshot(3, steps, d);
+      const auto got = e->snapshot(3, {steps}, d);
       const Counts fast = delta(c0, counts());
       set_static_path(false);
       const Counts c1 = counts();
-      const auto want = e->snapshot(3, steps, r);
+      const auto want = e->snapshot(3, {steps}, r);
       reference[steps] = delta(c1, counts());
       set_static_path(true);
       ASSERT_TRUE(got && want) << int(form) << " steps " << steps << "\n" << messages(d) << messages(r);
@@ -1559,9 +1559,9 @@ TEST(StaticPath, AnUnresolvedStillCurveBesideAMoverIsNamedAtEveryStep) {
   ASSERT_TRUE(e);
   for (std::uint32_t steps : {1u, 8u}) {
     ir::Diagnostics d, r;
-    EXPECT_FALSE(e->snapshot(1, steps, d));
+    EXPECT_FALSE(e->snapshot(1, {steps}, d));
     set_static_path(false);
-    EXPECT_FALSE(e->snapshot(1, steps, r));
+    EXPECT_FALSE(e->snapshot(1, {steps}, r));
     set_static_path(true);
     EXPECT_EQ(messages(d), messages(r));
     EXPECT_EQ(d.items().size(), steps);
@@ -1593,7 +1593,7 @@ TEST(StaticPath, ALaterStepOwnsOnlyTheNodesItRunsAgain) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const SceneEvaluator::Impl& impl = impl_of(*e);
-  const auto times = e->step_times(5, 8);
+  const auto times = e->step_times(5, {8});
   FrameSteps steps;
   impl.evaluate_steps(times, steps);
   ASSERT_EQ(steps.size(), times.size());
@@ -1631,7 +1631,7 @@ TEST(StaticPath, ALaterStepOwnsOnlyTheNodesItRunsAgain) {
       EXPECT_EQ(std::memcmp(&whole[k].nodes[i].world, &steps.node(k, i).world, sizeof(Mat4)), 0) << k << " " << i;
   // A held frame (before the mover starts) is the first scene alone, owning every node.
   FrameSteps held;
-  impl.evaluate_steps(e->step_times(0, 8), held);
+  impl.evaluate_steps(e->step_times(0, {8}), held);
   EXPECT_EQ(held.size(), 1u);
   EXPECT_TRUE(held.place.empty());
   EXPECT_TRUE(held.rerun.empty());
@@ -1649,7 +1649,7 @@ TEST(StaticPathDeathTest, ALaterStepThatWouldWriteANodeItDoesNotOwnAborts) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const SceneEvaluator::Impl& impl = impl_of(*e);
-  const auto times = e->step_times(5, 8);
+  const auto times = e->step_times(5, {8});
   FrameSteps steps;
   impl.evaluate_steps(times, steps);
   ASSERT_GT(steps.size(), 1u);
@@ -1700,7 +1700,7 @@ TEST(StaticPath, AFrameStepsEvaluatedAgainReusesItsStorageAndHoldsAFreshOnesStep
   ASSERT_TRUE(e);
   const SceneEvaluator::Impl& impl = impl_of(*e);
   FrameSteps reused;
-  impl.evaluate_steps(e->step_times(5, 8), reused);
+  impl.evaluate_steps(e->step_times(5, {8}), reused);
   ASSERT_EQ(reused.size(), 8u);
   std::vector<const EvaluatedNode*> storage;
   for (const EvaluatedScene& sc : reused.scenes) storage.push_back(sc.nodes.data());
@@ -1713,7 +1713,7 @@ TEST(StaticPath, AFrameStepsEvaluatedAgainReusesItsStorageAndHoldsAFreshOnesStep
       EXPECT_TRUE(sc.nodes.empty()) << at;
       EXPECT_TRUE(sc.in_frame.empty()) << at;
     }
-    const auto times = e->step_times(frame, steps);
+    const auto times = e->step_times(frame, {steps});
     impl.evaluate_steps(times, reused);
     FrameSteps fresh;
     impl.evaluate_steps(times, fresh);
@@ -1752,14 +1752,14 @@ TEST(StaticPath, ConcurrentSnapshotsNeverShareAFrameSteps) {
   // gives back released; the one held is never in the free list while it is held.
   ASSERT_EQ(free_count(), 0u);
   std::unique_ptr<FrameSteps> held = impl.take_steps();
-  impl.evaluate_steps(shared->step_times(5, kSteps), *held);
+  impl.evaluate_steps(shared->step_times(5, {kSteps}), *held);
   const std::vector<std::uint8_t> during = snapshot_of(*shared, 5, kSteps);
   EXPECT_EQ(during, want[5]);
   EXPECT_EQ(free_count(), 1u);
   EXPECT_FALSE(free_holds(held.get()));
   ASSERT_EQ(held->size(), std::size_t(kSteps));  // untouched by the snapshot taken meanwhile
   FrameSteps fresh;
-  impl.evaluate_steps(shared->step_times(5, kSteps), fresh);
+  impl.evaluate_steps(shared->step_times(5, {kSteps}), fresh);
   expect_same_steps(*held, fresh, "the held steps");
   const FrameSteps* const held_at = held.get();
   impl.give_steps(std::move(held));
@@ -1780,7 +1780,7 @@ TEST(StaticPath, ConcurrentSnapshotsNeverShareAFrameSteps) {
       for (int round = 0; round < kRounds; ++round)
         for (std::int64_t f = w ? frames - 1 : 0; w ? f >= 0 : f < frames; f += w ? -1 : 1) {
           ir::Diagnostics d;
-          got[w][std::size_t(round * frames + f)] = shared->snapshot(f, kSteps, d);
+          got[w][std::size_t(round * frames + f)] = shared->snapshot(f, {kSteps}, d);
         }
     });
   for (std::thread& t : threads) t.join();

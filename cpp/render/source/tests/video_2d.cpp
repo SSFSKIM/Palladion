@@ -498,7 +498,7 @@ int main(int argc, char** argv) try {
   std::vector<ir::Hash> keys;
   if (positions == source::Positions::Runs) {
     source::SceneWorkers planning(scene::OpenedScene::open_file(argv[1], diag));
-    keys = source::digests(planning, 0, count, shutter_steps());
+    keys = source::digests(planning, 0, count, {shutter_steps()});
   }
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());

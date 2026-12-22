@@ -49,7 +49,7 @@ bool reruns(const OpenedScene& o, std::int64_t t0, std::int64_t t1, StepRef ref)
 
 /// Within frame f at `steps` (its first to last shutter step).
 bool in_frame(const OpenedScene& o, std::int64_t f, std::uint32_t steps, StepRef ref) {
-  const auto t = o.evaluator().step_times(f, steps);
+  const auto t = o.evaluator().step_times(f, {steps});
   return reruns(o, t.front(), t.back(), ref);
 }
 
@@ -75,7 +75,7 @@ void expect_reruns_with(const OpenedScene& o, const std::string& what, StepRef r
     check("within frames at " + std::to_string(steps) + " steps",
           [&](std::int64_t f, StepRef r) { return in_frame(o, f, steps, r); });
   check("from the previous frame", [&](std::int64_t f, StepRef r) {
-    return f > 0 && reruns(o, o.evaluator().step_times(f - 1, 1)[0], o.evaluator().step_times(f, 1)[0], r);
+    return f > 0 && reruns(o, o.evaluator().step_times(f - 1, {1})[0], o.evaluator().step_times(f, {1})[0], r);
   });
 }
 
@@ -386,7 +386,7 @@ TEST(SceneReads, AWorkerCopiesTheSceneOnceWhateverItsShutterSteps) {
     Worker w(o);
     for (std::int64_t f = 0; f < o->duration(); ++f) {
       ir::Diagnostics d;
-      ASSERT_TRUE(w.describe(f, steps, d)) << messages(d);
+      ASSERT_TRUE(w.describe(f, {steps}, d)) << messages(d);
     }
     EXPECT_EQ(w.counts().scene_copies, 1u) << steps << " steps";
     EXPECT_EQ(w.counts().frames, std::uint64_t(o->duration()));
@@ -422,10 +422,10 @@ TEST(SceneReads, AStepTakesTheRecordsOfTheStepBeforeWhereItsNodeHeld) {
   const std::int64_t f = kFrom + 3;
   ir::Diagnostics d;
   Worker one(o);
-  ASSERT_TRUE(one.describe(f, 1, d)) << messages(d);
+  ASSERT_TRUE(one.describe(f, {1}, d)) << messages(d);
   const std::uint64_t made1 = one.counts().records_made;
   Worker eight(o);
-  ASSERT_TRUE(eight.describe(f, 8, d)) << messages(d);
+  ASSERT_TRUE(eight.describe(f, {8}, d)) << messages(d);
   const std::uint64_t made8 = eight.counts().records_made, adopted8 = eight.counts().records_adopted;
   EXPECT_EQ(made8 + adopted8, 8 * made1) << "every step's list holds every node's records";
   EXPECT_GT(adopted8, 0u);
@@ -437,7 +437,7 @@ TEST(SceneReads, AStepTakesTheRecordsOfTheStepBeforeWhereItsNodeHeld) {
   EXPECT_EQ(eight.counts().scene_copies, 1u);
   // The next frame keeps the held nodes' records at every step and takes nothing from a step before.
   const WorkerCounts before = eight.counts();
-  ASSERT_TRUE(eight.describe(f + 1, 8, d)) << messages(d);
+  ASSERT_TRUE(eight.describe(f + 1, {8}, d)) << messages(d);
   EXPECT_EQ(eight.counts().records_adopted, before.records_adopted);
   EXPECT_EQ(eight.counts().records_made - before.records_made, 8 * moving_draws);
 }

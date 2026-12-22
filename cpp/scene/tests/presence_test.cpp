@@ -27,7 +27,7 @@ PerFrame per_frame(const std::shared_ptr<const OpenedScene>& o, std::int64_t fra
   for (std::int64_t f = 0; f < frames; ++f) {
     const WorkerCounts before = w.counts();
     ir::Diagnostics x;
-    EXPECT_TRUE(w.describe(f, 1, x)) << messages(x);
+    EXPECT_TRUE(w.describe(f, {1}, x)) << messages(x);
     out.steps.push_back(w.counts().steps_run - before.steps_run);
     out.visits.push_back(w.counts().paint_visits - before.paint_visits);
   }
@@ -67,12 +67,12 @@ TEST(ScenePresence, AClockReaderOffScreenRunsNothingAndBreaksNoRun) {
   const auto o = open(*b);
   ASSERT_TRUE(o);
   EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
-  const auto runs = o->runs(0, 30, 1);
+  const auto runs = o->runs(0, 30, {1});
   ASSERT_EQ(runs.size(), 11u);
   EXPECT_EQ(runs.back().first, 10);
   EXPECT_EQ(runs.back().length, 20);
   for (std::uint32_t steps : {1u, 8u})
-    for (std::int64_t f = 11; f < 30; ++f) EXPECT_TRUE(o->holds_between(10, f, steps)) << f << " at " << steps;
+    for (std::int64_t f = 11; f < 30; ++f) EXPECT_TRUE(o->holds_between(10, f, {steps})) << f << " at " << steps;
   const PerFrame pf = per_frame(o, 30);
   for (std::int64_t f = 11; f < 30; ++f) EXPECT_EQ(pf.steps[std::size_t(f)], 0u) << "frame " << f;
 }
@@ -131,7 +131,7 @@ TEST(ScenePresence, AReadOfANodeOffScreenRunsItsSourceWhileItsReaderIsPresent) {
   const PerFrame pf = per_frame(o, 20);
   for (std::int64_t f = 6; f < 10; ++f) EXPECT_EQ(pf.steps[std::size_t(f)], 0u) << "frame " << f;
   for (std::int64_t f = 11; f < 20; ++f) EXPECT_GT(pf.steps[std::size_t(f)], 0u) << "frame " << f;
-  const auto runs = o->runs(0, 20, 1);
+  const auto runs = o->runs(0, 20, {1});
   ASSERT_GE(runs.size(), 6u);
   EXPECT_EQ(runs[5].first, 5);  // frames 5 to 9 show nothing that moves
   EXPECT_EQ(runs[5].length, 5);

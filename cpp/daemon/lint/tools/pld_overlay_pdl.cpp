@@ -2,12 +2,12 @@
 // (C1 G5; overlay_pdl.h). It evaluates the package with K1's evaluator and links nothing of
 // the renderer.
 //
-//   pld-overlay-pdl PACKAGE --frame N --size WxH --out FILE.pdl [--shutter-steps K]
-//                   [--stroke-tolerance PX] [--json FILE]
+//   pld-overlay-pdl PACKAGE --frame N --size WxH --out FILE.pdl [--shutter-angle DEGREES]
+//                   [--shutter-steps K] [--stroke-tolerance PX] [--json FILE]
 //
 // --size is the output the frame is compared at (a render's frames.json gives it);
-// --shutter-steps the render preset's (1 in every built-in preset). --json writes what was
-// converted: the package hash, frame, scale, background and counts.
+// --shutter-angle and --shutter-steps are the render's own options, and take what they draw there (neither: no
+// blur). --json writes what was converted: the package hash, frame, scale, background and counts.
 //
 // Exit status: 0 written; 1 the package, the frame or the conversion was refused (the message
 // names why); 2 a usage error.
@@ -31,8 +31,8 @@ namespace lint = palladion::daemon::lint;
 namespace {
 
 const char* kUsage =
-    "usage: pld-overlay-pdl PACKAGE --frame N --size WxH --out FILE.pdl [--shutter-steps K]\n"
-    "                       [--stroke-tolerance PX] [--json FILE]\n";
+    "usage: pld-overlay-pdl PACKAGE --frame N --size WxH --out FILE.pdl [--shutter-angle DEGREES]\n"
+    "                       [--shutter-steps K] [--stroke-tolerance PX] [--json FILE]\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -62,7 +62,7 @@ bool write(const std::string& path, const void* data, std::size_t n) {
 
 int main(int argc, char** argv) {
   std::string package, out, json;
-  long long frame = -1, width = 0, height = 0, steps = 1;
+  long long frame = -1, width = 0, height = 0, steps = 0, angle = 0;
   double tolerance = lint::OverlayPdlOptions{}.stroke_tolerance_px;
   try {
     std::vector<std::string> args(argv + 1, argv + argc);
@@ -82,6 +82,7 @@ int main(int argc, char** argv) {
       } else if (a == "--out") out = value();
       else if (a == "--json") json = value();
       else if (a == "--shutter-steps") steps = integer(a, value(), 1, 1 << 16);
+      else if (a == "--shutter-angle") angle = integer(a, value(), 1, 360);
       else if (a == "--stroke-tolerance") {
         const std::string v = value();
         try {
@@ -112,8 +113,12 @@ int main(int argc, char** argv) {
   std::optional<ir::Container> c = ir::parse_container(*bytes, ir::Verify::Full, d);
   std::optional<palladion::eval::SceneEvaluator> ev;
   if (c) ev = palladion::eval::SceneEvaluator::create(*c, d);
+  S::PresetSettingsT settings;
+  settings.shutter_steps = 1;
+  palladion::eval::choose_shutter(settings, std::uint32_t(steps), std::uint32_t(angle));
+  const auto shutter = palladion::eval::Shutter::of(settings);
   std::optional<std::vector<std::uint8_t>> snap;
-  if (ev) snap = ev->snapshot(frame, std::uint32_t(steps), d);
+  if (ev) snap = ev->snapshot(frame, shutter, d);
   if (!snap) {
     std::fprintf(stderr, "pld-overlay-pdl: %s frame %lld refused:\n", package.c_str(), frame);
     for (const auto& item : d.items()) std::fprintf(stderr, "  %s\n", item.message.c_str());
@@ -141,11 +146,11 @@ int main(int argc, char** argv) {
   std::snprintf(text, sizeof text,
                 "{\n  \"tool\": \"pld-overlay-pdl\",\n  \"package_hash\": \"%s\",\n  \"frame\": %lld,\n"
                 "  \"size\": [%lld, %lld],\n  \"frame_size\": [%.9g, %.9g],\n  \"pixels_per_unit\": %.17g,\n"
-                "  \"shutter_steps\": %lld,\n  \"stroke_tolerance_px\": %.9g,\n  \"background\": [%.9g, %.9g, %.9g],\n"
+                "  \"shutter_steps\": %u,\n  \"shutter_angle\": %u,\n  \"stroke_tolerance_px\": %.9g,\n  \"background\": [%.9g, %.9g, %.9g],\n"
                 "  \"fills\": %zu,\n  \"strokes\": %zu,\n  \"resource_paths\": %zu,\n  \"inline_paths\": %zu,\n"
                 "  \"verbs\": %zu,\n  \"points\": %zu,\n  \"bytes\": %zu\n}\n",
                 c->package_hash.hex().c_str(), frame, width, height, double(fs->view()->frame_size()->x()),
-                double(fs->view()->frame_size()->y()), st.scale, steps, tolerance, double(bg.x()), double(bg.y()),
+                double(fs->view()->frame_size()->y()), st.scale, shutter.steps, shutter.angle, tolerance, double(bg.x()), double(bg.y()),
                 double(bg.z()), st.fills, st.strokes, st.resource_paths, st.inline_paths, st.verbs, st.points,
                 pdl.size());
   if (!json.empty() && !write(json, text, std::strlen(text))) {

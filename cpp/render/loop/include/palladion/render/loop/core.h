@@ -917,6 +917,7 @@ class Core {
   // return waits on a pool request.
   std::string waitHolds() const;
   bool jobDone(JobId) const;
+  bool loadPaused() const { return loadPaused_; }  // the load guard holds the master jobs back
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
   std::uint32_t committed(JobId, std::uint32_t stream) const;

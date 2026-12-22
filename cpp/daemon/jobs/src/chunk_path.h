@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
 #include "palladion/media/video.h"
 #include "render_job.h"
@@ -23,7 +24,7 @@ struct ChunkMaker {
   std::string backend, device;
   std::string stream;  // streamSettings: files of equal streams join
   media::VideoFormat format;
-  std::uint32_t shutter_steps = 1;
+  eval::Shutter shutter;  // as it is drawn
 };
 
 struct ChunkFile {
@@ -63,7 +64,6 @@ struct ChunkAsk {
   const JobRequest& q;
   const char* job;  // which opens the messages
   const dl::PackageFrames& package;
-  std::filesystem::path package_file;
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
 };

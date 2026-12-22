@@ -15,15 +15,16 @@
 namespace palladion::render::source {
 
 // What each frame shows, as the daemon keys frames.
-inline std::vector<ir::Hash> digests(SceneWorkers& workers, std::int64_t first, std::uint32_t count, std::uint32_t steps) {
+inline std::vector<ir::Hash> digests(SceneWorkers& workers, std::int64_t first, std::uint32_t count,
+                                     const eval::Shutter& shutter) {
   std::vector<ir::Hash> out(count);
   for (std::uint32_t k = 0; k < count; ++k) {
-    if (k && workers.scene->holds_between(first + k - 1, first + k, steps)) {
+    if (k && workers.scene->holds_between(first + k - 1, first + k, shutter)) {
       out[k] = out[k - 1];
       continue;
     }
     ir::Diagnostics diag;
-    const auto shown = workers.describe(first + k, steps, diag);
+    const auto shown = workers.describe(first + k, shutter, diag);
     if (!shown) throw std::runtime_error("frame " + std::to_string(first + k) + " has no description");
     out[k] = scene::sections_digest(*shown);
   }

@@ -2080,7 +2080,7 @@ TEST(CurveClip, APoleIsDrawnOnlyToTheBox) {
   EXPECT_GT(whole[1], 1e7);
   EXPECT_EQ(sc.nodes[plot].bounds.max[1], whole[1]);
   ir::Diagnostics d;
-  EXPECT_TRUE(e->snapshot(0, 1, d)) << messages(d);
+  EXPECT_TRUE(e->snapshot(0, {1}, d)) << messages(d);
 }
 
 TEST(CurveClip, APlotInsideTheBoxKeepsItsHeldSampling) {
@@ -2109,7 +2109,7 @@ TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
   ASSERT_TRUE(e);
   EXPECT_FALSE(e->evaluate(0).nodes[plot].geometry.path->complete);
   ir::Diagnostics d;
-  EXPECT_FALSE(e->snapshot(0, 1, d));
+  EXPECT_FALSE(e->snapshot(0, {1}, d));
   EXPECT_NE(messages(d).find("PLOT_UNRESOLVED"), std::string::npos) << messages(d);
 }
 
@@ -2148,7 +2148,7 @@ FixtureForms fixture_forms(K5dClipFixture (*make)(Package&)) {
     out.magnitude.push_back(overlay_magnitude(affine2(n.world), got));
     ir::Diagnostics d;
     const std::uint64_t before = switched_draws(*e);
-    EXPECT_TRUE(e->snapshot(k, 1, d)) << "frame " << k << ": " << messages(d);
+    EXPECT_TRUE(e->snapshot(k, {1}, d)) << "frame " << k << ": " << messages(d);
     out.switched.push_back(switched_draws(*e) > before);
     // The writer decides as the bounds drawn_path returns say it should.
     EXPECT_EQ(out.switched.back(), !out.plain.back()) << "frame " << k;
@@ -2324,7 +2324,7 @@ TEST(CurveClip, ATrimmedPoleCurveIsCutAfterItsTrimAndADashedOneIsNot) {
     EXPECT_LE(world_reach(*held, sc.nodes[plot].world)[1], 128 * 8.0) << k;
     if (k >= 6) EXPECT_GT(world_reach(*sc.nodes[plot].geometry.path, sc.nodes[plot].world)[1], 1e7) << k;
     ir::Diagnostics d;
-    EXPECT_TRUE(e->snapshot(k, 1, d)) << k << ": " << messages(d);
+    EXPECT_TRUE(e->snapshot(k, {1}, d)) << k << ": " << messages(d);
   }
   Package dashed;
   const auto dplot = make(dashed, true);
