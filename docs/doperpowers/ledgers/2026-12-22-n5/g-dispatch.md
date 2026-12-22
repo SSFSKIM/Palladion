@@ -6,6 +6,39 @@ No new device measurements. Start only after the overlay node is on main.
 and logical traffic. Here the question is whether **one** dispatch fits,
 including the case where only one thread has much work.
 
+## What G is built to be fast at
+
+**The main speed target is a fresh frame of illustration: no kept coverage,
+every pass run.** In the illustration video counted on 2026-12-22 only 45 of
+285 changes touched a tenth of the draws or less, so most of its changing
+frames may have little to reuse. Maths frames are nearly empty and are held
+by [the empty-tile rule](#what-an-empty-tile-costs).
+
+The reference is the spike on the L4 (2⁻¹⁰ grid, RGBA8 to device-local
+memory), 1080p / 4K:
+
+| Fresh frame | Whole | Fine pass (P6) | All other passes |
+|---|---|---|---|
+| `W-illus-flat` | 3.87 / 7.51 ms | 3.16 / 6.10 | 0.70 / 1.41 |
+| `W-illus-flat-paint-f1`, where the opaque cut removes nothing | 5.27 / 11.50 ms | 4.56 / 10.06 | 0.71 / 1.44 |
+
+- **P6 is 81–87% of these frames, so work goes there first.** Its cost is
+  spread over the edged entries and is highest in 64-sample pixels.
+- G.2 adds what the spike lacked: half rounding, the pinned transfer, first
+  writer clears, checked sizes and dispatch cuts. Time each addition
+  against these rows, on both files. A slower row is explained, not gated.
+- `W-math` is still timed first, as the spec says, because fixed costs show
+  there. It is a check on overhead, not the target to tune for.
+- On the Mac the fresh path is P's CPU coverage plus the G.1 composite.
+  Tune the pair, by whole-frame time.
+
+**Reuse is a separate step (R), added to this path and never a substitute
+for it.** It is justified per video, by the share of `segments × tiles` work
+left in the tiles that changed: reusing many cheap tiles saves little. Its
+design waits for that count. G keeps the door open at no cost to a fresh
+frame: X2's record and key are already the kept form, so R needs no second
+record format. Where the GPU keeps them is N3's request D.
+
 ## What gets admitted
 
 Before the resolver, even for a hit, read a small immutable summary of the
