@@ -140,6 +140,7 @@ struct WorldConfig {
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
   bool checkReplayOrder = false, checkDeviceTurn = false;
+  bool countRevocations = false;  // count, by winner's job, the revocations each position met on the device
   // Another source keeps a make or a free outstanding at every snapshot. A maker gives no wake;
   // each completed non-speculative free does, though a new one has taken its place.
   bool makerStream = false, freeStream = false;
@@ -230,6 +231,13 @@ struct Witness {
                 // A Gate answer to an attempt whose cancel is pending, whose count read then stopped its job.
                 cancelGateStops = 0,
                 stopThenCancel = 0,  // a cancel that came after its attempt's job had stopped (too late: the stop decides)
+                // Device turns begun; positions held out after losing on the device, by how they lost; how holds
+                // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
+                // products a served winner had made anew; and, with countRevocations, a position revoked twice for one
+                // winner and the most any was revoked.
+                deviceTurns = 0, heldRevoked = 0, heldAtBind = 0, holdsServed = 0, holdsCancelled = 0,
+                holdsEndedByName = 0, holdsStopped = 0, holdsDisplaced = 0, madeByWinner = 0, revokedAgain = 0,
+                mostRevocations = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -303,6 +311,7 @@ class World {
     std::uint64_t placed[4] = {0, 0, 0, 0};
     std::uint32_t passOpens = 0;
     bool deviceEntered = false;  // same-frame lineage; a real return permits another entry
+    bool onRoot = false;         // its placement's ticket is the frame root's: a return elsewhere does not call it
     bool refused = false;
     Req placement;  // ticket of this frame's kept placement
     bool waiting = false;  // a refused Wait placement, never a Yield
@@ -504,7 +513,23 @@ class World {
   };
   std::map<Req, Ticket> tickets;
   std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
-  void acquisition(const Core&, const Effect&, std::optional<std::pair<Key, std::uint64_t>> product = {});
+  // The winner whose Device placement or product creation has the turn, as the world sees it begin (the ticket's Room;
+  // at the derived root, the wait itself) and end (the retry's answer), and whether the device refused it or the
+  // derived root did; and the product walks already out when it began, which S4 lets finish (it defers new candidates).
+  AttemptId turnOf = 0;
+  bool turnDevice = false;
+  FrameId turnFrame = 0;
+  std::set<Req> walksBefore;
+  // S4's hold as the world derives it: the positions that lost to the winner's position while it waited on the device.
+  std::optional<Core::PositionKey> lostTo;
+  std::set<Core::PositionKey> lostOut;
+  std::map<Core::PositionKey, std::multiset<JobId>> revokedFor;  // WorldConfig::countRevocations: by winner's job
+  static bool deviceTicket(const Ticket&);
+  static std::optional<Core::PositionKey> winnerPosition(const Core&);
+  void settleLost(const Core&);
+  void beginTurn(const Ticket&);
+  void endTurn();
+  void acquisition(const Core&, const Effect&, bool product = false);
   void retryTurn(const Core&, const Event&, const std::vector<Effect>&);
   std::map<NeedKey, unsigned> frontier;
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
@@ -528,7 +553,7 @@ class World {
   void deliver(Core& core);
   void finalize(Core& core);
   void finishFrame(FrameId f);
-  void memoryReturned();
+  void memoryReturned(bool elsewhere = false);  // elsewhere: on the device, not under the frame root
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);
   bool lateToCome() const;  // a late job has not arrived yet

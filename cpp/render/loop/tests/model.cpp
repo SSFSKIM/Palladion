@@ -575,7 +575,7 @@ void World::finishFrame(FrameId f) {
   memoryReturned();
 }
 
-void World::memoryReturned() {
+void World::memoryReturned(bool elsewhere) {
   // Product tickets on Device, unlike those on Derived, also wake on
   // independent frame or resident returns.
   for (Req req : deviceProducts)
@@ -588,12 +588,13 @@ void World::memoryReturned() {
   // Root tickets resolve on a marked return, not on the placement's own rollback.
   for (auto& [id, f] : frames) {
     f.deviceEntered = false;
-    if (!f.placement) continue;
+    if (!f.placement || (elsewhere && f.onRoot)) continue;
     Event r;
     r.kind = Event::Kind::Room;
     r.req = f.placement;
     f.placement = {};
     f.waiting = false;
+    f.onRoot = false;
     post(r);
   }
   if (cfg.pooled) {
@@ -1019,7 +1020,10 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           if (!productWaiters.erase(q)) continue;  // Room already in the FIFO
           if (!deviceProducts.erase(q)) violation = "return: detached a non-Device product";
           if (auto t = tickets.find(q); t != tickets.end() && !core.attemptDead(t->second.att) &&
-              std::ranges::all_of(asked.at(q), [&](const auto& kg) { return core.claims().at(kg.first).gen == kg.second; }))
+              std::ranges::all_of(asked.at(q), [&](const auto& kg) {  // nothing it asked for was replaced or abandoned
+                const Claim& c = core.claims().at(kg.first);
+                return c.gen == kg.second && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed;
+              }))
             violation = "return: stranded wait: detached a live product";
           lateAccess = cfg.core.mutation == Mutation::RawProductCallback ? LateAccess::Borrowed : LateAccess::Weak;
           r.detached.push_back(q);
@@ -1387,11 +1391,8 @@ void World::execPool(Core& core, const Effect& e) {
             }
             return step;
           }
-          auto kg = std::pair{key, gen};
-          if (cfg.core.mutation == Mutation::ReplaceSharedGeneration && !retryTurns.empty() &&
-              e.att != core.winnerAttempt()) ++kg.second;
-          acquisition(core, e, kg);
-          products.emplace(kg, Product{});
+          acquisition(core, e, true);
+          products.emplace(std::pair{key, gen}, Product{});
         }
         if (!step.pin) return step;
         core.productAccepted(state, key, step, {productSize(key)}, 1);
@@ -1601,7 +1602,7 @@ void World::execPool(Core& core, const Effect& e) {
       const bool carried = e.unit < inst.continues.size() && inst.continues[e.unit] >= 0;
       Frame& fr = it->second;
       if (fr.refused) ++witness_.placementRetries;
-      fr.waiting = false;
+      fr.waiting = fr.onRoot = false;
       if (e.remake) {
         ++witness_.passOpenRemakes;
         if (!e.waitOnRefusal || !fr.passOpens) violation = "pass-open: retry lost its frame or policy";
@@ -1639,6 +1640,7 @@ void World::execPool(Core& core, const Effect& e) {
           const bool otherWait = !winner && (cfg.core.mutation == Mutation::NonWinnerWait ||
                                                cfg.core.mutation == Mutation::TwoWaiting);
           fr.waiting = e.waitOnRefusal || otherWait;
+          fr.onRoot = fr.waiting && obstacle == Obstacle::Root;
           r.obstacle = obstacle;
           r.placementBytes = bytes;
           if (fr.waiting && (!fr.refused || !winner) && cfg.core.mutation != Mutation::TwoWaiting && violation.empty())
@@ -2366,6 +2368,25 @@ void World::apply(Core& core, const Action& a) {
           if (badEnd.empty()) break;  // any one actual impossible need proves the numeric case
         }
       }
+      // S4 on the device: the attempts that wait on a Device ticket, or whose ticket's retry is out, and who can
+      // lose to one of them that is the winner.
+      std::set<AttemptId> onDevice{turnDevice ? turnOf : 0};
+      for (const auto* m : {&tickets, &retryTurns})
+        for (const auto& [q, t] : *m)
+          if (deviceTicket(t)) onDevice.insert(t.att);
+      onDevice.erase(0);
+      std::vector<AttemptId> rivals;
+      if (!onDevice.empty() && !holdOff(cfg.core.mutation))
+        for (const auto& [id, r] : core.attemptRecords())
+          if (!core.attemptDead(id)) rivals.push_back(id);
+      const auto headBefore = winnerPosition(core);
+      const AttemptId winnerBefore = core.winnerAttempt();
+      const std::uint64_t taken = counters(core).editTakeovers;
+      bool candidateBefore = false;  // a candidate that has not lost to the winner
+      if (waitingForRetryAnswer && !holdOff(cfg.core.mutation))
+        for (const auto& [id, r] : core.attemptRecords())
+          candidateBefore |= id != winnerBefore && !core.attemptDead(id) && core.phase(id) == Phase::Candidate &&
+                             !lostOut.contains(pk(r.job, r.stream, r.pos));
       core.step(e, out);
       for (Req q : e.detached) {
         tickets.erase(q);
@@ -2377,7 +2398,43 @@ void World::apply(Core& core, const Action& a) {
       }
       if (judged && !badEnd.empty() && core.failure(judged) == Failure::Impossible && violation.empty())
         violation = badEnd;
-      if (!tickets.empty() || !retryTurns.empty()) retryTurn(core, e, out);
+      if (!tickets.empty() || !retryTurns.empty() || turnOf) retryTurn(core, e, out);
+      if (turnOf && (core.attemptDead(turnOf) || (!turnDevice && turnOf != core.winnerAttempt()))) endTurn();
+      // A creation the derived root refused keeps its room from the step the core learns of it: whatever a walk makes,
+      // that budget has too little for both.
+      if (!turnOf)
+        for (const auto& [q, t] : tickets)
+          if (t.att == core.winnerAttempt() && t.generation && !deviceTicket(t) &&
+              std::ranges::none_of(events, [&](const Event& o) { return o.req == q; }))
+            beginTurn(t);
+      // The winner of this step's pump: the one before it, whatever became of its attempt, or the one that took its
+      // place, whose wait stands from before. What another edit took over in this step it lost to that edit.
+      const auto head = winnerPosition(core);
+      const AttemptId placing = head == headBefore ? winnerBefore : core.winnerAttempt();
+      if (!onDevice.contains(placing) || counters(core).editTakeovers != taken) rivals.clear();
+      std::erase(rivals, placing);
+      for (AttemptId id : rivals) {
+        const AttemptRecord& r = core.attemptRecords().at(id);
+        const bool refused = e.kind == Event::Kind::Recorded && e.att == id && e.refusal != Refusal::None &&
+                             (r.cause == Cause::BindRefused || r.cause == Cause::HolderEnds);
+        const bool revoked = r.cause == Cause::Revoked && !(e.kind == Event::Kind::Revoke && e.att == id);
+        if (!core.attemptDead(id) || !(refused || revoked)) continue;
+        if (lostTo != head) lostOut.clear();
+        lostTo = head;
+        lostOut.insert(pk(r.job, r.stream, r.pos));
+        ++(refused ? witness_.heldAtBind : witness_.heldRevoked);
+        if (cfg.countRevocations && revoked) {
+          auto& by = revokedFor[pk(r.job, r.stream, r.pos)];
+          if (by.contains(core.jobOf(placing))) ++witness_.revokedAgain;
+          by.insert(core.jobOf(placing));
+          witness_.mostRevocations = std::max<std::uint64_t>(witness_.mostRevocations, by.size());
+        }
+      }
+      settleLost(core);
+      for (const Effect& x : out)
+        if (x.kind == Effect::Kind::Instantiate && violation.empty() && lostOut.contains(pk(x.job, x.stream, x.pos)))
+          violation = "hold: attempt " + std::to_string(x.att) +
+                      " starts a walk before the winner its position lost to on the device is served";
       if (!tickets.empty()) {
         if (e.kind == Event::Kind::Room || e.kind == Event::Kind::GrowDone) tickets.erase(e.req);
         std::erase_if(tickets, [&](const auto& v) { return core.attemptDead(v.second.att); });
@@ -2430,14 +2487,16 @@ void World::apply(Core& core, const Action& a) {
               violation = "progress: a younger replay overtook the oldest unserved refusal";
         }
       }
-      if (waitingForRetryAnswer && e.kind == Event::Kind::Recorded && e.att == core.winnerAttempt()) {
+      if (waitingForRetryAnswer && candidateBefore && e.kind == Event::Kind::Recorded &&
+          e.att == core.winnerAttempt()) {
         waitingForRetryAnswer = false;
         if (e.flag && e.obstacle == Obstacle::Device) {
-          bool allocated = false;
+          bool started = false;
           for (const Effect& x : out)
-            allocated |= x.kind == Effect::Kind::Allocate || x.kind == Effect::Kind::Stage;
-          if (allocated) ++witness_.reopenedOnWait;
-          else if (violation.empty()) violation = "device turn: a standing Wait kept the revoked candidate out";
+            started |= x.kind == Effect::Kind::Instantiate && x.att != e.att;
+          if (started) ++witness_.reopenedOnWait;
+          else if (violation.empty())
+            violation = "device turn: a standing Wait kept out a candidate that has not lost to it";
         }
       }
       absorb(out);
@@ -2689,7 +2748,7 @@ void World::apply(Core& core, const Action& a) {
         freeing.clear();
         moved(FrameRoot);
       }
-      memoryReturned();
+      memoryReturned(a.index);
       break;
     case Action::Kind::WorkerReturn:
       workerTails.erase(std::next(workerTails.begin(), a.index));
@@ -2873,11 +2932,19 @@ std::string World::coverCheck(const Core& core) const {
 // to have reserved the turn. A new Wait itself answers the prior turn.
 void World::retryTurn(const Core& core, const Event& e, const std::vector<Effect>& out) {
   retryTurns.erase(e.req);
+  const bool answered = turnFrame ? e.kind == Event::Kind::Recorded && e.frame == turnFrame
+                                  : e.kind == Event::Kind::Instantiated;
+  if (turnOf && e.att == turnOf && answered) endTurn();
   if (!retryTurns.empty()) std::erase_if(retryTurns, [&](const auto& v) { return core.attemptDead(v.second.att); });
   if (e.kind != Event::Kind::Room) return;
   const auto it = tickets.find(e.req);
   if (it == tickets.end() || it->second.att != core.winnerAttempt()) return;
   const auto& t = it->second;
+  // The retry is queued now, though it goes out only once its refused recording is done too.
+  if (t.generation || deviceTicket(t)) {
+    witness_.deviceTurns += deviceTicket(t);
+    beginTurn(t);
+  }
   for (const auto& x : out)
     if (x.att == t.att && ((t.frame && x.frame == t.frame && x.kind == Effect::Kind::Record) ||
                            (!t.frame && x.kind == Effect::Kind::Admit) ||
@@ -2886,29 +2953,76 @@ void World::retryTurn(const Core& core, const Event& e, const std::vector<Effect
       retryTurns.emplace(x.req, t);
 }
 
+// The Device tickets S4's hold is about: a kept placement's, or a product creation's.
+bool World::deviceTicket(const Ticket& t) {
+  return std::get<0>(t.key) == Device && !t.growth && (t.frame || t.generation);
+}
+
+std::optional<Core::PositionKey> World::winnerPosition(const Core& core) {
+  const auto h = core.winnerHead();
+  return h ? std::optional(core.keyOf(h->first, h->second)) : std::nullopt;
+}
+
+// A position that lost on the device is held out until its winner's round is recorded or the winner is another.
+void World::settleLost(const Core& core) {
+  if (lostOut.empty()) return;
+  std::erase_if(lostOut, [&](const auto& k) { return core.failure(std::get<0>(k)) != Failure::None; });
+  const AttemptId w = core.winnerAttempt();
+  const bool same = winnerPosition(core) == lostTo;
+  if (same && !(w && !core.attemptDead(w) && core.phase(w) >= Phase::Recorded)) return;
+  if (!lostOut.empty()) {
+    if (same)
+      for (const auto& [k, c] : core.claims()) witness_.madeByWinner += c.producer == w && c.gen > 1;
+    const Failure f = core.failure(std::get<0>(*lostTo));
+    ++(same ? witness_.holdsServed : f == Failure::Cancelled ? witness_.holdsCancelled :
+       f == Failure::Impossible ? witness_.holdsEndedByName : f != Failure::None ? witness_.holdsStopped :
+       witness_.holdsDisplaced);
+  }
+  lostOut.clear();
+  lostTo.reset();
+}
+
+void World::beginTurn(const Ticket& t) {
+  turnOf = t.att;
+  turnDevice = deviceTicket(t);
+  turnFrame = t.frame;
+  walksBefore.clear();
+  for (const Effect& walk : pool)
+    if (walk.kind == Effect::Kind::Instantiate || walk.kind == Effect::Kind::Retry) walksBefore.insert(walk.req);
+}
+
+void World::endTurn() {
+  turnOf = 0;
+  turnDevice = false;
+  turnFrame = 0;
+  walksBefore.clear();
+}
+
 // S4 :115–117: a position that lost to the winner may re-enter beside
 // a standing wait only with room for both. Reconstruct the two charges
 // from the layer, excluding the placement's existing reservation.
-void World::acquisition(const Core& core, const Effect& x, std::optional<std::pair<Key, std::uint64_t>> product) {
-  if ((tickets.empty() && retryTurns.empty()) || !violation.empty()) return;
+void World::acquisition(const Core& core, const Effect& x, bool product) {
+  if ((tickets.empty() && retryTurns.empty() && !turnOf) || !violation.empty()) return;
   const AttemptId winner = core.winnerAttempt();
   if (!winner || x.att == winner || core.attemptDead(x.att)) return;
   const auto conflict = [&](const Ticket& t, bool queued) {
     if (t.att != winner) return false;
     const auto scope = std::get<0>(t.key);
-    if (scope != Device && (scope == Derived) != product.has_value()) return false;
-    // A reader can be first to create a shared generation. That is service:
-    // the winner gets the same product, not a second charge for the same key.
-    if (product && t.generation && product->first == std::get<2>(t.key) && product->second == t.generation)
-      return false;
+    if (scope == Derived) return false;
     if (queued) return true;
-    if (product) return scope == Derived && productUsed() + productSize(product->first) + t.bytes > cfg.derivedLimit;
     if (scope == MasterChild && !x.flag) return false;
     const auto held = t.frame && !t.growth && frames.contains(t.frame) ? frames.at(t.frame).bytes : 0;
     const auto add = t.bytes - std::min(t.bytes, held);
     return frameUsed + x.value + add > cfg.core.frameLimit ||
            (t.child && x.flag && masterUsed() + x.value + add > masterLim());
   };
+  // A creation is judged by its walk: one started in the winner's turn makes its products in the winner's room, one
+  // already out when the turn began makes them as it was started.
+  if (product) {
+    if (turnOf == winner && !walksBefore.contains(x.req))
+      violation = "return: non-winner's product walk started in the winner's turn";
+    return;
+  }
   for (const auto& [q, t] : retryTurns)
     if (conflict(t, true)) {
       violation = "return: non-winner admitted into the winner's room during the queued retry";
@@ -2975,6 +3089,7 @@ void World::observeWait(const Core& core, const Event& e) {
   const Ticket t{e.att, {scope, pos, role}, e.frame, bytes, child, grow, product ? asked.at(e.req).back().second : 0, e.req};
   tickets.emplace(e.req, t);
   if (place && frames.at(e.frame).placement != e.req) return;
+  if (product && !productWaiters.contains(e.req)) return;
   if (e.att != core.winnerAttempt() || enabled(core, t, false)) return;
   // A refused creation has no Instance. Its attempt record still tells
   // whether this was the one fresh cold walk, unlike an ordinary retry.
@@ -3218,6 +3333,25 @@ std::string World::check(const Core& core) const {
     return "cover-need: a refused bind's learned need is above the limit of the budget that refused it";
   if (const std::vector<AttemptId> d = core.staleCoverDeferrals(); !d.empty())
     return "cover-wait: attempt " + std::to_string(d.front()) + " is deferred by the cover rule past its end";
+  // S4: a device turn has an end. It stands only from its winner's placement ticket's Room to that retry's answer.
+  if (const AttemptId turn = core.deviceTurn(); turn && turn != turnOf)
+    return "device turn: attempt " + std::to_string(turn) + " holds it past its retry's answer";
+  if (const AttemptId turn = core.productTurn(); turn && core.phase(turn) != Phase::Instantiating)
+    return "device turn: attempt " + std::to_string(turn) + " holds it with no walk of its own out";
+  // S4's hold on the device is for the current winner only, holds exactly those that lost to it, and what it holds has
+  // nothing the winner could wait for.
+  if (const auto held = core.heldOut(); !held.empty() || !lostOut.empty()) {
+    if (core.heldFor() && core.heldFor() != winnerPosition(core))
+      return "hold: a position is held for one that is not the current winner";
+    if (!std::ranges::equal(std::set<Core::PositionKey>(held.begin(), held.end()), lostOut))
+      return "hold: the positions held are not those that lost on the device (" + std::to_string(held.size()) +
+             " held, " + std::to_string(lostOut.size()) + " lost)";
+    for (const auto& [j, st, pos] : held) {
+      const AttemptId id = core.current(j, st, pos);
+      if (id && !core.attemptDead(id) && core.phase(id) != Phase::Candidate)
+        return "hold: attempt " + std::to_string(id) + " of a held position is past its candidate step";
+    }
+  }
   if (!tickets.empty())
     if (std::string v = returnCheck(core); !v.empty()) return v;
   // Progress inside a run: every attempt id is new, so a cycle of attempts that makes no progress never revisits a
@@ -3583,7 +3717,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     R(f.growReq);
     R(f.placement);
     if (f.passOpens) w.push_back(0x5a1a000000000000ull | f.passOpens);
-    if (f.refused) w.push_back(0x5a16000000000000ull | std::uint64_t(f.deviceEntered) |
+    if (f.refused) w.push_back(0x5a16000000000000ull | std::uint64_t(f.deviceEntered) | std::uint64_t(f.onRoot) << 32 |
                                 std::uint64_t(f.waiting) << 1);
   }
   w.push_back(nextFrame);
@@ -3598,6 +3732,14 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& [q, t] : retryTurns) {
     R(q);
     w.insert(w.end(), {0x5a1eull, t.att, std::get<0>(t.key), std::get<2>(t.key), t.generation});
+  }
+  if (turnOf) w.insert(w.end(), {0x5a1full, turnOf, turnFrame, turnDevice});
+  for (Req r : walksBefore) w.push_back(0x5a2full), R(r);
+  if (lostTo) w.push_back(hk(*lostTo) ^ 0x5a21000000000000ull);
+  for (const auto& k : lostOut) w.push_back(hk(k) ^ 0x5a22000000000000ull);
+  for (const auto& [k, by] : revokedFor) {
+    w.push_back(hk(k) ^ 0x5a30000000000000ull);
+    for (JobId j : by) w.push_back(j);
   }
   for (const auto& [k, rung] : frontier) {
     const auto& [scope, pos, role] = k;
@@ -4294,7 +4436,7 @@ std::optional<std::vector<Action>> steer(const WorldConfig& config, const Pick& 
     if (i >= acts.size()) return lost("no action the walk takes");
     trace.push_back(acts[i]);
     world.apply(core, acts[i]);
-    if (!world.check(core).empty()) return lost("a check broke");
+    if (const std::string broke = world.check(core); !broke.empty()) return lost(("a check broke: " + broke).c_str());
   }
   return lost("out of steps");
 }

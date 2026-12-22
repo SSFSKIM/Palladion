@@ -46,6 +46,41 @@ struct EngineTestPeer {
   static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
     e.onCommitChecked_ = std::move(f);
   }
+  // An engine without threads, its events, effects and tasks taken one at a time in a fixed order.
+  struct Sync {
+    Engine::ProductProbe probe{[](Key) {}, [](auto&&...) {}, [](const Event&) {}, {}};
+    std::unique_ptr<Engine> engine;
+    std::deque<Effect> pool, stream;
+    std::function<void(const Event&)> stepped;  // after each step of the core
+    Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
+    const Core& core() const { return engine->core_; }
+    void run(const Effect& x) {
+      if (x.lane == Lane::Stream) engine->execStream(*engine->streams_.at(x.stream), x);
+      else engine->execPool(x);
+    }
+    // One event or, when there is none, one task: false when neither is left, so only the GPU can go on.
+    bool next() {
+      Event ev;
+      if (engine->takePosted(ev)) {
+        engine->readCharge(ev);
+        engine->learnTiming(ev);
+        std::vector<Effect> out;
+        engine->core_.step(ev, out);
+        if (stepped) stepped(ev);
+        for (Effect& x : out)
+          if (x.lane == Lane::Scheduler) engine->execSched(x);
+          else (x.lane == Lane::Pool ? pool : stream).push_back(std::move(x));
+        engine->reclaim();
+        return true;
+      }
+      std::deque<Effect>& q = stream.empty() ? pool : stream;
+      if (q.empty()) return false;
+      const Effect x = std::move(q.front());
+      q.pop_front();
+      run(x);
+      return true;
+    }
+  };
 };
 namespace {
 
@@ -1630,6 +1665,52 @@ TEST(TraceLoop, LoneBindWithFreeHeldPastTheLoopIsNotImpossible) {
   const HeldFreeRun run = loneBindWithHeldFree(1000, "LoneBindHeldFree/past", 2s);
   EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
   EXPECT_NE(run.failure, Failure::Impossible) << run.text;
+}
+
+// ---- S4's hold on the device ----------------------------------------------------------------------------------------
+
+// A master holds a product and its frames when an edit's placement is refused by the device: it is revoked for the edit
+// and held out until the edit has recorded. The record counts the hold once, for the master's job, and its time is that
+// between the two events, on their own clock.
+TEST(TraceLoop, DeviceHoldIsCountedAndTimed) {
+  Rig r;
+  r.engine.reset();
+  gpu::trace::TraceDevice& td = *r.w.td;
+  EngineTestPeer::Sync s(td.device(), {});
+  std::uint64_t lost = 0, served = 0;
+  s.stepped = [&](const Event& e) {
+    const bool held = !s.core().heldOut().empty();
+    if (held && !lost) lost = e.ns;
+    if (lost && !held && !served) served = e.ns;
+  };
+  const auto until = [&](const std::function<bool()>& done) {
+    for (int i = 0; i < 2000 && !done(); ++i)
+      if (!s.next() && !td.complete()) return done();
+    return done();
+  };
+  const auto a = std::make_shared<TestSink>(0, Consumer::Eager), b = std::make_shared<TestSink>(0, Consumer::Eager);
+  s.engine->add(jobAt(r, 1, Class::Master, 64, 1, 1, a));
+  ASSERT_TRUE(until([&] { return !s.core().claims().empty() && s.core().phase(1) == Phase::Admitting; }));
+  auto edit = jobAt(r, 2, Class::Edit, 64, 1, 1, b);
+  edit.renderEpoch = ir::blake3(std::span<const std::uint8_t>{});  // products of its own
+  s.engine->add(std::move(edit));
+  td.refuseTexturePlacementsAfter(0);
+  ASSERT_TRUE(until([&] { return lost != 0; })) << s.core().describe();
+  EXPECT_EQ(s.core().heldOut(), std::vector<PositionKey>{Core::positionKey(1, 0, 0)});
+  EXPECT_EQ(s.core().heldFor(), Core::positionKey(2, 0, 0));
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHoldNs, 0u);
+  td.refuseTexturePlacementsAfter(~std::uint64_t(0));
+  ASSERT_TRUE(until([&] { return s.core().jobDone(1) && s.core().jobDone(2); })) << s.core().describe();
+  while (s.next()) {}
+  ASSERT_GT(served, lost);
+  std::printf("[trace] device hold: %llu, %llu ns\n", (unsigned long long)jobCounts(s.core(), 1).deviceHolds,
+              (unsigned long long)jobCounts(s.core(), 1).deviceHoldNs);
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHolds, 1u);
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHoldNs, served - lost);
+  EXPECT_EQ(jobCounts(s.core(), 2).deviceHolds, 0u);
+  EXPECT_EQ(counters(s.core()).deviceHolds, 1u);
+  EXPECT_EQ(counters(s.core()).deviceHoldNs, served - lost);
+  EXPECT_EQ(a->committed().size() + b->committed().size(), 2u);
 }
 
 }  // namespace
