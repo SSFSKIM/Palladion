@@ -579,6 +579,50 @@ TEST(Record, ALastHandleReleasedWithAListOpenDiscardsTheNativeListBeforeReleasin
     EXPECT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
 }
 
+// The trace device's lifetime check reads the allocations a list names out of its pushed blocks: the address of one
+// counts when it is freed under the list, and two counts beside each other never do, whatever they are.
+TEST(Record, APushedAddressNamesItsAllocationAndPushedCountsNameNone) {
+    for (bool address : {true, false}) {
+        SCOPED_TRACE(address ? "an address" : "counts");
+        DeviceOptions o;
+        o.reclaimThread = false;
+        o.budgets.frame = o.budgets.resident = 64 * KiB;
+        auto t = TraceDevice::create(DeviceClass::VulkanCore, o);
+        Device& d = t->device();
+        auto range = d.allocate(d.residentBudget(), 8 * KiB, "range");  // the device's first allocation
+        ASSERT_TRUE(range->publish()) << range->refusal();
+        const uint64_t at = range->location().buffer << 32;
+        ASSERT_NE(at, 0u);
+        Reservation r;
+        r.scratch = 8 * KiB;
+        const Admission a = d.admit(d.frameBudget(), r);
+        ASSERT_TRUE(a.frame) << a.what;
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        const PassGraph g = b.build();
+        auto pipe = d.computePipeline({trace::module("p"), "main", "p"});  // outlives the recording that uses it
+        auto rec = d.record(a.frame, g);
+        ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+        uint64_t push[16] = {};
+        for (uint64_t k = 0; k < 16; ++k) push[k] = address ? at + 64 * k : (k + 1) << 32 | 320;
+        PassEncoder* e = rec->list(0)->compute(0);
+        ASSERT_TRUE(e);
+        e->dispatch(pipe.get(), push, sizeof push, 1);
+        range.reset();  // kept for reuse, until the device refuses memory
+        t->capMemory(t->liveBytes());
+        ASSERT_EQ(d.allocate(d.residentBudget(), 16 * KiB, "refused")->state(), RangeState::Refused);
+        const uint64_t live = t->liveAllocations();
+        ASSERT_TRUE(d.reclaim());
+        ASSERT_EQ(t->liveAllocations(), live - 1) << "the range was not freed under the open list";
+        EXPECT_EQ(t->lifetimeViolations(), address ? 1u : 0u) << t->lastLifetimeViolation();
+        e->end();
+        rec->list(0)->end();
+        rec->drop();
+        rec.reset();
+        a.frame->release();
+    }
+}
+
 // ---- detail::continueRenderPass (the plan's M3 item B.1): a render pass suspended at one list's end and resumed at
 // the next's start, as one pass drawn from two command buffers. The refusals are the core's, held here.
 
