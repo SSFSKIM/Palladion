@@ -258,6 +258,7 @@ TEST(CoveragePaint, WhatShowsOneColourIsSolid) {
   EXPECT_EQ(none.kind(), PAINT_SOLID);
   EXPECT_NEAR(none.color[1], last[1], 1e-6);
   EXPECT_NEAR(kind({radial(stops(kSky), 5, 5, 0, 5, 5, 0), true, one}).color[2], last[2], 1e-6);
+  EXPECT_EQ(kind({radial(stops(kSky), 5, 5, 3, 5, 5, 3), true, one}).color[3], 0);  // the start circle is the end circle
   EXPECT_NEAR(kind({linear(stops(kSky), -500, 0, -400, 0), false, one}).color[2], last[2], 1e-6);
   EXPECT_NEAR(kind({linear(stops(kSky), 500, 0, 700, 0), false, one}).color[2], kSky[0].color[2], 1e-6);
   EXPECT_EQ(kind({linear(stops(kSky), 0, 0, 100, 0), false, one}).kind(), PAINT_LINEAR);

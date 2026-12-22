@@ -90,6 +90,43 @@ class PaintScenes {
     return {std::move(name), db.finish(), width, height};
   }
 
+  // For timing: "sky", one linear gradient over the frame; "sun", a radial one; "oklab", one of many entries; "hills",
+  // a sky and forty large shapes in gradients; "glows", the same shapes adding light. `solid`: with one colour each.
+  std::shared_ptr<const scene::FrameDescription> timed(const std::string& name, int width, int height, bool solid) {
+    const float w = .5f * float(width), h = .5f * float(height);
+    std::vector<scene::Draw2> all;
+    const bool sun = name == "sun", many = name == "oklab", hills = name == "hills", glows = name == "glows";
+    if (!sun && !many && !hills && !glows && name != "sky") return nullptr;
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-w - 9, -h - 9}, {w + 9, -h - 9}, {w + 9, h + 9}, {-w - 9, h + 9}}));
+    d.transform = {1, 0, 0, 1, 0, 0};
+    d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = 1;
+    scene::Gradient g;
+    g.stops = scene::make_stop_list({{0, {.05f, .08f, .3f, 1}}, {.35f, {.4f, .2f, .5f, 1}}, {.7f, {.9f, .5f, .4f, 1}}, {1, {1, .85f, .5f, 1}}},
+                                    many ? schema::Interpolation::OkLab : schema::Interpolation::Encoded, false);
+    g.from = {0, h}, g.to = {many ? .5 * w : 0, -h};
+    if (sun) g.from = g.to = {0, -.3 * h}, g.to_radius = 2 * h;
+    d.paint = sun ? scene::PaintKind::Radial : scene::PaintKind::Linear;
+    d.gradient = std::make_shared<scene::Gradient>(g);
+    all.push_back(d);
+    for (int i = 0; i < (hills || glows ? 40 : 0); ++i) {
+      auto s = draw(h * .5f, false);
+      if (!s.gradient) s.gradient = gradient(i % 2, h * .4f), s.paint = i % 2 ? scene::PaintKind::Radial : scene::PaintKind::Linear;
+      s.color = {0, 0, 0, 1};
+      s.transform[4] *= w / h;
+      if (glows) s.blend = schema::BlendMode::Plus;
+      all.push_back(s);
+    }
+    if (solid)
+      for (auto& s : all) s.gradient = nullptr, s.paint = scene::PaintKind::Solid, s.blend = schema::BlendMode::Normal, s.color = {.3f, .5f, .7f, s.color[3]};
+    scene::DescriptionBuilder db;
+    scene::View view;
+    view.frame_size = {float(width), float(height)};
+    db.view(view);
+    db.overlay_step(std::move(all), std::nullopt, glows && !solid ? std::optional(view.background) : std::nullopt);
+    return db.finish();
+  }
+
   static std::vector<PaintScene> all() {
     std::vector<PaintScene> out;
     for (uint32_t i = 0; i < 24; ++i)

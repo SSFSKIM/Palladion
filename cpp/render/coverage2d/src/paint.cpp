@@ -422,7 +422,7 @@ Shows place_radial(const Form& x, const Form& y, const scene::Gradient& g, int w
   double limit = 0;
   const Form px = x.plus(-g.from[0]), py = y.plus(-g.from[1]);  // from the first circle's centre
   if (far <= 1e-9 * size) {
-    if (std::fabs(dr) <= 1e-9 * size) return Shows::Last;
+    if (std::fabs(dr) <= 1e-9 * size) return Shows::Nothing;  // one circle twice: no point is between them
     u = px * (1 / std::fabs(dr)), v = py * (1 / std::fabs(dr));
     l.c = -r0 / dr;
     if (dr < 0) flags |= PLACE_MINUS;
