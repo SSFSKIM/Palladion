@@ -3,6 +3,7 @@ gives, and the film file says what is shown. No picture is drawn (test_film.py h
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -214,6 +215,107 @@ def test_the_pictures_that_are_asked_for(bench, monkeypatch, capsys):
     assert [(p[0].name, p[1], len(p[2]), p[3][0]) for p in parts] == [
         ("lesson.question.pldn", shots[0]["package_hash"], 6, "0.04 s  question"),
         ("lesson.tall.pldn", shots[1]["package_hash"], 6, "0.10 s  tall")]
+
+
+def test_music_is_a_file_of_the_project_or_one_imported(bench):
+    """The film file names it by its bytes, which are in the store; as they are at this run."""
+    from palladion_materializer.blobstore import BlobStore
+    from palladion_materializer.blobstore.resolve import source_key
+    from palladion_materializer.formats import LockDirectory
+
+    root = bench.root / "scored"
+    script = bench.write("scored/lesson.py", LESSON.replace("LIST", "question, tall, music=MUSIC"))
+    text = script.read_text()
+
+    def run(music: str, out="out"):
+        script.write_text(text.replace("MUSIC", music))
+        return bench.python(script, "--out", root / out, PALLADION_BLOB_ROOT=str(root / "blobs"))
+
+    bench.write("scored/sounds/theme.wav", "one")
+    (root / ".git").mkdir()  # no project above it either
+    p = run("'sounds/theme.wav'")
+    assert p.returncode == runner.EXIT_USAGE and "palladion.json" in p.stderr, p.stderr  # as for any file of a scene's
+    project(root)
+    for content in ("one", "two"):
+        bench.write("scored/sounds/theme.wav", content)
+        p = run("['sounds/theme.wav', P.Music('sounds/theme.wav', start=1, gain_db=-6)]")
+        assert p.returncode == 0, p.stderr
+        rows, digest = film_of(root / "out")["music"], hashlib.sha256(content.encode()).hexdigest()
+        assert [(m["name"], m["blob"], m["start"], m["end"], m["gain_db"]) for m in rows] == [
+            ("theme", digest, 0, 67, 0.), ("theme-2", digest, 30, 67, -6.)]
+        assert (root / "blobs/sha256" / digest[:2] / digest).read_text() == content
+
+    # What is wrong leaves no film file, and says where.
+    p = run("['none.wav', P.Music('sounds/theme.wav', end=3)]")
+    assert p.returncode == 1 and "music theme: end=3 is at 3 s, and the film ends at 2.23333 s" in p.stderr
+    assert not (root / "out/lesson.film.json").exists()
+    p = run("'none.wav'")
+    assert p.returncode == 1 and f"{script}:" in p.stderr and "none.wav: No such file" in p.stderr
+    outside = bench.write("elsewhere/theme.wav", "three")
+    p = run(repr(str(outside)))
+    assert p.returncode == 1 and "palladion-materializer import" in p.stderr
+    blob = BlobStore(root / "blobs").put_file(outside)
+    lock = LockDirectory.create(root / "lesson.lock", "k9-test", "lesson")
+    lock.write_import("theme.wav", {"blob": blob, "size": 5, "media_type": "audio/wav", "by": "test",
+                                    "at": "2026-12-23T00:00:00Z", "source_name": source_key(outside, lock.path)})
+    outside.unlink()  # another machine
+    p = run(repr(str(outside)))
+    assert p.returncode == 0 and film_of(root / "out")["music"][0]["blob"] == blob.removeprefix("sha256:"), p.stderr
+
+
+def test_the_video_is_the_masters(bench, monkeypatch, capsys):
+    """What `palladion master` is called with for a film, and what the run says of its end. No picture is drawn."""
+    calls = bench.root / "master.json"
+    bench.write("bin/palladion", f"""#!/usr/bin/env python3
+import json, sys
+a = sys.argv[1:]
+if a[0] != 'master':
+    sys.exit(9)
+film = json.load(open(a[1]))
+json.dump(a, open({str(calls)!r}, 'w'))
+if '--no-cache' in a:
+    print('master: no room', file=sys.stderr)
+    print(json.dumps(dict(ok=False, encode=None, master={{}})))
+    sys.exit(1)
+open(a[a.index('--out') + 1], 'w').write('video')
+print(json.dumps(dict(ok=True, encode=dict(ok=True, seconds=1), master=dict(shots=len(film['shots'])))))
+""").chmod(0o755)
+    from palladion.client.client import Client
+
+    for k, v in bench.env.items():
+        monkeypatch.setenv(k, v)
+    connect = Client.connect
+
+    def beside(self):  # this run's own client, whose daemon names the binary beside it
+        c = connect(self)
+        c.daemon = bench.root / "bin/palladiond"
+        return c
+
+    monkeypatch.setattr(Client, "connect", beside)
+    script, out = lesson(bench, "question, tall"), bench.root / "encoded"
+    film = P.Film(P.Shot(str(script), scene="question"), P.Shot(str(script), scene="tall"))
+    said = lambda *flags: (P.run(film, [*flags, "--out", str(out)], script=bench.root / "both.py"), capsys.readouterr().err)  # noqa: E731
+    status, err = said("--encode", "--size", "640x360", "--shutter-angle", "180", "--cache-write")
+    a = json.loads(calls.read_text())
+    assert status == 0 and a[:5] == ["master", str(out / "both.film.json"), "--json", "--out", str(out / "both.mp4")], err
+    assert "--package-hash" not in a and {"--build-id", "--cache-write", "640x360", "180"} <= set(a)
+    report = json.loads((out / "report.json").read_text())
+    assert [(j["job"], j["ok"]) for j in report["jobs"]] == [("encode", True), ("master", True)]
+    assert report["jobs"][1]["shots"] == 2
+    for name in ("question", "tall"):  # the shots aren't encoded
+        assert [j["job"] for j in json.loads((out / name / "report.json").read_text())["jobs"]] == ["build"]
+    # A failure is the film run's, and the video there is said to be an older one.
+    status, err = said("--encode", "--no-cache")
+    assert status == 1 and "palladion: both.mp4 is an earlier run's" in err and (out / "both.film.json").exists()
+    assert json.loads((out / "report.json").read_text())["status"] == 1
+    status, err = said("--encode", "--sink", "readback")
+    a = json.loads(calls.read_text())
+    assert status == 0 and a[a.index("--sink") + 1] == "readback" and a[4] == str(out / "both.mkv") and "earlier" not in err
+    broken = P.Film(P.Shot(str(script), scene="question"), P.Shot(str(script), scene="bad"))
+    lesson(bench, "question, bad")
+    calls.unlink()
+    assert P.run(broken, ["--encode", "--out", str(out)], script=bench.root / "both.py") == 1 and not calls.exists()
+    assert "both.mp4 is an earlier run's" in capsys.readouterr().err and not (out / "both.film.json").exists()
 
 
 def test_a_film_in_the_spare_process_is_the_same(bench):

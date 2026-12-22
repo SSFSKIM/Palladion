@@ -2,6 +2,7 @@
 #include "loop_request.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -54,9 +55,14 @@ std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache
 #endif
 }
 
+LoopGpu& loop_state() {
+  static LoopGpu& g = *new LoopGpu;
+  return g;
+}
+
 // The daemon's one device on this path. Never destroyed, as gpu()'s is not: the process's end releases it.
 LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
-  static LoopGpu& g = *new LoopGpu;
+  LoopGpu& g = loop_state();
   if (g.device) return g;
   gpu::DeviceOptions o;
 #ifdef __APPLE__
@@ -66,10 +72,14 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
 #endif
   // Part of a device's name. For the checks: the CPU's driver is taken only when it is asked for ("llvmpipe").
   o.adapter = setting("PALLADION_GPU_ADAPTER");
+  // A machine's cap on what the frames of a job may take, in MB, where others need the device's memory too.
+  if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
+    o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
   std::string why;
   std::unique_ptr<gpu::Device> device = gpu::Device::create(o, &why);
-  if (!device) throw JobError("the frame loop has no device on this host: " + why);
+  if (!device) throw LoopRefusal("the frame loop has no device on this host: " + why);
+  end_at_once();  // palladiond.cpp says why
   const gpu::DeviceFacts& f = device->facts();
   std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
                gpu::backendName(f.backend), f.adapter.c_str(), f.driver.c_str(),
@@ -81,14 +91,21 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   return g;
 }
 
+// The request's 2D function, by its name in make_registry's Parts.
+std::string overlay_of(const W::RenderSettings* s) {
+  const std::string asked = overlay_name(s);
+  return asked.empty() ? render::coverage2d::kGroup : asked;
+}
+
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
   if (const auto it = g.drawings.find(overlay); it != g.drawings.end()) return it->second;
-  if (!overlay.empty() && overlay != render::coverage2d::kGroup)  // nor one of its members: the epoch does not tell them apart
+  // Not one of N5's members either: the epoch does not tell them apart.
+  if (overlay != ipc::kTodaysOverlay && overlay != render::coverage2d::kGroup)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + " names no 2D function: \"" +
-                   render::coverage2d::kGroup + "\" is N5's, and unset is today's");
+                   render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
-  if (!overlay.empty()) parts.overlay = overlay;
+  parts.overlay = overlay;
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
@@ -154,12 +171,11 @@ void Running::settle() {
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
                          const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), drawing(drawing_of(g, overlay_name(settings))), package_(package),
+    : q(request), job(name), g(loop_gpu(q.roots.cache)), drawing(drawing_of(g, overlay_of(settings))), package_(package),
       settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
-  if (const std::string overlay = overlay_name(settings); !overlay.empty() && preset->group("engine.overlay2d") != overlay)
-    throw JobError("preset " + preset_name(settings) + " keeps today's 2D function: " + ipc::kOverlayVar + "=" + overlay +
-                   " draws with the others");
+  if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
+    throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
   shutter = eval::Shutter::of(*preset->table.settings);
@@ -179,7 +195,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_shutter(*p.settings, settings_);
     });
   } catch (const std::runtime_error& e) {
-    throw JobError("preset " + named + ": " + e.what());
+    throw LoopRefusal("preset " + named + ": " + e.what());
   }
 }
 
@@ -202,7 +218,8 @@ LoopRequest::Making LoopRequest::make() {
     out.store->load(*from.scene);
     out.engine.core.residentLimit = out.store->seal();
   } catch (const std::runtime_error& e) {
-    throw JobError(std::string(e.what()) + kElsewhere);
+    if (out.store->failed()) throw;
+    throw LoopRefusal(e.what());
   }
   lap("meshes");
   out.registry = drawing.plain, out.preset = preset;
@@ -246,10 +263,39 @@ void LoopRequest::refuse_on_errors() const {
                    " error(s) during this job (see palladiond's log), so its frames are not trusted");
 }
 
+void LoopRequest::refuse_failure(const Making& by, loop::Engine& engine, loop::JobId id) const {
+  const loop::Failure failure = engine.failure(id);
+  if (failure == loop::Failure::None) return;
+  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted() && !by.store->failed())
+    throw LoopRefusal(engine.failureText(id));
+  throw JobError(engine.failureText(id));
+}
+
+std::string LoopRequest::in_job(const std::runtime_error& e) const {
+  const std::string why = e.what();
+  return why.starts_with(job) ? why : std::string(job) + ": " + why;
+}
+
 void LoopRequest::refuse(const std::runtime_error& e) const {
   tell_errors(*g.device, errors_);
-  const std::string why = e.what();
-  throw JobError(why.starts_with(job) ? why : std::string(job) + ": " + why);
+  throw JobError(in_job(e));
+}
+
+void drop_loop_memory() {
+  LoopGpu& g = loop_state();
+  if (!g.device) return;
+#ifdef PLD_LOOP_ENCODER
+  g.encoder.reset();  // and its ring of surfaces
+#endif
+  // Idle memory goes at once only for a lowered limit (gpu.h, Release).
+  const std::array<gpu::Budget*, 3> budgets{&g.device->frameBudget(), &g.device->derivedBudget(), &g.device->residentBudget()};
+  std::array<std::uint64_t, 3> limits;
+  for (std::size_t i = 0; i < budgets.size(); ++i) limits[i] = budgets[i]->limit(), budgets[i]->setLimit(1);
+  // The device's own thread may have the frees in hand: until they are done the memory is not another renderer's to take.
+  const auto until = std::chrono::steady_clock::now() + 1s;
+  while (g.device->reclaim(), g.device->outstanding().pendingFrees && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(1ms);
+  for (std::size_t i = 0; i < budgets.size(); ++i) budgets[i]->setLimit(limits[i]);
 }
 
 }  // namespace palladion::daemon::jobs::detail

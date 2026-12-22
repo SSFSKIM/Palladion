@@ -1,6 +1,6 @@
 // What the jobs of a daemon on the frame loop share (chunks_loop.cpp, pictures_loop.cpp; C12's plan, M3): the daemon's own
-// gpu::Device, and for each request its preset, its scene, and an engine. A daemon on this path never opens an rhi::Device
-// (render_job.h, gpu()).
+// gpu::Device, and for each request its preset, its scene, and an engine. The present renderer's rhi::Device may stand
+// beside it with memory of its own (render_job.h, gpu()).
 //
 // While an engine runs, nothing else allocates on its device. So a request loads the package's meshes and makes what its
 // sinks need first, then makes the engine with what the budget has left, and lets it settle before it goes. The device, its
@@ -47,9 +47,6 @@ struct LoopGpu {
 #endif
 };
 
-// The end of a refusal of what the present renderer does draw.
-inline constexpr const char* kElsewhere = "; without PALLADION_FRAME_PATH=loop the present renderer draws it";
-
 class LoopRequest {
  public:
   // `job` opens the messages. What is given outlives the request.
@@ -89,8 +86,12 @@ class LoopRequest {
   // Errors the backend has reported since the request began.
   std::uint32_t errors() const { return std::uint32_t(g.device->errorCount() - errors_); }
   void refuse_on_errors() const;
+  // Throws where a job of an engine that was made with these did not end well. A LoopRefusal where it asked for what the
+  // loop cannot make, or never has the memory for, and nothing failed.
+  void refuse_failure(const Making&, render::loop::Engine&, render::loop::JobId) const;
   // The request's error for what failed under it, with the backend's own words in the log.
   [[noreturn]] void refuse(const std::runtime_error&) const;
+  std::string in_job(const std::runtime_error&) const;
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&) const;

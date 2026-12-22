@@ -85,7 +85,8 @@ store is selected in the script (`scene.blob_store`) or with `PALLADION_BLOB_ROO
 lock directory does not bind a speech request, the run stops after the manifest, names the
 unbound requests and exits 4; materializing the manifest and running again builds with the
 bound words, of which only `trust: cue` ones place anything (the narration vocabulary's rule).
-The SDK has no file reference yet: when it gains one, it joins `_scoped`.
+A scene has no file reference yet: when it gains one, it joins `_scoped`. A film's music is one
+(palladion/film/run.py).
 
 `--rehearse` builds and renders such a scene before its speech is bought: each unbound narration
 gets silence with estimated word times (`palladion.narration.rehearsal`), a bound one keeps its own
@@ -853,13 +854,16 @@ class Runner:
                sink: str = "hardware", cache: bool = True, cache_write: bool = False) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
-        its picture as `encode` and, for a narrated scene, the sound and the join as `master`."""
+        its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
+        `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
+        give, and `package_hash` is empty."""
         c = self.connect()
         cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
-               "--package-hash", self.package_hash, "--build-id", c.build_id, "--project", str(self.project),
+               "--build-id", c.build_id, "--project", str(self.project),
                "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
+        cmd += ["--package-hash", self.package_hash] if self.package_hash else []
         for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
             cmd += [flag, str(value)] if value else []
         cmd += [] if cache else ["--no-cache"]

@@ -14,8 +14,7 @@
 // limit is $PALLADION_DAEMON_IDLE_EXIT (whole seconds, 0 for never; a machine sets it in its
 // environment file, which tools/env reads), and without either 3600. A variable that is not
 // a whole number of seconds is refused at start. The ready line names the limit and its source;
-// $PALLADION_FRAME_PATH says what the daemon draws with (ipc/frame_path.h): its one device is the present renderer's or
-// the frame loop's, and its start line names which;
+// $PALLADION_FRAME_PATH=loop makes it the frame loop's alone (ipc/frame_path.h), and its start line says so;
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
 // before binding (a slow start, for the start lock's tests), saying so on stderr with its
 // pid first. --print-build-id prints the
@@ -273,7 +272,7 @@ int main(int argc, char** argv) {
   // The frame loop's device and its encoder are never destroyed (loop_request.h), and at exit NVIDIA's library joins
   // threads of its own that wait, for ever, for every open encoder session to be closed. The process's end releases all of
   // it and waits for nobody.
-  if (options.frame_path == ipc::name_of(ipc::FramePath::Loop)) {
+  if (ends_at_once()) {
     std::fflush(nullptr);
     std::_Exit(rc);
   }

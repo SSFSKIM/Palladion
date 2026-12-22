@@ -103,6 +103,7 @@ struct Described {
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
   std::string refusal;
+  bool fault = false;  // the refusal is an error in the source, and not something the position asks for (Engine::faulted)
 };
 
 // A job's positions, described on a pool thread (the demand pass).
@@ -221,6 +222,10 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // Whether an Impossible or an Instantiation of a job's had an error behind it: an answer the layer's contract rules out,
+  // state the engine should have had, or a source that threw. Otherwise what a job asked for is what ended it, and
+  // another renderer may well draw it.
+  bool faulted() const { return faulted_.load(); }
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -252,6 +257,7 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
+  std::atomic<bool> faulted_{false};
   // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
   // stage's standing Wait names its last attempt only when the retry carries its lineage).
   std::string lastStageRefusal() const;

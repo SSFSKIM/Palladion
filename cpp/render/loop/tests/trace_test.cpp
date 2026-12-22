@@ -901,6 +901,7 @@ TEST(TraceLoop, RefusedProductFailsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("refused"), std::string::npos) << r.failureText();
+  EXPECT_FALSE(r.engine->faulted());  // what the job asked for ended it
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
@@ -919,6 +920,7 @@ TEST(TraceLoop, TooLargeAdmissionEndsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Impossible);
   EXPECT_NE(r.failureText().find("ever hold"), std::string::npos) << r.failureText();
+  EXPECT_FALSE(r.engine->faulted());
   EXPECT_TRUE(r.sink->committed().empty());
 }
 TEST(TraceLoop, TooLargeAllocationEndsByName) {
@@ -1259,6 +1261,7 @@ TEST(TraceLoop, MissingPlanFailsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("no graph, canonical form or plan"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.engine->faulted());
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
@@ -1441,6 +1444,7 @@ TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
   r.start(1, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_EQ(r.failureText(), "position 0: the source gave up");
+  EXPECT_TRUE(r.engine->faulted());  // it threw, where a refusal is an answer
   auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
   EngineJob next = jobAt(r, kJob + 1, Class::Master, 64, 2, 1, sink);
   next.source = std::make_shared<LeasingSource>(log, today);

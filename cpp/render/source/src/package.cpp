@@ -163,6 +163,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refuse(why);
   }
   auto shaped = plans_.get(*built.graph, *preset_, *registry_);
+  result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
   regions::ResourceFn resources = resources_of(workers_->scene);
@@ -194,6 +195,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     for (std::size_t i = 0; i < draws.size(); ++i)
       if (draws[i].kind == scene::Draw3::Kind::Mesh && why.contains(draws[i].mesh.hex()))
         why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draws[i].entity) + ")";
+    // What the frame holds is refused by the first two and by std::runtime_error.
+    result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
+                    !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   }
   try {

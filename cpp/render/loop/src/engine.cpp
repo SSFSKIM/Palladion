@@ -90,7 +90,8 @@ Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the s
 // A refusal the layer's contract excludes at an entry that answers only None, Wait or Never (an admission, a resident
 // range, a staged copy: gpu.h, Refusal), or a wait whose ticket the budget would not keep (those tickets are
 // root-scoped and always kept): the job ends by name rather than wait on nothing.
-std::string contractBreach(const char* entry, const gpu::Refusal& why, const std::string& text) {
+std::string contractBreach(std::atomic<bool>& faulted, const char* entry, const gpu::Refusal& why, const std::string& text) {
+  faulted = true;
   std::string s = entry;
   if (why.waits())
     s += " waits on a ticket the budget would not keep";
@@ -1921,7 +1922,7 @@ void Engine::execSched(const Effect& e) {
       } else {
         // Never: the layer's text says why it is final. Anything else breaks the admission's contract (gpu.h).
         a.answer = Answer::Never;
-        a.text = adm.refused.never() ? adm.what : contractBreach("an admission", adm.refused, adm.what);
+        a.text = adm.refused.never() ? adm.what : contractBreach(faulted_, "an admission", adm.refused, adm.what);
         post(a);
       }
       return;
@@ -2070,7 +2071,7 @@ void Engine::execSched(const Effect& e) {
           // Never ends the job by name with the layer's reason (the device's final refusal, or a request larger than
           // the budget can ever hold); a state the range's contract excludes does too.
           a.answer = Answer::Never;
-          a.text = why.never() ? r->refusal() : contractBreach("a resident range's allocation", why, r->refusal());
+          a.text = why.never() ? r->refusal() : contractBreach(faulted_, "a resident range's allocation", why, r->refusal());
         }
         post(a);
         return;
@@ -2130,7 +2131,7 @@ void Engine::execSched(const Effect& e) {
         } else {
           const std::string text = s ? s->refusal() : std::string("the layer returned no staged copy");
           a.answer = Answer::Never;
-          a.text = why.never() ? text : contractBreach("a staged copy", why, text);
+          a.text = why.never() ? text : contractBreach(faulted_, "a staged copy", why, text);
         }
         post(a);
         return;
@@ -2300,6 +2301,7 @@ std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, 
   }
   auto d = std::make_shared<Described>();
   d->refusal = std::move(why);
+  d->fault = true;
   return d;
 }
 }  // namespace
@@ -2347,6 +2349,7 @@ void Engine::execPool(const Effect& e) {
       if (in.src) {
         std::shared_ptr<const Described> desc = describe(*in.src, local, e.pos);
         const std::string refusal = desc->refusal;
+        const bool fault = desc->fault;
         if (refusal.empty()) d.ranges = desc->ranges;
         std::vector<Key> wants;
         if (refusal.empty())
@@ -2360,6 +2363,7 @@ void Engine::execPool(const Effect& e) {
           in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
         }
         if (!refusal.empty()) {
+          if (fault) faulted_ = true;
           // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
           failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal);
           return;
@@ -2568,15 +2572,17 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     return {};
   }
   if (missing) {
-    if (!dead(e.att)) d.text = "the description of position " + std::to_string(e.pos) + " is gone";
+    if (!dead(e.att)) faulted_ = true, d.text = "the description of position " + std::to_string(e.pos) + " is gone";
     return {};
   }
   if (!desc) {
+    faulted_ = true;
     d.text = "a retry of an attempt the engine does not hold";
     return {};
   }
   // A description with no graph or plan fails by name, before anything reads them.
   if (!desc->graph || !desc->canonical || !desc->plan) {
+    faulted_ = true;
     d.text = "the description of position " + std::to_string(e.pos) + " has no graph, canonical form or plan";
     return {};
   }
@@ -2605,6 +2611,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     Builders& own = builders();
     const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around instantiate and retry, which run sizes
     if (retry && !prev) {
+      faulted_ = true;
       d.text = "a retry with no earlier instance";
       return {};
     }
@@ -2644,6 +2651,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     return {};
   }
   if (!made.instance) {
+    // Without a type it is the caller's wiring (graph/plan.h, Refusal).
+    if (!made.refusal || made.refusal->kind == graph::Refusal::Kind::Defect) faulted_ = true;
     d.text = made.error.empty() ? "the instance could not be made" : made.error;
     return {};
   }
@@ -2989,7 +2998,7 @@ void Engine::doRecord(const Effect& e) {
     } else {
       // A refusal a placement's contract excludes (no state, or another own event): the job ends by name.
       r.refusal = Refusal::BindNever;
-      r.text = contractBreach("a placement", why, r.text);
+      r.text = contractBreach(faulted_, "a placement", why, r.text);
     }
   } else {
     r.value = rec->id();

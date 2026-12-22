@@ -677,8 +677,11 @@ def end_nodes(machines):
 def wait_for(cond, within=60.0):
     end = time.time() + within
     while time.time() < end:
-        if cond():
-            return True
+        try:
+            if cond():
+                return True
+        except FileNotFoundError:
+            pass  # a node's files appear one after another: one the condition reads may not be there yet
         time.sleep(0.2)
     return False
 
