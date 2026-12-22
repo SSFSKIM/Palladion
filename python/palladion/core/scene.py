@@ -760,6 +760,7 @@ class _Emitter:
         self.b = flatbuffers.Builder(1 << 20)
         self.b.ForceDefaults(True)
         self.graph = Graph()
+        self.bound_paths = {}
         self.resources: list[bytes] = []
         self._resource_index: dict[bytes, int] = {}
         self._strings: dict[str, int] = {}
@@ -851,17 +852,18 @@ class _Emitter:
                 return fb.NodeKind.Group, fb.GroupEnd(b)
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
-        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
-                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
-            r = self.resource(data)
-            fb.PathResourceStart(b)
-            fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
         if isinstance(n, (N.Path, N.ExprPath)):
+            coordinates = self.bound_paths.get(id(n), n.points)
+            if not isinstance(coordinates, tuple):
+                data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
+                                                              (fb.PathDataAddPoints, coordinates)], fb.PathDataEnd)
+                r = self.resource(data)
+                fb.PathResourceStart(b)
+                fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
+                return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
             data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
             r = self.resource(data)
-            points = self.expr_ref(n.points)
+            points = self.expr_ref(coordinates)
             fb.ExprPathStart(b)
             fb.ExprPathAddVerbs(b, fb.CreateResourceRef(b, r))
             fb.ExprPathAddPoints(b, points)
@@ -1346,6 +1348,11 @@ class _Emitter:
         # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
         for n, _ in order:
+            if vars(n).get("_reads_coordinates"):
+                # A reader can precede its path. Bind every coordinate before
+                # emitting either, from the same array the path will emit.
+                self.bound_paths[id(n)] = points = n.points if isinstance(n.points, tuple) else n.points.copy()
+                self.graph.bindings.update((n.local_coordinate(i), v) for i, v in enumerate(points))
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         self.tracks = tracks

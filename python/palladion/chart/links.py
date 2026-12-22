@@ -57,6 +57,10 @@ def _placement(node, live):
     return rows[:, :2], rows[:, 2]
 
 
+def _sign(x):
+    return X.where(x < 0, -1., 1.) if isinstance(x, X.Expr) else np.sign(x)
+
+
 def _det(A):
     return A[0, 0]*A[1, 1] - A[0, 1]*A[1, 0]
 
@@ -84,15 +88,14 @@ def _chord(a, A, b, B, lane):
     # circle. There the signed offset fixes one coordinate of the hit.
     normal = _perp(_unit(b - a))
     u, v = A.T @ normal, B.T @ normal
-    width = np.minimum(_length(u), _length(v))
-    lane = np.minimum(lane, width)
+    # A common reflection reverses the handedness of both lanes.
+    lane *= _sign(np.maximum(_det(A), _det(B)))
 
     def hit(center, axes, n, side):
         z = lane / np.maximum(_length(n), 1e-12)
         r = _unit(n)
         along = np.sqrt(np.maximum(0., 1 - z*z))
-        d = _det(axes)
-        sign = X.where(d < 0, -1., 1.) if isinstance(d, X.Expr) else np.sign(d)
+        sign = _sign(_det(axes))
         return center + axes @ (r*z - _perp(r)*(side*sign*along))
 
     start, end = hit(a, A, u, 1), hit(b, B, v, -1)
@@ -187,6 +190,26 @@ def _morphs(items):
             for group in (item.mobject, item.target_mobject) for h in group.get_family()}
 
 
+def _feedback(marks):
+    """A body may itself follow a link, even through another follower.
+    Don't turn that authored one-way dependency into a cycle."""
+    from palladion.timeline.presence import _reads_in_scene, _subtree
+
+    stack = [h.node for m in marks for h in (*m._ends, m) if _placed(h.node)]
+    seen, inputs = set(), set()
+    while stack:
+        n = stack.pop()
+        if id(n) in seen:
+            continue
+        seen.add(id(n))
+        for read in _reads_in_scene(n, ()):
+            if not read.captured:
+                stack.append(read.node)
+                if read.channel in ("anchor_box", "points_box", "path_point"):
+                    inputs.update(id(x) for x in _subtree(read.node))
+    return {m._ends for m in marks if id(m.node) in inputs}
+
+
 class Attachment:
     @staticmethod
     def answer(mark, pose, name, state, inside):
@@ -194,7 +217,8 @@ class Attachment:
         # timeline or change a cached shadow (or the authored path).
         bodies = mark._ends
         if state is not None and (scene := state._scene()) is not None:
-            if any(id(h) in _morphs(scene._timeline_items()) for h in bodies):
+            morphed = _morphs(scene._timeline_items())
+            if any(id(h) in morphed for h in bodies):
                 return pose
             held = [state.answer(h, name, inside_edit=inside) for h in bodies]
             bodies = [h if x is None else x for h, x in zip(bodies, held)]
@@ -211,8 +235,11 @@ class Attachment:
     @staticmethod
     def settle(compiler, marks, reached):
         morphed = _morphs(compiler.items)
-        for mark in marks:
-            if all(id(h) in reached and id(h) not in morphed for h in mark._ends):
+        reached -= morphed
+        eligible = [m for m in marks if all(id(h) in reached for h in m._ends)]
+        fixed = _feedback(eligible)
+        for mark in eligible:
+            if mark._ends not in fixed:
                 settle(compiler, mark)
 
 
@@ -223,4 +250,5 @@ def settle(compiler, mark):
     # VMobject repeats the shared anchor of consecutive cubics. PathData doesn't.
     points = np.vstack((new[:1], new.reshape(-1, 4, 2)[:, 1:].reshape(-1, 2))).ravel()
     compiler.core.enroll(mark.node)
+    mark.node._authored_points = mark.node.points
     mark.node.points = tuple(X.lift(x) for x in points) if points.dtype == object else points

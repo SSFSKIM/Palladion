@@ -356,3 +356,75 @@ def test_plain_reads_at_the_cut(kind, tmp_path, pld_ir):
             np.testing.assert_allclose([start, end], drawn[[0, -1]], atol=1e-6)
             anchors = drawn.reshape(-1, 4, 3)[:, [0, -1]].reshape(-1, 3)
             np.testing.assert_allclose(center, (anchors.min(0) + anchors.max(0))/2, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["chord", "down"])
+def test_live_endpoint_tracks_the_drawing(kind, run):
+    f = diagram(kind)
+    link = f.edges[AB]
+    dot = P.Dot(link.live.get_end(), key="dot")
+    start = P.Dot(link.live.points[0], key="start")
+    center = P.Dot(link.live.get_center(), key="center")
+    mid = P.Dot(link.live.point_from_proportion(.5), key="mid")
+    ev = run(P.VGroup(dot, start, center, mid, f), f.vertices["B"].animate.shift(P.UP))
+    for frame in (0, 3, 6, 10):
+        attached(ev, f, frame)
+        path = ev.points(link.node.key, frame)
+        anchors = path.reshape(-1, 4, 3)[:, [0, -1]].reshape(-1, 3)
+        expected = {"dot": path[-1], "start": path[0], "center": (anchors.min(0) + anchors.max(0))/2}
+        if kind == "chord":
+            expected["mid"] = (path[0] + path[-1])/2
+        for key, p in expected.items():
+            np.testing.assert_allclose(ev.points(key, frame)[::4].mean(0), p, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["down", "chord"])
+def test_flip_after_overlapping_additive_translation(kind, run):
+    from palladion.timeline.animation import Animation
+
+    class Nudge(Animation):
+        def _write_clips(self, compiler, interval):
+            compiler.tween(self.mobject.node, "translation", to=(.6, 0., 0.), additive=True,
+                           during=compiler.clock(self))
+
+    f = diagram(kind)
+    b = f.vertices["B"]
+    ev = run(f, P.Parallel(b.animate.shift(P.UP), Nudge(b)), b.animate.flip())
+    for frame in (0, 2, 5, 8, 10, 13, 15, 17, 20):
+        attached(ev, f, frame)
+
+
+@pytest.mark.parametrize("kind", ["down", "chord"])
+def test_crop_still_invalidates_a_live_point_read(kind):
+    f = diagram(kind)
+    s = P.Scene(fps=10)
+    shaft = f.edges[AB]
+    s.add(f, P.Dot(shaft.live.get_end()))
+    s.timeline = P.Parallel(f.vertices["B"].animate.shift(P.UP), P.Create(shaft))
+    with pytest.raises(NotImplementedError, match="get_end.*trim"):
+        s.to_wire()
+
+
+def test_link_does_not_introduce_a_dependency_cycle(run):
+    f = diagram("chord")
+    b, link = f.vertices["B"], f.edges[AB]
+    original = link.points
+    b.always.move_to(link)
+    ev = run(f, P.Wait(.2))
+    np.testing.assert_allclose(ev.points(link.node.key, 1), original, atol=1e-6)
+
+
+def test_whole_chart_stagger(run):
+    f = diagram("chord")
+    # A Text owns its glyphs and cannot participate in a stagger.
+    drawing = P.VGroup(*f.edges.values(), *f.tips.values(), *f.vertices.values())
+    ev = run(f, drawing.animate(lag_ratio=.3).shift(P.UP))
+    for frame in (0, 2, 5, 8, 10):
+        attached(ev, f, frame)
+
+
+def test_reciprocal_lane_survives_a_common_reflection(run):
+    f = diagram("chord").flip()
+    first = f.edges[AB].points
+    ev = run(f, f.vertices["B"].animate.shift(P.UP))
+    np.testing.assert_allclose(ev.points(f.edges[AB].node.key, 0), first, atol=1e-6)

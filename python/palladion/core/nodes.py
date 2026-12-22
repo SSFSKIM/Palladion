@@ -758,6 +758,11 @@ class Path(_Path2D):
         if self.points.size % 2:
             raise ValueError("points are (x, y) pairs")
 
+    def local_coordinate(self, component):
+        """A local path coordinate, inlined by the emitter from this build's
+        settled points. Not an IR read channel."""
+        return ReadTarget(self, "path_point", P.Geometry, component, False)
+
 
 class ExprPath(_Path2D):
     """A 2D path whose control points are expressions (C3 AD6): verbs (PathVerb
