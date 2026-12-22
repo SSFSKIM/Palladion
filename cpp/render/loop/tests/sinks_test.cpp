@@ -9,6 +9,9 @@
 #include <gtest/gtest.h>
 
 #include <stdlib.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -659,6 +662,102 @@ TEST(SinkLoop, EachStreamsSinkGetsItsOwnBytes) {
     expectFrames(first, 5);
     expectFrames(second, 9, kFrame, kOther);
     EXPECT_EQ(r.engine->holding().holds, 0u);
+  }
+}
+
+// Two threads add a job each at the same moment, for many rounds on one engine: each job's sink is given its own job's
+// bytes, all of them, in order. The core numbers streams as it hears of jobs, so a job posted out of the order the
+// engine numbered them in would have its outputs delivered to the other's sink. The first of a round to be inside add()
+// holds the engine's lock until the other waits for it. On Linux the two share a CPU and the first yields it to the other
+// at the lock's release (SCHED_IDLE), so a post after the release comes second.
+TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
+  constexpr std::uint32_t kRounds = 30, kLengths[2] = {1, 3};
+  struct Round {
+    std::atomic<std::uint32_t> ready{0}, inside{0};
+  };
+  struct Racing final : Sink {
+    Round* round = nullptr;
+    std::mutex m;
+    std::vector<std::vector<std::uint8_t>> frames;
+    std::uint32_t ring() const override { return 0; }
+    bool readsBytes() const override { return true; }
+    std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
+    void onRelease(std::function<void(std::uint32_t)>) override {  // called by add(), under the engine's lock
+      if (round->inside.fetch_add(1)) return;
+#ifdef __linux__
+      const sched_param none{};
+      sched_setscheduler(0, SCHED_IDLE | SCHED_RESET_ON_FORK, &none);  // this thread alone, not the stream's it makes
+#endif
+      std::this_thread::sleep_for(200us);
+    }
+    void commit(const Output& o) override {
+      const std::span<const std::byte> b = o.bytes->bytes();
+      const auto* p = reinterpret_cast<const std::uint8_t*>(b.data());
+      std::lock_guard l(m);
+      frames.emplace_back(p, p + b.size());
+    }
+    bool drain() override { return false; }
+    std::uint32_t finish() override {
+      std::lock_guard l(m);
+      return std::uint32_t(frames.size());
+    }
+  };
+  Rig r;
+  const auto picture = [](JobId job, std::uint32_t pos) { return std::uint32_t(job) * 4 + pos; };
+  r.gpu->picture = [&](const SubmittedSegment& s) { return picture(s.job, s.pos); };
+  r.gpu->start();
+  const auto source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  for (std::uint32_t k = 0; k < kRounds; ++k) {
+    SCOPED_TRACE("round " + std::to_string(k));
+    Round round;  // read by the two add() calls alone
+    std::shared_ptr<Racing> sinks[2];
+    const auto idOf = [k](std::uint32_t t) { return JobId(2 * k + t + 1); };
+    EngineJob jobs[2];
+    for (std::uint32_t t = 0; t < 2; ++t) {
+      auto sink = std::make_shared<Racing>();
+      sink->round = &round;
+      EngineJob& j = jobs[t];
+      j.spec.id = idOf(t);
+      j.spec.window = 2;
+      j.spec.streams.push_back(StreamSpec{kLengths[t], 0});
+      j.source = source;
+      j.registry = r.w.snapshot();
+      j.preset = r.preset;
+      j.pipelines = r.w.pipelines();
+      j.sinks.push_back(sink);
+      sinks[t] = std::move(sink);
+    }
+    {
+#ifdef __linux__
+      const int cpu = std::max(0, sched_getcpu());
+#endif
+      std::vector<std::jthread> adders;
+      for (EngineJob& j : jobs)
+        adders.emplace_back([&] {
+#ifdef __linux__
+          cpu_set_t one;
+          CPU_ZERO(&one);
+          CPU_SET(cpu, &one);
+          sched_setaffinity(0, sizeof one, &one);
+#endif
+          round.ready.fetch_add(1);
+          while (round.ready < 2) std::this_thread::yield();
+          r.engine->add(std::move(j));
+        });
+    }
+    for (std::uint32_t t = 0; t < 2; ++t) {
+      const JobId id = idOf(t);
+      ASSERT_TRUE(r.engine->wait(id, 10s)) << "job " << id << " did not end";
+      ASSERT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    }
+    ASSERT_TRUE(r.engine->settle(10s));
+    for (std::uint32_t t = 0; t < 2; ++t) {
+      Racing& s = *sinks[t];
+      std::lock_guard l(s.m);
+      ASSERT_EQ(s.frames.size(), kLengths[t]) << "job " << idOf(t) << "'s sink was given another job's outputs";
+      for (std::uint32_t p = 0; p < kLengths[t]; ++p)
+        ASSERT_TRUE(s.frames[p] == outputOf(picture(idOf(t), p), kFrame)) << "job " << idOf(t) << ", position " << p;
+    }
   }
 }
 
