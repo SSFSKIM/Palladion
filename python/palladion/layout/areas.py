@@ -72,7 +72,8 @@ class Area:
         with `\\\\` stay as they are.
 
         **A `P.Flex` or `P.Grid`** takes the area's width (unless it states its own), its
-        texts and equations fit by the same rule, and one still too tall stops the build. An
+        texts and equations fit by the same rule, and one that still draws anything outside
+        the area, or an item larger than the size it is given, stops the build. An
         equation breaks in a column, or where the container gives it a width
         (`row.layout(eq, width=3)`); in a row or a grid's cell it only gets smaller.
 

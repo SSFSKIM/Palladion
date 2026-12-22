@@ -477,8 +477,10 @@ class _Stack:
                                    (hi[axis] + at[axis] + nudge[axis] - edges[1][axis], sides[1])) if over > _SLACK]
         if said is None and past:
             over, item, side, size, room, what = max(past, key=lambda p: p[0])
-            said = _small(item, size, room, what) or \
+            whole = float((top - low)[int(what == "high")])
+            said = _small(item, size, room, what) or (
                 f"too small for {label(item)} in it, which ends {over:.2f} past the area's {side}"
+                + (f": what it draws is {whole:.2f} {what} where there is {room:.2f}" if whole > room + _SLACK else ""))
         return said, nudge, high
 
     def _walk(self, box, boxes, drawn: list) -> tuple[str | None, float]:
