@@ -201,10 +201,7 @@ def _there(handle, name: str, depth: int):
     state = HOOK[0]
     if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
         return None
-    there = state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
-    if there is None and state.controls and "_taken_by" in vars(handle) and state._scene() is not None:
-        return handle  # the drawing didn't change, but one of its controls may have
-    return there
+    return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
 
 
 def deepcopy_at_line(handle, memo):
@@ -230,11 +227,10 @@ def _at_line(state, value):
     from .values import fold, pack
 
     roots = expressions(value, [])
-    held = X.replace_leaves(roots, state.held_control)
-    numbers = {id(e): v for e, new in zip(roots, held, strict=True)
-               if not isinstance(v := fold(new), X.Expr)}
-    if not numbers:
-        return value
+    held = state.resolve_controls(roots)
+    numbers = {id(e): fold(new) for e, new in zip(roots, held, strict=True)}
+    if any(isinstance(v, X.Expr) for v in numbers.values()):
+        return value  # no hybrid of a literal prefix and a live dependency
     out = mapped(value, numbers)
     return pack(out) if isinstance(out, np.ndarray) else out
 
@@ -245,8 +241,14 @@ def _recorded(name: str, fn, *, record: bool = True):
         there = _there(self, name, 2)
         if there is not None:
             state = HOOK[0]
-            out = fn(there, *args, **kwargs)
-            return _at_line(state, out) if state.controls and _holds_expr(out) else out
+            if state.reading:
+                return fn(there, *args, **kwargs)
+            state.reading = True  # resolve one complete result, never its intermediate reads
+            try:
+                out = fn(there, *args, **kwargs)
+                return _at_line(state, out) if _holds_expr(out) else out
+            finally:
+                state.reading = False
         out = fn(self, *args, **kwargs)
         if record:
             note(self, name, args, kwargs, out, 2)

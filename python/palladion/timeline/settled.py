@@ -38,13 +38,6 @@ class Cut:
         with settling(), plain_reads.Off():
             self.writes = list(self._writes())
 
-    def _held(self, e):
-        if e.op != X.Op.Read:
-            return None
-        if id(e.owner.node) in self.writing:
-            raise _UNKNOWN
-        return self.state.held_control(e)
-
     def _capture(self, e):
         from .script_state import _contributors, _moves_whole, _placed, _placed_why
 
@@ -57,7 +50,7 @@ class Cut:
                 raise _UNKNOWN
             return self.state.state(t.handle)._style[t.name]
         if not t.captured:
-            return self._held(e)
+            return None  # resolve live controls together, including those in captured boxes
         h = self.handles.get(id(t.node))
         if t.frame is not None or h is None:
             raise _UNKNOWN
@@ -108,7 +101,7 @@ class Cut:
             try:
                 v, = X.replace_leaves((v,), self._capture)
                 if v.has_time:  # a captured box or property may itself read a control
-                    v, = X.replace_leaves((v,), self._held)
+                    v, = self.state.resolve_controls((v,), self.writing)
             except _UNKNOWN:
                 return None
             if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:

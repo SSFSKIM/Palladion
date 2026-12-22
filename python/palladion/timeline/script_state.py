@@ -317,13 +317,13 @@ class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
     def __init__(self, scene):
-        from palladion.mobject.membership import reachable
-        from palladion.mobject.tracker import ValueTracker
-
         self._occupants = None  # ownership graph, lazy until the first ordered replacement
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
-        self.controls = {id(h.node): h for h in reachable(scene._handles) if isinstance(h, ValueTracker)}
+        self.controls = {}
+        self._updater_seen = False
+        self.reading = False
+        self._include(scene._handles)
         self._scene = weakref.ref(scene)
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
@@ -373,18 +373,60 @@ class ScriptState:
         got = self.memo.get(id(h))
         return got if got is not None and _is_handle(got) else h
 
-    def held_control(self, e):
-        """Substitute only a proved literal. Never force a live expression."""
-        from palladion import expr as X
+    def _include(self, subjects):
+        """A later introduction can bring a control or a foreign updater."""
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.tracker import ValueTracker
 
-        if e.op != X.Op.Read:
-            return None
-        t = e.owner
-        h = self.controls.get(id(getattr(t, "node", None)))
-        if (h is None or t.channel != "property" or t.property != type(h.node).value.pid or
-                h.node.clips("value") or self._marked(h, whole=True, operand=True)):
-            return None
-        return self.state(h).node.base("value")[t.component]
+        for h in reachable(subjects):
+            if isinstance(h, ValueTracker):
+                self.controls[id(h.node)] = h
+            if _carries_updater(h) is not None:
+                self._updater_seen = True
+
+    def resolve_controls(self, roots, writing=()):
+        """Fold only tracker components proved constant at this cut. Like
+        the compiler, follow the read, even for an implicit tracker with
+        no explicit handle on stage. An updater can write a different
+        handle through a closure: before admission there is no write set."""
+        from palladion import expr as X
+        from palladion.core import Tracker
+        from palladion.mobject.handle import Mobject, take
+        from palladion.mobject.values import fold
+
+        if self._updater_seen or self.updated:
+            return roots
+        held = {}
+
+        def resolve(e):
+            if e.op != X.Op.Read:
+                return None
+            target = e.owner
+            node = getattr(target, "node", None)
+            if (not isinstance(node, Tracker) or target.channel != "property" or
+                    target.property != Tracker.value.pid or id(node) in writing or node.clips("value")):
+                return None
+            key = id(node), target.component
+            if key in held:
+                return held[key]
+            held[key] = None  # a cycle has no proved literal
+            h = self.controls.get(id(node))
+            if h is None:
+                # The compiler includes implicit trackers. Take the same
+                # base-edit guard here so later edits cannot rewrite the cut.
+                h = self.controls[id(node)] = Mobject(node)
+                take([h], self._play)
+            if self._marked(h, whole=True, operand=True):
+                return None
+            v = self.state(h).node.base("value")[target.component]
+            if isinstance(v, X.Expr):
+                v = fold(X.replace_leaves((v,), resolve)[0])
+                if isinstance(v, X.Expr):
+                    return None
+            held[key] = v
+            return v
+
+        return X.replace_leaves(roots, resolve)
 
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here
@@ -475,8 +517,11 @@ class ScriptState:
     def played(self, item) -> None:
         """Apply a proved leaf, or a set of proved leaves with disjoint dependencies."""
         self.plays += 1
+        self._play = item
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
+        for leaf in leaves:
+            self._include(_touched(leaf.item))
         self._slots(item, leaves)
         why = None
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
@@ -1049,6 +1094,8 @@ class ScriptState:
         if kept is not None and kept[0]() is h and kept[1] == version:
             if kept[2] == "self":
                 return None
+            if kept[2] == "held":
+                return h
             if kept[2] == "shadow":
                 return self.memo[id(h)]
         try:
@@ -1058,10 +1105,11 @@ class ScriptState:
                 return None
             raise
         partly = False  # a mark that leaves this read answered: the answer is not kept for another read
-        placed = False
+        placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x in _contributors(family):
             placed = placed or self.shadowed(x)
+            taken = taken or "_taken_by" in vars(x)
             mark = self.unknown.get(id(x))
             if mark is not None:
                 if mark.refuses(name, h, x):
@@ -1098,9 +1146,10 @@ class ScriptState:
         if whole:  # from a copy read as a shadow, whose own reads (a length through its ends) are not checked again
             return self._temporary(h)
         if not placed:
+            # Even a fresh selection reads its taken members at this cut.
             if not partly:
-                self._keep(h, version, "self")
-            return None
+                self._keep(h, version, "held" if taken else "self")
+            return h if taken else None
         return self._made_for_read(h, _handles(h), {})
 
     def _is_shadow(self, h) -> bool:

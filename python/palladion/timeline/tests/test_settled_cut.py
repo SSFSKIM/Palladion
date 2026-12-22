@@ -684,3 +684,49 @@ def test_plain_values_at_a_cut_are_stable_even_when_the_binding_resumes(pld_ir):
     assert opacity == pytest.approx(ev.prop("a", "fill_opacity", 10)[0])
     assert later == pytest.approx(center(ev, "a")[0])
     assert first == pytest.approx(center(ev, "follower", 10)[0])
+
+
+@pytest.mark.parametrize("driver", ["clock", "cycle"])
+def test_unprovable_vector_keeps_every_symbolic_coordinate(driver):
+    s = P.Scene(fps=10)
+    a = P.ValueTracker(.25)
+    b = P.ValueTracker(P.expr.time())
+    if driver == "cycle":
+        c = P.ValueTracker(b.value)
+        b.set_value(c.value)
+        s.add(c)
+    dot = P.Dot((a.value, b.value, 0))
+    s.add(dot, a, b)
+    s.wait(.5)
+    assert all(isinstance(v, P.expr.Expr) for v in dot.get_center()[:2])
+    assert dot.get_x() == pytest.approx(.25)
+
+
+def test_a_captured_control_follows_its_driver_only_until_the_cut(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    u = P.ValueTracker(2 * t.value)
+    v = P.ValueTracker(u.value + .1)
+    a = P.Dot(key="a")
+    s.add(a, t, u, v)
+    s.play(t.animate.set_value(.4))
+    s.play(a.animate.shift((v.value, 0., 0.)))
+    pose = a.copy().get_x()
+    s.play(t.animate.set_value(.9))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert pose == pytest.approx(center(ev, "a")[0])
+    assert pose == pytest.approx(.9)
+
+
+def test_an_implicit_control_cannot_rewrite_the_base_used_for_a_snapshot():
+    t = P.ValueTracker(.25)
+    a = P.Dot((t.value, 0, 0))
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.wait(.5)
+    assert a.get_x() == pytest.approx(.25)
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        t.set_value(.8)
+    s.play(t.animate.set_value(.8))
+    assert a.get_x() == pytest.approx(.8)
