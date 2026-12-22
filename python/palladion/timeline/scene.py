@@ -29,7 +29,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import scene_scope, scene_script
+from palladion.core.invocation import named, scene_scope, scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
@@ -137,7 +137,7 @@ class Scene:
         # before `narrate` to read another.
         self._lock_read = False
         self._explicit_lock = False
-        self._lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
+        self._lock_dir = named(Path(file)).with_suffix(".lock") if file != "<unknown>" else Path("scene.lock")
         self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
         # The materializer is imported only by a scene that narrates, so core-only callers

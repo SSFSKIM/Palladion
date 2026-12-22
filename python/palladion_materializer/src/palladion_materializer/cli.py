@@ -121,6 +121,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("run", help="take a scene script to locked speech and a closed package (root I2's order)")
     s.add_argument("script", help="the scene script; its lock directory is <script stem>.lock beside it")
+    s.add_argument("--scene", dest="film_scene", metavar="NAME",
+                   help="one scene of a film's script; everything named after the script's stem is then named after "
+                        "<stem>.NAME")
     s.add_argument("--out", help="the build's output directory (default <script stem>.out beside the script)")
     s.add_argument("--python", help="the interpreter of the scene script (default $PALLADION_PYTHON, else the first "
                                     "python3 on PATH outside this tool's environment)")
@@ -304,7 +307,9 @@ def _run(args: argparse.Namespace, m: Materializer) -> int:
     script = Path(os.path.realpath(args.script))
     if not script.is_file():
         raise UsageError(f"no scene script at {args.script}")
-    out = Path(args.out).resolve() if args.out else script.with_name(f"{script.stem}.out")
+    # What the scene's things are named after: under --scene a path that need not exist, as the builder's.
+    named = script if args.film_scene is None else script.with_name(f"{script.stem}.{args.film_scene}.py")
+    out = Path(args.out).resolve() if args.out else named.with_name(f"{named.stem}.out")
     out.mkdir(parents=True, exist_ok=True)
     # One run per output directory: its manifest, report and package authorize what the run
     # spends, from the first build to the last step.
@@ -315,23 +320,23 @@ def _run(args: argparse.Namespace, m: Materializer) -> int:
         held.close()
         raise UsageError(f"another palladion-materializer run is using {out}; wait for it, or name another --out")
     try:
-        return _run_locked(args, m, script, out)
+        return _run_locked(args, m, script, named, out)
     finally:
         held.close()
 
 
-def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, out: Path) -> int:
+def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: Path, out: Path) -> int:
     from .engine import PackageFrames, ScriptBuilder, palladion_cli, script_python
     from .formats.lockfile import lock_dir_for
     from .orchestrate import run
 
     env = _engine_env(args, m)
-    builder = ScriptBuilder(script, out, script_python(args.python), env)
+    builder = ScriptBuilder(script, out, script_python(args.python), env, scene=args.film_scene)
 
     def frames(package: Path) -> PackageFrames:
         return PackageFrames(palladion_cli(script, args.palladion), package, args.conditioning_preset, env)
 
-    log = run(builder, m, lock_dir_for(script), frames=frames)
+    log = run(builder, m, lock_dir_for(named), frames=frames)
     from .formats.jsonio import dump_bytes
 
     out.mkdir(parents=True, exist_ok=True)

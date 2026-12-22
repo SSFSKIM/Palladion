@@ -90,4 +90,16 @@ def scene_script() -> Path | None:
     return path if path.is_file() else None
 
 
+scene_name: str | None = None  # the scene `--scene` picked, while a film's script is that scene's (palladion.film)
+scene_lines: range | None = None  # and the lines of the script that are its own, once a lint asks
+
+
+def named(script: Path, scene: str | None = None) -> Path:
+    """The path that everything of a scene is named after: its lock directory, its output, its name
+    in a request manifest. The script itself; under `--scene NAME`, `<stem>.NAME.py` beside it,
+    which need not exist."""
+    scene = scene or scene_name
+    return script if scene is None else script.with_name(f"{script.stem}.{scene}.py")
+
+
 __all__ = ["scene_script"]

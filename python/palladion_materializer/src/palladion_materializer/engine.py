@@ -141,6 +141,7 @@ class ScriptBuilder:
     python: str
     env: Mapping[str, str] | None = None
     args: tuple[str, ...] = ()
+    scene: str | None = None  # the one scene of a film's script that is built (the script's `--scene`)
     builds: int = field(default=0, init=False)
 
     def build(self) -> Build:
@@ -148,7 +149,8 @@ class ScriptBuilder:
         self.out.mkdir(parents=True, exist_ok=True)
         for name in ("report.json", "requests.json"):  # what is read is this build's alone
             (self.out / name).unlink(missing_ok=True)
-        proc = subprocess.run([self.python, str(self.script), "--build", "--out", str(self.out), *self.args],
+        one = ["--scene", self.scene] if self.scene is not None else []
+        proc = subprocess.run([self.python, str(self.script), "--build", "--out", str(self.out), *one, *self.args],
                               env=dict(self.env) if self.env is not None else None, cwd=self.script.parent,
                               capture_output=True, text=True)
         try:  # the runner's report (its timings are JSON floats), not a C6 format
@@ -158,6 +160,10 @@ class ScriptBuilder:
         manifest = manifest_id = None
         if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
             manifest, manifest_id = _read_manifest(self.out / "requests.json")
+            if self.scene is not None and manifest and manifest.get("scene") != f"{self.script.stem}.{self.scene}":
+                # a shot that is a file: its lock directory is that file's, not the film's
+                raise EngineError(f"--scene {self.scene} of {self.script.name} is the scene {manifest.get('scene')}, a "
+                                  "script of its own: run this command on that script")
         # The package this build's report names (a file left by an earlier build is not this one's).
         built = [j for j in report.get("jobs", []) if j.get("job") == "build" and j.get("ok") and j.get("package")]
         package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None
