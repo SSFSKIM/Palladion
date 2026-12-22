@@ -320,10 +320,12 @@ TEST(LastMap, PlainWithinReachAndAboutAPointInViewBeyondIt) {
     }
     EXPECT_LT(worst,5e-4);
   }
-  // Nothing maps to the view's middle, or only what is far beyond the view: the plain map.
+  // Flat or all but flat, whose terms cancel in view, and sizes at which a difference overflows or is denormal.
   for (const std::array<double,6>& m : {std::array<double,6>{0,0,0,0,9e4,0},{100,100,100,100,9e4,0},
-                                        {100,100,100,100+1e-9,9e4,0},{1e-60,0,0,1,9e4,0}})
+                                        {100,100,100,100+1e-9,9e4,0},{1,0,1,0x1p-18,100-0x1p24,36},
+                                        {0x1p-122,0,0,1,40,8192},{0x1p127,0,0,1,98,8192}})
     EXPECT_EQ(map(m),plain_map(narrow(m)));
+  EXPECT_EQ(map({NAN,0,0,1,9e4,0}).about,curve::Point{});
   // One axis nearly flat, as in a card's turn, still has its point.
   EXPECT_NE(map({1e-3,0,0,500,9e4,-9e4}),plain_map(narrow({1e-3,0,0,500,9e4,-9e4})));
 }
