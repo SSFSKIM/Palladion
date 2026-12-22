@@ -71,7 +71,7 @@ struct Paint {
     uint entity;
 };
 Paint paintOf(uint entry) {
-    const uint* p = g.paints + 6u * (entry & 0x3FFFFFFFu);
+    let p = g.paints + 6u * (entry & 0x3FFFFFFFu);
     Paint r;
     r.color = uint4(p[0], p[1], p[2], p[3]);
     r.keep = asfloat(p[4]);
@@ -102,7 +102,7 @@ struct Points {
 // A record as one pixel walks it. An edged entry covers the pixel wholly,
 // not at all, or by a payload.
 struct Walk {
-    const uint* record;
+    uint* record;
     uint entries, first, chunks;  // counts and word offsets in the record
     uint pair, bit, complex;      // the pixel's pair of rows, its bit there, and that pair's complex pixels
     uint edged;                   // edged entries met
@@ -149,9 +149,9 @@ void flatTile<let IDS : bool>(uint3 group, uint q) {
     if (i < g.empties) {
         tile = g.tiles[i];
     } else {
-        const uint* pair = g.tiles + g.list + 2u * (i - g.empties);
+        let pair = g.tiles + g.list + 2u * (i - g.empties);
         tile = pair[0];
-        const uint* value = g.tiles + g.values + 5u * pair[1];
+        let value = g.tiles + g.values + 5u * pair[1];
         y5 = uint4(value[0], value[1], value[2], value[3]);
         entity = value[4];
     }
@@ -168,7 +168,7 @@ void flatTile<let IDS : bool>(uint3 group, uint q) {
 void edgedTile<let IDS : bool>(uint3 group, uint q) {
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
-    const uint* pair = g.tiles + g.list + 2u * (g.begin + slot);
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
     const uint tile = pair[0];
     const uint2 p = pixelOf(tile, q);
     Walk w = Walk(pair[1], q);
@@ -227,9 +227,9 @@ uint nthSetBit(uint w, uint k) {
 void complexTile<let IDS : bool>(uint3 group, uint lane) {
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
-    const uint* pair = g.tiles + g.list + 2u * (g.begin + slot);
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
     const uint tile = pair[0];
-    const uint* record = g.words + pair[1];
+    let record = g.words + pair[1];
     uint rows[8], before[8], total = 0u;
     [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
         rows[k] = record[2u + k];
