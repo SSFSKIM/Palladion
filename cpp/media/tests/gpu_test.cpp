@@ -159,7 +159,7 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["codec_name"], codec) << file;
     EXPECT_EQ(m["width"], std::to_string(f.width));
     EXPECT_EQ(m["height"], std::to_string(f.height));
-    EXPECT_EQ(m["pix_fmt"], "yuv420p");
+    EXPECT_EQ(m["pix_fmt"], f.bits == 10 ? "yuv420p10le" : "yuv420p");
     EXPECT_EQ(m["r_frame_rate"], f.rate.str());
     EXPECT_EQ(m["avg_frame_rate"], f.rate.str());
     EXPECT_EQ(m["nb_read_frames"], std::to_string(kFrames));
@@ -168,7 +168,7 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["color_space"], kVideoTags.matrixName);
     EXPECT_EQ(m["color_range"], kVideoTags.rangeName);
     EXPECT_EQ(m["chroma_location"], kVideoTags.chromaLocationName);
-    if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], "Main");
+    if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], f.bits == 10 ? "Main 10" : "Main");
 }
 
 // The decoded frames, as NV12, concatenated.
@@ -1046,8 +1046,18 @@ TEST_F(Encode, TheLoopsSinkEncodesOnlyTheStripsThatChange) {
 // The same in Main 10, whose strips and repeats the writers take as they are.
 TEST_F(Encode, TheLoopsSinkEncodesStripsAndRepeatsInTenBits) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
-    if (!kStrips) GTEST_SKIP() << "this encoder has no strips";
-    onlyTheStripsThatChange(10);
+    if (kStrips) {
+        onlyTheStripsThatChange(10);
+    } else {
+        StripsVideo pan;
+        pan.bits = 10;
+        for (uint32_t i = 0; i < 20; ++i) pan.add(0, 2160);
+        const StripsRun off = stripsRun(pan, StripsVideo::options(false, 10), g.out + "/loop-pan-10.mp4"),
+                        on = stripsRun(pan, StripsVideo::options(true, 10), g.out + "/loop-pan-strips-10.mp4");
+        ASSERT_EQ(on.pictures.size(), 20u);
+        EXPECT_TRUE(on.pictures == off.pictures) << "asked for strips, the encoder makes other pictures";
+        EXPECT_EQ(streamSettings(StripsVideo::options(true, 10)), streamSettings(StripsVideo::options(false, 10)));
+    }
     LoopEncoderOptions eight = StripsVideo::options(true), ten = StripsVideo::options(true, 10);
     EXPECT_NE(streamSettings(eight), streamSettings(ten));
     std::string why;
@@ -1229,6 +1239,142 @@ TEST_F(Encode, TheLoopsSinksWriteSegmentsOfOneFile) {
         EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
         EXPECT_NE(failure.find("another size or rate"), std::string::npos) << failure;
     }
+}
+
+// 10-bit video: a slow ramp that moves, one code every eight pixels of the luma, which 8 bits show in bands of 32.
+struct Ramp {
+    static constexpr size_t kSamples = size_t(kW) * kH * 3 / 2;
+    // The codes of picture `n`, luma then Cb and Cr by turns, and equal down a column.
+    static uint32_t code(uint32_t n, uint32_t plane, uint32_t x) {
+        const uint32_t at = plane ? x * 2 : x;
+        return plane == 2 ? 560 - (at + 2 * n) / 16 : (plane ? 470 : 400) + (at + 2 * n) / (plane ? 16 : 8);
+    }
+    // `pictures` of them as the encoder's surfaces have them. `coarse`: 8-bit codes moved up two bits.
+    static std::vector<uint8_t> samples(uint32_t pictures, bool coarse) {
+        std::vector<uint8_t> v;
+        v.reserve(pictures * kSamples * 2);
+        const auto put = [&](uint32_t c) {
+            c = (coarse ? c & ~3u : c) << 6;
+            v.push_back(uint8_t(c)), v.push_back(uint8_t(c >> 8));
+        };
+        for (uint32_t n = 0; n < pictures; ++n) {
+            for (uint32_t y = 0; y < kH; ++y)
+                for (uint32_t x = 0; x < kW; ++x) put(code(n, 0, x));
+            for (uint32_t y = 0; y < kH / 2; ++y)
+                for (uint32_t x = 0; x < kW / 2; ++x) put(code(n, 1, x)), put(code(n, 2, x));
+        }
+        return v;
+    }
+    struct Shown {
+        double error = 0;     // the largest over the pictures' planes: the columns' means against the codes, RMS, in codes
+        uint32_t banded = 0;  // the pictures' planes, three a frame, that are nearer the ramp's 8-bit codes than the ramp
+        double low = 0;       // the share of samples whose two low bits are zero
+        uint32_t frames = 0;
+    };
+    // What the file shows, each of its frames against the picture it is one of.
+    static Shown shown(const std::string& file, const std::vector<uint32_t>& counts) {
+        const std::string raw = file + ".p010";
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-v", "error", "-xerror", "-y", "-i", file, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "p010le", raw});
+        EXPECT_EQ(r.status, 0) << r.err;
+        EXPECT_EQ(r.err, "");
+        std::ifstream in(raw, std::ios::binary);
+        std::vector<uint8_t> frame(kSamples * 2);
+        std::vector<uint32_t> pictures;
+        for (uint32_t i = 0; i < counts.size(); ++i) pictures.insert(pictures.end(), counts[i], i);
+        Shown s;
+        size_t low = 0;
+        for (; in.read(reinterpret_cast<char*>(frame.data()), std::streamsize(frame.size())); ++s.frames) {
+            if (s.frames >= pictures.size()) continue;
+            const auto at = [&](size_t i) { return uint32_t(frame[2 * i] | frame[2 * i + 1] << 8) >> 6; };
+            for (size_t i = 0; i < kSamples; ++i) low += at(i) % 4 == 0;
+            for (uint32_t plane = 0; plane < 3; ++plane) {
+                const uint32_t w = plane ? kW / 2 : kW, h = plane ? kH / 2 : kH;
+                double squares = 0, banded = 0;
+                for (uint32_t x = 0; x < w; ++x) {
+                    double mean = 0;
+                    for (uint32_t y = 0; y < h; ++y)
+                        mean += at(plane ? size_t(kH + y) * kW + 2 * x + plane - 1 : size_t(y) * kW + x);
+                    const uint32_t c = code(pictures[s.frames], plane, x);
+                    const double d = mean / h - c, e = mean / h - (c & ~3u);
+                    squares += d * d, banded += e * e;
+                }
+                s.error = std::max(s.error, std::sqrt(squares / w));
+                s.banded += banded < squares;
+            }
+        }
+        std::filesystem::remove(raw);
+        s.low = double(low) / double(std::max(s.frames, 1u) * kSamples);
+        return s;
+    }
+};
+
+// The file has ten bits, by what it says and by what it shows; and it is the same at every ring, every time, and in
+// segments cut at a key frame, as with 8 bits.
+TEST_F(Encode, TheLoopsSinkWritesTenBits) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    LoopEncoderOptions o;
+    o.format = kHardware;
+    o.format.bits = 10;
+    o.keyframeInterval = 24;
+    // One picture is shown six times, by the writer.
+    std::vector<uint32_t> counts(kFrames - 5, 1);
+    counts[30] = 6;
+    const auto fine = Ramp::samples(uint32_t(counts.size()), false), coarse = Ramp::samples(uint32_t(counts.size()), true);
+    std::string failure;
+    std::vector<uint8_t> expected;
+    for (uint32_t ring : {1u, 4u, 20u}) {
+        o.ring = ring;
+        loopfeed::Feeder feeder(o, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        for (const char* pass : {"first", "second"}) {
+            const std::string file = g.out + "/loop-ten-" + std::to_string(ring) + "-" + pass + ".mp4";
+            EXPECT_EQ(feeder.run(fine, file, loopfeed::Fault::None, &failure, counts), kFrames);
+            EXPECT_EQ(failure, "");
+            EXPECT_EQ(feeder.wokenEarly(), 0u);
+            EXPECT_EQ(feeder.stats().repeatsRefused, "");
+            EXPECT_EQ(feeder.stats().coded, counts.size());
+            if (expected.empty()) expected = readFile(file);
+            EXPECT_TRUE(readFile(file) == expected) << file << " is another file";
+        }
+        EXPECT_EQ(feeder.errors(), 0u) << "the layer's errors";
+    }
+    const std::string file = g.out + "/loop-ten-1-first.mp4";
+    expectStream(file, o.format, "hevc");
+    EXPECT_EQ(keyFrames(file), (std::vector<uint32_t>{0, 24, 48}));
+
+    const Ramp::Shown ten = Ramp::shown(file, counts);
+    EXPECT_EQ(ten.frames, kFrames);
+    EXPECT_EQ(ten.banded, 0u) << "pictures that show the ramp's 8-bit codes; " << ten.error << " codes off it at most";
+    EXPECT_LT(ten.low, 0.5) << "the two low bits do not vary as the ramp's";
+    loopfeed::Feeder one(o, g.validation);
+    ASSERT_EQ(one.why(), "");
+    const std::string bands = g.out + "/loop-ten-control.mp4";
+    EXPECT_EQ(one.run(coarse, bands, loopfeed::Fault::None, &failure, counts), kFrames);
+    const Ramp::Shown eight = Ramp::shown(bands, counts);
+    EXPECT_EQ(eight.banded, 3 * kFrames) << "8-bit codes moved up two bits are not seen";
+    record("{\"case\": \"loop-ten\", \"ramp_error_codes\": " + std::to_string(ten.error) + ", \"of_8_bits\": " +
+           std::to_string(eight.error) + ", \"low_bits_zero\": " + std::to_string(ten.low) + ", \"of_8_bits_low\": " +
+           std::to_string(eight.low) + "}");
+
+    // In two segments, cut at the second key frame.
+    std::string why;
+    loopfeed::Feeder two(o, g.validation);
+    ASSERT_EQ(two.why(), "");
+    const std::string cut = g.out + "/loop-ten-cut.mp4";
+    one.sink.file = two.sink.file = LoopFile::create(pinnedTool("ffmpeg"), o.format, cut, 2, &why);
+    ASSERT_TRUE(one.sink.file) << why;
+    two.sink.segment = 1;
+    const size_t at = 24 * Ramp::kSamples * 2;
+    EXPECT_EQ(two.run(std::span(fine).subspan(at), "", loopfeed::Fault::None, &failure, std::span(counts).subspan(24)), kFrames - 24);
+    EXPECT_EQ(failure, "");
+    EXPECT_EQ(one.run(std::span(fine).first(at), "", loopfeed::Fault::None, &failure), 24u);
+    EXPECT_EQ(failure, "");
+    EXPECT_TRUE(one.sink.file->finished()) << one.sink.file->failure();
+    EXPECT_TRUE(readFile(cut) == expected);
+
+    LoopEncoderOptions of8 = o;
+    of8.format.bits = 8;
+    EXPECT_NE(streamSettings(o), streamSettings(of8));
 }
 
 // A job's stream in parts, with no file. Each part told of is whole and decodes alone, to the pictures it has in the joined
