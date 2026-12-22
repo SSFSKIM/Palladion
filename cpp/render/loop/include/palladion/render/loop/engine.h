@@ -96,6 +96,9 @@ struct Described {
   std::shared_ptr<const graph::Plan> plan;
   std::vector<RangeNeed> ranges;  // resident ranges the position needs (NX9)
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
+  // depend on. Null, for a sink to take the whole picture as changed, is always right.
+  std::shared_ptr<const RowHashes> rows;
   // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
