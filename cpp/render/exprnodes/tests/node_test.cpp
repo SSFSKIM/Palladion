@@ -91,6 +91,35 @@ TEST(ExprNode, TapeIsRegisteredWithTheEngineAndKernelThroughThePackageHook) {
   }
 }
 
+// A preset resolves a group for every implemented kind, whatever the scene holds, so a package with no expression
+// surface needs a `kernel` group too, or no master preset would resolve for it. Its group has no emitted kernel, is one
+// snapshot for every such package, and still refuses a surface by name.
+TEST(ExprNode, APackageWithNoSurfaceHasAnEmptyKernelGroupThatEveryBuiltInPresetResolves) {
+  World w({two_orders()[0]});
+  const auto empty = [&] { return Package::open(w.res.fn(), {}); };
+  const auto reg = kernel_registry(empty());
+  const Implementation* k = reg->implementation(kKind, kKernelImplementation);
+  ASSERT_NE(k, nullptr);
+  EXPECT_EQ(k->group_id(), kKernelGroup);
+  EXPECT_EQ(k->exec.modules.size(), 1u) << "the fused module alone";
+  EXPECT_EQ(kernel_registry(empty())->content_hash(), reg->content_hash()) << "the same for every such package";
+  EXPECT_NE(kernel_registry(w.pkg)->content_hash(), reg->content_hash());
+  for (DeviceClass c : kClasses)
+    for (const std::string& preset : builtin_preset_names()) {
+      SCOPED_TRACE(std::string(name(c)) + ", " + preset);
+      std::string e;
+      const auto p = builtin_preset(preset, *reg);
+      ASSERT_TRUE(p);
+      EXPECT_TRUE(resolve_preset(*p, *reg, c, gpu::trace::factsFor(c), &e)) << e;
+    }
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+  FrameSetup f(*dev, reg, w.d, w.pkg, w.res);
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const Instantiated in = instantiate(f.ic);
+  ASSERT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("was not lowered when the package opened"), std::string::npos) << in.error;
+}
+
 TEST(ExprNode, RecordsTodaysThreePassesWithTheirDeclaredUsesAndPackedStreams) {
   const auto orders = two_orders();
   World w({orders[0], orders[1]});
