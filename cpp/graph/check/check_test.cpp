@@ -1472,6 +1472,10 @@ TEST_P(Trace, JudgedCarryDiagnostic) {
 
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
 
+// GraphCheck.NeededAndALyingReader's arm on the trace device: the grants of every attempt and the fills; its bytes are a
+// GPU's.
+TEST_P(Trace, TheNeededArmRuns) { needed_arm(ex_, recycle_hook(*td_)); }
+
 // The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows
 // again, as on a GPU: with the verdicts' demands dropped before each retry (the store stays 256 records for a demand of
 // 356), the cell's run never fits; with them, it fits at its second attempt.

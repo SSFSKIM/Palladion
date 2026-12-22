@@ -40,17 +40,24 @@
 //     has been, and a reader in a run of one is emitted a step at a time (each template's bands before the next's), so
 //     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
 //     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
+//     A reader that states what it may read of an input (Executable::input_region) has that rectangle granted to the
+//     input's producer (RecordContext::needed) where the input is a recycled product whose producer writes no ids. The
+//     grant is made after every check that can still decline a group, and is never changed: a
+//     retry's instance decides again. It moves no size, estimate, cut, order or plan, and a granted slot is never kept
+//     (Defect); every other product is needed whole, with the reason in Unit::needed.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
 //     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
-//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
-//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
-//     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
-//     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
-//     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
-//     would pass a Producer unit's product's last write. A product slot whose last write lies before the
-//     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent,
+//     no later than a Producer unit's product's last write and each Readback root's last write, so each of those
+//     lies in its unit's last segment; lists follow `lists_per_frame` inside segments. On apple_tile no list starts
+//     inside a run of consecutive render passes on the same colour and depth targets: a list start inside one moves to
+//     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
+//     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
+//     write lies before the unit's last segment, and a root's other than a Readback root's, is kept, so a retry can
+//     carry it; a shadow slot never is. A Readback root is so never kept: its owner holds its bytes in the last
+//     segment's hook (gpu::Recording::holdReadback refuses a kept slot), and a retry writes it again.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
 // L5. The checks every instance passes before it is handed over (check_unit), each refused by name:
@@ -307,13 +314,17 @@ struct InstanceContext {
   /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
   std::function<bool(const Work&)> bracket_only;
   /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
-  /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
-  /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
-  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot); where that use's pass has a timestamp pair
-  /// opening right before it (time_each_dispatch, `timed`), before the opening stamp, so no interval holds a fill. A
-  /// read of a word its own lifetime never
-  /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
-  /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  /// hash or plan). Nonzero: with reuse_scratch, a pass of its own (PassSite::Kind::LifetimeFill) goes before the
+  /// first use of each lifetime of every Scratch slot that reuse made hold more than one, and of every slot of a
+  /// granted product (Unit::needed) however many it holds. A byte slot's is a Fill with
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole words: a last word the slot
+  /// holds part of is not filled. A texture's is a Render pass with no draw that clears it to lifetime_fill_texel,
+  /// for which the slot's usage gains a target bit while this is on. Where the first use's pass has a timestamp pair
+  /// opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp, so no interval
+  /// holds one; and a cut Write's goes before its first chunk. A read of what its own lifetime never wrote then
+  /// depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime; so does a read
+  /// outside a granted rectangle (RecordContext::needed). Not at the gpu layer: a regional band's Write stays a
+  /// Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
@@ -330,6 +341,11 @@ struct InstanceContext {
 /// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
 /// different for every lifetime and every fill.
 std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime);
+/// The value every channel of a texture is cleared to there. An integer format's is 0: a kernel may turn an integer it
+/// reads into an index or an address (y10.v1's `edge`), so a pattern could send a read out of bounds. Any other's is
+/// finite and exact in the format: 1024 to 2047 where the format holds it, else (a unorm, a depth) inside (0, 1].
+/// Different for every lifetime below 64 and every fill below 16 (a unorm's or a depth's: every fill from 1 to 3).
+float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Format format);
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
 /// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
@@ -438,11 +454,14 @@ struct PassSite {
   std::uint32_t band = 0;  // inside a run: its band
   /// Its range of its template's own cut axis, or a combine's count (RecordContext::chunk).
   Chunk chunk;
+  /// What is needed of its work's main product (RecordContext::needed): the whole raster, or what was granted.
+  Region needed;
   /// Its template's estimate of this dispatch's GPU time (Cost), at its rectangle's rows or its chunk's extent, in
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
   bool estimated = false;
-  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
+  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern), or, of a texture, the
+  /// bits of the binary32 value it is cleared to (lifetime_fill_texel).
   std::uint32_t pattern = 0;
   /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
   /// no axis; 0 where not `estimated`. In no key, print or plan.
@@ -548,6 +567,28 @@ struct Recycling {
   std::string declined;      // empty where every declared product was recycled; else each one that was not, and why
 };
 
+/// What a unit granted of one input of a work whose implementation states what it reads (Executable::input_region): one
+/// entry per element of its ports that names a product, in the order of the unit's works, their ports and elements. A
+/// shadow production is no reader here: it reads for ids alone.
+struct NeededInput {
+  enum class Verdict : std::uint8_t {
+    Granted,       // `region` is handed to the producer's record callbacks (RecordContext::needed)
+    AnsweredWhole, // the reader answered none, or the product's whole raster
+    IdsDemanded,   // its producer writes its ids too
+    NotRecycled,   // declared recyclable, and its group was declined: `why` is recycling's own reason
+    NotRecyclable, // no member of its producer's group declares it recyclable (Fragment::recyclable), wherever it is made
+    ProducedElsewhere,  // declared, and no work of this unit produces it: read, published by another unit, or carried
+  };
+  Verdict verdict = Verdict::AnsweredWhole;
+  std::uint32_t reader = 0;             // the reading work (Instance::works)
+  std::uint32_t node = 0;               // the reading node, canonical: the work's, or the link of a fused form's
+  std::uint32_t port = 0, element = 0;  // the node's
+  std::uint32_t product = 0;            // the plan's
+  Region region;    // Granted: the rectangle; else zero
+  std::string why;  // not Granted: the reason, in words
+};
+const char* name(NeededInput::Verdict);
+
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
@@ -582,6 +623,9 @@ struct Unit {
   /// The products its works declare recyclable: how many it recycled, or why not (Recycling). Printed only where a work
   /// of the unit declares one, so it moves no instance's print that declares nothing.
   Recycling recycling;
+  /// Per input of the works that state what they read, what was granted of it, or why the whole is needed. Empty, and not
+  /// printed, where no work of the unit states it.
+  std::vector<NeededInput> needed;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
