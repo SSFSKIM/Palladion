@@ -1090,7 +1090,7 @@ void Engine::schedulerLoop() {
       std::lock_guard l(coreM_);
       core_.step(e, out);
     }
-    coreCv_.notify_all();
+    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s: a job is done by no other event
     for (Effect& f : out) dispatch(std::move(f));
     if (++steps_ % 64 == 0 || drained) reclaim();
     std::lock_guard l(in.m);
