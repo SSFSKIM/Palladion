@@ -39,6 +39,8 @@ import os, sys
 out = sys.argv[sys.argv.index("--out") + 1]
 require = "--require-all" in sys.argv
 skip = os.environ["MODE"] == "skip"
+if ("--packages-only" in sys.argv) != (os.environ.get("PLD_N4_2D_PACKAGES_ONLY") == "1"):
+    sys.exit("the packages-only option and the run's asking for it differ")
 if os.environ.get("RT_LOG"):
     rt = os.environ.get("PALLADION_RUNTIME_DIR", "")
     mode = oct(os.stat(rt).st_mode & 0o777) if rt and os.path.isdir(rt) else "-"
@@ -231,6 +233,16 @@ grep -q "PLD_N4_2D_EXECUTORS names no executor" "$tmp/log" && [[ -z $(calls) ]] 
   { echo "FAIL: an executor list naming none must refuse before any battery: $(calls)"; cat "$tmp/log"; exit 1; }
 expect 2 mac ok PLD_N4_2D_EXECUTORS=metal,vulkan
 [[ -z $(calls) ]] || { echo "FAIL: an executor not the host's must refuse: $(calls)"; exit 1; }
+# Packages only: the GPU part runs with no strips tool built, and the run says the CPU strips were not compared; not
+# asked for, a missing strips tool refuses. `cpu` and W-math refuse it before anything runs.
+strips=$tmp/build/release/bin/pld-overlay2d-strips
+mv "$strips" "$strips.aside"
+part=gpu scope=scenes harness=frames expect 0 mac ok PLD_N4_2D_PACKAGES_ONLY=1 PLD_N4_2D_EXECUTORS=metal
+[[ $(calls) == "metal cover skipped=|metal all skipped=" ]] && grep -q "the CPU strips are not compared" "$tmp/log" ||
+  { echo "FAIL: packages only: $(calls)"; cat "$tmp/log"; exit 1; }
+part=gpu scope=scenes harness=frames expect 2 mac ok
+mv "$strips.aside" "$strips"
+part=cpu expect 2 mac ok PLD_N4_2D_PACKAGES_ONLY=1
 expect 0 mac ok GTEST_REPEAT=0 GTEST_SHUFFLE=1 PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_FRAME_CHURN=1 \
   PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0 PLD_OVERLAY2D_REFERENCE=determinism
 expect 1 mac dropcase
@@ -243,6 +255,7 @@ part=identity expect 0 mac ok
 [[ $(calls) == "metal all skipped=|kosmickrisp all skipped=" ]] || { echo "FAIL: mac identity runs: $(calls)"; exit 1; }
 part=covering expect 2 mac ok
 mkdir -p "$tmp/blobs" && : > "$tmp/blobs/W-math.pdl"
+part=gpu scope=wmath expect 2 mac ok PLD_N4_2D_PACKAGES_ONLY=1 PALLADION_GATE_BLOBS="$tmp/blobs"
 part=gpu scope=wmath expect 0 mac ok PALLADION_GATE_BLOBS="$tmp/blobs"
 # W-math's validated cover: 1080p with every covering case, then 4K with node identity alone; identity over both.
 [[ $(calls) == "metal cover skipped= pdl1|metal cover skipped= pdl2|metal all skipped= pdl1,2|kosmickrisp cover skipped= pdl1|kosmickrisp cover skipped= pdl2|kosmickrisp all skipped= pdl1,2" ]] ||

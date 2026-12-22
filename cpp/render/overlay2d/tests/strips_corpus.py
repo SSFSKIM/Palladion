@@ -9,7 +9,7 @@ Packages stay in <dir> (scratch; never committed). The daemon runs in the gate's
 PALLADION_RUNTIME_DIR when one is set, else in a private short directory under /tmp (removed at the end):
 a socket path under a long <dir> passes macOS's 104-byte limit. It ends itself 30 s after its last job. A scene whose speech is not in the
 local blob store (its build refuses with UNMATERIALIZED_SPEECH_DURATION or LOCK_BLOB_MISSING) is reported and skipped,
-by name; with --require-all it fails the run. Prints the tool's JSON lines and exits non-zero when
+by name; with --require-all it fails the run. With --packages-only the scenes are built and nothing is compared. Prints the tool's JSON lines and exits non-zero when
 any line is not ok.
 """
 from __future__ import annotations
@@ -44,6 +44,7 @@ def main() -> int:
     ap.add_argument("--steps", default="1,8")
     ap.add_argument("--widths", default="8,16,32,64")
     ap.add_argument("--require-all", action="store_true")
+    ap.add_argument("--packages-only", action="store_true")
     a = ap.parse_args()
     build = (ROOT / a.build).resolve()
     out = Path(a.out).resolve()
@@ -57,7 +58,7 @@ def main() -> int:
     daemon = Path(os.environ.get("PALLADION_DAEMON") or build / "bin" / "palladiond")
     if not daemon.is_absolute():
         daemon = (ROOT / daemon).resolve()
-    for exe in (tool, pld_ir, daemon):
+    for exe in (pld_ir, daemon) if a.packages_only else (tool, pld_ir, daemon):
         if not exe.is_file():
             print(f"strips_corpus: no {exe.name} in {build}: build it first", file=sys.stderr)
             return 2
@@ -77,6 +78,9 @@ def main() -> int:
             print(f'{{"scene": "{name}", "error": "its build failed"}}', flush=True)
             sys.stderr.write(r.stderr[-4000:])
             ok = False
+            continue
+        if a.packages_only:
+            print(f'{{"scene": "{name}", "compared": false}}', flush=True)
             continue
         r = subprocess.run([str(tool), "--steps", a.steps, "--widths", a.widths, "--size", size, str(dest / "scene.pldn")])
         ok &= r.returncode == 0
