@@ -182,13 +182,11 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
   const auto whole = square(400, {1, 0, 0, 1, 0, 0}, {0, 0, 1, 1}, 1);
   const auto half = square(400, {1, 0, 0, 1, 380.5f, 0}, {1, 0, 0, .5f}, 2);
   const auto tilted = square(9, {.8f, .6f, -.6f, .8f, 3.3f, 4.7f}, {0, 1, 0, .5f}, 3);
-  auto everywhere = square(400, {.96f, .28f, -.28f, .96f, 0, 0}, {0, 1, 0, .5f}, 4);
   struct Case {
     const char* name;
     std::vector<scene::Draw2> draws;
     bool flat, edged, complex;
   };
-  // A tile with an edge in every tile of a one-tile frame: no flat list.
   for (const Case& c : {Case{"nothing", {square(1, {1, 0, 0, 1, 900, 900}, {1, 1, 1, 1}, 1)}, true, false, false},
                         Case{"solid", {whole}, true, false, false}, Case{"one edge", {whole, half}, true, true, false},
                         Case{"two", {whole, tilted, tilted}, true, true, true}})
@@ -205,7 +203,7 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
       EXPECT_EQ(seen.tiles.count(kEdgedPass) != 0, c.edged);
       EXPECT_EQ(seen.tiles.count(kComplexPass) != 0, c.complex);
     }
-  // No flat tile at all.
+  // A frame of one tile, with an edge in it: no flat tile.
   const Frame d = frame({{square(5, {.8f, .6f, -.6f, .8f, .3f, .7f}, {0, 1, 0, .5f}, 3)}}, 16, 16);
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
   Seen seen;
@@ -215,7 +213,6 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
   EXPECT_TRUE(error.empty() || error == "not captured") << error;
   EXPECT_EQ(seen.tiles.count(kFlatPass), 0u);
   EXPECT_EQ(seen.tiles[kEdgedPass].size(), 1u);
-  (void)everywhere;
 }
 
 TEST(CoverageNode, EachDistinctStepIsBuiltAndSentOnce) {
