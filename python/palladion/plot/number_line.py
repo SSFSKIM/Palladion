@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import contextlib
 import weakref
+from decimal import Decimal
 
 import numpy as np
 
@@ -355,7 +356,7 @@ class NumberLine(Line):
         """Adds the numbers a fit made and measured, as `self.numbers` (or `self.labels`)."""
         if plan.numbers is False:
             return
-        role = "label" if plan.named or self.scaling.custom_labels else "number"
+        role = "label" if plan.named or plan.write is not None or self.scaling.custom_labels else "number"
         for label in plan.labels:
             if label.mob.key is None:
                 label.mob.node.key = self._part_key(role)
@@ -396,9 +397,10 @@ class NumberLine(Line):
         elongated_tick_size = self.tick_size * self.longer_tick_multiple
         elongated_tick_offsets = np.array(self.numbers_with_elongated_ticks) - self.x_min
         angle = self.get_angle()  # the line does not turn while its ticks are made
+        near = min(1e-8, 1e-3 * abs(self.x_step))  # numpy's, which is many steps of a fine range
         for x in self.get_tick_range():
             size = self.tick_size
-            if np.any(np.isclose(x - self.x_min, elongated_tick_offsets)):
+            if np.any(np.isclose(x - self.x_min, elongated_tick_offsets, atol=near)):
                 size = elongated_tick_size
             made.append(self._tick(x, size, self._part_key("tick"), angle))
         ticks = VGroup(*made)  # one membership change, not one per tick
@@ -442,15 +444,16 @@ class NumberLine(Line):
         if self._ticked is not None:
             return self.scaling.function(np.array(self._ticked, dtype=float))
         x_min, x_max, x_step = self.x_range
+        slack = min(1e-6, 1e-3 * x_step)  # Manim's, which is many steps of a fine range
         if not self.include_tip:
-            x_max += 1e-6
+            x_max = max(x_max + slack, np.nextafter(x_max, np.inf))
         if x_min < x_max < 0 or x_max > x_min > 0:
             tick_range = np.arange(x_min, x_max, x_step)
         else:
             start_point = 0
             if self.exclude_origin_tick:
                 start_point += x_step
-            x_min_segment = np.arange(start_point, np.abs(x_min) + 1e-6, x_step) * -1
+            x_min_segment = np.arange(start_point, np.abs(x_min) + slack, x_step) * -1
             x_max_segment = np.arange(start_point, x_max, x_step)
             tick_range = np.sort(np.concatenate((x_min_segment, x_max_segment)))  # np.unique, which loads numpy.ma
             tick_range = tick_range[np.concatenate(([True], tick_range[1:] != tick_range[:-1]))[:tick_range.size]]
@@ -495,7 +498,8 @@ class NumberLine(Line):
         self._range_view = view
         lo, hi, _ = self.x_range
         self._data_fraction = (hi - lo) / (hi - lo + self._over)
-        self._cross_at = (min(max(0., lo), hi) - lo) / (hi - lo + self._over)
+        cross = min(max(0., lo), hi) if plan.cross is None else plan.cross
+        self._cross_at = (cross - lo) / (hi - lo + self._over)
         self.x_range = (view.low, view.high)
         self.x_step = None
         self.x_min, self.x_max = view.low, view.high
@@ -552,7 +556,7 @@ class NumberLine(Line):
             return self.x_min + (self.x_max - self.x_min) * (proportion / self._data_fraction)
         if isinstance(self.scaling, LinearBase):
             if self._over:
-                return self.x_min + proportion * (self.x_range[1] - self.x_range[0] + self._over)
+                return self.x_min + proportion * (self.x_max - self.x_min + self.scaling.function(self._over))
             return interpolate(self.x_min, self.x_max, proportion)
         # A scaled axis: the value drawn at that proportion, so p2n inverts n2p. (The
         # pinned Manim interpolates between the scaled ends, which on a logarithmic
@@ -698,6 +702,8 @@ class NumberLine(Line):
     @staticmethod
     def _decimal_places_from_step(step) -> int:
         step_str = str(step)
+        if "e-" in step_str:  # 2e-05, where Manim counts no places and shows every number as 0
+            return -Decimal(step_str).as_tuple().exponent
         if "." not in step_str:
             return 0
         return len(step_str.split(".")[-1])

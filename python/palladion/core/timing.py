@@ -141,6 +141,11 @@ def frame_flicks(rate: Fraction) -> int:
     return int(f)
 
 
+def rounds_away(flicks: int, frame: int) -> bool:
+    """Whether a length nothing else sets is no frames: of two whole lengths as near, the solve takes the shorter."""
+    return 2 * flicks <= frame
+
+
 def make_interval(duration=None, *, min=None, max=None, weight=1.0, label="", group=LEAF, children=(),
                   frame: int = 1, site=None) -> Interval:
     """`duration` alone gives the window [floor, ceil] of it in whole `frame`s, the

@@ -1,8 +1,12 @@
 //! Operations on filled shapes whose results are curves, not polygons.
 mod boolean;
 mod check;
+mod fillet;
+mod offset;
 
 pub use boolean::{Op, combine};
+pub use fillet::{Corner, corners, fillet};
+pub use offset::{Join, offset};
 
 use kurbo::{BezPath, PathEl};
 
@@ -70,6 +74,19 @@ impl Shape {
     pub fn region(&self) -> Region {
         Region::new(self.path(), FillRule::NonZero)
     }
+
+    /// Drops the contours with no more area than a square of side `size`, and with them what is inside.
+    fn drop_small(&mut self, size: f64) {
+        let small = |c: &Contour| boolean::area(&c.path).abs() <= size * size;
+        let mut places = 0..;
+        let index: Vec<Option<usize>> = self.contours.iter().map(|c| if small(c) { None } else { places.next() }).collect();
+        self.contours = std::mem::take(&mut self.contours)
+            .into_iter()
+            .zip(&index)
+            .filter(|(_, i)| i.is_some())
+            .map(|(c, _)| Contour { parent: c.parent.and_then(|p| index[p]), ..c })
+            .collect();
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +95,8 @@ pub enum ShapeError {
     NotFinite,
     /// A path has a segment before its first move.
     NoMove,
+    /// Not one finite radius for each corner.
+    Radii,
     /// `SHAPE_OP_FAILED` (cpp/ir/diagnostics/c2.toml): no attempt gave a result that holds up against the operands; the message is the last one's.
     Internal(String),
 }
@@ -87,6 +106,7 @@ impl std::fmt::Display for ShapeError {
         match self {
             ShapeError::NotFinite => f.write_str("a coordinate or parameter is not finite"),
             ShapeError::NoMove => f.write_str("a path draws before its first move"),
+            ShapeError::Radii => f.write_str("a fillet takes one finite radius for each of the shape's corners"),
             ShapeError::Internal(m) => write!(f, "SHAPE_OP_FAILED: these shapes could not be combined ({m}); move or simplify one of them slightly"),
         }
     }

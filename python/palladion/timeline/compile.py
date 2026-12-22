@@ -1860,7 +1860,7 @@ class Compiler(PresenceMixin):
         self.fixed_flicks[id(iv)] = flicks
         if flicks == 0:
             self.instant_ivs[id(iv)] = iv
-        if self.core.frame_offset(flicks) == 0:
+        if T.rounds_away(flicks, self.core.frame):
             self.brief.add(id(iv))
 
     def leaf(self, a: Animation) -> T.Interval:
@@ -2491,13 +2491,26 @@ class Compiler(PresenceMixin):
         if self._manim_clock():
             return self._historical_write(node, prop, interval)
         writers = by or (item,)
-        maps = by is not None and len(writers) == 1 and mapped.maps(writers[0], prop)
+        moves = by is not None and any(mapped.maps(w, prop) for w in writers)
+        maps = moves and len(writers) == 1
+
+        def together():
+            raise NotImplementedError(
+                f"{', '.join(_written(w) for w in writers)} finish on one frame of a Succession, and each moves "
+                f"{_name(node)}'s live {prop}: one step cannot be made of them. Write them in a Sequential")
+
         if id(interval) in self.brief:
-            return _Write.MAP if maps else _Write.SKIP
+            # A hold gives the binding back at its end, which is where an instant is.
+            # A Succession's members each hold for their own time.
+            held = any(id(node) in self._expression_holds(x) for x in (item, *self._ancestors(item))
+                       if isinstance(x, Animation) and not isinstance(x, Succession))
+            if held or not moves:
+                return _Write.SKIP
+            return _Write.MAP if maps else together()
         if self._held_for_write(node, prop, interval, absolute=absolute):
             return _Write.OVERRIDE
-        if maps:
-            return _Write.MAP
+        if moves:
+            return _Write.MAP if maps else together()
 
         def intent(writer):
             if by is not None and prop == "translation" and writer._local_translation(node):

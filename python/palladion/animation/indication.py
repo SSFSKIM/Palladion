@@ -46,7 +46,7 @@ from palladion.rate import there_and_back, wiggle
 from palladion.theme import constants as C
 from palladion.theme.colors import GREY, PURE_YELLOW
 from palladion.theme.default import current_theme
-from palladion.timeline.animation import Change, _handles_only
+from palladion.timeline.animation import Change, _handles_only, moved
 from palladion.timeline.composition import AnimationGroup, Succession
 
 from . import _arrow as A
@@ -356,9 +356,9 @@ class Wiggle(ManimAnimation):
         centre = made["centre"]
         q = centre if self.scale_about_point is None else self.scale_about_point
         out = []
-        self._moved = {id(node) for node, *_ in made["units"]}
         for node, i, n, frame in made["units"]:
             out.extend(self._node_changes(node, i, n, q, centre, frame))
+        self._moved = moved(out)
         return out
 
     def _node_changes(self, node, i: int, n: int, q, centre, frame) -> list[Change]:

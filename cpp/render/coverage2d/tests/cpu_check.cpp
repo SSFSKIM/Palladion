@@ -18,9 +18,9 @@ int main(int argc, char** argv) try {
     for (int scale : {1, 2}) {
       const uint32_t count = mode == "all" ? input.source.frame_count : 1;
       for (uint32_t i = 0; i < count; ++i) try {
-        auto [list, desc] = input.picture(i, float(scale));
+        auto [list, maps, desc] = input.picture(i, float(scale));
         c::Output ref;
-        c::Model(pool).render(list, ref);
+        c::Model(pool).render(list, ref, {}, .05f, maps);
         for (auto* executor : {&one, &many}) {
           c::CpuFrame frame(desc, list.width, list.height);
           c::corpus::compare(frame.sizes(0, *executor), ref);

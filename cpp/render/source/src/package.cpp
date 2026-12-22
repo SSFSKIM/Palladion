@@ -7,6 +7,7 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
+#include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
@@ -38,20 +39,37 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
 PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
-                             std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots)
-    : workers_(std::move(workers)), frames_(std::move(frames)), registry_(std::move(registry)), preset_(std::move(preset)),
-      store_(std::move(store)), roots_(std::move(roots)) {
+                             std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
+                             Positions positions)
+    : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
+      store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
+  if (positions == Positions::Frames)
+    for (const std::int64_t f : frames) runs_.push_back({f, 1});
+  for (std::size_t at = positions == Positions::Frames ? frames.size() : 0; at < frames.size();) {
+    std::size_t end = at + 1;
+    // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
+    while (end < frames.size() && frames[end] == frames[end - 1] + 1 && frames[end] != 0 &&
+           frames[end] != workers_->scene->duration())
+      ++end;
+    const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
+    runs_.insert(runs_.end(), runs.begin(), runs.end());
+    at = end;
+  }
+}
+
+std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) const {
+  return stream == 0 && pos < runs_.size() ? std::uint32_t(runs_[pos].length) : 1;
 }
 
 std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t stream, std::uint32_t pos) {
   auto result = std::make_shared<loop::Described>();
-  if (stream != 0 || pos >= frames_.size()) {
+  if (stream != 0 || pos >= runs_.size()) {
     result->refusal = "no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos);
     return result;
   }
-  const auto frame = frames_[pos];
+  const auto frame = runs_[pos].first;
   auto refuse = [&](const std::string& why) {
     result->refusal = "scene frame " + std::to_string(frame) + ": " + why;
     return result;
@@ -84,12 +102,15 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   regions::Producers data;
   try {
     for (const auto& node : built.graph->nodes()) {
-      if (node.kind->id == "engine.overlay2d") return refuse("engine.overlay2d: no package producer yet");
+      // Empty until the node's own preparation: a section already published is never built.
+      if (node.kind->id == "engine.overlay2d" && !data.overlay) data.overlay = overlay2d::FrameData::make(*description);
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }
+    // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
+    const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
-                                                                   std::move(data));
+                                                                   std::move(data), bounds, true);
   } catch (const std::exception& e) {
     // acquire_mesh names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.

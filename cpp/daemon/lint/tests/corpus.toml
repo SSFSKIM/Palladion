@@ -25,3 +25,33 @@ scene = "perf/c11/library/projectile"
 code = "TEXT_STRUCK"
 says = '37^\circ'
 why = "the horizontal velocity's arrow hides the top of the launch angle"
+
+[[finding]]
+scene = "perf/c11/library/flask"
+code = "JUMPS"
+says = "Circle and 11 more jump"
+why = "the gas is drawn somewhere else for one frame after its morph, as in the film it reproduces"
+
+[[finding]]
+scene = "perf/c11/library/impulse"
+code = "JUMPS"
+says = "at 14 frames"
+why = "the cart stands still between cues and cuts to where it has got to, as in the film it reproduces"
+
+[[finding]]
+scene = "perf/c11/library/projectile"
+code = "JUMPS"
+says = "Dot jumps"
+why = "the slow replay is cut to the landing point, as in the film it reproduces"
+
+[[finding]]
+scene = "perf/c11/library/squeeze"
+code = "JUMPS"
+says = "small.dot"
+why = "one reaction halves Q in a frame, and its marker steps along the log scale, as in the film it reproduces"
+
+[[finding]]
+scene = "perf/c11/library/tetrahedron"
+code = "JUMPS"
+says = "VMobject jumps"
+why = "the arc follows the smaller angle, so it changes sides as the angle passes 180 degrees, as in the film it reproduces"

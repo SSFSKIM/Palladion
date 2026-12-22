@@ -13,7 +13,16 @@ target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_D
 pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp PUBLIC_DEPS pld_media_io)
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
-set(_media_sources src/convert.cpp src/readback.cpp src/sink.cpp)
+# Media in (C7 D10): which frame of a locked clip is shown when, what its planes mean, and reading them. No device.
+pld_library(pld_media_clip SOURCES src/clip.cpp src/conform.cpp src/placed_clip.cpp PUBLIC_DEPS pld_ir pld_media_io)
+target_compile_options(pld_media_clip PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+# Chunks and the store they are kept in (C7): the plan, the keys and the entries on disk, for the daemon that encodes
+# them and the client that joins them.
+pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp PUBLIC_DEPS pld_ir pld_media_io)
+target_compile_options(pld_media_chunks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+set(_media_sources src/convert.cpp src/output.cpp src/readback.cpp src/sink.cpp)
 if(APPLE)
   list(APPEND _media_sources src/vt_sink.mm)
 endif()
@@ -57,6 +66,15 @@ pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
 pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
   DEPS pld_media_assembly)
 
+pld_test(pld_media_clip_test SOURCES tests/clip_test.cpp tests/conform_test.cpp tests/placed_clip_test.cpp
+  DEPS pld_media_clip)
+target_compile_definitions(pld_media_clip_test PRIVATE PLD_MEDIA_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+
+pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp DEPS pld_media_chunks)
+add_executable(pld-chunk-seal tests/chunk_seal.cpp)  # for worker_check.py
+target_compile_options(pld-chunk-seal PRIVATE -Wall -Wextra)
+target_link_libraries(pld-chunk-seal PRIVATE pld_media_chunks)
+
 # encode-check (FD12's standing gate) and the GPU tests: run by the encode-check job (ci/jobs.d/k7.toml) through
 # tests/run_encode_check.sh, one process per backend under its validation. Not a ctest: it needs a GPU, its validation
 # environment, a hardware encoder and the pinned ffmpeg.
@@ -77,3 +95,18 @@ target_link_libraries(pld-media-bench PRIVATE pld_media pld_media_test_shaders)
 # through the layer's readback hold. pld_media_io and the loop's core only: no RHI, no pld_media.
 pld_library(pld_loop_sinks SOURCES src/loop_sinks.cpp PUBLIC_DEPS pld_media_io pld_loop)
 target_compile_options(pld_loop_sinks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+# The frame loop's hardware encoder sink (C12 N4, M4; palladion/media/loop_encoder.h): NVENC on the GPU layer's exported
+# surfaces. pld_media_io (the muxer), the layer and the loop only: no RHI, no pld_media.
+if(PLD_FFNVCODEC_INCLUDE)
+  pld_library(pld_loop_encoder SOURCES src/loop_nvenc.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu
+    DEPS pld_loop_outputs pld_hevc_repeats)
+  target_compile_options(pld_loop_encoder PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=" -Wno-missing-field-initializers)
+  target_include_directories(pld_loop_encoder SYSTEM PRIVATE "${PLD_FFNVCODEC_INCLUDE}")
+  target_link_libraries(pld_loop_encoder PRIVATE ${CMAKE_DL_LIBS})
+  # encode-check on it, beside today's sinks and against their file.
+  target_sources(pld_media_gpu_test PRIVATE tests/loop_feed.cpp)
+  target_include_directories(pld_media_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/tests")  # builder.h
+  target_link_libraries(pld_media_gpu_test PRIVATE pld_loop_encoder pld_loop_outputs)
+  target_compile_definitions(pld_media_gpu_test PRIVATE PLD_LOOP_ENCODER)
+endif()

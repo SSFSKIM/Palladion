@@ -454,6 +454,18 @@ class Change:
     destination: tuple | None = None
 
 
+TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+
+
+def moved(changes) -> dict:
+    """The nodes that `changes` place: `id(node) -> (node, {property: change})`."""
+    out = {}
+    for c in changes:
+        if c.prop in TRANSFORM:
+            out.setdefault(id(c.node), (c.node, {}))[1][c.prop] = c
+    return out
+
+
 class Animation(Item):
     """A leaf: a length, and what it does to its subjects over its interval.
 

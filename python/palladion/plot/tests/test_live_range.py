@@ -208,3 +208,124 @@ def test_round_steps_are_uniform_at_rest():
             shown = [float(m.node.source) for m in line.numbers if at_base([m.node.base("opacity")], "label")[0]]
             assert len(shown) >= 3
             np.testing.assert_allclose(np.diff(shown), shown[1] - shown[0], atol=1e-12)
+
+
+@pytest.mark.parametrize("stops", [((0, .38), (.24, .38)), ((0, 4), (1, 2), (0, 40)), ((0, 10), (90, 100))])
+def test_every_number_and_tick_shows_plainly_somewhere_on_the_route(stops):
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        view = P.LiveRange(*stops)
+        line = P.NumberLine(view, within=P.Area(-6, -1, 6, 1), include_numbers=True)
+        marks = [*line.numbers, *line.ticks]
+        seen = set()
+        for u in np.linspace(0, len(stops) - 1, 60 * (len(stops) - 1) + 1):
+            view._progress.set_value(float(u))
+            seen |= {i for i, m in enumerate(marks) if at_base([m.node.base("opacity")], "mark")[0] > .4}
+        assert len(seen) == len(marks) and len(line.numbers) >= 6
+
+
+def shown(dot):
+    return float(at_base([dot.node.base("opacity")], "mark")[0])
+
+
+@pytest.mark.parametrize("move", [lambda m, ax: m.move_to((1, 2, 0)), lambda m, ax: m.next_to((1, 2, 0)),
+                                  lambda m, ax: m.center(), lambda m, ax: m.to_corner(P.UL), lambda m, ax: m.set_x(0),
+                                  lambda m, ax: m.move_to(ax.c2p(.5, 2)), lambda m, ax: m.next_to(ax.c2p(.5, 2), P.UP)])
+@pytest.mark.parametrize("copied", [False, True])
+def test_a_mark_moved_off_a_plot_point_leaves_its_fade_there(move, copied):
+    view = P.LiveRange((0, 4), (0, 1))
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    dot = P.Dot(ax.c2p(2, 2))
+    if copied:
+        dot = dot.copy()
+    move(dot, ax)
+    view._progress.set_value(1.)
+    assert shown(dot) == 1.
+    dot.move_to(ax.c2p(3, 2))
+    assert shown(dot) == 0.
+
+
+def test_a_mark_keeps_the_fade_of_what_it_still_follows():
+    view = P.LiveRange((0, 4), (0, 1))
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    lone = P.Dot(ax.c2p(2, 2)).set_y(1)
+    lone.node.opacity = .5  # the author's from here on
+    lone.move_to(ax.c2p(.5, 2)).move_to(P.ORIGIN)
+    kept = P.Dot(ax.c2p(2, 2)).set_y(1).move_to((0, 2, 0), coor_mask=(0, 1, 0))
+    held = P.Dot(ax.c2p(2, 2))
+    P.VGroup(ax, held).move_to(P.UP)
+    grouped = P.Dot(ax.c2p(.5, 2))
+    group = P.VGroup(grouped, P.Dot(ax.c2p(.6, 2))).move_to(ax.c2p(3, 1))
+    view._progress.set_value(1.)
+    assert shown(lone) == .5 and shown(kept) == shown(held) == shown(grouped) == 0.
+    group.move_to(P.ORIGIN)
+    assert shown(grouped) == 1.
+
+
+@pytest.mark.parametrize("chain", [lambda a, ax: a.move_to((1, 1, 0)), lambda a, ax: a.move_to(ax.c2p(3, 1)).move_to((1, 1, 0))])
+def test_a_played_move_off_a_plot_point_leaves_its_fade_there(chain, pld_ir_build):
+    view = P.LiveRange((0, 4), (0, 1))
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    dot = P.Dot(ax.c2p(2, 2))
+    film = P.Scene(fps=30)
+    film.add(dot)
+    film.timeline = P.Sequential(chain(dot.animate, ax), view.to(1), P.Wait(.1))
+    result = pld_ir_build(film)
+    assert result.returncode == 0, result.stderr
+    mark, = paths(pld_ir_build, 60)
+    np.testing.assert_allclose((mark.min(axis=0) + mark.max(axis=0)) / 2, [1, 1], atol=1e-6)
+
+
+def fill_of(pld_ir_build, k):
+    """The points of what is drawn at frame `k` with the most points, where it draws any."""
+    return max(paths(pld_ir_build, k), key=len, default=np.zeros((0, 2)))
+
+
+@pytest.mark.parametrize("domain, given", [(None, (2, 3)), (None, (3, 2)), ((2, 3), None)])
+def test_a_fill_outside_the_window_draws_nothing_and_comes_back(domain, given, pld_ir_build):
+    view = P.LiveRange((0, 4), (0, 1))
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    curve = ax.plot(lambda x: x, x_range=domain)
+    area = ax.get_area(curve, x_range=given)
+    film = P.Scene(fps=30)
+    film.add(area)
+    film.timeline = P.Sequential(view.to(1), P.Wait(.2), view.to(0), P.Wait(.1))
+    result = pld_ir_build(film)
+    assert result.returncode == 0, result.stderr
+    assert not len(fill_of(pld_ir_build, 32))
+    for k in (0, 66):
+        np.testing.assert_allclose(fill_of(pld_ir_build, k).max(axis=0), [2, 1], atol=1e-5)
+
+
+@pytest.mark.parametrize("end", [1., "tracker"])
+def test_a_fill_keeps_the_step_it_is_given(end):
+    view = P.LiveRange((0, 1), (.4, .6))
+    ax = P.Axes(view, (0, 1), x_length=8, y_length=4, tips=False)
+    curve = ax.plot(lambda x: P.expr.exp(-((x - .5035) / .001) ** 2), x_range=(0, 1, .0005))
+    assert curve.t_step == .0005
+    u = P.ValueTracker(1.)
+    area = ax.get_area(curve, x_range=(0, u.value if end == "tracker" else end))
+    for stop in (0., 1.):
+        view._progress.set_value(stop)
+        assert area._base_vertices()[:, 1].max() > -2 + 4 * .9
+    plain = ax.get_area(ax.plot(lambda x: x))
+    assert len(plain._base_vertices()) == 131
+
+
+def test_a_fill_of_a_graph_moved_off_its_axes_is_refused_and_one_moved_with_them_is_under_it():
+    view = P.LiveRange((0, 4), (0, 1))
+    for move in (lambda m: m.shift(.5 * P.UP), lambda m: m.scale(.5, about_point=P.UP),
+                 lambda m: m.rotate(.1, about_point=P.ORIGIN)):
+        ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+        curve = ax.plot(lambda x: 0 * x + 1)
+        move(curve)
+        with pytest.raises(NotImplementedError, match="moved.*VGroup"):
+            ax.get_area(curve)
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    curve = ax.plot(lambda x: 0 * x + 1)
+    u = P.ValueTracker(0.)
+    P.VGroup(ax, curve).scale(.5, about_point=P.ORIGIN).shift(u.value * P.UP).rotate(P.PI / 2, about_point=P.ORIGIN)
+    top = ax.get_area(curve)._base_vertices()[1:-1]
+    np.testing.assert_allclose(top[:, 0].astype(float), .5, atol=1e-9)

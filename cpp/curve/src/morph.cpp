@@ -217,6 +217,8 @@ constexpr int kSteps = 16;         // progress steps a candidate point is checke
 constexpr int kPolySamples = 8;    // polygon vertices per curve, for areas, nesting and distances
 constexpr int kMotionSamples = 4;  // polygon vertices per aligned curve, for the check of a candidate
 constexpr std::size_t kCandidates = 64;
+// Pairing takes time and memory by the product of the two shapes' contours: 12 s and 1 GB at this many each.
+constexpr std::size_t kMaxContours = 8192;
 constexpr double kMerge = 1e-9;  // anchors of two contours within this fraction of their lengths are one cut
 
 using Point2 = std::array<double, 2>;
@@ -831,6 +833,11 @@ Aligned align_topology(std::span<const double> source, std::span<const double> t
   Topology t;
   t.shape[0] = shape_of(source);
   t.shape[1] = shape_of(target);
+  for (int side = 0; side < 2; ++side)
+    if (const std::size_t n = t.shape[side].contours.size(); n > kMaxContours)
+      throw std::invalid_argument(std::string("morph: the ") + (side ? "target" : "source") + " has " + std::to_string(n) +
+                                  " separate contours, and the topology rule takes at most " + std::to_string(kMaxContours) +
+                                  "; use the Manim rule, or take the dashes off a dashed one");
   if ((t.shape[0].closed_area > 0 && t.shape[1].closed_area < 0) ||
       (t.shape[0].closed_area < 0 && t.shape[1].closed_area > 0))
     reverse(t.shape[1]);

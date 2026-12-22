@@ -40,6 +40,7 @@ from palladion.tex.numbers import DecimalNumber
 from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
 
 from .areas import Area
+from .ink import Reads, Unread
 
 LEADERS = "moved", "always", "never"
 _PLACING = "translation", "rotation", "angle", "scale"
@@ -121,9 +122,12 @@ class LabelColumn(KeyedGroup):
     mark's place then cannot be read. Marks that change places later keep their labels where
     they are, and the leaders cross.
 
-    `gap` is the least space between two labels. `leaders` is `"moved"` (every label gets one
-    as soon as any label leaves its mark's level, so a column has all or none), `"always"` or
-    `"never"`; `leader_style` gives `Line`'s style, the label's own colour by default.
+    `gap` is the least space between two labels. `leaders` is `"moved"`, `"always"` or `"never"`.
+    With `"moved"` a column has all of them or none: they fade in as some label comes to stand
+    from a fifth to half of its own height (its width, above or below the marks) away from its
+    mark's level, and a column that does not move has them from a third. For a smaller step, where
+    it could be read as another mark's, ask for `"always"`. `leader_style` gives `Line`'s style,
+    the label's own colour by default.
 
     `column[mark]` (or `column[label]`) is one label with its leader, to show, fade or dim
     together; its `.label` and `.leader` are the two. A label holds its place while hidden, so
@@ -233,15 +237,18 @@ class _Mark:
         """The level at the script's line: what a plain read there answers."""
         return self._read(self.mark)[0] if isinstance(self.mark, Mobject) else self.live[0]
 
-    def moves_to_stay(self, compiler) -> bool:
-        """Whether something on the timeline puts the mark elsewhere. A fade that slides it in
-        or an `Indicate` does not: the labels do not follow those, which end where they began."""
+    def moves_to_stay(self, compiler, reads: Reads) -> bool:
+        """Whether something on the timeline puts the mark elsewhere, or changes its shape through
+        the values it is drawn by. A fade that slides it in or an `Indicate` does not: the labels
+        do not follow those, which end where they began."""
         from palladion.core import Flex, Grid
 
         nodes = {id(n): n for n in family_nodes([self.mark], "LabelColumn")}
         for n in list(nodes.values()):
             while (n := n.parent) is not None:
                 nodes[id(n)] = n
+        if any(_reshaped(h, reads) for h in self.mark.get_family()):
+            return True
         for n in nodes.values():
             if n.avoid is not None or isinstance(n, (Flex, Grid)):
                 return True
@@ -485,9 +492,10 @@ class _Plan:
         writes them each time."""
         who = f"LabelColumn (made at {self.site[0]}:{self.site[1]})"
         self._refuse_moves(compiler, held, who)
+        reads = Reads(compiler)
         for m in self.marks:
             m.reads = m.live
-            if isinstance(m.mark, Mobject) and not m.moves_to_stay(compiler):
+            if isinstance(m.mark, Mobject) and not m.moves_to_stay(compiler, reads):
                 try:
                     m.reads = m.base()
                 except (DiagnosticError, NotImplementedError, TypeError, ValueError):
@@ -601,6 +609,22 @@ def _returns(item) -> bool:
     from palladion.animation.indication import Indicate, Wiggle
 
     return isinstance(item, (_Fade, GrowFromPoint, _Prepared, Indicate, Wiggle))
+
+
+def _reshaped(part, reads: Reads) -> bool:
+    """Whether a value changes the shape of what Python reads as it starts: a region's outline,
+    a number, a stroke drawn in part."""
+    from palladion.plot.regions import MovingRegion
+
+    if isinstance(part, DecimalNumber) and part.value_tracker is not None:
+        return True
+    drawn = [v for v in part._vertices.flat if is_expr(v)] if isinstance(part, MovingRegion) else []
+    if part.node is not None:
+        drawn += [e for name, es in part.node.authored_exprs() if name.startswith("trim_") for e in es]
+    try:
+        return bool(reads.followed(drawn))
+    except Unread:  # the time, or where another object is drawn
+        return True
 
 
 def _replaced(compiler, read) -> bool:

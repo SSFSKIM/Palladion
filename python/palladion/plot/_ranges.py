@@ -3,11 +3,14 @@ their own steps, and the charts' scales)."""
 
 from __future__ import annotations
 
+import bisect
 import math
 from collections.abc import Callable, Iterable, Mapping
 from typing import NamedTuple
 
 import numpy as np
+
+from ._values import varies
 
 STEPS = 5       # a data range holds at least its data in about this many steps
 _SAMPLES = 257  # where a function's extremes are looked for, before they are narrowed down
@@ -48,7 +51,59 @@ class DataRange(NamedTuple):
     step: float
 
 
-def data_range(values, zero: bool = False, *, over=None) -> DataRange:
+class BarRange(DataRange):
+    """The range of an axis that bars stand along (`bar_range`): half a bar of room at each end,
+    ticks at bars, and the names of the bars where they have names. The other axis stands at
+    its low end, clear of the first bar."""
+
+    at: tuple[float, ...] = ()           # where the bars in it stand, of every set
+    first = 0.0                          # the first bar of the set that is widest apart, by `step`
+    names: dict[float, str] | None = None
+    places: dict[str, float] | None = None  # where each name stands, those the range leaves out too
+    trim = 0.0                           # how low the bars left out at the ends are, of the highest
+
+    def steps(self):
+        """Each step an axis can tick bars at, finest first, and its ticks."""
+        # From zero, as numbers are read (10, 20, 30), where bars stand on whole steps from it.
+        whole = abs(self.first / self.step - round(self.first / self.step)) < 1e-6
+        base, last = 0.0 if whole else self.first, []
+        a, b = ((v - base) / self.step for v in (self.low, self.high))
+        even = all(self._bar_at(base + k * self.step) for k in range(math.ceil(a - 1e-9), math.floor(b + 1e-9) + 1))
+        for power in range(18):
+            for digit in (1, 2, 5):
+                every = digit * 10**power
+                i, j = math.ceil(a / every - 1e-9), math.floor(b / every + 1e-9)
+                step, ticks = every * self.step, [base + k * every * self.step for k in range(i, min(j, i + 13) + 1)]
+                if not even and (len(ticks) < 2 or not all(map(self._bar_at, ticks))):  # some have no bar
+                    ticks = self._apart(step)
+                    step = min((q - p for p, q in zip(ticks, ticks[1:])), default=step)
+                if len(ticks) > 13 or ticks == last:
+                    continue
+                if not ticks or len(ticks) == 1 and every > 1:
+                    return
+                last = ticks
+                yield step, [_tidy(v, self.step) for v in ticks]
+
+    def _bar_at(self, v: float) -> bool:
+        i = bisect.bisect_left(self.at, v - 1e-6 * self.step)
+        return i < len(self.at) and self.at[i] <= v + 1e-6 * self.step
+
+    def _apart(self, room: float) -> list[float]:
+        """Bars at least `room` from each other, from the first on."""
+        out = [self.at[0]]
+        for v in self.at[1:]:
+            if v - out[-1] >= room - 1e-6 * self.step:
+                out.append(v)
+        return out
+
+
+def _tidy(v: float, step: float) -> float:
+    """`v` as its first twelve digits name it, where they place it among steps of `step`."""
+    short = float(f"{v:.12g}") + 0.0
+    return short if abs(short - v) <= 1e-6 * step else v
+
+
+def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -> DataRange:
     """Round `(low, high, step)` that contain the data, for an axis's range.
 
     `values` is a list of numbers, or several (lists of lists, a dict's values), or a
@@ -62,7 +117,15 @@ def data_range(values, zero: bool = False, *, over=None) -> DataRange:
     1/250 of the domain can be missed, so list its value beside the function,
     `data_range([f, 4], over=(0, 1))`.
 
-    `zero=True` takes 0 in. Equal data get room on both sides."""
+    `zero=True` takes 0 in. Equal data get room on both sides.
+
+    `headroom=.1` leaves at least a tenth of the data's extent free above the greatest value,
+    for a label over it, and with `zero=True` below the least too where that is negative:
+
+        P.data_range([3.92], zero=True)                 # (0.0, 4.0, 1.0)
+        P.data_range([3.92], zero=True, headroom=.1)    # (0.0, 5.0, 1.0)"""
+    if not (isinstance(headroom, (int, float)) and 0 <= headroom < math.inf):
+        raise ValueError(f"data_range(headroom={headroom!r}): the share of the data's extent to leave free, as .1")
     found, functions = [], []
     _collect(values, found, functions)
     if over is not None:
@@ -91,6 +154,8 @@ def data_range(values, zero: bool = False, *, over=None) -> DataRange:
             size = abs(low)
             pad = max(min(1., size), .05 * size) or 1.
             low, high = low - pad, high + pad
+    room = headroom * (high - low)
+    low, high = low - room if zero and low < 0 else low, high + room if high > 0 or not zero else high
     try:
         step = round_step((high - low) / STEPS)
         while True:
@@ -123,7 +188,10 @@ def _collect(values, found: list, functions: list) -> None:
 
 
 def _finite(value, where: str) -> float:
-    v = float(value)  # a value that varies raises its own diagnostic here
+    if varies(value):
+        raise ValueError("data_range(values): a value moves, and the range of an axis stays: give the least and the "
+                         "greatest it reaches, data_range([0, 15])")
+    v = float(value)
     if not math.isfinite(v):
         raise ValueError(f"data_range(values): the data hold {v}{where}, which has no place on an axis: leave it out")
     return v

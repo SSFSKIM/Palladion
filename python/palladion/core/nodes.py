@@ -608,7 +608,7 @@ class Node:
         held = self._props
         for pid in _LINEAR:
             v = held.get(pid)
-            if v is not None and (any([isinstance(c, Expr) for c in v]) or v != UNSET[pid]):
+            if v is not None and (isinstance(v, FromCurrent) or any([isinstance(c, Expr) for c in v]) or v != UNSET[pid]):
                 return False
         return True
 
@@ -643,6 +643,10 @@ class Node:
             return tuple(self._clips)
         p = self._prop(prop)
         return tuple(c for c in self._clips if c.prop is p)
+
+    def drop_clip(self, clip: Clip) -> None:
+        """Takes off `clip`, one of the node's own."""
+        self._clips = [c for c in self._clips if c is not clip]
 
     @classmethod
     def property_names(cls) -> Mapping[int, str]:

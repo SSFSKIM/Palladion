@@ -2367,6 +2367,7 @@ def test_a_move_along_a_path_beside_a_create_of_the_path_meets_the_older_refusal
 
 def _exported_fixtures(a, b, line, arrow):
     """One of each exported class: name -> animation, on `a` (and `b`, `line`, `arrow` where it takes them)."""
+    bars = P.Axes(P.bar_range([1, 2]), (0, 2)).plot_bars([1, 2])
     return {
         "Add": P.Add(a, b, run_time=1.0), "Create": P.Create(a), "Uncreate": P.Uncreate(a),
         "DrawBorderThenFill": P.DrawBorderThenFill(a), "Write": P.Write(a), "Unwrite": P.Unwrite(a),
@@ -2374,7 +2375,7 @@ def _exported_fixtures(a, b, line, arrow):
         "ShowSubmobjectsOneByOne": P.ShowSubmobjectsOneByOne(P.VGroup(a)),
         "FadeIn": P.FadeIn(a, target_position=b), "FadeOut": P.FadeOut(a, target_position=b),
         "GrowFromPoint": P.GrowFromPoint(a, b), "GrowFromCenter": P.GrowFromCenter(a),
-        "GrowFromEdge": P.GrowFromEdge(a, P.UP), "GrowArrow": P.GrowArrow(arrow),
+        "GrowFromEdge": P.GrowFromEdge(a, P.UP), "GrowArrow": P.GrowArrow(arrow), "GrowBars": P.GrowBars(bars),
         "SpinInFromNothing": P.SpinInFromNothing(a),
         "ComplexHomotopy": P.ComplexHomotopy(lambda z, t: z, a), "ApplyWave": P.ApplyWave(a),
         "FocusOn": P.FocusOn(b), "Indicate": P.Indicate(a), "ShowPassingFlash": P.ShowPassingFlash(a),
@@ -2445,6 +2446,7 @@ _RECEIVERS = {
     "Wait": (), "Hold": (),
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
+    "GrowBars": ("own",),  # its fixture has bars of its own
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
     "TransformMatchingTex": ("own",),  # its fixture has a separate equation subject
     "Transform": ("a",),  # reads b; its private result paths do not exist at the footprint pass
