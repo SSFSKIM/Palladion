@@ -122,6 +122,8 @@ const char* name(Mutation m) {
     case Mutation::WaitSkipsChild: return "wait-skips-child";
     case Mutation::SupersededLosesTurn: return "superseded-loses-turn";
     case Mutation::LayoutEndsJob: return "layout-ends-job";
+    case Mutation::SpareEndsJob: return "spare-ends-job";
+    case Mutation::RestartWaitsAPass: return "restart-waits-a-pass";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
     case Mutation::SettledRangeStaysOpen: return "settled-range-stays-open";
@@ -1604,13 +1606,14 @@ void Core::onInstantiated(const Event& e) {
                       e.answer == Answer::Wait ? e.obstacle : Obstacle::None);
     return;
   }
+  const bool spared = e.flag && config_.mutation != Mutation::SpareEndsJob;
   if (e.answer == Answer::Wait && a->death == Death::None) {
     // M2 “An instance’s finality”: only the direct derived root is a hard
     // limit. A temporary reduction, if introduced, must wait as WhileLive does.
     if (e.obstacle == Obstacle::Root && e.value &&
         (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld ||
          (config_.mutation == Mutation::EqualProductFinal && e.value == e.productLimit - e.productHeld))) {
-      if (e.flag && askOnceMore(*a)) return;
+      if (spared && askOnceMore(*a)) return;
       const std::string why = "the loop judged the instance final: a product of " + std::to_string(e.value) +
           " bytes beside " + std::to_string(e.productHeld) + " required product bytes for position " +
           std::to_string(a->pos) + " of job " + std::to_string(a->job) + " exceeds the derived root limit of " +
@@ -1637,7 +1640,7 @@ void Core::onInstantiated(const Event& e) {
     return;
   }
   if (!e.text.empty()) {
-    if (e.flag && askOnceMore(*a)) return;
+    if (spared && askOnceMore(*a)) return;
     note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
     failJob(jobs_.at(a->job), Failure::Instantiation, e.text);
     return;
@@ -4829,6 +4832,8 @@ bool Core::advance(Attempt& a, bool winner) {
   if (a.death != Death::None) return false;
   if (a.reresolve && a.productWait && config_.mutation != Mutation::KeepParkedProduct) {
     restartSuperseded(a, pending_.at(a.productWait).kind, a.productWait, a.productObstacle);
+    // The winner asks again before an attempt behind it can start a walk into the same room.
+    if (config_.mutation != Mutation::RestartWaitsAPass) advance(a, winner);
     return true;
   }
   if (a.reresolve && (a.phase == Phase::WaitingClaims || a.phase == Phase::Candidate || a.phase == Phase::Admitting)) {
