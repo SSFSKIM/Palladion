@@ -1041,6 +1041,57 @@ void labels(const World& world, const Renderer& renderer, size_t draw, int span,
   for (int j = 0; j < 32; ++j) rows([&](int x, int y) { c.add(x, y, label.state(x, y, (j + .5f) / 32), 1.f / 32, blurred[size_t(j * K / 32)].at(x, y)); });
   arm("blurred2-32-states", c.finish());
 }
+// A still white overlay (`mask`: per pixel its area's coverage, 0 to 255, then 0 or 1 at each 3D sample). What becomes of its
+// edges where it is laid over the pixel's mean, as over a looked-up picture, and not over the samples that it leaves open.
+void still_overlay(const Renderer& renderer, const World& world, const char* mask, int span, const std::string& path, const std::string& row) {
+  const int w = world.w, h = world.h;
+  std::vector<uint8_t> ink(size_t(w) * h * 5);
+  if (!std::ifstream(mask, std::ios::binary).read(reinterpret_cast<char*>(ink.data()), std::streamsize(ink.size()))) throw std::runtime_error("the mask has another size");
+  const auto state = [&](int x, int y) {
+    const uint8_t* i = &ink[(size_t(y) * w + x) * 5];
+    State s;
+    s.a = float(i[0]) / 255;
+    std::fill_n(s.o, 3, .95f * s.a);
+    for (int k = 0; k < 4; ++k) s.b[k] = i[k + 1];
+    return s;
+  };
+  const auto rows = [&](const auto& f) { parallel(h, [&](int y) { for (int x = 0; x < w; ++x) f(x, y); }); };
+  View v;
+  const auto plain = [&](int n, Composer& by_sample, Composer* by_pixel) {
+    for (int j = 0; j < n; ++j) {
+      renderer.draw((2 * j + 1) * span / (2 * n), 0, 0, v, true);
+      rows([&](int x, int y) {
+        by_sample.add(x, y, state(x, y), 1.f / n, v.all.at(x, y), v.samples.at(x, y));
+        if (by_pixel) by_pixel->add(x, y, state(x, y), 1.f / n, v.all.at(x, y));
+      });
+    }
+  };
+  Composer reference(w, h), kept(w, h), meant(w, h), looked(w, h), mixed(w, h);
+  plain(64, reference, nullptr), plain(8, kept, &meant);
+  std::vector<View> views(2);
+  for (int k = 0; k < 2; ++k) {
+    auto& q = views[size_t(k)];
+    renderer.draw((2 * k + 1) * span / 4, k * span / 2, std::min((k + 1) * span / 2, kSteps - 1), q, true);
+    q.at = (k + .5f) / 2, q.from = float(k) / 2, q.to = float(k + 1) / 2;
+  }
+  Cost cost;
+  trace(views, cost, true, {}, [&](int x, int y, size_t k, float, float share, const float* light) {
+    looked.add(x, y, state(x, y), share, light);
+    // A pixel that is copied still has its samples.
+    mixed.add(x, y, state(x, y), share, light, light == views[k].all.at(x, y) ? views[k].samples.at(x, y) : nullptr);
+  });
+  const Codes truth = reference.finish(), today = kept.finish();
+  std::vector<uint8_t> edge(size_t(w) * h);
+  for (size_t p = 0; p < edge.size(); ++p) edge[p] = ink[p * 5] > 0 && ink[p * 5] < 255;
+  write(truth, path + "ink-steps64.ppm"), write(today, path + "ink-steps8.ppm");
+  score("steps8 from steps64", today, truth, edge, row);
+  for (const auto& [name, c] : {std::pair{"steps8-mean", &meant}, {"lookup", &looked}, {"lookup-copies-kept", &mixed}}) {
+    const Codes made = c->finish();
+    write(made, path + "ink-" + name + ".ppm");
+    if (c == &meant) score(std::string(name) + " from steps8", made, today, edge, row);
+    score(std::string(name) + " from steps64", made, truth, edge, row);
+  }
+}
 // What the GPU's pass is timed on (tests/shutter_lookup.cpp reads it, and says the layout): the views as an engine would
 // store them, then this program's picture and its reads. In rows, nothing padded.
 void dump(const std::vector<View>& views, const Codes& picture, const Cost& cost, const std::string& path) {
@@ -1100,6 +1151,10 @@ int main(int argc, char** argv) try {
     const auto end = [&](int i) { return std::min(i, kSteps - 1); };
     if (const char* draw = std::getenv("LABEL")) {
       labels(world, renderer, size_t(std::atoi(draw)), span, path, row);
+      continue;
+    }
+    if (const char* mask = std::getenv("STILL_OVERLAY")) {
+      still_overlay(renderer, world, mask, span, path, row);
       continue;
     }
     if (std::getenv("DUMP")) {  // only the two views and what the lookup makes of them
