@@ -78,6 +78,7 @@ VideoRows video_rows();
 
 /// Each kind's pass's declared Cost on a class (what its fragment declares).
 graph::Cost output_cost(graph::OutputKind k, gpu::DeviceClass c);
+graph::Cost linear_surface_cost();  // on vulkan_core, its one class
 
 /// The pushed blocks of the kinds' kernels (shaders/loop/outputs.slang), as record writes them; outputs.cpp asserts their
 /// layout against the shader tool's.
