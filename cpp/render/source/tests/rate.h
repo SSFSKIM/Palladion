@@ -19,6 +19,9 @@
 #include <string>
 #include <vector>
 #include <time.h>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 
 #include "palladion/ir/hash.h"
 
@@ -69,12 +72,16 @@ class Capture {
       }
     }
     if (measure_) {
+#ifdef __linux__
+      if (!pos) copier_ = ::gettid();
+#endif
       copy_ += thread_cpu() - began;
       times_[pos] = elapsed();
     }
     ++next_;
     return true;
   }
+  std::uint64_t copy_cpu() const noexcept { return copy_; }  // so far; on the delivering thread
   // Clocks only. noexcept: the loop calls this before its engine has settled, when unwinding would be unsafe.
   void stop() noexcept {
     if (!measure_) return;
@@ -99,6 +106,7 @@ class Capture {
       << ",\"slots\":" << slots << ",\"workers\":" << workers << ",\"width\":" << width_
       << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << digest()
       << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"copy_cpu_ns\":" << copy_
+      << ",\"copy_thread\":" << copier_
       << ",\"began_ns\":" << std::chrono::nanoseconds(start_.time_since_epoch()).count()  // the clock of perf -k mono
       << ",\"gpu_ns\":" << gpuNs
       << ",\"retries\":" << retries;
@@ -145,6 +153,7 @@ class Capture {
   std::vector<std::uint8_t> bytes_;
   Clock::time_point start_{};
   std::uint64_t wall_ = 0, cpu_ = 0, copy_ = 0;
+  int copier_ = 0;  // Linux: the delivering thread, as resources.h lists it
 };
 
 }  // namespace palladion::render::source::rate

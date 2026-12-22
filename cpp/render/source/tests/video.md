@@ -78,7 +78,7 @@ must match each other's bytes, whatever their settings.
   timestamps for 256 submissions, so timing every copy of a long stretch would push out
   those of the frames drawn behind it.
 - `loop_cpu_by_kind`, from the profile, is what a new, a held and a repeated frame cost the
-  scheduler, the pool and the stream's thread: their clocks, read at every delivery and
+  scheduler, the pool and the stream's thread (without the copy): their clocks, read at every delivery and
   split like `by_kind`. The frames in flight blur each change of kind by a window, so read it
   from a small window or a video of long holds. `loop_cpu_by_quarter` is the same over each
   quarter of the video, where a cost that grows with the job's length shows.

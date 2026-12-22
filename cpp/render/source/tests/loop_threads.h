@@ -25,7 +25,7 @@ inline void name_this_thread([[maybe_unused]] const char* name) noexcept {
 #endif
 }
 
-// The engine makes its scheduler first, then its pool. Each job adds a stream thread, which names itself at its first
+// The engine makes its scheduler first, then its pool, and under a load ceiling a sampler. Each job adds a stream thread, which names itself at its first
 // delivery. Nothing else here runs on them, except where a program samples the clocks.
 class LoopThreads {
  public:
@@ -35,27 +35,29 @@ class LoopThreads {
     std::vector<int> made;
     for (const auto& t : threads())
       if (std::ranges::find(before_, t.id, &Thread::id) == before_.end()) made.push_back(t.id);
-    if (made.size() != 1 + pool)
+    if (made.size() != 1 + pool && made.size() != 2 + pool)
       throw std::runtime_error("the engine made " + std::to_string(made.size()) + " threads, not a scheduler and " +
                                std::to_string(pool) + " workers");
     std::ranges::sort(made);  // ids rise, short of the kernel's counter wrapping
-    scheduler_ = made[0], pool_.assign(made.begin() + 1, made.end());
+    scheduler_ = made[0], pool_.assign(made.begin() + 1, made.begin() + 1 + pool);
     call(scheduler_, "scheduler");
+    if (made.size() == 2 + pool) call(made.back(), "load sampler");
     for (std::uint32_t i = 0; i < pool; ++i) call(pool_[i], "pool " + std::to_string(i + 1));
   }
 
-  // The clocks so far, taken on the stream's thread (a profile, at every delivery).
+  // The clocks so far, taken on the stream's thread (a profile, at every delivery), without its `copy` into the
+  // program's memory.
   void reserve(std::uint32_t count) {
     for (auto& [name, at] : at_) at.reserve(count);
   }
-  void sample() noexcept {
+  void sample([[maybe_unused]] std::uint64_t copy) noexcept {
 #ifdef __linux__
     if (before_.empty()) return;
     at_["scheduler"].push_back(clock(of(scheduler_)));
     std::uint64_t pool = 0;
     for (int id : pool_) pool += clock(of(id));
     at_["pool"].push_back(pool);
-    at_["stream"].push_back(clock(CLOCK_THREAD_CPUTIME_ID));
+    at_["stream"].push_back(clock(CLOCK_THREAD_CPUTIME_ID) - copy);
 #endif
   }
   std::string json() const {

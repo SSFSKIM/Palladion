@@ -1,8 +1,10 @@
 """Whole 2D videos into CPU memory, on today's renderer and the new core. See video.md."""
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 from statistics import median
 import subprocess
@@ -50,11 +52,9 @@ def by_kind(times, kind):
 
 def schedule(shots, rows, blocks):
     """Each block runs every (shot, row) once. The leading shot rotates and the rows' order is balanced."""
-    orders = rate.orders(rows)
     result = []
-    for i in range(blocks):
+    for i, order in enumerate(rate.orders(rows, blocks)):
         turn = i % len(shots)
-        order = orders[i % len(orders)]
         result.append([(shot, row) for shot in [*shots[turn:], *shots[:turn]] for row in order])
     return result
 
@@ -140,8 +140,9 @@ def summary(samples):
     threads = [s["cpu_by_thread"] for s in samples if s["cpu_by_thread"]]
     if threads:
         busiest = [t["busiest"]["ms_per_frame"] for t in threads]
+        winners = Counter(re.sub(r"\d+$", "", t["busiest"]["thread"]).strip() for t in threads)
         result["cpu_by_thread"] = {k: median(t[k] for t in threads) for k in threads[0] if k != "busiest"}
-        result["cpu_by_thread"]["busiest"] = dict(thread=threads[0]["busiest"]["thread"], median=median(busiest),
+        result["cpu_by_thread"]["busiest"] = dict(threads=dict(winners), median=median(busiest),
                                                   low=min(busiest), high=max(busiest))
     result["by_kind"] = {}
     for name, kind in first["by_kind"].items():
@@ -173,7 +174,7 @@ def main():
     parser.add_argument("--shots", nargs="+", default=list(SHOTS))
     parser.add_argument("--size", action="append", help="WIDTHxHEIGHT (default: 1080p and 4K)")
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
-    parser.add_argument("--blocks", type=int, default=6)
+    parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS]",
                         default=[rate.FIRST_RUN, *rate.default_settings(1)],

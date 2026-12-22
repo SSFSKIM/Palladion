@@ -9,7 +9,7 @@ def verified(row="draw", **changes):
     base = dict(arm="legacy", row=row, mode="verify", package="p", adapter="gpu", slots=3, workers=8,
                 count=100, width=64, height=36, drawn=drawn, reused=100 - drawn, hash="h", kept=16,
                 tail="t", sampled="1", driver_allocations=0, driver_frees=0, driver_bytes=0, retries=0,
-                threads=[], elapsed_ns=0, cpu_ns=0, gpu_ns=0, copy_cpu_ns=0, delivered_ns=[0] * 100)
+                threads=[], elapsed_ns=0, cpu_ns=0, gpu_ns=0, copy_cpu_ns=0, copy_thread=1, delivered_ns=[0] * 100)
     return dict(base, **changes)
 
 
@@ -49,6 +49,9 @@ class VideoTest(unittest.TestCase):
         self.assertEqual({b[0][0] for b in blocks}, {"a", "b", "c", "d"})
         first = [next(row for shot, row in b if shot == "c") for b in blocks]
         self.assertEqual((first.count("draw"), first.count("reuse")), (3, 3))
+        # Whole balanced cycles only: every row leads equally often.
+        led = [block[0][1] for block in video.schedule(["a"], list("wxyz"), 6)]
+        self.assertEqual({row: led.count(row) for row in "wxyz"}, dict.fromkeys("wxyz", 2))
 
     def test_references_need_equal_pixels_and_the_expected_draws(self):
         refs = dict(draw=verified("draw"), reuse=verified("reuse"))
@@ -103,16 +106,16 @@ class VideoTest(unittest.TestCase):
         self.assertAlmostEqual(result["driver_allocations_per_frame"], .05)
 
     def test_summary_gives_the_busiest_threads_range(self):
-        def sample(ms):
+        def sample(ms, name="pool 2"):
             return video.metrics(timed("reuse", copy_cpu_ns=10_000_000,
-                                       threads=[dict(name="job", ran_ns=ms * 1_000_000, queued_ns=0)]), KINDS)
-        busiest = video.summary([sample(60), sample(110), sample(210)])["cpu_by_thread"]["busiest"]
-        self.assertEqual(busiest, dict(thread="job", median=1.0, low=.5, high=2.0))
+                                       threads=[dict(id=1, name=name, ran_ns=ms * 1_000_000, queued_ns=0)]), KINDS)
+        busiest = video.summary([sample(60), sample(110, "scheduler"), sample(210, "pool 11")])["cpu_by_thread"]["busiest"]
+        self.assertEqual(busiest, dict(threads={"pool": 2, "scheduler": 1}, median=1.0, low=.5, high=2.0))
         self.assertNotIn("cpu_by_thread", video.summary([video.metrics(timed("reuse"), KINDS)]))
 
     def test_profile_sums_threads_by_name(self):
-        threads = [dict(name="w", ran_ns=30_000_000, queued_ns=1_000_000), dict(name="w", ran_ns=10_000_000, queued_ns=0),
-                   dict(name="main", ran_ns=5_000_000, queued_ns=0)]
+        threads = [dict(id=2, name="w", ran_ns=30_000_000, queued_ns=1_000_000), dict(id=3, name="w", ran_ns=10_000_000, queued_ns=0),
+                   dict(id=4, name="main", ran_ns=5_000_000, queued_ns=0)]
         row = dict(timed("draw", threads=threads), mode="profile", gpu_ns=80_000_000, copy_gpu_ns=20_000_000, copies_timed=64)
         result = video.metrics(row, KINDS)
         self.assertEqual(result["threads"]["w"], dict(count=2, ran_ms_per_frame=.4, queued_ms_per_frame=.01))

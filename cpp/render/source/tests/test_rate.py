@@ -34,8 +34,9 @@ class RateTest(unittest.TestCase):
 
     def test_cpu_is_charged_to_the_thread_and_the_copy_to_neither(self):
         def threads(**ran):
-            return [dict(name=k.replace("_", " "), ran_ns=v * 1_000_000, queued_ns=0) for k, v in ran.items()]
-        loop = dict(count=100, copy_cpu_ns=70_000_000,
+            return [dict(id=i, name=k.replace("_", " "), ran_ns=v * 1_000_000, queued_ns=0)
+                    for i, (k, v) in enumerate(ran.items())]
+        loop = dict(count=100, copy_cpu_ns=70_000_000, copy_thread=4,
                     threads=threads(main=1, scheduler=30, pool_1=10, pool_2=20, stream=75, gpu_layer=5))
         cpu = rate.cpu_by_thread(loop)
         self.assertEqual(cpu["busiest"], dict(thread="scheduler", ms_per_frame=.3))
@@ -44,8 +45,9 @@ class RateTest(unittest.TestCase):
         self.assertAlmostEqual(cpu["copy_ms_per_frame"], .7)
         self.assertAlmostEqual(cpu["all_ms_per_frame"], .71)
         # Today's renderer names nothing, and copies on the job's own thread.
-        today = rate.cpu_by_thread(dict(count=100, copy_cpu_ns=70_000_000, threads=threads(job=170, helper=40)))
-        self.assertEqual(today["busiest"], dict(thread="job", ms_per_frame=1.0))
+        today = rate.cpu_by_thread(dict(count=100, copy_cpu_ns=70_000_000, copy_thread=0, threads=threads(job=170, helper=180)))
+        self.assertEqual(today["busiest"], dict(thread="helper", ms_per_frame=1.8))
+        self.assertAlmostEqual(today["all_ms_per_frame"], 2.8)
         self.assertNotIn("scheduler", today)
         self.assertIsNone(rate.cpu_by_thread(dict(loop, threads=[])))
 

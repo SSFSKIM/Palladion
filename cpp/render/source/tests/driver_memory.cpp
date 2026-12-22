@@ -49,7 +49,7 @@ std::string threads_json(const std::vector<Thread>& before, const std::vector<Th
     if (!t.ran_ns) continue;
     std::erase_if(t.name, [](char c) { return c == '"' || c == '\\' || static_cast<unsigned char>(c) < 32; });
     if (out.size() > 1) out += ',';
-    out += "{\"name\":\"" + t.name + "\",\"ran_ns\":" + std::to_string(t.ran_ns) +
+    out += "{\"id\":" + std::to_string(t.id) + ",\"name\":\"" + t.name + "\",\"ran_ns\":" + std::to_string(t.ran_ns) +
            ",\"queued_ns\":" + std::to_string(t.queued_ns) + "}";
   }
   return out + "]";

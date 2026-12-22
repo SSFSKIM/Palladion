@@ -146,7 +146,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
       raw.deliver = [&](U pos, auto bytes) {
         if (!pos) rate::name_this_thread("stream");
         const bool ok = capture.deliver(pos, bytes);
-        threads.sample();
+        threads.sample(capture.copy_cpu());
         return ok;
       };
     else if (verify)
