@@ -2111,7 +2111,7 @@ int describe_cmd(const Args& a) {
       for (std::int64_t at; (at = next.fetch_add(block)) < last;)
         for (std::int64_t f = at; f < std::min(at + block, last); ++f) {
           ir::Diagnostics x;
-          const auto desc = workers[k].describe(f, steps, x);
+          const auto desc = workers[k].describe(f, {steps}, x);
           if (!desc) ++refused;
           if (!digests.empty())
             lines[std::size_t(f - first)] =
