@@ -144,13 +144,14 @@ def _check(buf: bytes, root: str) -> None:
 
 def preload() -> tuple[str, ...]:
     """Reads now what every run reads from the source tree beside its modules, for the spare
-    process (spare.py), and picks the wire writer: the paths read, a directory's among them where a
-    run reads all it holds."""
+    process (spare.py): the paths read, a directory's among them where a run reads all it holds.
+    Nothing is decided here that a script can still change."""
     from palladion.ir import _VERSION_FILE, builder, diagnostics
 
-    _schema_id(), _schema(), diagnostics.registry(), builder.builder()
+    _schema_id(), _schema(), diagnostics.registry()
+    compiled, _ = builder._compiled(builder.DIRECTORY)  # so that the run's own load of it is a short one
     codes = diagnostics.DEFAULT_DIR
-    return tuple(map(str, (SCHEMA, _VERSION_FILE, codes, *codes.glob("*.toml"))))
+    return tuple(map(str, (SCHEMA, _VERSION_FILE, codes, *codes.glob("*.toml"), *([compiled.__file__] if compiled else []))))
 
 
 class FlagError(ValueError):

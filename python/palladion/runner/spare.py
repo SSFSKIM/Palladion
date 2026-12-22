@@ -7,39 +7,43 @@ with the caller's arguments, environment, working directory and standard streams
 process ends with it. No process that has built a scene builds another, so nothing of an earlier
 build can reach a later one.
 
-This file is not imported: the keeper starts `python3 -c` on a line that executes it, and it
-uses the standard library alone, so the SDK is loaded by the steps below and by nothing before
-them. What a script sees is what a fresh Python gives it:
+This file is not imported: the keeper starts `python3 -c` on a line that executes it, with
+`FRESH`, the names of the modules a Python has before its script runs. It uses the standard
+library alone, so the SDK is loaded by the steps below and by nothing before them. What a script
+sees is what a fresh Python gives it:
 
 - The SDK's modules are kept out of `sys.modules` until something imports them (`_Kept`).
   `import palladion` is then answered with the loaded package, if the script's own `sys.path`
   leads to the same file; a script that puts another checkout's SDK first gets that one, from
   disk. What `import palladion` alone does not load (`EXTRAS`) waits for its own import, so a
   script that forgot one fails here as it fails there.
+- The other modules that `import palladion` loads are in `sys.modules` from the start. If the
+  script's path leads to another file for one of them (a `json.py` beside the script), this
+  process starts over as a plain `python3 scene.py` (`_Run.start_over`): before the script's first
+  line, or at its `import palladion` if the script changed its path first.
 - The keeper gives a fresh run instead when a file read during the load has changed since
-  (`_stamps`), when a module beside the script would take the place of one already loaded
-  (`_names`), or when the caller's Python, limits or start-up environment are not this process's.
+  (`_stamps`), or when the caller's Python, limits or start-up environment are not this process's.
 - A traceback starts at the script's first line.
 
 The keeper's end of the channel (file descriptor 3) reads lines, `file <inode> <size> <mtime ns>
-<ctime ns> <path>` and `name <module>`, then `ready`. It then sends the caller's three streams
-with one message: its length (8 bytes, little endian), then strings that each end in a NUL, the
-working directory, the script as the caller wrote it, the number of arguments, the arguments,
-and the environment's `NAME=value` entries.
+<ctime ns> <path>`, then `ready`. It then sends the caller's inheritable descriptors with one
+message: its length (8 bytes, little endian), then strings that each end in a NUL. They are the
+working directory; the descriptors' numbers; the signals the caller ignores, `;`, those it
+blocks; the script as the caller wrote it; the number of arguments; the arguments; and the
+environment's `NAME=value` entries.
 """
-# ruff: noqa: E402
-
-import sys
-
-_FRESH = set(sys.modules)  # what a Python has before its script runs
-
+import fcntl
 import gc
 import importlib
 import importlib.machinery
 import os
+import signal
 import socket
+import sys
 import time
 import types
+
+FRESH: set  # the keeper's line gives it
 
 # What a run imports after `import palladion` and the runner, over the supported examples. One
 # missing here is loaded from disk when it is asked for; one too many costs only memory.
@@ -54,20 +58,34 @@ def _ours(name):
     return name.partition(".")[0].startswith("palladion")
 
 
+def _leads_to(name, module):
+    """Whether `import name` on the path as it is now would load the file `module` came from."""
+    file = getattr(module, "__file__", None)
+    if file is None:
+        return True  # built in: no path comes before it
+    found = importlib.machinery.PathFinder.find_spec(name, None)
+    try:
+        return found is not None and found.has_location and os.path.samefile(found.origin, file)
+    except OSError:
+        return False
+
+
 class _Kept:
-    """Loaded SDK modules out of `sys.modules`, each given back by the import that asks for it: a
-    finder that is its own loader. A group is what one import loaded; importing any module of it
-    gives the whole group, after the groups it needed, bound to their packages as the import
-    system binds them."""
+    """Loaded modules out of `sys.modules`, each given back by the import that asks for it: a finder
+    that is its own loader. A group is the SDK's modules that one import loaded; importing any of
+    them gives the whole group, after the groups it needed, bound to their packages as the import
+    system binds them. Each other module that `EXTRAS` loaded is a group of its own."""
 
     def __init__(self):
         self.groups = {}  # name: (modules by name, [(package, attribute, module)], names of the groups needed)
         self.group_of = {}
         self.loading = None  # the groups asked for by the import under way
         self.specs = {}
+        self.before_sdk = lambda: None  # called as the script's `import palladion` begins
 
     def load(self, name, use=None):
         """Imports `name`, calls `use` with it, and puts what that loaded away."""
+        before = set(sys.modules)
         packages = [m for group, _, _ in self.groups.values() for m in group.values() if hasattr(m, "__path__")]
         earlier = {id(m): dict(vars(m)) for m in packages}
         self.loading = []
@@ -75,16 +93,19 @@ class _Kept:
         if use is not None:
             use(module)
         needs, self.loading = list(dict.fromkeys(self.loading)), None
-        ours = {n: m for n, m in sys.modules.items() if _ours(n)}
-        group = {n: m for n, m in ours.items() if n not in self.group_of}
-        binds = []
-        for n, m in group.items():
-            package, _, attribute = n.rpartition(".")
-            above = ours.get(package)
-            if package in self.group_of and vars(above).get(attribute) is m:  # bound on another group's package
-                binds.append((above, attribute, m))
-        self.groups[name] = (group, binds, needs)
-        self.group_of.update(dict.fromkeys(group, name))
+        # `import palladion` leaves the modules that are not the SDK's where they are.
+        away = {n: m for n, m in sys.modules.items() if _ours(n) or (name != "palladion" and n not in before)}
+        group = {n: m for n, m in away.items() if _ours(n) and n not in self.group_of}
+        new = {name: group} | {n: {n: m} for n, m in away.items() if not _ours(n) and n not in self.group_of}
+        for key, modules in new.items():
+            binds = []
+            for n, m in modules.items():
+                package, _, attribute = n.rpartition(".")
+                above = sys.modules.get(package)
+                if above is not None and package not in modules and vars(above).get(attribute) is m:
+                    binds.append((above, attribute, m))  # on another group's package
+            self.groups[key] = (modules, binds, needs if key == name else [])
+            self.group_of.update(dict.fromkeys(modules, key))
         for _, bound, _ in self.groups.values():
             for above, attribute, m in bound:
                 if vars(above).get(attribute) is m:
@@ -93,7 +114,7 @@ class _Kept:
                         setattr(above, attribute, was[attribute])
                     else:
                         delattr(above, attribute)
-        for n in ours:
+        for n in away:
             del sys.modules[n]
 
     def _give(self, name):
@@ -111,19 +132,16 @@ class _Kept:
         if name not in self.group_of:
             return None
         module = self.groups[self.group_of[name]][0][name]
-        if "." not in name and not self._leads_to(name, module.__file__):
-            self.groups, self.group_of = {}, {}  # another SDK comes first on this path: all of it is read from disk
+        if self.loading is None and name == "palladion":
+            self.before_sdk()
+        if self.loading is None and "." not in name and not _leads_to(name, module):
+            # Another file comes first on this path: it is read, and for the SDK, all of it is.
+            for n in [n for n in self.group_of if n == name or (_ours(name) and _ours(n))]:
+                del self.group_of[n]
             return None
         self.specs[name] = module.__spec__
-        return importlib.machinery.ModuleSpec(name, self, origin=module.__file__, is_package=hasattr(module, "__path__"))
-
-    @staticmethod
-    def _leads_to(name, file):
-        found = importlib.machinery.PathFinder.find_spec(name, None)
-        try:
-            return found is not None and found.has_location and os.path.samefile(found.origin, file)
-        except OSError:
-            return False
+        return importlib.machinery.ModuleSpec(name, self, origin=getattr(module, "__file__", None),
+                                              is_package=hasattr(module, "__path__"))
 
     def create_module(self, spec):
         return self.groups[self.group_of[spec.name]][0][spec.name]
@@ -131,7 +149,7 @@ class _Kept:
     def exec_module(self, module):
         name = module.__name__
         module.__spec__ = self.specs.pop(name)
-        if self.loading is not None:
+        if self.loading is not None and _ours(name):
             self.loading.append(self.group_of[name])
         self._give(self.group_of[name])
         if name == "palladion" and self.loading is None:
@@ -149,14 +167,6 @@ def _stamps(modules, data, since):
         yield f"file {s.st_ino} {s.st_size} {s.st_mtime_ns} {s.st_ctime_ns} {path}\n"
 
 
-def _names(modules):
-    """The `name` lines: the top-level modules loaded from files that a fresh Python does not
-    have yet, less the SDK, whose import looks for itself (`_Kept._leads_to`)."""
-    for n, m in sorted(modules.items()):
-        if "." not in n and n not in _FRESH and not _ours(n) and getattr(m, "__file__", None):
-            yield f"name {n}\n"
-
-
 def _load(channel):
     since = time.time_ns() - 50_000_000  # a file system's clock runs up to a tick behind this one
     hook, kept = sys.excepthook, _Kept()
@@ -168,50 +178,82 @@ def _load(channel):
         kept.load(name)
     sys.excepthook = hook  # the SDK's goes in when the script imports it
     loaded = {n: m for group, _, _ in kept.groups.values() for n, m in group.items()} | sys.modules
-    lines = [*_stamps(loaded.values(), data, since), *_names(loaded)]
+    lines = _stamps(loaded.values(), data, since)
     gc.collect()
     gc.freeze()
     channel.sendall(("".join(lines) + "ready\n").encode("utf-8", "surrogateescape"))
     return kept
 
 
-def _request(channel):
-    """The keeper's one message, its streams in place of this process's; ends the process when the
-    keeper goes without sending one."""
-    data, fds, _, _ = socket.recv_fds(channel, 1 << 16, 3)
-    while data and (len(data) < 8 or len(data) < 8 + int.from_bytes(data[:8], "little")):
-        more = channel.recv(1 << 16)
-        data = data + more if more else b""
-    if not data:
-        os._exit(0)
-    channel.close()
-    for to, fd in enumerate(fds):
-        os.dup2(fd, to)
-        os.close(fd)
-    if not sys.stdout.write_through:  # PYTHONUNBUFFERED
-        sys.stdout.reconfigure(line_buffering=os.isatty(1))
-    cwd, script, count, *rest = (os.fsdecode(s) for s in data[8:].split(b"\0")[:-1])
-    arguments, entries = rest[:int(count)], rest[int(count):]
-    return cwd, script, arguments, dict(e.split("=", 1) for e in entries)
+class _Run:
+    """What the keeper sent: one caller's `python3 scene.py ...`, which this process becomes."""
 
+    def __init__(self, channel):
+        """Waits for it; ends the process when the keeper goes without sending one."""
+        data, received, _, _ = socket.recv_fds(channel, 1 << 16, 64)
+        while data and (len(data) < 8 or len(data) < 8 + int.from_bytes(data[:8], "little")):
+            more = channel.recv(1 << 16)
+            data = data + more if more else b""
+        if not data:
+            os._exit(0)
+        channel.close()
+        self.cwd, fds, signals, self.script, count, *rest = (os.fsdecode(s) for s in data[8:].split(b"\0")[:-1])
+        self.arguments, entries = rest[:int(count)], rest[int(count):]
+        self.environment = dict(e.split("=", 1) for e in entries)
+        self.ignored, self.blocked = ([int(n) for n in part.split()] for part in signals.split(";"))
+        self._take(received, [int(n) for n in fds.split()])
 
-def _become(kept, cwd, script, arguments, environment):
-    """Makes this process the run of `script`: returns its `__main__` namespace."""
-    os.environ.clear()
-    os.environ.update(environment)
-    os.chdir(cwd)
-    sys.argv = [script, *arguments]
-    sys.orig_argv = [sys.orig_argv[0], *sys.argv]
-    path = script if script.startswith("/") else f"{cwd.rstrip('/')}/{script}"
-    if not sys.flags.safe_path:
-        sys.path.insert(0, os.path.dirname(os.path.realpath(path)))
-    importlib.invalidate_caches()  # a directory listed during the load may have gained a file
-    main = types.ModuleType("__main__")
-    main.__loader__ = importlib.machinery.SourceFileLoader("__main__", path)
-    main.__dict__.update(__builtins__=sys.modules["builtins"], __annotations__={}, __file__=path, __cached__=None)
-    sys.modules["__main__"] = main
-    kept.groups["palladion"][0]["palladion.core.invocation"].taken = time.perf_counter()
-    return main.__dict__
+    @staticmethod
+    def _take(received, numbers):
+        """Gives the caller's descriptors their numbers."""
+        above = max(numbers) + 1  # out of the way of every number that is still to be given
+        moved = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, above) for fd in received]
+        for fd in received:
+            os.close(fd)
+        for fd, number in zip(moved, numbers, strict=True):
+            os.dup2(fd, number)
+            os.close(fd)
+
+    def begin(self, kept):
+        """Makes this process that run, as it is before the script's first line: `__main__`'s names."""
+        if not sys.stdout.write_through:  # PYTHONUNBUFFERED
+            sys.stdout.reconfigure(line_buffering=os.isatty(1))
+        for n in self.ignored:
+            signal.signal(n, signal.SIG_IGN)
+        os.environ.clear()
+        os.environ.update(self.environment)
+        os.chdir(self.cwd)
+        sys.argv = [self.script, *self.arguments]
+        sys.orig_argv = [sys.orig_argv[0], *sys.argv]
+        path = self.script if self.script.startswith("/") else f"{self.cwd.rstrip('/')}/{self.script}"
+        if not sys.flags.safe_path:
+            sys.path.insert(0, os.path.dirname(os.path.realpath(path)))
+        importlib.invalidate_caches()  # a directory listed during the load may have gained a file
+        # The modules `import palladion` finds loaded, less those every Python starts with.
+        loaded = {n: m for n, m in sys.modules.items() if "." not in n and n not in FRESH and n != "__main__"}
+        checked = []
+
+        def check():
+            if checked != sys.path:
+                checked[:] = sys.path
+                if not all(_leads_to(n, m) for n, m in loaded.items()):
+                    self.start_over()
+
+        check()
+        kept.before_sdk = check
+        signal.pthread_sigmask(signal.SIG_SETMASK, self.blocked)
+        main = types.ModuleType("__main__")
+        main.__loader__ = importlib.machinery.SourceFileLoader("__main__", path)
+        main.__dict__.update(__builtins__=sys.modules["builtins"], __annotations__={}, __file__=path, __cached__=None)
+        sys.modules["__main__"] = main
+        kept.groups["palladion"][0]["palladion.core.invocation"].taken = time.perf_counter()
+        return main.__dict__
+
+    def start_over(self):
+        """Becomes a fresh Python on the script. What the script printed and has not flushed is
+        dropped: it says it again."""
+        os.chdir(self.cwd)
+        os.execve(sys.executable, [sys.orig_argv[0], self.script, *self.arguments], self.environment)
 
 
 def _hide_these_frames():
@@ -229,7 +271,8 @@ def _hide_these_frames():
 if not sys.flags.safe_path:
     del sys.path[0]  # `-c` put the working directory there
 with socket.socket(fileno=3) as _channel:
-    _scene = _become(_load(_channel), *_request(_channel))
+    _kept = _load(_channel)
+    _scene = _Run(_channel).begin(_kept)
 try:
     with open(_scene["__file__"], "rb") as _source:
         _code = _source.read()

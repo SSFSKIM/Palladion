@@ -28,7 +28,6 @@
 #include <cstring>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -46,13 +45,16 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 constexpr auto kAnswerWithin = 10s;  // the keeper's yes or no; a spare still loading is waited for
+constexpr char kCommit = 0;  // the caller's word that this run is the keeper's; its later bytes are signals
 constexpr auto kDaemonWithin = 60s;  // from the keeper's start, whose caller may be starting the daemon
 constexpr auto kDaemonBackWithin = 2s;
 constexpr std::size_t kLargestRequest = 16 << 20;
+constexpr std::size_t kMostDescriptors = 64;
 
-// The line `python3 -c` runs: it finds the SDK without importing it.
+// The line `python3 -c` runs: it notes what a Python has before its script, and finds the SDK
+// without importing it.
 constexpr const char* kBoot =
-    "import importlib.util as u; p = u.find_spec('palladion').submodule_search_locations[0] + '/runner/spare.py'; "
+    "import sys; FRESH = set(sys.modules); import importlib.util as u; p = u.find_spec('palladion').submodule_search_locations[0] + '/runner/spare.py'; "
     "exec(compile(open(p, 'rb').read(), p, 'exec'))";
 
 struct Fd {
@@ -114,7 +116,11 @@ std::size_t read_some(int fd, char* to, std::size_t most) {
 // ------------------------------------------------------------------ messages
 
 // A message is its length (8 bytes, little endian), then strings that each end in a NUL. The
-// caller's: its key, then what spare.py reads. It carries the three standard streams.
+// caller's: its key, then what spare.py reads. It carries the caller's inheritable descriptors.
+//
+// The caller's connection then goes: `ready` (a spare is kept for it), its commit, and in the end
+// `exit <wait status>`. Until it commits, nothing runs, and it may go and run the script itself;
+// after that only the keeper's `fresh` or `leaving`, which say that the script did not start, let it.
 std::string framed(const std::vector<std::string>& strings) {
   std::string body;
   for (const std::string& s : strings) body.append(s).push_back('\0');
@@ -123,19 +129,19 @@ std::string framed(const std::vector<std::string>& strings) {
   return out + body;
 }
 
-bool send_with_streams(int to, std::string_view message, const int streams[3]) {
+bool send_with_descriptors(int to, std::string_view message, const std::vector<int>& fds) {
   iovec iov{const_cast<char*>(message.data()), message.size()};
-  alignas(cmsghdr) char control[CMSG_SPACE(3 * sizeof(int))] = {};
+  alignas(cmsghdr) char control[CMSG_SPACE(kMostDescriptors * sizeof(int))] = {};
   msghdr m{};
   m.msg_iov = &iov;
   m.msg_iovlen = 1;
   m.msg_control = control;
-  m.msg_controllen = sizeof control;
+  m.msg_controllen = decltype(m.msg_controllen)(CMSG_SPACE(fds.size() * sizeof(int)));
   cmsghdr* c = CMSG_FIRSTHDR(&m);
   c->cmsg_level = SOL_SOCKET;
   c->cmsg_type = SCM_RIGHTS;
-  c->cmsg_len = CMSG_LEN(3 * sizeof(int));
-  std::memcpy(CMSG_DATA(c), streams, 3 * sizeof(int));
+  c->cmsg_len = decltype(c->cmsg_len)(CMSG_LEN(fds.size() * sizeof(int)));
+  std::memcpy(CMSG_DATA(c), fds.data(), fds.size() * sizeof(int));
   ssize_t n;
   while ((n = ::sendmsg(to, &m, 0)) < 0 && errno == EINTR) {
   }
@@ -144,8 +150,9 @@ bool send_with_streams(int to, std::string_view message, const int streams[3]) {
 
 struct Request {
   Fd caller;
-  Fd streams[3];
+  std::vector<Fd> descriptors;
   std::vector<std::string> strings;  // less the key
+  bool offered = false;  // told `ready`: its commit is awaited
 };
 
 // One caller's message, or nothing when it is not one. The caller sends it whole at once.
@@ -154,7 +161,7 @@ std::optional<Request> receive(Fd caller, std::string& key) {
   ::setsockopt(caller.fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
   std::vector<char> part(1 << 16);
   iovec iov{part.data(), part.size()};
-  alignas(cmsghdr) char control[CMSG_SPACE(3 * sizeof(int))] = {};
+  alignas(cmsghdr) char control[CMSG_SPACE(kMostDescriptors * sizeof(int))] = {};
   msghdr m{};
   m.msg_iov = &iov;
   m.msg_iovlen = 1;
@@ -167,10 +174,9 @@ std::optional<Request> receive(Fd caller, std::string& key) {
   if (n <= 0) return std::nullopt;
   for (cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
     if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
-    const std::size_t count = std::min<std::size_t>(3, (c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
-    int fds[3];
-    std::memcpy(fds, CMSG_DATA(c), count * sizeof(int));
-    for (std::size_t i = 0; i < count; ++i) cloexec(fds[i]), q.streams[i] = Fd(fds[i]);
+    std::vector<int> fds((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+    std::memcpy(fds.data(), CMSG_DATA(c), fds.size() * sizeof(int));
+    for (const int fd : fds) cloexec(fd), q.descriptors.emplace_back(fd);
   }
   std::string data(part.data(), std::size_t(n));
   auto length = [&] {
@@ -184,9 +190,9 @@ std::optional<Request> receive(Fd caller, std::string& key) {
     if (!got) return std::nullopt;
     data.append(part.data(), got);
   }
-  if (data.size() - 8 != length() || !q.streams[2] || data.back() != '\0') return std::nullopt;
+  if (data.size() - 8 != length() || data.size() == 8 || (m.msg_flags & MSG_CTRUNC) || data.back() != '\0') return std::nullopt;
   for (std::size_t at = 8; at < data.size(); at += q.strings.back().size() + 1) q.strings.emplace_back(data.c_str() + at);
-  if (q.strings.size() < 4) return std::nullopt;
+  if (q.strings.size() < 6) return std::nullopt;
   key = std::move(q.strings.front());
   q.strings.erase(q.strings.begin());
   q.caller = std::move(caller);
@@ -195,16 +201,19 @@ std::optional<Request> receive(Fd caller, std::string& key) {
 
 // ------------------------------------------------------------------ what a spare is good for
 
-// The first `python3` on PATH, which is the one a shell runs.
-std::string python3() {
+// The first `python3` on PATH, as a shell finds it; `at_home` when no entry read to find it depends
+// on the working directory, which a spare's start does not share.
+std::string python3(bool& at_home) {
   const char* path = std::getenv("PATH");
   std::string_view rest = path ? path : "/usr/bin:/bin";
+  at_home = true;
   for (;;) {
     const auto end = rest.find(':');
-    const std::string at = std::string(rest.substr(0, end)) + "/python3";
+    const std::string_view entry = rest.substr(0, end);
+    if (!entry.starts_with('/')) at_home = false;
+    const std::string at = fs::path(entry.empty() ? "." : entry) / "python3";
     struct stat s {};
-    if (at.front() == '/' && ::stat(at.c_str(), &s) == 0 && S_ISREG(s.st_mode) && ::access(at.c_str(), X_OK) == 0)
-      return at;
+    if (::stat(at.c_str(), &s) == 0 && S_ISREG(s.st_mode) && ::access(at.c_str(), X_OK) == 0) return at;
     if (end == std::string_view::npos) return {};
     rest.remove_prefix(end + 1);
   }
@@ -232,8 +241,7 @@ std::optional<Stamp> stamp(const std::string& path) {
 bool read_at_start(std::string_view entry) {
   static constexpr std::string_view kPrefixes[] = {
       "PYTHON", "_PYTHON", "__PYVENV", "LD_",   "DYLD_", "GLIBC_", "MALLOC_", "LANG=", "LANGUAGE=", "LC_",  "TZ=",      "HOME=",
-      "OPENBLAS_", "GOTO_", "OMP_", "MKL_",  "BLIS_",  "VECLIB_", "NPY_",  "NUMPY_",    "KMP_", "COVERAGE_",
-      "PALLADION_WIRE_WRITER="};
+      "OPENBLAS_", "GOTO_", "OMP_", "MKL_",  "BLIS_",  "VECLIB_", "NPY_",  "NUMPY_",    "KMP_", "COVERAGE_"};
   return std::ranges::any_of(kPrefixes, [&](std::string_view p) { return entry.starts_with(p); });
 }
 
@@ -272,9 +280,10 @@ std::string start_key(const std::string& python) {
   }
 #ifdef __linux__
   cpu_set_t cpus;
-  if (::sched_getaffinity(0, sizeof cpus, &cpus) == 0)
-    key.append(" ").append(reinterpret_cast<const char*>(&cpus), sizeof cpus);
-  std::ranges::replace(key, '\0', '0');  // the key travels as a string: any other byte says enough
+  if (::sched_getaffinity(0, sizeof cpus, &cpus) != 0) return {};
+  key += " cpus";
+  for (int i = 0; i < CPU_SETSIZE; ++i)
+    if (CPU_ISSET(i, &cpus)) key += ' ' + std::to_string(i);
 #endif
   return key;
 }
@@ -290,13 +299,12 @@ struct Spare {
   std::string lines;
   bool ready = false;
   std::vector<std::pair<std::string, Stamp>> files;
-  std::set<std::string, std::less<>> names;
 };
 
 class Keeper {
  public:
   explicit Keeper(std::string socket)
-      : socket_(std::move(socket)), python_(python3()), key_(start_key(python_)), client_(quick()) {}
+      : socket_(std::move(socket)), python_(own_python()), key_(start_key(python_)), client_(quick()) {}
 
   int run() {
     if (key_.empty() || !lock() || !listen()) return 1;
@@ -312,12 +320,21 @@ class Keeper {
     };
     a.sa_flags = SA_RESTART | SA_NOCLDSTOP;
     ::sigaction(SIGCHLD, &a, nullptr);
+    sigset_t none;  // the first caller may have blocked it
+    ::sigemptyset(&none);
+    ::sigprocmask(SIG_SETMASK, &none, nullptr);
     start_spare();
     while (!done()) step(p[0]);
     return 0;
   }
 
  private:
+  static std::string own_python() {
+    bool at_home = false;
+    std::string python = python3(at_home);
+    return at_home ? python : std::string();
+  }
+
   static ClientOptions quick() {
     ClientOptions o;
     o.hello_timeout = 2;
@@ -356,7 +373,13 @@ class Keeper {
     lock_.reset();
     if (spare_.pid > 0) ::kill(spare_.pid, SIGKILL);
     spare_ = {};
-    if (waiting_) refuse(std::move(*waiting_));
+    refuse_waiting("leaving\n");
+  }
+
+  // Before its commit a caller may be refused at any time; after it, only while its script has
+  // certainly not started.
+  void refuse_waiting(const char* how = "fresh\n") {
+    if (waiting_) write_all(waiting_->caller.fd, how);
     waiting_.reset();
   }
 
@@ -391,6 +414,7 @@ class Keeper {
   void step(int child_ended) {
     std::vector<pollfd> p{{child_ended, POLLIN, 0}, {listen_.fd, POLLIN, 0}, {daemon_.fd, POLLIN, 0},
                           {spare_.ready ? -1 : spare_.channel.fd, POLLIN, 0}};
+    p.push_back({waiting_ ? waiting_->caller.fd : -1, POLLIN, 0});
     const std::size_t first_run = p.size();
     std::vector<pid_t> pids;
     for (const auto& [pid, caller] : runs_) {
@@ -415,6 +439,7 @@ class Keeper {
       for (std::size_t k = 0; k < n; ++k) ::kill(pid, drain[k]);
     }
     if (p[3].revents) hear_spare();
+    else if (p[4].revents) hear_waiting();
     reap();
     if (listen_ && !daemon_) seek_daemon();
     else if (p[2].revents) daemon_.reset(), daemon_until_ = Clock::now() + kDaemonBackWithin;
@@ -432,6 +457,7 @@ class Keeper {
     int status = 0;
     for (pid_t pid; (pid = ::waitpid(-1, &status, WNOHANG)) > 0;) {
       if (pid == spare_.pid) {
+        spare_.pid = -1;  // no longer its number
         give_up_spare("it ended before it was used");
       } else if (const auto it = runs_.find(pid); it != runs_.end()) {
         if (it->second) write_all(it->second.fd, "exit " + std::to_string(status) + "\n");
@@ -449,8 +475,7 @@ class Keeper {
     std::fprintf(stderr, "no spare: %s\n%s", why.c_str(), said.c_str());
     if (spare_.pid > 0) ::kill(spare_.pid, SIGKILL);
     spare_ = {};
-    if (waiting_) refuse(std::move(*waiting_));
-    waiting_.reset();
+    refuse_waiting();
   }
 
   void hear_spare() {
@@ -465,8 +490,6 @@ class Keeper {
         struct stat s {};
         if (::fstat(spare_.said.fd, &s) != 0 || s.st_size) return give_up_spare("its load printed something a run must show");
         spare_.ready = true;
-      } else if (line.starts_with("name ")) {
-        spare_.names.insert(line.substr(5));
       } else {
         Stamp s;
         int used = 0;
@@ -476,13 +499,8 @@ class Keeper {
       }
     }
     spare_.lines.erase(0, at);
-    if (!spare_.ready || !waiting_) return;
-    Request q = std::move(*waiting_);
-    waiting_.reset();
-    hand_over(std::move(q));
+    offer();
   }
-
-  static void refuse(Request q) { write_all(q.caller.fd, "fresh\n"); }
 
   void answer(Fd caller) {
     std::string key;
@@ -491,59 +509,40 @@ class Keeper {
     if (key != key_) {
       leave("a caller with another Python, environment or limits");
       write_all(q->caller.fd, "leaving\n");
-    } else if (spare_.ready) {
-      hand_over(std::move(*q));
     } else if (spare_.pid > 0 && !waiting_) {
       waiting_ = std::move(q);
+      offer();
     } else {
-      refuse(std::move(*q));
+      write_all(q->caller.fd, "fresh\n");
       start_spare();
     }
   }
 
-  void hand_over(Request q) {
+  void offer() {
+    if (!spare_.ready || !waiting_ || waiting_->offered) return;
     const auto changed = std::ranges::find_if(spare_.files, [](const auto& f) { return stamp(f.first) != f.second; });
-    if (changed != spare_.files.end()) {
-      leave((changed->first + " changed").c_str());
-      write_all(q.caller.fd, "leaving\n");
-      return;
-    }
-    if (shadowed(q.strings[0], q.strings[1])) return refuse(std::move(q));
-    const int streams[3] = {q.streams[0].fd, q.streams[1].fd, q.streams[2].fd};
-    if (!send_with_streams(spare_.channel.fd, framed(q.strings), streams)) {
-      refuse(std::move(q));
+    if (changed != spare_.files.end()) return leave((changed->first + " changed").c_str());
+    waiting_->offered = write_all(waiting_->caller.fd, "ready\n");
+  }
+
+  // The waiting caller's commit, or its end: it gave up, and the spare is the next one's.
+  void hear_waiting() {
+    char c = 1;
+    if (!read_some(waiting_->caller.fd, &c, 1) || c != kCommit || !waiting_->offered) return waiting_.reset();
+    std::vector<int> fds;
+    for (const Fd& f : waiting_->descriptors) fds.push_back(f.fd);
+    // The spare starts the script once it has the whole message, so a failure here is no start.
+    if (!send_with_descriptors(spare_.channel.fd, framed(waiting_->strings), fds))
       return give_up_spare("it could not be given its script");
-    }
-    write_all(q.caller.fd, "go\n");
-    std::fprintf(stderr, "run %d: %s\n", int(spare_.pid), q.strings[1].c_str());
-    runs_[spare_.pid] = std::move(q.caller);
+    std::fprintf(stderr, "run %d: %s\n", int(spare_.pid), waiting_->strings[3].c_str());
+    runs_[spare_.pid] = std::move(waiting_->caller);
+    waiting_.reset();
     spare_ = {};
   }
 
-  // Whether the script's directory, first on its path, holds a module of a name the spare has
-  // loaded from elsewhere.
-  bool shadowed(const std::string& cwd, const std::string& script) const {
-    std::error_code ec;
-    const fs::path at = fs::canonical(fs::path(cwd) / script, ec);
-    if (ec) return true;
-    for (fs::directory_iterator it(at.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
-      const std::string name = it->path().filename();
-      const auto dot = name.find('.');
-      if (!spare_.names.contains(std::string_view(name).substr(0, dot))) continue;
-      if (dot != std::string::npos) {
-        const std::string_view ending = std::string_view(name).substr(name.rfind('.'));
-        if (ending == ".py" || ending == ".pyc" || ending == ".so") return true;
-      } else if (std::error_code none; fs::exists(it->path() / "__init__.py", none)) {
-        return true;
-      }
-    }
-    return bool(ec);
-  }
-
-  // Watches the daemon at this keeper's side. None there for a while, and the keeper leaves; not
-  // while a run is under way, whose client starts another daemon if it loses one.
+  // Watches the daemon at this keeper's side. None there for a while, and the keeper leaves; a run
+  // under way may start another in that time.
   void seek_daemon() {
-    if (!runs_.empty()) daemon_until_ = std::max(daemon_until_, Clock::now() + kDaemonBackWithin);
     try {
       if (client_.running()) {
         const int pid = client_.pid();
@@ -616,11 +615,39 @@ void start_keeper(const std::string& socket) {
   }
 }
 
-// A script handed another process's descriptor by name (`<(...)`) can only be read here.
-bool names_a_descriptor(const std::vector<std::string>& args) {
-  return std::ranges::any_of(args, [](const std::string& a) {
-    return a.find("/dev/fd/") != a.npos || a.find("/proc/self/") != a.npos || a.find("/dev/std") != a.npos;
-  });
+// This process's descriptors that a program it became would have.
+std::vector<int> inheritable() {
+  std::vector<int> fds;
+  if (DIR* d = ::opendir("/dev/fd")) {
+    while (const dirent* e = ::readdir(d)) {
+      if (e->d_name[0] == '.') continue;
+      const int fd = std::atoi(e->d_name), flags = ::fcntl(fd, F_GETFD);
+      if (fd != ::dirfd(d) && flags >= 0 && !(flags & FD_CLOEXEC)) fds.push_back(fd);
+    }
+    ::closedir(d);
+  }
+  std::ranges::sort(fds);
+  return fds;
+}
+
+std::string spaced(const std::vector<int>& numbers) {
+  std::string s;
+  for (const int n : numbers) s.append(s.empty() ? "" : " ").append(std::to_string(n));
+  return s;
+}
+
+// The signals this process ignores, and those it blocks, which a program it became would too.
+// Without SIGPIPE: this command ignores it itself, and so does every Python.
+std::string signal_state() {
+  std::vector<int> ignored, blocked;
+  sigset_t mask;
+  ::sigprocmask(SIG_SETMASK, nullptr, &mask);
+  for (int n = 1; n < NSIG; ++n) {
+    struct sigaction a {};
+    if (n != SIGPIPE && ::sigaction(n, nullptr, &a) == 0 && a.sa_handler == SIG_IGN) ignored.push_back(n);
+    if (::sigismember(&mask, n) == 1) blocked.push_back(n);
+  }
+  return spaced(ignored) + ";" + spaced(blocked);
 }
 
 int g_keeper = -1;
@@ -656,57 +683,57 @@ class Forwarding {
 };
 
 // Gives the run to the keeper's spare and waits for its end: its wait status, or nothing when
-// it was not taken (`leave`: the keeper left, and another is wanted).
+// the script did not start (`leave`: there is no keeper, or it left, and another is wanted).
 std::optional<int> run_in_spare(const std::string& socket, const std::string& key, const std::string& cwd,
                                 const std::vector<std::string>& args, bool& leave) {
-  leave = true;
+  leave = false;
+  const std::vector<int> fds = inheritable();
+  if (fds.size() < 3 || fds.size() > kMostDescriptors || fds[2] != 2) return std::nullopt;  // one of the streams is closed
   Fd keeper = unix_socket();
   sockaddr_un a;
-  if (!keeper || !address(socket, a) || ::connect(keeper.fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0)
+  if (!keeper || !address(socket, a) || ::connect(keeper.fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+    leave = true;
     return std::nullopt;
-  std::vector<std::string> strings{key, cwd, args[0], std::to_string(args.size() - 1)};
+  }
+  std::vector<std::string> strings{key, cwd, spaced(fds), signal_state(), args[0], std::to_string(args.size() - 1)};
   strings.insert(strings.end(), args.begin() + 1, args.end());
   for (char** e = environ; e && *e; ++e)
     if (std::strchr(*e, '=')) strings.emplace_back(*e);
+  if (!send_with_descriptors(keeper.fd, framed(strings), fds)) return std::nullopt;
+  const auto end = Clock::now() + kAnswerWithin;
+  std::string text;
+  // One line from the keeper; empty at the end of the stream, or when `end` is given and passed.
+  auto line = [&](std::optional<Clock::time_point> until) -> std::string {
+    for (char part[64];;) {
+      if (const auto at = text.find('\n'); at != std::string::npos) {
+        std::string l = text.substr(0, at);
+        text.erase(0, at + 1);
+        return l;
+      }
+      if (until) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(*until - Clock::now()).count();
+        pollfd p{keeper.fd, POLLIN, 0};
+        const int r = left > 0 ? ::poll(&p, 1, int(left)) : 0;
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return {};
+      }
+      const std::size_t n = read_some(keeper.fd, part, sizeof part);
+      if (!n) return {};
+      text.append(part, n);
+    }
+  };
+  if (const std::string said = line(end); said != "ready") {
+    leave = said == "leaving";
+    return std::nullopt;
+  }
+  if (!write_all(keeper.fd, std::string_view(&kCommit, 1))) return std::nullopt;
   g_keeper = keeper.fd;
   const Forwarding forwarding;
-  const int streams[3] = {0, 1, 2};
-  if (!send_with_streams(keeper.fd, framed(strings), streams)) return std::nullopt;
-  leave = false;
-  const auto end = Clock::now() + kAnswerWithin;
-  bool taken = false;
-  std::string text;
-  for (char part[64];;) {
-    const auto line_end = text.find('\n');
-    if (line_end != std::string::npos) {
-      const std::string line = text.substr(0, line_end);
-      text.erase(0, line_end + 1);
-      if (line == "go") taken = true;
-      else if (line.starts_with("exit ")) return std::atoi(line.c_str() + 5);
-      else {
-        leave = line == "leaving";
-        return std::nullopt;
-      }
-      continue;
-    }
-    if (!taken) {
-      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - Clock::now()).count();
-      pollfd p{keeper.fd, POLLIN, 0};
-      const int r = left > 0 ? ::poll(&p, 1, int(left)) : 0;
-      if (r < 0 && errno == EINTR) continue;
-      if (r <= 0) return std::nullopt;
-    }
-    const std::size_t n = read_some(keeper.fd, part, sizeof part);
-    if (!n && taken) {
-      std::fprintf(stderr, "palladion: lost the run: the spare builder's keeper ended (%s.log)\n", socket.c_str());
-      return 1 << 8;
-    }
-    if (!n) {
-      leave = true;
-      return std::nullopt;
-    }
-    text.append(part, n);
-  }
+  const std::string said = line(std::nullopt);
+  if (said.starts_with("exit ")) return std::atoi(said.c_str() + 5);
+  if (said == "fresh" || said == "leaving") return std::nullopt;
+  std::fprintf(stderr, "palladion: lost the run: the spare builder's keeper ended (%s.log)\n", socket.c_str());
+  return 1 << 8;
 }
 
 }  // namespace
@@ -722,16 +749,16 @@ int preview(int argc, char** argv) {
   }
   if (args.empty() || args[0].starts_with('-')) return std::fputs(kPreviewUsage, stderr), 2;
   if (sheet) args.insert(args.begin() + 1, "--sheet");
-  const std::string python = python3();
+  bool at_home = false;
+  const std::string python = python3(at_home);
   if (python.empty()) return std::fputs("palladion: no python3 on PATH\n", stderr), 1;
 
-  const std::string key = start_key(python);
+  const std::string key = at_home ? start_key(python) : std::string();
   std::error_code ec;
   const std::string cwd = fs::current_path(ec);
   struct stat s {};
   const bool plain = !key.empty() && !ec && ::stat(args[0].c_str(), &s) == 0 && S_ISREG(s.st_mode) &&
-                     ::access(args[0].c_str(), R_OK) == 0 && !names_a_descriptor(args) && ::fcntl(0, F_GETFD) >= 0 &&
-                     ::fcntl(1, F_GETFD) >= 0 && ::fcntl(2, F_GETFD) >= 0;
+                     ::access(args[0].c_str(), R_OK) == 0;
   if (!plain) run_fresh(python, args);
   try {
     Client client(ClientOptions{});

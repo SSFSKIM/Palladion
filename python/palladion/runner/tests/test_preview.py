@@ -64,7 +64,8 @@ SCRIPTS = {
                " '__cached__', '__package__'}), type(__loader__).__name__, sys.orig_argv, sys.executable, sys.prefix)\n"
                "print(sorted(os.environ.items() - {('SHLVL', os.environ.get('SHLVL'))}), sys.flags, sys._xoptions)\n"
                "print(sys.stdin.read(), sys.stdout.encoding, sys.stdout.line_buffering, sys.stderr.line_buffering)\n"
-               "print(resource.getrlimit(resource.RLIMIT_NOFILE), os.umask(0), os.nice(0), sorted(os.listdir('/dev/fd'))[:3])\n",
+               "print(resource.getrlimit(resource.RLIMIT_NOFILE), os.umask(0), os.nice(0), sorted(os.listdir('/dev/fd'), key=int))\n"
+               "import signal\nprint([signal.getsignal(n) for n in range(1, 32)], signal.pthread_sigmask(signal.SIG_BLOCK, []))\n",
 }
 
 
@@ -176,12 +177,65 @@ def test_a_script_that_puts_another_sdk_first_gets_that_one(bench, tmp_path):
     assert str(other) in out and bench.runs() == before + 1 and report["builder"]["process"] == "fresh"
 
 
-def test_a_module_beside_the_script_that_the_spare_has_from_elsewhere_makes_the_run_fresh(bench):
-    script = bench.script("shadow", "import json\nprint(json.MINE)\n")
-    script.with_name("json.py").write_text("MINE = 1\n")
+@pytest.mark.parametrize("text", [
+    "import json\nprint(json.MINE)\n",  # beside the script
+    "import sys\nsys.path.insert(0, 'theirs')\nimport palladion\nimport queue\nprint(queue.MINE)\n",
+    "import sys\nimport palladion\nsys.path.insert(0, 'theirs')\nimport argparse, queue\nprint(argparse.MINE, queue.MINE)\n",
+])
+def test_the_scripts_own_modules_come_before_the_ones_the_spare_has(bench, tmp_path, text):
+    script = tmp_path / "scene.py"
+    script.write_text(text)
+    (tmp_path / "theirs").mkdir()
+    for module in ("queue", "argparse", *["json"] * text.startswith("import json")):
+        path = tmp_path / ("json.py" if module == "json" else f"theirs/{module}.py")
+        path.write_text("MINE = 1\n")
+    fresh = bench.run("python3", script, cwd=tmp_path)
     before = bench.runs()
-    assert bench.preview(script) == (0, "1\n", "")
-    assert bench.runs() == before
+    assert bench.preview(script, cwd=tmp_path) == fresh and fresh[0] == 0, fresh
+    assert bench.runs() == before + 1
+
+
+def test_the_callers_descriptors_and_signals_are_the_runs(bench):
+    script = bench.script("inherits", "import os, signal, sys\nos.write(7, b'seven')\nprint(open('/dev/fd/9').read())\n"
+                          "print([signal.getsignal(n) for n in range(1, 32)], signal.pthread_sigmask(signal.SIG_BLOCK, []))\n"
+                          "print(sorted(os.listdir('/dev/fd'), key=int))\n")
+    told = script.with_name("told.txt")
+    env = {**bench.env, "SCRIPT": str(script), "TOLD": str(told), "PALLADION": str(PALLADION)}
+    blocks = "import signal, os, sys; signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCHLD, signal.SIGUSR1]); " \
+             "os.execvp(sys.argv[1], sys.argv[1:])"
+    before, said = bench.runs(), []
+    for command in ("python3 \"$SCRIPT\"", "\"$PALLADION\" preview \"$SCRIPT\""):
+        line = f"trap '' HUP INT; {command} 7>\"$TOLD\" 9<<<nine"
+        said.append((bench.run(sys.executable, "-c", blocks, "bash", "-c", line, env=env), told.read_text()))
+    assert said[0] == said[1] and said[0][0][0] == 0 and said[0][1] == "seven", said
+    assert bench.runs() == before + 1
+
+
+def test_the_python_is_the_one_a_shell_would_run(bench, tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "python3").write_text("#!/bin/sh\necho mine \"$@\"\n")
+    (tmp_path / "bin" / "python3").chmod(0o755)
+    (tmp_path / "scene.py").write_text("")
+    env = {**bench.env, "PATH": f"bin:{bench.env['PATH']}"}
+    assert bench.preview("scene.py", cwd=tmp_path, env=env) == (0, "mine scene.py\n", "")
+
+
+def test_a_caller_that_gives_up_gives_its_descriptors_back(tmp_path):
+    """A caller that goes while the first spare loads: its output pipe ends, and the spare is the next caller's."""
+    b = Bench(tmp_path)
+    try:
+        script = b.script("early", DOT)
+        assert b.preview(script)[0] == 0  # fresh; its keeper loads the first spare
+        end = time.monotonic() + 10
+        while not list(b.runtime.glob("spare-*.sock")) and time.monotonic() < end:
+            time.sleep(.005)
+        p = subprocess.Popen([str(PALLADION), "preview", str(script)], env=b.env, stdout=subprocess.PIPE)
+        time.sleep(.05)
+        p.kill()
+        assert p.communicate(timeout=5) == (b"", None)
+        b.spare_ready()
+    finally:
+        b.close()
 
 
 def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
@@ -290,7 +344,7 @@ exec({boot!r})
     text, opened, read = json.loads((tmp_path / "heard").read_text())
     lines = text.splitlines()
     files = {line.split(" ", 5)[5] for line in lines if line.startswith("file ")}
-    assert len(files) > 200 and "name numpy" in lines and lines[-1] == "ready"
+    assert len(files) > 200 and lines[-1] == "ready"
     mine = {f for f in opened if f.startswith(str(SDK.parent)) and "__pycache__" not in f}
     assert mine <= files
     assert [v for v in read if not (v + "=").startswith(prefixes)] == []
