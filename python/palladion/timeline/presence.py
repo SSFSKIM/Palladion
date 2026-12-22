@@ -1734,7 +1734,7 @@ class PresenceMixin:
             form = (f"`mob.f(...)` in place of `mob.always.f(...)`, and `other` in place of `other.live` (mob being "
                     f"{_name(holder)}, other being {other})")
         else:
-            what = "time" if leaf.op == Op.Time else "a runtime input"
+            what = "time"
             form = "a number in place of the expression"
         verb = "reads" if role == "read" else "morphs from"
         raise ReadRefused(
@@ -1914,12 +1914,12 @@ def _own_layout(top: Node, poses) -> tuple | None:
 
 
 def _varies(e, memo: dict):
-    """The leaf of `e` that changes over the timeline: time, a runtime input, or a read of a
+    """The leaf of `e` that changes over the timeline: time, or a read of a
     node that changes (`_changes`); None where `e` answers one value throughout."""
     from palladion.expr import Op, leaves
 
     for x in leaves(e):
-        if x.op in (Op.Time, Op.RuntimeInput) or (x.op == Op.Read and _changes(x.owner, memo)):
+        if x.op == Op.Time or (x.op == Op.Read and _changes(x.owner, memo)):
             return x
     return None
 

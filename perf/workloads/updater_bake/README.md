@@ -3,7 +3,7 @@
 An updater the tracer can follow becomes step clips in the package; one it cannot follow is run in
 Python once per frame by the stepped bake (`python/palladion/animation/bake.py`) and played back
 from its samples. The question this workload answers: if the tracer kept only what is provably
-simple (updaters that follow a runtime input, and pure functions of time) and every other updater
+simple (updaters that follow a tracker, and pure functions of time) and every other updater
 went through the bake, what would those scenes cost to build, and which of them would the bake not
 build at all? Each scene is in one of four classes under that narrowed list:
 
@@ -12,7 +12,7 @@ build at all? Each scene is in one of four classes under that narrowed list:
   stage's read table (`docs/doperpowers/plans/2026-12-12-p1-c3-bake-y-stage.md`, section 2): it
   builds once the stage lands, and today's bake refuses it, as expected;
 - **(b-refused)** a step with a read off that table: the narrowing would cost its author the scene;
-- **(c)** a runtime-input follower or a pure function of time: it stays traced.
+- **(c)** a tracker follower or a pure function of time: it stays traced.
 
 The workload measures, for each scene:
 
