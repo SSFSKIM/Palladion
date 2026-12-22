@@ -57,7 +57,8 @@ The SDK has no file reference yet: when it gains one, it joins `_scoped`.
 
 `--rehearse` builds and renders such a scene before its speech is bought: each unbound narration
 plays silence with estimated word times (`palladion.narration.rehearsal`), a bound one its own
-recording. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, names what it
+recording. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, its video is
+`<stem>.rehearsal.mp4` wherever it goes, it names what it
 estimated in the report (`rehearsal`), and changes nothing in the lock directory; without the
 flag the same scene still stops unbound.
 
@@ -1051,7 +1052,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
-            video = out / f"{stem}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
+            # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.
+            name = f"{stem}.rehearsal" if "rehearsal" in runner.report else stem
+            video = out / f"{name}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
             if want_encode:
                 narrated = _composition(wire).NarrationsLength() > 0
                 if not narrated:  # captions of an earlier run, when the scene still had words
