@@ -3188,13 +3188,15 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
 void Engine::doCommit(StreamRt& s, const Effect& e) {
   JobRt* j = nullptr;
   std::uint64_t frameKey = 0;
+  std::shared_ptr<const RowHashes> rows;
   std::shared_ptr<JobSource> source;  // asked before the core hears of the commit, after which the job can go
   {
     std::lock_guard l(eM_);
     if (auto it = jobs_.find(e.job); it != jobs_.end()) {
       j = it->second.get();
       source = j->job.source;
-      if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second) frameKey = d->second->frameKey;
+      if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second)
+        frameKey = d->second->frameKey, rows = d->second->rows;
     }
   }
   Event c;
@@ -3267,6 +3269,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
+    o.rows = std::move(rows);
     if (output) {
       struct Held final : OutputHold {
         const gpu::ReadbackHold* h;

@@ -1,6 +1,7 @@
 // The HEVC repeat writer: its bytes against the reference writer's (tests/hevc_repeats/make.py says what that is and
 // makes the data), its pictures decoded with the pinned ffmpeg, what it refuses, and damaged input.
 #include "../src/hevc_skip.h"
+#include "hevc_decode.h"
 #include "palladion/media/hevc_repeats.h"
 
 #include <gtest/gtest.h>
@@ -294,35 +295,10 @@ TEST(HevcRepeats, ARefusedOutputEndsTheStream) {
 
 namespace {
 
-// Each picture's MD5 as the pinned ffmpeg decodes the stream.
 std::vector<std::string> decode(const std::vector<Unit>& units, const std::string& label) {
-    std::string path = ::testing::TempDir() + "pld_hevc_repeats_XXXXXX";  // other checkouts run this test too
-    const int fd = mkstemp(path.data());
-    std::FILE* f = fd < 0 ? nullptr : fdopen(fd, "wb");
-    if (!f) {
-        ADD_FAILURE() << "cannot make " << path;
-        return {};
-    }
-    bool written = true;
-    for (const Unit& u : units) written &= std::fwrite(u.bytes.data(), 1, u.bytes.size(), f) == u.bytes.size();
-    EXPECT_TRUE(std::fclose(f) == 0 && written) << path;
-    const char* install = std::getenv("PALLADION_INSTALL");
-    const std::string ffmpeg = install && *install ? std::string(install) + "/bin/ffmpeg" : "ffmpeg";
-    const std::string command = "'" + ffmpeg + "' -v error -xerror -err_detect explode -threads 2 -f hevc -i '" + path +
-                                "' -fps_mode passthrough -f framemd5 - 2>&1";
-    std::vector<std::string> out;
-    std::FILE* p = popen(command.c_str(), "r");
-    char line[1024];
-    while (p && std::fgets(line, sizeof line, p)) {
-        if (line[0] == '#') continue;
-        std::string s(line);
-        const size_t comma = s.rfind(',');
-        if (comma == std::string::npos) ADD_FAILURE() << label << ": ffmpeg: " << s;
-        out.push_back(s.substr(comma + 1));
-    }
-    EXPECT_TRUE(p && pclose(p) == 0) << label << ": " << command;
-    std::remove(path.c_str());
-    return out;
+    Bytes stream;
+    for (const Unit& u : units) stream.insert(stream.end(), u.bytes.begin(), u.bytes.end());
+    return decodedMd5(stream, label);
 }
 
 }  // namespace
@@ -690,20 +666,27 @@ TEST(HevcRepeats, RefusesCallsOutOfOrder) {
     EXPECT_EQ(twice.refusal(), HevcRefusal::CallOrder);
 }
 
-TEST(HevcRepeats, ASkipSliceOverPartOfAPictureIsRefused) {
+TEST(HevcRepeats, ASkipSliceCoversWholeRowsOfBlocksAndIsNotFiltered) {
     Failure failure;
     Sps sps;
     Pps pps;
     const Bytes s = Stream{}.sps(), p = Stream{}.pps();
     ASSERT_TRUE(parse(std::span(s).subspan(4), sps, failure)) << failure.what;
     ASSERT_TRUE(parse(std::span(p).subspan(4), pps, failure)) << failure.what;
+    ASSERT_EQ(sps.ctbs(), 16u);
+    ASSERT_EQ(sps.ctbColumns(), 4u);
     SkipSlice slice;
-    EXPECT_TRUE(slice.build(sps, pps, CtbRegion::whole(sps), sps.orderBits, failure));
-    for (const CtbRegion region : {CtbRegion{0, 4}, CtbRegion{4, 12}, CtbRegion{4, 16}, CtbRegion{0, 17}}) {
+    for (const CtbRegion region : {CtbRegion::whole(sps), CtbRegion{0, 4}, CtbRegion{4, 12}})
+        EXPECT_TRUE(slice.build(sps, pps, region, sps.orderBits, failure)) << failure.what;
+    const auto refused = [&](CtbRegion region) {
         failure = {};
-        EXPECT_FALSE(slice.build(sps, pps, region, sps.orderBits, failure));
-        EXPECT_EQ(failure.code, HevcRefusal::Region);
-    }
+        return !slice.build(sps, pps, region, sps.orderBits, failure) && failure.code == HevcRefusal::Region;
+    };
+    for (const CtbRegion region : {CtbRegion{4, 16}, CtbRegion{0, 17}, CtbRegion{2, 4}, CtbRegion{4, 2}, CtbRegion{4, 0}})
+        EXPECT_TRUE(refused(region)) << region.first << " " << region.count;
+    pps.filterAcrossSlices = true;
+    EXPECT_TRUE(slice.build(sps, pps, CtbRegion::whole(sps), sps.orderBits, failure));
+    EXPECT_TRUE(refused({4, 4}));
 }
 
 // ---------------------------------------------------------------- damaged input
