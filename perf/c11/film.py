@@ -1,0 +1,204 @@
+"""One long narrated video made of eleven of the library's shots, and what a frame costs to describe in it. See film.md."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+import numpy as np
+
+from . import suite
+from .evidence import require
+
+# Ten source projects, all at 30 fps on the default canvas. The order is the library's, ordinary lessons and
+# clock-reading ones mixed.
+SHOTS = ("recap_native", "worked", "physics", "four_shapes", "area_scale_native", "impulse", "squeeze",
+         "standing_wave_native", "mvt_native", "tangent_native", "projectile_native")
+CLOCK = ("physics", "impulse", "squeeze")  # an expression of theirs reads the scene's clock
+TAKES = dict(seams=suite.ROOT/"examples/foundation_seams/scene.lock/assets/narr/seams.json",
+             area=suite.ROOT/"examples/circle_area/scene.lock/assets/narr/area.json")
+FLICKS, FPS = 705_600_000, 30
+SCENE = Path(__file__).with_name("film")/"scene.py"
+TOOL = suite.BIN/"pld-scene"
+
+
+def speech(shots, seconds):
+    """The repository's two locked takes over and over: from half a second into each shot, the longest that still
+    ends inside it, 0.35 s apart."""
+    out, start = [], 0
+    for shot in shots:
+        at, end = start + FPS//2, start + shot["frames"]
+        while fits := [(s, take) for take, s in seconds.items() if at + s*FPS <= end]:
+            length, take = max(fits)
+            out.append(dict(id=f"s{len(out):02d}", take=take, frame=at))
+            at += int(np.ceil((length + .35)*FPS))
+        start = end
+    return out
+
+
+def stage(root, names=SHOTS, *, edit=None, spoken=True):
+    """An author's project: the film's script, the shots' own scripts, and the narration's lock."""
+    takes = {name: json.loads(path.read_text()) for name, path in TAKES.items()}
+    data = suite.catalog(list(names))
+    require(not data["gaps"] and all(s["fps"] == FPS for s in data["shots"]), "a shot is missing or at another rate")
+    for shot in data["shots"]:
+        script = suite.stage(shot, root)
+        if shot["name"] == edit:
+            suite.edit(shot, script)
+    require(edit is None or edit in names, "the edited shot is not in the film")
+    shots = [dict(name=s["name"], script=s["script"], frames=s["frames"]) for s in data["shots"]]
+    said = speech(shots, {k: t["media"]["duration_flicks"]/FLICKS for k, t in takes.items()}) if spoken else []
+    for n in said:
+        spec = dict(takes[n["take"]]["request"]["spec"])
+        n.update(text=spec.pop("text"), voice=spec)
+        lock = root/"scene.lock/assets/narr"/f"{n['id']}.json"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(TAKES[n["take"]], lock)
+    project = "palladion-c11-film"
+    if said:
+        (root/"scene.lock/lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene="scene")))
+    (root/"palladion.json").write_text(json.dumps(dict(format="palladion.project/1", project=project)))
+    (root/"film.json").write_text(json.dumps(dict(shots=shots, narration=said)))
+    shutil.copyfile(SCENE, root/"scene.py")
+    return root/"scene.py", shots
+
+
+class Built:
+    """The film and each of its shots alone, built by one private daemon."""
+    def __init__(self, names, *, alone=True):
+        self.names, self.alone = names, alone
+
+    def __enter__(self):
+        shot, = suite.catalog([self.names[0]])["shots"]
+        self.context = suite.private_build(shot)
+        root, _, env = self.context.__enter__()
+        try:
+            self.root, self.env, self.report = root, env, {}
+            (root/"film").mkdir()
+            script, self.shots = stage(root/"film", self.names)
+            self.film = self._build("film", script)
+            if self.alone:
+                for s in suite.catalog(list(self.names))["shots"]:
+                    self._build(s["name"], suite.stage(s, root/"alone"))
+            return self
+        except BaseException:
+            self.context.__exit__(None, None, None)
+            raise
+
+    def __exit__(self, *exc):
+        return self.context.__exit__(*exc)
+
+    def _build(self, name, script):
+        import sys
+        import time
+        out = self.root/"out"/name
+        start = time.monotonic()
+        proc = subprocess.run([sys.executable, script, "--build", "--no-cache", "--out", out], env=self.env,
+                              cwd=suite.ROOT, capture_output=True, text=True, timeout=300)
+        wall = time.monotonic() - start
+        require(proc.returncode == 0, f"{name} did not build: {proc.stderr[-2000:]}")
+        report = json.loads((out/"report.json").read_text())
+        job, = report["jobs"]
+        self.report[name] = dict(wall_s=wall, script_s=report["builder_seconds"], job_s=job["job_seconds"], frames=job["frames"])
+        return out/"scene.pldn"
+
+    def package(self, name):
+        return self.root/"out"/name/"scene.pldn"
+
+    def spans(self):
+        at = 0
+        for s in self.shots:
+            yield s["name"], at, s["frames"]
+            at += s["frames"]
+
+
+def picture(package, frame, env, size="960x540"):
+    """The frame as today's CPU raster draws it over its background."""
+    w, h = map(int, size.split("x"))
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        pdl, port = Path(tmp)/"f.pdl", Path(tmp)/"port"
+        subprocess.run([suite.BIN/"pld-overlay-pdl", package, "--frame", str(frame), "--size", size, "--out", pdl],
+                       env=env, check=True)
+        subprocess.run([suite.BIN/"pld-tier0", "render", pdl, "--mode", "hybrid64", "--out", port, "--frames", "0",
+                        "--threads", "1"], env=env, check=True, stdout=subprocess.DEVNULL)
+        rgba = np.fromfile(f"{port}_f0_s1.f32", dtype="<f4").reshape(h, w, 4)
+        require(np.isfinite(rgba).all(), "nonfinite display value")
+        return (np.clip(rgba[:, :, :3].astype(np.float64), 0, 1)*255 + .5).astype(np.uint8)
+
+
+def samples(frames):
+    """Both sides of the cuts, and six more spread over the shot."""
+    return sorted({0, 1, frames - 2, frames - 1, *(frames*i//7 for i in range(1, 7))})
+
+
+def check(built):
+    """Each shot's pictures in the film beside its own alone: (shot, frame, pixels that differ, largest difference)."""
+    out = []
+    for name, start, frames in built.spans():
+        for f in samples(frames):
+            a, b = (picture(p, i, built.env) for p, i in ((built.package(name), f), (built.film, start + f)))
+            gap = np.abs(a.astype(np.int16) - b).max(axis=2)
+            out.append((name, f, int(np.count_nonzero(gap)), int(gap.max())))
+    return out
+
+
+def describe(package, first, count):
+    """Milliseconds a frame on one thread, by today's evaluator with its key and by the new core's, over the same frames."""
+    out = subprocess.run([TOOL, "cost", package, "--frames", f"{first}:{first + count}"], capture_output=True, text=True, check=True).stdout
+    got = {}
+    for line in out.splitlines():
+        if line.startswith("{"):
+            got.update(json.loads(line))
+    require(got["complete"] and got["frames"] == count, "a frame was refused")
+    return dict(today=got["ms_per_frame"]["snapshot_and_frame_key"], new=got["ms_per_frame"]["n1_describe"],
+                draws=got["n1_frame_split_ms"]["draws"], steps=got["n1_frame_split_ms"]["steps_run"])
+
+
+def cost(built, count=200):
+    """The middle `count` frames of each shot, alone and in the film. One process at a time."""
+    rows = {}
+    for name, start, frames in built.spans():
+        first = max(0, frames//2 - count//2)
+        n = min(count, frames)
+        rows[name] = dict(frames=frames, alone=describe(built.package(name), first, n), film=describe(built.film, start + first, n))
+        require(rows[name]["alone"]["draws"] == rows[name]["film"]["draws"], f"{name} does not draw the same in the film")
+    return rows
+
+
+def total(rows, side, renderer):
+    """Seconds of one thread for the whole length."""
+    return sum(r["frames"]*r[side][renderer] for r in rows.values())/1000
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("stage", help="write the film's project into a new directory")
+    p.add_argument("directory", type=Path)
+    p.add_argument("--edit", choices=SHOTS, help="with this shot's registered edit")
+    p = sub.add_parser("check", help="compare each shot's pictures in the film with its own alone")
+    p = sub.add_parser("cost", help="what a frame costs to describe, alone and in films of growing length")
+    p.add_argument("out", type=Path)
+    args = parser.parse_args()
+    if args.command == "stage":
+        args.directory.mkdir()
+        print(stage(args.directory, edit=args.edit)[0])
+    elif args.command == "check":
+        with Built(SHOTS) as built:
+            rows = check(built)
+        for row in rows:
+            print(*row)
+        require(not any(r[2] for r in rows), "a shot looks different in the film")
+    else:
+        record = {}
+        plain = tuple(n for n in SHOTS if n not in CLOCK)
+        for label, names in dict(two=SHOTS[:2], four=SHOTS[:4], no_clock=plain, all=SHOTS).items():
+            with Built(names) as built:
+                rows = cost(built)
+                record[label] = dict(shots=list(names), builds=built.report, rows=rows,
+                                     package_bytes=built.film.stat().st_size)
+            print(label, {f"{r}_{s}": round(total(rows, s, r), 2) for r in ("today", "new") for s in ("alone", "film")},
+                  {k: round(v, 2) for k, v in record[label]["builds"]["film"].items()}, flush=True)
+        with args.out.open("x") as f:
+            json.dump(record, f, indent=1)
