@@ -13,6 +13,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <optional>
+#include <thread>
 #include <utility>
 
 #include "fixed_store.h"
@@ -61,15 +62,17 @@ class Facts {
  public:
   Facts(gpu::Device& device, loop::EngineOptions& options, bool serials) : device_(device) {
     // The production choice, returned unchanged: this hook is where the loop shows the unit that holds the output.
+    // The loop calls the next one straight after on the same thread, with the attempt. A recording the layer refused
+    // is made again, so an attempt keeps its last.
     options.heldSlotOf = [this](const graph::Unit& unit, std::uint32_t chosen) {
       std::lock_guard l(m_);
-      if (unit.continues) return chosen;  // a retry's rerun, not the frame's shape
-      ++outputs_;
-      least_ = std::min(least_, unit.recycling.views);
-      most_ = std::max(most_, unit.recycling.views);
-      if (declined_.empty()) declined_ = unit.recycling.declined;
-      count_needed(unit);
+      shown_[std::this_thread::get_id()] = Output{unit.recycling.views, unit.recycling.declined, needed(unit)};
       return chosen;
+    };
+    options.onOutputSlots = [this](loop::AttemptId att, std::uint32_t round, const auto&) {
+      std::lock_guard l(m_);
+      const auto shown = shown_.extract(std::this_thread::get_id());
+      if (!round && shown) outputs_[att] = std::move(shown.mapped());  // later rounds rerun part of the frame
     };
     options.onSubmitted = [this, serials](gpu::Serial serial, const std::vector<loop::SubmittedSegment>& segments) {
       std::uint32_t live = 0;
@@ -87,26 +90,34 @@ class Facts {
   void attach(loop::Engine& engine) { engine_ = &engine; }
   void clear() {
     std::lock_guard l(m_);
-    units_.clear(), needed_.clear(), serials_.clear(), declined_.clear();
-    outputs_ = most_ = live_ = 0, least_ = UINT32_MAX;
+    units_.clear(), shown_.clear(), outputs_.clear(), serials_.clear();
+    live_ = 0;
     submissions_ = liveSum_ = frame_ = derived_ = 0;
   }
   std::uint64_t peakFrame() const { return frame_; }
   const std::vector<gpu::Serial>& serials() const { return serials_; }
   std::string json(std::uint32_t count, std::uint64_t alone) const {
     std::size_t fewest = SIZE_MAX, most = 0;
+    std::uint32_t leastViews = UINT32_MAX, mostViews = 0;
+    std::string declined;
+    std::map<std::string, std::uint64_t> verdicts;
     for (const auto& [pos, attempts] : units_) {
-      const auto n = attempts.rbegin()->second.size();  // the latest attempt: the one that delivered
-      fewest = std::min(fewest, n), most = std::max(most, n);
+      const auto& [att, units] = *attempts.rbegin();  // the latest submitted attempt: the one that delivered
+      fewest = std::min(fewest, units.size()), most = std::max(most, units.size());
+      const auto output = outputs_.find(att);
+      if (output == outputs_.end()) throw std::runtime_error("a delivered frame's output unit was not observed");
+      leastViews = std::min(leastViews, output->second.views), mostViews = std::max(mostViews, output->second.views);
+      if (declined.empty()) declined = output->second.declined;
+      for (const auto& [verdict, n] : output->second.needed) verdicts[verdict] += n;
     }
-    if (units_.size() != count || outputs_ < count) throw std::runtime_error("a delivered frame was not observed");
+    if (units_.size() != count) throw std::runtime_error("a delivered frame was not observed");
     std::ostringstream o;
-    o << ",\"units\":[" << fewest << ',' << most << "],\"recycled_views\":[" << least_ << ',' << most_
-      << "],\"recycling_declined\":" << std::quoted(declined_) << ",\"needed\":{";
+    o << ",\"units\":[" << fewest << ',' << most << "],\"recycled_views\":[" << leastViews << ',' << mostViews
+      << "],\"recycling_declined\":" << std::quoted(declined) << ",\"needed\":{";
     const char* comma = "";
-    for (const auto& [verdict, n] : needed_) o << std::exchange(comma, ",") << std::quoted(verdict) << ':' << n;
+    for (const auto& [verdict, n] : verdicts) o << std::exchange(comma, ",") << std::quoted(verdict) << ':' << n;
     o << "},\"live_frames\":{\"peak\":" << live_ << ",\"mean\":" << double(liveSum_) / double(submissions_)
-      << "},\"peak_frame_bytes\":" << frame_ << ",\"peak_store_bytes\":" << derived_
+      << "},\"frame_bytes_at_submission\":" << frame_ << ",\"store_bytes_at_submission\":" << derived_
       << ",\"one_frame_bytes\":" << alone;
     return o.str();
   }
@@ -114,45 +125,60 @@ class Facts {
  private:
   // #636's graph work adds Unit::needed; an older build reports no verdicts.
   template <class Unit>
-  void count_needed(const Unit& unit) {
+  static std::map<std::string, std::uint64_t> needed(const Unit& unit) {
+    std::map<std::string, std::uint64_t> verdicts;
     if constexpr (requires { unit.needed; })
-      for (const auto& in : unit.needed) ++needed_[name(in.verdict)];
+      for (const auto& in : unit.needed) ++verdicts[name(in.verdict)];
+    return verdicts;
   }
+  struct Output {
+    std::uint32_t views = 0;
+    std::string declined;
+    std::map<std::string, std::uint64_t> needed;
+  };
 
   gpu::Device& device_;
   loop::Engine* engine_ = nullptr;
   std::mutex m_;
   std::map<std::uint32_t, std::map<loop::AttemptId, std::set<std::uint32_t>>> units_;
-  std::map<std::string, std::uint64_t> needed_;
+  std::map<std::thread::id, Output> shown_;
+  std::map<loop::AttemptId, Output> outputs_;
   std::vector<gpu::Serial> serials_;
-  std::string declined_;
-  std::uint32_t outputs_ = 0, least_ = UINT32_MAX, most_ = 0, live_ = 0;
+  std::uint32_t live_ = 0;
   std::uint64_t submissions_ = 0, liveSum_ = 0, frame_ = 0, derived_ = 0;
 };
 
-// CPU time of the engine's own threads: all but those alive before it. Linux only; for the long job.
+// CPU time of the engine's own threads. Linux only; for the long job. They are the threads the warm-up and the
+// measured job's first frame left alive that were not there before the engine; every sample reads the same ones.
 class EngineThreads {
  public:
-  EngineThreads() {
-    each([&](const std::string& id, std::uint64_t) { before_.insert(id); });
+  EngineThreads() : before_(alive()) {
     if (before_.empty()) throw std::runtime_error("the long job needs Linux's per-thread clocks");
   }
-  std::uint64_t ns() const {
+  std::uint64_t ns() {
+    if (ours_.empty()) {
+      for (const auto& id : alive())
+        if (!before_.contains(id)) ours_.insert(id);
+      std::cerr << "engine threads sampled: " << ours_.size() << '\n';
+    }
     std::uint64_t total = 0;
-    each([&](const std::string& id, std::uint64_t t) { total += before_.contains(id) ? 0 : t; });
+    for (const auto& id : ours_) {
+      std::uint64_t t = 0;
+      if (!(std::ifstream("/proc/self/task/" + id + "/schedstat") >> t)) return 0;  // lost: rate.py refuses the row
+      total += t;
+    }
     return total;
   }
 
  private:
-  template <class F>
-  static void each(F&& f) {
-    std::error_code ignored;
-    for (const auto& task : std::filesystem::directory_iterator("/proc/self/task", ignored)) {
-      std::uint64_t t = 0;
-      if (std::ifstream(task.path() / "schedstat") >> t) f(task.path().filename().string(), t);
-    }
+  static std::set<std::string> alive() {
+    std::set<std::string> ids;
+    std::error_code absent;
+    for (const auto& task : std::filesystem::directory_iterator("/proc/self/task", absent))
+      ids.insert(task.path().filename().string());
+    return ids;
   }
-  std::set<std::string> before_;
+  std::set<std::string> before_, ours_;
 };
 
 inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr<const scene::OpenedScene>& scene,

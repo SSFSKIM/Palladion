@@ -66,8 +66,9 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
 Every loop reference (untimed, validation on) and every profile reports the
 fewest and most `units` a frame took, the views each output unit recycled and
 why any were declined, the verdicts on `needed`, the live attempts at each
-submission (peak and mean), and the peak charged to the frame budget and to
-the product store. The reference also renders one frame by itself first:
+submission (peak and mean), and the most charged to the frame budget and to the
+product store as submissions were made. Those two are samples: a charge that
+came and went between submissions is not in them. The reference also renders one frame by itself first:
 `one_frame_bytes` is that frame's charge. These come from the engine's test
 hooks, which a rate run does not install, and frames in flight depend on
 timing, so read those from the profile. The legacy renderer has no such
@@ -75,7 +76,8 @@ counters: its frames in flight are its `slots`.
 
 `device_peak_bytes` is the same measure for every arm: the whole device's
 peak during the reference, sampled from outside, over what it held before.
-It needs `nvidia-smi` and a machine nothing else uses; elsewhere it is null.
+It needs `nvidia-smi`, a single GPU and a machine nothing else uses; without
+the first two it is null.
 
 At eight steps the regions arm is refused before any timing unless every
 frame recycles all its views. Without that it measures the fold alone.

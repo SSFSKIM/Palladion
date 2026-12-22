@@ -42,6 +42,8 @@ def check_recycling(refs, views):
 
 def growth(row):
     a, b, c, d = row["engine_cpu_ns"]
+    if not 0 < a < b <= c < d:  # 0: a thread was gone
+        raise ValueError(f"the engine's CPU clocks did not advance: {row['engine_cpu_ns']}")
     first, last = (b-a)/LONG_ENDS/1e6, (d-c)/LONG_ENDS/1e6
     return dict(first_ms_per_frame=first, last_ms_per_frame=last, ratio=last/first)
 
@@ -124,7 +126,8 @@ def pressure(rows, profile):
 
 
 def device_memory():
-    out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "--id=0"],
+    # Every GPU, one line each: more than one is no number, since nothing here says which one renders.
+    out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
                          capture_output=True, text=True, check=True, timeout=30).stdout
     return int(out) * 2**20
 
@@ -245,7 +248,7 @@ def main():
             row = launch(arm, mode, width, height, steps, index)
             match(refs[arm], row)
             result = dict(metrics(row), retries=row["retries"])
-            result.update({k: row[k] for k in ("units", "live_frames", "peak_frame_bytes", "peak_store_bytes") if k in row})
+            result.update({k: row[k] for k in ("units", "live_frames", "frame_bytes_at_submission", "store_bytes_at_submission") if k in row})
             print(json.dumps(result), flush=True)
             return result
 

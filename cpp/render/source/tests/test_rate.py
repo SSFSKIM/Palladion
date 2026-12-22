@@ -58,12 +58,15 @@ class RateTest(unittest.TestCase):
 
     def test_a_long_job_must_not_slow_down(self):
         # Four samples of the engine's own CPU: the first 500 frames begin and end, then the last 500.
-        flat = dict(engine_cpu_ns=[0, 500_000_000, 9_000_000_000, 9_600_000_000])
+        flat = dict(engine_cpu_ns=[1_000_000, 501_000_000, 9_000_000_000, 9_600_000_000])
         self.assertAlmostEqual(rate.growth(flat)["ratio"], 1.2)
         rate.check_growth({"plain": rate.growth(flat)})
-        slow = dict(flat, engine_cpu_ns=[0, 500_000_000, 9_000_000_000, 9_630_000_000])
+        slow = dict(flat, engine_cpu_ns=[1_000_000, 501_000_000, 9_000_000_000, 9_630_000_000])
         with self.assertRaisesRegex(ValueError, "kept.*1.26"):
             rate.check_growth({"plain": rate.growth(flat), "kept": rate.growth(slow)})
+        for broken in ([1, 500, 900, 800], [1, 1, 900, 1000], [1, 500, 400, 1000], [0, 500, 900, 1000]):  # a clock lost between samples
+            with self.subTest(clocks=broken), self.assertRaisesRegex(ValueError, "clocks"):
+                rate.growth(dict(engine_cpu_ns=broken))
 
     def test_steady_excludes_fill_and_drain(self):
         # 96 ordered callbacks: 100 ms startup, 10 ms cadence, 1 second drain.
