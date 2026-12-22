@@ -8,6 +8,7 @@
 #include "watchdog.h"
 
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <functional>
 #include <optional>
@@ -34,10 +35,11 @@ inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? 
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
 // device. Only the reclaim step frees them (core.cpp).
 namespace framepool {
-// A chunk of at most this size is made at its exact size (256-byte aligned); a larger one is rounded up to one of
-// kSizesPerDoubling sizes per doubling, at most 12.5% over, so that frames whose estimates differ slightly take the
-// same chunks and a steady loop makes none.
-inline constexpr uint64_t kExactUpTo = uint64_t(1) << 20;
+// A chunk's size is one of few, so that frames whose parts differ take the same chunks and a steady loop makes none. Up
+// to this size it is a power of two, from kAlign: a small part follows its frame's content and may change size every
+// frame, over several doublings, and the bytes at stake are few. Above, one of kSizesPerDoubling sizes per doubling, at
+// most 12.5% over.
+inline constexpr uint64_t kPowersUpTo = uint64_t(1) << 20;
 inline constexpr uint64_t kSizesPerDoubling = 8;
 // Once the device has been idle for DeviceOptions::reclaimIdleMs, the reclaim step trims to this many bytes each root's
 // idle chunks, the most recently used staying, and the idle staging and kept ranges together.
@@ -45,7 +47,7 @@ inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
 // The size of the chunk a part of `bytes` takes, saturating at UINT64_MAX.
 inline uint64_t chunkSize(uint64_t bytes) {
     const uint64_t b = alignUpSat(bytes);
-    if (b <= kExactUpTo) return b;
+    if (b <= kPowersUpTo) return b ? std::bit_ceil(b) : 0;
     uint64_t top = uint64_t(1) << 63;
     while (!(b & top)) top >>= 1;
     const uint64_t step = top / kSizesPerDoubling;

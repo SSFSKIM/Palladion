@@ -504,20 +504,6 @@ class Engine::Resolver final : public graph::Resolver {
 
 // ---- Life ---------------------------------------------------------------------------------------------------------
 
-static std::uint64_t chunkOf(std::uint64_t bytes) {
-  if (!bytes) return 0;
-  const std::uint64_t b = (bytes + 255) & ~std::uint64_t(255);
-  if (b <= (std::uint64_t(1) << 20)) return b;
-  std::uint64_t top = std::uint64_t(1) << 63;
-  while (!(b & top)) top >>= 1;
-  const std::uint64_t step = top / 8;
-  return (b + step - 1) / step * step;
-}
-
-std::uint64_t frameCharge(const gpu::Reservation& r) {
-  return chunkOf(r.scratch) + chunkOf(r.stream) + chunkOf(r.readback) + chunkOf(r.textures);
-}
-
 namespace {
 Config configFor(gpu::Device& d, Config c) {
   // The frame limit likewise: the core's cover, its pool fallback and its size check judge room against it, and a figure
@@ -819,8 +805,10 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   std::uint64_t whole = 0;
   for (const graph::Unit& u : frame.units) {
     const gpu::Reservation& r = u.reservation;
-    whole += frameCharge(r);
-    if (most && std::max({chunkOf(r.scratch), chunkOf(r.stream), chunkOf(r.readback), chunkOf(r.textures)}) > most) return false;
+    whole += dev_.frameCharge(r);
+    // Each part is one chunk: its size is the charge of a reservation of that part alone.
+    for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures})
+      if (most && dev_.frameCharge({.scratch = part}) > most) return false;
   }
   return whole <= room;
 }
@@ -2220,9 +2208,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? growthFor(unit, *f) : frameCharge(unit.reservation);  // a growth is charged exactly
+      s.bytes = f ? growthFor(unit, *f) : dev_.frameCharge(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = frameCharge(unit.reservation);
+      s.bytes = dev_.frameCharge(unit.reservation);
     }
     if (unit.kind == graph::Unit::Kind::Producer && unit.product) s.publishes = keyOf(inst->answers[*unit.product].key);
     d.units.push_back(s);

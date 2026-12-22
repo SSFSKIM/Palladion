@@ -787,14 +787,16 @@ struct SurfaceAnswer {
 //
 // Release (the frame pool, the staging pool and the reclaim step; tests/core_test.cpp FramePool.*, the battery's
 // Budget.* and SteadyFrame.*). A frame holds its memory in chunks: one per kind its reservation names, and one per
-// growth that needs a new arena, never more than its reservation. A chunk is made at the part's size, rounded above
-// 1 MiB to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly take the same
-// chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for and the frame may
-// use the rest. The pool keeps a finished frame's chunks for the next frame of the same kind and size, and never holds
-// more than its root budget's limit, counting a chunk whether a frame holds it or it sits idle. A frame's textures stay
-// placed between frames: a slot's image is kept where it sits in its chunk and bound again by a later slot of the same
-// place and description, its contents dead at that first use (a clear, a discard or a write, NX4 rule 3). Staged
-// copies take their memory from a staging pool at Device::stage and return it when the copy completes.
+// growth that needs a new arena, never more than its reservation. A chunk is made at the part's size rounded up, to
+// a power of two up to 1 MiB (from 256 bytes: small parts follow a frame's content, and few sizes serve them all)
+// and above it to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly take
+// the same chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for
+// (Device::frameCharge is the figure) and the frame may use the rest. The pool keeps a finished frame's chunks for
+// the next frame of the same kind and size, and never holds more than its root budget's limit, counting a chunk
+// whether a frame holds it or it sits idle. A frame's textures stay placed between frames: a slot's image is kept
+// where it sits in its chunk and bound again by a later slot of the same place and description, its contents dead at
+// that first use (a clear, a discard or a write, NX4 rule 3). Staged copies take their memory from a staging pool at
+// Device::stage and return it when the copy completes.
 // A frame's whole charge returns to its budget at the frame's finish (released, and its last recording done), with no
 // reclaim step; the pool's idle chunks are bounded against the root's limit and are not counted in Budget::used(), so
 // used() before a frame and after its finish are equal.

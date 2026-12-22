@@ -23,6 +23,7 @@
 #include <csignal>
 #include <cstdio>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 #include <algorithm>
 #include <map>
@@ -159,6 +160,17 @@ struct Fixture {
         return last;
     }
 };
+
+// The unit of a case that counts a budget out in whole parts: 1, 2, 4, every count from 8 to 16, every even one to 32
+// and every multiple of 4 to 64 are chunk sizes of the pool's own (gpu.h, "Release"), so each part is charged what the
+// case says. In KiB those parts would be rounded up to powers of two and fill the budget early.
+constexpr uint64_t kUnit = 128 * KiB;
+// Every root's budget `n` units.
+DeviceOptions units(uint64_t n = 64) {
+    DeviceOptions o;
+    o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = n * kUnit;
+    return o;
+}
 
 std::string outcomes(const std::vector<std::pair<uint32_t, Outcome>>& v) {
     std::string s;
@@ -3376,11 +3388,19 @@ TEST(Budget, AStreamBindingACreditAndAnAdmissionWalkNothingTheCallerHoldsElsewhe
         detail::resetInstruments();
         one->release();
         creditVisits[k] = detail::instruments().walkVisits;
-        // Idle chunks of many sizes (frames of as many sizes, released), then an admission of a size none has.
-        for (uint32_t i = 0; i < held[k]; ++i) f.admit(KiB + 256 * (i + 1))->release();
+        // Idle chunks a burst left, of several sizes and many requests, then an admission of a size none has, and one
+        // of a size many have, for a request none was made for.
+        std::vector<std::shared_ptr<Frame>> burst;
+        for (uint32_t i = 0; i < held[k]; ++i) burst.push_back(f.admit(256 * (i % 60 + 1)));
+        for (auto& b : burst) b->release();
+        ASSERT_GE(f.t->framePool().idleChunks, held[k]);
         detail::resetInstruments();
         ASSERT_TRUE(f.admit(512 * KiB));
         admitVisits[k] = detail::instruments().walkVisits;
+        detail::resetInstruments();
+        ASSERT_TRUE(f.admit(16 * KiB - 256));
+        EXPECT_LE(detail::instruments().walkVisits, admitVisits[k] + 64)
+            << "an admission walked every idle chunk of its size";
         std::printf("[core] %u held elsewhere: a stream binding visits %llu, a credit %llu, an admission %llu\n", held[k],
                     (unsigned long long)streamVisits[k], (unsigned long long)creditVisits[k],
                     (unsigned long long)admitVisits[k]);
@@ -3406,12 +3426,14 @@ TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
     };
     {
         // a's growth is refused by its frame's release, which makes the room that grants b's.
-        Fixture f;
-        auto a = f.admit(30 * KiB), b = f.admit(30 * KiB), c = f.admit(2 * KiB);
+        Fixture f(DeviceClass::VulkanCore, units());
+        auto a = f.admit(30 * kUnit), b = f.admit(30 * kUnit), c = f.admit(2 * kUnit);
+        ASSERT_TRUE(a && b && c);
         int granted = 0, refused = 0;
-        EXPECT_EQ(a->grow(1, 6 * KiB, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; }),
+        const uint64_t more = 6 * kUnit;
+        EXPECT_EQ(a->grow(1, more, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; }),
                   Grow::Waiting);
-        EXPECT_EQ(b->grow(1, 6 * KiB, [c = Copied(&underLock), &granted](bool g, const std::string&) { granted += g; }),
+        EXPECT_EQ(b->grow(1, more, [c = Copied(&underLock), &granted](bool g, const std::string&) { granted += g; }),
                   Grow::Waiting);
         a->release();
         EXPECT_EQ(refused, 1);
@@ -3420,11 +3442,12 @@ TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
     }
     {
         // Refused by the circle rule: every frame holding memory on the budget waits to grow; the youngest is refused.
-        Fixture f;
-        auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+        Fixture f(DeviceClass::VulkanCore, units());
+        auto a = f.admit(32 * kUnit), b = f.admit(32 * kUnit);
+        ASSERT_TRUE(a && b);
         int refused = 0;
-        EXPECT_EQ(a->grow(1, 6 * KiB, [c = Copied(&underLock)](bool, const std::string&) {}), Grow::Waiting);
-        b->grow(1, 6 * KiB, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; });
+        EXPECT_EQ(a->grow(1, 6 * kUnit, [c = Copied(&underLock)](bool, const std::string&) {}), Grow::Waiting);
+        b->grow(1, 6 * kUnit, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; });
         EXPECT_EQ(refused, 1) << "the circle rule refused nothing";
         a->release(), b->release();
     }
@@ -3433,11 +3456,11 @@ TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
 
 // The circle is decided again when the last frame that did not wait finishes on delivery, not only at a release: C,
 // released while its submission is in flight, still holds memory as A and B ask to grow, so neither ask closes the
-// circle; C's delivery then finishes it, its 4 KiB serves neither growth, and the youngest growth is refused there.
+// circle; C's delivery then finishes it, its 4 units serve neither growth, and the youngest growth is refused there.
 // Before, nothing decided the circle on that path: both growers and every later admission waited for good.
 TEST(Budget, TheCircleIsDecidedWhenTheLastFrameNotWaitingFinishesOnDelivery) {
-    Fixture f;
-    auto a = f.admit(30 * KiB), b = f.admit(30 * KiB), c = f.admit(4 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto a = f.admit(30 * kUnit), b = f.admit(30 * kUnit), c = f.admit(4 * kUnit);
     ASSERT_TRUE(a && b && c);
     Builder g;
     g.compute({{g.scratch(), W, kStageCompute}});
@@ -3453,8 +3476,8 @@ TEST(Budget, TheCircleIsDecidedWhenTheLastFrameNotWaitingFinishesOnDelivery) {
         if (ok) ++granted;
         else ++refused, why = w;
     };
-    ASSERT_EQ(a->grow(1, 8 * KiB, done), Grow::Waiting);
-    ASSERT_EQ(b->grow(1, 8 * KiB, done), Grow::Waiting);
+    ASSERT_EQ(a->grow(1, 8 * kUnit, done), Grow::Waiting);
+    ASSERT_EQ(b->grow(1, 8 * kUnit, done), Grow::Waiting);
     EXPECT_EQ(refused + granted, 0) << "the circle closed while C still held memory";
     f.t->completeAll();  // C's delivery finishes it
     EXPECT_EQ(refused, 1) << "C finished on delivery, and nothing decided the circle";
@@ -4648,11 +4671,11 @@ TEST(Budget, ADeviceRefusalOnAnEmptyChildWaitsForASiblingsMemory) {
 
 // The window between a refusal and the caller's whenRoom: a release that passes in it is not lost.
 TEST(Budget, AReleaseBetweenARefusalAndWhenRoomIsNotLost) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Budget& b = f.d().frameBudget();
-    Admission held = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    Admission held = f.d().admit(b, {40 * kUnit, 0, 0, 0, {}});
     ASSERT_TRUE(held.frame);
-    Admission x = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    Admission x = f.d().admit(b, {40 * kUnit, 0, 0, 0, {}});
     ASSERT_FALSE(x.frame);
     ASSERT_FALSE(x.refused.never());
     // The only frame there is finishes before the caller registers: no later release will come.
@@ -4661,10 +4684,10 @@ TEST(Budget, AReleaseBetweenARefusalAndWhenRoomIsNotLost) {
     bool room = false;
     b.whenRoom(x.refused.ticket(), [&] { room = true; });
     EXPECT_TRUE(room) << "the waiter sleeps on a release it missed";
-    Admission again = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    Admission again = f.d().admit(b, {40 * kUnit, 0, 0, 0, {}});
     EXPECT_TRUE(again.frame);
     // A registration with nothing missed waits for the next release.
-    Admission y = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    Admission y = f.d().admit(b, {40 * kUnit, 0, 0, 0, {}});
     ASSERT_FALSE(y.frame);
     bool later = false;
     b.whenRoom(y.refused.ticket(), [&] { later = true; });
@@ -4735,32 +4758,32 @@ TEST(Budget, AnAdmissionWaitingForASurfaceIsWokenWhenItsConsumerReleasesIt) {
 }
 
 TEST(Budget, AdmissionReservesWaitsAndRefusesWhatCouldNeverFit) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Budget& b = f.d().frameBudget();
-    auto a1 = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    auto a1 = f.d().admit(b, {40 * kUnit, 0, 0, 0, {}});
     ASSERT_TRUE(a1.frame);
-    EXPECT_EQ(b.used(), 40 * KiB);
-    auto a2 = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    EXPECT_EQ(b.used(), 40 * kUnit);
+    auto a2 = f.d().admit(b, {40 * kUnit, 0, 0, 0, {}});
     EXPECT_FALSE(a2.frame);
     EXPECT_FALSE(a2.refused.never()) << "wait";
     bool room = false;
     b.whenRoom(a2.refused.ticket(), [&] { room = true; });
-    auto a3 = f.d().admit(b, {1024 * KiB, 0, 0, 0, {}});
+    auto a3 = f.d().admit(b, {1024 * kUnit, 0, 0, 0, {}});
     EXPECT_TRUE(a3.refused.never());
     a1.frame->release();
     EXPECT_TRUE(room);
     EXPECT_EQ(b.used(), 0u);
-    auto a4 = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    auto a4 = f.d().admit(b, {40 * kUnit, 0, 0, 0, {}});
     EXPECT_TRUE(a4.frame);
     // A child budget counts against its parent.
-    Budget* job = b.child("job", 16 * KiB);
-    EXPECT_FALSE(f.d().admit(*job, {32 * KiB, 0, 0, 0, {}}).frame);
-    auto a5 = f.d().admit(*job, {16 * KiB, 0, 0, 0, {}});
+    Budget* job = b.child("job", 16 * kUnit);
+    EXPECT_FALSE(f.d().admit(*job, {32 * kUnit, 0, 0, 0, {}}).frame);
+    auto a5 = f.d().admit(*job, {16 * kUnit, 0, 0, 0, {}});
     EXPECT_TRUE(a5.frame);
-    EXPECT_EQ(b.used(), 56 * KiB);
+    EXPECT_EQ(b.used(), 56 * kUnit);
     // A frame no one holds is released.
     a5.frame.reset();
-    EXPECT_EQ(b.used(), 40 * KiB);
+    EXPECT_EQ(b.used(), 40 * kUnit);
 }
 
 TEST(Budget, AFramesMemoryReturnsWhenItIsReleasedAndItsLastRecordingIsDone) {
@@ -4795,17 +4818,17 @@ TEST(Budget, AGraphThatNeedsMoreThanItsFrameHoldsIsRefusedUntilTheFrameGrows) {
 }
 
 TEST(Budget, WaitingGrowthsAreServedOldestFirstAndACircleRefusesTheYoungest) {
-    Fixture f;  // a frame budget of 64 KiB
-    auto older = f.admit(30 * KiB), younger = f.admit(30 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());  // a frame budget of 64 units
+    auto older = f.admit(30 * kUnit), younger = f.admit(30 * kUnit);
     std::vector<std::string> order;
     std::string refused;
-    EXPECT_EQ(older->grow(1, 8 * KiB, [&](bool ok, const std::string& why) {
+    EXPECT_EQ(older->grow(1, 8 * kUnit, [&](bool ok, const std::string& why) {
                   order.push_back("older");
                   if (!ok) refused = why;
               }),
               Grow::Waiting);
     EXPECT_TRUE(order.empty());
-    EXPECT_EQ(younger->grow(1, 8 * KiB, [&](bool ok, const std::string& why) {
+    EXPECT_EQ(younger->grow(1, 8 * kUnit, [&](bool ok, const std::string& why) {
                   order.push_back(ok ? "younger" : "younger refused");
                   if (!ok) refused = why;
               }),
@@ -4816,9 +4839,9 @@ TEST(Budget, WaitingGrowthsAreServedOldestFirstAndACircleRefusesTheYoungest) {
     // Its owner drops that frame; the elder's growth is then granted.
     younger->release();
     EXPECT_EQ(order, (std::vector<std::string>{"younger refused", "older"}));
-    EXPECT_EQ(older->reserved(), 38 * KiB);
+    EXPECT_EQ(older->reserved(), 38 * kUnit);
     // A growth larger than the budget could ever hold fails by name at once.
-    EXPECT_EQ(older->grow(2, 128 * KiB, {}), Grow::Refused);
+    EXPECT_EQ(older->grow(2, 128 * kUnit, {}), Grow::Refused);
 }
 
 // Growth order (gpu.h: a growth that waits is served before any new admission on its budget, the oldest frame's
@@ -4827,18 +4850,18 @@ TEST(Budget, WaitingGrowthsAreServedOldestFirstAndACircleRefusesTheYoungest) {
 // refusal); its release is the room, and the older growth is served first. Holds the model's mutation 56, which no
 // finite world can show (the order guards against starvation under unbounded arrival).
 TEST(Budget, AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit) {
-    Fixture f;  // a frame budget of 64 KiB
-    auto older = f.admit(16 * KiB), y1 = f.admit(8 * KiB), y2 = f.admit(8 * KiB);
-    auto holder = f.admit(24 * KiB);  // holds memory and never waits: the scope stays open
+    Fixture f(DeviceClass::VulkanCore, units());  // a frame budget of 64 units
+    auto older = f.admit(16 * kUnit), y1 = f.admit(8 * kUnit), y2 = f.admit(8 * kUnit);
+    auto holder = f.admit(24 * kUnit);  // holds memory and never waits: the scope stays open
     ASSERT_TRUE(older && y1 && y2 && holder);
-    ASSERT_EQ(f.d().frameBudget().used(), 56 * KiB);
+    ASSERT_EQ(f.d().frameBudget().used(), 56 * kUnit);
     std::vector<std::string> order;
     auto note = [&](const char* who) {
         return [&order, who](bool ok, const std::string&) { order.push_back(std::string(who) + (ok ? "" : " refused")); };
     };
-    EXPECT_EQ(older->grow(1, 16 * KiB, note("older")), Grow::Waiting);  // 8 KiB free: it does not fit
-    EXPECT_EQ(y1->grow(1, 4 * KiB, note("y1")), Grow::Waiting) << "a younger growth that fits overtook the older one";
-    EXPECT_EQ(y2->grow(1, 4 * KiB, note("y2")), Grow::Waiting) << "a younger growth that fits overtook the older one";
+    EXPECT_EQ(older->grow(1, 16 * kUnit, note("older")), Grow::Waiting);  // 8 units free: it does not fit
+    EXPECT_EQ(y1->grow(1, 4 * kUnit, note("y1")), Grow::Waiting) << "a younger growth that fits overtook the older one";
+    EXPECT_EQ(y2->grow(1, 4 * kUnit, note("y2")), Grow::Waiting) << "a younger growth that fits overtook the older one";
     EXPECT_TRUE(order.empty()) << "a growth was served or refused before room came";
     holder->release();  // the room
     ASSERT_FALSE(order.empty());
@@ -4848,14 +4871,15 @@ TEST(Budget, AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit)
 }
 
 TEST(Budget, AWaitingGrowthIsServedBeforeANewAdmission) {
-    Fixture f;
-    auto a = f.admit(30 * KiB), b = f.admit(30 * KiB);
-    auto c = f.admit(2 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto a = f.admit(30 * kUnit), b = f.admit(30 * kUnit);
+    auto c = f.admit(2 * kUnit);
+    ASSERT_TRUE(a && b && c);
     bool granted = false;
-    EXPECT_EQ(a->grow(1, 6 * KiB, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
-    c->release();  // 4 KiB free: not enough yet
+    EXPECT_EQ(a->grow(1, 6 * kUnit, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
+    c->release();  // 4 units free: not enough yet
     EXPECT_FALSE(granted);
-    EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {}}).frame) << "the growth goes first";
+    EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * kUnit, 0, 0, 0, {}}).frame) << "the growth goes first";
     b->release();
     EXPECT_TRUE(granted);
 }
@@ -4863,8 +4887,8 @@ TEST(Budget, AWaitingGrowthIsServedBeforeANewAdmission) {
 // A frame whose growth waits is held by nothing of the device's: when its handles go it goes, the growth is refused,
 // and what it reserved comes back.
 TEST(Budget, AFrameWhoseGrowthWaitsGoesWithItsHandles) {
-    Fixture f;
-    auto b = f.admit(30 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto b = f.admit(30 * kUnit);
     std::weak_ptr<Frame> gone;
     struct Seen {
         bool called = false, granted = true;
@@ -4872,16 +4896,17 @@ TEST(Budget, AFrameWhoseGrowthWaitsGoesWithItsHandles) {
     };
     auto seen = std::make_shared<Seen>();  // the closure owns what it writes: it may be delivered late
     {
-        auto a = f.admit(30 * KiB);
+        auto a = f.admit(30 * kUnit);
         gone = a;
-        EXPECT_EQ(a->grow(1, 6 * KiB,
+        EXPECT_EQ(a->grow(1, 6 * kUnit,
                           [seen](bool ok, const std::string& w) {
                               seen->called = true, seen->granted = ok, seen->why = w;
                           }),
                   Grow::Waiting);
     }
     EXPECT_TRUE(gone.expired()) << "the waiting growth holds its frame";
-    EXPECT_TRUE(f.d().admit(f.d().frameBudget(), {30 * KiB, 0, 0, 0, {}}).frame) << "its reservation did not come back";
+    EXPECT_TRUE(f.d().admit(f.d().frameBudget(), {30 * kUnit, 0, 0, 0, {}}).frame)
+        << "its reservation did not come back";
     // Its refusal is delivered by a call that runs callbacks (a destructor's wait for one).
     b->release();
     EXPECT_TRUE(seen->called);
@@ -4983,13 +5008,13 @@ TEST(FramePool, ARefusedGrowthCallsItsOwnWaiterOnlyByItsRecovery) {
 // rollback is a marked change) and its own grower only through its cohort's recovery, once (P1, the pressure world):
 // the grower's gated retry is not called at once, with nothing returned to it.
 TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndItsGrowerOnlyByItsRecovery) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     auto& core = detail::coreOf(f.d());
     core.armPark(detail::Core::ParkPoint::Growth);
     Admission grown;
     std::thread grower([&] {
         Reservation r;
-        r.scratch = 56 * KiB;
+        r.scratch = 56 * kUnit;
         grown = f.d().admit(f.d().frameBudget(), r);
     });
     const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
@@ -4997,7 +5022,7 @@ TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndItsGrowerOnlyByItsReco
     int besideCalls = 0;
     if (parked) {
         Reservation r;
-        r.scratch = 16 * KiB;  // at the bound beside the growth: told to wait
+        r.scratch = 16 * kUnit;  // at the bound beside the growth: told to wait
         beside = f.d().admit(f.d().frameBudget(), r);
         if (!beside.frame && !beside.refused.never()) f.d().frameBudget().whenRoom(beside.refused.ticket(), [&] { ++besideCalls; });
         f.t->capMemory(f.t->liveBytes());  // the held growth is refused
@@ -5015,7 +5040,7 @@ TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndItsGrowerOnlyByItsReco
     // the device refuses, a Wait with a new lineage. Nothing returned to it and nothing can come back (E6): its ticket
     // is called at once, for the retry that presents the lineage, which gets the standing refusal (Never).
     Reservation r;
-    r.scratch = 56 * KiB;
+    r.scratch = 56 * kUnit;
     r.retryOf = grown.refused.lineage();
     EXPECT_FALSE(r.retryOf) << "a refusal of a call that reserved in Normal handed back a lineage";
     const Admission retry = f.d().admit(f.d().frameBudget(), r);
@@ -5037,13 +5062,13 @@ TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndItsGrowerOnlyByItsReco
 // the other: otherwise each call is a retry that is refused and calls back, for as long as C's growth is held. C's
 // refusal calls both.
 TEST(FramePool, GrowthsRefusedBesideAHeldOneDoNotCallEachOther) {
-    Fixture f;  // a frame budget of 64 KiB
+    Fixture f(DeviceClass::VulkanCore, units());  // a frame budget of 64 units
     auto& core = detail::coreOf(f.d());
     core.armPark(detail::Core::ParkPoint::Growth);
     Admission c;
     std::thread grower([&] {
         Reservation r;
-        r.scratch = 8 * KiB;
+        r.scratch = 8 * kUnit;
         c = f.d().admit(f.d().frameBudget(), r);
     });
     const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
@@ -5051,7 +5076,7 @@ TEST(FramePool, GrowthsRefusedBesideAHeldOneDoNotCallEachOther) {
     if (parked) {
         f.t->capMemory(f.t->liveBytes());
         for (int round = 0; round < 2; ++round)
-            for (auto [bytes, calls] : {std::pair{56 * KiB, &aCalls}, std::pair{16 * KiB, &bCalls}}) {
+            for (auto [bytes, calls] : {std::pair{56 * kUnit, &aCalls}, std::pair{16 * kUnit, &bCalls}}) {
                 Reservation r;
                 r.scratch = bytes;
                 const Admission a = f.d().admit(f.d().frameBudget(), r);
@@ -5798,26 +5823,26 @@ TEST(FramePool, AnAdmissionHoldsItsMadeChunkThroughItsNextMake) {
 }
 
 // A waiter refused beside another call's reservation is called when that reservation is rolled back (gpu.h, "Room": a
-// reservation released without a commit is a marked change under its root). A 64 KiB frame budget; A's admission of
-// 48 KiB is held before its make; B asks a 32 KiB range of the same budget, refused on the credit A's reservation
+// reservation released without a commit is a marked change under its root). A 64-unit frame budget; A's admission of
+// 48 units is held before its make; B asks a 32-unit range of the same budget, refused on the credit A's reservation
 // holds, and registers its ticket. The device then refuses A's make: A's charge goes back, which is the room B lacked,
 // and B must be called.
 TEST(FramePool, AWaiterRefusedBesideAReservationIsCalledByItsRollback) {
-    Fixture f;  // a frame budget of 64 KiB
+    Fixture f(DeviceClass::VulkanCore, units());  // a frame budget of 64 units
     Budget& fb = f.d().frameBudget();
     auto& core = detail::coreOf(f.d());
     core.armPark(detail::Core::ParkPoint::Growth);
     Admission a;
     std::thread admitter([&] {
         Reservation r;
-        r.scratch = 48 * KiB;
+        r.scratch = 48 * kUnit;
         a = f.d().admit(fb, r);
     });
     const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
     std::atomic<int> called{0};
     std::shared_ptr<ResidentRange> b;
     if (parked) {
-        b = f.d().allocate(fb, 32 * KiB, "b");
+        b = f.d().allocate(fb, 32 * kUnit, "b");
         EXPECT_EQ(b->state(), RangeState::Refused) << "B was to be refused beside A's reservation";
         fb.whenRoom(b->refused().ticket(), [&] { ++called; });
         f.t->capMemory(f.t->liveBytes());  // A's make is refused
@@ -5829,7 +5854,7 @@ TEST(FramePool, AWaiterRefusedBesideAReservationIsCalledByItsRollback) {
     ASSERT_FALSE(a.frame) << "A's make was to be refused";
     EXPECT_EQ(fb.used(), 0u) << "A's charge stayed";
     EXPECT_EQ(called.load(), 1) << "B stranded: A's rollback gave its room back and nothing called it";
-    b = f.d().allocate(fb, 32 * KiB, "b");
+    b = f.d().allocate(fb, 32 * kUnit, "b");
     EXPECT_EQ(b->state(), RangeState::Allocated);
 }
 
@@ -6878,27 +6903,25 @@ TEST(Room, EachNeverTextSaysWhyTheAnswerIsFinal) {
 }
 
 // A readback hold's top-up in a stalled scope answers AHolderEnds, not ReadsInHook (pin 8; the model's D4): F holds a
-// 16 KiB readback chunk lent for its 8 KiB part, B holds 16 KiB of scratch, and the frame root's limit is cut to what
-// they are charged. In F's hook, B's stream region is refused for the root's credit (it waits), then F's hold asks the
-// chunk's other 8 KiB of it: F and B both wait on credit only they hold, nothing else able to give it: a holder must
-// end.
+// 16-unit readback chunk lent for its 8-unit part, B holds 16 units of scratch, and the frame root's limit is cut to
+// what they are charged. In F's hook, B's stream region is refused for the root's credit (it waits), then F's hold asks
+// the chunk's other 8 units of it: F and B both wait on credit only they hold, nothing else able to give it: a holder
+// must end.
 TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
-    DeviceOptions o;
-    o.budgets.frame = 128 * KiB;
-    Fixture f(DeviceClass::VulkanCore, o);
+    Fixture f(DeviceClass::VulkanCore, units(128));
     Budget& budget = f.d().frameBudget();
-    auto B = f.admit(16 * KiB);
+    auto B = f.admit(16 * kUnit);
     ASSERT_TRUE(B);
-    {  // the pool at its bound with two idle readback chunks, 96 and 16 KiB
-        auto big = f.admit(0, 0, 96 * KiB), small = f.admit(0, 0, 16 * KiB);
+    {  // the pool at its bound with two idle readback chunks, 96 and 16 units
+        auto big = f.admit(0, 0, 96 * kUnit), small = f.admit(0, 0, 16 * kUnit);
         ASSERT_TRUE(big && small);
         big->release(), small->release();
     }
-    auto F = f.admit(0, 0, 8 * KiB);  // lent the 16 KiB chunk at the bound, charged 8 KiB
+    auto F = f.admit(0, 0, 8 * kUnit);  // lent the 16-unit chunk at the bound, charged 8 units
     ASSERT_TRUE(F);
-    budget.setLimit(24 * KiB);  // the root's credit: what B and F are charged, no more
+    budget.setLimit(24 * kUnit);  // the root's credit: what B and F are charged, no more
     Builder b;
-    const uint32_t rb = b.readback(8 * KiB);
+    const uint32_t rb = b.readback(8 * kUnit);
     b.fill(rb);
     const PassGraph g = b.build();
     auto r = f.record(F, g);
@@ -6907,7 +6930,7 @@ TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
     bool hookRan = false, held = false;
     r->onSegment([&](SegmentEvent&) {
         hookRan = true;
-        bAnswer = B->stream(1, 8 * KiB).refused;  // a new chunk's credit the root cannot give: B waits
+        bAnswer = B->stream(1, 8 * kUnit).refused;  // a new chunk's credit the root cannot give: B waits
         Recording::ReadbackAnswer a = r->holdReadback(rb);
         held = a.hold != nullptr, answer = a.refused;
     });
@@ -6927,17 +6950,17 @@ TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
 // (gpu.h, Refusal::Action::ReadsInHook): the bytes are readable only inside the hook, so the caller copies or consumes
 // them there. Outside the hook, a hold is refused for good.
 TEST(Delivery, AReadbackHoldItsBudgetCannotChargeAnswersReadsInHook) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Budget& budget = f.d().frameBudget();
-    {  // the pool at its bound with two idle readback chunks, 48 and 16 KiB
-        auto big = f.admit(0, 0, 48 * KiB), small = f.admit(0, 0, 16 * KiB);
+    {  // the pool at its bound with two idle readback chunks, 48 and 16 units
+        auto big = f.admit(0, 0, 48 * kUnit), small = f.admit(0, 0, 16 * kUnit);
         big->release(), small->release();
     }
-    auto frame = f.admit(0, 0, 8 * KiB);  // lent the 16 KiB chunk at the bound, charged 8 KiB
+    auto frame = f.admit(0, 0, 8 * kUnit);  // lent the 16-unit chunk at the bound, charged 8 units
     ASSERT_TRUE(frame);
-    budget.setLimit(8 * KiB);  // no room for the chunk's other 8 KiB
+    budget.setLimit(8 * kUnit);  // no room for the chunk's other 8 units
     Builder b;
-    const uint32_t rb = b.readback(8 * KiB);
+    const uint32_t rb = b.readback(8 * kUnit);
     b.fill(rb);
     const PassGraph g = b.build();
     auto r = f.record(frame, g);
@@ -10631,8 +10654,8 @@ TEST(Room, AFramesOwnSlotComingBackCallsALateRegistrationAndASmallerSameShapeGra
 // (a), the readback-hold form: the last drop of a readback hold on a live frame makes its chunk take placements again;
 // a placement refused for the extra credit of a new arena while the chunk was held is not called by it.
 TEST(Room, APlacementRefusedForCreditIsCalledWhenItsFramesReadbackHoldIsDropped) {
-    Fixture f;  // a frame root of 64 KiB
-    auto frame = f.admit(0, 0, 8 * KiB);  // one readback chunk of 8 KiB
+    Fixture f(DeviceClass::VulkanCore, units());  // a frame root of 64 units
+    auto frame = f.admit(0, 0, 8 * kUnit);  // one readback chunk of 8 units
     std::unique_ptr<ReadbackHold> hold;
     {
         Builder g1;
@@ -10645,10 +10668,10 @@ TEST(Room, APlacementRefusedForCreditIsCalledWhenItsFramesReadbackHoldIsDropped)
         f.t->completeAll();
         ASSERT_TRUE(hold);
     }
-    auto filler = f.admit(56 * KiB);
-    ASSERT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    auto filler = f.admit(56 * kUnit);
+    ASSERT_EQ(f.d().frameBudget().used(), 64 * kUnit);
     Builder g2;
-    const uint32_t rb = g2.readback(4 * KiB);
+    const uint32_t rb = g2.readback(4 * kUnit);
     g2.fill(rb);
     const PassGraph graph = g2.build();
     auto refused = f.d().record(frame, graph);  // a held chunk takes nothing new: a new arena, whose credit is refused
@@ -11354,7 +11377,7 @@ TEST(Room, ARefusalReadsTheObstacleItMetAndTheRequestsBytes) {
     }
     {  // Surface (a surface the reservation names is another frame's), Growth (a growth waits on the chain)
         DeviceOptions o;
-        o.budgets.frame = 1 * MiB;
+        o.budgets.frame = 128 * KiB;
         Fixture f(DeviceClass::VulkanCore, o);
         auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
         ASSERT_TRUE(s[0]);
@@ -11366,7 +11389,7 @@ TEST(Room, ARefusalReadsTheObstacleItMetAndTheRequestsBytes) {
         ASSERT_TRUE(busy.refused.waits()) << busy.what;
         EXPECT_EQ(busy.refused.obstacle(), RoomObstacle::Surface);
         EXPECT_EQ(busy.refused.bytes(), f.d().frameCharge(rs));
-        auto h = f.admit(1 * MiB - 64 * KiB);  // the budget whole
+        auto h = f.admit(64 * KiB);  // the budget whole
         ASSERT_TRUE(h);
         ASSERT_EQ(holder.frame->grow(1, 64 * KiB, [](bool, const std::string&) {}), Grow::Waiting);
         const Reservation rx = parts(32 * KiB, 0, 0);
@@ -11748,10 +11771,18 @@ TEST(FramePool, L1TwoTwoPartRequestsThatBothStartGrowingDoNotLivelock) {
         if (fr) fr->release();
 }
 
-TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
+TEST(FramePool, AChunkIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     using detail::framepool::chunkSize;
+    EXPECT_EQ(chunkSize(0), 0u);
     EXPECT_EQ(chunkSize(1), 256u);
+    EXPECT_EQ(chunkSize(256), 256u);
+    EXPECT_EQ(chunkSize(257), 512u);
+    EXPECT_EQ(chunkSize(40 * KiB), 64 * KiB);
+    EXPECT_EQ(chunkSize(512 * KiB + 1), 1 * MiB);
     EXPECT_EQ(chunkSize(1 * MiB), 1 * MiB);
+    std::set<uint64_t> small;
+    for (uint64_t b = 1; b <= 1 * MiB; b += 251) small.insert(chunkSize(b));
+    EXPECT_EQ(small.size(), 13u) << "powers of two from 256 bytes to 1 MiB";
     EXPECT_EQ(chunkSize(1 * MiB + 1), 1 * MiB + 128 * KiB);
     EXPECT_EQ(chunkSize(3 * MiB), 3 * MiB);
     EXPECT_EQ(chunkSize(3 * MiB + 1), 3 * MiB + 256 * KiB);
@@ -11900,7 +11931,73 @@ bool within10s(P pred) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return pred();
 }
+
+// A size that wanders: each step moves it by up to a quarter of its range, over [lo, hi] in proportion, so successive
+// frames of one part differ and no two parts move together.
+struct Wander {
+    uint32_t x;
+    double lo, hi, at = 0.5;
+    uint64_t next() {
+        x = x * 1664525u + 1013904223u;
+        at = std::clamp(at + (double(x >> 8) / double(1u << 24) - 0.5) * 0.5, 0.0, 1.0);
+        return uint64_t(lo * std::pow(hi / lo, at));
+    }
+};
+struct PoolRow {
+    uint64_t warmMade = 0, afterMade = 0, bytes = 0;
+};
+// `frames` frames of `frame(i)` (each submits and answers its serial), four out at once: the backend's allocations up
+// to `warm` and after it, and what the pool holds at the end.
+template <class F>
+PoolRow pipelined(Fixture& f, uint32_t frames, uint32_t warm, F&& frame) {
+    PoolRow row;
+    std::deque<Serial> inFlight;
+    detail::resetInstruments();
+    for (uint32_t i = 0; i < frames; ++i) {
+        if (i == warm) row.warmMade = backendAllocs();
+        inFlight.push_back(frame(i));
+        if (inFlight.size() == 4) {
+            EXPECT_TRUE(f.t->complete(inFlight.front()));
+            inFlight.pop_front();
+        }
+    }
+    row.afterMade = backendAllocs() - row.warmMade;
+    f.t->completeAll();
+    row.bytes = f.t->framePool().bytes;
+    return row;
+}
 }  // namespace
+
+// A 2D frame's parts follow its content: small, and a new size almost every frame. The pool's sizes are few, so after
+// its warm-up such a loop makes no memory, and what the pool holds is set by those sizes and the frames in flight, not
+// by how long the loop runs: at most four frames' chunks of every size a part takes (64 KiB to 1 MiB, of four kinds).
+TEST(FramePool, ALoopWhoseSmallPartsChangeSizeEveryFrameSettlesAndStaysBounded) {
+    DeviceOptions o;
+    o.budgets.frame = 1024 * MiB;  // far off: the pool's own sizes bound it, not its limit
+    Fixture f(DeviceClass::VulkanCore, o);
+    Wander part[4] = {{1, 40.0 * KiB, 640.0 * KiB}, {2, 40.0 * KiB, 640.0 * KiB},
+                      {3, 40.0 * KiB, 640.0 * KiB}, {4, 40.0 * KiB, 640.0 * KiB}};
+    std::set<uint64_t> sizes;
+    const PoolRow row = pipelined(f, 800, 400, [&](uint32_t) {
+        Reservation r;
+        r.scratch = part[0].next(), r.stream = part[1].next(), r.readback = part[2].next(), r.textures = part[3].next();
+        sizes.insert(r.scratch / detail::kAlign);
+        Admission a = f.d().admit(f.d().frameBudget(), r);
+        EXPECT_TRUE(a.frame) << a.what;
+        Builder b;
+        b.compute({{b.scratch(r.scratch), W, kStageCompute}, {b.readback(r.readback), W, kStageCompute}});
+        const Serial s = f.submitAll(f.record(a.frame, b.build()));
+        a.frame->release();
+        return s;
+    });
+    std::printf("[frame-pool] small parts of %zu sizes: %llu allocations in the first 400 frames, %llu in the next "
+                "400; %.1f MiB held\n",
+                sizes.size(), (unsigned long long)row.warmMade, (unsigned long long)row.afterMade,
+                double(row.bytes) / double(MiB));
+    ASSERT_GT(sizes.size(), 300u) << "the parts hardly changed size: the case says nothing";
+    EXPECT_EQ(row.afterMade, 0u) << "a warm loop made memory";
+    EXPECT_LE(row.bytes, 4 * 4 * (64 + 128 + 256 + 512 + 1024) * KiB);
+}
 
 TEST(FramePool, NeverHoldsMoreThanItsBudgetWhateverTheFramesSizes) {
     DeviceOptions o;
@@ -12491,17 +12588,18 @@ TEST(FramePool, KeptImagesShareAChunkAndAreUndefinedAtTheirNextUse) {
 }
 
 TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
-    Fixture f;  // a frame budget of 64 KiB
-    auto frame = f.admit(8 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units(58));
+    auto frame = f.admit(8 * kUnit);
     Builder b;
-    b.compute({{b.scratch(1 * KiB), W, kStageCompute}, {b.readback(2 * KiB), W, kStageCompute}});
+    b.compute({{b.scratch(1 * kUnit), W, kStageCompute}, {b.readback(2 * kUnit), W, kStageCompute}});
     auto r = f.record(frame, b.build());
     EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-    EXPECT_EQ(frame->reserved(), 10 * KiB);
-    EXPECT_EQ(f.d().frameBudget().used(), 10 * KiB);
-    auto other = f.admit(54 * KiB);
+    EXPECT_EQ(frame->reserved(), 10 * kUnit);
+    EXPECT_EQ(f.d().frameBudget().used(), 10 * kUnit);
+    auto other = f.admit(48 * kUnit);  // the budget whole
+    ASSERT_TRUE(other);
     Builder c;
-    c.compute({{c.scratch(1 * KiB), W, kStageCompute}, {c.texture(kTexStorage), W, kStageCompute}});
+    c.compute({{c.scratch(1 * kUnit), W, kStageCompute}, {c.texture(kTexStorage), W, kStageCompute}});
     auto r2 = f.d().record(frame, c.build());
     EXPECT_EQ(r2->state(), RecordingState::Refused);
     EXPECT_NE(r2->refusal().find("grow it"), std::string::npos) << r2->refusal();
@@ -12510,7 +12608,7 @@ TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
     frame->release();
     other->release();
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
-    EXPECT_EQ(f.t->framePool().bytes, 10 * KiB + 54 * KiB);
+    EXPECT_EQ(f.t->framePool().bytes, 10 * kUnit + 48 * kUnit);
 }
 
 // #504's held-chunk cases (FramePool.AnAdmissionsHeldChunksAreTrimmedOnceItEnds and
@@ -13785,12 +13883,12 @@ TEST(Delivery, DebtRide) {
 // does not keep; it takes the frame's readback chunk out of reuse, and keeps it charged to the frame's budget past the
 // frame's finish until the last drop, which answers a waiting admission.
 TEST(Delivery, AReadbackHoldKeepsItsChunkChargedAndUnreusedUntilItsDrop) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Builder b;
     const uint32_t rb = b.readback(4096);
     b.fill(rb);
     const PassGraph g = b.build();
-    auto frame = f.admit(0, 0, 8 * KiB);
+    auto frame = f.admit(0, 0, 8 * kUnit);
     auto r = f.record(frame, g);
     std::unique_ptr<ReadbackHold> hold, outside;
     uint64_t addressHeld = 0;
@@ -13820,10 +13918,10 @@ TEST(Delivery, AReadbackHoldKeepsItsChunkChargedAndUnreusedUntilItsDrop) {
     frame->release();
     frame.reset();
     EXPECT_EQ(std::to_integer<int>(hold->bytes()[100]), 0x5a) << "the held bytes changed";
-    EXPECT_EQ(f.d().frameBudget().used(), 8 * KiB) << "the held chunk stays charged past the frame's finish";
+    EXPECT_EQ(f.d().frameBudget().used(), 8 * kUnit) << "the held chunk stays charged past the frame's finish";
     // An admission that needs that room waits, and the drop (from another thread) answers it.
     Reservation big;
-    big.scratch = 60 * KiB;
+    big.scratch = 60 * kUnit;
     Admission a = f.d().admit(f.d().frameBudget(), big);
     ASSERT_FALSE(a.frame);
     ASSERT_FALSE(a.refused.never()) << a.what;
@@ -13948,18 +14046,18 @@ TEST(Delivery, ReadbackHoldsInTwoChunksAreTwoChargesWhicheverDropsFirst) {
 // first held, before the hold is granted: the hold's figure is the whole chunk from its first reading, the frame's
 // reservation has it, and it is what the budget counts after the frame's finish and credits at the drop.
 TEST(Delivery, AReadbackHoldOnALentChunkIsChargedTheWholeChunkFromItsGrant) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Budget& budget = f.d().frameBudget();
-    {  // the pool at its bound with two idle readback chunks, 48 and 16 KiB
-        auto big = f.admit(0, 0, 48 * KiB), small = f.admit(0, 0, 16 * KiB);
+    {  // the pool at its bound with two idle readback chunks, 48 and 16 units
+        auto big = f.admit(0, 0, 48 * kUnit), small = f.admit(0, 0, 16 * kUnit);
         ASSERT_TRUE(big && small);
         big->release(), small->release();
     }
-    auto frame = f.admit(0, 0, 8 * KiB);  // lent the 16 KiB chunk at the bound, charged 8 KiB
+    auto frame = f.admit(0, 0, 8 * kUnit);  // lent the 16-unit chunk at the bound, charged 8 units
     ASSERT_TRUE(frame);
-    ASSERT_EQ(frame->reserved(), 8 * KiB);
-    ASSERT_EQ(frame->held(), 16 * KiB) << "the frame was to be lent the idle 16 KiB chunk";
-    ASSERT_EQ(budget.used(), 8 * KiB);
+    ASSERT_EQ(frame->reserved(), 8 * kUnit);
+    ASSERT_EQ(frame->held(), 16 * kUnit) << "the frame was to be lent the idle 16-unit chunk";
+    ASSERT_EQ(budget.used(), 8 * kUnit);
     Builder b;
     const uint32_t rb = b.readback(256);
     b.fill(rb);
@@ -13975,13 +14073,13 @@ TEST(Delivery, AReadbackHoldOnALentChunkIsChargedTheWholeChunkFromItsGrant) {
     f.submitAll(r);
     f.t->completeAll();
     ASSERT_TRUE(h);
-    EXPECT_EQ(chargeInHook, 16 * KiB) << "the figure at the grant was not the whole chunk";
-    EXPECT_EQ(usedInHook, 16 * KiB) << "the rest was not charged before the hold was granted";
-    EXPECT_EQ(frame->reserved(), 16 * KiB) << "while the frame lives the charge is the frame's";
+    EXPECT_EQ(chargeInHook, 16 * kUnit) << "the figure at the grant was not the whole chunk";
+    EXPECT_EQ(usedInHook, 16 * kUnit) << "the rest was not charged before the hold was granted";
+    EXPECT_EQ(frame->reserved(), 16 * kUnit) << "while the frame lives the charge is the frame's";
     r.reset();
     frame->release();
     frame.reset();
-    EXPECT_EQ(h->chunkCharge(), 16 * KiB);
+    EXPECT_EQ(h->chunkCharge(), 16 * kUnit);
     EXPECT_EQ(budget.used(), h->chunkCharge());
     h.reset();
     EXPECT_EQ(budget.used(), 0u);
@@ -14029,26 +14127,26 @@ TEST(Delivery, AKeptSlotIsNotHeldAndADropBeforeTheFinishGivesTheChunkBack) {
 // use is under it; an admission waiting is called (a marked change), and its retry, now larger than the limit, is
 // answered never; a growth that is larger is refused.
 TEST(Delivery, ABudgetsLimitMovesUnderItsHolders) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Budget& fb = f.d().frameBudget();
-    ASSERT_EQ(fb.limit(), 64 * KiB);
-    auto held = f.admit(48 * KiB);
+    ASSERT_EQ(fb.limit(), 64 * kUnit);
+    auto held = f.admit(48 * kUnit);
     Reservation r32;
-    r32.scratch = 32 * KiB;
+    r32.scratch = 32 * kUnit;
     Admission w = f.d().admit(fb, r32);
     ASSERT_FALSE(w.frame || w.refused.never()) << w.what;
     std::atomic<int> raised{0};
     fb.whenRoom(w.refused.ticket(), [&] { ++raised; });
-    fb.setLimit(128 * KiB);  // a real return
+    fb.setLimit(128 * kUnit);  // a real return
     EXPECT_EQ(raised.load(), 1);
     Admission got = f.d().admit(fb, r32);
     ASSERT_TRUE(got.frame) << got.what;
     // Lowered under what is held: nothing revoked.
-    fb.setLimit(40 * KiB);
-    EXPECT_EQ(held->reserved(), 48 * KiB);
-    EXPECT_EQ(fb.used(), 80 * KiB);
+    fb.setLimit(40 * kUnit);
+    EXPECT_EQ(held->reserved(), 48 * kUnit);
+    EXPECT_EQ(fb.used(), 80 * kUnit);
     Reservation r8;
-    r8.scratch = 8 * KiB;
+    r8.scratch = 8 * kUnit;
     Admission small = f.d().admit(fb, r8);
     ASSERT_FALSE(small.frame || small.refused.never()) << "a new charge over the lowered limit: " << small.what;
     std::atomic<int> smallCalled{0};
@@ -14058,7 +14156,7 @@ TEST(Delivery, ABudgetsLimitMovesUnderItsHolders) {
     ASSERT_FALSE(bigger.frame || bigger.refused.never()) << bigger.what;
     std::atomic<int> biggerCalled{0};
     fb.whenRoom(bigger.refused.ticket(), [&] { ++biggerCalled; });
-    fb.setLimit(24 * KiB);
+    fb.setLimit(24 * kUnit);
     EXPECT_EQ(biggerCalled.load(), 1) << "an admission that can never fit was not answered";
     EXPECT_TRUE(f.d().admit(fb, r32).refused.never());
     // The lowered limit is a marked change: the small one is called too (by scope, gpu.h "Release", "Room"); its
@@ -14069,11 +14167,12 @@ TEST(Delivery, ABudgetsLimitMovesUnderItsHolders) {
     std::atomic<int> smallAgain{0};
     fb.whenRoom(small.refused.ticket(), [&] { ++smallAgain; });
     // A growth waiting that the lowered limit can never hold: refused.
-    fb.setLimit(128 * KiB);
+    fb.setLimit(128 * kUnit);
     EXPECT_EQ(smallAgain.load(), 1);
     std::atomic<int> growthAnswer{-1};
-    ASSERT_EQ(held->grow(0, 56 * KiB, [&](bool granted, const std::string&) { growthAnswer = granted; }), Grow::Waiting);
-    fb.setLimit(64 * KiB);
+    ASSERT_EQ(held->grow(0, 56 * kUnit, [&](bool granted, const std::string&) { growthAnswer = granted; }),
+              Grow::Waiting);
+    fb.setLimit(64 * kUnit);
     EXPECT_EQ(growthAnswer.load(), 0) << "a growth larger than the lowered limit was not refused";
     got.frame->release();
     held->release();
@@ -14113,10 +14212,10 @@ TEST(Delivery, AnOldSerialAnswersAsItselfInsideTheOnDoneOfTheSerialTakingItsSlot
     EXPECT_FALSE(completedInstead);
 }
 
-// A held readback, taken in the hook of a recording of `frame` (one 8 KiB readback slot, filled).
-std::unique_ptr<ReadbackHold> holdOne(Fixture& f, const std::shared_ptr<Frame>& frame) {
+// A held readback, taken in the hook of a recording of `frame` (one readback slot of `bytes`, filled).
+std::unique_ptr<ReadbackHold> holdOne(Fixture& f, const std::shared_ptr<Frame>& frame, uint64_t bytes = 8 * KiB) {
     Builder b;
-    const uint32_t rb = b.readback(8 * KiB);
+    const uint32_t rb = b.readback(bytes);
     b.fill(rb);
     const PassGraph g = b.build();
     auto r = f.record(frame, g);
@@ -14134,18 +14233,18 @@ uint64_t heldBytes(Fixture& f) {
 
 // Each held chunk is charged for itself, the whole chunk, until its own drop, whatever its size against the frame's
 // charge for it (a larger idle chunk served at the pool's bound) and whichever hold goes first. (The fix wave's finding
-// 2: the charges were spread over the held chunks at the frame's finish, so a lent 48 KiB chunk stayed held with
+// 2: the charges were spread over the held chunks at the frame's finish, so a lent 48-unit chunk stayed held with
 // nothing charged for it once the other hold was dropped.)
 TEST(Delivery, EachHeldReadbackChunkIsChargedForItselfUntilItsDrop) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Budget& budget = f.d().frameBudget();
-    {  // the pool at its bound with two idle readback chunks, 48 and 16 KiB
-        auto big = f.admit(0, 0, 48 * KiB), small = f.admit(0, 0, 16 * KiB);
+    {  // the pool at its bound with two idle readback chunks, 48 and 16 units
+        auto big = f.admit(0, 0, 48 * kUnit), small = f.admit(0, 0, 16 * kUnit);
         big->release(), small->release();
     }
-    ASSERT_EQ(f.t->framePool().idleBytes, 64 * KiB);
-    auto frame = f.admit(0, 0, 8 * KiB);
-    auto h1 = holdOne(f, frame), h2 = holdOne(f, frame);
+    ASSERT_EQ(f.t->framePool().idleBytes, 64 * kUnit);
+    auto frame = f.admit(0, 0, 8 * kUnit);
+    auto h1 = holdOne(f, frame, 8 * kUnit), h2 = holdOne(f, frame, 8 * kUnit);
     ASSERT_TRUE(h1 && h2);
     // Two chunks of one frame: two ids (ReadbackHold::chunk names the chunk, not the frame), each its own charge.
     EXPECT_NE(h1->chunk(), h2->chunk()) << "two held chunks of one frame shared an id";
@@ -14204,22 +14303,22 @@ TEST(Delivery, AChunkThatGoesIdleOverALoweredLimitIsFreedByTheReclaimStep) {
 // child budget too small for the whole chunk. The caller sees null, the readback keeps its default lifetime (readable
 // in the hook, empty after it), and nothing more is charged: the frame's finish gives back all it held.
 TEST(Delivery, AHoldWhoseLentChunkDoesNotFitIsRefusedAndChargesNothing) {
-    Fixture f;
+    Fixture f(DeviceClass::VulkanCore, units());
     Budget& root = f.d().frameBudget();
-    Budget* child = root.child("small", 16 * KiB);
+    Budget* child = root.child("small", 16 * kUnit);
     {
-        auto big = f.admit(0, 0, 48 * KiB);
+        auto big = f.admit(0, 0, 48 * kUnit);
         big->release();
     }
-    auto filler = f.admit(16 * KiB);  // the pool at its bound: the idle 48 KiB chunk and this frame's 16 KiB
+    auto filler = f.admit(16 * kUnit);  // the pool at its bound: the idle 48-unit chunk and this frame's 16 units
     Reservation rv;
-    rv.readback = 8 * KiB;
+    rv.readback = 8 * kUnit;
     Admission a = f.d().admit(*child, rv);
     ASSERT_TRUE(a.frame) << a.what;
-    EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "the 48 KiB chunk was not lent at the bound";
-    EXPECT_EQ(child->used(), 8 * KiB);
+    EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "the 48-unit chunk was not lent at the bound";
+    EXPECT_EQ(child->used(), 8 * kUnit);
     Builder b;
-    const uint32_t rb = b.readback(8 * KiB);
+    const uint32_t rb = b.readback(8 * kUnit);
     b.fill(rb);
     const PassGraph g = b.build();
     auto r = f.record(a.frame, g);
@@ -14236,14 +14335,14 @@ TEST(Delivery, AHoldWhoseLentChunkDoesNotFitIsRefusedAndChargesNothing) {
     EXPECT_TRUE(readableInHook);
     EXPECT_FALSE(h) << "a hold whose chunk's rest does not fit the child budget was given";
     EXPECT_TRUE(r->readback(rb).empty()) << "the default lifetime: empty after the hook";
-    EXPECT_EQ(child->used(), 8 * KiB) << "the refused hold charged something";
-    EXPECT_EQ(root.used(), 24 * KiB);
+    EXPECT_EQ(child->used(), 8 * kUnit) << "the refused hold charged something";
+    EXPECT_EQ(root.used(), 24 * kUnit);
     a.frame->release();
     a.frame.reset();
     r.reset();
     EXPECT_EQ(child->used(), 0u);
-    EXPECT_EQ(root.used(), 16 * KiB) << "only the filler's charge is left";
-    EXPECT_EQ(f.t->framePool().idleBytes, 48 * KiB) << "the lent chunk is idle again";
+    EXPECT_EQ(root.used(), 16 * kUnit) << "only the filler's charge is left";
+    EXPECT_EQ(f.t->framePool().idleBytes, 48 * kUnit) << "the lent chunk is idle again";
     filler->release();
 }
 
@@ -14260,35 +14359,33 @@ TEST(Delivery, AHoldWhoseLentChunkDoesNotFitIsRefusedAndChargesNothing) {
 // placement it is short a texture chunk, its growth waits, is granted as the budget gets room, and the graph places
 // with no record-time charge.
 TEST(Budget, AGrowthForAGraphCoversItsPlacementNotItsBytes) {
-    DeviceOptions o;
-    o.budgets.frame = 1 * MiB;
-    Fixture f(DeviceClass::VulkanCore, o);
-    Budget& b = *f.d().frameBudget().child("placement", 64 * KiB);
-    auto frame = f.d().admit(b, {16 * KiB, 0, 0, 0, {}}).frame;
-    auto filler = f.d().admit(b, {48 * KiB, 0, 0, 0, {}}).frame;
+    Fixture f(DeviceClass::VulkanCore, units(1024));
+    Budget& b = *f.d().frameBudget().child("placement", 64 * kUnit);
+    auto frame = f.d().admit(b, {16 * kUnit, 0, 0, 0, {}}).frame;
+    auto filler = f.d().admit(b, {48 * kUnit, 0, 0, 0, {}}).frame;
     ASSERT_TRUE(frame && filler);
-    ASSERT_EQ(b.used(), 64 * KiB);
+    ASSERT_EQ(b.used(), 64 * kUnit);
     Builder g;
     const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);  // 1 KiB
     g.compute({{t, W, kStageCompute}});
     const PassGraph graph = g.build();
-    // By the byte total it fits: the frame holds 16 KiB and uses none.
+    // By the byte total it fits: the frame holds 16 units and uses none.
     ASSERT_LE(f.d().need(graph).total(), frame->reserved() - frame->used());
     EXPECT_EQ(frame->shortfall(graph), 1 * KiB) << "a texture chunk of its footprint, beyond a slack of 0";
     std::vector<std::string> calls;
     EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string& why) { calls.push_back(ok ? "granted" : why); }),
               Grow::Waiting);
-    EXPECT_EQ(frame->reserved(), 16 * KiB);
+    EXPECT_EQ(frame->reserved(), 16 * kUnit);
     EXPECT_TRUE(calls.empty());
     filler->release();
     EXPECT_EQ(calls, (std::vector<std::string>{"granted"}));
-    EXPECT_EQ(frame->reserved(), 17 * KiB);
-    EXPECT_EQ(b.used(), 17 * KiB);
+    EXPECT_EQ(frame->reserved(), 16 * kUnit + 1 * KiB);
+    EXPECT_EQ(b.used(), 16 * kUnit + 1 * KiB);
     EXPECT_EQ(frame->shortfall(graph), 0u);
     auto r = f.record(frame, graph);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-    EXPECT_EQ(frame->reserved(), 17 * KiB) << "a record-time charge after a grant";
-    EXPECT_EQ(b.used(), 17 * KiB);
+    EXPECT_EQ(frame->reserved(), 16 * kUnit + 1 * KiB) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), 16 * kUnit + 1 * KiB);
 }
 
 // A graph that places as the frame is has a shortfall of 0, and its growth is granted at once with nothing charged,
@@ -14304,7 +14401,9 @@ TEST(Budget, AGraphThatPlacesHasNoShortfallAndItsGrowthChargesNothing) {
     const Reservation need = f.d().need(graph);
     Admission a = f.d().admit(f.d().frameBudget(), need);
     ASSERT_TRUE(a.frame) << a.what;
-    auto other = f.admit(64 * KiB - a.frame->reserved());
+    f.d().frameBudget().setLimit(a.frame->reserved() + 32 * KiB);
+    auto other = f.admit(32 * KiB);  // the budget whole
+    ASSERT_TRUE(other);
     ASSERT_EQ(other->grow(kWholeFrame, 1 * KiB, {}), Grow::Waiting);
     const uint64_t used = f.d().frameBudget().used(), reserved = a.frame->reserved();
     EXPECT_EQ(a.frame->shortfall(graph), 0u);
@@ -14354,12 +14453,12 @@ TEST(Budget, TwoKindsShortAtOnceAreGrantedInOneStep) {
 
 // Fragmentation: the frame's free scratch adds up to the slot, but no free range holds it.
 TEST(Budget, AShortfallSeesFragmentation) {
-    Fixture f;
-    auto frame = f.admit(8 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(8 * kUnit);
     {
-        Builder g1;  // four 2 KiB slots; the second and the fourth kept, the others returned when it is done
-        const uint32_t a = g1.scratch(2 * KiB), b = g1.scratch(2 * KiB);
-        const uint32_t c = g1.scratch(2 * KiB), d = g1.scratch(2 * KiB);
+        Builder g1;  // four 2-unit slots; the second and the fourth kept, the others returned when it is done
+        const uint32_t a = g1.scratch(2 * kUnit), b = g1.scratch(2 * kUnit);
+        const uint32_t c = g1.scratch(2 * kUnit), d = g1.scratch(2 * kUnit);
         g1.slot(b).kept = g1.slot(d).kept = true;
         g1.compute({{a, W, kStageCompute}, {b, W, kStageCompute}, {c, W, kStageCompute}, {d, W, kStageCompute}});
         auto r = f.record(frame, g1.build());
@@ -14367,59 +14466,60 @@ TEST(Budget, AShortfallSeesFragmentation) {
         f.submitAll(r);
         f.t->completeAll();
     }
-    ASSERT_EQ(frame->used(), 4 * KiB);
-    auto filler = f.admit(56 * KiB);
+    ASSERT_EQ(frame->used(), 4 * kUnit);
+    auto filler = f.admit(56 * kUnit);
     Builder g2;
-    const uint32_t s = g2.scratch(4 * KiB);
+    const uint32_t s = g2.scratch(4 * kUnit);
     g2.compute({{s, W, kStageCompute}});
     const PassGraph graph = g2.build();
     ASSERT_LE(f.d().need(graph).total(), frame->reserved() - frame->used()) << "by its bytes it fits";
-    EXPECT_EQ(frame->shortfall(graph), 4 * KiB);
+    EXPECT_EQ(frame->shortfall(graph), 4 * kUnit);
     // Recorded as it is, it is refused for a new chunk the full budget cannot hold, and the refusal names the figure.
     auto refused = f.record(frame, graph);
     ASSERT_EQ(refused->state(), RecordingState::Refused);
-    EXPECT_NE(refused->refusal().find("shortfall is 4096 bytes"), std::string::npos) << refused->refusal();
+    EXPECT_NE(refused->refusal().find("shortfall is " + std::to_string(4 * kUnit) + " bytes"), std::string::npos)
+        << refused->refusal();
     bool granted = false;
     EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
     filler->release();
     EXPECT_TRUE(granted);
-    EXPECT_EQ(frame->reserved(), 12 * KiB);
+    EXPECT_EQ(frame->reserved(), 12 * kUnit);
     // The filler's chunk went to its free for the open needs (the growth's room, the refused recording's chunk): the
     // pool has the room once the reclaim step completes it.
     f.d().reclaim();
     auto r = f.record(frame, graph);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-    EXPECT_EQ(frame->reserved(), 12 * KiB);
-    EXPECT_EQ(f.d().frameBudget().used(), 12 * KiB);
+    EXPECT_EQ(frame->reserved(), 12 * kUnit);
+    EXPECT_EQ(f.d().frameBudget().used(), 12 * kUnit);
 }
 
 // A served wait reruns its dry run under the serving hold: the frame's own recording, done meanwhile, returned the
 // memory the graph needed, and the growth is granted at the figure it has then (here none), not the one it waited
 // with.
 TEST(Budget, AServedGrowthForAGraphIsServedAtItsFigureThen) {
-    Fixture f;
-    auto frame = f.admit(8 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(8 * kUnit);
     Builder g1;
-    const uint32_t a = g1.scratch(8 * KiB);
+    const uint32_t a = g1.scratch(8 * kUnit);
     g1.compute({{a, W, kStageCompute}});
     auto first = f.record(frame, g1.build());
     ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
     f.submitAll(first);  // in flight: it holds the frame's scratch until it is done
-    auto filler = f.admit(56 * KiB);
+    auto filler = f.admit(56 * kUnit);
     Builder g2;
-    const uint32_t s = g2.scratch(8 * KiB);
+    const uint32_t s = g2.scratch(8 * kUnit);
     g2.compute({{s, W, kStageCompute}});
     const PassGraph graph = g2.build();
-    EXPECT_EQ(frame->shortfall(graph), 8 * KiB);
+    EXPECT_EQ(frame->shortfall(graph), 8 * kUnit);
     std::vector<bool> calls;
     EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
     f.t->completeAll();  // the first recording is done: its slot returns to the frame
     EXPECT_EQ(calls, (std::vector<bool>{true})) << "served as the frame's own memory came back";
-    EXPECT_EQ(frame->reserved(), 8 * KiB) << "served at the 8 KiB it waited with, not at its figure then";
-    EXPECT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    EXPECT_EQ(frame->reserved(), 8 * kUnit) << "served at the 8 units it waited with, not at its figure then";
+    EXPECT_EQ(f.d().frameBudget().used(), 64 * kUnit);
     auto r = f.record(frame, graph);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_EQ(frame->reserved(), 8 * kUnit);
     filler->release();
 }
 
@@ -14460,8 +14560,8 @@ TEST(Budget, TheBackstopsRefusalNamesTheShortfallAndOneGrowByItConverges) {
 // A readback hold dropped on a live frame makes its chunk usable again: a growth for a graph that fits that chunk, and
 // waits while it is held, is served by the drop alone, with nothing charged.
 TEST(Budget, ADroppedReadbackHoldServesAGrowthForAGraphThatFitsItsChunk) {
-    Fixture f;
-    auto frame = f.admit(0, 0, 8 * KiB);  // one readback chunk of 8 KiB
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(0, 0, 8 * kUnit);  // one readback chunk of 8 units
     std::unique_ptr<ReadbackHold> hold;
     {
         Builder g1;
@@ -14474,22 +14574,22 @@ TEST(Budget, ADroppedReadbackHoldServesAGrowthForAGraphThatFitsItsChunk) {
         f.t->completeAll();
         ASSERT_TRUE(hold);
     }
-    auto filler = f.admit(56 * KiB);
-    ASSERT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    auto filler = f.admit(56 * kUnit);
+    ASSERT_EQ(f.d().frameBudget().used(), 64 * kUnit);
     Builder g2;
-    const uint32_t rb = g2.readback(4 * KiB);
+    const uint32_t rb = g2.readback(4 * kUnit);
     g2.fill(rb);
     const PassGraph graph = g2.build();
-    ASSERT_EQ(frame->shortfall(graph), 4 * KiB) << "a held chunk takes nothing new";
+    ASSERT_EQ(frame->shortfall(graph), 4 * kUnit) << "a held chunk takes nothing new";
     std::vector<bool> calls;
     ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
     hold.reset();  // the frame lives: its chunk is its own again
     EXPECT_EQ(calls, (std::vector<bool>{true})) << "the drop did not serve the growth";
-    EXPECT_EQ(frame->reserved(), 8 * KiB);
-    EXPECT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    EXPECT_EQ(frame->reserved(), 8 * kUnit);
+    EXPECT_EQ(f.d().frameBudget().used(), 64 * kUnit);
     auto r = f.record(frame, graph);
     EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_EQ(frame->reserved(), 8 * kUnit);
     filler->release();
 }
 
@@ -14535,28 +14635,28 @@ TEST(Budget, AGrowthForAGraphsLeastFigureMaySitAtASizeClass) {
 // serve reports a grant for a frame that record() already refuses, even when one of its recordings gives back the
 // memory the graph needed.
 TEST(Budget, AReleasedFramesGrowthForAGraphIsRefusedNeverGranted) {
-    Fixture f;
-    auto frame = f.admit(16 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(16 * kUnit);
     std::vector<std::shared_ptr<Recording>> live;
     for (int i = 0; i < 2; ++i) {
         Builder g;
-        const uint32_t s = g.scratch(8 * KiB);
+        const uint32_t s = g.scratch(8 * kUnit);
         g.compute({{s, W, kStageCompute}});
         live.push_back(f.record(frame, g.build()));
         ASSERT_EQ(live.back()->state(), RecordingState::Recording) << live.back()->refusal();
         ASSERT_NE(f.submitAll(live.back()), 0u);
     }
-    auto filler = f.admit(48 * KiB);
+    auto filler = f.admit(48 * kUnit);
     Builder g;
-    const uint32_t s = g.scratch(8 * KiB);
+    const uint32_t s = g.scratch(8 * kUnit);
     g.compute({{s, W, kStageCompute}});
     const PassGraph graph = g.build();
-    ASSERT_EQ(frame->shortfall(graph), 8 * KiB);
+    ASSERT_EQ(frame->shortfall(graph), 8 * kUnit);
     std::vector<bool> calls;
     ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
     frame->release();
     EXPECT_EQ(calls, (std::vector<bool>{false})) << "not refused at the release";
-    ASSERT_TRUE(f.t->complete());  // the first recording is done: its 8 KiB return to the frame
+    ASSERT_TRUE(f.t->complete());  // the first recording is done: its 8 units return to the frame
     EXPECT_EQ(calls, (std::vector<bool>{false})) << "a released frame's growth was granted";
     f.t->completeAll();
     live.clear();
@@ -14567,28 +14667,28 @@ TEST(Budget, AReleasedFramesGrowthForAGraphIsRefusedNeverGranted) {
 // A graph that places as the frame is, asked for while the same frame's growth waits, is Granted with nothing charged,
 // and the waiting growth is left as it was: served later at its own figure.
 TEST(Budget, AGraphWithNoShortfallIsGrantedWhileItsFramesGrowthWaits) {
-    Fixture f;
-    auto frame = f.admit(8 * KiB);
-    auto filler = f.admit(56 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(8 * kUnit);
+    auto filler = f.admit(56 * kUnit);
     Builder big;
-    const uint32_t b = big.scratch(16 * KiB);
+    const uint32_t b = big.scratch(16 * kUnit);
     big.compute({{b, W, kStageCompute}});
     const PassGraph bigGraph = big.build();
     std::vector<bool> calls;
     ASSERT_EQ(frame->grow(bigGraph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
     Builder small;
-    const uint32_t s = small.scratch(4 * KiB);
+    const uint32_t s = small.scratch(4 * kUnit);
     small.compute({{s, W, kStageCompute}});
     const PassGraph smallGraph = small.build();
     ASSERT_EQ(frame->shortfall(smallGraph), 0u);
     bool called = false;
     EXPECT_EQ(frame->grow(smallGraph, [&](bool, const std::string&) { called = true; }), Grow::Granted);
     EXPECT_FALSE(called);
-    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_EQ(frame->reserved(), 8 * kUnit);
     EXPECT_TRUE(calls.empty()) << "the waiting growth was answered";
     filler->release();
     EXPECT_EQ(calls, (std::vector<bool>{true})) << "the waiting growth was not left as it was";
-    EXPECT_EQ(frame->reserved(), 24 * KiB);
+    EXPECT_EQ(frame->reserved(), 24 * kUnit);
 }
 
 // A record refused for placement and one refused for physical memory are told apart without reading the text: the
@@ -14601,9 +14701,9 @@ TEST(Budget, APlacementRefusalAndAPhysicalOneAreToldApartByKind) {
     const PassGraph graph = g.build();
     {
         // The budget is full: the new texture chunk is refused by the budget.
-        Fixture f;
-        auto frame = f.admit(16 * KiB);
-        auto filler = f.admit(48 * KiB);
+        Fixture f(DeviceClass::VulkanCore, units());
+        auto frame = f.admit(16 * kUnit);
+        auto filler = f.admit(48 * kUnit);
         auto r = f.record(frame, graph);
         ASSERT_EQ(r->state(), RecordingState::Refused);
         EXPECT_EQ(r->refusalKind(), RefusalKind::Placement) << r->refusal();
@@ -14614,23 +14714,23 @@ TEST(Budget, APlacementRefusalAndAPhysicalOneAreToldApartByKind) {
     {
         // The budget has room, but the pool is at its bound (the root's limit, an idle scratch chunk counted) and
         // holds no idle texture chunk: the device refuses the new chunk.
-        Fixture f;
-        auto frame = f.admit(16 * KiB);
-        auto filler = f.admit(40 * KiB);
-        f.admit(8 * KiB)->release();  // an idle 8 KiB scratch chunk: the pool holds 64 KiB
-        ASSERT_EQ(f.d().frameBudget().used(), 56 * KiB);
+        Fixture f(DeviceClass::VulkanCore, units());
+        auto frame = f.admit(16 * kUnit);
+        auto filler = f.admit(40 * kUnit);
+        f.admit(8 * kUnit)->release();  // an idle 8-unit scratch chunk: the pool holds 64 units
+        ASSERT_EQ(f.d().frameBudget().used(), 56 * kUnit);
         auto r = f.record(frame, graph);
         ASSERT_EQ(r->state(), RecordingState::Refused);
         EXPECT_EQ(r->refusalKind(), RefusalKind::Physical) << r->refusal();
         EXPECT_EQ(r->refusalShortfall(), 0u);
         EXPECT_EQ(r->refusal().find("shortfall"), std::string::npos) << r->refusal();
-        EXPECT_EQ(frame->reserved(), 16 * KiB) << "a physical refusal charged the budget";
+        EXPECT_EQ(frame->reserved(), 16 * kUnit) << "a physical refusal charged the budget";
         filler->release();
     }
     {
         // Not refused, and refused for a rule: None, and Other.
-        Fixture f;
-        auto frame = f.admit(16 * KiB);
+        Fixture f(DeviceClass::VulkanCore, units());
+        auto frame = f.admit(16 * kUnit);
         auto ok = f.record(frame, graph);
         EXPECT_EQ(ok->refusalKind(), RefusalKind::None);
         Builder bad;
@@ -14644,15 +14744,15 @@ TEST(Budget, APlacementRefusalAndAPhysicalOneAreToldApartByKind) {
 }
 
 // The named exception (gpu.h, Device::frameCharge): a range of the frame returned between a grant and its record can
-// change first fit. The frame's scratch holds holes of 3, 2, 3 and 4 KiB, the 1 KiB after the first held by a
-// recording in flight; a graph of 4, 1, 2, 2 and 3 KiB places in them as they are (a grant of 0). The recording then
-// completes, the first hole becomes 4 KiB, the 4 KiB slot takes it, and the 3 KiB slot finds no hole: the record ends
-// in the backstop's refusal with the new shortfall, and one more grow records.
+// change first fit. The frame's scratch holds holes of 3, 2, 3 and 4 units, the 1 unit after the first held by a
+// recording in flight; a graph of 4, 1, 2, 2 and 3 units places in them as they are (a grant of 0). The recording then
+// completes, the first hole becomes 4 units, the 4-unit slot takes it, and the 3-unit slot finds no hole: the record
+// ends in the backstop's refusal with the new shortfall, and one more grow records.
 TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
-    Fixture f;
-    auto frame = f.admit(16 * KiB);
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(16 * kUnit);
     // [a 3][x 1][k1 1][b 2][k2 1][c 3][k3 1][d 4] KiB: x and the k's kept.
-    const uint64_t sizes[] = {3 * KiB, 1 * KiB, 1 * KiB, 2 * KiB, 1 * KiB, 3 * KiB, 1 * KiB, 4 * KiB};
+    const uint64_t sizes[] = {3 * kUnit, 1 * kUnit, 1 * kUnit, 2 * kUnit, 1 * kUnit, 3 * kUnit, 1 * kUnit, 4 * kUnit};
     const bool keep[] = {false, true, true, false, true, false, true, false};
     Builder g1;
     for (uint32_t i = 0; i < 8; ++i) {
@@ -14662,7 +14762,7 @@ TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
     auto r1 = f.record(frame, g1.build());
     ASSERT_EQ(r1->state(), RecordingState::Recording) << r1->refusal();
     f.submitAll(r1);
-    f.t->completeAll();  // a, b, c and d return: holes of 3, 2, 3 and 4 KiB
+    f.t->completeAll();  // a, b, c and d return: holes of 3, 2, 3 and 4 units
     // A recording that carries x without keeping it, and keeps the k's: in flight, it holds x.
     Builder g2;
     for (const uint32_t i : {1u, 2u, 4u, 6u}) {
@@ -14673,19 +14773,20 @@ TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
     auto r2 = f.record(frame, g2.build());
     ASSERT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
     f.submitAll(r2);
-    auto filler = f.admit(48 * KiB);
+    auto filler = f.admit(48 * kUnit);
     Builder g3;
-    for (const uint64_t bytes : {4 * KiB, 1 * KiB, 2 * KiB, 2 * KiB, 3 * KiB})
+    for (const uint64_t bytes : {4 * kUnit, 1 * kUnit, 2 * kUnit, 2 * kUnit, 3 * kUnit})
         g3.compute({{g3.scratch(bytes), W, kStageCompute}});
     const PassGraph graph = g3.build();
     ASSERT_EQ(frame->shortfall(graph), 0u);
     ASSERT_EQ(frame->grow(graph, {}), Grow::Granted);
-    f.t->completeAll();  // the second recording is done: x returns, and the first hole is 4 KiB
+    f.t->completeAll();  // the second recording is done: x returns, and the first hole is 4 units
     auto refused = f.record(frame, graph);
     ASSERT_EQ(refused->state(), RecordingState::Refused);
     EXPECT_EQ(refused->refusalKind(), RefusalKind::Placement) << refused->refusal();
-    EXPECT_EQ(refused->refusalShortfall(), 3 * KiB) << refused->refusal();
-    EXPECT_NE(refused->refusal().find("shortfall is 3072 bytes"), std::string::npos) << refused->refusal();
+    EXPECT_EQ(refused->refusalShortfall(), 3 * kUnit) << refused->refusal();
+    EXPECT_NE(refused->refusal().find("shortfall is " + std::to_string(3 * kUnit) + " bytes"), std::string::npos)
+        << refused->refusal();
     bool granted = false;
     ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
     filler->release();
@@ -14693,8 +14794,8 @@ TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
     f.d().reclaim();  // the filler's chunk went to its free for the open needs: the room is the pool's once it is done
     auto r = f.record(frame, graph);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-    EXPECT_EQ(frame->reserved(), 19 * KiB);
-    EXPECT_EQ(f.d().frameBudget().used(), 19 * KiB);
+    EXPECT_EQ(frame->reserved(), 19 * kUnit);
+    EXPECT_EQ(f.d().frameBudget().used(), 19 * kUnit);
 }
 
 // The walk to the least figure is bounded by the figure at which every new chunk takes its size class, not by a count

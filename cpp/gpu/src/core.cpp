@@ -5754,14 +5754,9 @@ void DeviceImpl::retireImagesOf(uint64_t chunk, std::vector<Retired>& out) {
 
 // ---- Staging --------------------------------------------------------------------------------------------------------
 
-// Few sizes, so that the copies of a steady loop find theirs: powers of two from 64 KiB to 1 MiB, then the frame
-// pool's eight sizes per doubling (at most 12.5% over).
+// Few sizes, so that the copies of a steady loop find theirs: the frame pool's, from 64 KiB.
 uint64_t DeviceImpl::stagingClass(uint64_t bytes) {
-    const uint64_t b = alignUp(std::max<uint64_t>(bytes, 1));
-    if (b > framepool::kExactUpTo) return framepool::chunkSize(b);
-    uint64_t c = uint64_t(64) << 10;
-    while (c < b) c <<= 1;
-    return c;
+    return framepool::chunkSize(std::max<uint64_t>(bytes, uint64_t(64) << 10));
 }
 
 bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {

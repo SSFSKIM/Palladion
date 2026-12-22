@@ -399,7 +399,7 @@ class Tally {
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
 struct UnitSpec {
-  std::uint64_t bytes = 0;     // what admitting its reservation charges the budget (the engine's frameCharge); a unit
+  std::uint64_t bytes = 0;     // what admitting its reservation charges the budget (Device::frameCharge); a unit
                                // that continues a frame: the growth it needs, charged exactly (0: none)
   std::uint32_t segments = 1;  // all submitted in one call (S3)
   std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)

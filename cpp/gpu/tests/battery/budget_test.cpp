@@ -527,7 +527,7 @@ TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress
 constexpr uint64_t kKiB = 1024, kMiB = kKiB * kKiB;
 
 // The reservations whose figure the cases check, each admitted on a fresh child budget: the figure must be what the
-// budget and the frame are charged, part by part across the frame pool's exact sizes and its 12.5% steps.
+// budget and the frame are charged, part by part across the frame pool's powers of two and its 12.5% steps.
 std::vector<std::pair<std::string, Reservation>> chargeTable() {
     std::vector<std::pair<std::string, Reservation>> t;
     auto add = [&](std::string name, uint64_t scratch, uint64_t stream, uint64_t readback, uint64_t textures) {
@@ -537,7 +537,7 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     };
     add("no parts", 0, 0, 0, 0);
     add("one byte", 1, 0, 0, 0);
-    add("exact sizes at or under 1 MiB", 256, 1000, 64 * kKiB + 1, 1 * kMiB);
+    add("powers of two at or under 1 MiB", 256, 1000, 64 * kKiB + 1, 1 * kMiB);
     add("1 MiB + 1", 1 * kMiB + 1, 0, 0, 0);
     add("each side of 1 MiB + 128 KiB", 1 * kMiB + 128 * kKiB, 1 * kMiB + 128 * kKiB + 1, 0, 0);
     add("each side of 2 MiB", 2 * kMiB - 1, 2 * kMiB, 2 * kMiB + 1, 0);
