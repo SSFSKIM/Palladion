@@ -194,8 +194,9 @@ def _apart(side, points, line) -> float:
 
 
 def check_fill(curve, compiler) -> None:
-    """Refuses a filled curve whose formula jumps (`where`, `mod`, `floor`, a `clip`, which is two of the first) where the curve does not:
-    the engine breaks it there, and each piece is filled between its own ends."""
+    """Refuses a filled curve whose formula jumps where the curve does not (`where`, `mod`, `floor`, or
+    `clip`, which is two of the first): the engine breaks it there, and each piece is filled between its
+    own ends."""
     node = curve.node
     shown = node.base("fill_opacity")
     if not node.clips("fill_opacity") and not isinstance(shown, Expr) and not shown > 0:
@@ -237,8 +238,8 @@ def check_fill(curve, compiler) -> None:
             made = getattr(node, "site", None)
             raise ValueError(
                 f"{type(curve).__name__}{f' (made at {made[0]}:{made[1]})' if made else ''}: its formula jumps at "
-                f"t = {round(float(low[0]), 6) + 0.:g} (where, mod, floor, clip), though the curve goes on there, so it is drawn in pieces and each "
-                "is filled between its own ends. Fill under a plotted curve with ax.get_area(graph); or write the formula "
+                f"t = {round(float(low[0]), 6) + 0.:g} (where, mod, floor, clip), though the curve goes on there, so it is "
+                "drawn in pieces and each is filled between its own ends. Fill under a plotted curve with ax.get_area(graph); or write the formula "
                 "without the jump, with abs, expr.minimum(a, b) and expr.maximum(a, b)")
 
 

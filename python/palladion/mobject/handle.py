@@ -1005,6 +1005,7 @@ _RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "strok
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",
+                "place": "place_in(area)",  # `area.place(mob)`
                 "width": "set_width(...)", "height": "set_height(...)", "depth": "set_depth(...)"}
 
 

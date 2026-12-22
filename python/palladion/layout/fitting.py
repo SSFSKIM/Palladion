@@ -878,11 +878,14 @@ def refuse_misfits(handles) -> None:
         if (m := h.__dict__.get("_area_misfit")) is not None:
             found[m] = None
         stack += [h.__dict__.get("_equation"), *(r() for r in h._parents.values())]
-    if not found:
-        return
+    if found:
+        raise misfit_error(sorted(found, key=lambda m: m.site))
+
+
+def misfit_error(misfits: list, more=()):
+    """The report of what did not fit, and `more` lines of it."""
     from palladion.ir.diagnostics import DiagnosticError
 
-    misfits = sorted(found, key=lambda m: m.site)
     several = len(misfits) > 1
     alike = Counter((m.site, m.message) for m in misfits)
     lines = [f"{len(misfits)} object{'s do' if several else ' does'} not fit {'their areas' if several else 'its area'}."]
@@ -891,7 +894,7 @@ def refuse_misfits(handles) -> None:
         mine = [m for m in misfits if m.area == area]
         if all(m.needs is not None for m in mine):
             lines.append(f"  Everything placed there fits with `{mine[0].call.format(min(m.needs for m in mine))}`.")
-    raise DiagnosticError("AREA_MISFIT", "\n".join(lines) + "\n ", *misfits[0].site)
+    return DiagnosticError("AREA_MISFIT", "\n".join([*lines, *more]) + "\n ", *misfits[0].site)
 
 
 __all__ = ["AreaFitWarning", "Misfit", "SMALLEST", "place", "refuse_misfits"]

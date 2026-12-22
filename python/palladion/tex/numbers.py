@@ -87,6 +87,7 @@ from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.typeset import _restore, _snapshot
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
+from palladion.mobject.copying import UNSEEN
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import is_taken, is_view, settling, take_with
 from palladion.mobject.membership import owner_of
@@ -480,7 +481,7 @@ class DecimalNumber(SingleStringMathTex):
         return super().select_term(term, occurrence)
 
     def _copy_refusal(self) -> str | None:
-        if self.__dict__.get("_follow") is not None:
+        if self.__dict__.get("_follow") is not None and not UNSEEN.get():
             return (f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
                     "so an animation of the original's value would move the copy's digits too")
         return None

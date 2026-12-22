@@ -49,6 +49,7 @@ import copy
 import itertools
 import numbers
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
@@ -103,8 +104,10 @@ NODE_ONLY = frozenset((
     "rotate_about_origin", "flip", "stretch", "stretch_about_point", "apply_matrix", "rescale_to_fit",
     "scale_to_fit_width", "scale_to_fit_height", "scale_to_fit_depth", "stretch_to_fit_width",
     "stretch_to_fit_height", "stretch_to_fit_depth", "set_width", "set_height", "set_depth", "match_dim_size",
-    "match_width", "match_height", "match_depth", "replace", "surround"))
+    "match_width", "match_height", "match_depth", "replace", "surround", "place_in"))
 _TOL = 1e-12
+# What `place_in` found where a chain was written, for its calls recorded again (`_replay_views`).
+PLACED_AGAIN: ContextVar = ContextVar("palladion_place_in_again", default=())
 # A surface's fill is its material's (`StyleMixin._set_material`): the paint's name -> the node's property.
 MATERIAL_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
 
@@ -181,8 +184,12 @@ class AnimationBuilder(Animation):
 
         real = operand(self.mobject)
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
-        for name, args, kwargs in self._calls:
-            getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
+        token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
+        try:
+            for name, args, kwargs in self._calls:
+                getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
+        finally:
+            PLACED_AGAIN.reset(token)
         self._views = replay._views
         self._views.builder = self
         self._ends_nodes = replay._ends_nodes
@@ -425,6 +432,9 @@ class AnimationBuilder(Animation):
             _resolve_family(self._views.view(real))
             self._order = [m._real for m in self._views.view(real).family_members_with_points()
                            if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
+        if name == "place" and not hasattr(type(real), name):
+            raise AttributeError(f"`.animate.place(...)` of {real!r}: in motion `area.place(mob)` is "
+                                 "`mob.animate.place_in(area)`", name=name, obj=self)
         method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
         if not callable(method):
             raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method: call one of its "
@@ -1467,6 +1477,13 @@ class _View:
             m._affine_own(*m._affine_in(lambda points: points, L, about, local_pivot=local_pivot))
         return self
 
+    def place_in(self, area, align=C.UL, *, breaks=None):
+        """What `area.place(mob, align)` does at rest, in motion (`layout.moving_in`)."""
+        from palladion.layout.moving_in import record
+
+        record(self, area, align, breaks)
+        return self
+
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None):
         """Manim's flip under `.animate` interpolates the points along chords: a flip about an
         axis in the plane along x or y is a stretch by -1 across both other axes (z too, which
@@ -1913,7 +1930,7 @@ class _LiveView(_View):
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
-    put_start_and_end_on = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
+    put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
