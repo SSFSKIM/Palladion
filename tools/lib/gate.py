@@ -1600,7 +1600,8 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
     (take_slot_unheld); a hold that cannot be read refuses it (`held["refused"]`), and so does
     one taken after the slot, while the node settled or waited out a foreign job."""
     now = now or gate_announce.utcnow
-    who = machine_queue.Who(run_id, entries[0].name if entries else "node", sum(e.timeout for e in entries), landing)
+    who = machine_queue.Who(run_id, entries[0].name if entries else "node", sum(e.timeout for e in entries), landing,
+                            timed=any(e.timed for e in entries))
     slot, unheld = take_slot_unheld(spec, who, say)
     ann = None
     held: dict = {"refused": unheld} if unheld else {}

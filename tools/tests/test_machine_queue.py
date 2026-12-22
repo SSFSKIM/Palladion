@@ -85,6 +85,29 @@ def test_waiters_start_in_order_of_arrival_and_a_landing_before_them(tmp_path):
     assert q.waiting() == [] and q.running() == []
 
 
+def test_a_short_job_takes_the_next_gap_and_the_next_short_one_waits_for_a_long(tmp_path, clock):
+    q = queue(tmp_path, clock)
+    short = lambda run, **kw: mq.Who(run, "j", mq.SHORT_MIN, arrived=clock.now(), **kw)  # noqa: E731
+    with q.ticket(who(clock, "long")) as long:
+        clock.sleep(5)
+        with q.ticket(who(clock, "land", landing=True)) as land, q.ticket(short("s"), q.goes_first(short("s"))) as s:
+            assert q.waiting(s) == [land, s, long]
+        assert not q.goes_first(short("s", timed=True)) and not q.goes_first(short("s", landing=True))
+        assert not q.goes_first(who(clock, "s", limit=mq.SHORT_MIN + 1))
+        q.take(short("one"), quiet).close()
+        assert not q.goes_first(short("two"))
+    # a second one has only its place by arrival until a while after the first, and then moves up
+    order = []
+    held = q.try_slot(who(clock, "busy"))
+    with q.ticket(who(clock, "long")) as long:
+        clock.sleep(1)
+        clock.at(10, lambda: order.append([n == long for n in q.waiting()]))
+        clock.at(mq.SHORT_GAP_S + 5, lambda: (order.append([n == long for n in q.waiting()]), held.close()))
+        os.utime(q.q / long, (clock.now() + 60,) * 2)
+        q.take(short("two"), quiet).close()
+    assert order == [[True, False], [False, True]]
+
+
 def test_a_dead_waiter_blocks_nobody(tmp_path):
     q = mq.Queue(tmp_path / "slots")
     p = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path\n"
