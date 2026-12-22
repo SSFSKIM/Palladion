@@ -162,15 +162,8 @@ void World::absorb(std::vector<Effect>& out) {
           if (!fresh && it->second != mine && violation.empty())
             violation = "placement: frame " + std::to_string(e.frame) + " has two placements open at once";
         }
-        if (e.kind == Effect::Kind::Describe) {
-          // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
-          Event d;
-          d.kind = Event::Kind::Described;
-          d.stream = e.stream;
-          d.pos = e.pos;
-          d.job = e.job;
-          d.ranges = positionPlan(e.job, e.pos).ranges;
-          post(d);
+        if (e.kind == Effect::Kind::Describe && !cfg.describesApart) {
+          postDescription(e);
           break;
         }
         pool.push_back(std::move(e));
@@ -1524,20 +1517,31 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
   }
 }
 
+void World::postDescription(const Effect& e) {
+  const PositionPlan& p = positionPlan(e.job, e.pos);
+  Event d;
+  d.kind = Event::Kind::Described;
+  d.stream = e.stream;
+  d.pos = e.pos;
+  d.job = e.job;
+  if (p.refusesDescription) {  // Engine::failJob
+    guards[e.job].stopped = true;
+    d.kind = Event::Kind::Fail;
+    d.value = std::uint64_t(Failure::Instantiation);
+    d.text = "position " + std::to_string(e.pos) + ": refused";
+  } else if (p.repeats) {
+    d.flag = true;
+  } else {
+    d.ranges = p.ranges;
+  }
+  post(d);
+}
+
 void World::execPool(Core& core, const Effect& e) {
   switch (e.kind) {
     case Effect::Kind::Guard:
     case Effect::Kind::Stop: applyGuard(e); return;  // the mutant StopOutsideLock's writes, in no order
-    case Effect::Kind::Describe: {
-      Event d;
-      d.kind = Event::Kind::Described;
-      d.stream = e.stream;
-      d.pos = e.pos;
-      d.job = e.job;
-      d.ranges = positionPlan(e.job, e.pos).ranges;
-      post(d);
-      break;
-    }
+    case Effect::Kind::Describe: postDescription(e); break;
     case Effect::Kind::Instantiate:
     case Effect::Kind::Retry: {
       Event d;
@@ -1552,6 +1556,7 @@ void World::execPool(Core& core, const Effect& e) {
       if (e.lastAsk) ++witness_.lastAsks;
       else notLastAsks.insert(e.att);
       const PositionPlan& pp = positionPlan(e.job, e.pos);
+      if (pp.repeats && violation.empty()) violation = "chain: position " + std::to_string(e.pos) + ", a repeat, got an attempt";
       Inst inst;
       ProductWalk state;
       state.epoch = e.req;
@@ -2258,7 +2263,14 @@ void World::execStream(Core& core, const Effect& e) {
         g.committed.insert(p);
         // ---- The invariants that judge a commit ----
         std::uint32_t done = 0;
-        for (const Commit& k : commits) done += k.job == e.job && k.stream == e.stream;
+        for (const Commit& k : commits)
+          if (k.job == e.job && k.stream == e.stream) done += k.count;
+        std::uint32_t chain = 1;
+        const auto& plans = jobPlan(e.job).positions;
+        while (e.pos + chain < plans.size() && plans[e.pos + chain].repeats) ++chain;
+        if (e.count != chain)
+          violation = "chain: position " + std::to_string(e.pos) + " committed for " + std::to_string(e.count) + " of its " +
+                      std::to_string(chain) + " frames";
         if (done != e.pos) violation = "order: position " + std::to_string(e.pos) + " committed after " + std::to_string(done);
         for (const Incident& inc : incidents) {
           if (inc.owners.count(e.job) && (!inc.idle || inc.ownersKnown))
@@ -2327,7 +2339,7 @@ void World::execStream(Core& core, const Effect& e) {
           if (q.kind == Effect::Kind::Guard && q.flag && q.att == e.att) ++witness_.cancelledButCommitted;
           if (q.kind == Effect::Kind::Stop && q.job == e.job) ++witness_.stoppedButCommitted;
         }
-        commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
+        commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps, e.count});
         ++witness_.commits;
         if (!positionPlan(e.job, e.pos).frame.outputs.empty() && !keepsOutput(e.att))
           violation = "output: a commit with no readback hold of its output";
@@ -2789,11 +2801,18 @@ void World::apply(Core& core, const Action& a) {
         }
       }
       if (cfg.core.mastersAhead) editStep(core, e, out);
+      if (e.kind == Event::Kind::Described && e.flag) repeatsHeard.insert({e.stream, e.pos});
+      windowStep(core, out);
       if (cfg.core.firstAlone && violation.empty())
         for (const Effect& x : out) {
           if (x.kind != Effect::Kind::Describe) continue;
           const auto [head, phase, rounds] = core.head(x.stream);
           std::uint32_t& begun = begunTo[x.stream];
+          // The one after the first's chain ends it: described once the GPU has the first, and no beginning of the window.
+          std::uint32_t next = 1;
+          while (repeatsHeard.contains({x.stream, next})) ++next;
+          if (!head && !begun && x.pos == next && phase == Phase::Submitted &&
+              jobPlan(x.job).spec.streams.front().repeats) continue;
           if (x.pos && !head && !begun && rounds < 2 && (phase < Phase::Final || phase > Phase::Committed)) {
             violation = "window: position " + std::to_string(x.pos) + " begins before the first of its stream is judged";
             break;
@@ -3416,6 +3435,28 @@ unsigned World::mode(const Ticket& t) const {
   return (exact ? 16u : cold ? 8u : 0u) + (t.frame && !t.growth ? 4u : 0u) + correction;
 }
 
+// Where positions repeat: each place of the window is asked for. A position known to repeat the one before takes none.
+void World::windowStep(const Core& core, const std::vector<Effect>& out) {
+  if (cfg.core.firstAlone || cfg.core.conservative) return;
+  for (const Effect& x : out)
+    if (x.kind == Effect::Kind::Describe) begunTo[x.stream] = std::max(begunTo[x.stream], x.pos);
+  if (!violation.empty()) return;
+  for (const JobPlan& jp : cfg.jobs) {
+    const JobId j = jp.spec.id;
+    const bool repeats = std::ranges::any_of(jp.spec.streams, &StreamSpec::repeats);
+    if (!repeats || !guards[j].current.size() || core.failure(j) != Failure::None || core.jobDone(j)) continue;
+    for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s) {
+      const std::uint32_t stream = streamOfJob(j) + s;
+      std::uint32_t places = 0;
+      for (std::uint32_t p = core.committed(j, s); p < jp.spec.streams[s].positions && places < jp.spec.window; ++p) {
+        if (repeatsHeard.contains({stream, p})) continue;
+        ++places;
+        if (begunTo[stream] < p) violation = "window: position " + std::to_string(p) + " has a place in it and is not asked for";
+      }
+    }
+  }
+}
+
 void World::observeWait(const Core& core, const Event& e) {
   const bool product = e.kind == Event::Kind::Instantiated && e.answer == Answer::Wait;
   const bool admit = e.kind == Event::Kind::Admitted && e.answer == Answer::Wait;
@@ -3546,7 +3587,8 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
     const auto& a = core.attemptRecords().at(id);
     if (p == Phase::Eligible) {
       for (auto i = core.committed(a.job, a.stream); i < a.pos; ++i)
-        if (const auto pred = core.current(a.job, a.stream, i); !pred || !self(self, pred)) return done(false);
+        if (positionPlan(a.job, i).repeats) continue;
+        else if (const auto pred = core.current(a.job, a.stream, i); !pred || !self(self, pred)) return done(false);
       return done(true);
     }
     if (p == Phase::Candidate || p == Phase::Instantiating) return done(false);
@@ -3822,7 +3864,9 @@ std::string World::checkFinal(const Core& core) const {
             return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
                    " is recorded as committed by an attempt of job " +
                    std::to_string(core.attemptRecords().at(r.by).job) + " (position keys collided)";
-          if (!r.gpuDoneNs || !r.commitNs || !r.sinkDoneNs)
+          if (jp.positions[p].repeats) {
+            if (r.source != Source::Repeat) return "record: position " + std::to_string(p) + " is not recorded as a repeat";
+          } else if (!r.gpuDoneNs || !r.commitNs || !r.sinkDoneNs)
             return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
                    ": its GPU completion, commit and sink completion are not all recorded (" +
                    std::to_string(r.gpuDoneNs) + ", " + std::to_string(r.commitNs) + ", " +
@@ -3843,6 +3887,10 @@ std::string World::checkFinal(const Core& core) const {
         if (!cfg.refuseHolds) return "progress: a job failed by a hold's refusal: " + core.failureText(j);
         break;
       case Failure::Cancelled: break;
+      case Failure::Instantiation:
+        if (std::ranges::none_of(jp.positions, &PositionPlan::refusesDescription))
+          return "progress: a job failed at a description: " + core.failureText(j);
+        break;
       default: return std::string("progress: a job failed by ") + name(f) + ": " + core.failureText(j);
     }
     // A stopped job at quiescence: each attempt that won a commit delivered its position (Delivered: every event has
@@ -3853,7 +3901,7 @@ std::string World::checkFinal(const Core& core) const {
         for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
           const Commit* won = nullptr;
           for (const Commit& c : commits)
-            if (c.job == j && c.stream == streamOfJob(j) + s && c.pos == p) won = &c;
+            if (c.job == j && c.stream == streamOfJob(j) + s && c.covers(p)) won = &c;
           const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
           const std::string which = "stopped: position " + std::to_string(p) + " of job " + std::to_string(j);
           if (won) {
@@ -4021,6 +4069,7 @@ static void digestEffect(const Effect& e, std::vector<std::uint64_t>& w, std::ve
   w.push_back(e.frame ^ e.range << 20);
   w.push_back(e.value);
   w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
+  if (e.count > 1) w.push_back(e.count ^ 0x5a22000000000000ull);
   for (const Effect::Entry& en : e.entries) w.push_back(std::uint64_t(en.att) << 32 | en.unit << 16 | en.round);
 }
 

@@ -179,6 +179,9 @@ const char* name(Mutation m) {
     case Mutation::CreationUnreported: return "creation-unreported";
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
     case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
+    case Mutation::CommitBeforeChainEnds: return "commit-before-chain-ends";
+    case Mutation::ChainEndNotAsked: return "chain-end-not-asked";
+    case Mutation::RepeatTakesPlace: return "repeat-takes-place";
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
@@ -1099,7 +1102,17 @@ std::string Core::indexFault() const {
     if (!streams_[s].finished) streams.insert(s);
     std::uint32_t committed = 0;
     for (const Position& p : streams_[s].positions) committed += p.committed;
-    if (committed != streams_[s].committed) return "the committed positions of stream " + std::to_string(s);
+    const Stream& st = streams_[s];
+    if (committed != st.committed) return "the committed positions of stream " + std::to_string(s);
+    std::vector<std::uint32_t> ahead;
+    std::uint32_t end = st.head;
+    for (; end < st.positions.size(); ++end) {
+      if (st.positions[end].repeats) continue;
+      if (ahead.size() == jobs_.at(st.job).spec.window) break;
+      ahead.push_back(end);
+    }
+    if ((ahead != st.ahead || end != st.end) && config_.mutation != Mutation::RepeatTakesPlace)
+      return "the window of stream " + std::to_string(s);
   }
   for (const auto& [id, r] : ranges_) {
     using S = Range::State;
@@ -1497,6 +1510,7 @@ void Core::onAddJob(const Event& e) {
     st.job = e.spec.id;
     st.index = s;
     st.positions.resize(e.spec.streams[s].positions);
+    st.repeats = e.spec.streams[s].repeats;
     st.ring = e.spec.streams[s].ring;
     st.surfaces.assign(st.ring, Stream::Surf::Free);
     st.surfaceOwner.assign(st.ring, 0);
@@ -1504,7 +1518,8 @@ void Core::onAddJob(const Event& e) {
     openStreams_.insert(std::uint32_t(streams_.size()));
     streams_.push_back(std::move(st));
   }
-  jobs_[e.spec.id] = std::move(j);
+  Job& added = jobs_[e.spec.id] = std::move(j);
+  for (const std::uint32_t s : added.streams) fillWindow(streams_[s]);
   openJobs_.insert(e.spec.id);
 }
 
@@ -1526,14 +1541,36 @@ void Core::onCancel(const Event& e) {
 
 void Core::onDescribed(const Event& e) {
   if (e.stream >= streams_.size()) return;
-  Position& p = streams_[e.stream].positions[e.pos];
+  Stream& st = streams_[e.stream];
+  Position& p = st.positions[e.pos];
   p.describing = false;
   p.described = true;
   p.ranges = e.ranges;
-  if (jobs_.at(streams_[e.stream].job).spec.cls == Class::Master)
+  if (jobs_.at(st.job).spec.cls == Class::Master)
     for (const RangeNeed& n : e.ranges) masterRanges_.insert(n.id);
-  posRecords_[positionKey(streams_[e.stream].job, streams_[e.stream].index, e.pos)].stages.push_back(
-      StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
+  PositionRecord& pr = posRecords_[positionKey(st.job, st.index, e.pos)];
+  pr.stages.push_back(StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
+  if (!e.flag) return;
+  p.repeats = true;
+  pr.source = Source::Repeat;
+  std::erase(st.ahead, e.pos);
+  fillWindow(st);
+}
+
+void Core::fillWindow(Stream& st) {
+  std::size_t places = jobs_.at(st.job).spec.window;
+  if (config_.mutation == Mutation::RepeatTakesPlace && !st.ahead.empty())
+    places -= std::min(places - 1, std::size_t(st.end - st.ahead.front()) - st.ahead.size());
+  for (; st.end < st.positions.size(); ++st.end) {
+    if (st.positions[st.end].repeats) continue;
+    if (st.ahead.size() >= places) return;
+    st.ahead.push_back(st.end);
+  }
+}
+
+bool Core::chainKnown(const Stream& st) const {
+  const std::uint32_t next = st.next();
+  return !st.repeats || next >= st.positions.size() || st.positions[next].described;
 }
 
 // A takeover can precede the worker answer, race its Room, or come
@@ -2452,7 +2489,7 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
   // Its round holds all it takes: its next need is its stream's next position's, at the loop's forecast (its own
   // instantiated round; else what the capacity table learned for it, at least the winner's own round, the frame its
   // stream makes). None after the stream's last position: the winner's end re-evaluates.
-  const std::uint32_t next = wh->second + 1;
+  const std::uint32_t next = st.next();
   if (next >= st.positions.size()) return 0;
   const Position& np = st.positions[next];
   if (at) *at = {wh->first, next};
@@ -3901,7 +3938,18 @@ void Core::onCommitted(const Event& e) {
         kill(*b, Death::Superseded);
       }
     p.current = pd.att;
-    while (st.head < st.positions.size() && st.positions[st.head].committed) ++st.head;
+    // Those that repeat it are committed with it: how many was settled before the commit was sent.
+    const std::uint32_t next = st.next();
+    for (std::uint32_t r = pos + 1; r < next; ++r) {
+      st.positions[r].committed = true;
+      ++st.committed;
+      PositionRecord& rr = posRecords_[positionKey(st.job, st.index, r)];
+      rr.end = End::Committed;
+      rr.by = pd.att;
+    }
+    st.head = next;
+    st.ahead.erase(st.ahead.begin());
+    fillWindow(st);
     orderStands_ = false;
     if (a) {
       a->phase = Phase::Committed;
@@ -3967,6 +4015,11 @@ void Core::onDelivered(const Event& e) {
   if (config_.mutation == Mutation::LostDeliveredOnStop && jobs_.at(r.job).stopped) return;
   it->second.end = End::Delivered;
   it->second.sinkDoneNs = e.ns;
+  for (std::uint32_t p = r.pos + 1;; ++p) {
+    const auto rt = posRecords_.find(positionKey(r.job, r.stream, p));
+    if (rt == posRecords_.end() || rt->second.by != e.att) return;
+    rt->second.end = End::Delivered;
+  }
 }
 
 void Core::onSurfaceReleased(const Event& e) {
@@ -4932,37 +4985,34 @@ Core::Head Core::head(std::uint32_t stream) const {
   return {st.head, a->phase, std::uint32_t(a->rounds.size())};
 }
 
-// Read from what is there: the first position is judged (its round is clean, or its retry's instance stands, whose sizes
-// are learned) or committed, or a later one has begun (so the window was open).
-bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
+// The first position is judged (its round is clean, or its retry's instance stands, whose sizes are learned) or committed.
+bool Core::windowOpen(const Stream& st) const {
   if (!config_.firstAlone || config_.mutation == Mutation::WindowOpensAtOnce) return true;
   if (st.head) return true;
   const Attempt* a = attempt(st.positions[0].current);
   const Phase opens = config_.mutation == Mutation::WindowOpensAtSubmit ? Phase::Submitted : Phase::Final;
-  if (a && a->death == Death::None && (a->phase >= opens || a->rounds.size() > 1)) return true;
-  for (std::uint32_t p = 1; p < end; ++p)
-    if (const Position& later = st.positions[p]; later.describing || later.described) return true;
-  return false;
+  return a && a->death == Death::None && (a->phase >= opens || a->rounds.size() > 1);
 }
 
 void Core::startAttempts() {
+  const auto describeAt = [&](std::uint32_t si, std::uint32_t p) {
+    Stream& st = streams_[si];
+    Position& pos = st.positions[p];
+    if (pos.described || pos.describing) return;
+    pos.describing = true;
+    Effect d;
+    d.kind = Effect::Kind::Describe;
+    d.job = st.job;
+    d.stream = si;
+    d.pos = p;
+    emit(d);
+  };
   // One position: described first, then given an attempt.
   const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
     Stream& st = streams_[si];
     Position& pos = st.positions[p];
     if (pos.committed || pos.stopped || pos.current || pos.returning) return;
-    if (!pos.described) {
-      if (!pos.describing) {
-        pos.describing = true;
-        Effect d;
-        d.kind = Effect::Kind::Describe;
-        d.job = jid;
-        d.stream = si;
-        d.pos = p;
-        emit(d);
-      }
-      return;
-    }
+    if (!pos.described) return describeAt(si, p);
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -4983,12 +5033,22 @@ void Core::startAttempts() {
     // The range it needs may wait already, asked for by another and refused. No event of its own would have that judged.
     if (deviceRange() && pos.current == winnerAttempt()) reclaimDue_ = true;
   };
+  // The position after the head's chain, which ends it. In an open window of more than one it is one of the window's; a
+  // window of one, or one not open yet, doesn't reach it. The pool's first turn stays the head's: until the window opens
+  // it is asked for only once the GPU has the head's round.
+  const auto endChain = [&](std::uint32_t si) {
+    const Stream& st = streams_[si];
+    if (chainKnown(st) || config_.mutation == Mutation::ChainEndNotAsked) return;
+    const Attempt* a = attempt(st.positions[st.head].current);
+    if (st.opened || (a && a->death == Death::None && a->phase >= Phase::Submitted)) describeAt(si, st.next());
+  };
   if (config_.conservative) {
     // The baseline: one attempt at a time on the device, the winner's head, nothing ahead of it described. An edit's
     // head does not wait behind a master that has submitted nothing (S5): the master is revoked and runs again after
     // (a master blocked by the edit reserve or the load guard would otherwise wait for the edit it keeps out).
     const auto w = winnerHead();
     const bool editHead = w && jobs_.at(streams_[w->first].job).spec.cls == Class::Edit;
+    if (w) endChain(w->first);
     for (auto& [id, a] : attempts_) {
       if (a.death != Death::None || a.phase == Phase::Committed) continue;
       if (editHead && effClass(a) == Class::Master && revocableAttempt(a)) {
@@ -5008,9 +5068,11 @@ void Core::startAttempts() {
     for (std::uint32_t si : j.streams) {
       Stream& st = streams_[si];
       if (st.finishing || st.finished) continue;
-      std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
-      if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
-      for (std::uint32_t p = st.head; p < end; ++p) startAt(jid, si, p);
+      if (st.ahead.empty()) continue;
+      if (!st.opened) st.opened = windowOpen(st);
+      const std::size_t n = st.opened ? st.ahead.size() : 1;
+      for (std::size_t k = 0; k < n; ++k) startAt(jid, si, st.ahead[k]);
+      endChain(si);
     }
   }
 }
@@ -5025,6 +5087,7 @@ void Core::commitHeads() {
     Position& p = st.positions[st.head];
     Attempt* a = attempt(p.current);
     if (!a || a->phase != Phase::Eligible || a->death != Death::None) continue;
+    if (!chainKnown(st) && config_.mutation != Mutation::CommitBeforeChainEnds) continue;
     a->phase = Phase::Committing;
     a->commitReq = next();
     st.committing = true;
@@ -5035,6 +5098,7 @@ void Core::commitHeads() {
     c.pos = st.head;
     c.att = a->id;
     c.req = a->commitReq;
+    c.count = st.next() - st.head;
     c.value = a->surface >= 0 ? std::uint64_t(a->surface) : ~std::uint64_t(0);
     Pending pd;
     pd.att = a->id;
@@ -5540,6 +5604,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(st.head);
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     h(st.lastRound ^ 0x1a570000ull);
+    if (st.repeats) h(std::uint64_t(st.opened) ^ 0x1a580000ull);  // without repeats the later positions say it
     h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
@@ -5555,6 +5620,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       if (p.exactReplay) h(0x105a0000ull);
       if (p.lastAsk) h(0x105b1000ull);
       if (p.tried) h(0x105d0000ull);
+      if (p.repeats) h(0x105e0000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
       for (std::uint64_t r : p.holdNoLoan) h(r ^ 0x10560000ull);
     }

@@ -3542,10 +3542,16 @@ TEST(TraceLoop, ResizedWhileWaiting) {
 class FramesSource final : public JobSource {
  public:
   FramesSource(Rig& r, std::shared_ptr<const graph::ResolvedPreset> preset, std::string name, bool still,
-               std::vector<RangeNeed> ranges)
-      : r_(r), preset_(std::move(preset)), name_(std::move(name)), still_(still), ranges_(std::move(ranges)) {}
+               std::uint32_t drawnEvery, std::vector<RangeNeed> ranges)
+      : r_(r), preset_(std::move(preset)), name_(std::move(name)), still_(still), every_(drawnEvery), ranges_(std::move(ranges)) {}
+  bool mayRepeat(std::uint32_t) const override { return every_ > 1; }
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     std::lock_guard l(m_);
+    if (pos % every_) {
+      auto d = std::make_shared<Described>();
+      d->repeats = true;
+      return d;
+    }
     if (!still_ || !last_) last_ = make(pos);
     auto d = std::make_shared<Described>(*last_);
     d->frameKey = 1000 + pos;
@@ -3579,6 +3585,7 @@ class FramesSource final : public JobSource {
   std::shared_ptr<const graph::ResolvedPreset> preset_;
   std::string name_;
   bool still_;
+  std::uint32_t every_;
   std::vector<RangeNeed> ranges_;
   std::mutex m_;
   std::shared_ptr<const Described> last_;
@@ -3588,6 +3595,7 @@ struct Frames {
   std::uint32_t positions = 1, window = 4;
   bool still = false;
   std::vector<RangeNeed> ranges = {};
+  std::uint32_t drawnEvery = 1;  // the positions between repeat the one before
 };
 EngineJob framesJob(Rig& r, JobId id, Frames f) {
   auto preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset());
@@ -3595,7 +3603,7 @@ EngineJob framesJob(Rig& r, JobId id, Frames f) {
   j.spec.id = id;
   j.spec.window = f.window;
   j.spec.streams.push_back(StreamSpec{f.positions, 0});
-  j.source = std::make_shared<FramesSource>(r, preset, "job " + std::to_string(id), f.still, std::move(f.ranges));
+  j.source = std::make_shared<FramesSource>(r, preset, "job " + std::to_string(id), f.still, f.drawnEvery, std::move(f.ranges));
   j.registry = r.w.snapshot();
   j.preset = preset;
   j.pipelines = r.w.pipelines();
@@ -3768,6 +3776,15 @@ TEST(TraceLoop, WhatAFrameWalksStaysFlat) {
   Growth g(Mutation::AttemptSearchesRecords);
   const double first = Growth().run({100}, 50).past();
   EXPECT_GT(g.run({1000}, 50).past(), first + 500);
+}
+
+// A window of 26 pictures of 64 frames each spans 1,664 positions, and no step walks them.
+TEST(TraceLoop, ALongChainOfRepeatsCostsNoWalk) {
+  Growth drawn, chains;
+  const Growth::Cost a = drawn.run({400, 26}, 100), b = chains.run({6400, 26, false, {}, 64}, 1600);
+  drawn.report("each position drawn", a);
+  chains.report("one in 64", b);
+  EXPECT_LT(b.past(), a.past());
 }
 
 // A hand run, in release (--gtest_also_run_disabled_tests): what a frame costs the scheduler as the engine's past grows.

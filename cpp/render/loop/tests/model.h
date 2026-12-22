@@ -80,6 +80,8 @@ struct PositionPlan {
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // resident ranges it pins
+  bool repeats = false;             // its description says that it repeats the one before (StreamSpec::repeats)
+  bool refusesDescription = false;  // the source refuses it by name
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
 };
@@ -100,6 +102,9 @@ struct WorldConfig {
   Config core;
   std::vector<JobPlan> jobs;
   std::map<Key, UnitPlan> products;  // the producer unit of each product key
+  // Descriptions run on the pool, in any order against everything else. Off, one is there when the core asks (the demand
+  // pass runs ahead of the window: a modelling choice).
+  bool describesApart = false;
   // Injections, each at most its count over a run.
   std::uint32_t submissionFaults = 0;  // a device verdict counted against a submission before its hooks are delivered
   std::uint32_t lateFaults = 0;        // counted after its hooks, before its final completion
@@ -454,6 +459,8 @@ class World {
     std::uint32_t stream = 0, pos = 0;
     AttemptId att = 0;
     std::uint64_t step = 0;
+    std::uint32_t count = 1;
+    bool covers(std::uint32_t p) const { return pos <= p && p < pos + count; }
   };
 
   // What an attempt keeps for its output out of one frame (the engine's Kept): the chunks its readback holds keep,
@@ -555,6 +562,9 @@ class World {
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
+  std::set<std::pair<std::uint32_t, std::uint32_t>> repeatsHeard;  // stream and position: the core was told (as begunTo)
+  void postDescription(const Effect& e);
+  void windowStep(const Core& core, const std::vector<Effect>& out);
   std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
   // Cancels the core took while their attempt lived and had not committed. Digested while the attempt is not gone (the
   // cancel check's verdict on it can still change); once it is gone its cause and its death are final (recordStep).

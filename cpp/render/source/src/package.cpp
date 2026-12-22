@@ -129,6 +129,10 @@ std::uint32_t PackageSource::drawn() const {
   return positions() - std::uint32_t(std::ranges::count(evaluations_, true, &Evaluation::repeats));
 }
 
+bool PackageSource::mayRepeat(std::uint32_t stream) const {
+  return stream == 0 && std::ranges::any_of(evaluations_, &Evaluation::compared);  // `compared` is set before any call
+}
+
 std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) const {
   return stream == 0 && pos < runs_.size() ? std::uint32_t(runs_[pos].length) : 1;
 }

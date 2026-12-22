@@ -382,6 +382,88 @@ TEST(Model, AStreamsFirstPositionStartsAlone) {
 TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
 TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
 
+// repeats (StreamSpec::repeats): positions whose descriptions, in any order against everything else, say that they repeat
+// the one before ('r'; '.' is drawn, 'x' refused by name). The drawn one is committed once, for its whole chain, as soon
+// as the position after the chain is described: here while everything else is done, too.
+WorldConfig repeats(const std::string& name, const std::string& chain, std::uint32_t window = 2, std::uint32_t ring = 0) {
+  WorldConfig w = world("repeats/" + name, 2);
+  w.describesApart = true;
+  JobPlan j = job(1, std::uint32_t(chain.size()), 1, ring, window);
+  j.spec.streams[0].repeats = true;
+  for (std::size_t p = 0; p < chain.size(); ++p) {
+    j.positions[p].repeats = chain[p] == 'r';
+    j.positions[p].refusesDescription = chain[p] == 'x';
+  }
+  w.jobs.push_back(std::move(j));
+  return w;
+}
+Result repeatsEnd(const WorldConfig& w, const std::set<std::string>& ends) {
+  Result r = run(w);
+  EXPECT_TRUE(r.ok) << r.violation.substr(0, 1500);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, ends);
+  return r;
+}
+TEST(Repeats, AChainIsCommittedOnceItsEndIsKnown) {
+  repeatsEnd(repeats("chain", ".rr.r."), {"none;"});
+  repeatsEnd(repeats("stream-end", "..rr"), {"none;"});
+}
+// The head fills a window of one, so nothing in the window ends its chain: the position after it is described too.
+TEST(Repeats, AWindowOfOne) { repeatsEnd(repeats("window-one", ".rr.r", 1), {"none;"}); }
+// The head keeps its surface until its chain ends, and nothing else has one.
+TEST(Repeats, ARingOfOne) { repeatsEnd(repeats("ring-one", ".r..r", 2, 1), {"none;"}); }
+// Revoked and drawn again, its repeats standing; or its attempt cancelled.
+TEST(Repeats, ADrawnPositionIsDrawnAgain) {
+  WorldConfig w = repeats("revoked", ".r.");
+  w.revokes = 1;
+  repeatsEnd(w, {"none;"});
+  w = repeats("attempt-cancelled", ".r.", 1);
+  w.cancels = 1;
+  repeatsEnd(w, {"none;"});
+}
+TEST(Repeats, AJobCancelledInsideAChain) {
+  WorldConfig w = repeats("job-cancelled", ".rr.");
+  w.jobCancels = 1;
+  repeatsEnd(w, {"none;", "cancelled;"});
+}
+TEST(Repeats, ADescriptionRefusedAfterAChain) { repeatsEnd(repeats("refused", ".r.rx."), {"instantiation;"}); }
+// Beside an edit that comes at any time.
+TEST(Repeats, BesideAnEdit) {
+  WorldConfig w = repeats("edit", ".r", 1);
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  repeatsEnd(w, {"none;none;"});
+}
+// With the narrow start the position after the first's chain is described before the window opens, once the GPU has the
+// first; also when the first overflows, and when nothing follows it.
+WorldConfig repeatsAlone(const std::string& name, const std::string& chain, bool overflow) {
+  WorldConfig w = repeats(name, chain);
+  w.core.firstAlone = true;
+  if (overflow) {
+    w.jobs[0].positions[0].frame.overflow = true;
+    w.jobs[0].positions[0].frame.demand = 2;
+  }
+  return w;
+}
+TEST(Repeats, TheFirstPositionAlone) {
+  repeatsEnd(repeatsAlone("alone", ".r.r.", false), {"none;"});
+  EXPECT_GT(repeatsEnd(repeatsAlone("alone-overflow", ".r.", true), {"none;"}).witness.retries, 0u);
+  repeatsEnd(repeatsAlone("alone-single", ".", false), {"none;"});
+  repeatsEnd(repeatsAlone("alone-all", ".rr", false), {"none;"});
+}
+TEST(Repeats, TheConservativeScheduler) {
+  WorldConfig w = repeats("conservative", ".r.");
+  w.core.conservative = true;
+  repeatsEnd(w, {"none;"});
+}
+TEST(Mutant, CommitBeforeChainEnds) { expectRed(repeats("chain", ".rr.r."), Mutation::CommitBeforeChainEnds, "chain:"); }
+TEST(Mutant, ChainEndNotAsked) {
+  expectRed(repeats("window-one", ".rr.r", 1), Mutation::ChainEndNotAsked, "progress");
+  WorldConfig w = repeats("conservative", ".r.");
+  w.core.conservative = true;
+  expectRed(w, Mutation::ChainEndNotAsked, "progress");
+}
+TEST(Mutant, RepeatTakesPlace) { expectRed(repeats("window-three", ".rr..", 3), Mutation::RepeatTakesPlace, "window:"); }
+
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
 // at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);
 // and beside an edit (edit), or before the quiet after it is over (quiet), T_q alone decides. Each explored from the

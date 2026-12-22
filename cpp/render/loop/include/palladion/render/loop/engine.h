@@ -124,6 +124,12 @@ class JobSource {
     (void)stream, (void)pos;
     return 1;
   }
+  // Whether a description of this stream can answer Described::repeats. Read once, as the job is added. A frame of a
+  // stream that can is put out only once the next position has been described, which says whether it repeats the frame.
+  virtual bool mayRepeat(std::uint32_t stream) const {
+    (void)stream;
+    return false;
+  }
 };
 
 // The pool's threads when nobody names a count: the CPUs this process may run on, less one each for the scheduler, the

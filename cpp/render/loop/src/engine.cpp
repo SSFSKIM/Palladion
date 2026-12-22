@@ -771,6 +771,7 @@ void Engine::add(EngineJob job) {
       st->local = s;
       st->sink = s < job.sinks.size() ? job.sinks[s] : nullptr;
       job.spec.streams[s].ring = st->sink ? st->sink->ring() : 0;
+      job.spec.streams[s].repeats = job.source && job.source->mayRepeat(s);
       StreamRt* raw = st.get();
       if (st->sink)
         st->sink->onRelease([in = inbox_, idx = st->index](std::uint32_t i) {
@@ -2086,14 +2087,17 @@ void Engine::execSched(const Effect& e) {
 // ---- Pool-lane effects --------------------------------------------------------------------------------------------
 
 namespace {
-// The source's description of a position, never null: what it throws, and a null return, become a refusal.
+// The source's description of a position, never null: what it throws, and a null return, become a refusal. So does a
+// repeat where none may be, which the loop would not wait for, or would wait for in vain.
 std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, std::uint32_t pos) {
   Builders& own = builders();
   const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: a source prepares a frame's data in its context
   std::string why;
   try {
-    if (std::shared_ptr<const Described> d = src.describe(stream, pos)) return d;
-    why = "the job's source returned no description";
+    std::shared_ptr<const Described> d = src.describe(stream, pos);
+    if (d && !(d->repeats && d->refusal.empty() && (pos % kDrawnEvery == 0 || !src.mayRepeat(stream)))) return d;
+    why = d ? "the job's source says that it repeats the position before it, where it said that none does"
+            : "the job's source returned no description";
   } catch (const std::exception& x) {
     why = x.what();
     if (why.empty()) why = "the job's source threw an exception with no text";
@@ -2149,6 +2153,11 @@ void Engine::execPool(const Effect& e) {
       if (in.src) {
         std::shared_ptr<const Described> desc = describe(*in.src, local, e.pos);
         const std::string refusal = desc->refusal;
+        if (refusal.empty() && desc->repeats) {  // nothing of it is drawn, so nothing of it is kept
+          d.flag = true;
+          post(d);
+          return;
+        }
         if (refusal.empty()) d.ranges = desc->ranges;
         std::vector<Key> wants;
         if (refusal.empty())
@@ -3012,7 +3021,8 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // attempt can go.
   KeptSet kept;
   if (c.commit == CommitResult::Done) kept = takeHolds(e.att);
-  const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
+  std::uint32_t frames = 0;  // the position's and those of the ones that repeat it
+  for (std::uint32_t p = e.pos; p < e.pos + e.count; ++p) frames += source ? std::max(1u, source->frames(s.local, p)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();

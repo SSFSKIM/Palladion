@@ -58,6 +58,7 @@ class PackageSource final : public loop::JobSource {
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
+  bool mayRepeat(std::uint32_t stream) const override;
   // Frames that don't follow one another in the scene never share a position.
   std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
 

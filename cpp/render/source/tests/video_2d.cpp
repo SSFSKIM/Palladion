@@ -66,6 +66,7 @@ class Counted final : public loop::JobSource {
     return frame;
   }
   U frames(U stream, U pos) const override { return source_->frames(stream, pos); }
+  bool mayRepeat(U stream) const override { return source_->mayRepeat(stream); }
   void delivered(U at) {  // a frame of the stream; a run is counted at its first
     const auto position = first_.find(at);
     if (position == first_.end()) return;

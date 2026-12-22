@@ -920,6 +920,80 @@ TEST(SinkLoop, ASinkGetsEachFrameOfARun) {
   expectDelivered(r, 4);  // a position each, whatever it stands for
 }
 
+// The rig's source, where a position can repeat the one before (Described::repeats), found when it is described. Each
+// stands for as many frames as `lengths` says, a repeat too.
+struct RepeatSource final : JobSource {
+  std::shared_ptr<JobSource> of;
+  std::string chain;  // '.' is drawn, 'r' a repeat
+  std::vector<std::uint32_t> lengths;
+  bool says = true;
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    if (chain.at(pos) == '.') return of->describe(s, pos);
+    std::this_thread::sleep_for(1ms);  // so the picture is finished first
+    auto d = std::make_shared<Described>();
+    d->repeats = true;
+    return d;
+  }
+  std::uint32_t frames(std::uint32_t, std::uint32_t pos) const override { return lengths.empty() ? 1 : lengths.at(pos); }
+  bool mayRepeat(std::uint32_t) const override { return says; }
+};
+std::shared_ptr<RepeatSource> startRepeats(Rig& r, std::string chain, std::vector<std::uint32_t> lengths,
+                                           std::uint32_t window, std::shared_ptr<Sink> sink, bool says = true) {
+  auto s = std::make_shared<RepeatSource>();
+  s->of = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  s->chain = std::move(chain);
+  s->lengths = std::move(lengths);
+  s->says = says;
+  r.source = s;
+  r.start(std::uint32_t(s->chain.size()), window, std::move(sink));
+  return s;
+}
+
+// Every frame a job has comes out as if each were drawn: a repeat's with the bytes of the picture it repeats, in its
+// place. Only the others are drawn. A window of one, whose head's chain nothing in the window ends, too.
+TEST(SinkLoop, ARepeatPutsOutThePictureBeforeIt) {
+  const std::string chain = ".rrr..r.rrrrr" + std::string(51, 'r') + ".r";
+  for (const std::uint32_t window : {1u, 3u, 26u}) {
+    SCOPED_TRACE("a window of " + std::to_string(window));
+    Rig r(true, 200, 4);
+    Collected c;
+    std::vector<std::uint32_t> lengths(chain.size(), 1);
+    lengths[2] = 3, lengths[4] = 2;
+    startRepeats(r, chain, lengths, window, c.sink());
+    ASSERT_EQ(r.end(), Failure::None) << r.text();
+    std::uint32_t frame = 0;
+    {
+      std::lock_guard l(c.m);
+      ASSERT_EQ(c.positions.size(), chain.size() + 3);
+      for (std::uint32_t p = 0, drawn = 0; p < chain.size(); ++p) {
+        if (chain[p] == '.') drawn = p;
+        for (std::uint32_t k = 0; k < lengths[p]; ++k, ++frame) {
+          EXPECT_EQ(c.positions[frame], frame) << "delivered out of order";
+          EXPECT_TRUE(c.frames[frame] == outputOf(drawn, c.frames[frame].size())) << "frame " << frame << " is not position " << drawn << "'s";
+        }
+      }
+    }
+    expectDelivered(r, std::uint32_t(chain.size()));
+    r.engine->read([&](const Core& core) {
+      EXPECT_EQ(core.attemptRecords().size(), std::size_t(std::ranges::count(chain, '.')));
+    });
+  }
+}
+
+// A repeat where none may be would wait for ever, or be put out as nothing: the job ends by name.
+TEST(SinkLoop, ARepeatWhereNoneMayBeIsRefused) {
+  const std::string late = "." + std::string(63, 'r') + "r";
+  for (const auto& [chain, says, at] : {std::tuple{std::string("r."), true, 0}, {std::string(".r."), false, 1}, {late, true, 64}}) {
+    SCOPED_TRACE(at);
+    Rig r(true, 200, 4);
+    Collected c;
+    startRepeats(r, chain, {}, 3, c.sink(), says);
+    ASSERT_EQ(r.end(), Failure::Instantiation) << r.text();
+    EXPECT_NE(r.text().find("position " + std::to_string(at) + ": "), std::string::npos) << r.text();
+    ASSERT_TRUE(r.engine->settle(10s));
+  }
+}
+
 // A cancel inside a run is heard at its next frame, and a failed write ends the job there: nothing later is written.
 TEST(SinkLoop, ARunEndsAtAStopOrAFailedWrite) {
   for (const bool cancel : {true, false}) {
@@ -971,12 +1045,13 @@ TEST(SinkLoop, ARingSinkTakesARunWithItsLength) {
       return put;
     }
   };
-  for (const bool ignores : {false, true}) {
-    SCOPED_TRACE(ignores ? "ignores the count" : "takes the count");
+  for (const auto [ignores, repeats] : {std::pair{false, false}, {true, false}, {false, true}}) {
+    SCOPED_TRACE(ignores ? "ignores the count" : repeats ? "runs found as they are described" : "takes the count");
     Rig r(false, 200, 4);
     auto sink = std::make_shared<RingSink>();
     sink->ignores = ignores;
-    startRuns(r, {1, 5, 3}, 2, sink);
+    if (repeats) startRepeats(r, "..rr.r", {1, 2, 1, 2, 1, 2}, 2, sink);
+    else startRuns(r, {1, 5, 3}, 2, sink);
     EXPECT_EQ(r.end(), ignores ? Failure::Sink : Failure::None) << r.text();
     if (ignores) {
       EXPECT_NE(r.text().find("3 of the 9 frames"), std::string::npos) << r.text();

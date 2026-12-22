@@ -277,6 +277,9 @@ enum class Mutation : std::uint8_t {
   WaitSkipsChild,            // its frame need at the master class's child                                  -> return
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
   WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
+  CommitBeforeChainEnds,     // a position is committed for the repeats known so far                     -> chain
+  ChainEndNotAsked,          // the position after a chain is described only if it is in the window     -> progress
+  RepeatTakesPlace,          // a position that repeats the one before keeps its place in the window     -> window
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
   WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
@@ -441,13 +444,18 @@ struct RangeNeed {
 struct StreamSpec {
   std::uint32_t positions = 0;
   std::uint32_t ring = 0;  // surfaces in the sink's ring (0: the sink reads bytes)
+  // A description can say that its position repeats the picture of the one before (Described's flag). Such a position gets
+  // no attempt: the drawn one before it is committed for its whole chain, once the first position after the chain has
+  // been described. Without this no commit waits for a description.
+  bool repeats = false;
 };
 
 struct JobSpec {
   JobId id = 0;
   Class cls = Class::Master;
   std::vector<StreamSpec> streams;  // each delivered in its own order, side by side
-  std::uint32_t window = 4;         // of each stream: how many positions from its head on may have an attempt at once
+  std::uint32_t window = 4;         // of each stream: how many positions from its head on may have an attempt at once,
+                                    // those known to repeat the one before not counted
 };
 
 // Why a job failed, by name (S4's impossible requests, S7's stop).
@@ -502,7 +510,7 @@ struct Event {
   enum class Kind : std::uint8_t {
     AddJob,          // spec
     Cancel,          // job
-    Described,       // stream, pos; ranges the position needs
+    Described,       // stream, pos; ranges the position needs; flag = it repeats the one before (StreamSpec::repeats)
     Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket kept)
     Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
     Room,            // req: the room waiter of an admission, an allocation, a staging, a placement or a product
@@ -617,7 +625,7 @@ struct Effect {
                   // non-mark submission while an incident is pending-next stops that submission's jobs under their
                   // locks as it submits (S7); the core stops them again when Submitted reaches it
     // Stream
-    Commit,       // job, stream, pos, att, req; value = surface (~0: bytes)
+    Commit,       // job, stream, pos, att, req; value = surface (~0: bytes); count
     DiscardHold,  // stream, att: drop a completed output's hold (never given)
     Drain,        // stream, req
     Finish,       // stream
@@ -644,6 +652,7 @@ struct Effect {
   bool waitOnRefusal = false;
   bool productPressure = false;  // Reclaim: evict store-only generations even before a placement can be asked
   bool remake = false;  // Record: a pass-open failure invalidated this recording's produced bindings
+  std::uint32_t count = 1;  // Commit: the position and those that repeat it
   std::uint64_t value = 0;
   struct Entry {
     AttemptId att = 0;
@@ -725,7 +734,7 @@ struct Ledger {
 
 // ---- The record (the plan's M1 "The record": identity, source, stages, end, warmth, cause) -------------------------
 
-enum class Source : std::uint8_t { Produced, Hold, Repeat, Cache };   // M1 produces every position
+enum class Source : std::uint8_t { Produced, Hold, Repeat, Cache };   // the loop's are Produced or Repeat
 enum class End : std::uint8_t { None, Committed, Delivered, Abandoned };
 // Why an attempt ended other than by its commit. Overflow, a backend fault and a Metal timeout are each their own.
 enum class Cause : std::uint8_t {
@@ -752,7 +761,7 @@ struct PositionRecord {
   Source source = Source::Produced;
   std::vector<StageNote> stages;
   End end = End::None;
-  AttemptId by = 0;           // the attempt that committed it
+  AttemptId by = 0;           // the attempt that committed it; for a Repeat, that of the position it repeats (and no times)
   std::uint64_t gpuDoneNs = 0;   // the GPU queue's completion of its last submission
   std::uint64_t commitNs = 0;    // its commit check
   std::uint64_t sinkDoneNs = 0;  // its sink's completion (delivered)
@@ -1080,6 +1089,7 @@ class Core {
   struct Position {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
+    bool repeats = false;  // its description said that it repeats the one before
     bool tried = false;  // an attempt of it was started: the next is cold
     std::vector<RangeNeed> ranges;
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
@@ -1118,6 +1128,15 @@ class Core {
     std::uint32_t index = 0;
     Counted<std::vector<Position>> positions;
     std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
+    bool repeats = false;                   // StreamSpec's
+    bool opened = false;                    // its window has opened (windowOpen) and stays open
+    // The window: the first JobSpec::window positions from the head on that are not known to repeat the one before, and
+    // the first such position after them. Kept as positions are described and committed: with chains of repeats a window
+    // spans many times its size, and no step may walk that.
+    std::vector<std::uint32_t> ahead;
+    std::uint32_t end = 0;
+    // Where the head's chain of repeats ends: at a position described as none, at the stream's end, or not yet known.
+    std::uint32_t next() const { return ahead.size() > 1 ? ahead[1] : end; }
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1301,7 +1320,9 @@ class Core {
   void finalCheck(Attempt& a);
   void commitHeads();
   void startAttempts();
-  bool windowOpen(const Stream& st, std::uint32_t end) const;  // Config::firstAlone
+  void fillWindow(Stream& st);              // Stream::ahead and end, once a repeat or a commit made room
+  bool windowOpen(const Stream& st) const;  // Config::firstAlone
+  bool chainKnown(const Stream& st) const;  // how many positions the head's commit stands for
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   bool residentCover(Attempt& w, std::uint64_t need);  // the same for resident memory
   void coverWinner();  // the winner's outstanding waits, judged again
