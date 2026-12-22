@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include <future>
 #include <mutex>
 #include <numeric>
@@ -23,6 +25,7 @@ namespace {
 class PackageTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    ::unsetenv("PALLADION_LOAD_CEILING");  // as the loop's tests do (their no_load_guard.h)
     using eval::test::constant;
     eval::test::Package p;
     const auto span = p.frames(10);
