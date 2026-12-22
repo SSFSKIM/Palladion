@@ -136,9 +136,9 @@ struct BudgetLimits {
 };
 
 // How long a device has nothing in flight before its idle memory is trimmed unasked (DeviceOptions::reclaimIdleMs, not
-// set). Long enough that work which stops and starts again finds its memory. An Apple GPU's memory is the machine's own
-// and the layer does not yet hear the system ask for it back, so a Mac gives it up sooner.
-constexpr uint32_t defaultReclaimIdleMs(DeviceClass c) { return c == DeviceClass::AppleTile ? 60'000 : 600'000; }
+// set). Long enough that work which stops and starts again finds its memory. The same for both classes: an Apple GPU's
+// memory is the machine's own, and there the system says when it is short (Budget, "Release").
+constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
@@ -171,6 +171,7 @@ struct DeviceOptions {
     // it grows without bound.
     bool reclaimThread = true;
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
+    uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
     // Submission timing: each Completed submission's GPU interval (Completion::gpuStartNs, gpuEndNs). Off, the interval
     // is zero and costs nothing: on Vulkan a submission then carries no timestamp write, query or command buffer of its
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
@@ -827,6 +828,11 @@ struct SurfaceAnswer {
 //  - time: nothing in flight (no frame, no submission) for DeviceOptions::reclaimIdleMs, never a count of submissions.
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
+//  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
+//    pressure, read as the device opens and followed from then; Vulkan: not heard). At its warning level the time above
+//    is at most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
+//    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
+//    lasts the time is at most 250 ms and no floor is kept.
 // Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
 // thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
@@ -1081,8 +1087,10 @@ public:
     // Waiting or Refused, the circle rule included, exactly as grow(kWholeFrame, bytes). A wait is served at the figure
     // its dry run gives under the serving hold, which may differ from the one it began with (the frame's own placements
     // may have moved: a recording done returns its slots to the frame), and Granted with nothing charged if that is 0.
-    // Releasing the frame refuses it at once, while its recordings are still live too. What a grant guarantees is under
-    // Device::frameCharge.
+    // Releasing the frame refuses it at once, while its recordings are still live too. A graph with a frame-local
+    // texture the device's facts deny (msaaRefusal) is Refused at once like any other, whatever its shortfall, nothing
+    // charged and `done` not called; record, which refuses the same graph, names the slot and the fact. What a grant
+    // guarantees is under Device::frameCharge.
     virtual Grow grow(const PassGraph& graph, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;
@@ -1107,8 +1115,8 @@ uint64_t textureBytes(const TextureDesc&);
 //  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
 // Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
 // names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
-// The device refuses with it wherever a texture is made: a recording's frame-local texture slots, a resident texture, a
-// product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
+// The device refuses with it wherever a texture is made: a recording's frame-local texture slots (and a growth for its
+// graph, Frame::grow), a resident texture, a product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
 // plane for part of its usage). A pass states its need with it, or with the masks, when its preset is resolved.
 std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
 
@@ -1941,12 +1949,13 @@ public:
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
     // everything idle too (every pool's chunks, the staging memory, the kept ranges). Otherwise it leaves idle memory
     // where it is, though nothing is in flight: the call is no reason of its own to trim, and idle memory beyond the
-    // floors goes only if DeviceOptions::reclaimIdleMs has passed with nothing in flight. For an owner whose device has
-    // no reclaim thread (DeviceOptions::reclaimThread false): it must call this, when an admission says "wait" and none
-    // of its frames is in flight, and after it has let memory go while a room ticket is out or it wants the memory
-    // returned to the device (nothing else frees it before the device closes, and a wait on the device is served by the
-    // free, not by the drop). Called on a thread that is recording, committing, submitting or delivering (inside a
-    // hook), it is refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.
+    // floors goes only if DeviceOptions::reclaimIdleMs has passed with nothing in flight, or the shorter time a system
+    // short of memory sets (Release). For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
+    // false): it must call this, when an admission says "wait" and none of its frames is in flight, and after it has
+    // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
+    // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
+    // that is recording, committing, submitting or delivering (inside a hook), it is refused: not allowed, nothing
+    // done, and an error counted. What it answers is Reclaimed.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.

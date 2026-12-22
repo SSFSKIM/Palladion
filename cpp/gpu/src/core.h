@@ -772,7 +772,7 @@ struct Allocation {
     uint64_t id = 0;  // unique for the device's life: a memory identity
     uint64_t buffer = 0, address = 0;
     std::byte* cpu = nullptr;  // mapped kinds
-    uint64_t bytes = 0;
+    uint64_t bytes = 0;  // 0: a plane of another API's memory (BackendImpl::importPlane), whose free gives none back
     MemKind kind = MemKind::Scratch;
     // Memory a call made and never published, going to its free because that call was refused or undone: its release
     // is no memory coming back to anyone who waits (BackendImpl::releasedSpeculative). Only the core sets it; a backend
@@ -929,6 +929,13 @@ public:
     virtual bool allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
         return allocate(kind, textureBytes(d), out);
     }
+    // A texture over plane `plane` of memory another API owns (import.h; `object` is the backend's to know: an
+    // IOSurfaceRef on Metal), kept alive by the texture. `out` is its allocation, of 0 bytes: free() releases the
+    // texture and no memory. Empty when made, else why this device does not take the plane.
+    virtual std::string importPlane(void* object, size_t plane, const TextureDesc&, Allocation& out) {
+        (void)object, (void)plane, (void)out;
+        return "this device imports no memory";
+    }
     // Called only by the core's reclaim step (or at shutdown), for memory no submission of the core's holds: the
     // backend keeps nothing back (the core's pools are the only ones). 0 when it is freed. Otherwise the backend still
     // needs it and nothing was freed: the serial after whose delivery it may be asked again (Vulkan: an image the head
@@ -1007,6 +1014,9 @@ public:
     virtual ValidationState validationState() const { return {}; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
+    // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
+    // each change until shutdown. Called once, as the core is ready for it.
+    virtual void watchSystemMemory() {}
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}
@@ -1122,9 +1132,15 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 // The core's entry points for backends and test hooks
 // ---------------------------------------------------------------------------------------------------------------------
 
+// How short of memory the system says it is, every program's use counted (BackendImpl::watchSystemMemory).
+enum class SystemMemory : uint8_t { Normal, Warning, Critical };
+
 class Core {
 public:
     virtual ~Core() = default;
+    // The system's level now, from a thread of the backend's that holds no lock of its own: what idle memory waits for
+    // changes with it (gpu.h, "Release").
+    virtual void systemMemory(SystemMemory) = 0;
     // A submission ended on the GPU: cleanly, or with the errors the backend found in it, each counted as an incident
     // of its own against it (the device's verdicts: on Metal each error a commit's feedback reported; a timestamp the
     // device did not write; Incident's source, domain, code, codeName and text, the rest the core's). Its GPU start
@@ -1154,6 +1170,18 @@ public:
     // Never (more than the surface budget can ever hold, the device's final refusal, or a plane DeviceFacts::msaa does
     // not state: msaaRefusal, named in SurfaceAnswer::what, which raises no error).
     virtual SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) = 0;
+    // A surface over another API's memory (import.h): the live one of the same `key`, else a new one, charged `bytes`
+    // to the surface budget. Refused (null): Wait (the budget's room), Never (more than the budget can ever hold), or
+    // Never with SurfaceAnswer::what (a plane the backend does not take). It makes no device memory, so it passes no
+    // gate and raises no pressure.
+    struct SurfaceImport {
+        uint64_t key = 0;  // the memory's identity, unique while the backend keeps it alive (an IOSurfaceID)
+        void* object = nullptr;
+        uint64_t bytes = 0;
+        std::vector<PlaneDesc> planes;  // textures
+        std::string label;
+    };
+    virtual SurfaceAnswer importSurface(SurfaceImport) = 0;
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;
@@ -1161,6 +1189,8 @@ public:
     virtual FramePoolStats framePool() const = 0;
     virtual CompletionStats completions() const = 0;
     virtual ReclaimStats reclaimStats() const = 0;
+    // The system's memory level as the backend last reported it (BackendImpl::watchSystemMemory); none before a report.
+    virtual std::optional<SystemMemory> systemMemoryHeard() const = 0;
     // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
     // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk; the
     // backend's pipeline creation (just before BackendImpl::computePipeline or ::renderPipeline), where only the first

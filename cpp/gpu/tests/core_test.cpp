@@ -11945,6 +11945,37 @@ TEST(FramePool, ASaturatedGrowthIsRefusedAsNeverFittingAtTheLargestLimit) {
     fr->release();
 }
 
+// Near the largest limits what a budget has given out and what is asked of it add up past 2^64: no room, though each
+// alone is within the limit. A growth waits for the other frame and is then granted at its figure; an admission beside
+// it waits too.
+TEST(FramePool, ABudgetNearTheLargestLimitDoesNotGrantWhatWouldWrap) {
+    for (uint64_t limit : {UINT64_MAX - 1, UINT64_MAX}) {
+        SCOPED_TRACE(limit == UINT64_MAX ? "the largest limit" : "one below it");
+        Fixture f;
+        auto fr = f.admit(8 * KiB), other = f.admit(8 * KiB);
+        ASSERT_TRUE(fr && other);
+        Budget& b = f.d().frameBudget();
+        b.setLimit(limit);
+        const uint64_t ask = 0 - 12 * KiB;  // 2^64 - 12 KiB: with one frame's 8 KiB it fits, with both it wraps
+        ASSERT_EQ(f.d().growCharge(ask), ask);
+        std::vector<bool> answers;
+        EXPECT_EQ(fr->grow(kWholeFrame, ask, [&](bool ok, const std::string&) { answers.push_back(ok); }),
+                  Grow::Waiting);
+        EXPECT_EQ(b.used(), 16 * KiB) << "charged past the limit, and wrapped";
+        other->release();
+        EXPECT_EQ(answers, std::vector<bool>{true});
+        EXPECT_EQ(b.used(), 8 * KiB + ask);
+        Reservation r;
+        r.scratch = 8 * KiB;  // 4 KiB are left
+        const Admission a = f.d().admit(b, r);
+        EXPECT_FALSE(a.frame) << "admitted past the limit";
+        EXPECT_EQ(a.refused.state(), Refusal::State::Wait);
+        EXPECT_EQ(b.used(), 8 * KiB + ask);
+        fr->release();
+        EXPECT_EQ(b.used(), 0u);
+    }
+}
+
 TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;
@@ -12210,6 +12241,151 @@ TEST(FramePool, TheReclaimThreadTrimsAfterTheIdleTimeAndNotBefore) {
     EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 16 * MiB; }));
     EXPECT_EQ(f.t->framePool().freed, 4u);
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
+}
+
+// How often the log said that idle memory went for the system's sake, at `level`.
+size_t saidAt(const std::string& log, const char* level) {
+    const std::string line = std::string("the system's memory is at its ") + level + " level: ";
+    size_t n = 0;
+    for (size_t at = log.find(line); at != std::string::npos; at = log.find(line, at + 1)) ++n;
+    return n;
+}
+
+// What the system says of its memory changes how long idle memory waits, not what a running loop reuses: at the warning
+// the time is at most a minute (longer than any pause here), at the critical level everything idle goes as it
+// arrives, floor or not and a frame open or not, and what goes idle after it goes a quarter of a second later, not
+// before; back at normal, idle memory waits its time again.
+TEST(FramePool, IdleMemoryGoesWhenTheSystemIsShortOfMemory) {
+    for (bool thread : {false, true}) {
+        SCOPED_TRACE(thread ? "reclaim thread" : "the owner's calls alone");
+        DeviceOptions o;
+        o.budgets.frame = 64 * MiB;
+        Fixture f(DeviceClass::AppleTile, o, thread);
+        const auto idle = [&] { return f.t->framePool().idleBytes; };
+        const auto step = [&] {
+            if (!thread) EXPECT_TRUE(f.d().reclaim());
+        };
+        for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        f.t->systemMemory(detail::SystemMemory::Warning);
+        step();
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        step();
+        EXPECT_EQ(idle(), 24 * MiB) << "a warning alone cost a short pause its memory";
+        auto open = f.admit(4 * MiB);
+        ASSERT_EQ(idle(), 20 * MiB);
+        ::testing::internal::CaptureStderr();
+        const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
+        f.t->systemMemory(detail::SystemMemory::Critical);
+        step();
+        EXPECT_TRUE(within10s([&] { return idle() == 0 && detail::coreOf(f.d()).reclaimStats().runs > runs; }))
+            << "idle memory kept while the system has none";
+        // Still critical: a running loop reuses its chunk; the pause after it does not keep one.
+        frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        step();
+        EXPECT_EQ(idle(), 4 * MiB) << "trimmed with a frame in flight";
+        const auto t0 = std::chrono::steady_clock::now();
+        open->release();
+        open.reset();
+        step();
+        const uint64_t early = idle();
+        const bool before = std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(250);
+        const std::string arrival = ::testing::internal::GetCapturedStderr();  // the thread wrote its line long since
+        if (before) {
+            EXPECT_EQ(early, 8 * MiB) << "a pause under a quarter of a second cost its memory";
+            EXPECT_EQ(saidAt(arrival, "critical"), 1u) << "in the log: " << arrival;
+        }
+        EXPECT_NE(arrival.find("critical level: giving back 20.0 MiB"), std::string::npos) << "in the log: " << arrival;
+        ::testing::internal::CaptureStderr();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        step();
+        EXPECT_TRUE(within10s([&] { return idle() == 0; })) << "under the floor, and kept at the critical level";
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the reclaim thread writes its line after it
+        const std::string later = ::testing::internal::GetCapturedStderr();
+        if (before) EXPECT_EQ(saidAt(later, "critical"), 1u) << "in the log: " << later;
+        f.t->systemMemory(detail::SystemMemory::Normal);
+        for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        step();
+        EXPECT_EQ(idle(), 24 * MiB) << "back at normal, and not kept";
+    }
+}
+
+// The critical level asks for memory while it lasts. One that has gone before any step ran asks for nothing: the next
+// step takes nothing for it and says nothing. A refusal of the device's in the same time still has its step.
+TEST(FramePool, ACriticalLevelThatHasGoneTakesNothing) {
+    for (detail::SystemMemory after : {detail::SystemMemory::Normal, detail::SystemMemory::Warning}) {
+        SCOPED_TRACE(after == detail::SystemMemory::Normal ? "back to normal" : "back to the warning");
+        DeviceOptions o;
+        o.budgets.frame = 64 * MiB;
+        Fixture f(DeviceClass::AppleTile, o);
+        f.t->systemMemory(detail::SystemMemory::Critical);
+        f.t->systemMemory(after);
+        frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        ::testing::internal::CaptureStderr();
+        EXPECT_TRUE(f.d().reclaim());
+        EXPECT_EQ(f.t->framePool().idleBytes, 4 * MiB) << "swept for a level that has gone";
+        // A device refusal, noted between the two reports, is not the level's to take back.
+        f.t->systemMemory(detail::SystemMemory::Critical);
+        f.t->capMemory(f.t->liveBytes());
+        Reservation r;
+        r.scratch = 32 * MiB;
+        EXPECT_FALSE(f.d().admit(f.d().frameBudget(), r).frame);
+        f.t->systemMemory(after);
+        EXPECT_TRUE(f.d().reclaim());
+        EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "the device's refusal went with the level";
+        const std::string said = ::testing::internal::GetCapturedStderr();
+        EXPECT_EQ(saidAt(said, "critical") + saidAt(said, "warning"), 0u) << "in the log: " << said;
+        f.t->capMemory(~0ull);
+    }
+}
+
+// At the critical level a trim leaves no floor, so what it takes goes for the system's sake though the idle time itself
+// has passed: said, once.
+TEST(FramePool, ATrimWithoutAFloorIsSaidPastTheIdleTimeToo) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimIdleMs = 100;
+    Fixture f(DeviceClass::AppleTile, o);
+    ::testing::internal::CaptureStderr();
+    f.t->systemMemory(detail::SystemMemory::Critical);
+    EXPECT_TRUE(f.d().reclaim());  // its arrival, with nothing idle
+    frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->framePool().idleBytes, 0u);
+    EXPECT_TRUE(f.d().reclaim());
+    const std::string said = ::testing::internal::GetCapturedStderr();
+    EXPECT_EQ(saidAt(said, "critical"), 1u) << "in the log: " << said;
+    EXPECT_NE(said.find("critical level: giving back 4.0 MiB"), std::string::npos) << "in the log: " << said;
+}
+
+// The warning's shorter time, passed: a trim to the floor, as the idle time's own is, and a line in the log that says
+// why; before it, nothing goes.
+TEST(FramePool, IdleMemoryIsTrimmedSoonerWhileTheSystemWarns) {
+    EXPECT_EQ(DeviceOptions{}.reclaimWarnedIdleMs, 60'000u);
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimWarnedIdleMs = 1500;
+    Fixture f(DeviceClass::AppleTile, o, /*reclaimThread=*/true);
+    ::testing::internal::CaptureStderr();
+    for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+    const auto t0 = std::chrono::steady_clock::now();
+    f.t->completeAll();
+    f.t->systemMemory(detail::SystemMemory::Warning);
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().freed != 0; })) << "the warned time passed and nothing went";
+    EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(1500)) << "trimmed before its time";
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 16 * MiB; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // its line comes after the step; no more goes
+    EXPECT_EQ(f.t->framePool().idleBytes, 16 * MiB);
+    const std::string said = ::testing::internal::GetCapturedStderr();
+    EXPECT_NE(said.find("warning level: giving back 8.0 MiB"), std::string::npos) << "in the log: " << said;
+    EXPECT_EQ(saidAt(said, "warning"), 1u) << "in the log: " << said;
 }
 
 // Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing
@@ -13094,6 +13270,130 @@ TEST(Surface, IsGivenOnlyAfterCompletionAndIsWrittenAgainWhenItWasNot) {
     EXPECT_EQ(s->state(), SurfaceState::ConsumerHeld) << "the consumer holds it";
     EXPECT_TRUE(s->released());
     EXPECT_EQ(s->state(), SurfaceState::Free);
+}
+
+// The planes of an encoder's 4:2:0 surface.
+std::vector<PlaneDesc> nv12Planes(uint32_t w = 16, uint32_t h = 16) {
+    std::vector<PlaneDesc> p(2);
+    p[0].texture.format = Format::R8Unorm, p[0].texture.width = w, p[0].texture.height = h;
+    p[1].texture.format = Format::RG8Unorm, p[1].texture.width = w / 2, p[1].texture.height = h / 2;
+    for (PlaneDesc& x : p) x.texture.usage = kTexStorage;
+    return p;
+}
+
+// Memory another API owns, imported as a surface (import.h): one surface a memory, in whatever state it is, charged to
+// the surface budget while it lives.
+TEST(Surface, AnImportIsOneSurfaceAMemoryThroughAFrameAndItsConsumer) {
+    Fixture f;
+    Budget& b = f.d().surfaceBudget();
+    auto import = [&](uint64_t key) { return f.t->importSurface(key, 5000, nv12Planes(), "import"); };
+    auto a = import(7).surface;
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->state(), SurfaceState::Free);
+    EXPECT_EQ(b.used(), 5120u) << "its bytes, 256-byte aligned";
+    EXPECT_EQ(import(7).surface, a);
+    EXPECT_NE(import(8).surface, a);  // let go at once
+    EXPECT_EQ(b.used(), 5120u);
+    Builder g;
+    std::vector<uint32_t> slots;
+    for (const PlaneDesc& p : nv12Planes())
+        slots.push_back(g.surface(p.texture.format, p.texture.width, p.texture.height)),
+            g.slot(slots.back()).texture.usage = kTexStorage;
+    g.compute({{slots[0], W, kStageCompute}, {slots[1], W, kStageCompute}});
+    g.handOff({slots[0], slots[1]});
+    const PassGraph graph = g.build();
+    const Bindings bind{{{nullptr, 0, a, 0}, {nullptr, 0, a, 1}}};
+    for (int round = 0; round < 2; ++round) {
+        auto frame = f.admit(1 * KiB, 0, 0, 0, {a});
+        ASSERT_TRUE(frame);
+        EXPECT_EQ(import(7).surface, a);
+        auto r = f.record(frame, graph, bind);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        f.submitAll(r);
+        f.t->completeAll();
+        EXPECT_TRUE(a->give());
+        frame->release();
+        EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {a}}).frame) << "its consumer holds it";
+        EXPECT_EQ(import(7).surface, a);
+        EXPECT_TRUE(a->released());
+    }
+    EXPECT_EQ(b.used(), 5120u);
+}
+
+// The end of an import lets go of its textures and gives the device no memory: none was the device's.
+TEST(Surface, AnImportEndsFreeingNoMemoryAndItsMemoryIsImportedAnew) {
+    Fixture f;
+    Budget& b = f.d().surfaceBudget();
+    const uint64_t live = f.t->liveBytes();
+    auto a = f.t->importSurface(7, 5000, nv12Planes(), "first").surface;
+    ASSERT_TRUE(a);
+    a.reset();
+    EXPECT_EQ(b.used(), 0u);
+    // Again before the first one's planes are let go: a surface of its own.
+    a = f.t->importSurface(7, 5000, nv12Planes(), "second").surface;
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->state(), SurfaceState::Free);
+    EXPECT_EQ(f.t->importedPlanes(), 4u);
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_EQ(r.freed() + r.speculativeBytes, 0u);
+    EXPECT_EQ(f.t->importedPlanes(), 2u);
+    EXPECT_EQ(f.t->importSurface(7, 5000, nv12Planes(), "third").surface, a);
+    EXPECT_EQ(f.t->liveBytes(), live);
+    a.reset();
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->importedPlanes(), 0u);
+    EXPECT_EQ(f.t->liveBytes(), live);
+}
+
+TEST(Surface, AnImportIsRefusedByItsBudgetOrByName) {
+    DeviceOptions o;
+    o.budgets.surface = 8 * KiB;
+    Fixture f(DeviceClass::AppleTile, o);
+    Budget& b = f.d().surfaceBudget();
+    const auto big = f.t->importSurface(1, 8 * KiB + 1, nv12Planes(), "big");
+    EXPECT_FALSE(big.surface);
+    EXPECT_TRUE(big.refused.never());
+    f.t->takeImports(false);
+    const auto odd = f.t->importSurface(1, 4 * KiB, nv12Planes(), "odd");
+    EXPECT_FALSE(odd.surface);
+    EXPECT_TRUE(odd.refused.never());
+    EXPECT_EQ(odd.what, "surface 'odd' plane 0: the test refuses it");
+    EXPECT_EQ(b.used(), 0u);
+    EXPECT_EQ(f.d().errorCount(), 0u);
+    f.t->takeImports(true);
+    auto held = f.t->importSurface(1, 8 * KiB, nv12Planes(), "held").surface;
+    ASSERT_TRUE(held);
+    const auto wait = f.t->importSurface(2, 4 * KiB, nv12Planes(), "waits");
+    EXPECT_FALSE(wait.surface);
+    ASSERT_EQ(wait.refused.state(), Refusal::State::Wait);
+    EXPECT_EQ(wait.refused.obstacle(), RoomObstacle::Budget);
+    int called = 0;
+    ASSERT_TRUE(b.whenRoom(wait.refused.ticket(), [&] { ++called; }));
+    held.reset();
+    EXPECT_EQ(called, 1);
+    EXPECT_TRUE(f.t->importSurface(2, 4 * KiB, nv12Planes(), "served").surface);
+}
+
+// Two calls that import one memory at once get one surface, charged once; what the other made is let go.
+TEST(Surface, ImportsOfOneMemoryAtOnceAreOneSurface) {
+    for (int round = 0; round < 200; ++round) {
+        Fixture f;
+        std::shared_ptr<Surface> got[2];
+        std::atomic<int> ready{0};
+        std::vector<std::thread> threads;
+        for (int k = 0; k < 2; ++k)
+            threads.emplace_back([&, k] {
+                ++ready;
+                while (ready.load() < 2) std::this_thread::yield();
+                got[k] = f.t->importSurface(7, 5000, nv12Planes(), "both").surface;
+            });
+        for (auto& t : threads) t.join();
+        ASSERT_TRUE(got[0]);
+        ASSERT_EQ(got[0], got[1]);
+        ASSERT_EQ(f.d().surfaceBudget().used(), 5120u);
+        EXPECT_TRUE(f.d().reclaim());
+        ASSERT_EQ(f.t->importedPlanes(), 2u);
+    }
 }
 
 TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {

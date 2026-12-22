@@ -21,7 +21,7 @@ target_compile_options(pld_gpu PRIVATE ${_pld_gpu_prefix_map})
 set_source_files_properties(vulkan/device_vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)
   set_source_files_properties(metal/device_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(pld_gpu PRIVATE "-framework Metal" "-framework Foundation")
+  target_link_libraries(pld_gpu PRIVATE "-framework Metal" "-framework Foundation" "-framework IOSurface")
 endif()
 
 # The trace device: every state machine of pld_gpu over a backend that runs nothing. Linked by tests only (this

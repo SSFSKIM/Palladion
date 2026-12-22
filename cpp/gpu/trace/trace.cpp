@@ -341,6 +341,16 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return true;
     }
 
+    std::string importPlane(void*, size_t, const TextureDesc&, detail::Allocation& out) override {
+        std::lock_guard<std::mutex> l(m);
+        if (!takesImports) return "the test refuses it";
+        out.id = out.buffer = out.texture = ++nextId;
+        imported.insert(out.id);
+        return {};
+    }
+    std::set<uint64_t> imported;  // the planes over another API's memory, by id: no memory of this device's
+    bool takesImports = true;
+
     // Under m: the serial a free answers while TraceDevice::holdFrees holds it (0: none).
     Serial held() {
         if (!holdUntil || ended.load() >= holdUntil) return 0;
@@ -365,6 +375,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         if (underLock) ++freedUnderLock;
         named(a.id, "freed allocation");
         if (a.texture) named(a.texture, "freed texture");
+        if (imported.erase(a.id)) return 0;
         release(a.id, a.bytes, a.speculative);
         return 0;
     }
@@ -723,6 +734,19 @@ detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::s
     return backend_->core->makeSurface(std::move(planes), std::move(label), retryOf);
 }
 
+detail::SurfaceAnswer TraceDevice::importSurface(uint64_t key, uint64_t bytes, std::vector<PlaneDesc> planes,
+                                                 std::string label) {
+    return backend_->core->importSurface({key, nullptr, bytes, std::move(planes), std::move(label)});
+}
+uint64_t TraceDevice::importedPlanes() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->imported.size();
+}
+void TraceDevice::takeImports(bool on) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->takesImports = on;
+}
+
 std::vector<Serial> TraceDevice::submitted() const {
     std::lock_guard<std::mutex> l(backend_->m);
     std::vector<Serial> out;
@@ -853,6 +877,8 @@ void TraceDevice::capMemory(uint64_t bytes) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->cap = bytes;
 }
+
+void TraceDevice::systemMemory(detail::SystemMemory level) { backend_->core->systemMemory(level); }
 
 void TraceDevice::throwOnAllocate(uint64_t allocations) {
     std::lock_guard<std::mutex> l(backend_->m);
