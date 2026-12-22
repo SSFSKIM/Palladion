@@ -254,6 +254,7 @@ R needs no second format. It keeps X2 as F and P already write it
 | **Kept** | For each pinned frame: one `Index` per tile (128-bit key, word offset, word length; length 0 is an empty tile) and the version 2 records it points to. No colour, no `Y5`, no finished tiles. |
 | **Found by** | The pinned frame the plan names, then the same tile position in its `Index`, then equality of the 128-bit key. No search over other positions or frames. |
 | **Key covers** | Version, grid, frame size, tolerance, sample pattern and tile position; the entry count after the opaque cut; per surviving entry its rank, fill rule, corner winding, edged and opaque-solid flags and segment count; per segment its rank and snapped ends. |
+| **No key** | All four words zero: the tile was written without a key. It never matches, not even another zero. P's branch (#645, `9ac7b045a`) adds this to `rebase`. A real key, an empty tile's included, is a sum of hashes and is zero only by a 2⁻¹²⁸ accident, which would be a miss. |
 | **Key leaves out** | Draw index, paint and entity. A match therefore takes this frame's paints, and its draw indices are rebased by rank before the record is kept again. |
 
 What this asks of G now, so that R adds a branch and not a rewrite:
@@ -286,7 +287,8 @@ the real videos justify it, the GPU half after G.2's timings.
   as its witness, which is the work R wants to skip. R needs a form that
   takes the reference record and this frame's surviving entries in paint
   order (draw index and the two flags), checks count and flags, and returns
-  the record with the new indices. F adds it when R starts, tested against
+  the record with the new indices. It must also take both keys, or its caller
+  must refuse a zero one: entries alone cannot show that a key was skipped. F adds it when R starts, tested against
   today's `rebase` on every tile of the 142 frozen frames.
 - A frame whose geometry is wholly unchanged should share the whole step
   with new paints, and skip flattening and binning too.
@@ -295,6 +297,18 @@ What it can save, from gpu-driven-rendering's count at 1080p against the
 frame before: unchanged geometry holds 78% of the segments × tiles on
 linearity, 84% on recap, 96% on projectile and 14% on illustration. These
 are shares of work, not times.
+
+light-transport's count of tiles, with F's keys and P equal to F on every
+frame, 1080p. A busy tile has an entry; there are 8,160 tiles:
+
+| Frame, against the one before | Busy tiles | Key already held |
+|---|---|---|
+| linearity 1203, median / 2163, p90 | 127 / 523 | 95% / 100% |
+| recap 604, median / 899, p90 | 854 / 1,248 | 95% / 98% |
+| projectile 1474, median / 2628, p90 | 790 / 1,368 | 93% / 97% |
+| illustration 173, median | 4,641 | 13% |
+
+Also not times. `n5-cpu-pairs` on the mini gives the time, and decides R.
 
 ## Fully transparent draws
 
