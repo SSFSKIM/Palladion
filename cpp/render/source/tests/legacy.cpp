@@ -24,6 +24,7 @@
 
 #include <unistd.h>
 
+#include "encoded.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/delegate/delegate.h"
 #include "pixels.h"
@@ -245,6 +246,56 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
   return stats;
 }
 
+// The same frames through today's encoder into a file, as the daemon's encode job makes one. A held frame goes to the
+// encoder again.
+struct File {
+  rate::Encoded clock;
+  dl::RenderStats frames;
+  media::SinkStats sink;
+  std::string threads = "[]";
+};
+File encode(dl::RenderDelegate& delegate, const dl::PackageFrames& package, std::span<const std::int64_t> frames,
+            media::VideoFormat format, Held held, const fs::path& path) {
+  auto& device = delegate.device();
+  media::HardwareSinkOptions options;
+  options.format = format;
+  options.output = path.string();
+  File file;
+  std::string error;
+  auto sink = rate::Encoded::span(file.clock.open, [&] { return media::createHardwareSink(device, options, &error); });
+  if (!sink) throw std::runtime_error("legacy encoder: " + error);
+  std::size_t next = 0;
+  const auto deliver = [&](const dl::FrameResult& f) {
+    const bool repeated = held == Held::Reused && f.source == dl::FrameSource::Reused && f.repeats < 0;
+    if ((!f.rendered && !repeated) || next >= frames.size() || f.frame != frames[next] || !f.output || !f.output->target)
+      throw std::runtime_error("unexpected legacy frame or target");
+    auto* enc = device.beginCommands();
+    if (!enc) throw std::runtime_error("legacy encoder's commands unavailable");
+    bool ok = false;
+    try {
+      ok = sink->record(*enc, *f.output->target);
+    } catch (...) {
+      device.submit(enc);  // Only submit ends the encoder.
+      throw;
+    }
+    const auto serial = device.submit(enc);
+    if (!ok) throw std::runtime_error(sink->error());
+    sink->submitted(serial);
+    ++next;
+  };
+  const auto threads = rate::threads();
+  file.clock.start();
+  file.frames = dl::render_frames(delegate, package, frames, deliver, /*entity=*/false, held == Held::Reused);
+  if (!sink->finish()) throw std::runtime_error(sink->error());
+  file.clock.stop();
+  file.threads = rate::threads_json(threads, rate::threads());
+  file.sink = sink->stats();
+  rate::Encoded::span(file.clock.close, [&] { sink.reset(); });
+  if (next != frames.size() || file.sink.frames != frames.size() || file.frames.cached)
+    throw std::runtime_error("incomplete legacy file");
+  return file;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -253,16 +304,18 @@ int main(int argc, char** argv) try {
   // zero, and a small ring of host frames instead of all of them.
   const std::string row = argc >= 10 ? argv[9] : "";
   if (argc < 8 || argc > 11 || (argc == 11 && mode != "verify") ||
-      (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile" && mode != "passes") ||
+      (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile" && mode != "passes" && mode != "encode" && mode != "encode-verify") ||
       (argc >= 10 && row != "draw" && row != "reuse")) {
     std::cerr << "usage: " << argv[0]
-              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile|passes [draw|reuse [write:FD]]]\n";
+              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile|passes|encode|encode-verify [draw|reuse [write:FD]]]\n";
     return 2;
   }
   std::optional<rate::Pixels> pixels;  // a whole video's, for the new core's program to compare
   if (argc == 11) pixels.emplace(argv[10]);
   const bool passes = mode == "passes";  // a profile with every pass timed, which itself costs GPU time
   if (passes) mode = "profile";
+  const bool encoding = mode == "encode" || mode == "encode-verify";  // a finished file, OUTPUT's with .mp4
+  if (encoding && row.empty()) throw std::runtime_error("a finished file is a whole video's: name its row");
   constexpr std::uint32_t warm = 6, ring = 16;
   const std::int64_t first = number(argv[3], "FIRST_FRAME", true);
   if (!mode.empty() && row.empty() && first < warm) throw std::runtime_error("need six preceding warm frames");
@@ -293,7 +346,7 @@ int main(int argc, char** argv) try {
 #endif
   std::atomic<bool> failed{false};
   rhi::DeviceOptions options;
-  options.validation = mode.empty() || mode == "verify";
+  options.validation = mode.empty() || mode == "verify" || mode == "encode-verify";
   options.onError = [&](const char* message) {
     failed = true;
     std::fprintf(stderr, "legacy GPU error: %s\n", message);
@@ -306,13 +359,14 @@ int main(int argc, char** argv) try {
   std::cerr << "legacy backend=" << rhi::backendName(caps.backend) << " adapter=" << caps.adapter
             << " driver=" << caps.driverVersion << " validation=" << validation << '\n';
   if ((options.validation && !caps.validation) ||
-      (mode == "verify" && caps.backend == rhi::Backend::Metal && validation != "api+shader"))
+      ((mode == "verify" || mode == "encode-verify") && caps.backend == rhi::Backend::Metal && validation != "api+shader"))
     throw std::runtime_error("full backend validation is required");
   if (!options.validation && (caps.validation || validation != "off"))
     throw std::runtime_error("timings require validation to be demonstrably off");
   if (device->errorCount() || failed) throw std::runtime_error("GPU error during device creation");
 
   std::optional<rate::Capture> capture;
+  std::optional<File> file;
   Stats stats;
   std::uint32_t slots = 0, workers = 0;
   {
@@ -336,6 +390,15 @@ int main(int argc, char** argv) try {
       };
       dl::render_frames(delegate, *package, frames, deliver, /*entity=*/false, /*reuse=*/false);
       if (next != first + count) throw std::runtime_error("incomplete legacy frame sequence");
+    } else if (encoding) {
+      const media::VideoFormat format{
+          width, height, {static_cast<std::uint32_t>(fps->num()), static_cast<std::uint32_t>(fps->den())}};
+      const auto movie = rate::movie_of(argv[2]), warming = rate::warm_of(argv[2]);
+      for (const auto& path : {movie, warming})
+        if (fs::exists(path)) throw std::runtime_error(path.string() + " already exists");
+      encode(delegate, *package, std::span(frames).first(std::min<std::size_t>(warm, count)), format, Held::Drawn, warming);
+      fs::remove(warming);
+      file = encode(delegate, *package, frames, format, row == "reuse" ? Held::Reused : Held::Drawn, movie);
     } else {
       slots = delegate.slots();
       const auto& tuning = delegate.preset().table.tuning;
@@ -366,6 +429,11 @@ int main(int argc, char** argv) try {
   if (errors || failed) throw std::runtime_error("GPU errors: refusing legacy frames");
   if (output)
     output->publish();
+  else if (file)
+    file->clock.write(argv[2], rate::movie_of(argv[2]),
+                      {mode, "legacy", row, package->container().package_hash.hex(), adapter, count, width, height,
+                       std::uint32_t(file->frames.rendered), file->sink.bitstreamBytes},
+                      ",\"threads\":" + file->threads);
   else {
     std::string extra = ",\"driver_allocations\":" + std::to_string(stats.memory.allocations) +
                         ",\"driver_frees\":" + std::to_string(stats.memory.frees) +

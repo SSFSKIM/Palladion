@@ -8,12 +8,14 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <tuple>
 #include <utility>
 
 #include "elements.h"
 #include "ink.h"
+#include "jump.h"
 #include "palladion/daemon/lint/moments.h"
 #include "speech.h"
 #include "sweep.h"
@@ -139,6 +141,8 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
   };
   std::map<std::uint32_t, Text> texts;
   std::vector<Shape> shapes;
+  std::set<std::int32_t> running_off;  // axes that go on past the frame themselves
+  auto past_edge = [&](const Box& b) { return std::max({frame.x0 - b.x0, b.x1 - frame.x1, frame.y0 - b.y0, b.y1 - frame.y1}); };
   for (std::size_t at = 0; at < order.size(); ++at) {
     const std::uint32_t i = order[at];
     const eval::EvaluatedNode& n = s.nodes[i];
@@ -155,9 +159,12 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
         t.letters.push_back(std::move(c));
       }
       t.at = at;
-    } else if (!e.grid[i]) {
+    } else {
+      if (e.grid[i] && e.axes[i] < 0) continue;
       const Box b = ink.box(s, i);
-      if (!b.empty()) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
+      if (b.empty()) continue;
+      if (e.axes[i] >= 0 && past_edge(b) > -kMargin) running_off.insert(e.axes[i]);
+      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
@@ -177,8 +184,8 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
   std::vector<Hit> hits;
   for (auto a = texts.begin(); a != texts.end(); ++a) {
     const Text& t = a->second;
-    if (e.axes[a->first] < 0) {  // an axis's own numerals run off with it
-      const double past = std::max({frame.x0 - t.drawn.x0, t.drawn.x1 - frame.x1, frame.y0 - t.drawn.y0, t.drawn.y1 - frame.y1});
+    if (!running_off.contains(e.axes[a->first])) {  // an axis's own numerals run off with it
+      const double past = past_edge(t.drawn);
       if (past > -kMargin && !unseen(t.drawn.common(frame), t.at, nullptr)) hits.push_back({a->first, a->first, past, Hit::Edge});
     }
     for (auto b = std::next(a); b != texts.end(); ++b) {
@@ -387,6 +394,34 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     }
   }
 
+  // -- jumps ------------------------------------------------------------------------------------
+  // One for a source line, with every frame it happens at: what a line makes jumps for one reason.
+  struct Again {
+    double far = 0;
+    std::int64_t worst = 0;
+    std::set<std::uint32_t> nodes;
+    std::set<std::int64_t> frames;
+  };
+  std::map<std::pair<std::string, std::uint32_t>, Again> by_place;  // -> a line, or a node without one
+  for (const Jump& j : jumps(e, *c, evaluator, frame)) {
+    const std::string line = e.where(j.nodes.front());
+    Again& a = by_place[{line, line.empty() ? j.nodes.front() : 0}];
+    if (j.far > a.far) a.far = j.far, a.worst = j.at;
+    a.nodes.insert(j.nodes.begin(), j.nodes.end()), a.frames.insert(j.at);
+  }
+  for (const auto& [place, a] : by_place) {
+    const std::uint32_t node = *a.nodes.begin();
+    const std::int64_t first = *a.frames.begin(), last = *a.frames.rbegin();
+    char b[96];
+    std::snprintf(b, sizeof b, " %.2f units from frame %lld to the next, with no motion between", a.far, static_cast<long long>(a.worst - 1));
+    ir::Diagnostic& d = report("JUMPS", node,
+                               e.name(node) + (a.nodes.size() > 1 ? " and " + std::to_string(a.nodes.size() - 1) + " more jump" : " jumps") + b +
+                                   (a.frames.size() > 1 ? "; so at " + std::to_string(a.frames.size()) + " frames, " + std::to_string(first - 1) +
+                                                              " to " + std::to_string(last - 1) : ""),
+                               first - 1, last);
+    d.measured = a.far, d.threshold = kJump;
+  }
+
   dead_air(package, evaluator, diagnostics);
 
   // -- never seen -------------------------------------------------------------------------------
@@ -429,7 +464,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   });
   for (const Worker& w : workers) seen.add(w.seen);
   unseen = by_line();
+  // A text never drawn whose words another text shows is there to hold a place in a layout.
+  std::set<std::string> read;
+  for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
+    if (e.text[i] >= 0 && seen.drawn[i]) read.insert(e.words(std::uint32_t(e.text[i])));
   for (const auto& [key, l] : unseen) {
+    if (const std::string words = e.words(l.first); !l.drawn && !words.empty() && read.contains(words)) continue;
     const std::string many = l.count > 1 && std::get<2>(key) < 0 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
     report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", l.first,
            e.name(l.first) + many + (l.drawn ? ": outside the frame whenever drawn" : ": drawn in no frame"), 0, frames - 1);
