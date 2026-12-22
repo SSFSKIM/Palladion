@@ -48,7 +48,7 @@ timeout = 90
 # test (ThreadSanitizer's exit status). Premerge membership is proposed once its time per host is known.
 name = "unit-thread-sanitize"
 hosts = ["mac", "linux"]
-run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_gpu_pass_graph_test pld_gpu_msaa_test pld_gpu_derive_test pld_gpu_core_test pld_gpu_symcheck_test pld_gpu_battery_graphs_test pld_gpu_battery_flow pld_gpu_lifecycle_test pld_scene_test pld_scene_key_contract_test pld_scene_corpus_test pld_scene_sparse_test pld_scene_tool_test pld_scene_math_census_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_gpu_|pld_scene' -LE gpu"
+run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_gpu_pass_graph_test pld_gpu_msaa_test pld_gpu_derive_test pld_gpu_core_test pld_gpu_symcheck_test pld_gpu_battery_graphs_test pld_gpu_battery_flow pld-gpu-trap-probe pld_gpu_lifecycle_test pld_scene_test pld_scene_key_contract_test pld_scene_corpus_test pld_scene_sparse_test pld_scene_tool_test pld_scene_math_census_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_gpu_|pld_scene' -LE gpu"
 timeout = 90
 
 [[job]]
