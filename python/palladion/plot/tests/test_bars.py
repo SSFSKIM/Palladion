@@ -75,6 +75,18 @@ def test_a_range_for_several_sets_has_room_for_the_widest_bar_and_ticks_at_the_c
     assert P.bar_range([shares(25, .04), shares(400, .04)], trim=.0025)[:2] == (-.02, .22)
 
 
+def test_bars_for_some_of_the_places_an_axis_has_are_as_wide_as_the_rest_would_be() -> None:
+    whole = {k: 1. for k in range(1, 20)}
+    ax = axes(whole)
+    every = box(ax.plot_bars(whole)[3])
+    for some in ({k: 1. for k in range(1, 20, 2)}, {3: 1.}, {1: 1., 3: 1., 19: 1.}):  # the odd ones, one, a few
+        assert box(ax.plot_bars(some)[3]) == pytest.approx(every)
+    both = axes(shares(4), shares(16))  # the coarser set stays as wide as it is
+    assert both.plot_bars(shares(4)).step == .25 and both.plot_bars(shares(16)).step == 1 / 16
+    fixed = P.Axes((0, 6), (0, 1), within=AREA)
+    assert fixed.plot_bars({1: 1., 3: 1., 5: 1.}).step == 2
+
+
 def test_names_stand_under_their_bars_without_ticks() -> None:
     d = {"red": 3, "green": 5, "blue": 2}
     ax = axes(d, numbers=None)
@@ -364,11 +376,26 @@ def test_labels_are_compared_with_every_label_they_reach(tool) -> None:
         bars.get_bar_labels()
     with pytest.raises(ValueError, match="touch"):
         bars.get_bar_labels([3, 1])
-    v = P.ValueTracker(1.)
-    live = {k: h / 1000000 * v.value for k, h in d.items()}
-    moving = P.Axes((.5, 3.5), (0, 4), within=Area(-6, -3, -4, 3)).plot_bars(live)
-    with pytest.raises(ValueError, match="bars 1 and 3 touch"):
-        moving.get_bar_labels(num_decimal_places=8)
+
+
+@pytest.mark.parametrize("case", ["apart", "touch", "one shown", "still", "to and fro"])
+def test_labels_of_bars_that_grow_are_compared_where_the_values_come_to_rest(case, tool) -> None:
+    v = P.ValueTracker(0.)
+    heights = {1: 1., 2: 3., 3: 1.} if case != "apart" else {1: 1., 2: 2., 3: 3.}
+    ax = P.Axes((.5, 3.5), (0, 4), within=Area(-6, -3, -4, 3))
+    bars = ax.plot_bars({k: h * v.value for k, h in heights.items()})
+    labels = bars.get_bar_labels(num_decimal_places=8)  # side by side at 0, where they start
+    s = P.Scene(fps=10)
+    s.add(ax, v, bars)
+    if case != "still":
+        s.play(v.animate(rate_func=P.there_and_back if case == "to and fro" else P.smooth).set_value(1.))
+    s.play(P.FadeIn(labels[1] if case == "one shown" else labels))
+    if case in ("apart", "one shown"):
+        s.to_wire()
+        return
+    said = {"touch": "bars 1 and 3 touch", "still": "touch: label fewer", "to and fro": "touch as they start, and .* rest"}
+    with pytest.raises(ValueError, match=said[case]):
+        s.to_wire()
 
 
 def test_a_top_and_a_label_go_where_the_bar_has_gone(tool) -> None:

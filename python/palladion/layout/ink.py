@@ -53,7 +53,7 @@ class Reads:
     `at_line` holds the properties of nodes that were read so."""
 
     def __init__(self, compiler=None, state=None):
-        self.known, self._state, self._now = compiler is not None, state, {}
+        self.known, self._state, self._now, self._rests = compiler is not None, state, {}, {}
         self.at_line: dict[tuple, tuple] = {}
         self._compiler, self._spans = compiler, {}
         self._items = {} if compiler is None else {
@@ -117,6 +117,18 @@ class Reads:
             raise Unread("a value it follows is worked out from itself")
         return spans[k]
 
+    def rest(self, node, prop):
+        """The value a property comes to rest at, after every clip of it; what it is given where it has
+        none, an expression of other values perhaps."""
+        if not node.clips(prop):
+            return node.base(prop)
+        n = getattr(type(node), prop).components
+        self.span((node, prop, 0))
+        ends = self._rests[id(node), prop]
+        if any(high - low > 1e-9 * max(1., abs(low)) for low, high in ends):
+            raise Unread("a value it follows does not come to rest at one number")
+        return ends[0][0] if n == 1 else tuple(low for low, _ in ends)
+
     def _swept(self, node, prop, n) -> list[tuple[float, float]]:
         """All it takes, `now`. `rest` is what it can be as a clip starts: what the clip before
         left it at, where they are known to come in turn, not what it passed on the way."""
@@ -147,6 +159,7 @@ class Reads:
                 got = [self.over([e], p, starts, held) for e in clip.expr[:n]]
                 now = [_hull(np.append(v, now[k])) for k, v in enumerate(got)]
                 rest = [_hull(v[:, -1]) for v in got]
+        self._rests[id(node), prop] = rest
         return now
 
     def swept(self, exprs, along=None, room=(-math.inf, -math.inf, math.inf, math.inf)) -> tuple[np.ndarray, float]:
