@@ -2,6 +2,8 @@
 // This target owns no threads. Each hook runs on the worker's stack.
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -168,8 +170,18 @@ struct EngineTestPeer {
       ASSERT_TRUE(hooks.resident);
       if (!inbox.expired()) std::printf("[mutant] strong-product-callback -> inbox alive past teardown\n");
       EXPECT_EQ(inbox.expired(), mutation != Mutation::StrongProductCallback);
-      hooks.resident->retire();  // invokes the late callback after shutdown
+      hooks.resident->retire();
       hooks.resident.reset();
+      // The range's memory let go, after shutdown. A drop frees nothing on its thread (gpu.h, "Release"): the reclaim
+      // step does, and the memory's return invokes the late callback. Where the device has no reclaim thread this
+      // call stands in for it; where it has one, either may make the free, so the free is waited for (nothing
+      // pending, in progress included), and then the callback it calls, which is what releases the strong capture
+      // of the mutant (the weak one's inbox expired at the teardown above, whatever happens here).
+      dev.reclaim();
+      for (int i = 0; i < 5000 && dev.outstanding().pendingFrees; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      EXPECT_EQ(dev.outstanding().pendingFrees, 0u) << "the late range was not freed";
+      for (int i = 0; i < 5000 && !inbox.expired(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
       EXPECT_TRUE(inbox.expired());
     }
     EXPECT_EQ(dev.errorCount(), 0u);
@@ -324,6 +336,10 @@ struct EngineTestPeer {
       throw std::runtime_error("unexpected obstacle");
     };
     hooks.before = [&](Key k) {
+      // This device has no reclaim thread: a drop frees nothing on its thread (gpu.h, "Release"), and the engine
+      // asks for a reclaim only after an event. This call stands in for the reclaim thread, which frees what the
+      // walk has dropped so far before the next creation is judged, as a drop's own free used to.
+      dev.reclaim();
       if (!first) first = k;
       making = k;
       const bool refuse = int(index(k)) == s.refuse;
@@ -499,10 +515,13 @@ TEST(ProductWalk, DeviceCreation) {
   EXPECT_EQ(got.result, Wait::Device);
   EngineTestPeer::deviceReplay(plan, s);
   for (bool thread : {false, true}) {
+    // A device each: the late range's free of one replay must not call a ticket of the next.
     Plans resident(thread);
     resident.plan(s);
     EngineTestPeer::deviceReplay(resident, s, true);
-    EngineTestPeer::deviceReplay(resident, s, true, Mutation::StrongProductCallback);
+    Plans strong(thread);
+    strong.plan(s);
+    EngineTestPeer::deviceReplay(strong, s, true, Mutation::StrongProductCallback);
   }
 }
 
