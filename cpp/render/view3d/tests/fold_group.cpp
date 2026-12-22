@@ -21,6 +21,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
@@ -127,6 +128,7 @@ void register_overlay(Registry& r, const scene::FrameDescription& desc) {
 struct Shot {
   const char* name;
   bool fixed_camera = false, transparent = false, ink = false;
+  U from = 0, to = 0;  // of the still opaque draws, those that move too
 };
 
 std::shared_ptr<const scene::FrameDescription> describe(const perf::w3d::Workload& w, const Shot& shot) {
@@ -135,6 +137,14 @@ std::shared_ptr<const scene::FrameDescription> describe(const perf::w3d::Workloa
   if (shot.fixed_camera) {
     snap->view->steps.resize(1);
     for (auto& card : snap->tier1->cards) card->plane.resize(1);
+  }
+  for (U at = 0; auto& draw : snap->tier1->draws) {
+    if (draw->translucent || draw->model.size() != 1) continue;
+    if (const U i = at++; i < shot.from || i >= shot.to) continue;
+    std::array<float, 16> m;
+    for (U i = 0; i < 16; ++i) m[i] = draw->model.front().m()->Get(i);
+    draw->model.clear();
+    for (U k = 0; k < 8; ++k, m[12] += .01f) draw->model.push_back(schema::Mat4f(::flatbuffers::span<const float, 16>(m)));
   }
   if (!shot.ink) {
     snap->overlay->steps.resize(1);
@@ -153,9 +163,33 @@ std::shared_ptr<const scene::FrameDescription> describe(const perf::w3d::Workloa
 
 struct Arm {
   const char* name;
-  bool views8 = false;
+  U views = 1;  // the steps that each of the fold's passes adds
   bool bounded = false;  // told where the view moves
+  TileResolve tiles = TileResolve::Never;  // of its granted views
+  U fill = 0;         // InstanceContext::lifetime_fill
+  bool drop = false;  // its views leave out the first tile of their list
 };
+
+void register_views(Registry& r, const Arm& arm) {
+  Registry source = r;
+  Registry& to = arm.drop ? source : r;
+  register_view3d(to, ViewStorage::Recyclable, CountLinks::Granted, arm.tiles);
+  if (!arm.drop) return;
+  std::string error;
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.exec.cpu = [prepare = copy.exec.cpu](const CpuContext& c) {
+      prepare(c);
+      const auto list = c.stream[0].subspan(sizeof(StepUniforms));  // slot zero is the step's
+      if (list.empty()) throw std::logic_error("no list of tiles to shorten");
+      std::memset(list.data(), 0xff, sizeof(U));
+    };
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+  }
+  for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    ASSERT_TRUE(r.prefer("engine.view3d", cls, {view_implementation(cls, CountLinks::Granted)}, &error)) << error;
+}
 
 struct Pick final : Chooser {
   std::string id;
@@ -198,6 +232,12 @@ std::vector<std::pair<U, std::string>> bracket(Instance& inst, const gpu::Device
     const U first = list.firstPass;
     list.firstPass = U(g.passes.size());
     for (U p = first; p < first + list.passCount; ++p) {
+      if (sites.at(p).kind == PassSite::Kind::LifetimeFill) {
+        g.passes.push_back(decls.at(p));
+        u.passes.push_back(std::move(sites[p]));
+        u.labels.passes.push_back(std::move(labels.at(p)));
+        continue;
+      }
       const auto& w = inst.works.at(sites.at(p).work);
       auto name = w.fragment->passes.at(sites[p].tmpl).name;
       name = name.starts_with("steps.") ? "steps" : name.starts_with("compose.") ? "fold" : name == "sink" ? "sink" : "views";
@@ -218,12 +258,11 @@ std::vector<std::pair<U, std::string>> bracket(Instance& inst, const gpu::Device
 void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<const scene::FrameDescription>& desc,
          const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, U width, U height, const Arm& arm,
          bool capture, LocalCapacityTable& capacities, Sample& out) {
-
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r, ViewStorage::Recyclable);
+  ASSERT_NO_FATAL_FAILURE(register_views(r, arm));
   regions::register_composite(r, regions::ViewReads::ActiveTiles);
   regions::register_composite_views(r, regions::ViewReads::ActiveTiles);
   ASSERT_NO_FATAL_FAILURE(register_overlay(r, *desc));
@@ -272,9 +311,10 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   ctx.resolver = &resolver;
   ctx.device = &d;
   ctx.capacities = &capacities;
+  ctx.lifetime_fill = arm.fill;
   ctx.frame = frame.context();
   Pick pick;
-  pick.id = arm.views8 ? "motion.composite.views8" : "motion.composite";
+  pick.id = arm.views > 1 ? "motion.composite.views" + std::to_string(arm.views) : "motion.composite";
   ctx.chooser = &pick;
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
@@ -284,17 +324,19 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const auto stamps = bracket(*inst.instance, d);
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), 8u);
-  ASSERT_EQ(u.recycling.views, arm.views8 && !arm.bounded ? 0u : 8u) << u.recycling.declined;
-  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded ? 0 : arm.views8 ? 7 : 6);
+  ASSERT_EQ(u.recycling.views, arm.views == 8 && !arm.bounded ? 0u : 8u) << u.recycling.declined;
+  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded ? 0 : arm.views > 1 ? 7 : 6);
   out.reserved = u.reservation.total();
   const auto box = frame.middle_bounds();
   out.active = arm.bounded ? double(frame.active()) * 64 / (double(width) * height) : 1;
   out.box = double(box.x1 - box.x0) * (box.y1 - box.y0) / (double(width) * height);
+  regions::ProducerCounts work;
   auto a = testing::serial_admit(d, u.reservation);
   ASSERT_TRUE(a.frame) << a.what;
   ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
   {
     auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
+    const regions::CounterScope scope(&work);
     ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
     std::vector<gpu::SegmentRef> refs;
     for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
@@ -332,16 +374,33 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
       last = *t;
     }
   }
+  if (arm.bounded) {  // the views that are not granted resolve whole
+    const A pixels = A(width) * height, whole = arm.views > 1 ? 1 : 2, area = A(box.x1 - box.x0) * (box.y1 - box.y0);
+    const A resolved = (work.view_resolve_pixels - whole * pixels) / (8 - whole);
+    const bool listed = arm.tiles == TileResolve::Always ||
+                        (arm.tiles == TileResolve::PerFrame && d.deviceClass() == gpu::DeviceClass::VulkanCore &&
+                         2 * area >= 3 * A(frame.active()) * 64);
+    if (listed) {  // a tile across two chunks counts in both
+      ASSERT_GE(resolved, A(frame.active()) * 64);
+      ASSERT_LT(resolved, area);
+    } else {
+      ASSERT_EQ(resolved, area);
+    }
+  }
   a.frame->release();
   ASSERT_TRUE(d.reclaim());
   ASSERT_EQ(d.errorCount(), 0u);
 }
 
 // The pixels of a shot's first arm are the reference for the others.
-constexpr Arm moving[] = {{"first"}, {"views8", true}};
-constexpr Arm fixed[] = {{"first_whole"}, {"first", false, true}, {"views8", true, true}};
+constexpr Arm moving[] = {{"first"}, {"views8", 8}, {"views4", 4}};
+constexpr Arm fixed[] = {{"first", 1, true}, {"first_tiles", 1, true, TileResolve::Always},
+                         {"views8", 8, true}, {"views8_tiles", 8, true, TileResolve::Always},
+                         {"views8_frame", 8, true, TileResolve::PerFrame},
+                         {"views4", 4, true}, {"views4_tiles", 4, true, TileResolve::Always}};
 constexpr Shot shots[] = {{"moving_opaque"}, {"moving_opaque_ink", false, false, true}, {"moving_transparent", false, true},
-                          {"fixed_opaque", true}, {"fixed_transparent", true, true}};
+                          {"fixed_opaque", true}, {"fixed_opaque_spread", true, false, false, 1, 4},
+                          {"fixed_opaque_half", true, false, false, 0, 1}, {"fixed_transparent", true, true}};
 
 void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
   const perf::w3d::Workload workload({.frames = 417});
@@ -356,7 +415,7 @@ void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
     ASSERT_EQ(desc->view->steps.size(), shot.fixed_camera ? 1u : 8u);
     ASSERT_EQ(desc->overlay.size(), shot.ink ? 8u : 1u);
     const std::span<const Arm> arms = shot.fixed_camera ? std::span<const Arm>(fixed) : moving;
-    for (auto [width, height] : std::span(sizes).first(full ? 2 : 1)) {
+    for (auto [width, height] : std::span(sizes).first(full || trace ? 2 : 1)) {
       SCOPED_TRACE(::testing::Message() << shot.name << " height " << height);
       std::vector<std::map<std::string, std::vector<double>>> seen(arms.size());
       std::vector<Sample> last(arms.size());
@@ -397,6 +456,22 @@ void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
         if (timed) for (const auto& [pass, ns] : sum) seen[arm][pass].push_back(double(ns) / 1e6);
         f.capture.clear();
         last[arm] = std::move(f);
+      }
+      // What a view leaves out of its box holds values that no view has, and no word of the picture may show them. With
+      // a tile left out that the fold does read, some must.
+      if (!timed && width == sizes[0].first) for (Arm arm : arms) {
+        if (arm.tiles == TileResolve::Never) continue;
+        for (bool drop : {false, true}) for (U fill : {1u, 2u}) {
+          if (drop && (fill > 1 || arm.tiles != TileResolve::Always)) continue;
+          SCOPED_TRACE(::testing::Message() << arm.name << " fill " << fill << " drop " << drop);
+          arm.fill = fill;
+          arm.drop = drop;
+          Sample f;
+          ASSERT_NO_FATAL_FAILURE(once(arm, f));
+          if (trace) continue;
+          ASSERT_EQ(f.capture.size(), expected.size());
+          ASSERT_EQ(std::memcmp(f.capture.data(), expected.data(), expected.size() * 4) != 0, drop);
+        }
       }
       for (U arm = 0; arm < arms.size(); ++arm) {
         auto row = [&]() -> std::ostream& {

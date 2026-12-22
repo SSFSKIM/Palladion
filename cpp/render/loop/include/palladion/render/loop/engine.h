@@ -259,6 +259,7 @@ class Engine {
   // the layer's figure then, before the core hears of any of them. Set before the first job is added.
   std::function<void(AttemptId, std::size_t)> onHoldDropped_;
   class Resolver;
+  class ViewsChooser;
   class Capacities;
   class FixedCapacities;
   struct UnitTrack;
@@ -285,7 +286,9 @@ class Engine {
   void post(Event e);
   std::uint64_t now() const;
   void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
-  void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
+  // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which
+  // destroys it: that costs what the scene does, and the scheduler has every frame to serve.
+  void reclaim();
   void reapLoop();
   void reapDue();           // something an ended job may have waited for is gone: the reaper looks again
   void reapJob(JobId job);  // on the reaper's thread: lets go of an ended job, unless something of it is left
@@ -295,6 +298,7 @@ class Engine {
   void learnTiming(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
+  std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
   std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
@@ -308,19 +312,40 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
+  // refusal ends the job (the plan, "The composite's views per pass").
+  graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
+                                    std::uint64_t estimate);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
   // chunks it is made of.
   bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
+  // of one, 0 while nothing has measured it.
+  bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
-  // Under coreM_ and eM_: takes out the attempts whose instances the core is done with; the caller destroys them outside
-  // both locks, counted in dropping_ meanwhile.
-  std::vector<std::unique_ptr<AttRt>> takeGone();
+  // What is over and waits to be destroyed, outside every lock. Its memory is on its way back, so whoever finds no room
+  // takes it from the queue and destroys it (takeOver), and no wait is judged past it (settleOver). It is counted from
+  // the take to its end, by job too: a job is let go of after everything its attempts held.
+  struct Over {
+    std::vector<std::unique_ptr<AttRt>> attempts;
+    std::vector<std::shared_ptr<gpu::Product>> products;  // out of the store
+    std::vector<std::pair<JobId, std::shared_ptr<const Described>>> described;
+    std::size_t size() const { return attempts.size() + products.size() + described.size(); }
+    Over();  // these where AttRt is whole
+    ~Over();
+    Over(Over&&) noexcept;
+    Over& operator=(Over&&) noexcept;
+  };
+  Over takeGone();  // under coreM_ and eM_: the attempts whose instances the core is done with
+  Over takeOver();  // ... and everything queued. The caller destroys either
+  void destroy(Over o);
+  void settleOver();  // the scheduler: returns once nothing taken out is left to destroy
   // Under coreM_ and eM_: what the store can give up for `bytes` more of a frame of position `at`. The products it may
   // take out now, taken out if they are enough (the caller destroys them outside both locks); and whether it could be
   // enough once other frames let go of theirs.
   struct Room {
-    std::vector<std::shared_ptr<gpu::Product>> out;
+    Over out;
     bool later = false;
   };
   Room makeRoom(std::uint64_t bytes, const Where& at);
@@ -391,10 +416,21 @@ class Engine {
   // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival. A submit is
   // short, its order was settled before it was queued, and an edit can be waiting for a master's.
   std::deque<Effect> pq_[2];
-  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty(); }  // under pM_
+  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty(); }  // under pM_
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
+  std::uint32_t poolSize_ = 0;  // set before the threads start
   std::uint32_t poolBusy_ = 0;  // under pM_
+  // One thread kept for the edits (under pM_): while an edit job is live, and for the edit reserve's linger after the
+  // last one, one of them takes no master's task but a submit. A pool of one keeps none back.
+  std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
+  std::uint32_t edits_ = 0;     // live edit jobs
+  std::chrono::steady_clock::time_point keptUntil_{};
+  bool masterMayRun() const;
+  void editEnded();
+  // Under pM_: after the edits' tasks and before the masters'. A backlog of more batches than threads goes first, so an
+  // edit that keeps every thread busy holds what a window needs and not what the whole job has drawn.
+  std::deque<Over> over_;
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 
@@ -430,11 +466,12 @@ class Engine {
   std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
-  std::uint32_t dropping_ = 0;   // threads destroying what they took out: attempts of a job may be among it
+  std::size_t dropping_ = 0;     // under eM_: what was taken out (Over) and is not destroyed yet
+  std::uint64_t destroyed_ = 0;  // under eM_: batches of it destroyed
+  std::condition_variable dropped_;  // on eM_: one more is
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;
-  graph::FirstChooser chooser_;
   std::atomic<std::uint64_t> attributed_{0};
 
   std::thread scheduler_;

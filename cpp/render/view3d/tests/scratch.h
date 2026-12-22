@@ -2,8 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <iostream>
+#include <memory>
 #include <set>
 
 #include "palladion/graph/instance.h"
@@ -14,16 +17,23 @@ namespace palladion::render::view3d::testing {
 inline gpu::Admission serial_admit(gpu::Device& d, const gpu::Reservation& r) {
   // This untimed serial probe has no concurrent admissions or outstanding
   // frames. A different size class can leave incompatible idle chunks in
-  // the pool. One pressure reclaim is enough here; never spin on Never.
-  // The retry presents the refusal's lineage, so a device refusal it still
-  // meets is judged as a retry's (Never once nothing left could make room),
-  // not answered as an arrival's Wait.
+  // the pool: their frees end on the device's own thread, so the retry waits
+  // for the room they give back, and never spins on Never. It presents the
+  // refusal's lineage, so a device refusal it still meets is judged as a
+  // retry's (Never once nothing left could make room), not answered as an
+  // arrival's Wait.
   auto& budget = d.frameBudget();
   auto a = d.admit(budget, r);
-  if (a.frame || a.refused.never() || budget.used() || !d.reclaim()) return a;
-  auto retry = r;
-  retry.retryOf = a.refused.lineage();
-  return d.admit(budget, retry);
+  for (int tries = 0; tries < 8 && !a.frame && !a.refused.never() && !budget.used(); ++tries) {
+    const auto room = std::make_shared<std::promise<void>>();
+    if (!budget.whenRoom(a.refused.ticket(), [room] { room->set_value(); })) break;
+    d.reclaim();  // where the device has no such thread
+    if (room->get_future().wait_for(std::chrono::seconds(10)) != std::future_status::ready) break;
+    auto retry = r;
+    retry.retryOf = a.refused.lineage();
+    a = d.admit(budget, retry);
+  }
+  return a;
 }
 
 // Same binary, same allocator, same passes. Remove only the view's

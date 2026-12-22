@@ -2,7 +2,6 @@
 // input gives one bitstream on both. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
-#include "mux.h"
 #include "palladion/gpu/export.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/loop_encoder.h"
@@ -17,6 +16,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <numeric>
 #include <span>
 #include <thread>
 #include <utility>
@@ -44,6 +44,11 @@ constexpr auto kDrainBound = std::chrono::seconds(10);
 
 // The most pictures from one the encoder keeps to the next it makes, just under what the writer can number (2^15).
 constexpr uint32_t kReach = 32000;
+
+// Frames between key frames.
+uint32_t keyInterval(const LoopEncoderOptions& o) {
+    return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
+}
 
 // CUDA on the layer's card: the driver's functions and one context.
 class Cuda {
@@ -95,6 +100,70 @@ struct Current {
     }
 };
 
+// CUDA, opening on a thread of its own from the start.
+class NvencHost final : public LoopEncoderHost {
+public:
+    explicit NvencHost(const std::array<uint8_t, 16>& uuid)
+        : opener_([this, uuid] {
+              std::string why = cuda_.open(uuid);
+              {
+                  std::lock_guard l(m_);
+                  failure_ = std::move(why);
+                  open_ = true;
+              }
+              opened_.notify_all();
+          }) {}
+    ~NvencHost() override { opener_.join(); }
+    std::string opened() override {
+        std::unique_lock l(m_);
+        opened_.wait(l, [&] { return open_; });
+        return failure_;
+    }
+    uint32_t sessions(const VideoFormat& f) override {
+        if (!opened().empty()) return 1;
+        // Not counted before it is asked for: only a session can count, and one more beside the first video's own would
+        // delay it, or take its place where the driver limits them.
+        std::lock_guard l(counting_);
+        if (!engines_) engines_ = countEngines();
+        const uint32_t engines = std::max(engines_, 1u);
+        // From this height on, the driver splits one session's pictures over two engines by itself, at P1 and the
+        // high-quality tuning (NVENC's programming guide, split frame encoding): measured on cards with two and four.
+        constexpr uint32_t kSplitFrom = 2112;
+        return f.height >= kSplitFrom ? (engines + 1) / 2 : engines;
+    }
+    const Cuda& cuda() const { return cuda_; }  // after opened()
+
+private:
+    // 0 where no session could be asked: the next caller tries again.
+    uint32_t countEngines() const {
+        Current c(cuda_);
+        NV_ENCODE_API_FUNCTION_LIST fl{NV_ENCODE_API_FUNCTION_LIST_VER};
+        if (cuda_.nvenc->NvEncodeAPICreateInstance(&fl) != NV_ENC_SUCCESS) return 0;
+        NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS op{NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER};
+        op.device = cuda_.ctx;
+        op.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
+        op.apiVersion = NVENCAPI_VERSION;
+        void* session = nullptr;
+        int engines = 0;
+        if (fl.nvEncOpenEncodeSessionEx(&op, &session) == NV_ENC_SUCCESS) {
+            NV_ENC_CAPS_PARAM p{NV_ENC_CAPS_PARAM_VER};
+            p.capsToQuery = NV_ENC_CAPS_NUM_ENCODER_ENGINES;
+            if (fl.nvEncGetEncodeCaps(session, NV_ENC_CODEC_HEVC_GUID, &p, &engines) != NV_ENC_SUCCESS) engines = 0;
+        }
+        if (session) fl.nvEncDestroyEncoder(session);
+        return uint32_t(std::max(engines, 0));
+    }
+
+    Cuda cuda_;
+    std::mutex m_;
+    std::condition_variable opened_;
+    bool open_ = false;
+    std::string failure_;
+    std::mutex counting_;
+    uint32_t engines_ = 0;  // 0: not counted yet
+    std::thread opener_;  // last: it uses all of the above
+};
+
 struct Slot {
     std::shared_ptr<gpu::Surface> surface;
     CUexternalMemory memory = nullptr;
@@ -109,9 +178,12 @@ struct Slot {
 
 class NvencLoopEncoder final : public LoopEncoder {
 public:
-    explicit NvencLoopEncoder(const LoopEncoderOptions& o) : o_(o) {}
+    NvencLoopEncoder(const LoopEncoderOptions& o, std::shared_ptr<NvencHost> host)
+        : o_(o), host_(std::move(host)), cuda_(host_->cuda()) {}
     ~NvencLoopEncoder() override {
-        // In dependency order: the session's resources, the session, CUDA's view of the memory, then the surfaces.
+        if (!opener_.joinable()) return;  // no more than surfaces was made, and the host may still be opening
+        opener_.join();
+        // In dependency order: the session's resources, the session, CUDA's view of the memory, the surfaces, the host.
         if (cuda_.ctx) {
             Current c(cuda_);
             if (enc_) {
@@ -133,17 +205,31 @@ public:
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
 
+    // Makes the surfaces, which the loop needs at once, and starts the rest on the opening thread.
     std::string open(gpu::Device& d) {
-        const gpu::ExportFacts facts = gpu::exportFacts(d);
-        if (!(d.facts().encoderInterop & gpu::kInteropNvenc) || !facts.surfaces)
-            return "this device hands no surface to NVENC (DeviceFacts::encoderInterop)";
-        if (std::string why = cuda_.open(facts.deviceUuid); !why.empty()) return why;
-        Current c(cuda_);
-        if (std::string why = openSession(); !why.empty()) return why;
+        const auto t = Clock::now();
         slots.resize(std::max(o_.ring, 1u));
         for (size_t i = 0; i < slots.size(); ++i)
-            if (std::string why = openSlot(d, slots[i], i); !why.empty()) return why;
+            if (std::string why = makeSurface(d, slots[i], i); !why.empty()) return why;
+        opening_.surfacesNs = since(t);
+        opener_ = std::thread([this, t] {
+            std::string why = openRest();
+            std::lock_guard l(openM_);
+            opening_.readyNs = since(t);
+            openFailure_ = std::move(why);
+            open_ = true;
+            opened_.notify_all();
+        });
         return {};
+    }
+    std::string opened() override {
+        std::unique_lock l(openM_);
+        opened_.wait(l, [&] { return open_; });
+        return openFailure_;
+    }
+    LoopEncoderOpening opening() const override {
+        std::lock_guard l(openM_);
+        return open_ ? opening_ : LoopEncoderOpening{};
     }
 
     // One sink at a time. The first stream runs on the session as opened; a later one resets it, so that its first
@@ -153,6 +239,7 @@ public:
         if (busy_) return "the encoder serves another sink";
         if (broken_) return "an earlier stream of this encoder failed";
         if (used_) {
+            if (std::string why = opened(); !why.empty()) return why;  // the earlier stream may have ended before that
             Current c(cuda_);
             NV_ENC_RECONFIGURE_PARAMS r{NV_ENC_RECONFIGURE_PARAMS_VER};
             r.reInitEncodeParams = init_;
@@ -175,6 +262,11 @@ public:
     // the surface.
     std::string submit(Slot& s, uint64_t frame, bool key) {
         Current c(cuda_);
+        if (!s.bitstream) {  // its first picture
+            const auto t = Clock::now();
+            if (std::string why = openSlot(s); !why.empty()) return why;
+            slotsNs += since(t);
+        }
         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
         m.registeredResource = s.registered;
         if (std::string why = nv("nvEncMapInputResource", fl_.nvEncMapInputResource(enc_, &m)); !why.empty()) return why;
@@ -210,9 +302,11 @@ public:
         return why.empty() ? freed : why;
     }
 
-    std::vector<Slot> slots;  // fixed from open()
-    uint32_t interval = 0;    // frames between key frames
-    std::string noRepeats;    // why the writer refuses the session's parameter sets; empty: it takes them
+    uint64_t slotsNs = 0;     // the committer's own: opening the slots, over the encoder's life
+    std::vector<Slot> slots;  // their number and surfaces are fixed from open()
+    // Read only after opened():
+    uint32_t interval = 0;  // frames between key frames
+    std::string noRepeats;  // why the writer refuses the session's parameter sets; empty: it takes them
     bool repeats() const { return o_.repeats && noRepeats.empty(); }
 
 private:
@@ -227,6 +321,18 @@ private:
         if (r == NV_ENC_SUCCESS) return {};
         const char* last = enc_ && fl_.nvEncGetLastErrorString ? fl_.nvEncGetLastErrorString(enc_) : nullptr;
         return std::string(what) + " failed: " + std::to_string(int(r)) + (last ? std::string(" ") + last : "");
+    }
+
+    // On the opening thread.
+    std::string openRest() {
+        auto t = Clock::now();
+        if (std::string why = host_->opened(); !why.empty()) return why;
+        opening_.hostNs = since(t);
+        t = Clock::now();
+        Current c(cuda_);
+        std::string why = openSession();
+        opening_.sessionNs = since(t);
+        return why;
     }
 
     std::string openSession() {
@@ -247,7 +353,7 @@ private:
                                  fl_.nvEncGetEncodePresetConfigEx(enc_, codec, preset, tuning, &config_));
             !why.empty())
             return why;
-        const uint32_t gop = interval = o_.keyframeInterval ? o_.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
+        const uint32_t gop = interval = keyInterval(o_);
         NV_ENC_CONFIG& c = config_.presetCfg;
         c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = gop;
@@ -294,15 +400,23 @@ private:
         return {};
     }
 
-    std::string openSlot(gpu::Device& d, Slot& s, size_t i) {
+    uint64_t surfaceBytes() const { return render::loop::linear_surface_bytes(o_.format.width, o_.format.height); }
+
+    std::string makeSurface(gpu::Device& d, Slot& s, size_t i) {
         gpu::PlaneDesc plane;
         plane.kind = gpu::SlotKind::Bytes;
-        plane.bytes = render::loop::linear_surface_bytes(o_.format.width, o_.format.height);
+        plane.bytes = surfaceBytes();
         gpu::ExportableSurface x = gpu::exportableSurface(d, {plane}, "nvenc ring " + std::to_string(i));
         if (!x.surface)
             return "surface " + std::to_string(i) + " of the encoder's ring of " + std::to_string(slots.size()) +
                    " was refused" + (x.what.empty() ? " (the surface budget or the device)" : ": " + x.what);
         s.surface = std::move(x.surface);
+        return {};
+    }
+
+    // A surface's place in CUDA and in the session, and its bitstream buffer. 1 to 3 ms each, so it waits for the surface's
+    // first picture: the encoder works on the pictures before it meanwhile.
+    std::string openSlot(Slot& s) {
         const gpu::ExportedPlane p = gpu::exportFd(*s.surface, 0);
         if (p.fd < 0) return p.what;
         CUDA_EXTERNAL_MEMORY_HANDLE_DESC h{};
@@ -316,7 +430,7 @@ private:
             return why;
         }
         CUDA_EXTERNAL_MEMORY_BUFFER_DESC b{};
-        b.size = plane.bytes;
+        b.size = surfaceBytes();
         if (std::string why = cuda_.check("cuExternalMemoryGetMappedBuffer",
                                           cuda_.f->cuExternalMemoryGetMappedBuffer(&s.at, s.memory, &b));
             !why.empty())
@@ -339,21 +453,28 @@ private:
     }
 
     const LoopEncoderOptions o_;
-    Cuda cuda_;  // destroyed after the body of the destructor above
+    const std::shared_ptr<NvencHost> host_;
+    const Cuda& cuda_;  // the host's, open once host_->opened() is
     NV_ENCODE_API_FUNCTION_LIST fl_{NV_ENCODE_API_FUNCTION_LIST_VER};
     void* enc_ = nullptr;
     NV_ENC_PRESET_CONFIG config_{};
     NV_ENC_INITIALIZE_PARAMS init_{};  // names config_
     std::mutex m_;
     bool busy_ = false, used_ = false, broken_ = false;
+    mutable std::mutex openM_;
+    std::condition_variable opened_;
+    bool open_ = false;  // the opening thread is done, well or not
+    std::string openFailure_;
+    LoopEncoderOpening opening_;  // the opening thread's until then
+    std::thread opener_;          // uses all of the above
 };
 
 class NvencLoopSink final : public LoopEncoderSink {
 public:
-    NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::unique_ptr<ChildProcess> mux)
-        : encoder_(std::move(e)), mux_(std::move(mux)), repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
-        stats_.repeatsRefused = encoder_->noRepeats;
-        repeats_.beginPart();
+    NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::shared_ptr<LoopFile> file, const LoopEncoderSinkOptions& o)
+        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts),
+          tap_(o.bytes), written_(o.written), partEnd_(parts_.empty() ? UINT32_MAX : parts_[0]),
+          repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
         collector_ = std::thread([this] { collect(); });
     }
     ~NvencLoopSink() override { finish(); }
@@ -382,18 +503,25 @@ public:
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
                            " came with a surface its frame did not write (does its graph have an engine.out.surface root?)";
+            else if (!parts_.empty() && o.count > total_ - next_)
+                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(total_);
             next_ += o.count;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
         if (o.surface < 0 || size_t(o.surface) >= encoder_->slots.size()) return;
         const uint32_t index = uint32_t(o.surface);
-        // One picture with its repeats; more only for a run past the writer's reach, or without repeats.
+        if (why.empty() && !coded_) why = begin();
+        if (!why.empty()) return release(index);  // before anything the session's opening writes is read
+        // One picture with its repeats; more only for a run over a cut or past the writer's reach, or without repeats.
         const uint32_t most = encoder_->repeats() ? kReach : 1;
-        for (uint32_t at = 0; why.empty() && at < o.count; at += most) {
-            const Queued q{index, std::min(o.count - at, most), at + most >= o.count};
-            if (at && !collected()) break;  // the slot has one bitstream buffer
+        for (uint32_t at = 0, n = 0; why.empty() && at < o.count; at += n) {
             const uint32_t first = o.position + at;
-            const bool key = !coded_ || first - key_ >= encoder_->interval || first + q.count - last_ > kReach;
+            const bool cut = first == partEnd_;
+            if (cut) partEnd_ += parts_[++part_];
+            n = std::min({o.count - at, most, partEnd_ - first});
+            const Queued q{index, n, at + n == o.count, first + n == partEnd_};
+            if (at && !collected()) break;  // the slot has one bitstream buffer
+            const bool key = !coded_ || cut || first - key_ >= encoder_->interval || first + q.count - last_ > kReach;
             const auto t = Clock::now();
             const uint64_t cpu = threadCpu();
             why = encoder_->submit(encoder_->slots[index], first, key);
@@ -403,6 +531,7 @@ public:
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
             stats_.submitCpuNs += threadCpu() - cpu;
+            stats_.slotsNs = encoder_->slotsNs - slotsBefore_;
             if (why.empty()) {
                 queue_.push_back(q);
                 stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
@@ -431,10 +560,11 @@ public:
             work_.notify_one();
         }
         if (collector_.joinable()) collector_.join();  // everything queued is collected first
-        const bool closed = mux_->close();
+        if (file_) file_->end(segment_, failure());
         std::lock_guard l(m_);
-        // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure.
-        if (!closed && next_ && failure_.empty()) failure_ = "the muxer did not end cleanly: " + mux_->diagnostics();
+        // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure. A shared
+        // file's failure is the caller's to ask for: this stream may be good.
+        if (file_ && !shared_ && next_ && failure_.empty()) failure_ = file_->failure();
         finished_ = true;
         encoder_->end(encoderFailed_);
         return uint32_t(stats_.frames);
@@ -453,7 +583,24 @@ private:
     struct Queued {
         uint32_t index = 0, count = 1;  // the slot, and the frames its picture stands for
         bool last = true;               // the surface goes back once this picture's bitstream is here
+        bool ends = false;              // its part
     };
+
+    // Before the first picture: the session may still be opening. Empty, or why it is none.
+    std::string begin() {
+        const auto t = Clock::now();
+        std::string why = encoder_->opened();
+        std::lock_guard l(m_);
+        stats_.openWaitNs = since(t);
+        if (why.empty()) {
+            stats_.repeatsRefused = encoder_->noRepeats;
+            slotsBefore_ = encoder_->slotsNs;
+        } else {
+            encoderFailed_ = true;
+            if (failure_.empty()) failure_ = "the encoder did not open: " + why;
+        }
+        return why;
+    }
 
     // Waits until the encoder holds nothing. False once the stream has failed.
     bool collected() {
@@ -466,6 +613,7 @@ private:
     // collects what is queued, so that every surface comes back, and writes nothing more.
     void collect() {
         std::vector<uint8_t> bytes;
+        bool open = false;  // the writer's part
         for (;;) {
             Queued q;
             {
@@ -476,7 +624,7 @@ private:
                 else q.count = 0;
             }
             if (!q.count) {  // the last run's repeats
-                const bool ok = !encoder_->repeats() || repeats_.endPart();
+                const bool ok = !open || repeats_.endPart();
                 std::lock_guard l(m_);
                 if (!ok) fail();
                 break;
@@ -503,7 +651,18 @@ private:
             t = Clock::now();
             // Without repeats the encoder's own bytes, which the writer might refuse.
             const std::span<const uint8_t> whole = bytes;
-            const bool ok = encoder_->repeats() ? repeats_.frame(bytes, q.count - 1) : putOut({{&whole, 1}, bytes.size()});
+            bool ok = true;
+            if (encoder_->repeats()) {
+                if (!std::exchange(open, true)) ok = repeats_.beginPart();
+                ok = ok && repeats_.frame(bytes, q.count - 1);
+                if (ok && q.ends) ok = repeats_.endPart(), open = false;
+            } else {
+                ok = putOut({{&whole, 1}, bytes.size()});
+            }
+            if (ok && q.ends) {
+                if (written_) written_(writing_);
+                ++writing_;
+            }
             std::lock_guard l(m_);
             stats_.writeNs += since(t);
             if (!ok) fail();
@@ -517,10 +676,11 @@ private:
         std::vector<uint8_t> bytes;
         bytes.reserve(unit.bytes);
         unit.appendTo(bytes);
-        const bool ok = mux_->write(std::move(bytes));
+        if (tap_) tap_(writing_, bytes);
+        const bool ok = !file_ || file_->write(segment_, std::move(bytes));
         std::lock_guard l(m_);
         if (ok) ++stats_.frames, stats_.bitstreamBytes += unit.bytes;
-        else if (failure_.empty()) failure_ = "the muxer stopped reading: " + mux_->diagnostics();
+        else if (failure_.empty()) failure_ = file_->failure();
         return ok;
     }
     // Under m_: the writer refused something, unless the muxer did.
@@ -543,13 +703,22 @@ private:
     }
 
     const std::shared_ptr<NvencLoopEncoder> encoder_;
-    const std::unique_ptr<ChildProcess> mux_;
+    const std::shared_ptr<LoopFile> file_;
+    const bool shared_;
+    const uint32_t segment_;
+    const std::vector<uint32_t> parts_;
+    const uint32_t total_ = std::accumulate(parts_.begin(), parts_.end(), 0u);
+    const std::function<void(uint32_t, std::span<const uint8_t>)> tap_;
+    const std::function<void(uint32_t)> written_;
     mutable std::mutex m_;
     std::condition_variable work_, freed_;
     std::function<void(std::uint32_t)> wake_;
     std::deque<Queued> queue_;  // pictures with the encoder, oldest first
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
+    uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
+    uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
+    uint64_t slotsBefore_ = 0;     // the committer's own
     bool coded_ = false;           // the committer's own: a picture was submitted
     HevcRepeats repeats_;          // the collecting thread's
     uint64_t released_ = 0;
@@ -561,11 +730,25 @@ private:
 
 }  // namespace
 
+std::string streamSettings(const LoopEncoderOptions& o) {
+    return "loop/1 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
+           (o.repeats ? " repeats" : " every");
+}
+
+std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {
+    const gpu::ExportFacts facts = gpu::exportFacts(d);
+    if ((d.facts().encoderInterop & gpu::kInteropNvenc) && facts.surfaces) return std::make_shared<NvencHost>(facts.deviceUuid);
+    if (error) *error = "this device hands no surface to NVENC (DeviceFacts::encoderInterop)";
+    return nullptr;
+}
+
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device& d, const LoopEncoderOptions& o, std::string* error) {
     std::string why = validate(o.format);
-    auto e = std::make_shared<NvencLoopEncoder>(o);
-    if (why.empty()) why = e->open(d);
-    if (why.empty()) return e;
+    if (why.empty())
+        if (auto host = o.host ? o.host : createLoopEncoderHost(d, &why)) {
+            auto e = std::make_shared<NvencLoopEncoder>(o, std::static_pointer_cast<NvencHost>(std::move(host)));
+            if (why = e->open(d); why.empty()) return e;
+        }
     if (error) *error = why;
     return nullptr;
 }
@@ -575,8 +758,14 @@ std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncod
     auto e = std::static_pointer_cast<NvencLoopEncoder>(std::move(encoder));
     std::string why = e ? e->begin() : "no encoder";
     if (why.empty()) {
-        if (auto mux = startMp4Muxer(o.ffmpeg, e->format(), o.output, &why))
-            return std::make_shared<NvencLoopSink>(std::move(e), std::move(mux));
+        const bool none = !o.file && o.output.empty();
+        if (none && !o.bytes) why = "neither a file nor `bytes` takes the stream";
+        for (const uint32_t n : o.parts)
+            if (!n) why = "a part has no frames";
+        std::shared_ptr<LoopFile> file = o.file;
+        if (why.empty() && !file && !none) file = LoopFile::create(o.ffmpeg, e->format(), o.output, 1, &why);
+        if (why.empty() && file) why = file->claim(o.segment, e->format());
+        if (why.empty()) return std::make_shared<NvencLoopSink>(std::move(e), std::move(file), o);
         e->end(false);
     }
     if (error) *error = why;

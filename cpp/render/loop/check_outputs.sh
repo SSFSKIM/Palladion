@@ -52,7 +52,7 @@ for name in $(compgen -e); do case "$name" in GTEST_*) unset "$name" ;; esac; do
 
 rc=0
 # A filter, so that the battery script adds no cost run (these binaries have none of its cases).
-GTEST_FILTER='OutputKindsGpu.*' cpp/gpu/testkit/run_battery.sh "$bins/pld_loop_output_gpu_test" "$out/kinds" \
+GTEST_FILTER='OutputKindsGpu.*:FusedOutputsGpu.*' cpp/gpu/testkit/run_battery.sh "$bins/pld_loop_output_gpu_test" "$out/kinds" \
   --gtest_fail_if_no_test_selected 2>&1 | check_log gpu || rc=1
 GTEST_FILTER='OutputBaseline.*' PALLADION_BATTERY_EXECUTORS="$native" \
   cpp/gpu/testkit/run_battery.sh "$bins/pld_loop_output_baseline_test" "$out/baseline" \

@@ -66,6 +66,13 @@ requirements and never relaxes a plan.
     and where it came from. The variable reaches a daemon only through the environment of
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
+  - `PALLADION_FRAME_PATH=loop` draws through the frame loop (C12) instead of the present
+    renderer; unset or empty is the present one, and any other value is refused. A daemon has
+    one of the two devices for its life, and its socket's name carries which, so one build can
+    have a daemon of each in one runtime directory: `palladion daemon status` and `stop` reach
+    the one the variable names. So far only `palladion master` (and `scene.py --encode`) runs
+    on it. `PALLADION_GPU_ADAPTER` picks its device by a part of the name; Mesa's CPU driver is
+    taken only so (`llvmpipe`, with `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective

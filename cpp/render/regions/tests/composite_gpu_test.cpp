@@ -175,20 +175,22 @@ struct Runner {
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
-    const auto first = registry->members("engine.composite", "motion.composite");
-    if (first.empty()) {  // a control of its own
+    const auto members = registry->members("engine.composite", "motion.composite");
+    if (members.empty()) {  // a control of its own
       fold({}, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink);
       return;
     }
-    ASSERT_EQ(first.size(), 2u);
-    ASSERT_NO_FATAL_FAILURE(fold(first[0]->id, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink));
+    ASSERT_EQ(members.size(), 3u);
+    ASSERT_NO_FATAL_FAILURE(fold(members[0]->id, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink));
     if (!every_member || shrink) return;
-    SCOPED_TRACE(first[1]->id);
-    Output other;
-    ASSERT_NO_FATAL_FAILURE(fold(first[1]->id, d, steps, view, local, shrink, ids, other, rows, source, expect_sparse_ink));
-    EXPECT_EQ(result.ids, other.ids);
-    EXPECT_EQ(result.uploaded, other.uploaded);
-    EXPECT_EQ(std::memcmp(result.picture.data(), other.picture.data(), width * height * 16), 0);
+    for (const auto* member : std::span(members).subspan(1)) {
+      SCOPED_TRACE(member->id);
+      Output other;
+      ASSERT_NO_FATAL_FAILURE(fold(member->id, d, steps, view, local, shrink, ids, other, rows, source, expect_sparse_ink));
+      EXPECT_EQ(result.ids, other.ids);
+      EXPECT_EQ(result.uploaded, other.uploaded);
+      EXPECT_EQ(std::memcmp(result.picture.data(), other.picture.data(), width * height * 16), 0);
+    }
   }
 
   void fold(const std::string& member, const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink,
@@ -518,7 +520,7 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
     Output whole;
     runner.drawn = Drawn::Whole;
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", true, false, true, whole));
-    for (auto [id, wanted] : {std::pair{"motion.composite", 2u}, {"motion.composite.views8", 1u}}) {
+    for (auto [id, wanted] : {std::pair{"motion.composite", 2u}, {"motion.composite.views8", 1u}, {"motion.composite.views4", 1u}}) {
       SCOPED_TRACE(::testing::Message() << id << ", " << steps << " steps");
       Output part, none;
       runner.drawn = Drawn::AsRead;

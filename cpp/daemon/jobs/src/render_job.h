@@ -44,7 +44,8 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
-/// The daemon's one device, created by the first job that needs it.
+/// The present renderer's device, the daemon's one, created by the first job that needs it. JobError where the daemon
+/// draws through the frame loop: its device is chunks_loop.cpp's, and no job of the present renderer runs there.
 Gpu& gpu();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
@@ -102,8 +103,8 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink
 
-/// The format of the video a package makes at `preset`'s output size. JobError when no stream can carry it.
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const rhi::ResolvedPreset& preset, const char* job);
+/// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
+media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
 
 /// Hands the frames dl::render_frames delivers to a video sink, one submission each; a frame served from the cache is
 /// uploaded first.
