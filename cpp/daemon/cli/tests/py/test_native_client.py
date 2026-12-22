@@ -1061,3 +1061,41 @@ def test_the_storyboard_is_of_one_package_and_clears_only_its_own_pages(rt):
     assert ran.returncode == 0, ran.stderr
     assert named == ["01" * 32] * 3
     assert sorted(p.name for p in out.iterdir()) == sorted([*kept, "a[b].storyboard.4.png"])
+
+
+@pytest.mark.parametrize("given, asked", [
+    ([], ([], 0, -1, 12, False)),
+    (["--frames", "30-90"], ([], 30, 90, 12, True)),
+    (["--frames", "30-90", "--cells", "6"], ([], 30, 90, 6, True)),
+    (["--frames", "5,9,30"], ([5, 9, 30], 0, -1, 12, True)),
+    (["--frames", "5,6,7", "--cells", "2"], ([5, 6, 7], 0, -1, 2, True)),
+])
+def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
+    from palladion.runner import jobs_fb as J
+
+    package = rt.dir / "scene.pldn"
+    package.write_bytes(b"PLDN" + bytes(4) + b"\x01" + bytes(39) + bytes([1]) * 32)
+    got = []
+
+    def script(conn):
+        greet(conn)
+        body = w.Message.GetRootAs(k3.read_frame(conn), 0).Body()
+        submit = w.Submit()
+        submit.Init(body.Bytes, body.Pos)
+        q = J.SheetRequest.GetRootAs(submit.PayloadAsNumpy().tobytes(), 0)
+        got.append(([q.Frames(i) for i in range(q.FramesLength())], q.FirstFrame(), q.LastFrame(), q.Cells(), q.Captions()))
+        b = flatbuffers.Builder(64)
+        J.OutcomeStart(b)
+        J.OutcomeAddOk(b, True)
+        ok = J.OutcomeEnd(b)
+        J.SheetReplyStart(b)
+        J.SheetReplyAddOutcome(b, ok)
+        b.Finish(J.SheetReplyEnd(b))
+        conn.sendall(started_frame(submit.Request()) + result_frame(bytes(b.Output()), request=submit.Request()))
+
+    done = k3.fake_daemon(rt.socket, script)
+    ran = subprocess.run([DAEMON.with_name("palladion"), "sheet", package, *given], capture_output=True, text=True,
+                         env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir)}, timeout=WAIT)
+    done()
+    assert ran.returncode == 0, ran.stderr
+    assert got == [asked]

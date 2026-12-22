@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -162,7 +163,7 @@ constexpr const char *kPresence = "presence", *kPlacement = "placement", *kShown
 
 struct Action {
   std::int64_t start, end;  // frames
-  std::string label, where, cue;
+  std::string label, where, cue, follows;
   std::vector<std::string> elements;
 };
 
@@ -180,16 +181,23 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
   // narration's start, which is a word's, rounded to a frame as the SDK rounds it (Scene.frame_offset).
   using Edge = std::pair<std::uint32_t, bool>;  // an interval, and whether its end
   std::map<Edge, std::string> pins;             // -> the word
+  std::map<Edge, Edge> held;                    // -> another interval's edge, at some offset
+  std::set<Edge> timed;                         // held to a time the script gave
   std::map<std::uint32_t, Edge> authored;       // the SDK's interval of a presence -> the edge it is held to
   if (const auto* constraints = c.timing()->constraints())
     for (const S::Constraint* k : *constraints) {
       auto edge = [](const S::TimeAnchor* a) {
         return a && (a->kind() == S::TimeAnchorKind::IntervalStart || a->kind() == S::TimeAnchorKind::IntervalEnd);
       };
-      if (k->lo() != k->hi() || !edge(k->a()) || !edge(k->b())) continue;
+      if (k->lo() != k->hi() || !k->a() || !edge(k->b())) continue;
+      if (!edge(k->a())) {  // a cue of the script's own or the scene's start: no action moves it
+        timed.insert({k->b()->index(), k->b()->kind() == S::TimeAnchorKind::IntervalEnd});
+        continue;
+      }
       const bool from_end = k->a()->kind() == S::TimeAnchorKind::IntervalEnd, to_end = k->b()->kind() == S::TimeAnchorKind::IntervalEnd;
       if (k->lo() == 0 && !to_end && k->label() && k->label()->string_view() == kPresence)
         authored[k->b()->index()] = {k->a()->index(), from_end};
+      held.try_emplace({k->b()->index(), to_end}, Edge{k->a()->index(), from_end});
       if (from_end) continue;
       const auto n = std::find_if(speech.clips.begin(), speech.clips.end(),
                                   [&](const Speech::Clip& x) { return x.interval == k->a()->index(); });
@@ -217,6 +225,83 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
     return "";
   };
 
+  // What the script calls an interval and where it wrote it, for those that hold its clips.
+  std::vector<std::pair<std::string, std::string>> called(intervals.size());
+  auto call = [&](const S::Clip& clip) {
+    const S::Interval* v = intervals.Get(clip.interval());
+    const S::Provenance* p = v->provenance() ? v->provenance() : clip.provenance();
+    const std::string file = p && p->file() ? p->file()->str() : "";
+    std::string label = v->label() ? v->label()->str() : "";
+    if (label == "AnimationBuilder") label = "animate";
+    return std::pair{label, file.empty() ? "" : file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line())};
+  };
+  for (const S::Track* t : *c.tracks())
+    if (t->clips())
+      for (const S::Clip* clip : *t->clips())
+        if (auto x = call(*clip); x.first != kPlacement && x.first != kPresence) called[clip->interval()] = std::move(x);
+  auto time_of = [&](const Edge& x) { return x.second ? solved->Get(x.first)->end() : solved->Get(x.first)->start(); };
+  // The action an edge of an interval or a group is: in a sequence that of its first or last member,
+  // and of a parallel group's members, those that start or end with it. Empty for a wait.
+  std::function<std::string(const Edge&)> at_edge = [&](const Edge& x) -> std::string {
+    const auto [i, end] = x;
+    if (const auto& [label, where] = called[i]; !label.empty() || !where.empty())
+      return label + (label.empty() || where.empty() ? "" : " ") + where;
+    if (std::any_of(speech.clips.begin(), speech.clips.end(), [&](const Speech::Clip& c) { return c.interval == x.first; })) return "the narration";
+    const auto* in = intervals.Get(i)->children();
+    if (!in || !in->size()) return "";
+    if (intervals.Get(i)->group() == S::IntervalGroup::Sequential) {
+      const Edge member{in->Get(end ? in->size() - 1 : 0), end};
+      return time_of(member) == time_of(x) ? at_edge(member) : "";
+    }
+    std::string first;
+    std::size_t with = 0;
+    for (std::uint32_t m : *in)
+      if (time_of({m, end}) == time_of(x))
+        if (std::string a = at_edge({m, end}); !a.empty()) first.empty() ? first = std::move(a), void() : void(++with);
+    return first + (with ? " and " + std::to_string(with) + " more" : "");
+  };
+  // What a start is held to, when it is no word itself, with the time between: what the script
+  // pinned it to, or the action before it in its sequence. Followed back through waits of a fixed
+  // length only: nothing before a wait that stretches holds what comes after it.
+  auto pinned_to = [&](const Edge& x) -> std::optional<std::pair<std::int64_t, std::string>> {
+    if (timed.contains(x)) return std::pair{time_of(x), std::string()};
+    if (const auto p = pins.find(x); p != pins.end()) return std::pair{time_of(x), p->second};
+    if (const auto h = held.find(x); h != held.end()) {
+      const std::string what = at_edge(h->second);
+      return std::pair{time_of(h->second), what.empty() ? "a wait" : (h->second.second ? "the end of " : "the start of ") + what};
+    }
+    return std::nullopt;
+  };
+  std::function<bool(std::uint32_t)> fixed_length = [&](std::uint32_t i) {
+    const S::Interval& v = *intervals.Get(i);
+    if (v.group() == S::IntervalGroup::Leaf) return v.min() == v.max();
+    return v.children() && v.children()->size() && std::all_of(v.children()->begin(), v.children()->end(), fixed_length);
+  };
+  auto follows = [&](std::uint32_t interval) -> std::string {
+    auto told = [&](const std::pair<std::int64_t, std::string>& to) -> std::string {
+      if (to.second.empty()) return "a time of its own";
+      const double apart = eval::FrameGrid::seconds(grid.frame_start(time_of({interval, false})) - grid.frame_start(to.first));
+      if (std::abs(apart) < 0.05) return to.second;
+      return fixed(std::abs(apart)) + (apart < 0 ? " s before " : " s after ") + to.second;
+    };
+    for (std::int32_t i = std::int32_t(interval); i >= 0; i = parent[std::size_t(i)]) {
+      if (const auto to = pinned_to({std::uint32_t(i), false})) return told(*to);
+      const std::int32_t up = parent[std::size_t(i)];
+      if (up < 0 || intervals.Get(std::uint32_t(up))->group() != S::IntervalGroup::Sequential) continue;
+      const auto& in = *intervals.Get(std::uint32_t(up))->children();
+      std::uint32_t k = 0;
+      while (in.Get(k) != std::uint32_t(i)) ++k;
+      while (k-- > 0) {
+        const Edge before{in.Get(k), true};
+        if (const auto to = pinned_to(before)) return told(*to);
+        if (const std::string what = at_edge(before); !what.empty()) return told({time_of(before), "the end of " + what});
+        if (!fixed_length(before.first)) return "";
+        if (const auto to = pinned_to({before.first, false})) return told(*to);
+      }
+    }
+    return "";
+  };
+
   std::map<std::tuple<std::int64_t, std::int64_t, std::string, std::string>, Action> by;
   std::map<std::int64_t, eval::EvaluatedScene> at_frame;
   for (const S::Track* t : *c.tracks()) {
@@ -226,12 +311,8 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
     const std::uint32_t owner = e.text[node] >= 0 ? std::uint32_t(e.text[node]) : e.axes[node] >= 0 ? std::uint32_t(e.axes[node]) : node;
     const std::string name = e.name(owner);
     for (const S::Clip* clip : *t->clips()) {
-      const S::Interval* v = intervals.Get(clip->interval());
       const S::SolvedInterval* at = solved->Get(clip->interval());
-      const S::Provenance* p = v->provenance() ? v->provenance() : clip->provenance();
-      const std::string file = p && p->file() ? p->file()->str() : "";
-      std::string label = v->label() ? v->label()->str() : "";
-      if (label == "AnimationBuilder") label = "animate";
+      auto [label, where] = call(*clip);
       if (label == kPlacement) continue;
       if (label == kPresence && at->start() < evaluator.duration()) {
         const auto [s, fresh] = at_frame.try_emplace(at->start());
@@ -239,14 +320,14 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
         const eval::EvaluatedNode& n = s->second.nodes[node];
         label = n.visible && eval::opacity_shows(n.opacity) ? kShown : kHidden;
       }
-      const std::string where = file.empty() ? "" : file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line());
-      Action& a = by.try_emplace({at->start(), at->end(), label, where}, Action{at->start(), at->end(), label, where, "", {}}).first->second;
+      Action& a = by.try_emplace({at->start(), at->end(), label, where}, Action{at->start(), at->end(), label, where, "", "", {}}).first->second;
       if (std::find(a.elements.begin(), a.elements.end(), name) == a.elements.end()) a.elements.push_back(name);
       if (a.cue.empty()) {
         a.cue = pinned(clip->interval(), false);
         if (const std::string end = a.end > a.start ? pinned(clip->interval(), true) : ""; !end.empty())
           a.cue += (a.cue.empty() ? "ends at " : ", ends at ") + end;
       }
+      if (a.follows.empty() && pinned(clip->interval(), false).empty()) a.follows = follows(clip->interval());
     }
   }
 
@@ -317,14 +398,16 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   md += "\n## Actions\n\n";
   if (spoken) md += "A word in quotes is one the script pinned the action to, or one of several that begin in its frame; *during* names the word being said as it starts." +
                     std::string(speech.measured() ? "" : " The words' times are estimated, so an action pinned to one moves when the audio is made.") + "\n\n";
-  md += "| frame | time | lasts | action | line | changes |" + std::string(spoken ? " word |" : "") + "\n|--:|--:|--:|---|---|---|" +
+  md += "*Follows* is what this one's start is held to: move that, and this one moves with it. One with a time of its own stays where the script put it."
+        " \"And N more\" end there too, and the last to end holds it.\n\n";
+  md += "| frame | time | lasts | action | line | changes |" + std::string(spoken ? " word |" : "") + " follows |\n|--:|--:|--:|---|---|---|---|" +
         (spoken ? "---|" : "") + "\n";
   for (const Action& a : actions(e, pkg, evaluator, speech)) {
     std::string names;
     for (std::size_t k = 0; k < std::min<std::size_t>(3, a.elements.size()); ++k) names += (k ? ", " : "") + cell(a.elements[k], 90);
     if (a.elements.size() > 3) names += " and " + std::to_string(a.elements.size() - 3) + " more";
     md += "| " + std::to_string(a.start) + " | " + clock(seconds(a.start)) + " | " + fixed(seconds(a.end) - seconds(a.start)) +
-          " s | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + "\n";
+          " s | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + " " + cell(a.follows, 80) + " |\n";
   }
 
   ir::Diagnostics found;

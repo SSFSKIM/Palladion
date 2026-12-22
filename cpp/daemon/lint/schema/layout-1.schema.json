@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "palladion.layout/1",
+  "description": "The layout dump of `palladion dump` and `scene.py --dump`: what each node of a scene is and where, at some frames. Distances are the scene's units (1 unit = 1 m; the frame is centred at the origin, x to the right, y up). A number that is not finite is null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "frame_size", "frame_rate", "timestamps", "layout"],
+  "properties": {
+    "format": {"const": "palladion.layout/1"},
+    "frame_size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Width and height of the frame."},
+    "frame_rate": {
+      "type": "array",
+      "items": {"type": "integer", "minimum": 1},
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Numerator and denominator of the frames per second."
+    },
+    "timestamps": {"type": "array", "items": {"$ref": "#/$defs/timestamp"}, "description": "One entry for each frame asked for, in that order."},
+    "layout": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/box"},
+      "description": "Every box the build's layout (Flex, Grid) solved, whatever frames were asked for."
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frame", "seconds", "nodes"],
+      "properties": {
+        "frame": {"type": "integer", "minimum": 0},
+        "seconds": {"type": "number", "minimum": 0},
+        "nodes": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/node"},
+          "description": "Every node of the scene, shown or not; a node's index here is what `parent`, `order` and a layout box's `node` count."
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "node_id", "type", "key", "parent", "bounds", "embedding", "visible", "shown", "order", "z_index", "paint_rank", "opacity"],
+      "properties": {
+        "entity": {"type": "integer", "minimum": 0, "description": "The id a frame's entity buffer holds where this node is drawn."},
+        "node_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "The node's id, the same from build to build while its key or its place in the script is."
+        },
+        "type": {"type": "string", "description": "The script's class: Text, MathTex, Line."},
+        "key": {"type": ["string", "null"]},
+        "parent": {"type": "integer", "minimum": -1, "description": "-1 for a root."},
+        "file": {"type": "string", "description": "The script that made it; absent, with `line`, where that is not known."},
+        "line": {"type": "integer", "minimum": 0},
+        "bounds": {
+          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 6, "maxItems": 6}],
+          "description": "Minimum x, y, z, then maximum, in world coordinates, of its own outline's control points, its stroke's width not included. Null where it has no outline: a group, or a text whose letters are nodes under it."
+        },
+        "embedding": {"enum": ["Inherit", "Screen", "PlanarInWorld", "Curve3D"]},
+        "visible": {"type": "boolean", "description": "Its own Visible property."},
+        "shown": {"type": "boolean", "description": "Whether it and all its ancestors are visible; its opacity may still be 0."},
+        "order": {"type": "integer", "minimum": 0, "description": "Its place in node order, which settles ties in painting."},
+        "z_index": {"type": ["number", "null"]},
+        "paint_rank": {"type": ["number", "null"], "description": "Siblings are painted by z_index, then paint_rank, then order."},
+        "opacity": {"type": ["number", "null"], "description": "The product of its own and its ancestors'. It multiplies the opacities in `fill` and `stroke`."},
+        "text": {
+          "type": "string",
+          "description": "A text's or an equation's source as written; a live number's holds every digit it may show. Of a letter, the part of that source it draws now, empty when it draws none."
+        },
+        "font_size": {"type": "number", "description": "Of a text or an equation as set, before any scaling of it."},
+        "fill": {
+          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 4, "maxItems": 4}],
+          "description": "Red, green, blue, opacity, 0 to 1 and sRGB-encoded; null when it draws no fill. Present, as `stroke` is, on what may be drawn: paths, texts, equations and their letters."
+        },
+        "stroke": {
+          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 4, "maxItems": 4}],
+          "description": "As `fill`, of its outline."
+        },
+        "stroke_width": {"type": ["number", "null"], "description": "As drawn. Present with a stroke."}
+      }
+    },
+    "box": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "frame", "min", "size", "origin", "baseline"],
+      "description": "An item's box in its container's coordinates, from the layout solved for `frame` on.",
+      "properties": {
+        "node": {"type": "integer", "minimum": 0},
+        "frame": {"type": "integer", "minimum": 0},
+        "min": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "The corner with the least x and y."},
+        "size": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "origin": {
+          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}],
+          "description": "Where the item's own origin is put."
+        },
+        "baseline": {"type": ["number", "null"]}
+      }
+    }
+  }
+}

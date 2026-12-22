@@ -102,7 +102,7 @@ table RenderReply {
 }
 
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
-// of `columns`, each cell `cell_width` wide, or of the frames `frames` names, as a PNG at `out` (and `out` + ".json" naming each
+// of `columns`, each cell `cell_width` wide, or over `first_frame` to `last_frame`, or of the frames `frames` names, as a PNG at `out` (and `out` + ".json" naming each
 // cell's frame), by atomic rename. Replay::Yes.
 table SheetRequest {
   jobs_schema: string;
@@ -117,6 +117,8 @@ table SheetRequest {
   frames: [long];          // the frames of the cells, in order, in place of `cells` even ones
   captions: bool = false;  // a strip under each cell: its number, frame and time
   first_cell: uint = 1;    // the number of the first cell in a caption (a later page's go on)
+  first_frame: long = 0;   // with last_frame: the even cells run over these frames, both shown, and
+  last_frame: long = -1;   // are no more than there are frames; -1: the scene's last. Read when `frames` is absent
 }
 table SheetReply {
   outcome: Outcome;
@@ -178,7 +180,7 @@ table LintReply {
   job_seconds: double;   // the whole job in the daemon
 }
 
-// dump: the layout dump palladion.layout/0 at `frames` (empty: the sheet's twelve, spread
+// dump: the layout dump palladion.layout/1 at `frames` (empty: the sheet's twelve, spread
 // evenly from the first frame to the last) to `out`, by atomic rename; no device. Replay::Yes.
 table DumpRequest {
   jobs_schema: string;
