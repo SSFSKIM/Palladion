@@ -22,7 +22,7 @@ struct Rate {
 struct VideoFormat {
     uint32_t width = 0, height = 0;  // a multiple of 4 and of 2 (4:2:0 with 4-byte words)
     Rate rate;
-    // Of a sample: 8, or 10, which only the frame loop's encoder sink writes (loop_encoder.h).
+    // Of a sample: 8, or 10, which only the hardware sinks write (loop_encoder.h; sink.h, on NVENC).
     uint32_t bits = 8;
     // Bytes of one NV12 frame with rows `pitch` bytes apart (pitch >= width): luma rows, then interleaved CbCr rows.
     uint64_t nv12Bytes(uint32_t pitch) const { return uint64_t(pitch) * height * 3 / 2; }

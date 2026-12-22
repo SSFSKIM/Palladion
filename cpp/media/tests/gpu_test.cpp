@@ -1377,6 +1377,57 @@ TEST_F(Encode, TheLoopsSinkWritesTenBits) {
     EXPECT_NE(streamSettings(o), streamSettings(of8));
 }
 
+// The present renderer's 8-bit pictures in a 10-bit video: each sample four times its value, in a stream that joins the
+// frame loop's.
+TEST_F(Encode, TheHardwareSinkWritesItsEightBitsAsTen) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    HardwareSinkOptions o;
+    o.format = kHardware;
+    o.format.bits = 10;
+    o.keyframeInterval = 24;
+    o.output = g.out + "/hardware-ten.mp4";
+    std::string why;
+    auto sink = createHardwareSink(dev(), o, &why);
+    if (dev().caps().backend == rhi::Backend::Metal) {
+        EXPECT_FALSE(sink);
+        EXPECT_NE(why.find("not 10"), std::string::npos) << why;
+        return;
+    }
+    ASSERT_TRUE(sink) << why;
+    ASSERT_TRUE(feed(dev(), *sink, 3, 0, &why)) << why;
+    sink.reset();
+    expectStream(o.output, o.format, "hevc");
+    const Judged j = judge(sources(), decode(o.output), "decode");
+    EXPECT_TRUE(j.pass) << j.summary();
+
+    const std::string raw = o.output + ".p010";
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-v", "error", "-xerror", "-y", "-i", o.output, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "p010le", raw});
+    ASSERT_EQ(r.status, 0) << r.err;
+    const auto ten = readFile(raw), eight = rawFrames(dev(), FrameLayout::Nv12, 1);
+    std::filesystem::remove(raw);
+    ASSERT_EQ(ten.size(), 2 * eight.size());
+    double off = 0;
+    for (size_t i = 0; i < eight.size(); ++i) off += double(((uint8_t(ten[2 * i]) | uint8_t(ten[2 * i + 1]) << 8) >> 6) - 4 * int(uint8_t(eight[i])));
+    EXPECT_LT(std::abs(off / double(eight.size())), 0.5) << "10-bit codes, the mean over all samples";
+
+    LoopEncoderOptions loop;
+    loop.format = o.format;
+    loop.keyframeInterval = o.keyframeInterval;
+    loopfeed::Feeder feeder(loop, g.validation);
+    ASSERT_EQ(feeder.why(), "");
+    const std::string theirs = g.out + "/hardware-ten-loop.mp4";
+    EXPECT_EQ(feeder.run(Ramp::samples(kFrames, false), theirs, loopfeed::Fault::None, &why), kFrames) << why;
+    const auto sets = [](const std::string& file) {
+        return run(pinnedTool("ffprobe"), {"-v", "error", "-select_streams", "v:0", "-show_data_hash", "sha256", "-show_entries", "stream=extradata_hash", "-of", "csv=p=0", file}).out;
+    };
+    EXPECT_NE(sets(theirs), "");
+    EXPECT_EQ(sets(o.output), sets(theirs)) << "the two streams' parameter sets";
+
+    HardwareSinkOptions of8 = o;
+    of8.format.bits = 8;
+    EXPECT_NE(streamSettings(rhi::Backend::Vulkan, o), streamSettings(rhi::Backend::Vulkan, of8));
+}
+
 // A job's stream in parts, with no file. Each part told of is whole and decodes alone, to the pictures it has in the joined
 // file. The frames include a run over two cuts and one that ends at a cut.
 TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {

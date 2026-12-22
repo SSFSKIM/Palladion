@@ -105,8 +105,10 @@ struct StreamPart {
 };
 
 struct HardwareSinkOptions {
+    // With 10 bits, on NVENC alone, the stream is HEVC Main 10 and joins the frame loop's (loop_encoder.h); the pictures in
+    // it are the renderer's, of 8 bits.
     VideoFormat format;
-    std::string output;               // the MP4 file written (HEVC Main, 8-bit, 4:2:0, kVideoTags)
+    std::string output;               // the MP4 file written (HEVC, 4:2:0, kVideoTags)
     // In place of `output`: the frames in parts, in order, from one encoder session. Each part is an HEVC elementary
     // stream (Annex B) that decodes alone: it opens with the parameter sets and a key frame no frame before it is
     // needed for. finish() may come at the end of any part, and fails inside one.
