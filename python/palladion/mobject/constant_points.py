@@ -77,7 +77,7 @@ KEEPS_GEOMETRY = frozenset((
 
 # Each read served, by the name the author calls: the SDK's own implementations (functions,
 # a property's getter) whose reads go only through the path's own points, matched by
-# identity (`_implementations`: resolved at first use, since geometry and plot import this).
+# identity (pinned by plain_reads.install as each class is defined).
 READS = {
     "get_start": ("mobject.placement:Placement.get_start", "geometry.arc:TipableVMobject.get_start",
                   "plot.number_line:NumberLine.get_start"),
@@ -99,20 +99,15 @@ READS = {
 _RESOLVED: dict = {}
 
 
-def _implementations(method: str) -> tuple:
-    """The functions `READS` names for `method`, by identity."""
-    import importlib
-
-    got = _RESOLVED.get(method)
-    if got is None:
-        out = []
-        for name in READS.get(method, ()):
-            module, path = name.split(":")
-            cls_name, attr = path.split(".")
-            f = vars(getattr(importlib.import_module(f"palladion.{module}"), cls_name))[attr]
-            out.append(f.fget if isinstance(f, property) else f)
-        got = _RESOLVED[method] = tuple(out)
-    return got
+def pin_reads(cls):
+    """Pin the installed SDK functions, not whatever instrumentation
+    happens to be on the class the first time someone reads a point."""
+    module = cls.__module__.removeprefix("palladion.")
+    for method, paths in READS.items():
+        path = f"{module}:{cls.__qualname__}.{method}"
+        if path in paths:
+            f = vars(cls)[method]
+            _RESOLVED.setdefault(path, f.fget if isinstance(f, property) else f)
 
 
 FAMILY_WIDE = frozenset(("get_center_of_mass",))  # served only on a handle with no members
@@ -324,7 +319,8 @@ def servable(view) -> bool:
     real = view._real
     if real is not ctx.root or not ctx.direct:
         return False
-    if not any(_implementation(type(real), ctx.method) is f for f in _implementations(ctx.method)):
+    read = _implementation(type(real), ctx.method)
+    if not any(read is _RESOLVED.get(path) for path in READS.get(ctx.method, ())):
         return False
     cls, node = type(real), real.__dict__.get("node")
     if type(node) is not Path or not isinstance(real, VMobject):

@@ -262,6 +262,8 @@ def _recorded(name: str, fn, *, record: bool = True):
 def install(cls) -> None:
     """Records the reads `cls` itself defines (`Placement`, and each subclass overriding one),
     and has the play form's script state answer them and `SCRIPT_READS` (`_there`)."""
+    from .constant_points import pin_reads
+
     for names, record in ((READS, True), (SCRIPT_READS, False)):
         for name in names:
             fn = cls.__dict__.get(name)
@@ -272,6 +274,7 @@ def install(cls) -> None:
             p = cls.__dict__.get(name)
             if isinstance(p, property) and p.fget is not None and not getattr(p.fget, "plain_read", False):
                 setattr(cls, name, property(_recorded(name, p.fget, record=record), p.fset, p.fdel, p.__doc__))
+    pin_reads(cls)
 
 
 class Base:
