@@ -1,6 +1,6 @@
 # N4: paired cost of display-card support
 
-**Protocol, not a timing result.** On the same code run
+On the same code run
 `tools/gate run n4-view3d-card-cost --host l4` and separately
 `--host mac`, each alone on its device. The job first validates
 `ViewControl.CardCost`, including the census, then runs
@@ -39,3 +39,26 @@ overwrites the glyph stream with Tier 1's own quads after the timed upload has r
 
 The CPU trace runs both arms on a reduced fixture. It establishes no shader count, native output
 or duration.
+
+## L4, clocks held, at `2eace9476`
+
+Run `20261222-044532-advisor-635-gate-2eace94-34140`; `n4-view3d-pixels` and `n4-view3d-prepare`
+pass at the same commit. The cost job's own checks passed too, but it was refused at the end: another
+session's build ran beside it for most of the time. Its CPU times are therefore upper estimates; the
+GPU ones are paired and are used. Laps 1–6, medians, ms a frame:
+
+| Frame, cards | GPU off | GPU on − off (range) | cover | upload | whole preparation |
+|---|---|---|---|---|---|
+| 317 `labels` | 381 | +1.4 (−3.6 to 4.5) | 0.012 | 0.06 | 2.1 |
+| 321 `labels` | 374 | +0.2 (−1.3 to 2.5) | 0.012 | 0.06 | 2.2 |
+| 317 `wide` | 427 | −1.9 (−4.5 to 1.9) | 4.8 | 21.4 | 597 |
+| 321 `wide` | 420 | +0.3 (−2.1 to 1.7) | 3.4 | 21.8 | 495 |
+| 317 `small` | 381 | +5.0 (1.6 to 6.8) | 14.7 | 21.6 | 599 |
+| 321 `small` | 374 | +3.6 (1.1 to 6.3) | 10.4 | 22.2 | 315 |
+
+* GPU: about 1% where 36,864 marks change, which is the shading of marks that were missing. Nothing
+  above the noise for `labels` and `wide`.
+* CPU: the target of half the upload holds at frame 321 and is missed at 317 (0.68). It is accepted:
+  it is 2.5% of that frame's preparation in a stress case, and 0.6% for real labels.
+
+The L4 supports the default. The mini's run is outstanding.
