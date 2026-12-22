@@ -2001,7 +2001,6 @@ Core::WinnerWait Core::winnerWait() const {
   w.products = config_.mutation != Mutation::WaitSkipsProducts &&
                (deviceTurn_ || productTurn_ || (a && a->productWait && a->productObstacle == Obstacle::Root &&
                                                config_.mutation != Mutation::WalkBesideDerivedWait));
-  for (const auto& [rid, r] : ranges_) w.resident |= r.waiting;
   return w;
 }
 
@@ -2011,7 +2010,8 @@ bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
     case Take::Walk:  // a loser on the device waits the winner's round out
       return !w.products && !heldOut_.contains({a.stream, a.pos});
     case Take::Product: return !w.products || config_.mutation == Mutation::ProductTicketPassesTurn;
-    case Take::Range: return !w.resident;
+    case Take::Range:  // a range waits for resident room, the winner's or one ahead of it
+      return std::ranges::none_of(ranges_, [](const auto& r) { return r.second.waiting; });
     case Take::Admit: {
       if (w.deviceRetry && config_.mutation != Mutation::AdmitInProductTurn) return false;
       // Head of the line: while an attempt ahead of this one waits for room, it asks for none.

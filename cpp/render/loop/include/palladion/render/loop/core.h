@@ -1104,7 +1104,7 @@ class Core {
   bool coverMet(const Attempt& a, bool countAsks, bool exclude) const;
   // Everything the winner still waits to be given, whatever refused it. Whether another attempt may go ahead beside the
   // winner is asked of mayTake, coverMet and parkedBehindBind, and they read this alone: a new wait of the winner's is
-  // added here.
+  // added here. (A wait for resident room is read by mayTake, only where a range is asked for: it walks every range.)
   struct WinnerWait {
     std::optional<std::uint64_t> frame;  // the frame bytes its stream takes next (winnerNextNeed); none: not known yet
     std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};  // whose need that is (stream index, position)
@@ -1113,7 +1113,6 @@ class Core {
     bool deviceRetry = false;  // ... its ticket was called and the retry is not answered
     bool products = false;     // what a walk makes would take the winner's room: a retry at either budget (the device,
                                // the derived root) is not answered, or its creation waits at the derived root
-    bool resident = false;     // a range waits for resident room, the winner's or one ahead of it
   };
   WinnerWait winnerWait() const;
   enum class Take : std::uint8_t { Walk, Product, Range, Admit, Grow };
