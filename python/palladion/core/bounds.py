@@ -20,6 +20,7 @@ from .timing import FLICKS_PER_SECOND
 ANY = (-math.inf, math.inf)
 OFF, ON, EITHER = (0., 0.), (1., 1.), (0., 1.)
 _DEEP = 60  # an expression deeper than this is anything
+_READ = (N.Tracker.value.pid, N.Node.visible.pid, N.Node.opacity.pid)  # which nothing but its clips changes
 _ARITHMETIC = {Op.Add: operator.add, Op.Sub: operator.sub, Op.Mul: operator.mul, Op.Div: operator.truediv}
 
 
@@ -109,7 +110,7 @@ class Bounds:
             return local if e.index == 0 else ANY
         if op == Op.Read:
             r = e.owner
-            if r.channel != "property" or r.captured or now is not self.now:
+            if r.channel != "property" or r.property not in _READ or r.captured or now is not self.now:
                 return ANY
             return self._property(r.node, r.property)[r.component]
         if op not in _KNOWN:
