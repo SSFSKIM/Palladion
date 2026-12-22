@@ -878,10 +878,11 @@ public:
     Budget* child(std::string name, uint64_t limit) override;
     bool whenRoom(const RoomTicket& t, std::function<void()> fn) override;
 
-    // Under the device's lock.
+    // Under the device's lock. No sum: at a limit near 2^64 what is used and what is asked may add up past it.
+    static bool within(uint64_t used, uint64_t bytes, uint64_t limit) { return used <= limit && bytes <= limit - used; }
     bool fits(uint64_t bytes) const {
         for (const BudgetImpl* b = this; b; b = b->parent_)
-            if (b->used_ + bytes > b->lim()) return false;
+            if (!within(b->used_, bytes, b->lim())) return false;
         return true;
     }
     // UINT64_MAX is a saturated charge (core.h, charges): never fits, a limit of UINT64_MAX included.
@@ -1867,6 +1868,15 @@ public:
     static bool placed(const SlotDecl& sd) {
         return sd.own == Ownership::FrameLocal && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) &&
                !sd.carried;
+    }
+    // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
+    // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
+    // may bind a plane for part of its usage).
+    uint32_t deniedSlot(const PassGraph& g, std::string& why) const {
+        for (uint32_t s = 0; s < g.slots.size(); ++s)
+            if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
+                if (why = msaaRefusal(facts_, g.slots[s].texture); !why.empty()) return s;
+        return 0;
     }
     // Such a slot as record places it, and a graph's such slots in record's order (Frame::shortfall's dry run).
     Place placeOf(const SlotDecl& sd);
@@ -3622,7 +3632,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             auto fitsWithout = [&](const Arena& a) {
                 const uint64_t phys = physical_ - a.charge, ch = newChunk(size, phys, reserved_);
                 const uint64_t ex = phys + ch > reserved_ ? phys + ch - reserved_ : 0;
-                return (!ex || budget_->fits(ex)) && root->pool.held - a.alloc.bytes + ch <= root->limit();
+                return (!ex || budget_->fits(ex)) &&
+                       BudgetImpl::within(root->pool.held - a.alloc.bytes, ch, root->limit());
             };
             // True when it answered: `out` is the block placed anew with the loan given back (or that placement's
             // refusal), or null with LoansEnd.
@@ -3909,7 +3920,9 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
     Grow result = Grow::Refused;
     {
         DeviceLock l(dev_->m_);
-        if (!released_) {
+        std::string denied;  // record's to name: it refuses the graph, so no growth for it is charged or waits
+        dev_->deniedSlot(graph, denied);
+        if (!released_ && denied.empty()) {
             const FrameCall fc(*dev_, this);
             std::vector<Place> places = dev_->placesOf(graph);
             const uint64_t size = shortfallOf(places);
@@ -6741,12 +6754,12 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                 else if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
                     why = "slot " + r->slotName(s) + " has a key another frame-local slot of the graph has";
             // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
-            // DeviceFacts::msaa states, before any is made. A product's component or a surface's plane was checked
-            // where it was made, as it is (a slot may bind a plane for part of its usage).
-            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s)
-                if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
-                    if (std::string m = msaaRefusal(facts_, g.slots[s].texture); !m.empty())
-                        why = "slot " + r->slotName(s) + ": " + m;
+            // DeviceFacts::msaa states, before any is made.
+            if (why.empty()) {
+                std::string denied;
+                if (const uint32_t s = deniedSlot(g, denied); !denied.empty())
+                    why = "slot " + r->slotName(s) + ": " + denied;
+            }
             // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotDecl& sd = g.slots[s];

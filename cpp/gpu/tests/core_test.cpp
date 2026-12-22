@@ -11924,6 +11924,37 @@ TEST(FramePool, ASaturatedGrowthIsRefusedAsNeverFittingAtTheLargestLimit) {
     fr->release();
 }
 
+// Near the largest limits what a budget has given out and what is asked of it add up past 2^64: no room, though each
+// alone is within the limit. A growth waits for the other frame and is then granted at its figure; an admission beside
+// it waits too.
+TEST(FramePool, ABudgetNearTheLargestLimitDoesNotGrantWhatWouldWrap) {
+    for (uint64_t limit : {UINT64_MAX - 1, UINT64_MAX}) {
+        SCOPED_TRACE(limit == UINT64_MAX ? "the largest limit" : "one below it");
+        Fixture f;
+        auto fr = f.admit(8 * KiB), other = f.admit(8 * KiB);
+        ASSERT_TRUE(fr && other);
+        Budget& b = f.d().frameBudget();
+        b.setLimit(limit);
+        const uint64_t ask = 0 - 12 * KiB;  // 2^64 - 12 KiB: with one frame's 8 KiB it fits, with both it wraps
+        ASSERT_EQ(f.d().growCharge(ask), ask);
+        std::vector<bool> answers;
+        EXPECT_EQ(fr->grow(kWholeFrame, ask, [&](bool ok, const std::string&) { answers.push_back(ok); }),
+                  Grow::Waiting);
+        EXPECT_EQ(b.used(), 16 * KiB) << "charged past the limit, and wrapped";
+        other->release();
+        EXPECT_EQ(answers, std::vector<bool>{true});
+        EXPECT_EQ(b.used(), 8 * KiB + ask);
+        Reservation r;
+        r.scratch = 8 * KiB;  // 4 KiB are left
+        const Admission a = f.d().admit(b, r);
+        EXPECT_FALSE(a.frame) << "admitted past the limit";
+        EXPECT_EQ(a.refused.state(), Refusal::State::Wait);
+        EXPECT_EQ(b.used(), 8 * KiB + ask);
+        fr->release();
+        EXPECT_EQ(b.used(), 0u);
+    }
+}
+
 TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;

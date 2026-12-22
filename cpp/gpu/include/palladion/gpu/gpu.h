@@ -1087,8 +1087,10 @@ public:
     // Waiting or Refused, the circle rule included, exactly as grow(kWholeFrame, bytes). A wait is served at the figure
     // its dry run gives under the serving hold, which may differ from the one it began with (the frame's own placements
     // may have moved: a recording done returns its slots to the frame), and Granted with nothing charged if that is 0.
-    // Releasing the frame refuses it at once, while its recordings are still live too. What a grant guarantees is under
-    // Device::frameCharge.
+    // Releasing the frame refuses it at once, while its recordings are still live too. A graph with a frame-local
+    // texture the device's facts deny (msaaRefusal) is Refused at once like any other, whatever its shortfall, nothing
+    // charged and `done` not called; record, which refuses the same graph, names the slot and the fact. What a grant
+    // guarantees is under Device::frameCharge.
     virtual Grow grow(const PassGraph& graph, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;
@@ -1113,8 +1115,8 @@ uint64_t textureBytes(const TextureDesc&);
 //  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
 // Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
 // names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
-// The device refuses with it wherever a texture is made: a recording's frame-local texture slots, a resident texture, a
-// product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
+// The device refuses with it wherever a texture is made: a recording's frame-local texture slots (and a growth for its
+// graph, Frame::grow), a resident texture, a product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
 // plane for part of its usage). A pass states its need with it, or with the masks, when its preset is resolved.
 std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
 
