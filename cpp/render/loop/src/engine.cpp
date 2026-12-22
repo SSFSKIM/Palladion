@@ -6,6 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 #include "palladion/graph/key.h"
 #include "palladion/render/loop/outputs.h"
@@ -519,7 +522,8 @@ std::uint64_t frameCharge(const gpu::Reservation& r) {
 }
 
 namespace {
-Config configFor(gpu::Device& d, Config c) {
+Config configFor(gpu::Device& d, const EngineOptions& o) {
+  Config c = o.core;
   // The frame limit likewise: the core's cover, its pool fallback and its size check judge room against it, and a figure
   // above the device's would count room that is not there.
   if (!c.frameLimit || c.frameLimit > d.frameBudget().limit()) c.frameLimit = d.frameBudget().limit();
@@ -529,6 +533,9 @@ Config configFor(gpu::Device& d, Config c) {
   // device's would turn the guard off and leave the job waiting for ever.
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
   c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
+  c.firstAlone = o.narrowStart;
+  c.mastersAhead = o.mastersAhead;
+  if (!c.editQuietNs) c.editQuietNs = 60'000'000'000;  // an editing session's pauses are shorter
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)
@@ -569,6 +576,20 @@ void Engine::seedJob(EngineJob job, std::uint32_t pos, std::shared_ptr<const Des
   jobs_[rt->job.spec.id] = std::move(rt);
 }
 
+std::uint32_t defaultPoolThreads(std::uint32_t cpus) { return cpus > 6 ? cpus - 3 : 3; }
+
+std::uint32_t usableCpus() {
+#if defined(__linux__)
+  // hardware_concurrency counts the machine's, whatever the process is pinned to.
+  if (cpu_set_t set; sched_getaffinity(0, sizeof set, &set) == 0) return std::uint32_t(CPU_COUNT(&set));
+#endif
+  return std::thread::hardware_concurrency();
+}
+
+std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams) {
+  return std::max(4u, 2 * threads / std::uint32_t(std::max<std::size_t>(1, streams)));
+}
+
 Engine::Engine(gpu::Device& device, EngineOptions options) : Engine(device, std::move(options), nullptr) {}
 
 Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
@@ -576,7 +597,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
       dev_(device),
       options_(std::move(options)),
       start_(std::chrono::steady_clock::now()),
-      core_(configFor(device, options_.core)),
+      core_(configFor(device, options_)),
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
       capacities_(std::make_unique<Capacities>()),
@@ -587,7 +608,8 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
   // S5's edit reserve: master work is admitted on a child of the frame budget whose limit the core lowers and raises.
   if (core_.config().reserveForm != ReserveForm::None)
     masterBudget_ = dev_.frameBudget().child("loop.master", core_.config().frameLimit);
-  for (std::uint32_t i = 0; i < std::max(1u, options_.poolThreads); ++i) pool_.emplace_back([this] { poolLoop(); });
+  const std::uint32_t threads = options_.poolThreads ? options_.poolThreads : defaultPoolThreads(usableCpus());
+  for (std::uint32_t i = 0; i < threads; ++i) pool_.emplace_back([this] { poolLoop(); });
   reaper_ = std::thread([this] { reapLoop(); });
   // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
   // judged on the events' time).
@@ -684,6 +706,7 @@ void Engine::add(EngineJob job) {
     refused_[job.spec.id] = why;  // never reaches the core: no effect of it runs
     return;
   }
+  if (!job.spec.window) job.spec.window = defaultWindow(poolThreads(), job.spec.streams.size());
   Event e;
   e.kind = Event::Kind::AddJob;
   {
@@ -750,7 +773,7 @@ bool Engine::settle(std::chrono::milliseconds bound) {
     }
     if (done) {
       std::lock_guard l(pM_);
-      done = pq_.empty() && poolBusy_ == 0;
+      done = poolEmpty() && poolBusy_ == 0;
     }
     if (done) done = streamBusy_.load() == 0 && inbox_->callbacks.load() == 0 && inbox_->idle();
     quiet = done ? quiet + 1 : 0;
@@ -1101,7 +1124,7 @@ void Engine::schedulerLoop() {
       std::lock_guard l(coreM_);
       core_.step(e, out);
     }
-    coreCv_.notify_all();
+    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s: a job is done by no other event
     for (Effect& f : out) dispatch(std::move(f));
     if (++steps_ % 64 == 0 || drained) reclaim();
     std::lock_guard l(in.m);
@@ -1113,9 +1136,16 @@ void Engine::dispatch(Effect e) {
   switch (e.lane) {
     case Lane::Scheduler: execSched(e); return;
     case Lane::Pool: {
+      bool first = e.kind == Effect::Kind::Submit;
+      if (!first) {
+        std::lock_guard l(eM_);
+        const auto att = atts_.find(e.att);
+        const auto job = jobs_.find(e.job || att == atts_.end() ? e.job : att->second->job);
+        first = job != jobs_.end() && job->second->job.spec.cls == Class::Edit;
+      }
       {
         std::lock_guard l(pM_);
-        pq_.push_back(std::move(e));
+        pq_[first ? 0 : 1].push_back(std::move(e));
       }
       pCv_.notify_one();
       return;
@@ -1145,15 +1175,16 @@ void Engine::poolLoop() {
     {
       std::unique_lock l(pM_);
       requireNonWorker("pool queue");
-      pCv_.wait(l, [&] { return poolStop_ || !pq_.empty(); });
+      pCv_.wait(l, [&] { return poolStop_ || !poolEmpty(); });
       if (poolStop_) return;
+      std::deque<Effect>& q = pq_[pq_[0].empty() ? 1 : 0];
       std::size_t i = 0;
       if (options_.shuffleSeed) {
         rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
-        i = std::size_t((rng_ >> 33) % pq_.size());
+        i = std::size_t((rng_ >> 33) % q.size());
       }
-      e = std::move(pq_[i]);
-      pq_.erase(pq_.begin() + std::ptrdiff_t(i));
+      e = std::move(q[i]);
+      q.erase(q.begin() + std::ptrdiff_t(i));
       ++poolBusy_;
     }
     execPool(e);
