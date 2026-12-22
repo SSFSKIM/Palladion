@@ -132,7 +132,6 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
         position += out.count;
         out.surface = free;
         if (f < rows.size()) out.rows = rows[f];
-        if (f < keys.size()) out.frameKey = keys[f];
         if (broken.empty()) sink->commit(out);
         if (std::string why = sink->failure(); !why.empty()) break;
     }

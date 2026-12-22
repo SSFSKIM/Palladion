@@ -730,22 +730,23 @@ TEST_F(Encode, TheLoopsSinkRepeatsARunOfEqualFrames) {
     }
 }
 
-// Commits that the source can't prove equal beforehand, but whose keys are: the file is the one of the runs that they make.
+// Commits one after another whose rows are equal make one picture and its repeats, as a run does.
 TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
     const size_t size = size_t(kW) * kH * 3 / 2;
-    // Picture, frames. Over a key frame's place (59), over a cut (90), and a picture's key that comes back later.
+    // Picture, frames. Over a key frame's place (59), over a cut (90), and a picture that comes back later.
     const std::vector<std::array<uint32_t, 2>> commits = {{0, 1}, {1, 1}, {1, 2}, {1, 1}, {2, 1}, {3, 50}, {3, 1}, {3, 3}, {3, 1}, {3, 1},
                                                           {3, 1}, {4, 1}, {1, 1}, {1, 22}, {1, 4}, {5, 1}, {5, 1}, {6, 1}, {6, 7}};
     std::vector<uint8_t> frames;
     std::vector<uint32_t> counts;
-    std::vector<uint64_t> keys;
+    std::vector<std::shared_ptr<const render::loop::RowHashes>> rows;
     uint32_t at = 0, key = 0, coded = 0, before = ~0u;
     const uint32_t interval = 2 * kHardware.rate.num / kHardware.rate.den, cut = 90;
     for (const auto& [picture, n] : commits) {
         frames.insert(frames.end(), nv12.begin() + long(picture * size), nv12.begin() + long((picture + 1) * size));
-        counts.push_back(n), keys.push_back(picture + 10);
+        counts.push_back(n);
+        rows.push_back(std::make_shared<const render::loop::RowHashes>((kH + 15) / 16, std::array<uint64_t, 2>{picture, 1}));
         const bool newKey = !at || at - key >= interval || at == cut, over = at < cut && at + n > cut;
         if (newKey) key = at;
         coded += picture != before || newKey, coded += over;
@@ -760,7 +761,7 @@ TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
         const std::string file = g.out + "/loop-equal-" + std::to_string(ring) + ".mp4";
         loopfeed::Feeder feeder(kHardware, ring, g.validation);
         ASSERT_EQ(feeder.why(), "");
-        feeder.keys = keys;
+        feeder.rows = rows;
         feeder.sink.parts = {cut, total - cut};
         std::vector<uint32_t> written;
         uint32_t pictures = 0, inFirst = 0;
@@ -789,7 +790,7 @@ TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
     // Without repeats every frame is the encoder's.
     loopfeed::Feeder every(kHardware, 4, g.validation, false);
     ASSERT_EQ(every.why(), "");
-    every.keys = keys;
+    every.rows = rows;
     std::string failure;
     EXPECT_EQ(every.run(frames, g.out + "/loop-equal-every.mp4", loopfeed::Fault::None, &failure, counts), total);
     EXPECT_EQ(every.stats().coded, total);

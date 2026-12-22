@@ -713,7 +713,7 @@ public:
             Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == partEnd_};
             const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach ||
                              (rule_ && rule_->restarts());
-            // The source draws every position of a time in which something may change, also where nothing does.
+            // Frames whose keys differ and whose pictures don't: only their rows can tell.
             if (!at && !key && encoder_->repeats() && shows(o)) {
                 hold(q);
                 continue;
@@ -721,7 +721,6 @@ public:
             if (key) key_ = first;
             last_ = first;
             any_ = true;
-            shownKey_ = o.frameKey;
             shownRows_ = o.rows;
             if (!rule_) {
                 encode(q, key, false, 0);
@@ -786,7 +785,7 @@ private:
 
     // Whether a commit shows what the last picture does.
     bool shows(const render::loop::Output& o) const {
-        return (o.frameKey && o.frameKey == shownKey_) || (o.rows && shownRows_ && *o.rows == *shownRows_);
+        return o.rows && shownRows_ && *o.rows == *shownRows_;
     }
     // The last picture stands for these frames too, and their own surface is free at once. The committer's own.
     void hold(Queued q) {
@@ -1040,8 +1039,7 @@ private:
     uint32_t encoding_ = 0;     // of them, pictures
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
-    uint64_t shownKey_ = 0;        // the last picture's, as its commit gave them; the committer's own
-    std::shared_ptr<const render::loop::RowHashes> shownRows_;
+    std::shared_ptr<const render::loop::RowHashes> shownRows_;  // the last picture's; the committer's own
     uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     uint64_t slotsBefore_ = 0;     // the committer's own

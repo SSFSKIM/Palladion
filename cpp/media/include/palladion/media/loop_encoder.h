@@ -63,7 +63,7 @@ struct LoopEncoderOptions {
     uint32_t qp = 20;               // NVENC's constant QP, at preset P1 (sink.h's HardwareSinkOptions, B18)
     uint32_t ring = 16;             // surfaces
     // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
-    // run, and a commit whose frameKey, or whose rows, are those of the commit before (sink.h).
+    // run, and a commit whose rows are those of the commit before (Output::rows).
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
     // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
