@@ -277,8 +277,9 @@ class Axes(Owner, CoordinateSystem):
     `cross_at=(x, y)` says otherwise: the x where the vertical axis stands and the y where the
     horizontal one lies, each a value, `"low"` or `"high"` for an end of the range, or None.
     `cross_at=("low", None)` keeps the vertical axis at the left of a range that runs a little
-    below 0. Numbers, names and `c2p` follow, and areas and bars still start from 0. An axis
-    whose range is a `bar_range` is crossed at its low end, clear of the first bar.
+    below 0. Numbers, names and `c2p` follow, and areas and bars still start from 0. With a
+    `bar_range` across, the vertical axis stands at the left, clear of the first bar, and where
+    bars go below 0 the horizontal one lies along the bottom and a line (`ax.zero_line`) marks 0.
 
     `P.aligned_axes` makes several plots whose edges line up.
 
@@ -330,6 +331,11 @@ class Axes(Owner, CoordinateSystem):
         self.shift(-self.coords_to_point(*lines_center_point))
         if fit is not None:
             self._finish_fit(fit, within is not None)
+        if isinstance(x_range, BarRange) and self.y_axis.x_min < 0 < self.y_axis.x_max and self._cross[1] not in (None, 0):
+            x = self.x_axis
+            self.zero_line = Line(self.c2p(x.x_min, 0), self.c2p(x.x_max, 0), color=x.get_color(),
+                                  stroke_width=x.get_stroke_width(), key=self._role_key("zero_line"))
+            self.add(self.zero_line)
 
     _cross = None, None  # the value of each axis the other crosses at, where it is not `_origin_shift`'s
     _CROSSES = True  # takes `cross_at=`
@@ -344,8 +350,13 @@ class Axes(Owner, CoordinateSystem):
         elif not isinstance(cross_at, (tuple, list)) or len(cross_at) != 2:
             raise TypeError(f"{name}: cross_at={cross_at!r} is not (x, y), the x where the vertical axis stands and the y "
                             'where the horizontal one lies: write cross_at=("low", None)')
-        cross = tuple("low" if at is None and self._CROSSES and isinstance(r, BarRange) else at
-                      for at, r in zip(cross_at, ranges))
+        cross = tuple(cross_at)
+        if self._CROSSES and isinstance(ranges[0], BarRange):
+            # Bars below 0 would cover the numbers of an axis lying at 0: it lies along the bottom
+            # then, and a line marks 0 (or along the top, where there is nothing above 0).
+            low, high = self.y_range[:2]
+            level = None if not low < 0 else "low" if high > 0 else "high"
+            cross = tuple(own if at is None else at for at, own in zip(cross, ("low", level)))
         # An axis at the far end has its labels outside the plot, unless told where to put them.
         for at, config, own, outside in zip(cross[::-1], (self.x_axis_config, self.y_axis_config), configs[1:], (UP, RIGHT)):
             if isinstance(at, str) and at == "high" and not any(c and "label_direction" in c for c in (own, configs[0])):

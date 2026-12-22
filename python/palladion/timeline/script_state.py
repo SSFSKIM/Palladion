@@ -160,10 +160,11 @@ def _beside() -> frozenset:
     from palladion.animation.transform import FadeToColor, ScaleInPlace
     from palladion.mobject.animate import AnimationBuilder
     from palladion.morph.kin import TransformFromCopy
+    from palladion.plot.bars import GrowBars
 
     return frozenset({AnimationBuilder, Rotate, Rotating, FadeToColor, ScaleInPlace, Indicate, GrowFromPoint,
                       GrowFromCenter, GrowFromEdge, GrowArrow, SpinInFromNothing, FadeIn, FadeOut, Create, Write,
-                      DrawBorderThenFill, Wiggle, ApplyWave, ShowPassingFlash, TransformFromCopy})
+                      DrawBorderThenFill, Wiggle, ApplyWave, ShowPassingFlash, TransformFromCopy, GrowBars})
 
 
 def _written(item) -> str:
@@ -826,6 +827,7 @@ class ScriptState:
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.transform import ReplacementTransform
+        from palladion.plot.bars import GrowBars
 
         from .animation import Hold, Wait
 
@@ -872,7 +874,7 @@ class ScriptState:
                 return _NOOP_DECISION
             return _Decision.edit(item.mobjects[0], _operands_of([item.about_point]))
         if kind in (FadeToColor, ScaleInPlace, Indicate, GrowFromPoint, GrowFromCenter, GrowFromEdge, GrowArrow,
-                    SpinInFromNothing):
+                    SpinInFromNothing, GrowBars):
             # A Transform to a copy edited by the subject's own methods (`_record`); an
             # introducer's edits build its start (`backwards`). At the end the shape is 1
             # (the edits) or 0 (as it was), each proved only where a record covers it:

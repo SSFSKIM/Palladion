@@ -291,14 +291,14 @@ def test_a_change_of_number_goes_from_one_picture_to_the_other_in_place(n, m, re
         w = 1. if len(d) > 300 else .85
         return next((v for q, v in d.items() if abs(q - k) < 1e-9 and abs(x - q) < w * step / 2 - 1e-6), 0.)
 
-    start, end = _skyline(ev, "c.morph", 6, moved), _skyline(ev, "c.morph", 36, moved)
+    start, end = _skyline(ev, "c.morph.", 6, moved), _skyline(ev, "c.morph.", 36, moved)
     clear_of_edges = [x for x in look if all(abs(abs(x / st - round(x / st)) - e) > .02 for st in (1 / n, 1 / m)
                                             for e in (.425, .5))]
     assert len(clear_of_edges) > 40
     for x in clear_of_edges:
         assert start(x) == pytest.approx(heights(a, x), abs=2e-3), x
         assert end(x) == pytest.approx(heights(b, x), abs=2e-3), x
-    middle = _extent(ev, next(k for k in ev.ids if k.startswith("c.morph")), 20)
+    middle = _extent(ev, next(k for k in ev.ids if k.startswith("c.morph.")), 20)
     assert middle[0] >= moved.c2p(ax.x_range[0], 0)[0] - 1e-3
 
 
@@ -312,7 +312,35 @@ def test_named_bars_change_by_name(release, pld_ir, tmp_path) -> None:
     s.play(P.ReplacementTransform(first, second, run_time=.5, rate_func=P.linear, key="c"))
     s.wait(.1)
     ev = _built(s, tmp_path, pld_ir)
-    ends = {tuple(np.round([*_extent(ev, k, 0), *_extent(ev, k, 15)], 2)) for k in ev.ids if k.startswith("c.morph")}
+    ends = {tuple(np.round([*_extent(ev, k, 0), *_extent(ev, k, 15)], 2)) for k in ev.ids if k.startswith("c.morph.")}
     want = {tuple(np.round([*box(first[k]), *(box(second[k]) if k in b else [*box(first[k])[:3], box(first[k])[1]])], 2))
             for k in a}
     assert ends == want
+
+
+def test_with_bars_below_zero_the_numbers_lie_along_the_bottom_and_a_line_marks_zero() -> None:
+    d = {-2: -1., -1: .5, 0: 2., 1: -1.5}
+    ax = axes(d)
+    bars = ax.plot_bars(d)
+    low = ax.y_range[0]
+    assert ax.x_axis.n2p(0)[1] == pytest.approx(ax.c2p(0, low)[1])
+    np.testing.assert_allclose(box(ax.zero_line), [*ax.c2p(-2.5, 0)[:2], *ax.c2p(1.5, 0)[:2]], atol=1e-9)
+    assert box(bars[-2])[3] == pytest.approx(ax.c2p(0, 0)[1])
+    for m in ax.x_axis.numbers:
+        assert box(m)[3] < box(bars)[1]
+    down = axes({1: -1., 2: -3.})
+    assert all(box(m)[1] > down.c2p(1, 0)[1] for m in down.x_axis.numbers) and not hasattr(down, "zero_line")
+    assert not hasattr(axes(chances(4)), "zero_line")
+
+
+def test_names_stand_on_one_line_whatever_their_letters() -> None:
+    class Tall(Letters):
+        def ink_box(self, request):
+            x0, _, x1, _ = super().ink_box(request)
+            return x0, -.2 if "g" in request.source else 0., x1, .7 if "k" in request.source else .5
+
+    d = {"walk": 1, "car": 2, "grown": 3}
+    with using_measure_provider(Tall()):
+        ax = P.Axes(P.bar_range(d), P.data_range(d, zero=True), within=AREA, axis_config={"font_size": 20})
+        bases = [box(m)[1] - m.ink_box()[1] for m in ax.x_axis.labels]
+        assert max(bases) - min(bases) < 1e-9 and max(box(m)[3] for m in ax.x_axis.labels) < ax.c2p(0, 0)[1] - .1

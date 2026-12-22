@@ -52,12 +52,6 @@ class ReplacementTransform(Morphing):
     Between two sets of bars (`ax.plot_bars`) that differ in number, the bars split and join
     where they stand."""
 
-    def __new__(cls, mobject=None, target_mobject=None, **kwargs):
-        # Bars that do not match one for one change by where they stand (`plot/bars.py`).
-        change = getattr(mobject, "_change_to", None)
-        special = None if change is None or cls is not ReplacementTransform else change(target_mobject, kwargs)
-        return super().__new__(cls) if special is None else special
-
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
@@ -70,6 +64,16 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+
+    _own_changes = None  # set where the source draws the change itself
+
+    def _set_up(self):
+        draw = getattr(self.mobject, "_draw_change", None)
+        self.__dict__["_own_changes"] = None if draw is None or type(self) is not ReplacementTransform else draw(self)
+        return super()._set_up() if self._own_changes is None else []
+
+    def changes(self) -> list:
+        return super().changes() if self._own_changes is None else self._own_changes()
 
     def drawn_elsewhere(self) -> list:
         """`(handle, partner, span)` for each handle this draws through another node, which an

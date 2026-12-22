@@ -75,6 +75,7 @@ class _Label:
     text: str
     mob: Mobject
     point: np.ndarray
+    base: float | None = None  # words made from a string: how far over the point they stand
 
 
 def _moved(box, x: float, y: float):
@@ -315,6 +316,13 @@ class Plan:
             shown = [v for v in map(float, self.scaling.function(np.array(self.ticks, dtype=float)))
                      if v not in self.exclude and (v or not self.unit)]
         made = [self._label(v, how) for how in [self._written(shown)] for v in shown]
+        if self.dim == 0:  # words beside each other stand on one line, with or without an ascender
+            bases = [l.base for l in made if l.base is not None]
+            for label in made:
+                if label.base is not None:
+                    d = (min if label.box[3] <= 0 else max)(bases) - label.base
+                    label.box = _moved(label.box, 0.0, d)
+                    label.mob.shift((0.0, d, 0.0))
         self.labels = [label for label in made if self.listed is not None or not covered(label)]
 
     def _label(self, v: float, how) -> _Label:
@@ -347,7 +355,10 @@ class Plan:
         else:
             mob.next_to(point, direction=line.label_direction, buff=line.line_to_number_buff)
         (l, b, _), (r, t, _) = (mob.get_corner(c) - point for c in (DL, UR))
-        return _Label(v, self.fraction(v), (float(l), float(b), float(r), float(t)), text, mob, point)
+        base = None
+        if (self.named or self.write is not None) and isinstance(given, str) and type(mob).__name__ == "Text":
+            base = float(b) - mob.ink_box()[1]
+        return _Label(v, self.fraction(v), (float(l), float(b), float(r), float(t)), text, mob, point, base)
 
     def _written(self, shown: list[float]):
         """How the numbers are written: (keywords for Manim's formatter, None), or (decimals,
@@ -537,7 +548,7 @@ class AxesFit(_Fit):
             if abs(label.at - here) > 1e-9:
                 return False
             return (box[p.dim] < 0 < box[p.dim + 2]
-                    and (box[d] < 0 and other > 1e-9 or box[d + 2] > 0 and other < 1 - 1e-9)
+                    and (box[d] < 0 and other > 1e-9 or box[d + 2] > 0 and (other < 1 - 1e-9 or self.plans[d].over))
                     or any(abs(l.at - other) < 1e-9 and _near(l.box, box, TOUCH) for l in self.plans[d].labels))
 
         p.make_labels(covered)

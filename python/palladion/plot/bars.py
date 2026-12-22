@@ -7,8 +7,8 @@ shows (`FINE`), bars side by side in one colour are one outline, each as wide as
 members of `Bars` are its bars, or its outlines; `_runs` says which cells each draws, and a
 selection inside an outline cuts it there.
 
-**A change of bars** (`BarsTransform`, what `ReplacementTransform` makes of two `Bars`) is a
-morph by place, not by order. Both sets are cut at the edges of all their cells. A piece keeps
+**A change of bars** (`Bars._draw_change`, for `ReplacementTransform` between two `Bars` that do
+not match one for one) is a morph by place, not by order. Both sets are cut at the edges of all their cells. A piece keeps
 its part of the axis and goes from the height one set has there to the height the other has;
 where one has no bar it grows from the baseline or shrinks to it. So 10 bars split into the 40
 that stand where they stood, and nothing slides along the axis. Named bars go by name."""
@@ -23,16 +23,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from palladion import expr as X
-from palladion.animation._base import ManimAnimation
 from palladion.animation.growing import GrowFromPoint
+from palladion.core import Tracker
 from palladion.expr import Expr
 from palladion.geometry import Polygon
-from palladion.mobject import ValueTracker, VGroup
+from palladion.mobject import VGroup
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_taken
 from palladion.mobject.values import fold
-from palladion.rate import smooth
 from palladion.tex.matrix import KeyedGroup
 from palladion.theme.colors import BLUE, Color
 from palladion.theme.constants import DOWN, SMALL_BUFF, UP
@@ -396,13 +394,34 @@ class Bars(KeyedGroup):
         super()._copied()
         self._picked = []
 
-    def _change_to(self, other, kwargs):
-        """What `ReplacementTransform` into `other` is: None (itself) where each bar has its
-        counterpart there, and what `other` is not bars."""
-        if not isinstance(other, Bars) or (not self.outlined and not other.outlined and self._runs == other._runs
-                                           and self.names == other.names and self._at == other._at):
+    def _draw_change(self, item):
+        """Draws `ReplacementTransform` into other bars in the item's group (`morph`), and gives its
+        changes; None where the item's own morph does it: the bars match one for one, or the target
+        is something else."""
+        other = item.target_mobject
+        if not isinstance(other, Bars) or item.path_arc or (
+                not self.outlined and not other.outlined and self._runs == other._runs
+                and self.names == other.names and self._at == other._at):
             return None
-        return BarsTransform(self, other, **kwargs)
+
+        def key(role: str) -> str | None:
+            return None if item.key is None else f"{item.key}.{role}"
+
+        progress = Tracker(key=key("progress"))
+        progress.value = 0., 0.
+        u = progress.read("value")
+        shapes = [_piece(source, target, pieces, u, key(f"morph.{i}"))
+                  for i, (source, target, pieces) in enumerate(_pieces(self, other))]
+        group = item.morph.node
+        for old in list(group.children):
+            group.children.remove(old)
+            old.parent = None
+        group.key, group.z_index = key("morph"), self.submobjects[0].node.base("z_index")
+        group.add(progress, *(m.node for m in shapes))
+        return lambda: [Change(progress, "value", lambda p, *now: (item.alpha(p), 0.))]
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} of {len(self.keys)}, {self.keys[0]!r} to {self.keys[-1]!r}>"
 
 
 class _Bar(MovingRegion):
@@ -439,7 +458,7 @@ def _colors(color, keys) -> list[Color]:
                 raise ValueError(f"plot_bars: color= names the bar {k!r}, which is not there")
         return [Color(color.get(k, BLUE)) for k in keys]
     if isinstance(color, list):
-        return mm.color_gradient(color, len(keys))
+        return mm.color_gradient([Color(c) for c in color], len(keys))
     return [Color(color)] * len(keys)
 
 
@@ -463,54 +482,6 @@ class GrowBars(GrowFromPoint):
 
 
 # -- from one set of bars to another -------------------------------------------------------
-class BarsTransform(ManimAnimation):
-    """The change `ReplacementTransform(bars, others)` makes where the two sets do not match bar
-    for bar (the module docstring)."""
-
-    def __init__(self, mobject, target_mobject, *, run_time=1.0, rate_func=smooth, **kwargs):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, **kwargs)
-        self.target_mobject = target_mobject
-        self._progress = None
-        self._drawing = None
-
-    def drawn_elsewhere(self) -> list:
-        return [(self.mobject, self.target_mobject, "play_and_after")]
-
-    def _handles(self) -> list:
-        return [*self.mobjects, self.target_mobject, *(h for h in (self._drawing, self._progress) if h is not None)]
-
-    def _copy_tree(self, made: dict):
-        new = super()._copy_tree(made)
-        new._progress = new._drawing = None
-        return new
-
-    def _child(self, role: str) -> str | None:
-        return None if self.key is None else f"{self.key}.{role}"
-
-    def _set_up(self):
-        self._progress = ValueTracker(0., key=self._child("progress"))
-        u = self._progress.value
-        self._drawing = VGroup(*(_piece(source, target, pieces, u, self._child(f"morph.{i}"))
-                                 for i, (source, target, pieces) in enumerate(_pieces(self.mobject, self.target_mobject))))
-        return None
-
-    def replaces(self):
-        return [(self._drawing, self.mobject)]
-
-    def introduces(self):
-        return [self._progress]
-
-    def introduces_at_end(self):
-        return [] if self.remover else [(self.target_mobject, self._drawing)]
-
-    def removes(self):
-        return [self._drawing, self._progress]
-
-    def changes(self) -> list[Change]:
-        self._ready()
-        return [Change(self._progress.node, "value", lambda p, *cur: (self.alpha(p), 0.))]
-
-
 def _pieces(old: Bars, new: Bars) -> list:
     """What is drawn between two sets of bars: `(member of old, member of new, pieces)`, either
     member None where that set has no bar, each piece the cell and the stretch of it on either
