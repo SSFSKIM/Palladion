@@ -282,6 +282,8 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # the timeline takes off by identity at the top level), which decides it on the windows route too.
 # gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
 # draws its record, and the windows route differs as listdiff_windows.json lists.
+# gen0040, own0081 and own0506: the solve also puts a morph after the animation of its source, which
+# the tree leaves beside it and the morph's check refuses.
 NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0506", "own0577", "own0863",
                  "own0890"}
 # Decided cases whose model's-arm wire the engine rejects on the solved route (as
