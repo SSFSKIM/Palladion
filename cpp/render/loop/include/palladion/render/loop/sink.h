@@ -14,9 +14,15 @@
 //      the layer never calls Surface::released(); the sink does, on the consumer's evidence).
 //   4. It answers drain(): it forces the consumer to release what it can (VTCompressionSessionCompleteFrames; NVENC's
 //      flush), and answers false when nothing is released within its bound (the stream then fails by name).
-//   5. It ends with finish(), reporting the positions committed. A frame recorded and never submitted means one thing on
-//      every sink: it is dropped, and finish() reports the positions committed.
-//   6. It never sees a position after its job's stop: the loop's commit check refuses one.
+//      A position can stand for a run of equal frames (JobSource::frames). A sink gets each of them, one commit after
+//      another with the same output, unless it takes counts (takesCounts), when it gets the run once with its length and
+//      puts out that many pictures. A sink with a ring always takes counts: the consumer may let go of the surface after
+//      the first commit, and it can't be given again.
+//   5. It ends with finish(), reporting the frames committed, a run counted by its length. A frame recorded and never
+//      submitted means one thing on every sink: it is dropped, and finish() reports the frames committed. The loop
+//      compares that with what it gave, and a difference fails the job by name (Failure::Sink).
+//   6. It never sees a frame after its job's stop: the loop's commit check refuses a position, and the loop reads the
+//      stop again before each later frame of a run. A run given with its count is one commit, whole.
 //   7. A failed I/O fails the stream by name: failure() says why from then (empty while it holds), and the loop stops
 //      the job with that text (Failure::Sink). The position whose I/O failed is committed and never delivered.
 //
@@ -53,7 +59,8 @@ enum class BytesLayout : std::uint8_t { Rgba8, Nv12 };
 
 // What the loop hands a sink for one committed position.
 struct Output {
-  std::uint32_t position = 0;
+  std::uint32_t position = 0;  // the frame's place in what the stream puts out, from 0; the first one's for a count
+  std::uint32_t count = 1;     // how many equal frames in a row this is (over 1 only for a sink that takes counts)
   AttemptId attempt = 0;
   std::int32_t surface = -1;          // the ring's surface given to the consumer (-1: bytes)
   std::shared_ptr<OutputHold> bytes;  // a bytes sink's output (null on a surface sink)
@@ -70,6 +77,8 @@ class Sink {
   // (1) ... and in which layout. A frame can have an output in each; a job whose plan has none in this one fails by name
   // before it renders.
   virtual BytesLayout bytesLayout() const { return BytesLayout::Rgba8; }
+  // (2) Whether it takes a run of equal frames as one commit with a count. A sink with a ring always does.
+  virtual bool takesCounts() const { return ring() != 0; }
   virtual std::shared_ptr<gpu::Surface> surface(std::uint32_t index) = 0;
   // (1, 3) Called, from any thread, once the consumer's release of a surface is proved; short and non-blocking.
   virtual void onRelease(std::function<void(std::uint32_t index)> wake) = 0;
@@ -77,7 +86,7 @@ class Sink {
   virtual void commit(const Output& output) = 0;
   // (4) Forces the consumer to release what it can; false when nothing was released within the sink's bound.
   virtual bool drain() = 0;
-  // (5) The positions committed.
+  // (5) The frames committed.
   virtual std::uint32_t finish() = 0;
   // (7) Empty while the stream holds; once an I/O failed (in commit or finish), why, by name.
   virtual std::string failure() const { return {}; }

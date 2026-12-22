@@ -105,8 +105,10 @@ class TestSink final : public Sink {
     std::function<void(std::uint32_t)> wake;
     {
       std::lock_guard l(m_);
-      committed_.push_back(o.position);
-      keys_.push_back(o.frameKey);
+      for (std::uint32_t k = 0; k < o.count; ++k) {
+        committed_.push_back(o.position + k);
+        keys_.push_back(o.frameKey);
+      }
       if (o.surface >= 0) {
         if (consumer_ == Consumer::Eager) wake = wake_;
         else held_.push_back(std::uint32_t(o.surface));

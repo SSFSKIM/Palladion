@@ -561,7 +561,7 @@ class SurfaceSink final : public Sink {
     std::function<void(std::uint32_t)> wake;
     {
       std::lock_guard l(m_);
-      committed_.push_back(o.position);
+      for (U k = 0; k < o.count; ++k) committed_.push_back(o.position + k);
       used_.push_back(o.surface);
       if (o.surface >= 0) {
         if (auto& s = surfaces_.at(U(o.surface))) {

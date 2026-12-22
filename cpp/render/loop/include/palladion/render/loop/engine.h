@@ -115,6 +115,13 @@ class JobSource {
   virtual ~JobSource() = default;
   // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
+  // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
+  // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
+  // makes a run (scene::OpenedScene::runs), never equal keys at its ends.
+  virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
+    (void)stream, (void)pos;
+    return 1;
+  }
 };
 
 struct EngineJob {
@@ -338,6 +345,7 @@ class Engine {
   // it passes.
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
+  bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget.
