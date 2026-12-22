@@ -327,12 +327,13 @@ def search(start, count, exe):
 
 
 def _reduce(doc, exe, tmp):
-    """Remove plays and tree members while the same class of disagreement remains."""
+    """Remove plays and tree members while the same read of the same object stays wrong."""
     current = json.loads(json.dumps(doc))
+    first = run(doc, exe, tmp, Path(tmp) / "blobs")[1][0][1:3]
 
     def fails(candidate):
         try:
-            return bool(run(candidate, exe, tmp, Path(tmp) / "blobs")[1])
+            return any(w[1:3] == first for w in run(candidate, exe, tmp, Path(tmp) / "blobs")[1])
         except Exception:  # a removed member can make a group invalid
             return False
 

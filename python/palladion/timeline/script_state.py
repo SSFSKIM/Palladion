@@ -940,6 +940,11 @@ class ScriptState:
             return h if self._occupants is None else self._occupants.view(h)
 
         chains = _Chains(uses, before)
+        swaps: dict[int, list] = {}  # an object -> the replacements that write it
+        for i, leaf in enumerate(leaves):
+            if isinstance(leaf.item, ReplacementTransform):
+                for k in uses[i].writes:
+                    swaps.setdefault(k, []).append(i)
         after: list[set] = [set() for _ in leaves]  # the leaves each one follows, but for those they follow
         sharing: dict[int, set] = {}  # a leaf -> those it shares an object with in no order
         for i, (x, ux) in enumerate(zip(leaves, uses)):
@@ -949,13 +954,14 @@ class ScriptState:
                     beside.update(unordered)
                     if earlier is not None:
                         after[i].add(earlier)
-                        if (isinstance(leaves[earlier].item, ReplacementTransform) and on_one_frame(earlier, i, step=False)
-                                and not order.listed(leaves[earlier].place, x.place)):
-                            swapped = earlier
                     if later is not None:
                         after[later].add(i)
                         if (k not in ux.writes or ux.own) and on_one_frame(i, later):
                             reads_late = later
+                for j in swaps.get(k, ()):
+                    if (j != i and not order.listed(leaves[j].place, x.place) and before(j, i)
+                            and on_one_frame(j, i, step=False)):
+                        swapped = j
             if swapped is not None and not beside:
                 x.tangle = (leaves[swapped], "a member is replaced on the frame where this one starts, and nothing says "
                                              "which of the two shapes it finds", "")
@@ -1017,6 +1023,7 @@ class ScriptState:
 
         from .animation import Parallel, Sequential
         from .composition import AnimationGroup, Succession
+        from .order import compiled
 
         here = item if place is None else place
 
@@ -1033,10 +1040,14 @@ class ScriptState:
             # function (`AnimationGroup.finish`): play_ends_manim.json["group_there_and_back"].
             own = place is None and (isinstance(item, Succession) or
                                      item.lag_ratio >= 1 and self._scene().frame_clock != "manim")
+            try:
+                shown = compiled(item, self._scene().frame_clock)
+            except NotImplementedError:
+                shown = item  # the build refuses it
             for a in item.animations:
                 first = len(out)
                 self._leaves(a, out, end=None, place=None if own else here)
-                self._clips(item, a, here, out[first:])
+                self._clips(item, shown, a, here, out[first:])
             return
         if isinstance(item, ChangeSpeed):
             held = item.anim
@@ -1089,16 +1100,13 @@ class ScriptState:
             return
         out.append(self._leaf(item, end, here))
 
-    def _clips(self, group, member, place, leaves) -> None:
-        """`group` writes its members' changes on its own clip, and its hold covers them, but for
-        the members the compile gives a clip each: a Succession's, and an instant one's."""
+    @staticmethod
+    def _clips(group, shown, member, place, leaves) -> None:
+        """`group`, compiled as `shown`, writes its members' changes on its own clip, and its hold
+        covers them, but for the members the compile gives a clip each: a Succession's, and an
+        instant one's."""
         from .composition import Succession
-        from .order import compiled
 
-        try:
-            shown = compiled(group, self._scene().frame_clock)
-        except NotImplementedError:
-            return  # the build refuses it
         sequence = isinstance(shown, Succession)
         step = shown is not group and not member.run_time
         for leaf in leaves:

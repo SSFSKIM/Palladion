@@ -133,6 +133,32 @@ def test_words_that_slip_keep_two_steps_on_two_frames(pld_ir):
     np.testing.assert_allclose(_middle(ev, "a"), got, atol=1e-9)
 
 
+def test_a_step_that_a_cue_leaves_no_frame_turns_in_place(pld_ir):
+    from palladion_materializer.blobstore.local import BlobStore
+
+    s = P.Scene(fps=24)
+    s.rehearse, s.blob_store = True, BlobStore(pld_ir.tmp / "blobs")
+    voice = s.narrate("voice", "one two three four")
+    a, b = P.Square(1, key="a").shift(P.LEFT), P.Square(1, key="b").shift(P.RIGHT)
+    s.add(a, b)
+    s.play(voice, P.Sequential(b.animate(run_time=.04).rotate(.3), a.animate(run_time=0).rotate(.3).at(voice.cue("one"))))
+    got = b.get_center()
+    np.testing.assert_allclose(got, (1, 0, 0), atol=1e-9)
+    s.wait(1 / 24)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "b"), got, atol=1e-9)
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_a_group_read_where_its_member_is_replaced_is_not_known(more):
+    s = P.Scene(fps=10)
+    a, b, new = P.Dot(), P.Dot(P.RIGHT), P.Square().shift(P.UP)
+    group = P.VGroup(a, b)
+    s.add(group)
+    swap = P.ReplacementTransform(a, new, run_time=0)
+    s.play(P.Sequential(swap, a.animate(run_time=0).shift(P.UP)) if more else swap, b.animate.move_to(group))
+    assert "which of the two shapes" in _refused(b.get_center)
+
+
 @pytest.mark.parametrize("held", ["the group", "a sibling", "a sibling in a sequence", "a step"])
 def test_a_hold_beside_a_move_gives_the_live_place_back(pld_ir, held):
     s = P.Scene(fps=10)
