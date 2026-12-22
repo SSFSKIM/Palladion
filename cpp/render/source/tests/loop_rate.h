@@ -68,6 +68,10 @@ class GpuTimes {
       if (b > end) busy_ += b - std::max(a, end);
       end = std::max(end, b);
     }
+    std::vector<std::uint64_t> took;
+    for (const auto& [pos, span] : frames_) took.push_back(span.second - span.first);
+    std::sort(took.begin(), took.end());
+    if (!took.empty()) frame_ = took[took.size() / 2];
     std::vector<std::int64_t> gaps;
     for (auto it = frames_.begin(); it != frames_.end(); ++it)
       if (const auto next = std::next(it); next != frames_.end())
@@ -78,7 +82,8 @@ class GpuTimes {
   }
   std::uint64_t busy() const { return busy_; }
   std::string json() const {
-    return ",\"gpu_gap_ns\":{\"median\":" + std::to_string(gap_) + ",\"p90\":" + std::to_string(longGap_) + "}";
+    return ",\"gpu_gap_ns\":{\"median\":" + std::to_string(gap_) + ",\"p90\":" + std::to_string(longGap_) +
+           "},\"frame_gpu_ns\":" + std::to_string(frame_);
   }
 
  private:
@@ -100,7 +105,7 @@ class GpuTimes {
   std::deque<std::pair<gpu::Serial, std::uint32_t>> waiting_;
   std::vector<std::pair<std::uint64_t, std::uint64_t>> spans_;
   std::map<std::uint32_t, std::pair<std::uint64_t, std::uint64_t>> frames_;
-  std::uint64_t busy_ = 0;
+  std::uint64_t busy_ = 0, frame_ = 0;  // frame_: the median from a frame's first start to its last end
   std::int64_t gap_ = 0, longGap_ = 0;
 };
 
@@ -124,8 +129,14 @@ class Facts {
     };
     options.onSubmitted = [this](gpu::Serial, const std::vector<loop::SubmittedSegment>& segments) {
       std::uint32_t live = 0;
-      engine_->read([&](const loop::Core& core) { live = core.liveAttempts(); });
+      std::uint64_t estimate = 0, granted = 0;
+      engine_->read([&](const loop::Core& core) {
+        live = core.liveAttempts();
+        for (const auto& [req, grant] : core.ledger().grants)
+          if (!grant.debt) estimate += grant.estimate, ++granted;
+      });
       std::lock_guard l(m_);
+      estimates_ += estimate, granted_ += granted;
       for (const auto& s : segments)
         if (!s.round) units_[s.pos][s.att].insert(s.unit);
       live_ = std::max(live_, live);
@@ -139,7 +150,7 @@ class Facts {
     std::lock_guard l(m_);
     units_.clear(), shown_.clear(), outputs_.clear();
     live_ = 0;
-    submissions_ = liveSum_ = frame_ = derived_ = 0;
+    submissions_ = liveSum_ = frame_ = derived_ = estimates_ = granted_ = 0;
   }
   std::uint64_t peakFrame() const { return frame_; }
   std::string json(std::uint32_t count, std::uint64_t alone) const {
@@ -164,7 +175,8 @@ class Facts {
     for (const auto& [verdict, n] : verdicts) o << std::exchange(comma, ",") << std::quoted(verdict) << ':' << n;
     o << "},\"live_frames\":{\"peak\":" << live_ << ",\"mean\":" << double(liveSum_) / double(submissions_)
       << "},\"frame_bytes_at_submission\":" << frame_ << ",\"store_bytes_at_submission\":" << derived_
-      << ",\"one_frame_bytes\":" << alone;
+      << ",\"one_frame_bytes\":" << alone << ",\"frame_budget_bytes\":" << device_.frameBudget().limit()
+      << ",\"estimated_unit_ns\":" << (granted_ ? estimates_ / granted_ : 0);
     return o.str();
   }
 
@@ -191,6 +203,7 @@ class Facts {
   std::map<loop::AttemptId, Output> outputs_;
   std::uint32_t live_ = 0;
   std::uint64_t submissions_ = 0, liveSum_ = 0, frame_ = 0, derived_ = 0;
+  std::uint64_t estimates_ = 0, granted_ = 0;  // the queue's: each unit on it, at every submission
 };
 
 // CPU time of the engine's own threads. Linux only; for the long job. They are the threads the warm-up and the
