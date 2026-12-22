@@ -257,6 +257,7 @@ class CurveFlattener {
   }
   // piece()'s walk for `parameters`, the end's own last; false where that takes more than halving.
   bool halve(const V2* q, int n, double t0, double t1, int depth, std::vector<double>& at) const {
+    if (at.size() >= (size_t(1) << 20)) return false;  // flatten() says when it is too many
     const bool turning = turns_too_far(q, n);
     double k = 1;
     if (!turning) {
@@ -277,7 +278,6 @@ class CurveFlattener {
       return halve(a, n, t0, tm, depth + 1, at) && halve(b, n, tm, t1, depth + 1, at);
     }
     const int m = k >= 1 ? int(k) : 1;
-    if (at.size() + size_t(m) > (size_t(1) << 20)) return false;
     for (int i = 1; i <= m; ++i) at.push_back(i == m ? t1 : t0 + (t1 - t0) * (double(i) / m));
     return true;
   }

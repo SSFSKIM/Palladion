@@ -1,3 +1,4 @@
+#include "../src/paths.h"
 #include "palladion/render/coverage2d/bin.h"
 
 #include <flatbuffers/flatbuffers.h>
@@ -103,6 +104,97 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
   }
   EXPECT_LE(small.bytes(), size_t(9) << 10);
   EXPECT_GT(small.bytes(), 0u);
+}
+
+TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
+  // Two contours a ring, a ring that closes by its ends alone, one that stays open, and points a
+  // Metal device would read as zero.
+  const auto path = make_path32({0,1,1,4, 0,3,1,1, 0,1,1}, {{-9,-9},{9,-9},{0,14}, {20,0},{24,9},{31,9},{33,0},{26,-8},{20,0},
+                                                            {0x1p-130f,0},{0,30},{4,30}});
+  auto d = box();
+  d.geometry = GeometryRef::generated(path);
+  d.stroke = Stroke{0x1p-3f};
+  const auto f = frame({d});
+  const auto u = build(*f, 0, 64, 64);
+  ASSERT_TRUE(u) << u.refusal;
+  StrokePlan plan;
+  plan_stroke(*f->overlay[0]->draws[0], f->overlay[0]->header, *path, 64/f->view->frame_size[0], 64, 64, .05f, plan);
+  ASSERT_EQ(plan.key.closed, std::vector<uint32_t>{2});  // the first has a Close of its own
+  std::vector<uint32_t> name;
+  append_name(plan.key, name);
+  OutlineKey back;
+  outline_key({name_hash(name), name}, back);
+  EXPECT_EQ(back, plan.key);
+  auto outline = build_outline(plan.key, *path);
+  outline.points[0][1] = -0x1p-140f;
+  curve::Contours same;
+  for (size_t i = 0, at = 0; i < outline.verbs.size(); ++i) {
+    if (outline.verbs[i] == 4) same.ends.push_back(uint32_t(at));
+    else same.points.push_back({outline.points[at][0], outline.points[at][1]}), ++at;
+  }
+  ASSERT_EQ(same.ends.size(), 5u);
+  Chunks chunks;
+  const PathWords &a = chunks.pack({1, name}, outline)->path, &b = chunks.pack({2, name}, same)->path;
+  EXPECT_TRUE(std::ranges::equal(a.words, b.words));
+  EXPECT_EQ(b.words[b.words[1]+1], 0x80000000u);
+  EXPECT_EQ(u.paths.at(0).words->words.size(), b.words.size());
+  EXPECT_TRUE(std::ranges::equal(u.paths[0].words->words.subspan(b.words[1]+2), b.words.subspan(b.words[1]+2)));
+  EXPECT_TRUE(std::ranges::equal(u.paths[0].words->words.first(2), b.words.first(2)));
+  EXPECT_TRUE(std::ranges::equal(u.paths[0].words->words.subspan(6, b.words[1]-6), b.words.subspan(6, b.words[1]-6)));
+}
+
+TEST(Bin, AGroupHoldsEachOfItsCurves) {
+  // Lines and curves of very different sizes, the last block not full.
+  std::vector<uint8_t> verbs{0};
+  std::vector<Vec2> points{{0,0}};
+  for (int i = 0; i < 77; ++i) {
+    const float size = i % 8 == i / 8 ? 40.f : .5f, s = i % 2 ? size : -size;
+    const uint8_t v = i < 24 ? 1 : uint8_t(1+i%3);
+    verbs.push_back(v);
+    for (int k = 1; k <= v; ++k) points.push_back({float(i)+s*float(k), float(-i)+s*float(k*k)});
+  }
+  Chunks chunks;
+  const std::vector<uint32_t> name(9);
+  const PathWords& p = chunks.pack({1, name}, *make_path32(std::move(verbs), std::move(points)))->path;
+  ASSERT_EQ(p.words[0], 78u);  // and the close
+  for (uint32_t k = 0; k < p.blocks(); ++k) {
+    const auto& g = p.groups[k/8];
+    const uint32_t j = k%8, all = std::min(8u, p.words[0]-8*k);
+    PathWords::Curves c;
+    p.curves(k, c);
+    EXPECT_EQ(g.count[j], float(all));
+    float bent = 0;
+    for (uint32_t i = 0; i < all; ++i) {
+      float x0 = c.x[0][i], x1 = x0, y0 = c.y[0][i], y1 = y0;
+      for (int q = 0; q < 4; ++q) {
+        EXPECT_LE(std::abs(c.x[q][i]-g.x[j]), g.w[j]) << k << ' ' << i;
+        EXPECT_LE(std::abs(c.y[q][i]-g.y[j]), g.h[j]) << k << ' ' << i;
+        x0 = std::min(x0, c.x[q][i]), x1 = std::max(x1, c.x[q][i]), y0 = std::min(y0, c.y[q][i]), y1 = std::max(y1, c.y[q][i]);
+      }
+      EXPECT_LE(std::hypot(x1-x0, y1-y0), g.reach[j]*(1+0x1p-20f)) << k << ' ' << i;
+      bent += !c.lines[i];
+    }
+    EXPECT_EQ(g.bent[j], bent);
+  }
+}
+
+TEST(Bin, APathInUseStaysWhileOthersComeAndGo) {
+  const auto a = box();
+  auto r = a, once = a;
+  r.geometry = GeometryRef::resource(a.geometry.hash);
+  flatbuffers::FlatBufferBuilder b;
+  const std::vector<uint8_t> verbs{0,1,1,4};
+  const std::vector<double> points{-9,-9,9,-9,0,14};
+  b.Finish(schema::CreatePathDataDirect(b, &verbs, &points));
+  int read = 0;
+  const CpuResources lookup = [&](const ir::Hash&) { ++read; return std::span<const uint8_t>(b.GetBufferPointer(), b.GetSize()); };
+  PathStore small(size_t(17) << 10);  // two pictures' new paths in each table
+  for (int i = 0; i < 40; ++i) {
+    once.geometry = GeometryRef::generated(make_path32({0,1,1,4}, {{-9,-9},{9,float(i)},{0,14}}));
+    ASSERT_TRUE(build(*frame({r, once}), 0, 64, 64, lookup, .05f, &small));
+    EXPECT_LE(small.bytes(), size_t(17) << 10);
+  }
+  EXPECT_EQ(read, 1);
 }
 
 // Whether the kernels stay within them is bin_gpu_test.cpp's to say.

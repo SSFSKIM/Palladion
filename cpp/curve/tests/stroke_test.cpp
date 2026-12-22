@@ -924,6 +924,13 @@ TEST(StrokeOutline, ClosedBitsAreStrokerClosures) {
   EXPECT_THROW(closed_subpaths(verbs, points, Affine{}, bits), std::invalid_argument);
 }
 
+TEST(Stroke, ATurnThatTakesTooManySegmentsIsRefused) {
+  // Every piece is within the tolerance; the width asks for ten million of them.
+  Path p;
+  p.move_to({0, 0}).cubic_to({0, 4.f / 3}, {1, 4.f / 3}, {1, 0});
+  EXPECT_THROW(stroke(p, style(1e14f, Cap::Butt, Join::Miter), 1), std::length_error);
+}
+
 // The bits of the outlines, as the first version of the stroker made them: what draws one outline
 // on two machines or keeps one across versions compares them so.
 TEST(StrokeOutline, TheBitsOfACorpusStay) {
