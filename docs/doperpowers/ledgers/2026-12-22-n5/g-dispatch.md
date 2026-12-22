@@ -1,0 +1,206 @@
+# N5 G — pricing and bounding a dispatch
+
+Paper proposal for [G and request C](../../specs/2026-12-22-c12-n5-2d-function-design.md).
+No new device measurements. Start only after the overlay node is on main.
+[The lowering ledger](gpu-driven-rendering.md) gives the data flow, clears,
+and logical traffic. Here the question is whether **one** dispatch fits,
+including the case where only one thread has much work.
+
+## What gets admitted
+
+Before the resolver, even for a hit, read a small immutable summary of the
+frame. Do not build CPU coverage to answer this question. From conservative
+transformed draw boxes count candidates per tile (a rectangle difference
+array and prefix suffice); allow both tiles at a closed boundary. Bound
+verbs, subdivisions and incidences per draw and per tile before recording.
+For example, each emitted straight piece can occur once per candidate tile;
+charge the row walk and the backdrop walk as well as the intersections.
+A box alone bounds entry count, **not** the number of edges. Use a certified
+subdivision bound for the actual curve, tolerance and clip, or decline the
+GPU geometry route. Reject unsafe products, atomics, offsets or group limits
+before narrowing. Saturate cost arithmetic; a saturated promise is not a proof.
+
+Use the same summary for fit, sizes, kernel limits and the promise words.
+A fine group holds at most 512 entries for now. If any finest cut fails,
+remove that executable **and its fused forms** before selection. Try GPU,
+CPU coverage + GPU composite, then CPU completion + upload. Test the
+composite independently; a large CPU record does not make a long GPU walk
+safe. Preserve the chosen work and streams on retry. No learned capacity,
+store hit, previous step or future readback may justify admission.
+
+For G.1, P's `CpuFrame` owns the once-built `CpuStep` for each description
+step. A worker's lease ends after `sizes`. CPU preparation copies the retained
+step into graph-owned streams once: six u32 per tile (four key words, region
+word offset and length), packed record words (chunk offsets relative to the
+record), five u32 per paint (four premultiplied encoded float bit patterns
+and entity). No vector padding. Indices follow composed draws in order:
+omit hidden strokes, retain present zero-alpha slots. Keep the frame and
+package pins across attempts and the stream reservation through completion.
+The final CPU route calls `finish()` and uploads 16 bytes/pixel of Y5 and,
+when requested, 4 bytes/pixel of opening ids, without GPU replay.
+
+## Proposed Cost declarations
+
+[Cost and Count](../../../../cpp/graph/include/palladion/graph/exec.h):
+one dispatch per compute chunk. Fixed **8 µs L4 / 6.5 µs Apple**, from
+[N3's dispatch overhead as used by the composite](../../../../cpp/render/regions/src/composite.cpp).
+Below are **provisional starting prices in ns**, ×1,000,000 for `Cost::Fs`.
+They are intentionally not fitted, not performance forecasts and not yet
+grounds for accepting any device limit. Enter a nonzero term for each
+independent loop. Per cut of e units charge each named count at
+`price × min(total, e × worst unit)`, including padded work. For each
+serial chain in the last column add a separate `per_dispatch` count with
+total = worst = the heaviest lane's trip count, even on the finest cut.
+
+| Pass | Axis, finest one | L4 work terms per chunk, besides fixed | Serial chains to price separately |
+|---|---|---|---|
+| G.1 S, empty and simple | tiles | 32/tile + 16/entry visit + 1/payload word + 0.25/id | longest record and payload walk |
+| G.1 C32, complex complement | complex tiles | 32/tile + 32/batch-entry + 1/mask word + 1/fragment update + 0.25/id | batches × entries, mask and fragment walks |
+| P0 draws and stripe clears | max(draws, clear stripes) | 4/draw + 0.25/cleared word + 1/bound point if scanned | longest bounds/stripe walk |
+| P1 prep | one group | 8/draw scanned + 1/scan combine | longest scan chain |
+| P2 count | verbs | 48/verb + 4/subdivision or clip step + 2/row visit + 2/incidence | deepest verb including both row walks and fan-out |
+| P3 rows | draw rows | 4/row + 40/path tile | widest row prefix |
+| P4 scan | one group | 2/tile or row scanned + 1/scan combine | longest scan chain |
+| P5 place | rows + verbs | P2 terms again + 4/row + 2/path tile + 4/entry placed | max of placement and repeated geometry chains |
+| P6 fine | tiles | 32/tile + 2/pre-cut entry + 0.0625/rank pair + 16/survivor + 2/edge-row + 1/pixel-edge visit + 0.125/sample-edge test + 1/fragment update + 0.25/id | rank loop, prefix, segment/row work, longest pixel walk including queued tests |
+| Report readback | Copy | not a compute Cost | none |
+
+S and C32 are disjoint complements on **both** outputs. A batch is up to
+32 complex pixels of one tile. If S also scans complex tiles, charge those
+visits. No discount for culling without proof. For P6 count pre-cut
+`n × n` per tile; all later loops use conservative surviving counts.
+Include repeated walks, e.g. an entry's edge search for each queued
+sample, not just the number of distinct edges. Charge constant-length
+chains (eight analytic pieces, six slots) in their owning visit. Split
+oversize P1/P4 into block scan, totals and apply with the same prices on
+their own visits, or decline. A separate fill/copy has no compute Cost.
+If indirect, charge the maximum clamped extent, not last frame's count.
+
+**Scale and tests.** The L4 seeds round up spike ratios: about 2.2 ns/draw
+in P0 on stress, 5 in P1 on illustration, 45 ns/verb in P2 on 4K math,
+36 ns/path tile in P3 on 1080p math, 1.3 ns/tile in P4 at 4K.
+P5 repeats P2, with placement. The split composite used roughly 8 ns/entry
+in dense 1080p scenes; allow twice for S and twice again per complex batch.
+32 ns/tile allows over four times the empty 4K fine rate for the change
+from RGBA8 to Y5. P6's pair price normalizes one broadcast comparison per
+lane to one entry walk per 256 pairs. The other subterms are allowances,
+not isolated measurements. For an initial Apple check multiply variable
+terms by 32 (observed full fine ratio up to ~23 on stress; do not infer
+the same ratio holds for an individual loop). Start serial chains at
+**64 ns/trip** or their more expensive class price, whichever is greater,
+a deliberately slow single-lane allowance relative to the L4 verb rate.
+This needs independent single-chain sweeps, especially on Apple.
+
+Source: spike A `5bbf22547`, under `spikes/tier0n/results/`,
+`tier0n-g2-timed-l4-g10-2104Z.jsonl` and `tier0n-g2-q1-mini-g10-0004Z.jsonl`.
+Before relying on prices, vary each loop independently: empty extent,
+points per path, recursive curve, offscreen crossing, wide row, many short
+rows, tile depth, edge count at fixed depth, simple vs complex populations,
+overlapping translucent fragments and ids. Repeat each as a single hot
+unit and spread over the frame. A cost must rise with its loop. Require
+two stamp-free sweeps and an upper envelope within the swept ranges for
+Calibrated; retain Provisional outside. Prices are time, not the slot sizes
+or the extra traffic estimated in the lowering ledger.
+
+## Where ranking matters
+
+The spike's P6 (`g2/shaders/g2_fine.slang:775–780`) compares all distinct
+draw ordinals **before** the opaque cut. For a tile of n entries, m surviving,
+and additional edge/sample/id price E ns, the proposed **bulk** ranking
+term exceeds the other tile work when
+
+    n² / 16 > 32 + 2n + 16m + E.
+
+First integer depths: **49** with one opaque survivor and no edge work;
+**290** with all translucent solids surviving. At 512 with all surviving,
+another 7,136 ns of edge and other work makes the terms equal. These are
+cost-model crossovers, not GPU timings. With 256 lanes the rank loop's
+longest lane does n × ceil(n/256) comparisons; the single-lane segment
+prefix still does n. At small occupancies the bulk estimate alone cannot
+predict latency. The timed L4 rows list max entries of 4/3 (math), 82/56
+(illustration) and 48/23 (stress) at 1080p/4K. Only the illustration reaches
+the first crossover in these rows; none reaches the second.
+
+**Sorting once removes the square, but not inside today's P5 scatter.**
+Independent groups race to place entries; no group can assume the list is
+complete there. First compare shared-memory block sort in P6 against rank,
+without a round trip. A power-of-two bitonic network on 512 keys has 45
+stages and 11,520 compare-exchanges vs 262,144 rank pairs; barriers and
+padding cost real time. A separate, ordered P5b segmented sort can pay if
+several consumers reuse ordered spans, at least one more dispatch and a
+read/write of each sorted item. Sort by the unique draw ordinal, never by
+scatter position; compute the global cut afterwards. Test all three at
+depths 1, 4, 8, 16, 32, 48, 49, 64, 82, 128, 256, 257, 290, 384 and 512,
+with opaque tops, all-translucent solids and fixed edges. Hold occupancy
+and downstream work constant across variants. Report the first depth at
+which rank-only time exceeds remaining fine time (paired preordered
+control), and the first **whole-frame** win including sort and traffic.
+No measured crossover exists yet.
+
+## Promised beside found
+
+[N3 request C](../../plans/2026-12-11-p1-c12-n3-frame-graph.md) gives the
+judge readback only. Each figure below has its own pair of words or checked
+wide counters. Include both total and maximum wherever the price uses both. The named writer copies the promise from the same summary
+as fit and independently records the found value, before truncation.
+Initialize on **every attempt and step** before reduction: use a separate
+Fill for G.1, and P0 clears for later stages in G.2. For P0 itself reduce
+per-group partials in P1 or use a prior Fill. A designated lane writes
+the promise once; reduce found by max or checked sum. No race between
+clearing and updating in one dispatch.
+
+| Writer | Figures (promise, found) |
+|---|---|
+| S | greatest record length, entry count, simple payload visits |
+| C32 | greatest complex population, batch-entry iterations and fragment work |
+| P0 | transformed draw bounds work, clear extent |
+| P1 | total verbs, path tiles and rows, scan depth |
+| P2 | deepest subdivision/clip walk, row visits and per-verb incidences |
+| P3 | widest row and maximum path-tile segment count |
+| P4 | total entries, **max n**, **Σn²** from completed tile counts, total incidences from row totals, scan depth |
+| P5 | placement cursors and repeated expansion maxima against their promises |
+| P6 | max incidences in a tile, survivors, longest rank/prefix and pixel walks, sample and fragment work |
+
+For a loop stopped at its bound record at least promise + 1 with a
+lower-bound flag, reserving representability for that sentinel. Skip
+downstream work on invalid upstream input, not the upstream report.
+An absent required pair is a defect. A promise exceeded is
+`Judgement::exceeded(promised, reported)` → `broken_fit` → named Defect,
+even if capacity also overflowed. Capacity too small **within** the
+promise is the only retry. Controls: understate a bound and verify both
+figures and name; separately shrink a capacity and verify a successful
+retry at the same choice. Exercise both at once.
+
+## L4 measurement owed to N3
+
+[The current registry](../../../../cpp/graph/include/palladion/graph/registry.h)
+has neither a Vulkan time bound nor a hard ceiling. A private fit test
+alone does not cut the pass. Agree an **enabled** L4 preset or device
+default with N3; do not apply L4 evidence to all Vulkan implementations.
+This is duration, not the group-count limit.
+
+1. On an approved isolated L4, use the **real P6 fine** kernel over
+   increasing repetitions of independent 512-entry tiles, with fixed
+   worst admitted edges and translucent overlap. Vary tile count, not
+   the code inside the kernel. Repeat with the deepest admitted P2 verb
+   and G.1 C32 batches to cover divergence and memory traffic. One
+   dispatch per bracket. Validate the pictures separately.
+2. Start below 1 ms; target 1, 2, 4, 8, 16, 32, 64 and 100 ms using
+   the preceding measured rate. Stop at the approved cap, interference
+   limit or first sign of device trouble; never seek a reset. Record the
+   cold launch separately, then warm up once and take at least seven
+   unvalidated GPU timestamps per point, twice. Measure a queued edit's
+   extra wait against its idle control, alone and with the encoder active.
+3. Let L be the shortest across kernels/conditions of the longest
+   contiguous clean sweep duration (minimum observed duration at that
+   last clean point). Propose **hard = floor(L/4)**, the registry's
+   provisional safety factor, and **target = min(8 ms, hard/2, J/2)**,
+   where J is the largest common clean duration still meeting the loop's
+   agreed edit-wait budget. Round down to ns. No clean point, no number.
+   Give N3 adapter, driver, run, samples, wait budget and both figures;
+   report a tested range, not a watchdog threshold.
+4. Require graph-check [case f](../../../../cpp/graph/check/include/palladion/graph/check/dispatch_timing.h)
+   on admitted extremes with the actual bound enabled; compare medians,
+   print outliers. Verify cuts, stepped recording, retries, and that one
+   over-deep tile chooses CPU completion through the loop, matching F.
+   **The deep-tile claim waits for that measurement and request C.**
