@@ -292,8 +292,10 @@ class SeededSource final : public JobSource {
  public:
   explicit SeededSource(std::vector<std::shared_ptr<TodaySource>> each) : each_(std::move(each)) {}
   std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    if (before) before(pos);
     return each_.at(pos)->describe(s, pos);
   }
+  std::function<void(std::uint32_t)> before;  // called as a position's description starts, on its thread
 
  private:
   std::vector<std::shared_ptr<TodaySource>> each_;
@@ -1033,6 +1035,10 @@ class HeldRing final : public Sink {
     }
     if (held >= 0) wake_(std::uint32_t(held));
   }
+  bool holds() {
+    std::lock_guard l(m_);
+    return held_ >= 0;
+  }
   bool drain() override { return false; }
   std::uint32_t finish() override { return 0; }
 
@@ -1062,21 +1068,30 @@ TEST(SinkLoop, AColdReplayKeepsWhatItsPositionKept) {
         units.push_back(i.units.size());
       }
       if (!first) return;
-      // The other job's second position wants what this one keeps.
+      // The other job's second position wants what this one keeps, and is described only once its first holds the ring's
+      // surface and is let go of: it can't draw the product itself.
+      const auto until = [end = std::chrono::steady_clock::now() + 10s](const std::function<bool()>& f) {
+        while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(100us);
+        EXPECT_TRUE(f());
+      };
+      const auto alone = std::make_shared<std::atomic<bool>>(false);
+      const auto source = std::make_shared<SeededSource>(std::vector{rig->each.at(1), rig->each.at(0)});
+      source->before = [until, alone](std::uint32_t pos) {
+        if (pos) until([&] { return alone->load(); });
+      };
       EngineJob j;
       j.spec.id = kJob + 1;
       j.spec.window = 2;
       j.spec.streams.push_back(StreamSpec{2, 0});
-      j.source = std::make_shared<SeededSource>(std::vector{rig->each.at(1), rig->each.at(0)});
+      j.source = source;
       j.registry = rig->w.snapshot();
       j.preset = rig->preset;
       j.pipelines = rig->w.pipelines();
       j.sinks.push_back(other);
       rig->engine->add(std::move(j));
-      const auto until = std::chrono::steady_clock::now() + 10s;
-      while (rig->engine->holding().described < 3 && std::chrono::steady_clock::now() < until)
-        std::this_thread::sleep_for(100us);
-      EXPECT_EQ(rig->engine->holding().described, 3u);
+      until([&] { return other->holds() && rig->engine->holding().described == 1; });
+      *alone = true;
+      until([&] { return rig->engine->holding().described == 2; });
     };
   }, {}, /*pool=*/true);
   rig = &r;

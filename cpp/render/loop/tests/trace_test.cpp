@@ -2396,6 +2396,12 @@ TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
       std::uint32_t instances = 0;
       for (const ShotRig::Made& x : w.of(1)) instances += x.pos == 2;
       EXPECT_EQ(instances, 1u) << "a frame was made that reads the overlay nobody made";
+      std::uint32_t waits = 0;
+      w.r.engine->read([&](const Core& c) {
+        for (const auto& [k, p] : c.positionRecords())
+          for (const StageNote& n : p.stages) waits += std::get<2>(k) == 2 && n.reason == "a derived product waits for room";
+      });
+      EXPECT_GE(waits, 1u) << "the overlay was not refused";
     }
     EXPECT_EQ(w.r.w.td->device().errorCount(), 0u);
   }
