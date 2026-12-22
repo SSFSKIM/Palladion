@@ -966,6 +966,12 @@ public:
         if (pool) top->poolMakers_ += uint64_t(delta);
     }
     FramePool pool;  // a root's: the memory of the frames admitted under it
+    // What new frames are held to, under the device's lock: the limit, or less while the system has less memory for the
+    // process than it holds (DeviceImpl::followSystemBudget). It refuses nothing for good and holds back no frame
+    // admitted already: a growth and a larger request go by the limit.
+    uint64_t bound() const { return std::min(lim(), systemBound); }
+    static constexpr uint64_t kNotLowered = ~0ull;
+    uint64_t systemBound = kNotLowered;
 
 private:
     DeviceImpl* dev_;
@@ -2268,25 +2274,49 @@ public:
         poolRetired_ = true;
         reclaimCv_.notify_all();
     }
-    // A lowered limit's excess (Budget::setLimit), a reason to free of its own: idle chunks to their free, the least
-    // recently used first, while the pool holds more than its limit with its started frees counted out.
+    // A lowered limit's excess (Budget::setLimit; BudgetImpl::bound), a reason to free of its own: idle chunks to their
+    // free, the least recently used first, while the pool holds more than that with its started frees counted out.
     void trimToLimit(BudgetImpl* root) {
         FramePool& p = root->pool;
-        if (p.held - std::min(p.held, p.retiring) <= root->limit() || p.idle.empty()) return;
+        if (p.held - std::min(p.held, p.retiring) <= root->bound() || p.idle.empty()) return;
         std::vector<FramePool::Chunk> all = p.idle.takeAll();  // the most recent first
         for (const FramePool::Chunk& c : all) p.idle.restore(c);
-        for (size_t i = all.size(); i-- > 0 && p.held - std::min(p.held, p.retiring) > root->limit();) {
+        for (size_t i = all.size(); i-- > 0 && p.held - std::min(p.held, p.retiring) > root->bound();) {
             FramePool::Chunk c;
             const Allocation& a = all[i].alloc;
             if (p.idle.takeId(a.kind, a.bytes, a.id, c)) retiredIdle(c.alloc), retirePoolChunk(root, c.alloc, true);
         }
     }
+    // Under the lock: the frame pool's bound follows what the system lets the process hold, as a reclaim step read it.
+    // Lowered once the process holds more than that, to what the pool may keep of it, the idle beyond going to its free
+    // and the idle staging and kept ranges first (true: this step frees them); followed until the limit holds again. What
+    // it did, said once each way, goes to `said`.
+    bool followSystemBudget(BackendImpl::MemoryBudget m, std::string& said) {
+        const uint64_t was = frame_->systemBound;
+        const bool over = m.used > m.budget;
+        if (!over && was == BudgetImpl::kNotLowered) return false;
+        uint64_t mine = satAdd(frame_->pool.held, m.budget);
+        if (over)
+            for (const auto& [k, a] : spare_) mine = satAdd(mine, a.bytes);
+        const uint64_t to = mine - std::min(mine, m.used);
+        frame_->systemBound = to < frame_->limit() ? to : BudgetImpl::kNotLowered;
+        if (frame_->systemBound > was) frame_->marked();  // room for a waiting frame
+        if (was == BudgetImpl::kNotLowered) reclaimCv_.notify_all();  // the thread's to follow, whoever's step this is
+        auto mib = [](uint64_t b) { return std::to_string(b >> 20) + " MiB"; };
+        if (was == BudgetImpl::kNotLowered && to < frame_->limit())
+            said = "the system lets this process hold " + mib(m.budget) + " of device memory and it holds " + mib(m.used) +
+                   ": new frames get " + mib(to) + " of the frame pool's " + mib(frame_->limit());
+        else if (was != BudgetImpl::kNotLowered && frame_->systemBound == BudgetImpl::kNotLowered)
+            said = "the system has device memory again: new frames get the whole frame pool";
+        trimToLimit(frame_.get());
+        return over;
+    }
     // The decision for a whole request under `root` (needplan::decide over its idle set), and a Batch's victims sent to
     // their free: the shortfall the plan names, the least recently used first, never a chunk the plan keeps. The caller
     // that scheduled it holds nothing; the completed frees are the marked change its ticket waits for.
-    needplan::Plan decideRoom(BudgetImpl* root, const uint64_t parts[4], bool loan) {
+    needplan::Plan decideRoom(BudgetImpl* root, const uint64_t parts[4], bool loan, uint64_t limit) {
         const FramePool& p = root->pool;
-        needplan::Plan pl = needplan::decide(parts, IdleLookup{&p.idle}, p.held, p.retiring, root->limit(), loan);
+        needplan::Plan pl = needplan::decide(parts, IdleLookup{&p.idle}, p.held, p.retiring, limit, loan);
         if (pl.outcome != needplan::Outcome::Batch) return pl;
         std::vector<needplan::Idle> idle;
         std::vector<Allocation> allocs;
@@ -2832,6 +2862,10 @@ public:
     std::chrono::steady_clock::time_point idleSince_ = std::chrono::steady_clock::now();
     bool pressure_ = false, stopping_ = false;
     std::optional<SystemMemory> systemMemory_;  // as the backend last reported it; none: it has reported none
+    // While the frame pool's bound is lowered (BudgetImpl::bound), when a step is due to read the system's budget again.
+    std::chrono::steady_clock::time_point budgetReadDue_;
+    static constexpr std::chrono::milliseconds kBudgetReadEvery{1000};
+    BackendImpl::MemoryBudget systemRead_;  // as the last step read it
     bool criticalDue_ = false;  // the critical level arrived and still lasts, and no step has freed for it yet
     bool idleStepDone_ = false;  // the pools have been trimmed in the current idle period
     uint64_t lastDeliveredAtNs_ = 0;  // when the last delivery (its hooks and waiters) was over: Instruments
@@ -5614,7 +5648,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         if (lent.outcome == needplan::Outcome::Commit && lent.step[size_t(kind)] == needplan::Step::Loan)
             inst.loansDeclined.fetch_add(1, std::memory_order_relaxed);
     }
-    const needplan::Plan pl = decideRoom(root, parts, loan);
+    const needplan::Plan pl = decideRoom(root, parts, loan, root->limit());
     const needplan::Step step = pl.outcome == needplan::Outcome::Commit ? pl.step[size_t(kind)] : needplan::Step::None;
     auto take = [&] {
         out = c.alloc;
@@ -5923,8 +5957,13 @@ Reclaimed DeviceImpl::reclaimStep() {
     SystemMemory level = SystemMemory::Normal;
     uint64_t idleFreed = 0;  // idle memory this step sent to its free
     Deferred d;
+    const std::optional<BackendImpl::MemoryBudget> system = backend_->memoryBudget();
+    std::string budgetSaid;
     {
         DeviceLock l(m_);
+        const bool over = system && followSystemBudget(*system, budgetSaid);  // first: what it retires goes now
+        systemRead_ = system.value_or(BackendImpl::MemoryBudget{});
+        budgetReadDue_ = std::chrono::steady_clock::now() + kBudgetReadEvery;
         // The device's refusal, or the system's critical level as it arrives: every pool's, spent by this step.
         const bool critical = std::exchange(criticalDue_, false);
         const bool pressure = std::exchange(pressure_, false) || critical;
@@ -5977,18 +6016,19 @@ Reclaimed DeviceImpl::reclaimStep() {
             }
         }
         // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor with the pools (a
-        // root's mark is no reason: they are no pool's, and freeing them lifts no bound).
-        if (pressure || trim) {
+        // root's mark is no reason: they are no pool's, and freeing them lifts no bound), or freed for the system's
+        // budget.
+        if (pressure || trim || over) {
             uint64_t kept = 0;
             for (auto it = spare_.begin(); it != spare_.end();) {
                 const Allocation a = it->second;
-                if (!pressure && kept + a.bytes <= floor) {
+                if (!pressure && !over && kept + a.bytes <= floor) {
                     kept += a.bytes;
                     ++it;
                     continue;
                 }
                 Retired x{a};
-                x.pressed = pressure;
+                x.pressed = pressure || over;
                 if (a.kind == MemKind::Staging) stagingIdle_ -= a.bytes, x.staging = true;  // held until it is freed
                 it = spare_.erase(it), idleFreed += a.bytes;
                 todo.push_back(x), from.push_back(From::Kept);
@@ -6052,6 +6092,7 @@ Reclaimed DeviceImpl::reclaimStep() {
         std::fprintf(stderr,
                      "palladion gpu: the system's memory is at its %s level: giving back %.1f MiB of idle memory\n",
                      level == SystemMemory::Critical ? "critical" : "warning", double(idleFreed) / double(1u << 20));
+    if (!budgetSaid.empty()) std::fprintf(stderr, "palladion gpu: %s\n", budgetSaid.c_str());
     out.pressure = pressureStep;
     return out;
 }
@@ -6064,16 +6105,20 @@ void DeviceImpl::reclaimLoop() {
         // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread). None of these
         // is a reason to trim: the step judges the idle time itself.
         const bool trimmable = idleLocked() && (!idleStepDone_ || reclaimWorkLocked());
+        // The next step due by the clock, if any: the idle time's, or a lowered bound's to follow the system's budget.
+        std::optional<std::chrono::steady_clock::time_point> next;
+        if (trimmable) next = trimDueLocked();
+        if (frame_->systemBound != BudgetImpl::kNotLowered) next = next ? std::min(*next, budgetReadDue_) : budgetReadDue_;
         if (pressure_ || criticalDue_ || dueHeldLocked() || poolRetired_ ||
-            (trimmable && std::chrono::steady_clock::now() >= trimDueLocked())) {
+            (next && std::chrono::steady_clock::now() >= *next)) {
             l.unlock();
             l.runTaken();
             reclaimStep();
             l.lock();
             continue;
         }
-        if (trimmable) {
-            l.waitUntil(reclaimCv_, trimDueLocked());
+        if (next) {
+            l.waitUntil(reclaimCv_, *next);
             continue;
         }
         l.waitOn(reclaimCv_);
@@ -6101,6 +6146,7 @@ ReclaimStats DeviceImpl::reclaimStats() const {
     st.stagingBytes = stagingHeld_, st.stagingIdleBytes = stagingIdle_;
     st.stagingMade = stagingMade_, st.stagingReused = stagingReused_;
     st.framesInFlight = framesInFlight_;
+    st.systemBudget = systemRead_.budget, st.systemUsed = systemRead_.used;
     return st;
 }
 
@@ -6119,7 +6165,7 @@ FramePoolStats DeviceImpl::framePool() const {
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
     st.textureMade = p.textureMade, st.textureFreed = p.textureFreed;
-    st.limit = frame_->limit();
+    st.limit = frame_->limit(), st.bound = frame_->bound();
     st.idleChunks = p.idle.size(), st.idleBytes = p.idle.bytes();
     return st;
 }
@@ -6403,12 +6449,16 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     const bool growthWaits = heldBehindGrowths(b, nullptr, true);
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
-    const needplan::Plan pl = decideRoom(root, c.parts, !r.noLoan);
+    // A request larger than a lowered bound is held to its own size: it waits for the others' memory and gets in alone.
+    uint64_t whole = 0;
+    for (uint64_t part : c.parts) whole = satAdd(whole, part);
+    const uint64_t bound = std::min(root->limit(), std::max(root->bound(), whole));
+    const needplan::Plan pl = decideRoom(root, c.parts, !r.noLoan, bound);
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
-                       ? "the frame pool is at its bound (" + std::to_string(root->limit()) + " bytes): " +
+                       ? "the frame pool is at its bound (" + std::to_string(bound) + " bytes): " +
                              std::to_string(pl.shortfall) + " idle bytes sent to their free for this request"
-                       : "the frame pool is at its bound (" + std::to_string(root->limit()) +
+                       : "the frame pool is at its bound (" + std::to_string(bound) +
                              " bytes): its room comes back as frames finish and started frees complete";
         return wait(needplan::Obstacle::Bound, pl.outcome == needplan::Outcome::Batch);
     }
@@ -6435,6 +6485,8 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     f->arenas.reserve(4);
     f->asked_ = {r.scratch, r.stream, r.readback, r.textures};
     noteAnswer(root, false);
+    // Its memory stays for the next one of its size, until the system's budget is read again.
+    if (root->systemBound < bound) root->systemBound = bound;
     FramePool& p = root->pool;
     for (int k = 0; k < 4; ++k) {
         c.step[k] = pl.step[k];

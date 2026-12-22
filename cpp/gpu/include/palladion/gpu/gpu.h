@@ -864,9 +864,15 @@ struct SurfaceAnswer {
 // which is called at once. A placement's undo always answers that ticket: its request is its frame's room as its make
 // found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned
 // or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
-// shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
+// shortfall; a lowered limit's excess (Budget::setLimit), or what the system's budget no longer covers (below); the
+// device's refusals (pressure on every pool, spent by the
 // next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the trim past the floor
 // once the device has been idle for its time.
+// The system's budget, where the driver tells it (VK_EXT_memory_budget: what the process may hold now): each reclaim
+// step reads it, and none is read between steps. Once the process holds more, the idle staging, the kept ranges and as
+// much idle frame memory as it takes go, and new frames are held to what is left, instead of the frame budget's limit,
+// until the limit fits again: read each second meanwhile by the device's own thread. That bound is an estimate's, so it
+// never refuses for good: a larger frame is admitted alone, and an admitted frame's growth goes by the limit.
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:

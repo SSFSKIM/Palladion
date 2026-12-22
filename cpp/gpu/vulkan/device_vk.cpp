@@ -428,6 +428,20 @@ public:
     bool init(const DeviceOptions&, std::string* error);
 
     DeviceFacts facts() const override { return facts_; }
+    // The device-local heap the system gives the most of.
+    std::optional<MemoryBudget> memoryBudget() override {
+        if (!tellsBudget) return std::nullopt;
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        mp.pNext = &bp;
+        vkGetPhysicalDeviceMemoryProperties2(phys, &mp);
+        MemoryBudget b;
+        for (uint32_t h = 0; h < memProps.memoryHeapCount; ++h)
+            if ((memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && bp.heapBudget[h] > b.budget)
+                b = {bp.heapBudget[h], bp.heapUsage[h]};
+        if (!b.budget) return std::nullopt;
+        return b;
+    }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
@@ -549,6 +563,7 @@ public:
     uint32_t family = 0;
     VkPhysicalDeviceProperties props{};
     VkPhysicalDeviceMemoryProperties memProps{};
+    bool tellsBudget = false;  // VK_EXT_memory_budget
     VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
     VkDescriptorPool tablePool = VK_NULL_HANDLE;
     VkDescriptorSet tableSet = VK_NULL_HANDLE;
@@ -994,6 +1009,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
     F.limits.memoryBudget = localHeap;
     if (budgetExt) {
+        tellsBudget = true;
         // VK_EXT_memory_budget: the device-local heap's budget, what the process may use of it now.
         VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
         VkPhysicalDeviceMemoryProperties2 mp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};

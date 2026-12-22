@@ -90,6 +90,11 @@ struct TraceList;
 
 struct TraceDevice::Backend final : detail::BackendImpl {
     DeviceFacts facts_;
+    std::optional<MemoryBudget> memoryBudget() override {
+        std::lock_guard<std::mutex> l(m);
+        if (!systemBudget) return std::nullopt;
+        return MemoryBudget{*systemBudget, liveBytes};
+    }
     bool runsNoKernel() const override { return true; }
     bool suspendsRenderPasses() const override { return true; }  // modelled: the core's checks are what it shows
     mutable std::mutex m;
@@ -119,6 +124,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
+    std::optional<uint64_t> systemBudget;  // TraceDevice::memoryBudget
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
@@ -854,6 +860,11 @@ void TraceDevice::capMemory(uint64_t bytes) {
     backend_->cap = bytes;
 }
 
+void TraceDevice::memoryBudget(std::optional<uint64_t> bytes) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->systemBudget = bytes;
+}
+
 void TraceDevice::systemMemory(detail::SystemMemory level) { backend_->core->systemMemory(level); }
 
 void TraceDevice::throwOnAllocate(uint64_t allocations) {
@@ -868,7 +879,7 @@ uint64_t TraceDevice::liveBytes() const {
 
 TraceDevice::FramePool TraceDevice::framePool() const {
     const detail::FramePoolStats s = backend_->core->framePool();
-    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
+    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit, s.bound};
 }
 
 TraceDevice::Textures TraceDevice::textures() const {

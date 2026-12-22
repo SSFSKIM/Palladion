@@ -90,6 +90,7 @@ struct FramePoolStats {
     uint64_t made = 0, freed = 0;            // chunks the backend was asked for, and given back, since the device opened
     uint64_t reused = 0;                     // chunks a frame took from the idle ones
     uint64_t limit = 0;                      // the root budget's limit
+    uint64_t bound = 0;                      // what new frames are held to: the limit, or less for the system's sake
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory (heaps on Metal)
 };
 
@@ -168,6 +169,8 @@ struct ReclaimStats {
     uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
     uint64_t stagingMade = 0, stagingReused = 0;
     uint32_t framesInFlight = 0;
+    // What the last step read of the system's budget (BackendImpl::memoryBudget); 0: it was not told.
+    uint64_t systemBudget = 0, systemUsed = 0;
 };
 
 // What the pipelined-rate row prints beside the fps (P3), process-wide since the last reset (resetInstruments):
@@ -1004,6 +1007,12 @@ public:
     // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
     // each change until shutdown. Called once, as the core is ready for it.
     virtual void watchSystemMemory() {}
+    // What the system now lets this process hold of the device's memory, and what the process holds (this device and
+    // everything else in it), where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
+    struct MemoryBudget {
+        uint64_t budget = 0, used = 0;
+    };
+    virtual std::optional<MemoryBudget> memoryBudget() { return std::nullopt; }
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}

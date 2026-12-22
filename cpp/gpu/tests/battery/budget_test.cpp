@@ -580,6 +580,31 @@ TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
 #endif
 }
 
+// A Vulkan device whose driver tells the system's budget reads it at a reclaim step, its own use of it included; no
+// other backend says one.
+TEST(Budget, AReclaimStepReadsWhatTheSystemLetsTheProcessHold) {
+    PLD_GPU_OPEN(d, testkit::options());
+    auto read = [&] {
+        EXPECT_TRUE(d->reclaim());
+        const auto s = detail::coreOf(*d).reclaimStats();
+        return std::pair(s.systemBudget, s.systemUsed);
+    };
+    const auto [budget, used] = read();
+    if (d->facts().backend != Backend::Vulkan || !testkit::runsKernels(*d)) {
+        EXPECT_EQ(budget + used, 0u);
+        return;
+    }
+    if (!budget) GTEST_SKIP() << "the driver has no VK_EXT_memory_budget";
+    auto held = d->product(d->derivedBudget(), {{SlotKind::Bytes, 64 * kMiB, {}, "a"}}, "held");
+    ASSERT_NE(held->state(), ProductState::Refused);
+    const auto [later, more] = read();
+    std::printf("[ budget   ] %s: %.1f of %.1f MiB held, then with 64 MiB made %.1f of %.1f MiB\n",
+                d->facts().adapter.c_str(), double(used) / double(kMiB), double(budget) / double(kMiB),
+                double(more) / double(kMiB), double(later) / double(kMiB));
+    EXPECT_GT(later, 0u);
+    EXPECT_EQ(d->errorCount(), 0u);
+}
+
 // The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread
 // an idle step may run while an admission makes its chunks outside the lock, take those fresh chunks with the earlier
 // cases' idle ones, and hold them counted in the pool until they are freed; a first ask may then meet the pool's bound

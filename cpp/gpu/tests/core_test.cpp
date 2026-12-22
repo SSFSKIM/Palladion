@@ -12367,6 +12367,150 @@ TEST(FramePool, IdleMemoryIsTrimmedSoonerWhileTheSystemWarns) {
     EXPECT_EQ(saidAt(said, "warning"), 1u) << "in the log: " << said;
 }
 
+// The system's budget (VK_EXT_memory_budget) as each reclaim step reads it. Once it is less than the process holds, what
+// is idle beyond it goes, the memory of no frame's own first, and new frames are held to what is left; more of it back,
+// and the frame that waits is called; enough for the limit, and the limit holds again. No frame in flight loses memory.
+TEST(FramePool, ItsBoundFollowsWhatTheSystemLetsTheProcessHold) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB;
+    int called = 0;  // before the device, whose end may call a waiter still registered
+    Fixture f(DeviceClass::VulkanCore, o);
+    const auto pool = [&] { return f.t->framePool(); };
+    ::testing::internal::CaptureStderr();
+    auto open = f.admit(8 * MiB);
+    ASSERT_TRUE(open);
+    std::vector<std::shared_ptr<Frame>> two{f.admit(8 * MiB), f.admit(8 * MiB)};
+    for (auto& fr : two) fr->release();
+    two.clear();
+    f.d().allocate(f.d().residentBudget(), 4 * MiB, "dropped").reset();  // under the floor a trim leaves
+    // Short of the budget, by whatever little: nothing changes.
+    f.t->memoryBudget(f.t->liveBytes());
+    EXPECT_TRUE(f.d().reclaim());
+    ASSERT_EQ(pool().idleBytes, 16 * MiB);
+    ASSERT_EQ(pool().bound, 64 * MiB);
+    const uint64_t kept = f.d().outstanding().spareBytes;
+    ASSERT_EQ(kept, 4 * MiB);
+    // 12 MiB over: the kept range, then one idle chunk.
+    f.t->memoryBudget(f.t->liveBytes() - 12 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.d().outstanding().spareBytes, 0u);
+    EXPECT_EQ(pool().bytes, 16 * MiB);
+    EXPECT_EQ(pool().idleBytes, 8 * MiB);
+    EXPECT_EQ(pool().bound, 16 * MiB);
+    EXPECT_EQ(pool().limit, 64 * MiB) << "the owner's limit is the owner's";
+    auto second = f.admit(8 * MiB);  // the idle one
+    ASSERT_TRUE(second);
+    Reservation r;
+    r.scratch = 8 * MiB;
+    Admission third = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(third.frame);
+    ASSERT_TRUE(third.refused.waits()) << third.what;
+    called = 0;
+    f.d().frameBudget().whenRoom(third.refused.ticket(), [&] { ++called; });
+    // Less again, with every byte a frame's: none of it goes until a frame ends, and then it does.
+    f.t->memoryBudget(f.t->liveBytes() - 8 * MiB);
+    const uint64_t freed = pool().freed;
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(pool().freed, freed) << "a frame in flight lost its memory";
+    EXPECT_EQ(pool().bound, 8 * MiB);
+    EXPECT_EQ(called, 0);
+    second->release();
+    second.reset();
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(pool().bytes, 8 * MiB) << "what the frame left stayed over the bound";
+    third = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(third.frame);
+    called = 0;
+    f.d().frameBudget().whenRoom(third.refused.ticket(), [&] { ++called; });
+    f.t->memoryBudget(f.t->liveBytes() + 8 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(pool().bound, 16 * MiB);
+    EXPECT_EQ(called, 1) << "the waiting frame was not told of the room";
+    second = f.admit(8 * MiB);
+    ASSERT_TRUE(second);
+    f.t->memoryBudget(1024 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(pool().bound, 64 * MiB);
+    f.t->memoryBudget(std::nullopt);
+    const std::string said = ::testing::internal::GetCapturedStderr();
+    EXPECT_NE(said.find(": new frames get 16 MiB of the frame pool's 64 MiB\n"), std::string::npos) << said;
+    EXPECT_NE(said.find("the system has device memory again"), std::string::npos) << said;
+    EXPECT_EQ(std::count(said.begin(), said.end(), '\n'), 2) << said;
+}
+
+// The lowered bound is no limit: a larger frame waits for the others' memory and gets in alone, the next of its size
+// finds what it left, and a frame in flight grows past the bound. (Its budget is an estimate; the device's own refusal
+// is what says no.)
+TEST(FramePool, AFrameLargerThanItsLoweredBoundRunsAlone) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    const auto pool = [&] { return f.t->framePool(); };
+    ::testing::internal::CaptureStderr();
+    auto small = f.admit(8 * MiB);
+    ASSERT_TRUE(small);
+    f.t->memoryBudget(f.t->liveBytes() - 4 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    ASSERT_EQ(pool().bound, 4 * MiB);
+    EXPECT_EQ(small->grow(1, 10 * MiB, {}), Grow::Granted);
+    {
+        Builder b;
+        b.compute({{b.scratch(10 * MiB, 1), W, kStageCompute}});
+        const auto rec = f.record(small, b.build());
+        EXPECT_EQ(rec->state(), RecordingState::Recording) << "a frame in flight was held to the lowered bound: " << rec->refusal();
+        f.submitAll(rec);
+        f.t->completeAll();
+    }
+    Reservation r;
+    r.scratch = 32 * MiB;
+    Admission large = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(large.frame);
+    ASSERT_TRUE(large.refused.waits()) << large.what;
+    small->release();
+    small.reset();
+    EXPECT_TRUE(f.d().reclaim());  // what the small one left goes: it is over the bound
+    large = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_TRUE(large.frame) << large.what;
+    EXPECT_EQ(pool().bound, 32 * MiB);
+    const uint64_t made = pool().made;
+    for (int i = 0; i < 4; ++i) {
+        large.frame->release();
+        large = f.d().admit(f.d().frameBudget(), r);
+        ASSERT_TRUE(large.frame) << large.what;
+    }
+    EXPECT_EQ(pool().made, made) << "each frame of the size made its memory again";
+    (void)::testing::internal::GetCapturedStderr();
+}
+
+// The device's own thread follows a lowered bound back up with nothing else to do: it reads the budget again each
+// second while the bound is lowered, and never while it is not.
+TEST(FramePool, TheReclaimThreadReadsTheSystemsBudgetAgainWhileItsBoundIsLowered) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    std::atomic<int> called{0};
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto runs = [&] { return detail::coreOf(f.d()).reclaimStats().runs; };
+    ::testing::internal::CaptureStderr();
+    auto open = f.admit(8 * MiB);
+    ASSERT_TRUE(open);
+    f.t->memoryBudget(1024 * MiB);
+    const uint64_t before = runs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    EXPECT_EQ(runs(), before) << "steps with nothing to do";
+    f.t->memoryBudget(f.t->liveBytes() - 1 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    ASSERT_EQ(f.t->framePool().bound, 7 * MiB);
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission waiting = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(waiting.frame);
+    f.d().frameBudget().whenRoom(waiting.refused.ticket(), [&] { ++called; });
+    f.t->memoryBudget(1024 * MiB);
+    EXPECT_TRUE(within10s([&] { return called.load() != 0; })) << "the room came back and no one looked";
+    EXPECT_EQ(f.t->framePool().bound, 64 * MiB);
+    (void)::testing::internal::GetCapturedStderr();
+}
+
 // Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing
 // from the frame pool, so the call an owner makes for it takes nothing from the pool.
 TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {
