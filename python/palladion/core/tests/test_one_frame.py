@@ -221,7 +221,36 @@ def _morphed(s, first, second, third, a, b) -> None:
         morph.tween("morph_progress", start=0., to=1., during=during)
 
 
-@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed])
+def _lit(s, first, second, third, a, b) -> None:
+    """A light has no opacity: it shines from a group that has faded, and not from one that is off."""
+    s.add(camera := N.Camera(), N.Surface(lambda u, v: (u - .5, 0., v - .5), samples=(3, 3)))
+    camera.translation = (0., -3., 0.)
+    for off in (False, True):
+        s.add(group := N.Group(N.Group(N.Light()), N.Path([0, 1], [(0., 0.), (1., 0.)])))
+        group.tween("opacity", start=1., to=0., during=first)
+        if off:
+            group.children[0].tween("visible", start=1., to=0., during=second)
+
+
+def _at_its_end(s, first, second, third, a, b) -> None:
+    """A tween to .3 holds .30000000000000004 where it came from 1."""
+    s.add(clock := N.Tracker())
+    clock.tween("value", start=(1., 0.), to=(.3, 0.), during=first)
+    a.visible = clock.read("value", 0) > .3
+    b.visible = clock.read("value", 1) > 0
+
+
+def _in_a_row(s, first, second, third, a, b) -> None:
+    """More nodes than Python calls deep, each reading the one before."""
+    before = a
+    for _ in range(400):
+        s.add(n := N.Group())
+        n.opacity = before.read("opacity") * .99
+        before = n
+    b.opacity = before.read("opacity")
+
+
+@pytest.mark.parametrize("made", [_captured, _hidden, _off, _morphed, _lit, _at_its_end, _in_a_row])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]

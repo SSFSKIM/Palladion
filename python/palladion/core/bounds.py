@@ -19,7 +19,7 @@ from .timing import FLICKS_PER_SECOND
 
 ANY = (-math.inf, math.inf)
 OFF, ON, EITHER = (0., 0.), (1., 1.), (0., 1.)
-_DEEP = 60  # an expression deeper than this is anything
+_DEEP = 60  # an expression deeper than this, with the properties it reads, is anything
 _READ = (N.Tracker.value.pid, N.Node.visible.pid, N.Node.opacity.pid)  # which nothing but its clips changes
 _ARITHMETIC = {Op.Add: operator.add, Op.Sub: operator.sub, Op.Mul: operator.mul, Op.Div: operator.truediv}
 
@@ -46,24 +46,25 @@ class Bounds:
 
     def zero(self, n: N.Node, prop: N.Prop) -> bool:
         """Whether `prop`, of one component, is 0 all through the frame."""
-        return self._property(n, prop.pid)[0] == OFF
+        return self._property(n, prop.pid, 0)[0] == OFF
 
-    def _property(self, n: N.Node, pid: int) -> tuple:
+    def _property(self, n: N.Node, pid: int, depth: int) -> tuple:
         """The bounds of each component of a property of `n`."""
         key = id(n), pid
         if key not in self._known:
             count = len(N.UNSET[pid])
             self._known[key] = (ANY,) * count  # met again on the way: a cycle, which the build refuses
-            v, now, local = self._source(n, pid)
+            v, now, local, *about = self._source(n, pid)
             if not v or isinstance(v, N.FromCurrent):
                 v = (None,) * count
             memo: dict[int, tuple] = {}
-            self._known[key] = tuple(ANY if x is None else self._of(x, now, local, memo, 0) for x in v)
+            got = [ANY if x is None else self._of(x, now, local, memo, depth) for x in v]
+            self._known[key] = tuple(_wide(*x) if about and x != OFF else x for x in got)
         return self._known[key]
 
     def _source(self, n: N.Node, pid: int) -> tuple:
         """What gives the property's value: (its components, the time it is taken at, the clip's own
-        where its expressions have one). No components: not known."""
+        where its expressions have one, and with a fourth, only about it). No components: not known."""
         unknown = (), ANY, ANY
         live = [x for x in self.track(n).get(pid, ()) if x[0] <= self.at and not (x[2].release and x[1] <= self.at)]
         if any([c.additive for *_, c in live]):
@@ -84,7 +85,7 @@ class Bounds:
         if held.rate is not None or c.kind in ("spring", "warp"):
             return unknown
         if c.kind == "tween":
-            return held.end, _wide(end * self.second, end * self.second), ANY
+            return held.end, _wide(end * self.second, end * self.second), ANY, True  # from + (to - from): 0 if that is `to`
         if c.kind != "expr":  # a number, or a function of the clip's progress and of what it began with
             return held.expr, ANY, ANY
         return c.expr, _wide(end * self.second, end * self.second), _wide(*[(end - start) * self.second] * 2)
@@ -112,7 +113,7 @@ class Bounds:
             r = e.owner
             if r.channel != "property" or r.property not in _READ or r.captured or now is not self.now:
                 return ANY
-            return self._property(r.node, r.property)[r.component]
+            return self._property(r.node, r.property, depth)[r.component]
         if op not in _KNOWN:
             return ANY
         if op == Op.Div and e.args[1].op != Op.Const:

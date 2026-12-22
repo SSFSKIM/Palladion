@@ -116,7 +116,7 @@ class Reached:
                 self.need(n, self.at)
                 break
             stack.extend(n.children[::-1])
-        stack, left, shown, spare = [self.core.root], [], 0, 0
+        stack, left, off, shown, spare = [self.core.root], [], set(), 0, 0
         visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
         while stack:
             n = stack.pop()
@@ -130,7 +130,14 @@ class Reached:
             stack.extend(n.children)
         while left:
             n = left.pop()
-            spare += 1 + len(n._clips)
+            lit = id(n) not in off and not self._bounds.zero(n, N.Node.visible)  # opacity dims no light
+            if lit and isinstance(n, N.Light):
+                shown += 1
+                self._todo.append((n, self.at, False))
+            else:
+                spare += 1 + len(n._clips)
+            if not lit:
+                off.update(map(id, n.children))
             left.extend(n.children)
         return shown, spare
 
@@ -328,5 +335,5 @@ class Reached:
 
     def _hidden(self, n: N.Node) -> bool:
         """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
-        it with it."""
+        it with it (but for a light, which has none)."""
         return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)
