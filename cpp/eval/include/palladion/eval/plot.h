@@ -56,14 +56,13 @@ struct PlotBreakOptions {
 /// no output `may_jump` or `may_be_nan` over it, dropped when an output has no
 /// defined value on it, and bisected otherwise; a marked range narrower than the
 /// resolution is a break and is left out, so each piece ends within the resolution
-/// of a discontinuity. `context` gives the time, the runtime inputs and any further
+/// of a discontinuity. `context` gives the time and any further
 /// parameters (its params[0] is replaced by each range).
 PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& context,
                        const PlotBreakOptions& options = {});
 
 /// A ParametricCurve's program (Param 0 = t; outputs x, y) over t from `t0` to `t1`,
-/// sampled for display (FD11) at time `seconds`, with the runtime `inputs` and the
-/// `reads` at that instant (C3 AD6), into a polyline: MoveTo and LineTo verbs, chords
+/// sampled for display (FD11) at time `seconds`, with the `reads` at that instant (C3 AD6), into a polyline: MoveTo and LineTo verbs, chords
 /// only, never a curve verb and never closed. A descending range runs in its own
 /// direction. With `cuts` (ParametricCurve.cuts), the break search runs separately
 /// on each retained span; no probe or chord crosses an open gap. A finite gap
@@ -91,7 +90,7 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// verbs (C3 V7's plot reveal, path_ops.h apply_curve_ops): monotone along the
 /// vertices in the range's own direction, across its pieces too.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
-                           std::span<const double> inputs, std::span<const double> reads, double tolerance,
-                           std::vector<double>* params = nullptr, std::span<const double> cuts = {});
+                           std::span<const double> reads, double tolerance, std::vector<double>* params = nullptr,
+                           std::span<const double> cuts = {});
 
 }  // namespace palladion::eval

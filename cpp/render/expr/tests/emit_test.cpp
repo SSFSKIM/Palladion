@@ -113,7 +113,7 @@ TEST(EmitSpirv, ReferenceExpressionsValidate) {
 TEST(EmitSpirv, EveryOperationValidates) {
   // One graph using every op of the table, with a nested loop and Bool states.
   pe::Builder b;
-  const auto u = b.param(0), v = b.param(1), t = b.time(), r = b.runtime_input(0);
+  const auto u = b.param(0), v = b.param(1), t = b.time(), r = b.read(0);
   std::vector<pe::E> terms;
   for (const pe::OpRow& row : pe::op_table()) {
     if (row.flags & (pe::kLeaf | pe::kLoop | pe::kResource)) continue;  // Sampled: CPU only

@@ -122,7 +122,7 @@ import numbers
 import numpy as np
 
 from palladion.core import Equation, TextStyle
-from palladion.expr import Expr, call_site
+from palladion.expr import call_site
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import authored, frame_of, mul
@@ -140,13 +140,6 @@ EM_PER_FONT_SIZE = 72 / (96 * 72.27)
 
 def _norm(s: str) -> str:
     return "".join(s.split())
-
-
-def _check_external_source(strings):
-    if any(isinstance(t, Expr) and t.has_runtime_input for t in strings):
-        raise DiagnosticError("RUNTIME_INPUT_IN_BAKED_SINK",
-                              "external TeX source is fixed when the page is materialized; "
-                              "use a live DecimalNumber for a changing value", *call_site())
 
 
 class SingleStringMathTex(GlyphTypeset):
@@ -177,8 +170,6 @@ class SingleStringMathTex(GlyphTypeset):
     def __init__(self, tex_string: str, *, stroke_width: float = 0, should_center: bool = True, height=None,
                  organize_left_to_right: bool = False, tex_environment: str | None = "align*", tex_template=None,
                  font_size: float = 48, color=WHITE, engine: str = "typst", key: str | None = None, **kwargs):
-        if engine == "tex":
-            _check_external_source([tex_string])
         if not isinstance(tex_string, str):
             raise TypeError("SingleStringMathTex takes one TeX string")
         self._setup([tex_string], "", (), stroke_width=stroke_width, should_center=should_center, height=height,
@@ -482,8 +473,6 @@ class MathTex(SingleStringMathTex):
     def __init__(self, *tex_strings: str, arg_separator: str = " ", substrings_to_isolate=None, tex_to_color_map=None,
                  tex_environment: str | None = "align*", font_size: float = 48, color=WHITE, engine: str = "typst",
                  key: str | None = None, **kwargs):
-        if engine == "tex":
-            _check_external_source(tex_strings)
         if not tex_strings or not all(isinstance(t, (str, numbers.Real)) and not isinstance(t, (bool, np.bool_))
                                       for t in tex_strings):
             raise TypeError(f"{type(self).__name__} takes one or more TeX strings")

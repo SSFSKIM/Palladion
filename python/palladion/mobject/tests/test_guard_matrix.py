@@ -7,7 +7,7 @@ operation below is a concrete read an author writes (`float()`, `int()`, `bool()
 the author's line, here the operation's own line, with the reactive form in the message.
 A read the SDK holds (a narration's length with no bound asset) raises at the read.
 
-V3 builds the mechanism (`palladion.mobject.guards`) with K1's two cases, the speech
+V3 builds the mechanism (`palladion.mobject.guards`) with K1's case, the speech
 duration and the first two controls. The others join as one row each, with their case
 registered in `guards`: the container read and a child's box in a finished container
 (V8, in `layout/tests/test_container_guard.py`), the external-TeX width and a constant `MathTex`'s size (V6). V10 runs the whole
@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from palladion import expr as X
-from palladion.core import Scene as CoreScene
+from palladion.core import Tracker
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup, VMobject, guards
 from palladion.timeline import Scene
@@ -40,8 +40,8 @@ def _moved(by) -> VMobject:
     return _square().shift([by, 0, 0])
 
 
-def _slider():
-    return CoreScene(30).runtime_input("x")
+def _read():
+    return Tracker().read("value")
 
 
 def _unbound_narration():
@@ -51,7 +51,6 @@ def _unbound_narration():
 
 
 T = "TIME_VARYING_READ"
-R = "RUNTIME_INPUT_READ"
 # A case: (id, code, the value). Each value is one the SDK hands out.
 CASES = [
     ("time: a coordinate", T, lambda: _moved(X.time()).get_x()),
@@ -66,9 +65,9 @@ CASES = [
     ("time: a ufunc into an out array", T,
      lambda: np.add(_moved(X.time()).get_center(), 1, out=_moved(X.time()).get_center().copy())),
     ("time: a ufunc of object dtype", T, lambda: np.add(_moved(X.time()).get_center(), 0, dtype=object)),
-    ("runtime input: a coordinate", R, lambda: _moved(_slider()).get_x()),
-    ("runtime input: a point", R, lambda: _moved(_slider()).get_center()),
-    ("runtime input: a group's width", R, lambda: VGroup(_square(), _moved(_slider())).width),
+    ("a read: a coordinate", T, lambda: _moved(_read()).get_x()),
+    ("a read: a point", T, lambda: _moved(_read()).get_center()),
+    ("a read: a group's width", T, lambda: VGroup(_square(), _moved(_read())).width),
 ]
 
 # A concrete read: (id, the read). Each is written on one line, which is the line the
@@ -216,14 +215,14 @@ def _case(case):
 
 def test_a_registered_scalar_case_reaches_float_of_an_expr():
     """A case registered with `scalar=True` refines the core's own refusal of an
-    expression it applies to (here a runtime input of a sentinel owner, so no other test
+    expression it applies to (here a read of a sentinel, so no other test
     meets it)."""
     with _case(guards.Case(
             "UNFINISHED_LAYOUT_READ",
-            lambda e: any(leaf.op == X.Op.RuntimeInput and getattr(leaf, "owner", None) is _SENTINEL
+            lambda e: any(leaf.op == X.Op.Read and getattr(leaf, "owner", None) is _SENTINEL
                           for leaf in X.leaves(e)),
             "is a bound placed by a container still open", "read it once the container is built", scalar=True)):
-        v = X.runtime_input(0, _SENTINEL) + 1
+        v = X.read(_SENTINEL) + 1
         _assert_raises_at(lambda e: float(e), "UNFINISHED_LAYOUT_READ", v)
 
 
@@ -236,7 +235,7 @@ def test_format_and_round_of_a_scalar_name_the_decimal_number_form():
         assert info.value.code == "TIME_VARYING_READ" and "DecimalNumber" in str(info.value), str(info.value)
 
 
-def test_a_registered_case_takes_precedence_over_k1s_two_on_a_composite_read():
+def test_a_registered_case_takes_precedence_over_k1s_on_a_composite_read():
     """The SDK's cases are asked before K1's broad two, as the core asks them on a
     scalar: a layout read that also varies with time reports the layout case."""
     with _case(guards.Case(
@@ -308,7 +307,7 @@ def test_the_matrix_leaves_a_registered_case_as_it_found_it():
     previous = guards.CASES.get("UNFINISHED_LAYOUT_READ")
     guards.CASES["UNFINISHED_LAYOUT_READ"] = theirs
     try:
-        test_a_registered_case_takes_precedence_over_k1s_two_on_a_composite_read()
+        test_a_registered_case_takes_precedence_over_k1s_on_a_composite_read()
         try:
             test_a_registered_scalar_case_reaches_float_of_an_expr()
         except BaseException:  # its strict xfail until C1's hook is on trunk

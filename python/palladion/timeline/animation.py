@@ -397,6 +397,9 @@ class Change:
     # Preserve a conflict hidden by a group's single clip. The compiler lets
     # more specific checks (e.g. two reveals) give their own remedies first.
     conflict: DiagnosticError | None = None
+    # A recorded absolute target at full eased progress. Unlike the
+    # interpolant, it doesn't require a known outgoing value at the cut.
+    destination: tuple | None = None
 
 
 class Animation(Item):

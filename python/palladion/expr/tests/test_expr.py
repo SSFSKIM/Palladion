@@ -57,12 +57,6 @@ def test_functions_not_traced_faithfully_are_refused(call) -> None:
         call(E.param(0))
 
 
-def test_runtime_inputs_of_different_owners_differ() -> None:
-    a, b = object(), object()
-    assert E.runtime_input(0, a) is not E.runtime_input(0, b)
-    assert E.runtime_input(0, a) is E.runtime_input(0, a)
-
-
 def test_float_and_bool_of_constants_succeed() -> None:
     c = E.const(2.0) * 3 + E.sin(E.const(0.0))
     assert float(c) == 6.0 and int(c) == 6
@@ -72,7 +66,7 @@ def test_float_and_bool_of_constants_succeed() -> None:
 
 @pytest.mark.parametrize("make, code", [
     (lambda: E.time() * 2, "TIME_VARYING_READ"),
-    (lambda: E.runtime_input(0) + 1, "RUNTIME_INPUT_READ"),
+    (lambda: E.read(object()) + 1, "TIME_VARYING_READ"),
     (lambda: E.time() > 1, "TIME_VARYING_READ"),
 ])
 def test_float_and_bool_of_varying_values_raise_with_the_call_site(make, code) -> None:

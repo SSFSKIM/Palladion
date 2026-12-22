@@ -106,7 +106,8 @@ mkdir -p "$out"
 
 # Nothing inherited overrides validation, the executors, the drivers, the hang cases or the selection. The one
 # clearing block: everything the run sets comes after it. The linux role's lavapipe manifest is the install's, kept
-# aside here and given back only to that role.
+# aside here and given back only to that role. PALLADION_GRAPH_CHECK_FRAME_POOL is kept on purpose: a GPU bisection's
+# override of graph-check's frame pool (frame_pool.h), which no job sets and every device's open line names.
 lavapipe_icd="${PALLADION_LAVAPIPE_ICD-}" lavapipe_lib="${PALLADION_LAVAPIPE_LIBRARY_PATH-}"
 unset PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS PALLADION_GPU_COST \
       PALLADION_GRAPH_COST PALLADION_BATTERY_EXECUTORS PALLADION_GPU_EXECUTOR PALLADION_LAVAPIPE_ICD \

@@ -132,12 +132,26 @@ void register_lifetime(Registry& r);
 ///   g.rview, g.rview.cut  {step, demand}: y10.v1 written whole, its four textures by "render" (the cut kind's render
 ///                         heavy and cut on its own axis "pixels") and its store by "resolve", which writes the judged
 ///                         report of the capacity "store": `demand` where it exceeds the store's records, else 0.
-///                         Their main product is declared recyclable (Fragment::recyclable) with `declare`.
+///                         Their main product is declared recyclable (Fragment::recyclable) with `declare`. "render"
+///                         writes nothing outside what is needed of the view (RecordContext::needed).
 ///   g.rfold               {views: a list}: regional, a pass per step summing view k into an accumulator, in step order,
 ///                         the picture written at the last step
 ///   g.rfold.acc           the same in one pass on the Step axis, accumulating into the picture
 ///   g.rsep, g.rpost       {gain}: input * gain + 1/8; g.rpost regional, g.rsep not
-void register_recycle(Registry& r, bool declare);
+/// `reads`: what the two folds read of each view, and state that they read (Executable::input_region).
+enum class RecycleReads : std::uint8_t {
+  Whole,     // each view whole, and nothing stated
+  Unstated,  // recycle_read's rectangle of each step, a pixel outside it adding nothing; and nothing stated
+  Honest,    // the same, stated
+  Lying,     // the same, and recycle_stated's smaller rectangle stated
+};
+void register_recycle(Registry& r, bool declare, RecycleReads reads = RecycleReads::Whole);
+/// The rectangle a fold reads of step `step`'s view of a frame of width by height (at least 64 by 64), but under
+/// RecycleReads::Whole: the whole at step 0, nothing at step 1, a rectangle of its own at each later one.
+Region recycle_read(std::uint32_t step, std::uint32_t width, std::uint32_t height);
+/// What a lying fold states of it: the same with a margin left out on each side but the top, inside it; nothing where it
+/// reads nothing.
+Region recycle_stated(std::uint32_t step, std::uint32_t width, std::uint32_t height);
 /// The seed g.rview's kernels take at `step`.
 std::uint32_t recycle_view_seed(std::uint32_t step);
 

@@ -19,9 +19,11 @@ import itertools
 import math
 import operator
 import re
+import weakref
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import numpy as np
 
@@ -44,6 +46,10 @@ _STEPPING: ContextVar = ContextVar("palladion_node_stepping", default=None)
 and are refused by name (`call.reached(node, name, verb)`). Outside, each reads `_ANY` (the
 bake's count of active calls, kept under a lock) first: zero is one global load; above zero, a
 hint only, so an access in a thread outside the call still takes the full `_STEPPING` check."""
+
+
+# Each node class's animatable properties by id. Properties are written in the class body, so a class's are fixed.
+_PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class FromCurrent:
@@ -117,8 +123,8 @@ class Components(tuple):
 
     def _guard(self, what: str) -> None:
         for c in self:
-            if isinstance(c, Expr) and (c.has_time or c.has_runtime_input):
-                c._concrete(what)  # raises TIME_VARYING_READ or RUNTIME_INPUT_READ
+            if isinstance(c, Expr) and c.has_time:
+                c._concrete(what)  # raises TIME_VARYING_READ
 
     def __bool__(self) -> bool:
         self._guard("bool()")
@@ -527,7 +533,7 @@ class Node:
     def stated_properties(self) -> dict[str, object]:
         """The properties the node states (authored on it), by name, each as `stored` gives it: a new
         dict, which `replace_stated_properties` takes back. Unset properties are absent."""
-        names = self._prop_names()
+        names = self.property_names()
         return {names[pid]: v for pid, v in self._props.items()}
 
     def replace_stated_properties(self, values: Mapping[str, object]) -> None:
@@ -548,13 +554,27 @@ class Node:
         return tuple(c for c in self._clips if c.prop is p)
 
     @classmethod
-    def _prop_names(cls) -> dict[int, str]:
-        names: dict[int, str] = {}
-        for klass in reversed(cls.__mro__):
-            for name, v in vars(klass).items():
-                if isinstance(v, Prop):
-                    names[v.pid] = name
+    def property_names(cls) -> Mapping[int, str]:
+        """Property ids to their spelling on this node, including inherited properties."""
+        names = _PROP_NAMES.get(cls)
+        if names is None:
+            names = _PROP_NAMES[cls] = MappingProxyType(
+                {v.pid: name for klass in reversed(cls.__mro__) for name, v in vars(klass).items() if isinstance(v, Prop)})
         return names
+
+    def authored_exprs(self) -> list[tuple[str, list[Expr]]]:
+        """Each property the node states with an expression in it, by name in alphabetical order,
+        with its expressions: what `base` gives of them, without a look at the properties that
+        hold numbers or nothing. Refused inside a stepped bake's call, as `base` is."""
+        names = self.property_names()
+        if _ANY and (call := _STEPPING.get()) is not None and names:
+            call.reached(self, min(names.values()), "reads the base of")
+        out = []
+        for pid, v in self._props.items():
+            if type(v) is tuple and (es := [x for x in v if isinstance(x, Expr)]):
+                out.append((names[pid], es))
+        out.sort(key=operator.itemgetter(0))
+        return out
 
     # -- reads (C3 AD6) ----------------------------------------------------------
     def read(self, prop: str, component: int = 0, *, captured: bool = False) -> Expr:
@@ -609,7 +629,7 @@ class Node:
         iterates it and bakes one sample per frame; playback is that sample at a frame,
         held for the whole frame on a discrete property (visible, choice), and between
         frames on any other mixed as a tween mixes (a rotation by the shorter arc). Reads in it (`node.read(...)`) are the scene's; marked
-        captured, taken at the clip's start. No runtime input may reach it.
+        captured, taken at the clip's start.
 
         `fn` may be a sequence of such functions: they run in order on one state (each
         one's `s.value` the one before's result) and trace to one step, which is how two
@@ -659,7 +679,7 @@ class Node:
     def spring(self, prop: str, *, target, during, stiffness: float, damping: float, mass: float = 1.0,
                release: bool = False, site=None) -> Clip:
         """Follows `target` with spring dynamics over `during`: a stateful domain,
-        baked at build. `target` may vary with time, never with a runtime input."""
+        baked at build. `target` may vary with time."""
         p = self._prop(prop)
         clip = Clip(p, during, "spring", end=coerce(target, p.components, f"{type(self).__name__}.{prop}"),
                     spring=(float(stiffness), float(damping), float(mass)), release=bool(release),
@@ -1130,7 +1150,7 @@ def _integer(lo: int, hi: int):
     def to(v, what):
         if isinstance(v, Expr) and v.type != fb.ExprType.Bool:
             # A number expression's guarded conversion: a whole constant reads, a varying one raises
-            # TIME_VARYING_READ (or RUNTIME_INPUT_READ) at the author's line.
+            # TIME_VARYING_READ at the author's line.
             try:
                 v = operator.index(v)
             except TypeError as e:
@@ -1381,15 +1401,13 @@ class SurfaceKeywordWarning(UserWarning):
 
 
 def _warn_resolution_keyword(written: str) -> None:
-    import warnings
-
-    from palladion.ir.diagnostics import registry
+    from palladion.ir.diagnostics import registry, warn_at
 
     file, line = call_site()
     fix = registry()["SURFACE_RESOLUTION_KEYWORD"].fix
-    warnings.warn_explicit(SurfaceKeywordWarning(
+    warn_at(SurfaceKeywordWarning(
         f"{written} on the core node counts samples (grid vertices), not Manim's faces. "
-        f"Fix: {fix}"), SurfaceKeywordWarning, file, line)
+        f"Fix: {fix}"), file, line)
 
 
 def surface_counts(value, least: int, keyword: str, *, written: str | None = None) -> tuple[int, int]:

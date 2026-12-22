@@ -189,24 +189,8 @@ TEST(Reads, AMalformedReadIsRefusedWithoutExpressions) {
   EXPECT_TRUE(refused(s).contains("PACKAGE_INVALID"));
 }
 
-TEST(Reads, BothBindingTimesCarryThroughReads) {
-  // A runtime input reaches a flex gap (a baked sink) through two reads.
-  Package s;
-  const auto t1 = tracker(s), t2 = tracker(s);
-  s.t().root = s.frames(10);
-  s.base(t1, P::Value, expr({(s.slider("k") * 2.0).id, s.b.constant(0).id}));
-  s.base(t2, P::Value, expr({read(s, t1, C::Property, 0, P::Value).id, s.b.constant(0).id}));
-  S::FlexContainerT flex;
-  S::ExprRefT gap;
-  gap.outputs = {read(s, t2, C::Property, 0, P::Value).id};
-  flex.gap.Set(std::move(gap));
-  S::NodeKindUnion k;
-  k.Set(std::move(flex));
-  s.add(std::move(k), 0, "Row");
-  const ir::Diagnostics d = refused(s);
-  EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-
-  // Time: a read of a tracked property is time-varying though its expression holds no
+TEST(Reads, TimeCarriesThroughReads) {
+  // A read of a tracked property is time-varying though its expression holds no
   // Time leaf, as is a world read under a moving ancestor; a constant read is not.
   Package u;
   const auto mover = u.group();
@@ -223,7 +207,7 @@ TEST(Reads, BothBindingTimesCarryThroughReads) {
   const S::ScenePackage& pkg = u.pack();
   const Graph g = from_schema(pkg.composition()->expr());
   std::string err;
-  const auto plain = validate(g, 1, err);
+  const auto plain = validate(g, err);
   ASSERT_FALSE(plain.empty()) << err;
   ir::Diagnostics d2;
   const auto through = facts_through_reads(pkg, g, plain, d2);
@@ -263,7 +247,7 @@ TEST(Reads, AWorldOrBoxReadUnderATravelVariesWithTime) {
     const S::ScenePackage& pkg = u.pack();
     const Graph gr = from_schema(pkg.composition()->expr());
     std::string err;
-    const auto plain = validate(gr, 0, err);
+    const auto plain = validate(gr, err);
     ASSERT_FALSE(plain.empty()) << err;
     ir::Diagnostics d;
     const auto through = facts_through_reads(pkg, gr, plain, d);
@@ -310,7 +294,7 @@ TEST(Reads, AReadOfANodeThatAvoidsVariesWithTimeWhenARechoiceNamesIt) {
     const S::ScenePackage& pkg = u.pack();
     const Graph gr = from_schema(pkg.composition()->expr());
     std::string err;
-    const auto plain = validate(gr, 0, err);
+    const auto plain = validate(gr, err);
     ASSERT_FALSE(plain.empty()) << err;
     ir::Diagnostics d;
     const auto through = facts_through_reads(pkg, gr, plain, d);
@@ -358,7 +342,7 @@ TEST(Reads, ANodeThatAvoidsUnderAStillContainerVariesOnlyWhenRechosen) {
     const S::ScenePackage& pkg = u.pack();
     const Graph gr = from_schema(pkg.composition()->expr());
     std::string err;
-    const auto plain = validate(gr, 0, err);
+    const auto plain = validate(gr, err);
     ASSERT_FALSE(plain.empty()) << err;
     ir::Diagnostics d;
     const auto through = facts_through_reads(pkg, gr, plain, d);
@@ -805,7 +789,7 @@ TEST(ReadFrame, AReadInAMovingFrameHoldsBitForBit) {
     const S::ScenePackage& pkg = s.pack();
     const Graph gr = from_schema(pkg.composition()->expr());
     std::string err;
-    const auto plain = validate(gr, 0, err);
+    const auto plain = validate(gr, err);
     ASSERT_FALSE(plain.empty()) << err;
     ir::Diagnostics d;
     const auto through = facts_through_reads(pkg, gr, plain, d);
@@ -1044,17 +1028,17 @@ TEST(ReadFrame, ABoxInItsOwnFrameReadsNothingOfItsOwnTransform) {
   EXPECT_EQ(sc.nodes[sq].bounds.max[0], 1.5 + 2 * 1.5);
 }
 
-TEST(ReadFrame, AWarpsCapturedPlacementIsInAFramedBoxsBindingTime) {
-  // A runtime input moves a group above the view; a square under the view warps on the
-  // screen, through the world transform it captures at its start, which the input moves.
-  // Its box in the view's coordinates carries the input; a plain square's does not. So
-  // does a warped curve's, though a curve's sampling follows only the linear part above
-  // the view, which the input does not touch (a plain curve's box does not carry it).
+TEST(ReadFrame, AWarpsCapturedPlacementIsAmongAFramedBoxsSources) {
+  // An expression of time moves a group above the view; a square under the view warps on
+  // the screen, through the world transform it captures at its start, which the group's
+  // translation places. Its box in the view's coordinates has that translation among its
+  // sources; a plain square's does not. So has a warped curve's, though a curve's sampling
+  // follows only the linear part above the view (a plain curve's box does not take it).
   Package s;
   const auto iv = s.frames(10);
   s.t().root = iv;
   const auto top = s.group();
-  s.base(top, P::Translation, expr({s.b.constant(0).id, s.slider("k").id, s.b.constant(0).id}));
+  s.base(top, P::Translation, expr({s.b.constant(0).id, s.b.time().id, s.b.constant(0).id}));
   const auto view = s.group(top);
   const auto warped = s.path(view, unit_square());
   warp(s, warped, iv);
@@ -1065,18 +1049,16 @@ TEST(ReadFrame, AWarpsCapturedPlacementIsInAFramedBoxsBindingTime) {
   const E a = framed(s, warped, C::PointsBox, 3, view), b = framed(s, plain, C::PointsBox, 3, view);
   const E c = framed(s, warped_curve, C::PointsBox, 4, view), pc = framed(s, plain_curve, C::PointsBox, 4, view);
   take_all(s, {a, b, c, pc});
-  const S::ScenePackage& pkg = s.pack();
-  const Graph gr = from_schema(pkg.composition()->expr());
-  std::string err;
-  const auto plain_facts = validate(gr, 1, err);
-  ASSERT_FALSE(plain_facts.empty()) << err;
-  ir::Diagnostics d;
-  const auto through = facts_through_reads(pkg, gr, plain_facts, d);
-  ASSERT_TRUE(through) << messages(d);
-  EXPECT_TRUE((*through)[a.id].has_runtime_input);
-  EXPECT_FALSE((*through)[b.id].has_runtime_input);
-  EXPECT_TRUE((*through)[c.id].has_runtime_input);
-  EXPECT_FALSE((*through)[pc.id].has_runtime_input);
+  const S::Composition& comp = *s.pack().composition();
+  const auto placed_by_top = [&](E box) {
+    const auto sources = read_sources(comp, ReadAt::of(*comp.reads()->Get(comp.expr()->nodes()->Get(box.id)->index())));
+    return std::any_of(sources.begin(), sources.end(),
+                       [&](const ReadSource& x) { return x.node == top && x.property == P::Translation; });
+  };
+  EXPECT_TRUE(placed_by_top(a));
+  EXPECT_FALSE(placed_by_top(b));
+  EXPECT_TRUE(placed_by_top(c));
+  EXPECT_FALSE(placed_by_top(pc));
 }
 
 TEST(ReadFrame, AnInWorldCardFollowsAWarpedBoxInItsOwnCoordinates) {
@@ -1140,7 +1122,7 @@ TEST(ReadFrame, ACurvesBoxInAFrameDoesNotFollowATranslationAbove) {
     const S::ScenePackage& pkg = s.pack();
     const Graph gr = from_schema(pkg.composition()->expr());
     std::string err;
-    const auto plain = validate(gr, 0, err);
+    const auto plain = validate(gr, err);
     ir::Diagnostics d;
     const auto through = facts_through_reads(pkg, gr, plain, d);
     ASSERT_TRUE(through) << messages(d);
@@ -1364,40 +1346,27 @@ TEST(ReadFrame, AChoiceGlyphsPlaceInItsParentsFrameIsItsChosenItems) {
 }
 
 TEST(ReadFrame, AChoiceGlyphsBoxInItsOwnFrameCarriesItsChoicesBindingTime) {
-  // A slot whose Choice is a runtime input, read through its points or anchor box in its own
+  // A slot whose Choice varies with time, read through its points or anchor box in its own
   // coordinates: none of its placement is in the read, but its outline is the chosen item's, so
-  // the read carries the runtime input, and a flex gap (a baked sink) reading it is refused.
+  // the read varies with time.
   for (const C channel : {C::PointsBox, C::AnchorBox}) {
     SCOPED_TRACE(int(channel));
     Package s;
     s.t().root = s.frames(4);
     HandEquation h = three_items(s, false);
-    const auto slot = choice_slot(s, h, s.slider("k") * 2.0);
-    S::FlexContainerT flex;
-    S::ExprRefT gap;
+    const auto slot = choice_slot(s, h, s.b.time() * 2.0);
     const E box = framed(s, slot, channel, 3, slot);
-    gap.outputs = {box.id};
-    flex.gap.Set(std::move(gap));
-    S::NodeKindUnion k;
-    k.Set(std::move(flex));
-    s.add(std::move(k), 0, "Row");
-    {
-      const S::ScenePackage& pkg = s.pack();
-      const Graph gr = from_schema(pkg.composition()->expr());
-      std::string err;
-      const auto plain = validate(gr, 1, err);
-      ASSERT_FALSE(plain.empty()) << err;
-      ir::Diagnostics d;
-      const auto through = facts_through_reads(pkg, gr, plain, d);
-      ASSERT_TRUE(through) << messages(d);
-      EXPECT_TRUE((*through)[box.id].has_runtime_input);
-    }
+    s.base(s.group(), P::Opacity, expr({box.id}));
+    const S::ScenePackage& pkg = s.pack();
+    const Graph gr = from_schema(pkg.composition()->expr());
+    std::string err;
+    const auto plain = validate(gr, err);
+    ASSERT_FALSE(plain.empty()) << err;
     ir::Diagnostics d;
-    const std::vector<std::uint8_t> wire = s.wire();
-    auto pb = ir::PackageBuild::from_wire(wire, d);
-    ASSERT_TRUE(pb) << messages(d);
-    EXPECT_FALSE(ir::validate_stage(*pb, d));
-    EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    const auto through = facts_through_reads(pkg, gr, plain, d);
+    ASSERT_TRUE(through) << messages(d);
+    EXPECT_FALSE(plain[box.id].has_time);
+    EXPECT_TRUE((*through)[box.id].has_time);
   }
 }
 
@@ -1481,19 +1450,18 @@ TEST(ExprPaths, ATrackerDrivenPathIsTheSamePathComputedOutsideAtFramesAndBetween
 }
 
 TEST(ExprPaths, APathWhoseLeavesAreConstantIsRealizedOnce) {
-  // Constant points, a constant expression and a runtime input: one realization,
+  // Constant points and constant expressions: one realization,
   // shared by every instant; a path reading time is realized at each.
   Package s;
   s.t().root = s.frames(20);
-  const E k = s.slider("k");
+  const E k = s.b.constant(0.5);
   const E c = s.b.constant(0);
   const auto fixed = expr_path(s, 0, {V::MoveTo, V::LineTo, V::QuadTo},
                                {c, c, s.b.constant(1) * 2.0, c, k + 1.0, k, c + 3.0, c});
   const auto timed = expr_path(s, 0, {V::MoveTo, V::LineTo}, {c, c, s.b.time(), c});
   auto built = build(s);
   ASSERT_TRUE(built);
-  const double inputs[1] = {0.5};
-  auto e = evaluator(*built, inputs);
+  auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const EvaluatedScene a = e->evaluate(0), b = e->evaluate(7 * s.frame + 11);
   ASSERT_TRUE(a.nodes[fixed].geometry.path);
@@ -1505,31 +1473,6 @@ TEST(ExprPaths, APathWhoseLeavesAreConstantIsRealizedOnce) {
   EXPECT_EQ(a.nodes[fixed].bounds.min[0], 0);
   EXPECT_EQ(a.nodes[fixed].bounds.max[0], 3);
   EXPECT_EQ(a.nodes[fixed].bounds.max[1], 0.5);
-}
-
-TEST(ExprPaths, ARuntimeInputInPointsGivesEachInputSetItsPath) {
-  // y = k for the whole path, and x = k + time: two evaluators, two input sets.
-  Package s;
-  s.t().root = s.frames(20);
-  const E k = s.slider("k");
-  const E c = s.b.constant(0);
-  const auto held = expr_path(s, 0, {V::MoveTo, V::LineTo}, {c, k, c + 1.0, k});
-  const auto moving = expr_path(s, 0, {V::MoveTo, V::LineTo}, {c, c, k + s.b.time(), c});
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  const std::int64_t at = 9 * s.frame;
-  for (double input : {0.25, 0.75}) {
-    const double inputs[1] = {input};
-    auto e = evaluator(*built, inputs);
-    ASSERT_TRUE(e);
-    const EvaluatedScene sc = e->evaluate(at);
-    EXPECT_EQ(sc.nodes[held].geometry.path->points, (std::vector<double>{0, input, 1, input}));
-    EXPECT_DOUBLE_EQ(sc.nodes[moving].geometry.path->points[2], input + FrameGrid::seconds(at));
-  }
-  const double lo[1] = {0.25}, hi[1] = {0.75};
-  auto a = evaluator(*built, lo), b = evaluator(*built, hi);
-  ASSERT_TRUE(a && b);
-  EXPECT_NE(key_of(*a, 3), key_of(*b, 3));
 }
 
 TEST(ExprPaths, PointsReadOtherNodesLiveIncludingABoxAndWhatACaptureDrives) {

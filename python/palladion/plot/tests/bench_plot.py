@@ -262,9 +262,9 @@ def main() -> int:
         s.add(curve(lambda t: (t, np.sin(t)), (-7.0, 7.0)))
         timed("ordinary sin [-7, 7], a re-sample", build(s, d, "sin"), 1, trivial, a.runs)
         # The plot workload's frame time with the clip: K1's two functions and k sin x (k
-        # a runtime input), static, so each frame is the clip, the snapshot and its key.
+        # a constant), static, so each frame is the clip, the snapshot and its key.
         s = Scene(fps=60)
-        k = s.runtime_input("k", 0.5, min=0.0, max=1.0, label="k")
+        k = 0.5
         s.add(curve(lambda t: (t, np.tan(t)), (-3.0, 3.0), varies=False),
               curve(lambda t: (t, t * np.sin(t)), (0.0, 100.0), varies=False),
               curve(lambda t: (t, k * np.sin(t)), (0.0, 2 * math.pi), varies=False))

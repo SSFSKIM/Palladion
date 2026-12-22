@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import struct
 import subprocess
 import pathlib
@@ -302,20 +301,6 @@ def test_a_timeline_of_another_scene_names_this_scenes_which_builds(builds) -> N
     builds(s)
 
 
-def test_an_undeclared_runtime_input_names_its_declaration_which_builds(builds) -> None:
-    def case(remedy: bool):
-        s = Scene()
-        g = Group()
-        g.opacity = s.runtime_input("fade") * 0.5 if remedy else E.runtime_input(0) * 0.5
-        s.add(g)
-        return s, g
-
-    s, g = case(False)
-    _refused(s, g.site, r"is not a runtime input declared by this scene: declare it with "
-                        r"`scene\.runtime_input\(name, \.\.\.\)`")
-    builds(case(True)[0])
-
-
 def test_a_loop_variable_used_outside_its_loop_names_the_loops_result_which_builds(builds) -> None:
     def case(remedy: bool):
         s = Scene()
@@ -506,40 +491,3 @@ def test_a_read_in_a_frame_of_a_node_at_the_top_names_world_coordinates_alone() 
     g.opacity = 0.5 + 0.0 * child.read_world(12, frame=Group())
     message = _refused(s, g.site, r"Leave out `frame=` for world coordinates Fix:")
     assert "ancestors" not in message.split(" Fix:")[0].split("Leave out")[1]
-
-
-def _baked(sink: str, number: bool):
-    """A runtime input of another scene (`number`: a number in its place, as worded) in a value the build
-    fixes: a flex gap, a pose's rate, a pose's set, a spring's target, a step."""
-    s, other = Scene(), Scene()
-    iv = s.beat(1)
-    s.timeline = iv
-    k = 0.5 if number else other.runtime_input("k", 0.5)
-    row, a = Flex(Path(*SQUARE), gap=k if sink == "gap" else 0.25), Path(*SQUARE)
-    row.add(a)
-    g, t = Group(), Tracker()
-    s.add(row, g, t)
-    site = row.site
-    if sink == "rate":
-        s.layout_pose(row, {a: {"grow": 1}}, during=iv, rate=lambda q: q * (1.0 + 0.0 * k), site=("author.py", 9))
-    elif sink == "set":
-        s.layout_pose(row, {row: {"gap": k}}, during=iv, site=("author.py", 9))
-    elif sink == "spring":
-        site = g.spring("opacity", target=k, during=iv, stiffness=40.0, damping=8.0).site
-    elif sink == "step":
-        site = t.step("value", lambda st: (st.value[0] + k * st.dt, 0.0), during=iv).site
-    return s, ("author.py", 9) if sink in ("rate", "set") else site
-
-
-@pytest.mark.parametrize("sink,what", [("gap", "the layout of Flex"), ("rate", "the layout pose at author.py:9"),
-                                       ("set", "the layout pose at author.py:9"), ("spring", "a spring clip's values"),
-                                       ("step", "a step clip's values")])
-def test_a_runtime_input_of_another_scene_in_a_value_fixed_at_build_names_a_number_which_builds(sink, what,
-                                                                                                 builds) -> None:
-    """No runtime input reaches a value the build fixes (RUNTIME_INPUT_IN_BAKED_SINK), so declaring it on
-    this scene would not build: the refusal names a number, at the line of what holds it."""
-    s, site = _baked(sink, False)
-    message = _refused(s, site, "is not a runtime input declared by this scene, and it reaches " + re.escape(what))
-    assert "which the build fixes, so no runtime input may: write a number in place of the runtime input there" \
-        in message and "scene.runtime_input" not in message
-    builds(_baked(sink, True)[0], layout="pose" if sink in ("rate", "set") else None)

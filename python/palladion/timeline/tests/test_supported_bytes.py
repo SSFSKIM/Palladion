@@ -50,34 +50,39 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # became Noto Serif (the theme's `font`, written into each Text node): their titles and labels
 # carry the family and Noto Serif's outlines and advances. With no family written, as before, the
 # composed tree gives the digests these replaced, so nothing else moved them.
+# All of them, here and in MODEL, were retaken at schema 36, which has no runtime inputs: the
+# expression ops after the third have lower numbers and the package has no table of inputs. Each
+# wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
+# foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
+# words in its clip; the other scenes' did not move.
 TRUNK = {
     "linux": {
-        "foundation_seams": "3d4194b5cc039d593992489e4f221e9c3ed0651a0caa590b418710bf8b7417b6",
+        "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
         # identity warps for drop and tangent. No other track changed on either arm.
-        "vertex_form": "b4848cdb3167648074d9316a89e0594444fc66928c3c7e50ce20af8b914252b1",
-        "circle_area": "2e84b02b00279a28adf6e5107f0bac435e6fcecee0b75d019fb43a88d92eda8f",
-        "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
+        "vertex_form": "97a1cff67de434a57348ba0806e8e2f67bb28a3d41d2f45860439ffb8d7fd347",
+        "circle_area": "4f3f717732933ea9db9e56059324ae9c4f1c1322c001e8729df1535e38931cb5",
+        "camera_pixels": "d7bf87e478b208a85473e9c366c2c501a83e260f273172e4467490a5db6d0947",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes on both arms.
-        "live_tangent": "6d98253622af723adbf34e552afda7bd5d64573b797f3cfe1fb787582d695fbc",
-        "like_terms": "a2cbf32aa6ce9d8edb137f2bbdb5a7cc9b9c6e8a5251f4651190a40091385d5e",
-        "matrix_slot": "1bdfe70a4fdab11410988b7c13642a56cc876e24e5fb9614d5dc4f8a461fc8e5",
-        "ranked_dice": "45fb97c4ba2453edee704d03425087dbf905282f61410b1c6c90678d2beab49d",
-        "line_pencil": "ee825d096c889c6079c1b6d646949f4e0375b357c2863b220f43790c760f01d5",
-        "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
-        "one_stroke": "cbfff4c5ed3fd714bf24832bd888d2ca984da98348ee03679e97733994d6335b",
-        "orbit": "51af3e7fc60fb63f1c35756c9b89213f22f755d01ff84a581198176024ea428b",
-        "tangent_zoom": "90fe4e48731763cbe86d859d911db6c361b8ad363df0ee87e406f4264a083ef2",
-        "routes": "959b204bd764f01e49bbe43bc3520afaf83508023420f30bd59de17ff29206b0",
-        "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
+        "live_tangent": "b2a67cf864e958ffb2de11eab1b96b762003e29c80010ac460592c435072c776",
+        "like_terms": "f74490ebe20fc597cf589eb703c0637497710f81b03019efd919de0631bf4e27",
+        "matrix_slot": "2aae195ab228567bdebda52e69a5390be04f39219cb295d8abc8a4a2afd261f8",
+        "ranked_dice": "d13085cd39f2cb46661bad2873dfe5910f1e9cd0955d8b48f4d9fe8bd7f8b733",
+        "line_pencil": "c42725002d230a9d4ccf270a4dd261d9220b122fcdb06dd00f651fd474422d27",
+        "birthday": "0fa966d7afc651481ec34f55e04c7f15e6f8e030468d8cc61fcb2f0bda33b4ae",
+        "one_stroke": "d467c44d208dea255bff7d2fba2ba8bff8666ac2d11a8e326fbe536dc6fb769e",
+        "orbit": "164fb0e363bd32c3e3d633439d37b10a4e433fb4461105ba2fb5eb5e1599ef45",
+        "tangent_zoom": "3a25e993a3bbb0a5e6c3f3694b4f7f4b90b5fdfde1473297cfc8037f806c1d58",
+        "routes": "290a88134dd6f7d7731f78f0e1c6b809a23e6d1b74372b4eca9e0b4846b6e9e6",
+        "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
         # A strip takes its width from the partition, not the sampled point.
         # This changes its corner expressions; all 160 frame keys on both
         # arms match the previous wires (20a1e6614).
-        "midpoint": "7040a5c84b83ce8d87c2f8260f005d56c9fa4e33d5028fa86c2c6cc7cf95cd9c",
-        "odd_sum": "c2324a4c5b1bcd70472c856db4f43f72bcb760f6d535fb30c95aebec8ab97f2b",
+        "midpoint": "4f3eef401af32468f4fab1446cb47124b7c1c89822b082f239a32ffbfa024437",
+        "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
     },
 }
 
@@ -90,25 +95,25 @@ TRUNK = {
 # picture of a supported example moved.
 MODEL = {
     "linux": {
-        "foundation_seams": "3d4194b5cc039d593992489e4f221e9c3ed0651a0caa590b418710bf8b7417b6",
+        "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "d95429da0283f156dd161f7e63d7d5a380172d575c80aa74347b3aa250e34037",  # moved as TRUNK's
-        "circle_area": "06c43f13f3a4bf87a3895d9fb984ae11e46f2b5aa30246b7215b2bb03c2bf63d",
-        "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
+        "vertex_form": "dab1652465887d6b4de96f90be08b6ed22dbb9f5ffc9aae4a1b247c4c926ca0a",  # moved as TRUNK's
+        "circle_area": "4717778b0ac04672345715af85f75de78364607a29c00452372cb356af099ec8",
+        "camera_pixels": "52e4c3d7eea364401e4b45c9aa4ccda7d37996d5f81ab953d21c7b47d8f58149",
         # Sequential under Parallel takes the tree arm, dropping redundant PaintRank properties.
-        "live_tangent": "6d98253622af723adbf34e552afda7bd5d64573b797f3cfe1fb787582d695fbc",
-        "like_terms": "a2cbf32aa6ce9d8edb137f2bbdb5a7cc9b9c6e8a5251f4651190a40091385d5e",
-        "matrix_slot": "1bdfe70a4fdab11410988b7c13642a56cc876e24e5fb9614d5dc4f8a461fc8e5",
-        "ranked_dice": "ea809a8bc569b221dab6c776d3b4d3c4240381d0f0bdbe2425465f4db66e4a9e",
-        "line_pencil": "46f23bcdc9bbbd9190fd8fe24242fbfc7d9dfab1644af3bca57d0b9f1824bc35",
-        "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
-        "one_stroke": "184af2b4786341d96878d26191ccbce9ccb93d65775a80c6141eeb60f19be280",
-        "orbit": "9181ffdcf2cbb7b535566f071cd480a484e70cfa641c2a2a2d0ab7d346d42a30",
-        "tangent_zoom": "90fe4e48731763cbe86d859d911db6c361b8ad363df0ee87e406f4264a083ef2",
-        "routes": "34cd07c9a341795ea18a4db56165c7ed17fc209da4b9cb7dcffcc0561df08671",
-        "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
-        "midpoint": "56fe32765e1c88574c6c659054791b61fd09b1fe2e88d285be1768c8f8d5b743",
-        "odd_sum": "c2324a4c5b1bcd70472c856db4f43f72bcb760f6d535fb30c95aebec8ab97f2b",
+        "live_tangent": "b2a67cf864e958ffb2de11eab1b96b762003e29c80010ac460592c435072c776",
+        "like_terms": "f74490ebe20fc597cf589eb703c0637497710f81b03019efd919de0631bf4e27",
+        "matrix_slot": "2aae195ab228567bdebda52e69a5390be04f39219cb295d8abc8a4a2afd261f8",
+        "ranked_dice": "f50044443e0c01cc32e9e809511daeb4b5cd3237ba30aa115c4dd6cf75032bf8",
+        "line_pencil": "50674451cfe367dc57c5c21406caf03e4240c8ec8046e7a3d53f2a965b753ae2",
+        "birthday": "0fa966d7afc651481ec34f55e04c7f15e6f8e030468d8cc61fcb2f0bda33b4ae",
+        "one_stroke": "5fc32c94ac28d600705990534d65d77d330e14dc56e528f388ab5c1f296311df",
+        "orbit": "a57f037225a169b88c4f14ffd38770d6bcbfff7f7412399d512a5a66e83dd598",
+        "tangent_zoom": "3a25e993a3bbb0a5e6c3f3694b4f7f4b90b5fdfde1473297cfc8037f806c1d58",
+        "routes": "577867940ddaf4407aaebd8e26ba302c08ba1aea8ce9437d0d034c8897876606",
+        "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
+        "midpoint": "5587ef0bbfd24ae9581c725613c0efc654921ba205cac6c27ba65f0b582286a4",
+        "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
     },
 }
 

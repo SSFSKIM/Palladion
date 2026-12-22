@@ -35,10 +35,11 @@ from palladion.ir import schema_fb as fb
 ROOT = File(__file__).resolve().parents[4]
 FIXTURES = File(__file__).resolve().parent / "fixtures"
 SITE = ("dash_fixture.py", 1)
-# sha256 of the wire with the four bytes of schema_version zeroed, at 33d77ccf.
+# sha256 of the wire with the four bytes of schema_version zeroed: 33d77ccf's, retaken at schema 36,
+# which has no runtime-input table (the wire dumps equal to the one before it).
 WIRE = {
-    "dashed": "e4a038ebde4c54acd78f281432e7d3aa37fc0b353757bcb715f0e47bdbcb495a",
-    "plain": "a58c7b44fffd100b61314f327c74647c845ee808b566d896f9c3d5058762e009",
+    "dashed": "7bb12c53d7d2a9a8726672c1d7fc0abbb5c0df7a262700f0288c95c6d80f1392",
+    "plain": "1d77f83c981fc18958e2de5ab8ea069b4eb82ea3791c791a68d459c98cbc3110",
 }
 # What a built package of this schema stores at its default that 33d77ccf's schema did not
 # have: (table, field) -> the default as `pld-ir dump` writes it.

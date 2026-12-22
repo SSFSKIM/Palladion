@@ -48,7 +48,7 @@ struct OwnTime {
   bool ok = false;
   explicit OwnTime(const EvalImpl& e) {
     std::string error;
-    facts = eval::validate(e.graph, std::uint32_t(e.inputs.size()), error);
+    facts = eval::validate(e.graph, error);
     ok = error.empty();
   }
   bool of(std::span<const std::uint32_t> outputs) const {

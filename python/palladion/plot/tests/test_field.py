@@ -106,7 +106,7 @@ def test_saved_lookup_follows_marks_not_order_and_copies_have_their_own_marks():
     assert other.get_vector((0, 0)) is not other[1]
 
 
-def test_scaling_the_field_by_a_slider_keeps_the_plane_and_follows_it(executable, tmp_path):
+def test_scaling_the_field_by_a_tracker_keeps_the_plane_and_follows_it(executable, tmp_path):
     t = P.ValueTracker(0.)
     scaled = P.VectorField.scale_func(lambda p: (3, -4), t.value)
     field = P.VectorField(scaled, x_range=(0, 0), y_range=(0, 0), length_func=lambda n: n, key="f")

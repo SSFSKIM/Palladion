@@ -262,6 +262,13 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].other_frames))
       return fail(error, who + ": link " + std::to_string(l) + " reads the previous link on port " +
                              std::to_string(link.port) + ", which kind '" + link.kind + "' has not as a same-frame port");
+    for (std::uint32_t p : link.absent) {
+      const std::string needs = who + ": link " + std::to_string(l) + " needs port " + std::to_string(p) + " of kind '" + link.kind + "' absent, ";
+      if (p >= k->inputs.size()) return fail(error, needs + "which the kind has not");
+      if (l > 0 && p == link.port)
+        return fail(error, needs + "'" + k->inputs[p].name + "', the port it reads the previous link on");
+      if (!k->inputs[p].optional) return fail(error, needs + "'" + k->inputs[p].name + "', which cannot be absent (not optional)");
+    }
     if (l == 1 && f.reduction_steps && !k->inputs[link.port].list)
       return fail(error, who + ": a reduction must consume a list");
     // A kind with no list port and no composite exposure has one step, always.
@@ -285,6 +292,12 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   // A link's steps, only where not 0, after everything else, so that a form with none keeps its item.
   for (std::size_t l = 0; l < f.chain.size(); ++l)
     if (f.chain[l].steps) item.u32(std::uint32_t(l)).u32(f.chain[l].steps);
+  // The ports a link needs absent, only where it lists some, each after a word that is no link index of the above.
+  for (std::size_t l = 0; l < f.chain.size(); ++l)
+    if (const auto& ports = f.chain[l].absent; !ports.empty()) {
+      item.u32(~0u).u32(std::uint32_t(l)).u32(std::uint32_t(ports.size()));
+      for (std::uint32_t p : ports) item.u32(p);
+    }
   extend(item.b);
   std::string id = f.id;
   fused_.emplace(std::move(id), std::make_shared<const FusedForm>(std::move(f)));

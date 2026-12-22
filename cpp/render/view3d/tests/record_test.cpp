@@ -30,6 +30,39 @@ namespace {
 using namespace graph;
 using U = std::uint32_t;
 
+// Per judged view of a frame's unit, whether its report is written before the pick's last write. graph's L4: no
+// segment ends after a Readback root's last write, and the pick is one, so a view whose report is written after it is
+// judged in the unit's last segment. Read from the passes' uses alone, not from the segments. Without a pick, all.
+std::vector<bool> judged_before_pick(const Instance& inst, const Plan& plan) {
+  const auto& u = inst.units.front();
+  std::vector<std::int64_t> last(u.graph.slots.size(), -1);
+  for (std::size_t p = 0; p < u.graph.passes.size(); ++p)
+    for (std::uint32_t k = 0; k < u.graph.passes[p].useCount; ++k) {
+      const auto& use = u.graph.uses[u.graph.passes[p].firstUse + k];
+      if (use.access != gpu::Access::Read) last[use.slot] = std::int64_t(p);
+    }
+  std::int64_t pick = -1;
+  const auto ids = plan.nodes[plan.picture].ids;
+  bool asked = false;
+  for (const auto& r : plan.roots) asked |= r.kind == RootKind::Ids && r.node == plan.picture;
+  for (std::size_t s = 0; s < u.slots.size() && asked && ids; ++s)
+    if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == *ids)
+      pick = std::max(pick, last[s]);
+  std::vector<bool> out;
+  for (const auto& j : u.judged) {
+    std::int64_t at = -1;
+    for (const auto r : j.readbacks) at = std::max(at, last[r]);
+    out.push_back(pick < 0 || at < pick);
+  }
+  return out;
+}
+/// How many of the frame's views are judged before the pick's last write (judged_before_pick): a stored retry cut at
+/// view k carries min(k, this) views.
+U views_before_pick(const Instance& inst, const Plan& plan) {
+  const auto before = judged_before_pick(inst, plan);
+  return U(std::ranges::count(before, true));
+}
+
 // The prefix survives as complete Y10 inputs, not as the previous accumulator.
 // Check what each pass actually reads, not just the logical graph's wiring.
 void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
@@ -183,6 +216,8 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.recycling.views, 0u);
   ASSERT_NE(u.recycling.declined.find("2 readers"), std::string::npos) << u.recycling.declined;
+  ASSERT_FALSE(u.needed.empty());
+  for (const auto& in : u.needed) EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
   U pieces = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
     const auto& slot = u.slots[i];
@@ -199,6 +234,7 @@ struct Pools {
   U fail_step = 3;
   bool restart = false;
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
+  U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -291,7 +327,7 @@ struct Pools {
       }
       std::memcpy(b.data(), report.data(), sizeof report);
     }
-    for (U k = 0; k < rendered.size(); ++k) EXPECT_EQ(rendered[k], !replay || restart || k >= fail_step) << k;
+    for (U k = 0; k < rendered.size(); ++k) EXPECT_EQ(rendered[k], !replay || restart || k >= carried) << k;
   }
 };
 
@@ -325,6 +361,12 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
     }
     EXPECT_EQ(answered, 8u);
     const auto& host = instance.units.back();
+    ASSERT_EQ(host.needed.size(), 8u);
+    for (const auto& in : host.needed) {
+      EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
+      if (ctx.plan->products[in.product].recyclable)
+        EXPECT_EQ(in.verdict, NeededInput::Verdict::ProducedElsewhere);
+    }
     U shadow = 0;
     for (U w : host.works) {
       const auto& work = instance.works[w];
@@ -361,6 +403,35 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
       d.wait(serial);
       a.frame->release();
       ASSERT_FALSE(retry);
+    }
+  }
+}
+
+TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
+  for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
+    Registry r;
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    register_view3d(r, ViewStorage::Recyclable, count);
+    const auto base = r.freeze();
+    register_parallel_tail32(r, count);
+    const auto expanded = r.freeze();
+    for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+      const auto id = view_implementation(cls, count);
+      const auto facts = gpu::trace::factsFor(cls);
+      const auto p = builtin_preset("preview", *base);
+      ASSERT_TRUE(p);
+      std::string why;
+      const auto before = resolve_preset(*p, *base, cls, facts, &why);
+      ASSERT_TRUE(before) << why;
+      const auto after = resolve_preset(*p, *expanded, cls, facts, &why);
+      ASSERT_TRUE(after) << why;
+      EXPECT_EQ(before->key, after->key);
+      ASSERT_EQ(before->runnable.size(), 1u);
+      ASSERT_EQ(after->runnable.size(), 1u);
+      EXPECT_EQ(before->runnable.front().second, std::vector<std::string>{id});
+      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{id, std::string(id) + ".parallel32"}));
     }
   }
 }
@@ -484,6 +555,125 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     EXPECT_FALSE(active(72, 40));
     EXPECT_FALSE(active(152, 40));
   }
+}
+
+// Under an orbiting camera every draw moves on screen, cards included. Each vertex the GPU will
+// place, at every pose, must land on an active tile; the background beyond them must not be one.
+TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
+  const perf::w3d::Workload workload({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  schema::PresetSettingsT settings;
+  constexpr U width = 3840, height = 2160, cols = width / 8;
+  const auto preset = workload.preset(width, height);
+  flatbuffers::GetRoot<schema::Preset>(preset.data())->settings()->UnPackTo(&settings);
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(workload.snapshot(317).data())->UnPack());
+  snap->overlay->steps.resize(1);
+  snap->overlay->steps.front()->draws.clear();
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
+  ir::Diagnostics diagnostics;
+  const auto desc = scene::describe_snapshot(std::span(fb.GetBufferPointer(), fb.GetSize()), diagnostics);
+  ASSERT_TRUE(desc);
+  ASSERT_EQ(desc->view->steps.size(), 8u);
+  regions::Producers data;
+  data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+  const auto bounds = footprint(data.view);
+  const regions::FrameContext frame(desc, settings, resources, data, bounds, true);
+  ASSERT_TRUE(frame.local());
+  const double share = double(frame.active()) / (cols * (height / 8));
+  EXPECT_GT(share, .55);  // 59.1% of the tiles hold some triangle
+  EXPECT_LT(share, .67);  // the draws' rectangles cover all of them
+  const auto& v = data.view->view3d;
+  for (U k = 0; k < 8; ++k) {
+    auto place = [&](U draw, float x, float y, float z) {
+      const float* m = v.records[std::size_t(k) * v.record_count + draw].mvp;
+      const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      const float px = (.5f + .5f * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * width;
+      const float py = (.5f - .5f * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * height;
+      return !(px >= 0 && py >= 0 && px < width && py < height) || frame.tiles()[U(py) / 8 * cols + U(px) / 8] != 0;
+    };
+    for (U draw = 0; draw < v.meshes.size(); ++draw) {
+      const auto& p = *flatbuffers::GetRoot<schema::MeshData>(resources(v.meshes[draw]).data())->positions();
+      U missed = 0;
+      for (U i = 0; i < p.size(); i += 3) missed += !place(draw, float(p[i]), float(p[i + 1]), float(p[i + 2]));
+      ASSERT_EQ(missed, 0u) << "draw " << draw << " step " << k;
+    }
+    for (const auto& g : v.glyphs) for (U corner = 0; corner < 4; ++corner) {
+      const float a = g.box[corner & 1 ? 2 : 0], b = g.box[corner & 2 ? 3 : 1];
+      ASSERT_TRUE(place(g.meta[0], g.xf[0] * a + g.xf[2] * b + g.xfe[0], g.xf[1] * a + g.xf[3] * b + g.xfe[1], 0)) << "step " << k;
+    }
+  }
+  regions::Region out;
+  EXPECT_TRUE(bounds(v.meshes.size(), out));
+  EXPECT_FALSE(out.empty());                      // the first card has glyphs
+  EXPECT_FALSE(bounds(v.draw_count, out));     // no such draw: unbounded, not empty
+  // A device may flush the shear and lose what it adds to the quad. No bound then, not a narrow one.
+  auto copy = std::make_shared<scene::FrameDescription>(*desc);
+  auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
+  auto content = std::make_shared<scene::CardContent>(*scene3->cards.front().content);
+  content->draws.front().transform[2] = 0x1p-127f;
+  scene3->cards.front().content = content;
+  copy->scene3 = scene3;
+  const auto sheared = std::make_shared<const FrameData>(copy, settings, resources, cache);
+  ASSERT_EQ(sheared->view3d.glyphs.front().xf[2], 0x1p-127f);
+  EXPECT_FALSE(footprint(sheared)(v.meshes.size(), out));
+}
+
+// Bounding draws must stay cheap next to the fold it shortens: this raster allows 64 silhouettes.
+TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame) {
+  constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+  schema::PresetSettingsT settings;
+  settings.output_width = 256;
+  settings.output_height = 128;
+  settings.shutter_steps = 3;
+  settings.samples_3d = 4;
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> positions{-1.5,-.01,0, 1.5,-.01,0, 1.5,.01,0};
+  const std::vector<U> indices{0,1,2};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+  const std::span<const std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetSize());
+  const ResourceFn resources = [&](const ir::Hash&) { return bytes; };
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  auto covered = [&](U movers, U still, bool orbit) {
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity;
+    cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic;
+    cam.ortho_height = 4;
+    cam.near = 1;
+    cam.far = 9;
+    if (orbit) view.steps.assign(3, view.steps[0]), view.steps[2].view_from_world[12] = .01f;
+    scene::DescriptionBuilder b;
+    b.view(view);
+    scene::Draw3 draw;
+    draw.mesh = ir::blake3(bytes);
+    scene::Mat4 slant = identity;  // a thin diagonal: its rectangle is mostly empty
+    slant[0] = slant[1] = slant[5] = std::sqrt(.5f);
+    slant[4] = -slant[0];
+    draw.model = {slant};
+    for (U i = 0; i < still; ++i) b.draw3(draw);
+    draw.model.assign(3, slant);
+    draw.model[1][12] = .01f;
+    for (U i = 0; i < movers; ++i) b.draw3(draw);
+    b.overlay_step({});
+    regions::Producers data;
+    const auto desc = b.finish();
+    data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+    return regions::FrameContext(desc, settings, resources, data, footprint(data.view), true).active();
+  };
+  const U silhouette = covered(1, 0, false), rectangle = covered(65, 0, false);
+  EXPECT_LT(2 * silhouette, rectangle);
+  EXPECT_LT(rectangle, 32u * 16);
+  EXPECT_EQ(covered(64, 0, false), silhouette);
+  EXPECT_EQ(covered(64, 5, false), silhouette);  // held draws are never projected
+  EXPECT_EQ(covered(0, 64, true), silhouette);
+  EXPECT_EQ(covered(0, 65, true), 0u);           // no tile list: dense
 }
 
 // No estimate of mesh density decides a frame. CPU only: even a packed
@@ -1027,15 +1217,21 @@ struct Cut {
   bool recycle = false;
   U step = 3;
   U moving_frame = 0;
+  bool check_region = false;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
                   Cut cut = {}) {
-  const auto [restart, failed_step, moving] = cut;
+  const auto [restart, failed_step, moving, check_region] = cut;
   const bool edges_only = fault == Fault::Edge;
+  // How many views a stored retry carries (set from the first instance below): with ids asked, the pick is a
+  // Readback root whose last write lies in the unit's last segment (graph's L4), so the views judged after it share
+  // that segment and a cut there carries only the views judged before it (views_before_pick). Without ids each view
+  // keeps its own segment, and the retry carries every view before the one that overflowed.
+  U carried_views = failed_step;
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
-  const perf::w3d::Workload workload({.frames = 317});
+  const perf::w3d::Workload workload({.frames = check_region ? 417u : 317u});
   const auto bytes = workload.snapshot(moving ? moving : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
   if (moving) {
@@ -1064,7 +1260,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   } else {
     register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
   }
-  regions::register_composite(r);
+  regions::register_composite(r, regions::ViewReads::ActiveTiles);
   const auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
@@ -1151,6 +1347,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
+      if (check_region) {
+        const auto& u = inst.instance->units.front();
+        const auto r = frame->middle_bounds();
+        const auto active = std::uint64_t(r.x1 - r.x0) * (r.y1 - r.y0);
+        ASSERT_GT(active, 0u);
+        ASSERT_LT(active, 3840u * 2160);
+        ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), 6);
+        std::cout << "4K view frame=" << moving << " rect=" << r.x0 << "," << r.y0 << " to "
+                  << r.x1 << "," << r.y1 << " active_pixels=" << active
+                  << " active_tiles=" << frame->active() << "\n";
+        continue;
+      }
       if (moving) {
         if (!apple) continue;
         const auto& old = inst.instance->units.front();
@@ -1220,17 +1428,32 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       continue;
     }
     if (!failed_step || (!restart && failed_step == 3)) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
+    if (moving && restart) {
+      ASSERT_TRUE(frame->local());
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc));
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc, true));
+      auto off = ctx;
+      off.reuse_scratch = false;
+      auto staged = instantiate(off);
+      ASSERT_TRUE(staged.instance) << staged.error;
+      const auto& unit = staged.instance->units.front();
+      ASSERT_EQ(unit.needed.size(), 8u);
+      for (const auto& in : unit.needed) EXPECT_EQ(in.verdict, NeededInput::Verdict::NotRecycled);
+    }
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
     auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
     ASSERT_TRUE(a.frame) << a.what;
+    const U before_pick = edges_only ? 8 : views_before_pick(*inst.instance, *ctx.plan);
+    carried_views = std::min(failed_step, before_pick);
     Pools pools{fault, failed_step, restart};
+    pools.carried = carried_views;
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
       const auto& u = instance.units.front();
-      const U prefix = replay && !restart ? failed_step : 0;
+      const U prefix = replay && !restart ? carried_views : 0;
       ASSERT_EQ(u.judged.size(), 8 - prefix);
       if (replay) {
         ASSERT_EQ(u.continues, 0u);
@@ -1242,20 +1465,23 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       regions::CounterScope charging(&attempt);
       ASSERT_TRUE(prepare(instance, 0, *a.frame, ctx, &why)) << why;
       const auto& view = frame->producers.view->view3d;
-      // The stored path retains three views. Recycled views restart at
-      // zero, but carry the opening IDs if their segment succeeded.
+      // The stored path retains the views before the cut that are judged
+      // before the pick (carried_views). Recycled views restart at zero,
+      // but carry view 0's opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
-                (edges_only || (replay && failed_step > 0) ? 0 : sizeof(U) * view.entities.size()));
+                (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
-      // With IDs, the retry can carry the opening pick and lose its IDs
-      // demand. Without IDs the composite's stream signature is unchanged.
+      // With IDs the pick is never carried (a Readback root is not kept):
+      // each attempt writes it again, from view 0's IDs, carried or not.
+      // Without IDs the composite's stream signature is unchanged.
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+      EXPECT_EQ(attempt.restricted_views, moving && restart ? 6u : 0u);
 
       // The retry may record the same geometry without preparing it again.
       // Count actual calls including the single batched draw of all glyphs.
@@ -1275,7 +1501,10 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
         ASSERT_NO_FATAL_FAILURE(check_recycled(instance, *ctx.plan));
         if (replay && !edges_only) {
           // Step zero's view IDs and the final pick are separate products.
-          // The pick is written *after* the first view's verdict.
+          // The pick is written *after* the first view's verdict. A Readback
+          // root is never kept, so no retry carries it: the first fold step
+          // runs again and reads view 0's ids, carried once view 0's segment
+          // completed (any cut after step 0).
           const auto& picture = ctx.plan->nodes[ctx.plan->picture];
           const auto view_ids = ctx.plan->nodes[picture.wiring[0][0].node].ids;
           const auto pick = picture.ids;
@@ -1298,13 +1527,13 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
               if (slot.index == *view_ids) {
                 ++read;
                 EXPECT_EQ(use.access, gpu::Access::Read);
-                EXPECT_EQ(u.graph.slots[use.slot].carried, failed_step == 1);
+                EXPECT_EQ(u.graph.slots[use.slot].carried, failed_step >= 1 && before_pick >= 1);
               }
               if (slot.index == *pick && use.access != gpu::Access::Read) ++written;
             }
           }
-          EXPECT_EQ(carried_pick, U(failed_step >= 2));
-          EXPECT_EQ(read > 0, failed_step < 2);
+          EXPECT_EQ(carried_pick, 0u);
+          EXPECT_GT(read, 0u);
           EXPECT_EQ(written, read);
         }
       } else {
@@ -1355,6 +1584,10 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   check_replay(Fault::NodeAndEdge);
 }
 
+TEST(View3dRecord, OnlyPrivateMiddlesGetAGrantIncludingOnQueueReplay) {
+  check_replay(Fault::Queue, Schedule::Default, false, {true, 0, 17});
+}
+
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
   check_replay(Fault::Edge);
 }
@@ -1382,7 +1615,10 @@ TEST(View3dRecord, RecycleOnlyAfterTheFinalBandAndRestartEveryOverflowFromZero) 
 TEST(View3dRecord, StoredRetryKeepsExactlyThePrefixAtEveryCut) {
   for (U k = 0; k < 8; ++k) {
     SCOPED_TRACE(k);
+    // With a pick: at most view 0 is carried (check_replay's carried_views).
     ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Tight, false, {false, k}));
+    // Without one (a delivery frame asks no ids): every view before the cut is carried.
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Edge, Schedule::Tight, false, {false, k}));
   }
 }
 
@@ -1390,6 +1626,11 @@ TEST(View3dRecord, ColdRetryAndReadmissionAtZeroCutHaveTheSameLayout) {
   for (U frame : {195u, 196u, 197u, 198u})
     for (bool recycle : {false, true})
       ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {recycle, 0, frame}));
+}
+
+TEST(View3dRecord, PairedPositionsActuallyGrantSixScissorsAtNativeExtent) {
+  for (U frame : {317u, 321u})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {true, 0, frame, true}));
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
@@ -1400,6 +1641,103 @@ TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
 TEST(View3dRecord, SplitResolveKeepsOneVerdictAndReplaysOnlyFiveViews) {
   check_replay(Fault::NodeAndEdge, Schedule::Tight);
   check_replay(Fault::Edge, Schedule::Tight);
+}
+
+// A pick is a Readback root, and a Readback root's last write lies in its unit's last segment (graph's L4). The
+// composite writes the pick at its first fold step, right after view 0, so views 1..n-1 are judged together in the
+// last segment. A segment's judges report at most kMaxCapacitiesPerSegment distinct capacities, else the frame is
+// refused. Capacity ids are interned by (kind, implementation, role, preset), with no step, so the merged segment
+// holds one view's capacities however many views it judges. Swept over shutter step counts (the builtin presets ask
+// for 1, the W3d package for 8, and no preset field bounds it), both view storages and both classes. Pinned at 6.
+TEST(View3dRecord, APicksMergedViewsStayWithinTheJudgesCapacityLimit) {
+  std::size_t most = 0, merged = 0;
+  for (U steps : {1u, 2u, 4u, 8u, 16u, 64u}) {
+    SCOPED_TRACE(steps);
+    const perf::w3d::Workload workload({.frames = 317, .steps = steps});
+    const auto bytes = workload.snapshot(17);
+    std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
+    snap->overlay->steps.resize(1);
+    snap->overlay->steps.front()->draws.clear();
+    flatbuffers::FlatBufferBuilder fb;
+    fb.ForceDefaults(true);
+    fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
+    ir::Diagnostics diagnostics;
+    auto desc = scene::describe_snapshot({fb.GetBufferPointer(), fb.GetSize()}, diagnostics);
+    ASSERT_TRUE(desc);
+    const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> {
+      return workload.resources().at(h);
+    };
+    for (auto storage : {ViewStorage::Stored, ViewStorage::Recyclable}) {
+      Registry r;
+      register_today_kinds(r);
+      register_engine_forms(r);
+      register_graph_tuning(r);
+      register_view3d(r, storage);
+      regions::register_composite(r);
+      const auto registry = r.freeze();
+      auto preset = builtin_preset("preview", *registry);
+      ASSERT_TRUE(preset);
+      auto& settings = *preset->settings;
+      settings.output_width = 320;
+      settings.output_height = 180;
+      settings.shutter_steps = steps;
+      settings.view_transform = "AgX";
+      const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = true});
+      ASSERT_TRUE(built.graph) << built.errors.front().to_string();
+      const auto canon = canonical(*built.graph);
+      for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+        auto trace = gpu::trace::TraceDevice::create(cls);
+        auto& d = trace->device();
+        TestStore cache(d);
+        ShapeCache shapes;
+        regions::WorkerScope scope(nullptr, &shapes);
+        regions::Producers data;
+        data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+        const regions::FrameContext frame(desc, settings, resources, std::move(data));
+        std::string why;
+        auto resolved = resolve_preset(*preset, *registry, cls, d.facts(), &why);
+        ASSERT_TRUE(resolved) << why;
+        const auto plan = lower(canon.shape, *resolved, *registry);
+        ASSERT_TRUE(plan.plan) << plan.error;
+        LocalResolver resolver(d, d.derivedBudget());
+        resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+        InstanceContext ctx;
+        ctx.graph = &*built.graph;
+        ctx.canonical = &canon;
+        ctx.plan = plan.plan.get();
+        ctx.registry = registry;
+        ctx.preset = &*resolved;
+        ctx.resolver = &resolver;
+        ctx.device = &d;
+        ctx.frame = frame.context();
+        ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+        ASSERT_TRUE(ctx.pipelines) << why;
+        const auto inst = instantiate(ctx);
+        ASSERT_TRUE(inst.instance) << inst.error;
+        ASSERT_EQ(inst.instance->units.size(), 1u);
+        const auto& u = inst.instance->units.front();
+        ASSERT_EQ(u.judged.size(), steps);
+        // The rule: no segment ends after the pick's last write, so every view after view 0 is judged in the last.
+        const U last = U(u.graph.segments.size() - 1);
+        const auto before = judged_before_pick(*inst.instance, *ctx.plan);
+        for (std::size_t i = 0; i < u.judged.size(); ++i)
+          if (!before[i]) EXPECT_EQ(u.judged[i].segment, last) << "judged " << i;
+        merged = std::max<std::size_t>(merged, std::ranges::count(before, false));
+        for (const auto& j : u.judged) {
+          std::set<U> caps;
+          for (const auto& k : u.judged)
+            if (k.segment == j.segment)
+              caps.insert(inst.instance->works[k.work].capacities.begin(), inst.instance->works[k.work].capacities.end());
+          EXPECT_LE(caps.size(), kMaxCapacitiesPerSegment);
+          most = std::max(most, caps.size());
+        }
+      }
+    }
+  }
+  std::cout << "pick frames: at most " << most << " distinct capacities in a judged segment, of "
+            << kMaxCapacitiesPerSegment << ", with up to " << merged << " views judged in the last segment\n";
+  EXPECT_GT(merged, 8u);  // the sweep reached a segment judging many views
+  EXPECT_EQ(most, 6u);
 }
 
 TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {

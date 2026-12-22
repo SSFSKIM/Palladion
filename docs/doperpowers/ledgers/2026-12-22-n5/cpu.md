@@ -1,0 +1,120 @@
+# N5 P — CPU coverage and edit wait
+
+Contract: [N5 P, X1 and X2](../../specs/2026-12-22-c12-n5-2d-function-design.md).
+Sources: spike A §16, `spike/tier0-native-cpux` (grid 10, 64 lanes); N3's frame-data rule at
+`e7558ebbc`; N1's `scene/compose.h`. P does not register a node or select a preset. G does.
+
+## The worker boundary
+
+- Hold one `CpuFrame` per overlay node with its pinned N1 description and synchronous package
+  byte lookup. Call `sizes(i, worker)` on a miss for **description step** i, not the expanded
+  shutter index. No step waits for an earlier step. Attempts share the result through a per-step
+  once cell. No attempt, position, loop callback or worker storage goes into that result.
+- A `CpuExecutor` belongs to one executing worker, never to the frame. The default joins no
+  extra threads. Size a private team explicitly when assigning several cores to one frame;
+  avoid one full team per pool worker. `bytes()` is the exact index/records/paint stream size;
+  `retained_bytes()` charges retained allocations and frame metadata, not the separately pinned
+  N1 package or worker scratch. `prepared(i).copy_to` needs no worker lease and writes those ranges once in CPU preparation; a zero
+  count leaves even a nonempty sentinel alone. `finish()` uses F's CPU replay from the very same
+  bytes and finishes to Y5 plus point-zero entity ids; the deep fallback needs no GPU.
+- The paint table follows the snapshot's composed draws. Drop strokes which disappear under
+  `composed_shows` before indexing. A zero-opacity draw that is present still has its slot.
+  Keep view-group stroke width and the scene-unit seam test separate from the device transform.
+  Borrow generated fills, decode PathData resources per distinct hash, and expand strokes with
+  `stroke_draw`. Validate the values before fixed conversion; a valid hash is not a range check.
+
+## What changed for small shapes
+
+Geometry and bin temporaries belong to workers rather than every draw. A draw keeps only its
+contiguous in-list segments and the entries the band scatter reads. Chunked paint-order scatter,
+cost buckets over busy tiles, a short-row column mask, a long-row active list and 64 int32
+AVX2/NEON lanes retain the prototype's arithmetic. Wide edges use exact int64. Construct X2 records
+as each tile is swept, without a second format and payload walk. The table stores relative offsets;
+pack worker runs into one exact-size region in deterministic tile order, parallel by band for large
+regions. The clip, opaque cut, pre-correction winding term and rank keys precede publication.
+
+## Checks and cost protocol
+
+`n5-cpu-corpus` is untimed. Compare every PDL frame at scales 1 and 2 on one and four workers:
+canonical records of all tiles, all keys, every Y5 word and entity. The sample includes the four
+FD15 files, F-lanes, W-math, W-illus-flat, S-60k and their motion and paint variants. PDL has a
+top-left origin; N1 has a centred, Y-up frame. The test converts translation through N1's float
+storage and gives that representable transform to *all* arms. Colour and opacity come directly
+from the PDL tables. These are not hashes of unconverted PDL translations.
+
+`n5-cpu-cost` runs only in a quiet booking. Regenerate its input manifest with
+`cpp/render/coverage2d/tests/cpu_inputs.sh DATA` on a checkout with the spike objects; the gate
+checkout has neither the spike nor Git. Only an explicit target stages or builds prototype code.
+With the input files staged, `pld-n5-cpu-bench check DATA` exercises both scales and both frames
+without timing. The timed form runs under `tools/measure`:
+
+1. Three workloads, frames zero and middle, both scales, one worker then hardware width.
+   Warm each arm, compare all Y5 and id words for P, then run four AB/BA pairs. A = b083dec1b
+   render-to-kept plus emit with just the [closed-bin correction](../../../../cpp/render/coverage2d/tests/cpu_closed.patch).
+   B = whole fresh P `sizes`, including N1 preparation and X2 keys. No clock includes the oracle,
+   correctness checks, upload or final composite. Keep all four per-frame deltas and their range.
+2. At every invocation hash the emitted records, not scratch. Convert the prototype's combined
+   count/flag word and absolute chunk pointers to X2 outside timing. BLAKE3 input is raster-order
+   (u64 expanded word count, canonical u32 words), little endian, including empty tiles. P keys
+   are checked separately. An unpaired frame-zero control runs untouched b083dec1b after warm-up
+   against the six pre-correction oracle hashes at a329722fb. A single control time cannot resolve
+   changes within the paired spread.
+3. Leave time for b083dec1b's 2 ms spin before P. Log load at both ends and reject other CPU
+   work by busy-minus-process CPU seconds at preflight, per block and per workload (Linux 0.25
+   core, macOS 1.5 including §16's measured service load; 50 ms slack for tick quantization).
+   No results printed on a failed hash or guard.
+4. A separate pass, with its own competition check, measures phases and p99/max busy-tile tasks with their row-major tile
+   ids. After the phases it recomputes the busy tiles' keys
+   on the same schedule and compares them (`key_replay_ns`): wall time over lists already in
+   memory, with the opaque-cut scan and the compare, without empty tiles or the frame seed. It is
+   not what the tile work would save without keys.
+   **The whole synchronous sizes duration is the uninterrupted wait**, not the time of a
+   tile. The loop's proposed edit reserve avoids repeated waits once an edit is live, but the
+   first edit can arrive behind already-running masters. Decide from the whole-call maxima whether
+   it needs a smaller unit of work. Do not call the loop from inside the once cell.
+
+## Small frames
+
+**Measured, L4 host CPU, `c92665a63`** (run `20261222-012130-advisor-635-gate-c92665a-40551`,
+medians against the closed-bin prototype): W-illus-flat +0.3 to +0.8% on one thread and −7 to −9%
+on 16; S-60k −1 to +2% and −2 to −5%; **W-math +24 to +30% and +25 to +80%**. Key replay is 2 to 9%
+of the whole. The longest one-thread `sizes` is 756 ms (S-60k, 4K).
+
+**Cause.** At frame 0, 2,254 of W-math's 2,337 draws are clear (objects not yet shown) and hold
+99% of its path points. P validated every one of those paths. The rest was per-tile and per-phase
+work that does not shrink with the picture. Now:
+
+* a clear draw's path is not read, decoded or checked; its paint slot stays;
+* an empty tile's key is the frame seed plus a term of its position alone (X2's terms add), so an
+  executor keeps those terms for its last frame size;
+* lists run on the calling thread below 4,096 entries, and packing visits busy tiles only;
+* `tier0::ThreadPool` returns when the workers that joined are done. It used to wait for every
+  sleeper to wake and check out of each call.
+
+**Rough, a shared engineering host** (`pld-n5-cpu-bench loop`: alternating laps in one pinned
+process, no guard; for direction, not a result): W-math on one thread is 1.00 to 1.01 of the
+prototype at both frames and scales. On 16 threads it is 1.22 to 1.43, 0.06 to 0.13 ms a frame.
+That remainder is mostly wake-up: the prototype's team spins for 2 ms after each call, which P does
+not copy because it takes cores from other loop workers. Eight workers are within about 0.03 to
+0.07 ms of 16 there, so a small frame gains little from a wide team.
+
+## Keys, and the case for reuse
+
+`CpuFrame(..., Keys::Skip)` writes no tile key. Only a later lookup needs one, and the first cost
+run put them at 3 to 7% of coverage. A step built that way answers false to `keyed()`: all its keys
+are zero, and `rebase()` treats an all-zero key as proving nothing, so two such steps never match.
+The default still writes them. `n5-cpu-cost` pairs the two in rows of their own (`keyed_ns`,
+`keyless_ns`).
+
+`n5-cpu-pairs` answers whether tile reuse is worth building on the CPU. It opens the packages of
+three animated videos and one illustration, describes frames i−1 and i as the loop would (strokes,
+resources, one shutter step, 1080p), and builds i on one thread after i−1. The frames are the
+median and 90th percentile by `segments × tiles` among those that differ from the one before.
+
+* `check` runs first: keys, records, Y5 and ids of both frames equal F's, reached through the
+  snapshot and the display list. All 14 frames passed on x86.
+* The packages carry the schema of the engine that opens them. For schema 36 all four were built
+  anew with their `scene.py --build` (`perf/c11/library`); the seven pairs passed again on x86.
+* `same_key_tile_ns / tile_sum_ns` is the share of tile time in tiles whose key the frame before
+  already holds. It bounds the saving. A hit still pays for geometry, lists, its key and a copy.
+* `whole_frame_same=1` marks a frame where every key matches, so one lookup could serve it all.

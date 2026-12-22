@@ -263,6 +263,30 @@ TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {
   EXPECT_FALSE(fs::exists(out));
 }
 
+TEST(Jobs, TheStoryboardNamesTheFramesItsSheetsShow) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(90));
+  const fs::path out = daemon.dir / "scene.storyboard.md";
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateStoryboardRequestDirect(b, schema_id(), pkg.c_str(), out.c_str(), hash.c_str()));
+  const auto* r = daemon.call<W::StoryboardReply>("storyboard", b);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  ASSERT_GE(r->frames()->size(), 1u);
+  EXPECT_EQ(r->frames()->Get(r->frames()->size() - 1), 89);
+  std::ifstream f(out);
+  const std::string text(std::istreambuf_iterator<char>(f), {});
+  EXPECT_NE(text.find("| " + std::to_string(r->frames()->size()) + " | 89 |"), std::string::npos) << text;
+
+  // A sheet of named frames takes only the scene's.
+  const std::vector<std::int64_t> frames = {0, 90};
+  flatbuffers::FlatBufferBuilder s;
+  s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), 0, (daemon.dir / "sheet.png").c_str(), 12, 4, 480,
+                                       hash.c_str(), true, &frames, true, 1));
+  expect_refused([&] { daemon.call<W::SheetReply>("sheet", s); }, "90");
+  EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png"));
+}
+
 // A reused frame is another name of the frame it repeats; a frame listed twice is already that
 // file; and where no link can be made, the frame's own bytes are written in its place.
 TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {

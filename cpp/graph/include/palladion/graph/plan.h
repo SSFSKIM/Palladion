@@ -24,8 +24,10 @@
 // Fusion. The plan holds every match of a fused form where these, the shape's conditions, hold: every product it
 // elides has one read in the graph (through any port), is no root, is reached through no port with an offset (the
 // condition "is read by no other frame" in graph terms), and has a form with a rounding function; tuning `unfused` is
-// off; every module carries the noContract mark (checked by the registry); and the resolved group of each link's kind is
-// the one the fused form replaces. Matches are ordered longest first, then by the lexically first id, then by the chain
+// off; every module carries the noContract mark (checked by the registry); the resolved group of each link's kind is
+// the one the fused form replaces; and every input port a link needs absent has no product (ChainLink::absent). A match
+// whose fragment names no use of a present input from outside its chain is a refusal of the lowering, by name: the form
+// would ignore that input and report nothing. Matches are ordered longest first, then by the lexically first id, then by the chain
 // whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match
 // holds and each of whose products of `shared` storage the resolver said to keep (and none of whose products a retry
 // carries). With no product of `shared` storage in any match, that is a function of the shape.
@@ -211,9 +213,10 @@ struct Plan {
 
 /// The lowering's check of every declaration in `registry` on `cls`, without a graph: each implementation and fused
 /// form that runs on `cls`, its fragment made for a shape synthesized from its kinds' declarations (every input port
-/// present with one element of the port's declared type in the first form it reads, each parameter at its first
-/// value: an enumeration's first listed value, else zero) and checked as lowering checks a fragment's Costs and cut
-/// axes (a Calibrated Cost lacking its swept ranges or provisional figure, say). One line per refusal, naming the
+/// present with one element of the port's declared type in the first form it reads, but for a port a fused form's link
+/// needs absent; each parameter at its first value: an enumeration's first listed value, else zero) and checked as
+/// lowering checks a fragment's Costs and cut axes (a Calibrated Cost lacking its swept ranges or provisional figure,
+/// say) and, of a fused form, that it reads every input it is given. One line per refusal, naming the
 /// implementation; a fragment callback that throws is one too. It is the check a suite that owns a registry runs over
 /// that registry on both trace classes, so a declaration lowering would refuse fails a test before any production
 /// lowering meets it. The known cases are the graph plan suite (plan_test: the test kinds) and graph-check (the check

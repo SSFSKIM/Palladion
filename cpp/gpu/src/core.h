@@ -168,6 +168,7 @@ struct ReclaimStats {
 //  - the delivering thread's account: from a submission's end reaching the core (Core::backendFinished) to its
 //    delivery, the delay serial order adds (an earlier submission's hook still running), and the hooks' own time;
 //  - admissions, and those that said "wait".
+inline constexpr size_t kMemKinds = 9;  // MemKind's values, below
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
@@ -181,6 +182,9 @@ struct Instruments {
     // such a call, those that waited again with no batch scheduled (the calls a targeted filter could spare); and the
     // batches scheduled.
     uint64_t ticketCalls = 0, waitsNothingScheduled = 0, batches = 0;
+    // Placements of a frame admitted without loans (Reservation::noLoan) that waited or scheduled a batch where a
+    // larger idle chunk would have been lent: what binding the rule for the frame's life costs.
+    uint64_t loansDeclined = 0;
     // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
     // what a hold's work grows with, beyond what its call touches.
     uint64_t walkVisits = 0;
@@ -188,6 +192,12 @@ struct Instruments {
     uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock, waited for
     uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock (timed arm)
     bool holdsTimed = false;                             // whether holds are being timed now (timeLockHolds)
+    // The device's own memory calls to its backend, by MemKind: allocations made (bytes and textures), and frees the
+    // backend answered as done (once for an allocation: a free a submission holds counts when it is asked again and
+    // answered 0). Of the frees, those made on a thread other than a device's own reclaim thread: an explicit
+    // Device::reclaim, or a device closing. A test's direct call to the backend is not counted.
+    uint64_t backendAllocs[kMemKinds] = {}, backendFrees[kMemKinds] = {};
+    uint64_t backendFreesOffReclaimThread = 0;
 };
 Instruments instruments();
 void resetInstruments();
@@ -210,7 +220,13 @@ struct ResidencyStats {
 // What a backend provides
 // ---------------------------------------------------------------------------------------------------------------------
 
-enum class MemKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface };
+// ResidentIndex: a resident byte range allocated ResidentUsage::Index (gpu.h): a buffer of its own, which the Vulkan
+// backend makes with index usage; in every other way Resident's.
+enum class MemKind : uint8_t {
+    Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex
+};
+static_assert(size_t(MemKind::ResidentIndex) + 1 == kMemKinds);
+constexpr bool residentKind(MemKind k) { return k == MemKind::Resident || k == MemKind::ResidentIndex; }
 const char* memKindName(MemKind);
 
 // The frame pool's one decision (gpu.h, "Release", "Room"): a pure function of one root's pool and one whole request,
@@ -826,6 +842,10 @@ public:
     virtual void draw(Pipeline&, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) = 0;
     virtual void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
                               uint64_t offset) = 0;
+    // `count` uint32 indices at `offset` bytes into `indices` (its buffer, offset and extent as the core resolved them:
+    // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
+    virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
+                             uint32_t count, uint32_t instances) = 0;
     virtual void* native() = 0;  // the open Native pass's encoder or command buffer
     virtual void close() = 0;    // the open pass ends
     virtual void end() = 0;      // the list ends: every pass recorded

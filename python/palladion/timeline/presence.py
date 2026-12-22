@@ -1734,7 +1734,7 @@ class PresenceMixin:
             form = (f"`mob.f(...)` in place of `mob.always.f(...)`, and `other` in place of `other.live` (mob being "
                     f"{_name(holder)}, other being {other})")
         else:
-            what = "time" if leaf.op == Op.Time else "a runtime input"
+            what = "time"
             form = "a number in place of the expression"
         verb = "reads" if role == "read" else "morphs from"
         raise ReadRefused(
@@ -1914,12 +1914,12 @@ def _own_layout(top: Node, poses) -> tuple | None:
 
 
 def _varies(e, memo: dict):
-    """The leaf of `e` that changes over the timeline: time, a runtime input, or a read of a
+    """The leaf of `e` that changes over the timeline: time, or a read of a
     node that changes (`_changes`); None where `e` answers one value throughout."""
     from palladion.expr import Op, leaves
 
     for x in leaves(e):
-        if x.op in (Op.Time, Op.RuntimeInput) or (x.op == Op.Read and _changes(x.owner, memo)):
+        if x.op == Op.Time or (x.op == Op.Read and _changes(x.owner, memo)):
             return x
     return None
 
@@ -1972,14 +1972,9 @@ def _reads_in_scene(root: Node, extra) -> list:
 def _stated_exprs(n: Node) -> list:
     """The expressions `n` holds as authored values: its properties' bases, and its
     geometry's (an expression path's points, a vector's components)."""
-    from palladion.core.nodes import Prop
     from palladion.expr import Expr
 
-    exprs = []
-    for name in dir(type(n)):
-        if isinstance(getattr(type(n), name, None), Prop):
-            v = n.base(name)
-            exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    exprs = [x for _, es in n.authored_exprs() for x in es]
     for attr in ("points", "components"):
         v = getattr(n, attr, None)
         if isinstance(v, tuple):

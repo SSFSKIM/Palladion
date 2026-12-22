@@ -184,6 +184,9 @@ class JobQueue {
  private:
   enum class State { Idle, Announcing, Running, HandingOff, Stopped };
   JobEvent run_job(QueuedJob& job);
+  // The running job will not return in time (JobRequest::hung): answered for it, once, and the
+  // queue stops. Its own result, should it return after all, is dropped.
+  void hung(std::uint64_t conn, std::uint64_t request, std::string message);
   void run_session(QueuedJob job);
   void join_finished_locked();
 
@@ -195,6 +198,7 @@ class JobQueue {
   std::deque<JobEvent> events_;
   State state_ = State::Idle;
   bool stop_ = false;
+  bool hung_ = false;
   // Session jobs: their threads, whether each has returned, and how many are parked.
   struct SessionThread {
     std::thread thread;

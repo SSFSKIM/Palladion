@@ -156,6 +156,9 @@ def run(
         if b.status == EXIT_OK and b.package is None:
             return log.stop(f"build {len(log.builds)} exited 0 with no package of its own: the script did not reach "
                             "palladion.run")
+        if b.status == EXIT_OK and b.unbound:  # the runner's --rehearse: silence over estimated words
+            return log.stop(f"build {len(log.builds)} is a rehearsal, whose speech is estimated: run the script "
+                            "without --rehearse; nothing was spent on it", b.unbound)
         try:
             drift.check(current, complete=b.complete)
         except MaterializerError as e:

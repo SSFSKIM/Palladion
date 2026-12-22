@@ -11,6 +11,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_regions_check_shaders.h"
 
 namespace palladion::render::regions {
@@ -38,11 +39,15 @@ static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(Capt
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
+  bool stale = false;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
          OverlaySource source)
-      : CompositeFrame(d, s, [&](size_t i, U k) {
-          const U x = U(d.scene3->draws[i].model[k][12]);
-          return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
+      : CompositeFrame(d, s, [&](size_t i, Region& out) {
+          for (const auto& model : d.scene3->draws[i].model) {
+            const U x = U(model[12]);
+            out.push_back(shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19});
+          }
+          return true;
         }, local, source), desc(d) {}
 };
 
@@ -89,7 +94,8 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
-      const U x = U(draw.model[c.nodes[0]->params[2].u][12]);
+      const bool stale = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).stale;
+      const U x = U(draw.model[c.nodes[0]->params[2].u][12]) | U(stale) << 31;
       emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
                     e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
@@ -111,12 +117,14 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
 struct Output {
   std::vector<std::array<float, 4>> picture;
   std::vector<U> ids;
+  A uploaded = 0;
 };
 
 struct Runner {
   gpu::Device& device;
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
+  bool stale = false;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
@@ -132,6 +140,7 @@ struct Runner {
     s.output_height = height;
     s.view_transform = std::move(view);
     Inputs data(d, s, local, shrink, source);
+    data.stale = stale;
     EXPECT_EQ(data.local(), local && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
@@ -168,7 +177,12 @@ struct Runner {
     }
     auto a = device.admit(device.frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+    {
+      ProducerCounts counts;
+      CounterScope scope(&counts);
+      ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+      result.uploaded = counts.composite_stream_bytes;
+    }
     auto rec = device.record(a.frame, unit.graph, unit.bindings, unit.labels);
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
     ASSERT_TRUE(record(*inst.instance, 0, *rec, device, ctx, &why)) << why;
@@ -241,12 +255,32 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   return builder.finish();
 }
 
-void setup(Runner& runner) {
+void setup(Runner& runner, bool full_table = false) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_composite(r);
+  if (full_table) {
+    Registry source = r;
+    register_composite(source);
+    for (auto form : {kPicture, kOverlay, kPicking}) ASSERT_TRUE(r.add_form(*source.form(form)));
+    auto control = *source.implementation("engine.composite", "motion.composite");
+    control.id = "check.composite.full_table";
+    // Size the colour stream as for a view. The graph, bindings, upload
+    // and shader still receive the original overlay-only frame.
+    control.exec.sizes = [size = control.exec.sizes](SizeContext c) {
+      Node node = *c.nodes.front();
+      node.inputs[0] = {Input::of({0})};
+      const Node* nodes[]{&node};
+      c.nodes = nodes;
+      return size(c);
+    };
+    std::string why;
+    ASSERT_TRUE(r.add_implementation(control, &why)) << why;
+    for (auto cls : control.classes) ASSERT_TRUE(r.prefer(control.kind, cls, {control.id}, &why)) << why;
+  } else {
+    register_composite(r);
+  }
   Component sink;
   sink.name = "pixels";
   sink.kind = gpu::SlotKind::Bytes;
@@ -296,6 +330,24 @@ TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// A granted view may leave `edge` unwritten outside what the fold reads. If the fold ever read there, the
+// word must cost a wrong pixel at worst, never an address: an index past the store reads as no edge.
+TEST(RegionsGpu, AStaleEdgeIndexNeverBecomesAnAddress) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  const auto scene = scene_for(8, true, true, 42);
+  Output clean, stale;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, clean));
+  runner.stale = true;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, stale));
+  EXPECT_EQ(clean.ids, stale.ids);
+  EXPECT_EQ(std::memcmp(clean.picture.data(), stale.picture.data(), width * height * 16), 0);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
@@ -332,6 +384,32 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   EXPECT_EQ(bg.picture[0], (std::array<float, 4>{65504, -65504, 0, 1}));
   EXPECT_EQ(bg.ids[0], 0u);
   ASSERT_NO_FATAL_FAILURE(sliced(*blank, 8, "unregistered", bg, 7, true, true));
+  // Overlay-only AgX, both one contribution and a change of overlay
+  // mid-shutter. Compare with the former full-table upload on this device.
+  Runner with_table{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(with_table, true));
+  for (U steps : {1u, 8u}) {
+    scene::DescriptionBuilder builder;
+    builder.view(background);
+    for (U k = 0; k < steps; ++k) {
+      scene::Draw2 draw;
+      draw.entity = 43;
+      draw.color = {0, 0, 1, 1};
+      draw.transform = {1, 0, 0, 1, 0, 0};
+      draw.opacity = k >= 4 ? 1.f : .25f;
+      builder.overlay_step({draw});
+    }
+    const auto ink = builder.finish();
+    Output before, after;
+    ASSERT_NO_FATAL_FAILURE(with_table.run(*ink, steps, "AgX", false, false, true, before));
+    ASSERT_NO_FATAL_FAILURE(runner.run(*ink, steps, "AgX", false, false, true, after));
+    EXPECT_GT(before.uploaded, after.uploaded);
+    EXPECT_EQ(after.uploaded, 20u);
+    EXPECT_EQ(after.ids[4], 43u);
+    EXPECT_EQ(after.ids[3], 0u);
+    EXPECT_EQ(before.ids, after.ids);
+    EXPECT_EQ(std::memcmp(before.picture.data(), after.picture.data(), width * height * 16), 0);
+  }
   for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
     float once = 0;
     for (auto [n, moving, split] : {std::tuple{1u, false, false}, {8u, false, false}, {8u, true, false}, {8u, true, true}}) {

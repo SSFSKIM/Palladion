@@ -31,7 +31,6 @@ enum : std::uint16_t {
 constexpr LowerRow kRows[] = {
     {ExprOp::Const, "Const", T::Const, F::Leaf, 0, "aux[slot]", "hoisted: read from the constant buffer"},
     {ExprOp::Time, "Time", T::Leaf, F::Leaf, 0, "leaves[base + slot]", "a leaf value of the step"},
-    {ExprOp::RuntimeInput, "RuntimeInput", T::Leaf, F::Leaf, 0, "leaves[base + slot]", "a leaf value of the step"},
     {ExprOp::Param, "Param", T::Param, F::Leaf, 0, "u, v", "the sample's parameter, tangent seeded"},
     {ExprOp::Add, "Add", op_tape(ExprOp::Add), F::Core, OpFAdd, "+", ""},
     {ExprOp::Sub, "Sub", op_tape(ExprOp::Sub), F::Core, OpFSub, "-", ""},
@@ -109,7 +108,6 @@ std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
   switch (n.op) {
     case ExprOp::Const:
     case ExprOp::Time:
-    case ExprOp::RuntimeInput:
     case ExprOp::Read:
     case ExprOp::LoopIndex:
     case ExprOp::Floor:
@@ -229,11 +227,8 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     return std::nullopt;
   }
   const auto& nodes = graph.nodes;
-  std::uint32_t inputs = 0;
-  for (const eval::ExprNode& n : nodes)
-    if (n.op == ExprOp::RuntimeInput) inputs = std::max(inputs, n.index + 1);
   Lowered out;
-  Analysis a{graph, eval::validate(graph, inputs, error), {}, {}, out, error};
+  Analysis a{graph, eval::validate(graph, error), {}, {}, out, error};
   if (a.facts.empty() && !nodes.empty()) return std::nullopt;
 
   // The live part: what the outputs reach.
@@ -309,11 +304,11 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
   if (!a.instantiate(0)) return std::nullopt;
   a.tangents(0);
 
-  // Leaves (every Time, RuntimeInput and Read node of the graph, live or not:
+  // Leaves (every Time and Read node of the graph, live or not:
   // KernelGeometry's leaf_count is a function of the kernel) and constants (live ones).
   // A read of another node (C3 AD6) is supplied per step exactly as time is.
   auto leaf = [](const eval::ExprNode& n) {
-    return n.op == ExprOp::Time || n.op == ExprOp::RuntimeInput || n.op == ExprOp::Read;
+    return n.op == ExprOp::Time || n.op == ExprOp::Read;
   };
   out.leaf_slot.assign(nodes.size(), kNone);
   for (std::uint32_t i = 0; i < nodes.size(); ++i)

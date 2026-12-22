@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import palladion as P
-from palladion import runner
+from palladion import expr as X, runner
 from palladion.ir import container, schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
@@ -176,11 +176,9 @@ def test_cold_write_then_same_package_from_the_lock(project, runtime, pld_ir, mo
     assert build("again") == cold
 
 
-def test_a_runtime_input_cannot_be_the_source_of_a_locked_path(project):
-    scene = P.Scene(fps=30)
-    x = scene.core.runtime_input("weight")
-    with pytest.raises(DiagnosticError, match="RUNTIME_INPUT_IN_BAKED_SINK"):
-        P.MathTex(2 * x, engine="tex")
+def test_an_expression_cannot_be_the_source_of_a_locked_path(project):
+    with pytest.raises(TypeError, match="takes one or more TeX strings"):
+        P.MathTex(2 * X.time(), engine="tex")
 
 
 def test_refuse_materialization_when_scene_has_selected_a_different_lock(project, monkeypatch):
@@ -258,6 +256,33 @@ def test_play_of_one_external_part_compiles_without_a_preceding_size_read(projec
     scene.play(P.Write(eq[1]))
     scene.wait(.1)
     _built(project, scene, "part", pld_ir)
+
+
+PART_PLAYS = {
+    "write": lambda s, eq: s.play(P.Write(eq[1])),
+    "beside another": lambda s, eq: s.play(P.FadeIn(eq[1]), P.FadeIn(P.Square(key="other"))),
+    "in a group": lambda s, eq: s.play(P.FadeIn(P.VGroup(eq[1], P.Square(key="other")))),
+    "faded out": lambda s, eq: (s.add(eq), s.play(P.FadeOut(eq[1]))),
+    "transformed": lambda s, eq: (s.add(eq), s.play(P.Transform(eq[0], P.Square(key="other")))),
+    "played twice": lambda s, eq: (s.play(P.Write(eq[1])), s.play(P.FadeOut(eq[1]))),
+}
+
+
+@pytest.mark.parametrize("form", PART_PLAYS)
+def test_a_play_of_an_uncompiled_part_asks_for_no_page(form, project, fake):
+    """What a play leaves is recorded when it is written; the page arrives at the build. (No TeX needed.)"""
+    scene, eq = P.Scene(fps=30), equation()
+    PART_PLAYS[form](scene, eq)
+    with pytest.raises(DiagnosticError, match="materialize_tex"):
+        eq[1].get_center()
+    assert not project[0].with_suffix(".lock").exists()
+
+
+def test_a_play_of_an_uncompiled_part_leaves_the_others_known(project, fake):
+    scene, eq, square = P.Scene(fps=30), equation(), P.Square(key="other")
+    scene.add(square)
+    scene.play(P.Write(eq[1]), square.animate.shift(P.UP))
+    assert tuple(square.get_center()) == (0., 1., 0.)
 
 
 def test_external_width_and_item_ink_in_em_match_the_native_example(project, tool):

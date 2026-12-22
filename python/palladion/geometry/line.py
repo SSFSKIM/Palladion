@@ -32,6 +32,7 @@ from palladion.core import Dash
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_view
+from palladion.mobject.plain_reads import for_decision
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.values import as_point, fold
@@ -104,8 +105,7 @@ class Line(TipableVMobject):
         if self.path_arc != 0 and (varies(buff) or varies(self.start) or varies(self.end)):
             refuse_varying(type(self).__name__, f"{type(self).__name__}'s ends are pulled in by `buff` along an arc "
                            "(`path_arc`) by proportion of its curves, as many as the buff and the arc's length "
-                           "decide, and here one varies: give a buff and ends that are numbers, or a straight line",
-                           buff, self.start, self.end)
+                           "decide, and here one varies: give a buff and ends that are numbers, or a straight line")
         length = self.get_length() if self.path_arc == 0 else self.get_arc_length()
         if varies(length) or varies(buff):
             # Ends or a buff that vary, on a straight line (one curve): Manim's partial
@@ -198,7 +198,7 @@ class Line(TipableVMobject):
         return start + distance * unit_vect
 
     def get_slope(self) -> float:
-        return float(np.tan(self.get_angle()))
+        return float(np.tan(for_decision(self.get_angle())))
 
     def set_angle(self, angle: float, about_point=None):
         if is_view(self):  # under `.animate` (a subclass delegating here): the view's own form

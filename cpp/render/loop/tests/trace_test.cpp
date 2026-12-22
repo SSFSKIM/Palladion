@@ -18,6 +18,9 @@
 #include <random>
 #include <set>
 #include <thread>
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 #include "frame_context.h"
 #include "palladion/render/loop/engine.h"
@@ -46,12 +49,63 @@ struct EngineTestPeer {
     x.flag = true;
     e.execSched(x);
   }
+  // The pool's tasks waiting for a thread: those that go first, and the rest.
+  static std::pair<std::size_t, std::size_t> queued(Engine& e) {
+    std::lock_guard l(e.pM_);
+    return {e.pq_[0].size(), e.pq_[1].size()};
+  }
   static std::string lastStageRefusal(const Engine& e) { return e.lastStageRefusal(); }
   static void callLastStageWaiter(Engine& e) { e.callLastStageWaiter(); }
   static std::uint64_t productTicketsOutstanding(const Engine& e) { return e.productTicketsOutstanding(); }
   static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
     e.onCommitChecked_ = std::move(f);
   }
+  // An engine without threads, its events, effects and tasks taken one at a time in a fixed order.
+  struct Sync {
+    Engine::ProductProbe probe{[](Key) {}, [](auto&&...) {}, [](const Event&) {}, {}};
+    std::unique_ptr<Engine> engine;
+    std::deque<Effect> pool, stream;
+    std::function<void(const Event&)> stepped;  // after each step of the core
+    Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
+    const Core& core() const { return engine->core_; }
+    void learn(const graph::CapacityId& id, std::uint64_t demand) { engine->learnCapacity(id, demand); }
+    void beforeProduct(std::function<void()> f) { probe.before = [f = std::move(f)](Key) { f(); }; }
+    void run(const Effect& x) {
+      if (x.lane == Lane::Stream) engine->execStream(*engine->streams_.at(x.stream), x);
+      else engine->execPool(x);
+    }
+    // next(), or what comes from outside it: a completion, or an event the device's own reclaim thread posts at any moment.
+    // False after ten seconds with neither.
+    bool go(gpu::trace::TraceDevice& td) {
+      for (int i = 0; i < 10'000; ++i) {
+        if (next() || td.complete()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      return false;
+    }
+    // One event or, when there is none, one task: false when neither is left, so only the GPU can go on.
+    bool next() {
+      Event ev;
+      if (engine->takePosted(ev)) {
+        engine->readCharge(ev);
+        engine->learnTiming(ev);
+        std::vector<Effect> out;
+        engine->core_.step(ev, out);
+        if (stepped) stepped(ev);
+        for (Effect& x : out)
+          if (x.lane == Lane::Scheduler) engine->execSched(x);
+          else (x.lane == Lane::Pool ? pool : stream).push_back(std::move(x));
+        engine->reclaim();
+        return true;
+      }
+      std::deque<Effect>& q = stream.empty() ? pool : stream;
+      if (q.empty()) return false;
+      const Effect x = std::move(q.front());
+      q.pop_front();
+      run(x);
+      return true;
+    }
+  };
 };
 namespace {
 
@@ -294,7 +348,8 @@ struct Rig {
   // `exec`: how the stand-in kinds are registered (a test wraps their calls).
   explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
                std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false,
-               std::optional<gpu::DeviceOptions> device = {}, const graph::test::ExecOptions& exec = {})
+               std::optional<gpu::DeviceOptions> device = {}, const graph::test::ExecOptions& exec = {},
+               std::uint64_t maxAllocation = 0)
       : w(true, gpu::DeviceClass::VulkanCore, exec) {
     if (derived || transferQueue || device) {
       gpu::DeviceOptions o = device.value_or(gpu::DeviceOptions{});
@@ -302,6 +357,7 @@ struct Rig {
       o.transferQueue = transferQueue || o.transferQueue;
       gpu::DeviceFacts f = gpu::trace::factsFor(w.cls);
       f.transferQueue = transferQueue;
+      if (maxAllocation) f.limits.maxSlotBytes = maxAllocation;
       w.td = gpu::trace::TraceDevice::create(w.cls, f, o);  // before anything is made on the default one
     }
     preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
@@ -847,6 +903,18 @@ TEST(TraceLoop, JointDevicePlacementEndsByName) {
   EXPECT_TRUE(r.w.td->submitted().empty());
 }
 
+// A frame of no products: the composite's background alone.
+graph::BuildResult loneComposite(const graph::RegistrySnapshot& s) {
+  graph::GraphBuilder b(s);
+  const std::array<float, 2> size{64, 64};
+  const graph::NodeRef comp =
+      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
+            {{graph::Input::absent()}, {graph::Input::absent()}});
+  b.picture(comp);
+  b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
+  return b.build();
+}
+
 // The lineage carried (gpu.h, the gate form): the device refuses every make, with nothing else held on the device. The
 // first call is refused and puts the device under pressure (Wait), the second makes a gated entry and is refused again
 // (Wait, handing back a lineage), and the third, presenting that lineage with nothing moved, gets the standing refusal:
@@ -863,17 +931,7 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
   };
   const std::vector<Site> sites = {
       {"product", Failure::Instantiation, {}, {}},
-      {"admission", Failure::Impossible, [](const graph::RegistrySnapshot& s) {
-         // A frame of no products: the composite's background alone.
-         graph::GraphBuilder b(s);
-         const std::array<float, 2> size{64, 64};
-         const graph::NodeRef comp =
-             b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
-                   {{graph::Input::absent()}, {graph::Input::absent()}});
-         b.picture(comp);
-         b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
-         return b.build();
-       }, {}},
+      {"admission", Failure::Impossible, loneComposite, {}},
       {"allocation", Failure::Impossible, {}, {RangeNeed{1, 1 << 20, false, true, 0}}},
   };
   for (const Site& site : sites) {
@@ -886,6 +944,64 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
         << site.name << ": " << r.failureText();
     EXPECT_TRUE(r.sink->committed().empty()) << site.name;
   }
+}
+
+// The device refuses a frame's admission (its chunks are made there) while something no return of a frame can free is
+// held: the loop's own published range, or a range a store outside the loop made. The layer answers Wait for ever, since
+// a budget is in use, so the owner's judgement ends the job by name. Every count of allocations let through before the
+// device is full, up to the one that is enough for the job, for a frame of no products and for today's 3D frame. The
+// latter's products are made before its chunks; the refused admission has them evicted, and it is their remaking the
+// job ends by.
+struct RefusedAdmission {
+  bool ended = false;
+  Failure failure = Failure::None;
+  std::string text;
+  std::uint64_t refusals = 0;  // admissions the device refused
+};
+RefusedAdmission refusedAdmission(bool products, bool outside, std::uint64_t allowed, Mutation m = Mutation::None) {
+  Rig r(0, 0, 3, 0, products ? std::function<graph::BuildResult(const graph::RegistrySnapshot&)>{} : loneComposite);
+  if (m != Mutation::None) r.reopen([m](EngineOptions& o) { o.core.mutation = m; });
+  std::shared_ptr<gpu::ResidentRange> store;
+  if (outside) store = r.w.td->device().allocate(r.w.td->device().residentBudget(), 1 << 20, "outside store", {});
+  else r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan, std::vector<RangeNeed>{RangeNeed{1, 1 << 20, false, true, 0}});
+  r.w.td->refuseAllocationsAfter(allowed);
+  r.start(1, 1);
+  RefusedAdmission out;
+  out.ended = r.engine->wait(kJob, m == Mutation::None ? 10s : 1500ms);
+  r.engine->read([&](const Core& c) { out.refusals = counters(c).deviceAdmitWaits; });
+  if (out.ended) {
+    out.failure = r.engine->failure(kJob);
+    out.text = r.failureText();
+  } else {
+    r.engine->cancel(kJob);
+  }
+  return out;
+}
+TEST(TraceLoop, RefusedAdmissionEndsByName) {
+  for (const bool products : {false, true})
+    for (const bool outside : {false, true}) {
+      std::uint64_t refused = 0;
+      bool enough = false;
+      for (std::uint64_t allowed = 0; allowed < 64 && !enough; ++allowed) {
+        const RefusedAdmission a = refusedAdmission(products, outside, allowed);
+        const std::string at = std::string(products ? "today's frame" : "no products") + (outside ? ", outside store" : ", own range") +
+                               ", allowed " + std::to_string(allowed) + ": ";
+        std::printf("[trace] refused admission: %s%s, %llu admissions refused, %s\n", at.c_str(),
+                    a.ended ? name(a.failure) : "WAITING", (unsigned long long)a.refusals, a.text.substr(0, 200).c_str());
+        EXPECT_TRUE(a.ended) << at << "still waiting";
+        enough = a.ended && a.failure == Failure::None;
+        if (!a.ended || !a.refusals || enough) continue;
+        ++refused;
+        EXPECT_EQ(a.failure, Failure::Impossible) << at << a.text;
+        EXPECT_NE(a.text.find(products ? "a product creation of " : "an admission of "), std::string::npos) << at << a.text;
+        EXPECT_EQ(a.text.find("resident bytes that are not the loop's") != std::string::npos, outside) << at << a.text;
+      }
+      EXPECT_TRUE(enough);
+      EXPECT_GT(refused, 0u) << (products ? "today's frame" : "no products") << (outside ? ", outside store" : ", own range");
+    }
+}
+TEST(TraceLoop, RefusedAdmissionAsRoomWaitsForEver) {
+  EXPECT_FALSE(refusedAdmission(false, true, 0, Mutation::DeviceAdmitAsRoom).ended);
 }
 
 TEST(TraceLoopDeathTest, PoolTaskCannotWait) {
@@ -1207,6 +1323,7 @@ TEST(TraceLoop, ARefusalWaitsForNoSurface) {
   LeaseLog log;
   std::atomic<bool> failed{false};
   Rig r;
+  r.reopen([](EngineOptions& o) { o.narrowStart = false; });
   r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
     while (!failed) std::this_thread::sleep_for(100us);
     return Decision{};
@@ -1859,12 +1976,13 @@ graph::Value hashOf(const std::string& s) {
   return graph::Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}));
 }
 
-// A shot: position `p` shows view(p) at every step under overlay(p). Two positions with one name share those nodes.
+// A shot: position `p` shows view(p, k) at step k under overlay(p). Two positions with one name share those nodes.
+using ViewOf = std::function<std::string(std::uint32_t, std::uint32_t)>;
 using NameOf = std::function<std::string(std::uint32_t)>;
 class ShotSource final : public JobSource {
  public:
   ShotSource(const Rig& r, const graph::ResolvedPreset& preset, std::uint32_t steps, std::uint32_t positions,
-             const NameOf& view, const NameOf& overlay) {
+             const ViewOf& view, const NameOf& overlay) {
     for (std::uint32_t p = 0; p < positions; ++p) {
       graph::GraphBuilder b(*r.w.snapshot());
       const std::array<float, 2> size{float(r.w.width), float(r.w.height)};
@@ -1872,7 +1990,7 @@ class ShotSource final : public JobSource {
       std::vector<graph::Input> views, overlays;
       for (std::uint32_t k = 0; k < steps; ++k) {
         views.push_back(
-            graph::Input::of(b.add("engine.view3d", {hashOf(view(p)), hashOf("scene"), graph::Value::u32(k)})));
+            graph::Input::of(b.add("engine.view3d", {hashOf(view(p, k)), hashOf("scene"), graph::Value::u32(k)})));
         overlays.push_back(graph::Input::of(ov));
       }
       const graph::NodeRef comp =
@@ -1894,10 +2012,10 @@ class ShotSource final : public JobSource {
  private:
   std::vector<std::shared_ptr<TodaySource>> each_;
 };
-const NameOf kMoving = [](std::uint32_t p) { return "moving " + std::to_string(p); };
-const NameOf kStill = [](std::uint32_t) { return std::string("still"); };
-NameOf named(std::string name) {
-  return [name = std::move(name)](std::uint32_t) { return name; };
+constexpr auto kMoving = [](std::uint32_t p, auto...) { return "moving " + std::to_string(p); };
+constexpr auto kStill = [](std::uint32_t, auto...) { return std::string("still"); };
+auto named(std::string name) {
+  return [name = std::move(name)](std::uint32_t, auto...) { return name; };
 }
 
 // The engine under the production rule, and what it was seen to do: every instance made, and every work recorded.
@@ -1949,8 +2067,9 @@ struct ShotRig {
     return o;
   }
   // `recycle`: the view's product is recyclable, as the engine's recycled views are.
-  explicit ShotRig(bool recycle = false, gpu::DeviceOptions device = {}, const std::function<void(EngineOptions&)>& f = {})
-      : r(0, 0, kPools, 0, {}, false, device, exec(*this, recycle)) {
+  explicit ShotRig(bool recycle = false, gpu::DeviceOptions device = {}, const std::function<void(EngineOptions&)>& f = {},
+                   std::uint64_t maxAllocation = 0)
+      : r(0, 0, kPools, 0, {}, false, device, exec(*this, recycle), maxAllocation) {
     r.reopen([&](EngineOptions& o) {
       o.publishAll = false;
       o.poolThreads = kPools;
@@ -1969,7 +2088,7 @@ struct ShotRig {
     r.gpu->start();
   }
   std::shared_ptr<TestSink> add(JobId id, Class cls, std::uint32_t steps, std::uint32_t positions, std::uint32_t window,
-                                const NameOf& view, const NameOf& overlay, std::uint32_t side = 64,
+                                const ViewOf& view, const NameOf& overlay, std::uint32_t side = 64,
                                 std::function<void(const Output&)> during = {}) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     if (during) sink->during(std::move(during));
@@ -2024,7 +2143,7 @@ void steadyShotAllocatesNothing(bool recycle, std::uint64_t derived) {
     return Decision{};
   };
   for (const JobId job : {JobId(1), JobId(2)}) {
-    const NameOf view = [job](std::uint32_t p) { return std::to_string(job) + " moving " + std::to_string(p); };
+    const ViewOf view = [job](std::uint32_t p, std::uint32_t) { return std::to_string(job) + " moving " + std::to_string(p); };
     const auto sink = w.add(job, Class::Master, kSteps, kPositions, kWindow, view, kStill, 64, count);
     w.delivered(job, *sink, kPositions);
   }
@@ -2116,12 +2235,13 @@ TEST(TraceLoop, AHeldRunDrawsItsSharedProductsAtMostTwice) {
 }
 
 // A view that comes back past the window, with more keys kept in between than the engine's shortest memory of them: kept
-// once, published at its second sight, read from then on.
+// once, published at its second sight, read from then on. (One position past it: the frames of the window ahead of the
+// second sight may be made before it, and the memory holds two windows.)
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
-  constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 12, kPositions = 3 * kApart + 1;
+  constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
   ShotRig w;
-  const NameOf view = [](std::uint32_t p) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
+  const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
   const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
   w.delivered(1, *sink, kPositions);
   const std::uint32_t moving = kPositions - 1 - kPositions / kApart;
@@ -2164,14 +2284,14 @@ TEST(TraceLoop, AnEditKeepsWhatTheStoreCannotHoldForOneFrame) {
 
 // Views whose stored part is large and whose scratch is small, under a frame budget that can hold them only in the store.
 // The first position's first try is small enough to keep them; its overflow makes the retry outgrow the budget, and the
-// cold attempt after it publishes. The later positions know the size, and publish at once.
+// cold attempt after it, which knows the size, publishes. So do the later positions, at once.
 TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
   constexpr std::uint32_t kSteps = 4, kPositions = 3;
   const auto run = [&](ShotRig& w) {
     std::atomic<bool> forced{false};
-    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
       Decision d;
-      d.overflow = !forced.exchange(true);
+      d.overflow = segs.front().job == 1 && !forced.exchange(true);
       d.scale = 64;
       return d;
     };
@@ -2187,16 +2307,41 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
   run(all);
   const std::uint64_t kept = roomy.of(1).back().charge, published = all.of(1).back().charge;
   ASSERT_LT(published, kept);
-  // An edit reserve held only while an edit is live leaves the kept frame room.
+  // The budget holds the kept frame, but the device allocates no chunk that large at once.
+  {
+    ShotRig w(false, {}, {}, /*maxAllocation=*/kept / 2);
+    run(w);
+    EXPECT_EQ(w.of(1).front().units, 1u);
+    EXPECT_GT(w.of(1).back().units, 1u);
+  }
+  // An edit reserve held only while an edit is live: a frame that fits once the edit has ended waits for that, and is
+  // neither rebuilt nor failed.
   {
     gpu::DeviceOptions device;
     device.budgets.frame = kept + (1 << 19);
-    ShotRig w(false, device, [](EngineOptions& o) {
+    std::atomic<bool> editLive{false}, metEdit{false};
+    ShotRig w(false, device, [&](EngineOptions& o) {
       o.core.reserveForm = ReserveForm::WhileLive;
       o.core.reserveBytes = 1 << 20;
+      o.onInstance = [&, seen = o.onInstance](JobId job, std::uint32_t pos, bool retry, const graph::Instance& x) {
+        seen(job, pos, retry, x);
+        std::uint64_t charge = 0;
+        for (const graph::Unit& u : x.units) charge += frameCharge(u.reservation);
+        if (job == 1 && charge + (1 << 20) > device.budgets.frame && editLive) metEdit = true;
+      };
     });
+    const auto until = std::chrono::steady_clock::now() + 10s;
+    const auto edit = w.add(2, Class::Edit, 1, 1, 1, named("the edit's"), named("the edit's"), 64, [&](const Output&) {
+      editLive = true;
+      while (!metEdit && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+      std::this_thread::sleep_for(5ms);  // the frame's admission meets the reserve
+      editLive = false;
+    });
+    while (!editLive && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
     run(w);
+    EXPECT_TRUE(metEdit) << "no frame too large for the reserve was made while the edit was live";
     EXPECT_EQ(w.of(1).back().units, 1u);
+    EXPECT_EQ(w.r.engine->failure(2), Failure::None);
   }
   for (const std::uint64_t reserve : {std::uint64_t(0), std::uint64_t(1) << 20}) {
     SCOPED_TRACE("edit reserve " + std::to_string(reserve));
@@ -2218,7 +2363,7 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
 // Everything published into a store a few frames fill: each ask takes the room it needs from what nothing pins, so no
 // product waits, the scheduler never drains the window to empty the store, and the store stays full of the latest.
 TEST(TraceLoop, APublishMakesItsOwnRoom) {
-  constexpr std::uint32_t kPositions = 60, kSteps = 4, kWindow = 3, kFrames = 6;
+  constexpr std::uint32_t kPositions = 60, kSteps = 4, kWindow = 3, kFrames = 4;
   const auto oneFrame = [&] {
     ShotRig w(false, {}, [](EngineOptions& o) { o.publishAll = true; });
     const auto sink = w.add(1, Class::Master, kSteps, 1, 1, kMoving, kStill);
@@ -2249,28 +2394,25 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
 }
 
-// A store one edit fills exactly: the next edit's new overlay takes the old one's place, never that of a view the same
-// frame reads after it.
+// A full store in which all that could go is a view the frame reads after the product it adds: the frame keeps the new
+// one, and does not evict its own view to draw it again.
 TEST(TraceLoop, AFrameEvictsNothingItStillWants) {
-  constexpr std::uint32_t kSteps = 4;
-  std::uint64_t all = 0;
-  gpu::DeviceOptions device;
-  for (const bool exact : {false, true}) {
-    device.budgets.derived = all;
-    ShotRig w(false, device);
-    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, kStill, named("overlay 1"));
-    w.delivered(1, *first, 1);
-    if (!exact) {
-      all = w.r.w.td->device().derivedBudget().used();
-      continue;
-    }
-    for (std::uint32_t k = 2; k < 6; ++k) {
-      const auto next = w.add(k, Class::Edit, kSteps, 1, 1, kStill, named("overlay " + std::to_string(k)));
-      w.delivered(k, *next, 1);
-    }
-    EXPECT_EQ(w.draws("standin.abuf"), kSteps) << "an edit drew a view its own overlay had pushed out";
-    EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), all);
-  }
+  ShotRig w;
+  gpu::Budget& store = w.r.w.td->device().derivedBudget();
+  const auto shot = [](std::string rest) {
+    return [rest = std::move(rest)](std::uint32_t, std::uint32_t k) { return k < 2 ? rest : std::string("last"); };
+  };
+  const auto one = w.add(1, Class::Edit, 1, 1, 1, shot("a"), kStill);
+  w.delivered(1, *one, 1);
+  const std::uint64_t alone = store.used();
+  const auto two = w.add(2, Class::Edit, 3, 1, 1, shot("a"), kStill);
+  w.delivered(2, *two, 1);
+  const std::uint64_t view = (store.used() - alone) / 2;
+  store.setLimit(store.used() - view);  // the next frame's first new view takes the place of both old ones
+  const std::uint32_t before = w.draws("standin.abuf");
+  const auto three = w.add(3, Class::Edit, 3, 1, 1, shot("b"), kStill);
+  w.delivered(3, *three, 1);
+  EXPECT_EQ(w.draws("standin.abuf"), before + 2) << "the frame evicted a view it was to read";
 }
 
 // A store held full by something that never lets go, with nothing in it to evict and nothing in flight: a frame that
@@ -2320,33 +2462,64 @@ TEST(TraceLoop, ReclaimLooksAtWhatIsHeld) {
   EXPECT_LT(looked, 32u);
 }
 
-// The frame is too large for what it keeps, and the one product it publishes (the overlay the position before it kept) is
-// refused by the device: the refusal stands, and is not lost to the second walk, which would then read an overlay nobody
-// makes. The walk after it publishes everything, the overlay included.
+// A frame ahead of the head is too large for what it keeps, and the one product it publishes (the overlay the head
+// keeps) is refused by the device: the refusal stands, and is not lost to the second walk, which would read the overlay
+// its own claim promises and nobody makes. The walk after it publishes everything, the overlay included.
 TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
-  constexpr std::uint32_t kSteps = 4, kPositions = 2;
+  constexpr std::uint32_t kSteps = 4, kPositions = 3;
   std::uint64_t limit = 0;
   for (const bool tight : {false, true}) {
+    SCOPED_TRACE(tight ? "tight" : "roomy");
     gpu::DeviceOptions device;
     device.budgets.frame = limit;
-    ShotRig w(false, device);
+    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false; });
+    const auto until = [](const std::function<bool()>& f) {
+      for (int ms = 0; ms < 5000 && !f(); ++ms) std::this_thread::sleep_for(1ms);
+      EXPECT_TRUE(f());
+    };
+    // Position 0 teaches the size, once position 1 is drawn at the size it was first given.
     std::atomic<bool> forced{false};
-    std::atomic<std::uint32_t> walks{0};
-    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
       Decision d;
-      d.overflow = !forced.exchange(true);
-      d.scale = 64;
+      if (segs.front().pos == 0 && !forced.exchange(true)) {
+        until([&] { return w.draws("standin.composite") >= 2; });
+        d.overflow = true;
+        d.scale = 64;
+      }
       return d;
     };
-    if (tight)
-      w.onWalk = [&](std::uint32_t pos) {
-        if (pos == 1) w.r.w.td->refuseAllocationsAfter(walks++ == 0 ? 0 : ~0ull);
-      };
-    const auto sink = w.add(1, Class::Master, kSteps, kPositions, 1, kMoving, kStill);
+    // Position 1 stays the head while position 2 is made. From position 0's commit the device takes nothing, until
+    // position 2 has asked for its overlay: its views are kept, so the first of them is sized after that ask.
+    std::atomic<std::uint32_t> refused{0};
+    EngineTestPeer::onCommitChecked(*w.r.engine, [&](std::uint32_t pos, AttemptId, CommitResult) {
+      if (pos == 0) {
+        ++refused;
+        w.r.w.td->refuseAllocationsAfter(0);
+      } else if (pos == 1) {
+        until([&] { return refused >= 2; });
+      }
+    });
+    w.onWalk = [&](std::uint32_t pos) {
+      if (pos != 2 || refused != 1) return;
+      ++refused;
+      w.r.w.td->refuseAllocationsAfter(~0ull);
+    };
+    const auto sink = w.add(1, Class::Master, kSteps, kPositions, 2, kMoving,
+                            [](std::uint32_t p) { return std::string(p ? "shared" : "first"); });
     w.delivered(1, *sink, kPositions);
     if (!tight) limit = w.of(1).back().charge * 3 / 4;
     if (tight) {
-      EXPECT_GE(walks, 2u);
+      EXPECT_EQ(refused, 2u);
+      EXPECT_GT(w.of(1).back().units, 1u) << "kept, position 2 is too large: it was published";
+      std::uint32_t instances = 0;
+      for (const ShotRig::Made& x : w.of(1)) instances += x.pos == 2;
+      EXPECT_EQ(instances, 1u) << "a frame was made that reads the overlay nobody made";
+      std::uint32_t waits = 0;
+      w.r.engine->read([&](const Core& c) {
+        for (const auto& [k, p] : c.positionRecords())
+          for (const StageNote& n : p.stages) waits += std::get<2>(k) == 2 && n.reason == "a derived product waits for room";
+      });
+      EXPECT_GE(waits, 1u) << "the overlay was not refused";
     }
     EXPECT_EQ(w.r.w.td->device().errorCount(), 0u);
   }
@@ -2393,6 +2566,238 @@ TEST(TraceLoop, ConservativeScheduler) {
     ASSERT_EQ(got.size(), n);
     for (std::uint32_t k = 0; k < n; ++k) EXPECT_EQ(got[k], k);
   }
+}
+
+// ---- The pool's size, the default window, and what goes first ---------------------------------------------------------
+
+// The pool takes the CPUs the process may run on, less three threads that run beside it, and never fewer than 3; a
+// named count stands.
+TEST(TraceLoop, ThePoolFollowsTheMachine) {
+  EXPECT_EQ(defaultPoolThreads(1), 3u);
+  EXPECT_EQ(defaultPoolThreads(6), 3u);
+  EXPECT_EQ(defaultPoolThreads(7), 4u);
+  EXPECT_EQ(defaultPoolThreads(16), 13u);
+  const std::uint32_t cpus = usableCpus();
+  EXPECT_GE(cpus, 1u);
+#if defined(__linux__)
+  std::thread([] {  // its own thread, so the test's keeps its CPUs
+    cpu_set_t now, one;
+    ASSERT_EQ(sched_getaffinity(0, sizeof now, &now), 0);
+    CPU_ZERO(&one);
+    for (int c = 0; c < CPU_SETSIZE && !CPU_COUNT(&one); ++c)
+      if (CPU_ISSET(c, &now)) CPU_SET(c, &one);
+    ASSERT_EQ(sched_setaffinity(0, sizeof one, &one), 0);
+    EXPECT_EQ(usableCpus(), 1u);
+  }).join();
+#endif
+  Rig r;
+  r.reopen([](EngineOptions& o) { o.poolThreads = 5; });
+  EXPECT_EQ(r.engine->poolThreads(), 5u);
+  r.reopen([](EngineOptions& o) { o.poolThreads = 0; });
+  EXPECT_EQ(r.engine->poolThreads(), defaultPoolThreads(cpus));
+}
+
+bool within(std::chrono::milliseconds bound, const std::function<bool()>& f) {
+  for (const auto until = std::chrono::steady_clock::now() + bound; !f(); std::this_thread::sleep_for(1ms))
+    if (std::chrono::steady_clock::now() > until) return false;
+  return true;
+}
+
+// A job that names no window has twice the pool's threads in flight, and one that names one has that many.
+TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
+  EXPECT_EQ(defaultWindow(16, 1), 32u);
+  EXPECT_EQ(defaultWindow(16, 2), 16u);
+  EXPECT_EQ(defaultWindow(1, 1), 4u);
+  EXPECT_EQ(defaultWindow(8, 8), 4u);
+  EXPECT_EQ(EngineJob{}.spec.window, 0u);
+  for (const std::uint32_t named : {0u, 2u}) {
+    SCOPED_TRACE(named);
+    ShotRig w(false, {}, [](EngineOptions& o) { o.narrowStart = false; });
+    std::atomic<bool> free{false};
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      while (!free) std::this_thread::sleep_for(1ms);
+      return Decision{};
+    };
+    const std::uint32_t want = named ? named : 2 * ShotRig::kPools;
+    const auto sink = w.add(1, Class::Master, 1, 12, named, kMoving, kStill);
+    const auto attempts = [&] { return w.r.engine->holding().attempts; };
+    EXPECT_TRUE(within(5s, [&] { return attempts() == want; })) << attempts();
+    std::this_thread::sleep_for(50ms);
+    EXPECT_EQ(attempts(), want);
+    free = true;
+    w.delivered(1, *sink, 12);
+  }
+}
+
+// At any window a job's first position goes alone until its verdict: while it is described, made and drawn, no later one
+// begins. So a scene whose sizes nobody has learned loses one frame to them, and not the window's.
+TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
+  struct Logged final : JobSource {
+    std::shared_ptr<JobSource> of;
+    std::function<void(std::uint32_t)> on;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      on(pos);
+      return of->describe(s, pos);
+    }
+  };
+  for (const std::uint32_t window : {4u, 16u, 26u}) {
+    SCOPED_TRACE(window);
+    std::mutex m;
+    std::vector<std::uint32_t> began, byThen;  // the positions described, in order: all, and by the first frame's end
+    ShotRig w;
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      if (segs.front().pos) return d;
+      std::this_thread::sleep_for(20ms);  // an open window would be described meanwhile
+      std::lock_guard l(m);
+      if (!byThen.empty()) return d;
+      byThen = began;
+      d.overflow = true;
+      d.scale = 64;
+      return d;
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, 40, window, sink);
+    auto source = std::make_shared<Logged>();
+    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 40, kMoving, kMoving);
+    source->on = [&](std::uint32_t pos) {
+      std::lock_guard l(m);
+      began.push_back(pos);
+    };
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    w.delivered(1, *sink, 40);
+    std::lock_guard l(m);
+    EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
+    EXPECT_EQ(began.size(), 40u);
+  }
+}
+
+// A window wider than the frame budget holds: every frame is delivered, nothing is drawn again for it, and what asks for
+// room in vain holds none.
+TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
+  constexpr std::uint32_t kSteps = 4, kPositions = 80, kFit = 8;
+  std::uint64_t one = 0;
+  {
+    ShotRig w;
+    const auto sink = w.add(1, Class::Master, kSteps, 1, 1, kMoving, kStill);
+    w.delivered(1, *sink, 1);
+    one = w.of(1).back().charge;
+  }
+  std::uint64_t retries[2] = {}, drawn[2] = {};
+  for (const std::uint32_t window : {4u, 26u}) {
+    SCOPED_TRACE(window);
+    gpu::DeviceOptions device;
+    device.budgets.frame = kFit * one;
+    ShotRig w(false, device);
+    const auto sink = w.add(1, Class::Master, kSteps, kPositions, window, kMoving, kStill);
+    w.delivered(1, *sink, kPositions);
+    CoreCounters c;
+    w.r.engine->read([&](const Core& core) { c = counters(core); });
+    std::printf("[trace] WideWindow %u where %u frames fit: %.2f admissions asked a frame, %llu retries, %llu cold, %llu "
+                "revoked, %.2f views drawn a frame\n",
+                window, kFit, double(c.masterAdmits) / kPositions, (unsigned long long)c.retries, (unsigned long long)c.cold,
+                (unsigned long long)c.revocations, double(w.draws("standin.abuf")) / kPositions);
+    retries[window != 4] = c.retries;
+    drawn[window != 4] = w.draws("standin.abuf");
+  }
+  EXPECT_LE(retries[1], retries[0]);
+  EXPECT_EQ(drawn[0], kSteps * kPositions);
+  EXPECT_EQ(drawn[1], drawn[0]) << "frames were drawn that had no room";
+}
+
+// Frames that each take most of T_q and share nothing (a reader waits until its product is trusted): with the engine's
+// rule the GPU finds one waiting whenever one ends, and never two; under T_q alone it runs dry behind every frame.
+TEST(TraceLoop, OneFrameWaitsBehindTheRunningOne) {
+  constexpr std::uint32_t kPositions = 24;
+  for (const std::uint32_t ahead : {0u, 1u}) {
+    SCOPED_TRACE(ahead);
+    std::atomic<std::uint32_t> submitted{0}, dry{0}, most{0};
+    ShotRig w(false, {}, [&](EngineOptions& o) {
+      o.mastersAhead = ahead;
+      o.onSubmitted = [&, before = std::move(o.onSubmitted)](gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
+        ++submitted;
+        before(s, segs);
+      };
+    });
+    std::uint32_t done = 0;  // the GPU thread's
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      if (done && done + 1 < kPositions) dry += !within(ahead ? 5000ms : 20ms, [&] { return submitted >= done + 2; });
+      std::this_thread::sleep_for(1ms);  // a third would come
+      most = std::max(most.load(), submitted - done);
+      ++done;
+      return Decision{};
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, 8, sink);
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 1, kPositions, kMoving, kMoving);
+    j.estimateNs = 3'000'000;
+    w.r.engine->add(std::move(j));
+    w.delivered(1, *sink, kPositions);
+    EXPECT_EQ(most, 1 + ahead);
+    EXPECT_EQ(dry, ahead ? 0u : kPositions - 2);  // but the first, which goes alone, and the last
+  }
+}
+
+// The pool takes an edit's tasks before a master's that have waited longer: with both threads held inside a master's
+// descriptions and the rest of its window queued, the edit that comes then is described next. (The master's first
+// position passes: its window opens behind it.)
+TEST(TraceLoop, AnEditsTasksGoFirst) {
+  struct Gated final : JobSource {
+    std::shared_ptr<JobSource> of;
+    JobId job = 0;
+    std::mutex* m = nullptr;
+    std::vector<JobId>* began = nullptr;
+    std::atomic<bool>* free = nullptr;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      if (job == 1 && pos == 0) return of->describe(s, pos);
+      {
+        std::lock_guard l(*m);
+        began->push_back(job);
+      }
+      while (!*free) std::this_thread::sleep_for(1ms);
+      return of->describe(s, pos);
+    }
+  };
+  constexpr std::uint32_t kWindow = 16;
+  std::mutex m;
+  std::vector<JobId> began;
+  std::atomic<bool> free{false};
+  Rig r;
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2; });
+  r.gpu->start();
+  struct Opener {
+    std::atomic<bool>& free;
+    ~Opener() { free = true; }
+  } opener{free};  // the pool is let go of on every exit
+  const auto add = [&](JobId id, Class cls, std::uint32_t positions) {
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, id, cls, 64, positions, kWindow, sink);
+    auto g = std::make_shared<Gated>();
+    g->of = j.source, g->job = id, g->m = &m, g->began = &began, g->free = &free;
+    j.source = g;
+    r.engine->add(std::move(j));
+    return sink;
+  };
+  const auto master = add(1, Class::Master, kWindow);
+  ASSERT_TRUE(within(5s, [&] { return EngineTestPeer::queued(*r.engine).second >= kWindow - 3; }));  // the window is open
+  ASSERT_TRUE(within(5s, [&] {
+    std::lock_guard l(m);
+    return began.size() == 2;
+  }));
+  const auto edit = add(2, Class::Edit, 1);
+  const bool ahead = within(5s, [&] { return EngineTestPeer::queued(*r.engine).first == 1; });
+  EXPECT_TRUE(ahead) << "the edit's task waits behind the master's";
+  free = true;
+  for (const JobId id : {JobId(1), JobId(2)}) {
+    ASSERT_TRUE(r.engine->wait(id, 30s));
+    EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+  }
+  EXPECT_EQ(master->committed().size(), kWindow);
+  EXPECT_EQ(edit->committed().size(), 1u);
+  std::lock_guard l(m);
+  ASSERT_GT(began.size(), 3u);  // both threads go on at once, and either may take the edit
+  EXPECT_TRUE(began[2] == 2 || began[3] == 2) << "the edit was described after master tasks that had only waited longer";
 }
 
 // S6's estimates (the table alone): a shape never seen is T_q; a completion past twice the estimate replaces it, any
@@ -2589,6 +2994,141 @@ TEST(TraceLoop, LoneBindWithFreeHeldPastTheLoopIsNotImpossible) {
   const HeldFreeRun run = loneBindWithHeldFree(1000, "LoneBindHeldFree/past", 2s);
   EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
   EXPECT_NE(run.failure, Failure::Impossible) << run.text;
+}
+
+// ---- S4's hold on the device ----------------------------------------------------------------------------------------
+
+// A master holds a product and its frames when an edit's placement is refused by the device: it is revoked for the edit
+// and held out until the edit has recorded. The record counts the hold once, for the master's job, and its time is that
+// between the two events, on their own clock.
+TEST(TraceLoop, DeviceHoldIsCountedAndTimed) {
+  Rig r;
+  r.engine.reset();
+  gpu::trace::TraceDevice& td = *r.w.td;
+  EngineOptions o;
+  o.publishAll = true;  // the master holds a product
+  EngineTestPeer::Sync s(td.device(), std::move(o));
+  std::uint64_t lost = 0, served = 0;
+  s.stepped = [&](const Event& e) {
+    const bool held = !s.core().heldOut().empty();
+    if (held && !lost) lost = e.ns;
+    if (lost && !held && !served) served = e.ns;
+  };
+  const auto until = [&](const std::function<bool()>& done) {
+    for (int i = 0; i < 2000 && !done(); ++i)
+      if (!s.go(td)) return done();
+    return done();
+  };
+  const auto a = std::make_shared<TestSink>(0, Consumer::Eager), b = std::make_shared<TestSink>(0, Consumer::Eager);
+  s.engine->add(jobAt(r, 1, Class::Master, 64, 1, 1, a));
+  ASSERT_TRUE(until([&] { return !s.core().claims().empty() && s.core().phase(1) == Phase::Admitting; }));
+  auto edit = jobAt(r, 2, Class::Edit, 64, 1, 1, b);
+  edit.renderEpoch = ir::blake3(std::span<const std::uint8_t>{});  // products of its own
+  s.engine->add(std::move(edit));
+  td.refuseTexturePlacementsAfter(0);
+  ASSERT_TRUE(until([&] { return lost != 0; })) << s.core().describe();
+  EXPECT_EQ(s.core().heldOut(), std::vector<PositionKey>{Core::positionKey(1, 0, 0)});
+  EXPECT_EQ(s.core().heldFor(), Core::positionKey(2, 0, 0));
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHoldNs, 0u);
+  td.refuseTexturePlacementsAfter(~std::uint64_t(0));
+  ASSERT_TRUE(until([&] { return s.core().jobDone(1) && s.core().jobDone(2); })) << s.core().describe();
+  while (s.next()) {}
+  ASSERT_GT(served, lost);
+  std::printf("[trace] device hold: %llu, %llu ns\n", (unsigned long long)jobCounts(s.core(), 1).deviceHolds,
+              (unsigned long long)jobCounts(s.core(), 1).deviceHoldNs);
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHolds, 1u);
+  EXPECT_EQ(jobCounts(s.core(), 1).deviceHoldNs, served - lost);
+  EXPECT_EQ(jobCounts(s.core(), 2).deviceHolds, 0u);
+  EXPECT_EQ(counters(s.core()).deviceHolds, 1u);
+  EXPECT_EQ(counters(s.core()).deviceHoldNs, served - lost);
+  EXPECT_EQ(a->committed().size() + b->committed().size(), 2u);
+}
+
+// ---- A size learned while a frame waits ------------------------------------------------------------------------------
+
+// A frame's first view is made, and the store refuses its second. While it waits, another frame's overflow teaches a
+// larger size for every view (written straight into the loop's table here). Its ticket is called, and it asks for its
+// first view again, unproduced and held at the old size: it goes on in a new generation of the new size.
+// `reader`: the next position's frame reads that first view, and holds the old one when the producer leaves it.
+// `limit`: the store's once the size is learned (0: ample).
+struct Resized {
+  Failure failure = Failure::None;
+  std::string text;
+  std::uint64_t used = 0;  // the store's charge at the end
+};
+Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation = Mutation::None) {
+  class ByPosition final : public JobSource {
+   public:
+    std::vector<std::shared_ptr<TodaySource>> at;
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      return at.at(pos)->describe(stream, pos);
+    }
+  };
+  Rig r(0, 0, 3, 0, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 2); });
+  r.engine.reset();
+  gpu::trace::TraceDevice& td = *r.w.td;
+  gpu::Budget& store = td.device().derivedBudget();
+  // Another owner's memory: the frame's own products fit the store beside nothing, so its refusal is a wait.
+  const auto other = td.device().product(store, {{gpu::SlotKind::Bytes, 1 << 20, {}, "other"}}, "another owner's");
+  EngineOptions o;
+  o.core.mutation = mutation;
+  o.publishAll = true;  // the first view is asked for again
+  o.narrowStart = false;  // the reader begins beside the frame it reads
+  EngineTestPeer::Sync s(td.device(), std::move(o));
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  const std::uint32_t positions = reader ? 2 : 1;
+  EngineJob j = jobAt(r, 1, Class::Master, 64, positions, positions, sink);
+  auto source = std::make_shared<ByPosition>();
+  source->at.push_back(std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  if (reader) {  // one view, the first of the two, under the same overlay
+    auto g = std::make_shared<const graph::Graph>(graph::test::built(graph::test::today_3d(*r.w.snapshot(), 1)));
+    graph::test::Planned p = graph::test::plan_of(*g, *j.preset, r.w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    source->at.push_back(std::make_shared<TodaySource>(g, std::make_shared<const graph::Canonical>(std::move(p.canonical)), p.plan));
+  }
+  j.source = source;
+  const graph::CapacityId stores{"engine.view3d", "standin.abuf", "store", j.preset->key};
+  std::uint32_t asks = 0;
+  s.beforeProduct([&] {
+    ++asks;
+    if (asks == 2) store.setLimit(store.used());       // the frame's second view is refused
+    if (asks == 3 && reader) store.setLimit(1 << 30);  // the reader's overlay has room, and the frame's ticket is called
+  });
+  bool learned = false;
+  s.stepped = [&](const Event& e) {
+    if (learned || e.kind != Event::Kind::Instantiated || e.answer != (reader ? Answer::Granted : Answer::Wait)) return;
+    learned = true;
+    if (reader) EXPECT_EQ(s.core().phase(e.att), Phase::WaitingClaims);
+    s.learn(stores, 1024);  // four times the first size
+    store.setLimit(limit ? limit : 1 << 30);
+  };
+  s.engine->add(std::move(j));
+  for (int i = 0; i < 4000 && !s.core().jobDone(1); ++i)
+    if (!s.go(td)) break;
+  while (s.next()) {}
+  EXPECT_TRUE(learned);
+  EXPECT_TRUE(s.core().jobDone(1)) << s.core().describe();
+  Resized out{s.core().failure(1), s.core().failureText(1), store.used()};
+  if (mutation == Mutation::None) {
+    EXPECT_EQ(counters(s.core()).generationsResized, 1u);
+    EXPECT_EQ(sink->committed().size(), positions);
+    EXPECT_EQ(td.device().errorCount(), 0u);
+  }
+  std::printf("[trace] resized while waiting%s, store %llu: %s, used %llu, attempts %zu %s\n", reader ? " with a reader" : "",
+              (unsigned long long)limit, name(out.failure), (unsigned long long)out.used,
+              s.core().attemptRecords().size(), out.text.c_str());
+  return out;
+}
+TEST(TraceLoop, ResizedWhileWaiting) {
+  for (const bool reader : {false, true}) {
+    const Resized ample = resizedWhileWaiting(reader, 0);
+    EXPECT_EQ(ample.failure, Failure::None) << ample.text;
+    // What the new sizes need and nothing more: the old view's room has to come back first.
+    const Resized tight = resizedWhileWaiting(reader, ample.used);
+    EXPECT_EQ(tight.failure, Failure::None) << tight.text;
+    EXPECT_EQ(tight.used, ample.used);
+    EXPECT_EQ(resizedWhileWaiting(reader, 0, Mutation::LayoutEndsJob).failure, Failure::Instantiation);
+  }
 }
 
 }  // namespace

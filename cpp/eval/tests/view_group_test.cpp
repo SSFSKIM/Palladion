@@ -591,8 +591,8 @@ TEST(ViewGroup, NoPoseIsOnANodeThatHoldsTheGroup) {
 // it have no Rotation but the constant identity (absent, or a constant whose matrix the evaluator
 // computes as exactly the identity: (0, 0, 0, 1) or (0, 0, 0, -1), properties.cpp unit_quaternion
 // and scene.cpp local_transform). Any other Rotation (a constant turn, one about Z included; a
-// clip or a spring on its track, the identity throughout included; an expression, a read or a
-// runtime input) is refused: a draw goes through the 2D rows of its world transform (scene.cpp
+// clip or a spring on its track, the identity throughout included; an expression or a
+// read) is refused: a draw goes through the 2D rows of its world transform (scene.cpp
 // affine2), so a tilt would couple the content's z into the frame while nothing computed below the
 // group (its scene map, framed reads, warp captures) sees it. Content under the group keeps any
 // Rotation.
@@ -653,9 +653,9 @@ TEST(ViewGroup, TheGroupAndItsHoldersHaveNoRotationButTheIdentity) {
          s.tween(mark, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0, 0, 1}));
        },
        "Group (node 2) has a Rotation other than the constant identity (a track of clips on it)"},
-      {"a runtime input",
+      {"an expression of time",
        [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
-         const E tilt = s.slider("tilt"), zero = s.b.constant(0.0), one = s.b.constant(1.0);
+         const E tilt = s.b.time(), zero = s.b.constant(0.0), one = s.b.constant(1.0);
          s.base(mark, P::Rotation, expr({tilt.id, zero.id, zero.id, one.id}));
        },
        "Group (node 2) has a Rotation other than the constant identity (an expression)"},
@@ -1021,149 +1021,6 @@ TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
 // The remedy as the refusal and MORPH_ENDPOINT's fix word it, applied to a morph under the group
 // whose target is outside it: the morph and both endpoints all under the view group, or all
 // outside it, and the package validates.
-/// An avoidance choice under the view group reads what the layout stage reads for it: the transforms
-/// below the group and the group's and its holders' inherited Visible and Opacity, never what places
-/// the group or a node that holds it (the stage composes below the group). So a camera driven by a
-/// runtime input leaves the choice a build-time one, for a path or a curve, as avoider or obstacle (the
-/// stage samples a curve obstacle's footprint below the group, at a tolerance taken there, not through
-/// the camera: V8's range.cpp curve_chords with world(m, group); a curve avoider's own box is the stage's
-/// to take or refuse, and its binding times are what this check states);
-/// a slider below the group, on a curve's points, or on the group's presence is still refused, naming
-/// it; a chain that does not start below the group (an avoider beside it under its holder) still reads
-/// the holder's transform; and without a view group the same group's transform is read.
-TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
-  struct Case {
-    const char* name;
-    bool curve_avoider, curve_obstacle;
-    std::function<void(Package&, std::uint32_t holder, std::uint32_t mark, std::uint32_t sub, std::uint32_t obstacle,
-                       E pan)>
-        drive;
-    const char* refusal;  // empty: validates
-  };
-  const auto zero = [](Package& s) { return s.b.constant(0.0); };
-  const std::vector<Case> cases = {
-      {"the camera's translation", false, false,
-       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
-         s.base(mark, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
-       },
-       ""},
-      {"the camera's scale and angle", false, false,
-       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
-         const E k = pan + 1.0;
-         s.base(mark, P::Scale, expr({k.id, k.id, s.b.constant(1.0).id}));
-         s.base(mark, P::Angle, expr({pan.id}));
-       },
-       ""},
-      {"a holder's translation", false, false,
-       [&](Package& s, std::uint32_t holder, std::uint32_t, std::uint32_t, std::uint32_t, E pan) {
-         s.base(holder, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
-       },
-       ""},
-      {"the camera's translation and scale, with a curve obstacle", false, true,
-       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
-         const E k = pan + 1.0;
-         s.base(mark, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
-         s.base(mark, P::Scale, expr({k.id, k.id, s.b.constant(1.0).id}));
-       },
-       ""},
-      {"the camera, with a curve avoider", true, false,
-       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
-         s.base(mark, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
-       },
-       ""},
-      {"a group below the camera, above both", false, false,
-       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t sub, std::uint32_t, E pan) {
-         s.base(sub, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
-       },
-       "the translation of Group (node 3), an ancestor of the node, which depends on runtime input 'pan'"},
-      {"the obstacle's own translation", false, false,
-       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t obstacle, E pan) {
-         s.base(obstacle, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
-       },
-       "the translation of its obstacle"},
-      {"a curve obstacle's points", false, true,
-       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t obstacle, E pan) {
-         auto& c = *s.pkg->composition->nodes[obstacle]->kind.AsPath2D()->source.AsParametricCurve();
-         c.x = (s.b.param(0) + pan).id;
-       },
-       "the geometry of its obstacle"},
-      {"the camera's visible", false, false,
-       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
-         s.base(mark, P::Visible, expr({pan.id}));
-       },
-       "the visible of Group (node 2)"},
-      {"the camera's opacity", false, false,
-       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
-         s.base(mark, P::Opacity, expr({pan.id}));
-       },
-       "the opacity of Group (node 2)"},
-      {"a holder's visible", false, false,
-       [&](Package& s, std::uint32_t holder, std::uint32_t, std::uint32_t, std::uint32_t, E pan) {
-         s.base(holder, P::Visible, expr({pan.id}));
-       },
-       "the visible of Group (node 1)"},
-  };
-  for (const Case& c : cases) {
-    SCOPED_TRACE(c.name);
-    Package s;
-    s.t().root = s.frames(2);
-    const std::uint32_t holder = s.group();       // node 1
-    const std::uint32_t mark = s.group(holder);   // node 2
-    const std::uint32_t sub = s.group(mark);      // node 3
-    s.pkg->composition->view_group = mark;
-    const E t = s.b.param(0);
-    const auto shape = [&](bool curve) { return curve ? s.curve(sub, t, t * t, 0, 1) : s.path(sub, unit_square()); };
-    const std::uint32_t avoider = shape(c.curve_avoider);
-    const std::uint32_t obstacle = shape(c.curve_obstacle);
-    avoid(s, avoider, {obstacle});
-    c.drive(s, holder, mark, sub, obstacle, s.slider("pan"));
-    ir::Diagnostics d;
-    const bool ok = validate_expressions(s.pack(), d);
-    const std::string all = messages(d);
-    if (!*c.refusal) {
-      EXPECT_TRUE(ok) << all;
-      continue;
-    }
-    EXPECT_FALSE(ok);
-    EXPECT_NE(all.find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << all;
-    EXPECT_NE(all.find("Node.avoid chooses the node's place at build, but it reads "), std::string::npos) << all;
-    EXPECT_NE(all.find(c.refusal), std::string::npos) << all;
-  }
-  {  // a holder of the group that also holds the avoider and its obstacle beside the group: neither chain
-     // starts below the group, so the holder's translation places them and is read.
-    Package s;
-    s.t().root = s.frames(2);
-    const std::uint32_t holder = s.group();  // node 1
-    const std::uint32_t mark = s.group(holder);
-    s.pkg->composition->view_group = mark;
-    s.path(mark, unit_square());
-    avoid(s, s.path(holder, unit_square()), {s.path(holder, unit_square())});
-    const E pan = s.slider("pan");
-    s.base(holder, P::Translation, expr({pan.id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
-    ir::Diagnostics d;
-    EXPECT_FALSE(validate_expressions(s.pack(), d));
-    EXPECT_NE(messages(d).find("it reads the translation of Group (node 1), an ancestor of the node, which depends on "
-                               "runtime input 'pan'"),
-              std::string::npos)
-        << messages(d);
-  }
-  {  // without a view group, the same group's translation is what places the avoider, and is read.
-    Package s;
-    s.t().root = s.frames(2);
-    const std::uint32_t mark = s.group(s.group());
-    const std::uint32_t sub = s.group(mark);
-    avoid(s, s.path(sub, unit_square()), {s.path(sub, unit_square())});
-    const E pan = s.slider("pan");
-    s.base(mark, P::Translation, expr({pan.id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
-    ir::Diagnostics d;
-    EXPECT_FALSE(validate_expressions(s.pack(), d));
-    EXPECT_NE(messages(d).find("it reads the translation of Group (node 2), an ancestor of the node, which depends on "
-                               "runtime input 'pan'"),
-              std::string::npos)
-        << messages(d);
-  }
-}
-
 TEST(ViewGroup, AMorphPutOnOneSideOfTheGroupValidates) {
   enum class Side { AsRefused, AllUnder, AllOutside };
   for (const Side side : {Side::AsRefused, Side::AllUnder, Side::AllOutside}) {
@@ -1941,14 +1798,13 @@ TEST(ViewGroup, AWarpsCaptureDoesNotWaitForTheCamera) {
 
 // ------------------------------------------------------------------ other owners' sites: expected failures
 
-// The morph's bake under a camera driven by a runtime input: its endpoints are mapped below the
-// view group (morph_bake.cpp drawn_affine), so the camera's transform is not baked, and the
-// binding-time check's walk of their ancestors stops at the group (check_binding_times). It
+// The morph's bake under a camera that follows time: its endpoints are mapped below the
+// view group (morph_bake.cpp drawn_affine), so the camera's transform is not baked. It
 // builds, its bake is the same bytes whatever the camera's expression, and what it draws in the
-// morph's own coordinates does not change with the slider.
-TEST(ViewGroup, AMorphUnderACameraDrivenByARuntimeInputIsBakedBelowTheGroup) {
-  // The camera's translation: none, the slider, or the slider moved and scaled far off.
-  enum class Camera { None, Slider, Far };
+// morph's own coordinates does not change with the camera.
+TEST(ViewGroup, AMorphUnderACameraThatFollowsTimeIsBakedBelowTheGroup) {
+  // The camera's translation: none, the time, or the time moved and scaled far off.
+  enum class Camera { None, Timed, Far };
   auto build_one = [](Camera camera, std::uint32_t* morph_out) {
     Package s;
     const std::uint32_t span = s.frames(10);
@@ -1956,8 +1812,8 @@ TEST(ViewGroup, AMorphUnderACameraDrivenByARuntimeInputIsBakedBelowTheGroup) {
     const std::uint32_t mark = s.group();
     s.pkg->composition->view_group = mark;
     if (camera != Camera::None) {
-      const E pan = s.slider("pan"), zero = s.b.constant(0.0);
-      const E x = camera == Camera::Slider ? pan : pan * 1e3 + 3000.0;
+      const E pan = s.b.time(), zero = s.b.constant(0.0);
+      const E x = camera == Camera::Timed ? pan : pan * 1e3 + 3000.0;
       s.base(mark, P::Translation, expr({x.id, zero.id, zero.id}));
       if (camera == Camera::Far) s.base(mark, P::Scale, constant({1e-7, 1e-7, 1}));
     }
@@ -1993,27 +1849,21 @@ TEST(ViewGroup, AMorphUnderACameraDrivenByARuntimeInputIsBakedBelowTheGroup) {
   };
   std::uint32_t morph = 0;
   const auto none = build_one(Camera::None, &morph);
-  const auto slider = build_one(Camera::Slider, nullptr);
+  const auto timed = build_one(Camera::Timed, nullptr);
   const auto far = build_one(Camera::Far, nullptr);
-  ASSERT_TRUE(none && slider && far);
+  ASSERT_TRUE(none && timed && far);
   const auto baked = bake(*none, morph);
   ASSERT_FALSE(baked.empty());
-  EXPECT_EQ(bake(*slider, morph), baked);
+  EXPECT_EQ(bake(*timed, morph), baked);
   EXPECT_EQ(bake(*far, morph), baked);
-  // At two values of the slider, the morph draws the same points in its own coordinates.
-  for (const double pan : {0.0, 0.9}) {
-    SCOPED_TRACE(pan);
-    const double inputs[1] = {pan};
-    auto e = evaluator(*far, inputs);
-    ASSERT_TRUE(e);
-    auto e0 = evaluator(*none);
-    ASSERT_TRUE(e0);
-    for (const std::int64_t f : {0, 4, 10}) {
-      const auto pa = e->evaluate(e->grid().frame_start(f)).nodes[morph].geometry.path;
-      const auto pb = e0->evaluate(e0->grid().frame_start(f)).nodes[morph].geometry.path;
-      ASSERT_TRUE(pa && pb);
-      EXPECT_EQ(pa->points, pb->points) << "frame " << f;
-    }
+  // Wherever the camera has gone, the morph draws the same points in its own coordinates.
+  auto e = evaluator(*far), e0 = evaluator(*none);
+  ASSERT_TRUE(e && e0);
+  for (const std::int64_t f : {0, 4, 10}) {
+    const auto pa = e->evaluate(e->grid().frame_start(f)).nodes[morph].geometry.path;
+    const auto pb = e0->evaluate(e0->grid().frame_start(f)).nodes[morph].geometry.path;
+    ASSERT_TRUE(pa && pb);
+    EXPECT_EQ(pa->points, pb->points) << "frame " << f;
   }
 }
 
@@ -2032,13 +1882,13 @@ void stroke_follows_zoom(Package& s, std::uint32_t mark) {
 }
 
 /// Every camera of the property (variants(), but for the uneven scale, which is no similarity)
-/// and one a runtime input drives, each with the SDK's StrokeScale.
+/// and one that follows time, each with the SDK's StrokeScale.
 std::vector<Variant> range_cameras() {
   std::vector<Variant> out;
   for (const Variant& v : variants())
     if (std::string(v.name) != "an uneven scale") out.push_back(v);
-  out.push_back({"a zoom, pan and turn a runtime input drives", [](Package& s, std::uint32_t mark, const ViewContent&) {
-                   const E z = s.slider("zoom"), pan = s.slider("pan"), zero = s.b.constant(0.0), one = s.b.constant(1.0);
+  out.push_back({"a zoom, pan and turn that follow time", [](Package& s, std::uint32_t mark, const ViewContent&) {
+                   const E pan = s.b.time(), z = pan + 0.5, zero = s.b.constant(0.0), one = s.b.constant(1.0);
                    s.base(mark, P::Scale, expr({z.id, z.id, one.id}));
                    s.base(mark, P::Translation, expr({pan.id, zero.id, zero.id}));
                    s.base(mark, P::Angle, expr({(pan * 0.3).id}));
@@ -2112,7 +1962,7 @@ std::vector<std::string> answers(const Ranged& x) {
 // The range evaluator answers content under the view group in the group's coordinates (range.h):
 // a box (range.cpp box() and world(), with instant_world for what a clip takes once), a footprint
 // (its points, its stroke's reach, a curve's chords) and what a box read framed on the group gives
-// are the same bytes under every camera, constant, animated or driven by a runtime input, as under
+// are the same bytes under every camera, constant, animated or following time, as under
 // the identity; and none is refused for the camera's sake.
 TEST(ViewGroup, RangeAnswersUnderTheGroupAreCameraFree) {
   auto base = ranged([](Package& s, std::uint32_t mark, const ViewContent&) { stroke_follows_zoom(s, mark); });

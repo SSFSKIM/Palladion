@@ -5,14 +5,17 @@
 #include <cmath>
 #include <utility>
 
+#include "node_marks.h"
+
 namespace palladion::eval {
 
 std::optional<Program> Program::compile(const Graph& graph, std::span<const std::uint32_t> outputs,
-                                        std::uint32_t param_count, std::uint32_t input_count, std::string& error) {
+                                        std::uint32_t param_count, std::string& error) {
   const auto& src = graph.nodes;
-  // The live subgraph: what the outputs reach, in source order.
-  std::vector<char> live(src.size(), 0);
-  std::vector<std::uint32_t> stack;
+  // The live subgraph: what the outputs reach, in source order. Its cost is its own size, not the
+  // graph's: creating an evaluator compiles every expression of the package from the one graph.
+  NodeMarks live(src.size());
+  std::vector<std::uint32_t> stack, from_live;
   for (std::uint32_t o : outputs) {
     if (o >= src.size()) {
       error = "output " + std::to_string(o) + " is not a node of the graph";
@@ -23,8 +26,8 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
   while (!stack.empty()) {
     const std::uint32_t x = stack.back();
     stack.pop_back();
-    if (live[x]) continue;
-    live[x] = 1;
+    if (!live.mark(x)) continue;
+    from_live.push_back(x);
     // The shape first: what the remapping below follows must be in range and the
     // op's own (a malformed node may carry both a, b, c and args).
     if (std::string e = shape_error(src[x], x); !e.empty()) {
@@ -33,20 +36,20 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     }
     for (std::uint32_t o : src[x].operands()) stack.push_back(o);
   }
-  std::vector<std::uint32_t> to_live(src.size(), kNone), from_live;
+  std::sort(from_live.begin(), from_live.end());
   Graph sub;
-  sub.tables = graph.tables;
-  for (std::uint32_t i = 0; i < src.size(); ++i) {
-    if (!live[i]) continue;
-    to_live[i] = static_cast<std::uint32_t>(from_live.size());
-    from_live.push_back(i);
-    ExprNode n = src[i];
+  sub.nodes.reserve(from_live.size());
+  for (std::uint32_t k = 0; k < from_live.size(); ++k) {
+    live.value(from_live[k]) = k;
+    ExprNode n = src[from_live[k]];
     for (std::uint32_t* o : {&n.a, &n.b, &n.c})
-      if (*o != kNone) *o = to_live[*o];
-    for (std::uint32_t& o : n.args) o = to_live[o];
+      if (*o != kNone) *o = live.value(*o);
+    for (std::uint32_t& o : n.args) o = live.value(o);
+    if (n.op == ExprOp::Sampled)
+      if (const auto t = graph.tables.find(n.resource); t != graph.tables.end()) sub.tables.insert(*t);
     sub.nodes.push_back(std::move(n));
   }
-  std::vector<NodeFacts> facts = validate(sub, input_count, error);
+  std::vector<NodeFacts> facts = validate(sub, error);
   if (facts.empty() && !sub.nodes.empty()) {
     // Name the node by its index in the caller's graph.
     for (std::size_t i = 0; i < from_live.size(); ++i) {
@@ -61,7 +64,6 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
 
   Program p;
   p.param_count_ = param_count;
-  p.input_count_ = input_count;
   for (std::uint32_t i = 0; i < sub.nodes.size(); ++i) {
     const ExprNode& n = sub.nodes[i];
     if (n.op == ExprOp::Param && n.index >= param_count) {
@@ -89,7 +91,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     if (!c.free) p.top_.push_back(i);
   }
   for (std::uint32_t o : outputs) {
-    const std::uint32_t l = to_live[o];
+    const std::uint32_t l = live.value(o);
     if (p.nodes_[l].free) {
       error = "expression node " + std::to_string(o) + " depends on a loop variable outside its loop";
       return std::nullopt;
@@ -331,7 +333,6 @@ struct Run {
       switch (n.op) {
         case ExprOp::Const: b = Interval::point(n.value); break;
         case ExprOp::Time: b = box->time; break;
-        case ExprOp::RuntimeInput: b = box->inputs[n.index]; break;
         case ExprOp::Read: b = box->reads[n.index]; break;
         case ExprOp::Param: b = box->params[n.index]; break;
         default: b = Interval::point(f.k); break;  // LoopIndex
@@ -347,7 +348,6 @@ struct Run {
       switch (n.op) {
         case ExprOp::Const: b.v = n.value; break;
         case ExprOp::Time: b.v = point->time; break;
-        case ExprOp::RuntimeInput: b.v = point->inputs[n.index]; break;
         case ExprOp::Read: b.v = point->reads[n.index]; break;
         case ExprOp::Param:
           b.v = point->params[n.index];

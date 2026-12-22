@@ -329,40 +329,18 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
   };
   // What a read may not take, asked once a read, before any value of it is served (the stage
   // page's refusals 7 and 8 of the traced kind, which the external kind refuses the same): a
-  // runtime input (its value would bake the input's default), a bake made after this stage (a
-  // Morph: reaches_no_later_bake), a StepTrail's geometry (drawn from the step clips' samples).
-  std::optional<ReadInputs> inputs;
-  {
-    std::string error;
-    const std::uint32_t slots = e.pkg->runtime_inputs() ? e.pkg->runtime_inputs()->size() : 0;
-    const std::vector<NodeFacts> own = validate(e.graph, slots, error);
-    ir::Diagnostics unreported;  // the package validated: nothing here is new
-    auto through = facts_through_reads(*e.pkg, e.graph, own, unreported);
-    if ((own.empty() && !e.graph.nodes.empty()) || !through) {
-      internal(pieces[0].plan->clip, "found the package's binding times unreadable (" +
-                                         (unreported.items().empty() ? error : unreported.items()[0].message) + ")");
-      return out;
-    }
-    inputs.emplace(*e.pkg, std::move(*through));
-  }
+  // bake made after this stage (a Morph: reaches_no_later_bake), a StepTrail's geometry (drawn
+  // from the step clips' samples).
   const TrailReach trails(*e.pkg);
   std::map<std::uint32_t, bool> allowed;  // read -> whether it may be served
-  auto read_allowed = [&](std::uint32_t r, const StepClipPlan& at, std::int64_t k, const std::string& as) {
+  auto read_allowed = [&](std::uint32_t r, const StepClipPlan& at, const std::string& as) {
     if (auto it = allowed.find(r); it != allowed.end()) return it->second;
     const Entry& re = entry_of(r);
     const ReadAt ra{re.node, re.channel, re.property, re.frame};
     const bool box = re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
     bool ok = true;
     ir::Diagnostics why;
-    if (inputs->carries(ra)) {
-      ir::Diagnostic& diag = at_clip(
-          d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, at,
-          as + read_name(r) + ", which the builder takes at frame " + std::to_string(k) +
-              ", depends on a runtime input: the external StepClip's samples are baked at build, and would hold the "
-              "input's default. Make what the builder reads independent of the runtime input.");
-      diag.time_start = e.grid.frame_start(k);
-      ok = false;
-    } else if (!reaches_no_later_bake(evaluator, re.node, box, why)) {
+    if (!reaches_no_later_bake(evaluator, re.node, box, why)) {
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, at, as + read_name(r) + " reaches a bake made after the step stage: " + x.message);
       ok = false;
@@ -388,7 +366,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       diag.time_start = 0;
       return std::nullopt;
     }
-    if (!read_allowed(r, at, k, "")) return std::nullopt;
+    if (!read_allowed(r, at, "")) return std::nullopt;
     if (st != ReadState::ShownBefore) {  // k - 1 is published whole before any callout at k
       const std::int64_t iv = interval_of(k);
       std::vector<std::pair<std::uint32_t, std::uint32_t>> fresh;
@@ -479,7 +457,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     const ClipGraph::Track& gt = graph.tracks()[p.track];
     for (const auto* list : start_reads(gt, gt.clips[p.clip]))
       for (std::uint32_t r : *list)
-        if (!read_allowed(r, p, p.f0, "the start of " + subject(comp, p.node, p.property) + " reads ")) return out;
+        if (!read_allowed(r, p, "the start of " + subject(comp, p.node, p.property) + " reads ")) return out;
   }
 
   // -- the loop

@@ -163,7 +163,7 @@ CheckResult check(const ReferenceExpr& e, const std::vector<std::array<double, 2
                   std::span<const GpuSample> gpu) {
   CheckResult R;
   std::string err;
-  const auto prog = eval::Program::compile(e.graph, e.outputs, e.params, 0, err);
+  const auto prog = eval::Program::compile(e.graph, e.outputs, e.params, err);
   if (!prog) {
     R.fail = 1;
     R.first_fail = "the expression does not compile on the CPU: " + err;
@@ -179,7 +179,7 @@ CheckResult check(const ReferenceExpr& e, const std::vector<std::array<double, 2
   const std::vector<double> reads(read_count, time);
   for (std::size_t i = 0; i < points.size(); ++i) {
     const double params[2] = {points[i][0], points[i][1]};
-    const eval::Point pt{time, {}, std::span<const double>(params, e.params), reads};
+    const eval::Point pt{time, std::span<const double>(params, e.params), reads};
     eval::Decisions dec;
     dec.near_margin = kNearRel;
     const Cpu c = evaluate(*prog, pt, &dec);

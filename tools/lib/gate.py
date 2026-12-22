@@ -3365,10 +3365,15 @@ def cmd_run(a) -> int:
 
     head, dirty = head_and_dirty(ROOT)
     if a.post:
-        if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir \
-                or a.lane:
+        if a.names != ["premerge"] or a.host or a.as_ or a.skip_consumers or a.no_remote or a.lane \
+                or bool(a.run_dir) != a.resume:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
-                            "says the whole of premerge ran at that commit, so no filter or resume goes with it")
+                            "says the whole of premerge ran at that commit, so no filter goes with it. A posted run "
+                            "that failed is finished with `--resume --run-dir <that run>`, at the same commit")
+        # Each pass resumed is of this very commit, clean, on the machine the node would run on now (below), so the
+        # whole of premerge has still run at it. Only a run that began with --post is taken: it was unfiltered.
+        if a.resume and not (Path(a.run_dir) / "posted").is_file():
+            raise GateError(f"--post --resume: {a.run_dir} was not begun by `premerge --post`")
         if dirty or not (ROOT / ".git").exists():
             raise GateError("--post needs a clean worktree (a git checkout, with no changes and no untracked files): "
                             "a status says what one exact commit did")
@@ -3434,6 +3439,10 @@ def cmd_run(a) -> int:
         os.replace(tmp, tested)
     sync_commit = None if dirty else head
     (run_dir / "run-id").write_text(run_id + "\n")
+    if a.post:
+        (run_dir / "posted").write_text(head + "\n")  # a later --post --resume may finish it
+    elif (run_dir / "posted").is_file():
+        (run_dir / "posted").unlink()  # reused for a run that was not: nothing here is a whole premerge's now
     # This driver's attempt at the run: 1, and one more per resume. Its machines refuse an earlier
     # attempt's late start, and a resume retires an earlier attempt's nodes there (run_state).
     epoch = 1
@@ -4474,7 +4483,7 @@ def main(argv=None) -> int:
     p.add_argument("--host", help="comma-separated hosts to run on (default: every host)")
     p.add_argument("--as", dest="as_", help="hosts that are this machine (default: by platform)")
     p.add_argument("--run-dir", help="run directory (default: a new one under ~/.local/share/palladion-gate/runs)")
-    p.add_argument("--resume", action="store_true", help="treat nodes that passed in --run-dir as done")
+    p.add_argument("--resume", action="store_true", help="treat nodes that passed in --run-dir as done; with --post, finish a failed posted run at its commit")
     p.add_argument("--skip-consumers", action="store_true", help="leave out jobs that consume across hosts")
     p.add_argument("--no-remote", action="store_true", help="never reach another machine (CI)")
     p.add_argument("--strict", action="store_true", help="a skipped job fails the run")

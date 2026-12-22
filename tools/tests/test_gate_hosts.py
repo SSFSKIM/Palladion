@@ -2219,6 +2219,58 @@ def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(
     assert ran[("compare", "x")] == ("pass", "cpu") and ran[("build", "lin")] == ("pass", "cpu")
 
 
+def test_a_posted_run_that_failed_is_finished_by_a_resume_at_the_same_commit(world, tmp_path):
+    checkout, machines, env = world
+    flag, count = tmp_path / "flag", tmp_path / "count"
+    write(checkout, "ci/hosts.toml", HOSTS
+          .replace('machine = "cpu"\ngpu = false', 'machine = "cpu"\ngpu = false\nstatus = "premerge (lin)"'))
+    write(checkout, "ci/jobs.d/k0.toml", f"""
+[[job]]
+name = "build"
+hosts = ["lin"]
+groups = ["premerge"]
+run = 'echo x >> "{count}"'
+
+[[job]]
+name = "sometimes"
+hosts = ["lin"]
+groups = ["premerge"]
+needs = ["build"]
+run = 'test -f "{flag}"'
+""")
+    commit_all(checkout, env)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
+    (bindir / "gh").chmod(0o755)
+    gh_log = tmp_path / "gh.log"
+    env = {**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}
+
+    def post(*more):
+        gh_log.write_text("")
+        r = run_group([str(checkout / "tools/gate"), "run", "premerge", "--post", *more], cwd=checkout, env=env,
+                      timeout=300)
+        return r, [c for c in gh_log.read_text().splitlines() if "/statuses/" in c and "premerge (lin)" in c]
+
+    r, posts = post()
+    assert r.returncode == 1 and any("state=failure" in c for c in posts), r.stdout + r.stderr
+    rd = next((checkout.parent / "driver").rglob("posted")).parent
+    flag.touch()
+    r, posts = post("--resume")  # which run?
+    assert r.returncode != 0 and "--resume --run-dir" in r.stderr and not posts
+    r, posts = post("--resume", "--run-dir", str(rd))
+    assert r.returncode == 0 and any("state=success" in c for c in posts), r.stdout + r.stderr
+    assert count.read_text().count("x") == 1  # the pass at this commit stood
+    (rd / "posted").unlink()  # as a run that --post did not begin
+    r, posts = post("--resume", "--run-dir", str(rd))
+    assert r.returncode != 0 and "was not begun by" in r.stderr and not posts
+    write(checkout, "new.txt", "x")
+    (rd / "posted").touch()
+    commit_all(checkout, env)
+    r, posts = post("--resume", "--run-dir", str(rd))
+    assert r.returncode != 0 and "one run's record names one commit" in r.stderr and not posts
+
+
 def test_a_posted_run_with_its_machine_down_runs_on_the_standby_and_posts_every_context(world, tmp_path):
     # as the landing with the L4 out of capacity and the Spot L4 standing by: the l4 and cross
     # contexts are posted from the standby's run, and nothing is owed

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from palladion import expr as X
 from palladion import mobject as M
 from palladion import timeline as TL
 from palladion.core import Group as CoreGroup
@@ -410,9 +411,9 @@ def test_held_after_a_turn_to_a_quaternion_that_is_not_unit_is_the_evaluators() 
     assert r.got == (0.0, 0.0, 0.0, 1.0)  # normalized, and the shortest arc from the identity
 
 
-def test_held_after_a_turn_to_a_quaternion_of_an_input_is_none() -> None:
+def test_held_after_a_turn_to_a_quaternion_that_varies_is_none() -> None:
     s = TL.Scene(fps=30)
-    angle = s.core.runtime_input("angle", 0.5)
+    angle = X.time()
 
     class Turn(Animation):
         def emit(self, compiler, interval) -> None:

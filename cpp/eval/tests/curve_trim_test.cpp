@@ -62,7 +62,7 @@ double tolerance_of(const SceneEvaluator& e, double stretch = 1) {
 XY curve_at(const SceneEvaluator& e, std::uint32_t node, const EvaluatedScene& scene, double t) {
   XY xy{};
   const double param[1] = {t};
-  impl_of(e).nodes[node].curve->evaluate(Point{FrameGrid::seconds(scene.time), {}, param, scene.reads},
+  impl_of(e).nodes[node].curve->evaluate(Point{FrameGrid::seconds(scene.time), param, scene.reads},
                                          std::span<double>(xy.data(), 2));
   return xy;
 }
@@ -158,7 +158,7 @@ TEST(CurveTrim, TheSamplerRecordsEachVertexParameter) {
   auto program_of = [&](E x, E y) {
     std::string error;
     const std::uint32_t out[2] = {x.id, y.id};
-    auto program = Program::compile(b.graph, out, 1, 0, error);
+    auto program = Program::compile(b.graph, out, 1, error);
     EXPECT_TRUE(program) << error;
     return program;
   };
@@ -172,7 +172,7 @@ TEST(CurveTrim, TheSamplerRecordsEachVertexParameter) {
     const auto program = program_of(c.x, c.y);
     ASSERT_TRUE(program);
     std::vector<double> params;
-    const EvaluatedPath p = sample_curve(*program, c.t0, c.t1, 0, {}, {}, 0x1p-10, &params);
+    const EvaluatedPath p = sample_curve(*program, c.t0, c.t1, 0, {}, 0x1p-10, &params);
     ASSERT_EQ(params.size(), p.verbs.size());
     EXPECT_EQ(runs(p), c.pieces);
     EXPECT_EQ(params.front(), c.t0);
@@ -181,12 +181,12 @@ TEST(CurveTrim, TheSamplerRecordsEachVertexParameter) {
       if (k) EXPECT_TRUE(c.t0 < c.t1 ? params[k - 1] < params[k] : params[k - 1] > params[k]) << k;
       XY xy{};
       const double param[1] = {params[k]};
-      program->evaluate(Point{0, {}, param, {}}, std::span<double>(xy.data(), 2));
+      program->evaluate(Point{0, param, {}}, std::span<double>(xy.data(), 2));
       EXPECT_EQ(xy[0], p.points[2 * k]) << k;
       EXPECT_EQ(xy[1], p.points[2 * k + 1]) << k;
     }
     // The same bytes with or without the parameters.
-    const EvaluatedPath plain = sample_curve(*program, c.t0, c.t1, 0, {}, {}, 0x1p-10);
+    const EvaluatedPath plain = sample_curve(*program, c.t0, c.t1, 0, {}, 0x1p-10);
     EXPECT_EQ(plain.points, p.points);
     EXPECT_EQ(plain.verbs, p.verbs);
   }

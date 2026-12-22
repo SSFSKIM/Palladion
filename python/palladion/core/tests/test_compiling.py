@@ -52,7 +52,6 @@ def test_a_raising_compile_leaves_the_scene_as_it_was() -> None:
             s.timeline = s.seq(s.timeline, c)
             s.constrain(c.start, c.end, lo=1)
             s.cue("late", 2)
-            s.runtime_input("k")
             s.blob("cd" * 32)
             s.timeline = s.seq(s.timeline, s.narration("ef" * 32, size=8, duration_flicks=23520000))
             s.background = (1.0, 1.0, 1.0)
@@ -194,8 +193,7 @@ def test_base_is_the_authored_value() -> None:
     g.opacity = 0.5
     g.tween("opacity", to=0.0, during=b)
     assert g.base("opacity") == 0.5  # animated, but the authored base is still readable
-    k = s.runtime_input("k")
-    g.translation = (k, 0.0, 0.0)
+    g.translation = (E.time(), 0.0, 0.0)
     x = g.base("translation")[0]
     assert isinstance(x, E.Expr)  # an expression object, never evaluated
     g.scale = (2.0, 2.0, 2.0)

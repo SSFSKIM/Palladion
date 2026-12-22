@@ -45,12 +45,11 @@ bool expr_path_varies(std::span<const NodeFacts> facts, std::span<const std::uin
 }
 
 std::shared_ptr<const EvaluatedPath> realize_expr_path(const ExprPathPrep& prep, double seconds,
-                                                       std::span<const double> inputs,
                                                        std::span<const double> reads) {
   auto out = std::make_shared<EvaluatedPath>();
   out->verbs = prep.verbs;
   out->points.resize(prep.points.size());
-  prep.program->evaluate(Point{seconds, inputs, {}, reads}, std::span<double>(out->points));
+  prep.program->evaluate(Point{seconds, {}, reads}, std::span<double>(out->points));
   return out;
 }
 

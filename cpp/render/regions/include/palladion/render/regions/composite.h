@@ -36,15 +36,22 @@ class CompositeFrame {
   U active() const { return active_; }
   std::uint64_t run_bytes() const;
   std::span<const U> tiles() const { return tiles_; }
+  // Whole for a dense fold, otherwise the clipped enclosure of exactly
+  // the tiles visited by intermediate passes, including overlay changes.
+  Rect middle_bounds() const { return local() ? middle_ : Rect{0, 0, width_, height_}; }
 
  private:
   U width_, height_, steps_, view_, active_ = 0;
   bool single_run_ = false;
+  Rect middle_{};
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };
 
 // On a registry with register_today_kinds and register_engine_forms. The view and
 // overlay producers and output sink are independent registrations.
-void register_composite(graph::Registry&);
+// A declaration, not permission to discard: graph grants a smaller input
+// only to private recyclable producers with this fold as sole reader.
+enum class ViewReads { Whole, ActiveTiles };
+void register_composite(graph::Registry&, ViewReads = ViewReads::Whole);
 
 }  // namespace palladion::render::regions

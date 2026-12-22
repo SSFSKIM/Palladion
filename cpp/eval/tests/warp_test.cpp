@@ -258,17 +258,16 @@ TEST(Warp, TheMapSeesEmbeddingCoordinates) {
 }
 
 /// The two-tracker fixture (V2's acceptance): a curve whose points read tracker `a`, which
-/// keeps moving, and a runtime input; warped over `clip` by a map whose amplitude reads
+/// keeps moving, and is higher by the number `u`; warped over `clip` by a map whose amplitude reads
 /// tracker `b`. `twin` is the same curve with no warp.
 struct TwoTrackers {
   Package s;
   std::uint32_t a = 0, b = 0, shape = 0, twin = 0;
   std::int64_t start = 0, end = 0;  // the warp's span, Flicks
 
-  TwoTrackers() {
+  explicit TwoTrackers(double u = 0) {
     a = tracker(s);
     b = tracker(s);
-    const E u = s.slider("u");
     const auto pre = s.frames(10), clip = s.frames(20), post = s.frames(10), whole = s.frames(40);
     s.t().root = s.par({s.seq({pre, clip, post}), whole});
     s.tween(a, P::Value, whole, constant({1, 0}), constant({5, 0}));
@@ -290,15 +289,15 @@ struct TwoTrackers {
 };
 
 TEST(Warp, StartsFromTheShapeAtTheClipsStartAndFollowsTheMapsTracker) {
-  TwoTrackers f;
-  auto built = build(f.s);
-  ASSERT_TRUE(built);
+  std::vector<std::vector<double>> at_twenty;  // the warped points at frame 20, of each scene
   for (const double u : {0.0, 0.5}) {
     SCOPED_TRACE("u=" + std::to_string(u));
-    const double inputs[1] = {u};
-    auto e = evaluator(*built, inputs);
+    TwoTrackers f(u);
+    auto built = build(f.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
     ASSERT_TRUE(e);
-    // The shape at the clip's start, for this runtime input: what the warp captured.
+    // The shape at the clip's start: what the warp captured.
     const EvaluatedScene at_start = e->evaluate(f.start);
     const EvaluatedPath captured = geometry(at_start, f.twin);
     ASSERT_GT(captured.points.size(), 4u);
@@ -329,12 +328,9 @@ TEST(Warp, StartsFromTheShapeAtTheClipsStartAndFollowsTheMapsTracker) {
     }
     // A frame inside the clip renders, at several shutter steps.
     EXPECT_FALSE(snapshot_of(*e, 20, 4).empty());
+    at_twenty.push_back(geometry(e->evaluate(20 * f.s.frame), f.shape).points);
   }
-  // The runtime input in force chose the start: the two evaluators captured different shapes.
-  const double half[1] = {0.5};
-  auto e0 = evaluator(*built), e1 = evaluator(*built, half);
-  ASSERT_TRUE(e0 && e1);
-  EXPECT_NE(geometry(e0->evaluate(20 * f.s.frame), f.shape).points, geometry(e1->evaluate(20 * f.s.frame), f.shape).points);
+  EXPECT_NE(at_twenty[0], at_twenty[1]);  // the two scenes captured different shapes
 }
 
 TEST(Warp, AShardInsideTheClipCapturesTheSameStart) {

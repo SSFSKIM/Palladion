@@ -20,6 +20,9 @@
 //                 count exactly from the frame is counted), the learned capacities and the split sizes. Called once
 //                 per work the instance records (a produced node, a taken chain, an ids shadow, a retry's
 //                 reproduction), after the resolver has answered: a node under a hit is never sized.
+//   Input region  optional: the rectangle of one input its passes may read this frame (Executable::input_region), from the
+//                 same inputs as Sizes. The lowering may hand it to that input's producer as what is needed of its
+//                 product (RecordContext::needed), so the reader owns the rule and the producer learns a rectangle only.
 //   Cost          per pass, an estimate of one dispatch's GPU time from the work's counts, and optionally an axis of its
 //                 own it is cut along (CutAxis; a regional implementation's passes are cut by rows): the lowering cuts
 //                 a pass into the fewest dispatches within `dispatch_ns`, never changing a byte.
@@ -183,7 +186,8 @@ struct SlotTemplate {
   /// reuse_scratch, which otherwise keeps every such slot to itself in case it holds a bump pool's header). The
   /// property it states:
   ///   - each lifetime begins with a whole Write (no part, no rows);
-  ///   - every later read in the lifetime is of words written in that lifetime;
+  ///   - every later read in the lifetime is of words written in that lifetime (what a grant leaves unwritten of a
+  ///     recycled product, and nothing reads, is RecordContext::needed's);
   ///   - no word of the slot is identified past its last use, so the slot holds no bump pool's header (the layer keys a
   ///     pool by slot and offset for the whole recording).
   /// What the lowering proves of it: the first half is checked by name at instantiation (a declared slot whose first
@@ -413,7 +417,8 @@ struct Fragment {
   /// has been read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
   /// it states, as SlotTemplate::lifetime_local does of an own slot:
   ///   - each of its components begins its lifetime with a whole Write by this work (a Write the time rule cuts counts
-  ///     when its chunks cover the cut axis exactly, the proof reuse makes of a cut whole Write);
+  ///     when its chunks cover the cut axis exactly, the proof reuse makes of a cut whole Write): the declared access,
+  ///     inside which a grant may leave texels unwritten (RecordContext::needed);
   ///   - nothing past the product's last read identifies its words, so no component of it holds a bump pool's header.
   /// The plan marks the product "recyclable" where a member of its node's group declares it, so the flag moves the
   /// hash of the plans that use it and of no other. Whether it applies is the instance's to decide, structurally: the
@@ -610,7 +615,8 @@ struct RecordContext {
   /// The rectangle of its node's output this pass computes. Outside a run of regional nodes it is the whole raster,
   /// {0, 0, width, height}. Inside a run (L8; Executable::regional) it is a band of rows: x 0 and the raster's width, y
   /// and height the band's rows of this stage (for a fused stage, of its last link's output), never empty. The pass
-  /// writes every texel of its main output, and of its ids where they are demanded, in that rectangle and no other row;
+  /// writes every texel of its main output (but what `needed` excuses), and of its ids where they are demanded, in that
+  /// rectangle and no other row;
   /// across the run each row of each product is written exactly once, by rows in order. It reads each input only within
   /// its rows grown by the node's reach and clipped at the raster (main and ids alike); an input that an earlier stage
   /// of the run writes has those rows complete when the pass runs (L5 checks it), and any other input is complete.
@@ -624,6 +630,21 @@ struct RecordContext {
   /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines.
   /// Any other pass: {0, 0, 0, 1}.
   Chunk chunk{};
+  /// The rectangle of its node's main product that anything reads this frame, in the units of `region`: the whole
+  /// raster, {0, 0, width, height}, unless the lowering granted less (Executable::input_region; Unit::needed says which
+  /// and why not). Zero in width or height: nothing is read.
+  ///
+  /// Where it is granted, and only there, the producer may leave what lies outside it unwritten, in every component of
+  /// the product (of a byte component, what belongs to texels outside). Its content is then undefined: whatever the
+  /// memory held, or an earlier view's. The reader uses none of it, not even as an index or an address. Nothing else is
+  /// excused: the declared access stays a whole Write, and every pass is opened and ended as declared, also where
+  /// nothing is needed. A producer shrinks a dispatch and drops none, since a Calibrated Cost's count is exact
+  /// (InstanceContext::count_dispatches). Where nothing is granted, all that `region` and `chunk` give is written.
+  /// InstanceContext::lifetime_fill shows a reader that breaks its side.
+  ///
+  /// It speaks of the main product only (never granted where the work writes ids), and only here: sizes, output layout,
+  /// CPU work, estimates and cuts are those of the whole raster.
+  Region needed{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -679,6 +700,14 @@ struct Executable {
   /// capacities, the frame's data) and agrees with what `sizes` and `record` assume of the products. Read of an
   /// implementation only: a fused form's products are laid out by its links' own implementations.
   std::function<std::vector<std::vector<std::uint64_t>>(const SizeContext&)> outputs;
+  /// Optional: the rectangle its passes may read of the main product at element `element` of input port `port`, in that
+  /// product's own raster (Region); none, the whole of it. Zero in width or height: it reads nothing of it. One that
+  /// does not lie inside the product's raster is refused by name (Defect).
+  /// It is a promise: what lies outside is undefined (RecordContext::needed), so every pass of the work, in every path
+  /// it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked once per
+  /// input once a unit's recycling and reuse are settled, and only for an input the lowering may grant (a recycled
+  /// product whose ids are not demanded; Unit::needed). Read of an implementation only: a fused form is never asked.
+  std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
   std::function<void(RecordContext&)> record;                      // none: each pass opened as declared and ended
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;
@@ -717,12 +746,19 @@ struct PortForms {
 /// on its `port`, and the form computes the last link's product with one kernel, eliding every earlier link's main
 /// product. It replaces the named identity group of each kind: the lowering uses it only where the resolved preset
 /// chose those groups. Nothing is composed at run time; a fused form is compiled with the engine or a package.
+/// Its fragment reads the main product of every present input of its links that comes from outside the chain; a match
+/// whose fragment names no use of one is refused by name when it is lowered. A form with no use for an input lists its
+/// port in ChainLink::absent.
 struct ChainLink {
   std::string kind, group;
   std::uint32_t port = 0;  // links after the first: port reading the previous main (list: one step or reduction)
   /// The link's own step count (its NodeShape::steps, a function of the shape) the form is written for: 0, any; N,
   /// exactly N. A link whose kind can never have more than one step (no list port, no composite exposure) takes 0 or 1.
   std::uint32_t steps = 0;
+  /// Input ports of the link's kind every element of which must be absent: the form matches only where they are (an
+  /// element of another frame outside the scene's is absent). Each can be absent (PortDecl::optional) and is not
+  /// `port` of a link after the first (add_fused).
+  std::vector<std::uint32_t> absent = {};
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {

@@ -7,11 +7,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from palladion.expr import time
 from palladion.mobject import point
 from palladion.tex import BulletedList, MathTex, SingleStringMathTex, Tex, TexGlyph, Title
 from palladion.theme import MED_LARGE_BUFF, MED_SMALL_BUFF, RED, SMALL_BUFF, Color
 from palladion.theme.default import current_theme
-from palladion.timeline import Scene
 
 
 def sources(collection) -> list:
@@ -133,11 +133,9 @@ def test_manims_keywords(fake) -> None:
 
 
 def test_a_constant_equations_intrinsic_size_reads_as_a_number(fake) -> None:
-    s = Scene()
-    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
     eq = MathTex("a", "+b")
     w, h = float(eq.width), float(eq.height)
-    eq.shift(point([x, 0, 0]))  # placed by a runtime input: its size is still a number
+    eq.shift(point([time(), 0, 0]))  # placed by an expression: its size is still a number
     assert float(eq.width) == w and float(eq.height) == h and float(eq[1].width) > 0
     assert bool(eq.width > 0)
 

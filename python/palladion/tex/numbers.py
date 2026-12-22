@@ -14,7 +14,7 @@ ellipsis and the unit one member each, `unit_sign` the unit), as Manim's are.
 point of `edge_to_fix` where it was; as in Manim, what was added to the number is
 dropped, and the new glyphs take the number's own paint.
 
-**A number given an expression** (a tracker's value, time, a runtime input, any F64
+**A number given an expression** (a tracker's value, time, any F64
 `Expr`) is a following number (`following.py`): one equation whose composed source holds
 every glyph its slots can show, typeset once at build, and one glyph node per slot that
 draws the item its `Choice` selects where its `Translation` puts it, both expressions over
@@ -32,7 +32,7 @@ box answers the value as it stands now, as a placement Manim makes when the scen
 reads the number it made (`VGroup(label, number).move_to(p)` does not follow the value); its
 `.live` box, and its own box in a placement that follows something (under `always`, or
 against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
-the start (a run-time input, another node's geometry), the value is laid out about the
+the start (another node's geometry), the value is laid out about the
 origin at every frame and its box reads follow the value. A read of one slot, a turn or
 scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
 placement (in its flow, or beneath a group item in it: at a static read of its tree and at
@@ -107,14 +107,14 @@ _PAINT_KEYS = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_o
 
 
 def _constant(value):
-    """The number a value is, or None for an expression that varies (time, a runtime
-    input, a read, a parameter). A value is a real number (Python's or NumPy's) or a
+    """The number a value is, or None for an expression that varies (time, a read, a
+    parameter). A value is a real number (Python's or NumPy's) or a
     numeric expression; anything else is refused by name."""
     if isinstance(value, Expr):
         if value.type != Type.F64:
             raise TypeError(f"a number shows a numeric value, not a boolean expression ({value!r}): give "
                             "where(condition, a, b)")
-        if value.has_time or value.has_runtime_input or value.has_param or value.has_loop:
+        if value.has_time or value.has_param or value.has_loop:
             return None
         return float(value)
     if isinstance(value, (complex, np.complexfloating)):
@@ -285,7 +285,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._become_following(ValueTracker(number), ())
                 self.number = number
                 return
-            # A start Python cannot evaluate (a run-time input, another node's geometry): laid out
+            # A start Python cannot evaluate (another node's geometry): laid out
             # about the origin at every frame, Manim's constructor at each value.
             follow = _Follow(self._following_format(), ValueTracker(number), None, (-1.0, 0.0, 0.0))
             self._PARTS = False  # its members are its glyph nodes, one per slot
@@ -318,7 +318,7 @@ class DecimalNumber(SingleStringMathTex):
     def _start_value(self, number) -> float | None:
         """The value an expression starts from (every read at its base value, time at the
         scene's start), the value Manim's number is made at; None where Python cannot evaluate
-        it (a run-time input, another node's geometry) or it is not one this number shows as a
+        it (another node's geometry) or it is not one this number shows as a
         constant (not finite, or more digits than a number holds)."""
         from palladion.plot.regions import at_base
 
@@ -868,7 +868,7 @@ class DecimalNumber(SingleStringMathTex):
         follow = self.__dict__.get("_follow")
         if follow is not None:
             base = follow.value.node.base("value")[0]
-            if isinstance(base, Expr) and (_reads_live([base]) or base.has_runtime_input):
+            if isinstance(base, Expr) and _reads_live([base]):
                 raise NotImplementedError(
                     f"{type(self).__name__} following {base!r}: {what} would change a value that follows an "
                     "expression at every frame, which holds over it: animate the tracker the expression reads, or "

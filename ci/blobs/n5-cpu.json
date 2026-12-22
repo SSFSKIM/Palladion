@@ -1,0 +1,135 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "cpux.cpp",
+      "blob": "sha256:804a75c9340de99af61f17dfc5b39122c05fc19fc44287f09b92fb32c6322668",
+      "size": 73779
+    },
+    {
+      "name": "flat.cpp",
+      "blob": "sha256:b92a41a00b78dbc69274da249d2915e5ee213170c314854ef9db7963dceeddb2",
+      "size": 7117
+    },
+    {
+      "name": "flat.h",
+      "blob": "sha256:a6b770b027cbd3e5ce4cf4eeed1d378207bbdc1d39d36c2737d3c5936365843e",
+      "size": 936
+    },
+    {
+      "name": "lanes.cpp",
+      "blob": "sha256:ea2fc438041658edc7daa86fd7aa4310487ca27b0520aca64152443b8e050da8",
+      "size": 8857
+    },
+    {
+      "name": "lanes.h",
+      "blob": "sha256:037bf965a43a61cc5960f5117a0449eee704977ef13d0870d5e52147ee98e829",
+      "size": 1150
+    },
+    {
+      "name": "cpux.h",
+      "blob": "sha256:75aa7c52b43a49b4cef0bc292e3d6b6cc5320b8d972145070bf3a5f822a70585",
+      "size": 206
+    },
+    {
+      "name": "cpux_api.inc",
+      "blob": "sha256:d6f7144616c9aebde732ba2071f99d534fb9a4fd57d5e72a282aed9e8ffbf746",
+      "size": 7205
+    },
+    {
+      "name": "pool.cpp",
+      "blob": "sha256:2e3fc4cc7197f8f95456ddd22356f7ce5d69571accc10b6c8c745aa3a2fdf46d",
+      "size": 3231
+    },
+    {
+      "name": "pool.h",
+      "blob": "sha256:0e9e9b404d15215cd470b5878dc302f5766caf7d10db5e53f79937c2c2787f6e",
+      "size": 2674
+    },
+    {
+      "name": "model.h",
+      "blob": "sha256:d1c3cf11b3b997d993bd7ee4efc07f84e391fd673614c6fda189aef5102989a1",
+      "size": 8878
+    },
+    {
+      "name": "denorm.h",
+      "blob": "sha256:ce1598e984add47aeb56a2813e416f18ae14e5ccf9eefda3f62f81d94047e8bb",
+      "size": 965
+    },
+    {
+      "name": "judge.h",
+      "blob": "sha256:5b4bc4a14729a5898f315361881144bc97e9d7a9db5bfeb1aaa254990401bb90",
+      "size": 9789
+    },
+    {
+      "name": "W-math.pdl",
+      "blob": "sha256:c6bedefdd8654f3697d0107c9461a20a6fdc47306cd764f98747ad28cb61bbc7",
+      "size": 3807260
+    },
+    {
+      "name": "W-illus-flat.pdl",
+      "blob": "sha256:0fdc98c694fabc1cc458e63b1631f6cf966625bbc2c514f9bdb733173c4254df",
+      "size": 4842732
+    },
+    {
+      "name": "S-60k.pdl",
+      "blob": "sha256:3605cf2b95d6909026797ab91af166f43802ee9385d1ecab8cf63d5b77d00c50",
+      "size": 13582080
+    },
+    {
+      "name": "F-abut-color.pdl",
+      "blob": "sha256:3c17fb18824a8d572d6cd3f0586b14014aad54ad26f5b0670646a3aa07a2c411",
+      "size": 230212
+    },
+    {
+      "name": "F-abut-white.pdl",
+      "blob": "sha256:afa9063c5f57e3084489702d8fc42a2cfbec550f441e2ce302c05c4982f1cc44",
+      "size": 152092
+    },
+    {
+      "name": "F-axis.pdl",
+      "blob": "sha256:8f1d1156468909a90305703061865cd6d39c5782b168ffabcbcfbc0d193c79fd",
+      "size": 55764
+    },
+    {
+      "name": "F-coverage.pdl",
+      "blob": "sha256:f18020a3a55a51279120c108bd89ef653fc8cf040b9d32c8b612f3a99a508967",
+      "size": 74608
+    },
+    {
+      "name": "F-lanes.pdl",
+      "blob": "sha256:da789f05e91576e5a83e62e73aca1ca3bb8f7696fb3954863cd3e80f7924dcb0",
+      "size": 82252
+    },
+    {
+      "name": "W-math-move.pdl",
+      "blob": "sha256:0718c59aa3101efd399598585b2a20b88b299cdebda6a3db24a7c80be155bf00",
+      "size": 3236508
+    },
+    {
+      "name": "W-math-paint-zero.pdl",
+      "blob": "sha256:096a031c54010aa9a0b88c92f034f12dac254ca6d5287580de63d730584dee07",
+      "size": 3192604
+    },
+    {
+      "name": "W-illus-flat-move.pdl",
+      "blob": "sha256:fb7e3ae3ac03887f95937d6e241f396d76db50f5ef14a64625544d52195c6088",
+      "size": 4779900
+    },
+    {
+      "name": "W-illus-flat-paint-zero.pdl",
+      "blob": "sha256:0b485f0830aaf85de54e6fa3c1d8e20c06100e716f9bf008fbdd8360230946d0",
+      "size": 4768476
+    },
+    {
+      "name": "S-60k-move.pdl",
+      "blob": "sha256:8bae434b54669458d01e7ee832943904a2e262fcaf8eb67808c354e904dd667a",
+      "size": 13582080
+    },
+    {
+      "name": "S-60k-paint.pdl",
+      "blob": "sha256:5818ec98797dd5478674475eb9ff68aaa317157d8daab2dcc4554d588d37f2de",
+      "size": 13582080
+    }
+  ]
+}

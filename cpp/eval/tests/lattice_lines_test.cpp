@@ -4338,7 +4338,7 @@ TEST(K5dPhaseA, ExampleMagnitudes) {
     ir::Diagnostics dg;
     auto c = ir::parse_container(bytes, ir::Verify::Full, dg);
     ASSERT_TRUE(c) << messages(dg);
-    auto e = SceneEvaluator::create(*c, dg, {});
+    auto e = SceneEvaluator::create(*c, dg);
     ASSERT_TRUE(e) << messages(dg);
     const std::int64_t frames = frame_count(*c->package());
     const auto* nodes = c->package()->composition()->nodes();
@@ -5299,7 +5299,7 @@ TEST(K5dCriteria, TheSupportedExamplesStayPlain) {
     ir::Diagnostics dg;
     auto c = ir::parse_container(bytes, ir::Verify::Full, dg);
     ASSERT_TRUE(c) << messages(dg);
-    auto e = SceneEvaluator::create(*c, dg, {});
+    auto e = SceneEvaluator::create(*c, dg);
     ASSERT_TRUE(e) << messages(dg);
     const std::string name = en.path().filename().string();
     seen.insert(name);

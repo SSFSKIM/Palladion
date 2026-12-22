@@ -385,11 +385,10 @@ class _Dashed:
 
 def _dashed_source(vmobject):
     """The path `DashedVMobject` dashes: `vmobject` itself, or for a plot (`ParametricFunction`,
-    `FunctionGraph`, `ax.plot(...)`, whose node is the engine's curve) a path of the control
-    points Manim's plot holds (`plot.points`, where it stands), which Manim's `DashedVMobject`
-    cuts (`get_subcurve` of them, `vectorized_mobject.py` of 0.20.1). A plot whose function or
+    `FunctionGraph`, `ax.plot(...)`, whose node is the engine's curve) the same path as
+    point_from_proportion: sampled chords or a trace's Manim control points, where it stands. A plot whose function or
     range reads a value that varies has no such points: refused by name."""
-    if isinstance(vmobject, VMobject) or not hasattr(vmobject, "_construction_points"):
+    if isinstance(vmobject, VMobject) or not hasattr(vmobject, "_drawn_path"):
         return vmobject
     if vmobject._varies():
         file, line = call_site()
@@ -400,10 +399,7 @@ def _dashed_source(vmobject):
             "points to cut until the frame is drawn. Dash a plot whose function reads numbers: "
             "`DashedVMobject(ax.plot(lambda x: f(x, v)))`, with `v` the number the value holds where the dashes are "
             "made (a tracker's `tracker.base` before the timeline)", file, line)
-    path = VMobject()
-    # A plot declares pen lifts independently of how close its pieces land.
-    breaks = tuple(piece.start for piece in getattr(vmobject, "_piece_slices", ())[1:])
-    path._set_points(np.array(vmobject.points, dtype=float), breaks=breaks)
+    path = vmobject._drawn_path()
     path.match_style(vmobject, family=False)
     return path
 

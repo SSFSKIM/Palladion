@@ -1,0 +1,4 @@
+0 display: flex; gap: 1em; align-items: baseline
+0 |x^2
+0 width: 2em; height: 1em
+0 flex-grow: 1|\frac{a}{b}

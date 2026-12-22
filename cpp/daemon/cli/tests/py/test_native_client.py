@@ -998,3 +998,66 @@ def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkey
     assert native() == the_id and runs() == 7
     assert build_id_of(exe) == the_id and runs() == 8
     assert entry.read_bytes() == written_by_python  # the stale entry stays, refused by its key
+
+
+# ------------------------------------------------------------- palladion storyboard
+
+
+def test_the_storyboard_is_of_one_package_and_clears_only_its_own_pages(rt):
+    """`palladion storyboard` against a daemon played here: the text and every page name the
+    package read first, though the file is rebuilt in between, and of an earlier run's files only
+    the pages of this stem go."""
+    from palladion.runner import jobs_fb as J
+
+    def reply(kind: str, frames) -> bytes:
+        b = flatbuffers.Builder(64)
+        J.OutcomeStart(b)
+        J.OutcomeAddOk(b, True)
+        ok = J.OutcomeEnd(b)
+        getattr(J, f"{kind}StartFramesVector")(b, len(frames))
+        for f in reversed(frames):
+            b.PrependInt64(f)
+        fv = b.EndVector()
+        getattr(J, f"{kind}Start")(b)
+        getattr(J, f"{kind}AddOutcome")(b, ok)
+        getattr(J, f"{kind}AddFrames")(b, fv)
+        if kind == "StoryboardReply":
+            J.StoryboardReplyAddPage(b, 12)
+        b.Finish(getattr(J, f"{kind}End")(b))
+        return bytes(b.Output())
+
+    package = rt.dir / "a[b].pldn"
+
+    def build(digit: int) -> None:  # a built package's header: its hash is all the client reads
+        package.write_bytes(b"PLDN" + bytes(4) + b"\x01" + bytes(39) + bytes([digit]) * 32)
+
+    named = []
+
+    def script(conn):
+        greet(conn)
+        for request, kind in enumerate(("Storyboard", "Sheet", "Sheet"), start=1):
+            body = w.Message.GetRootAs(k3.read_frame(conn), 0).Body()
+            submit = w.Submit()
+            submit.Init(body.Bytes, body.Pos)
+            q = getattr(J, f"{kind}Request").GetRootAs(submit.PayloadAsNumpy().tobytes(), 0)
+            named.append(q.PackageHash().decode())
+            build(request + 1)
+            conn.sendall(started_frame(submit.Request()) +
+                         result_frame(reply(f"{kind}Reply", list(range(20))), request=submit.Request()))
+
+    build(1)
+    out = rt.dir / "out"
+    out.mkdir()
+    gone = ["a[b].storyboard.3.png", "a[b].storyboard.3.png.json", "a[b].storyboard.12.png"]
+    kept = ["a[b].storyboard.png", "a[b].storyboard.x.png", "a[b].storyboard.3.png.bak", "a[b].storyboard.3x.png",
+            "a[b].storyboard.notes.png.txt", "ab.storyboard.3.png"]
+    for name in gone + kept:
+        (out / name).write_bytes(b"an earlier file")
+    (out / "a[b].storyboard.4.png").mkdir()
+    done = k3.fake_daemon(rt.socket, script)
+    ran = subprocess.run([DAEMON.with_name("palladion"), "storyboard", package, "--out", out], capture_output=True,
+                         text=True, env={**os.environ, "PALLADION_RUNTIME_DIR": str(rt.dir)}, timeout=WAIT)
+    done()
+    assert ran.returncode == 0, ran.stderr
+    assert named == ["01" * 32] * 3
+    assert sorted(p.name for p in out.iterdir()) == sorted([*kept, "a[b].storyboard.4.png"])

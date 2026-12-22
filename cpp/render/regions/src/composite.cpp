@@ -1,6 +1,7 @@
 #include "palladion/render/regions/composite.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -103,11 +104,11 @@ enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
 enum Flag : U {
   HasView = 1, HasOverlay = 2, Ids = 4, Local = 8, First = 16, Last = 32, Empty = 64, Compact = 128
 };
-constexpr U kViewShift = 8;
+constexpr U kViewShift = 8, kStepShift = 16;
 constexpr U run_stride(bool single) { return single ? 32 : 64; }
 struct Push {
   Address runs, tables, tiles, samples, overlay, ids;
-  U width, height, count, flags;
+  U width, height, records, flags;
   Rect rect;
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
@@ -164,21 +165,24 @@ Sizes sizes(const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
-  s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
+  auto present = [&](U port) {
+    return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
+      return in.from == Input::From::Node || in.present;
+    });
+  };
+  // Without a view all contributions have zero radiometric weight:
+  // closeRun never calls toneMap, even across a multi-step shutter.
+  const bool view = present(0);
+  s.slots = {16 + (view && frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
     // Until actual producer capacities reach sizing, reserve for the worst case
     // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
-    auto present = [&](U port) {
-      return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
-        return in.from == Input::From::Node || in.present;
-      });
-    };
     const auto& uses = c.fragment.passes.front().uses;
     const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
     const Address pixels = Address(c.width) * c.height;
-    const auto input = present(0) ? 64 : present(1) ? 16 : 0;
+    const auto input = view ? 64 : present(1) ? 16 : 0;
     if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
       s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
   }
@@ -195,7 +199,7 @@ void upload(const CpuContext& c) {
   }
   auto* stream = c.stream[0].data();
   std::memcpy(stream, background, sizeof background);
-  const auto lut_bytes = f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0;
+  const auto lut_bytes = c.sizes.slots[Tables] - sizeof background;
   if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
   const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);
@@ -229,8 +233,7 @@ void record(RecordContext& c) {
   p.width = c.width;
   p.height = c.height;
   p.rect = rect;
-  p.count = f.steps();
-  p.flags = f.view() << kViewShift;
+  p.flags = f.view() << kViewShift | f.steps() << kStepShift;
   if (!k) p.flags |= First;
   if (last) p.flags |= Last;
   if (!f.active()) p.flags |= Empty;
@@ -241,6 +244,8 @@ void record(RecordContext& c) {
     p.s = handle(S);
     p.edge = handle(Edge);
     p.samples = addr(Store);
+    const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[Store][0]];
+    p.records = U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
   }
   if (!c.uses[Overlay].empty()) {
     p.flags |= HasOverlay;
@@ -290,7 +295,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (s.view_transform == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (s.view_transform == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
-  if (view_ > (UINT32_MAX >> kViewShift)) throw std::invalid_argument("view index exceeds the composite push field");
+  if (view_ > 0xff || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
   if (!view_ && d.scene3) {
     const auto scene_draw = [](const scene::Draw3& draw) {
       return draw.domain == schema::RadiometricDomain::SceneReferred;
@@ -313,21 +318,48 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   // general accumulator even where the view alone is stationary.
   // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
   // so even a wide gap between moving objects costs no intermediate traffic.
-  const auto regions = changes(d, s, bounds, std::span<const Rect>(ink));
   const U cols = groups(width_), count = cols * groups(height_);
   if (count > UINT32_MAX / (kGroup * kGroup)) return;
+  // Mark tiles as the spans arrive, and stop once too few are left to be worth skipping: a scene
+  // that fills the frame must not pay for bounding every draw.
+  const U words = (cols + 63) / 64;  // a row of tiles, one bit each
+  std::vector<std::uint64_t> hit(std::size_t(words) * groups(height_));
+  U marked = 0;
+  auto mark = [&](std::span<const Rect> spans) {
+    for (Rect r : spans) {
+      r.x1 = std::min(r.x1, width_);
+      r.y1 = std::min(r.y1, height_);
+      if (r.empty()) continue;
+      const U x0 = r.x0 / kGroup, x1 = groups(r.x1);
+      for (U w = x0 / 64; w <= (x1 - 1) / 64; ++w) {
+        std::uint64_t bits = ~std::uint64_t(0);
+        if (w == x0 / 64) bits &= bits << x0 % 64;
+        if (w == (x1 - 1) / 64) bits &= ~std::uint64_t(0) >> (63 - (x1 - 1) % 64);
+        for (U y = r.y0 / kGroup; y < groups(r.y1); ++y) {
+          auto& word = hit[std::size_t(y) * words + w];
+          marked += std::popcount(bits & ~word);
+          word |= bits;
+        }
+      }
+    }
+    return marked < count - count / 8;
+  };
+  if (!visit_backdrop(d, s, bounds, mark)) return;
+  mark(ink);
   tiles_.resize(count);
-  for (const Rect r : lower(regions.composite, width_, height_, 0, height_, kGroup, kGroup)) {
-    for (U y = r.y0 / kGroup; y < groups(r.y1); ++y)
-      for (U x = r.x0 / kGroup; x < groups(r.x1); ++x) tiles_[y * cols + x] = 1;
-  }
-  // Disjoint columns spanning multiple rows need global row order, not
-  // rectangle order. The inverse still names exactly one slot per active tile.
-  for (U i = 0; i < count; ++i) {
-    if (!tiles_[i]) continue;
-    tiles_[i] = U(tiles_.size()) - count + 1;
-    tiles_.push_back(i);
-  }
+  tiles_.reserve(std::size_t(count) + marked);
+  U x0 = cols, x1 = 0, y0 = groups(height_), y1 = 0;
+  // Row order: a band takes a contiguous run of the compact list. The inverse map names exactly
+  // one slot per active tile.
+  for (U y = 0; y < groups(height_); ++y) for (U w = 0; w < words; ++w)
+    for (auto bits = hit[std::size_t(y) * words + w]; bits; bits &= bits - 1) {
+      const U x = 64 * w + U(std::countr_zero(bits)), i = y * cols + x;
+      tiles_[i] = U(tiles_.size()) - count + 1;
+      tiles_.push_back(i);
+      x0 = std::min(x0, x), x1 = std::max(x1, x + 1);
+      y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+    }
+  if (marked) middle_ = {x0 * kGroup, y0 * kGroup, std::min(width_, x1 * kGroup), std::min(height_, y1 * kGroup)};
   active_ = U(tiles_.size()) - count;
   // On a ragged grid even a strict subset can cost more than dense.
   // Decline the varying-overlay specialization when padding and its two
@@ -344,7 +376,7 @@ std::uint64_t CompositeFrame::run_bytes() const {
   return run_stride(single_run_) * pixels;
 }
 
-void register_composite(graph::Registry& r) {
+void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;
   auto require = [&](bool ok) { if (!ok) throw std::logic_error(error); };
@@ -375,6 +407,17 @@ void register_composite(graph::Registry& r) {
                       gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};
   i.exec.plan = plan;
   i.exec.sizes = sizes;
+  if (views == ViewReads::ActiveTiles) {
+    i.exec.input_region = [](const SizeContext& c, U port, U element) -> std::optional<graph::Region> {
+      const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+      // Input zero alone is Y10. Broadcast views participate in every
+      // pass. Opening IDs and the final held contribution span the frame.
+      if (port || !f.local() || c.nodes.front()->inputs[0].size() != f.steps() ||
+          !element || element >= f.steps() - 1) return std::nullopt;
+      const Rect r = f.middle_bounds();
+      return graph::Region{r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
+    };
+  }
   i.exec.cpu = upload;
   i.exec.record = record;
   i.exec.regional = true;

@@ -25,7 +25,7 @@ scene.wait(.5)
 P.run(scene)
 ```
 
-From a checkout with the release tools built, run `tools/env python3 scene.py --encode --lint --out preview`. Watch `preview/scene.mp4`. The closed scene is `preview/scene.pldn`; the renderer does not need the Python script to play it. Use `--sheet` instead of `--encode` to inspect individual poses, not to judge motion.
+From a checkout with the release tools built, run `tools/env python3 scene.py --encode --lint --out preview`. Watch `preview/scene.mp4`. In a narrated scene it has the narration, at an even loudness, and its captions are `preview/scene.vtt`. The closed scene is `preview/scene.pldn`; the renderer does not need the Python script to play it. Use `--sheet` instead of `--encode` to inspect individual poses, not to judge motion.
 
 ## Make an edit
 
@@ -76,6 +76,26 @@ Change only `threshold` from 10 to 8. Six surviving rolls in three columns becom
 
 Why don’t they cross? Different columns stay ordered horizontally. In a column, the second die stays ordered vertically. Every pair moves along a straight line with the same easing and duration, so the gap on the separating axis stays between its starting and ending values. Stagger those moves, change the label widths or wrap the rolls into new columns and you need to check the paths again.
 
+## Move a vertex without redrawing its links
+
+In `Graph`, `DiGraph` and `Flowchart`, links follow the vertex body. Move the label with it if you want both to travel:
+
+```python
+from palladion.chart import Flowchart
+
+f = Flowchart({"A": ["B"], "B": []})
+scene.add(f)
+scene.play(P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2 * P.RIGHT))
+```
+
+Straight links stop at the moving outline, including when you stretch a circle into an ellipse. Layered links carry each port and its last bend with the box. They **do not** search for a new route around obstacles; check the crossings after the move. The arrowhead stays at the destination, even if you reveal the shaft separately with `Create`.
+
+Once a vertex moves independently, its links and tips are drawn from the vertex placements. Don’t read their points, box or length in Python, or copy an individual moving mark. A plain read such as `edge.get_end()` is refused, including after a shift before the first play. A live point read such as `edge.live.get_end()` also requires fixed geometry. Read the vertex instead, or follow the link’s **live box** with `label.always.next_to(edge)` or `P.Dot(edge.live.get_center())`.
+
+**Placement only.** A shift during `FadeIn` or `FadeOut` moves the links too. If you change a vertex’s outline to another shape or use it in a morph (`Transform`, `ReplacementTransform`, `TransformFromCopy`, `TransformMatchingShapes` or `FadeTransform`, including through a group or the whole chart), its links keep their authored paths for the entire scene. This includes moves before or after the transform. To move a vertex and keep it connected, use `.animate.move_to(...)` instead of transforming it into a translated copy.
+
+A chart in `Flex` or `Grid` keeps its fixed routes during vertex animations: layout measures the very paths it draws. Put the chart outside the container if you need the links to move independently. A link used to drive one of its own endpoints also stays fixed rather than feeding its own position back into the move.
+
 ## Choose when a value is read
 
 - **As authored:** `.base` ignores timeline edits. A static square's base center is a number vector. Here `point.base.get_center()` still contains expressions because the point was defined in terms of a tracker. It is not a snapshot of frame zero. A plain read after a play may instead describe a pose the earlier plays left. If the builder cannot prove that pose, it will not guess it.
@@ -101,13 +121,47 @@ At x = .5 the marker is halfway from (0, 0) to (1, 1): **y = .5**.
 Omit `samples=3` and the formula gives **y = .25**. Use `ax.i2gc(x.value, g)`
 for the data coordinates, `ax.i2gp(x.value, g)` for a point on the plot’s axes.
 These read the captured graph; rebinding a name in the original Python function
-does not change the curve. A transform applied to the graph alone is not part
-of this coordinate conversion.
+does not change the curve. A plain input query uses the axes at the script
+line. A transform applied to the graph alone is not part of that conversion.
+
+For a marker that moves with the whole plot, use the live view:
+
+```python
+plot = P.VGroup(ax, g)
+dot = P.Dot(ax.live.i2gp(x.value, g.live))
+scene.add(x, plot, dot)
+scene.play(plot.animate.shift(P.UP))
+```
+
+Live plot attachments carry the original axes through the graph's world
+transform. Move the axes and graph together. A `Transform(g, h)` morphs
+drawings, not data: after it, query `h`. For continuous changes to a formula,
+animate a tracker inside one plot instead. In an animation target,
+`at_start(ax).i2gp(x, at_start(g))` captures the graph's frame and tracker
+reads together; a separately supplied input `x` keeps its own binding.
+Absolute scene time cannot be captured this way. Drive the plot with a
+tracker instead.
+
+Secant labels stay upright. Fixed labels shrink to fit the actual leg
+lengths, even on turned axes. Live labels keep the size you give them
+and follow their legs, so a shrinking interval doesn't shrink the text.
+
+For parametric and polar plots, the input is the parameter or angle.
+With `samples=`, `i2gp` follows the straight chords, as do dashes and
+`point_from_proportion` (which measures distance, not parameter).
+A polar `i2gc` returns the signed radius interpolated between samples;
+the chord between two rays need not lie on the ray at the given angle.
+A fill under a path takes parameter bounds and projects each endpoint
+to the axis at its actual x. Strips and fills between graphs instead
+need a shared x: use `ax.plot` unless the parameter is itself x.
 
 Use `count` for a fixed number of strips whose shared edges move. Use `dx`
 for a fixed step over a fixed range. Its final strip can be shorter, and
 `width_scale_factor=1` removes the small paint overlap without changing any
-sample. [The right-sum example](../examples/foundation_seams/strips.py)
+sample. A fixed cell crossing a declared gap is refused. A moving cell's
+paint is clipped to the continuous piece containing its sample on each
+edge graph; if the sample lands in the gap, the cell disappears.
+[The right-sum example](../examples/foundation_seams/strips.py)
 moves the interval and compares 4, 8 and 100 strips. Its `--late` edit
 moves the guide reveal without retiming the sums.
 
@@ -152,6 +206,14 @@ scene.timeline = P.Sequential(
 ```
 
 Use one notation per scene. Put actions that must see a previous result in sequence rather than relying on their argument order. For narration, name the word that matters instead of estimating a delay. [The circle proof](../examples/circle_area/scene.py) starts its formula at `narration.cue("pi r squared")`.
+
+Watch a narrated scene before buying its speech, and again after rewriting a sentence:
+
+```sh
+python3 scene.py --rehearse --encode   # writes scene.rehearsal.out/
+```
+
+An unbound narration gets estimated word times, so every cue resolves; the video has no sound. A sentence already recorded keeps its real times. The estimate is for staging and pacing: against 16 recordings of one voice, lengths came out within 11%, and words up to an eighth of the narration's length from their real place. Check cues that must hit a word exactly once the speech is bound. Without the flag, an unbound scene still stops before building.
 
 ### Remember where the point was when the fade finished
 
@@ -219,6 +281,27 @@ Change only `width=9.0` to `width=4.4` and run the script again. The words now t
 
 For a backdrop behind each in-flow item in a static grid, use `for item, box in grid.base_slots():` instead of reading each item separately. This asks for all the slots at once. Each `box` gives the space allotted to the item (`x0`, `y0`, `x1`, `y1`), its local origin (`origin_x`, `origin_y`) and its baseline, all in the container’s coordinates. These are the initial slots, before an item's extra shift or any animation. Items outside the flow have no slot and are omitted.
 
+A fixed `Integer` or `DecimalNumber` takes the space of its arranged digits, including custom spacing and units. Moving a digit before the timeline changes the slot; shifting the whole number offsets it from the slot. Animated digits move over that initial layout. Place a number that follows a tracker beside the container with `next_to`, not in its flow.
+
 ## Review the motion
 
 When reviewing a revision, check the mathematics at the cuts, the movement between them and the identity of what persists. A reference movie can help with spacing and rhythm. The equation, timing and intended relationships tell you whether this shot is right.
+
+## Review the whole film
+
+Run `tools/env python3 scene.py --storyboard --strict`. It renders one still for each picture the scene comes to rest in, so the number of pages depends on the scene, not on its length alone. Whatever rests for a second or longer is in some still, an equation that comes and goes included; what is there for less may be in none.
+
+- **`<stem>.storyboard.<page>.png`**: the stills, twelve a page, each numbered with its frame and time. Open every page. Contrast, clutter and whether the picture says what the narration says are yours to judge; nothing measures them.
+- **`<stem>.storyboard.md`**: for each still, the words spoken since the last one, the texts that came and those that went. Read it against the script: a wrong digit, a label left from the step before and a formula that arrives after its sentence show up here. Below it is every action with its source line and the word it is pinned to. To go from something wrong on screen to the line that made it, find the frame there.
+- **`<stem>.lint.json`**, and the lines printed: text printed over text, a line through letters, text past the frame's edge, and things never seen. Lint looks at the whole film, between the stills too.
+
+A finding can be what you meant. Say so where the script makes the element, with the reason, and `--strict` lets it through:
+
+```python
+needle = P.Line(hub, tip, key="needle")
+one = P.MathTex("1", key="one")  # lint: ok TEXT_STRUCK the needle comes to rest on its numeral
+```
+
+The comment accepts one finding at that statement. Where a statement makes many elements, name the one you mean by words of the message: `# lint: ok TEXT_STRUCK[mark12] why`. A comment that no longer accepts anything is itself reported.
+
+The stills do not show motion. Watch the encoded film, or a run of consecutive frames, before calling a movement right.

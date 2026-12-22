@@ -45,8 +45,16 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media)
+
+# The PNG writer, read back by Python's zlib. The probe also times it.
+add_executable(pld-png-probe tests/png_probe.cpp src/png.cpp)
+target_include_directories(pld-png-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_options(pld-png-probe PRIVATE -Wall -Wextra)
+add_test(NAME pld_daemon_png
+  COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/png_test.py")
+set_tests_properties(pld_daemon_png PROPERTIES ENVIRONMENT "PALLADION_PNG_PROBE=$<TARGET_FILE:pld-png-probe>")
 
 # The `solve` job (src/solve.cpp, C3 V3 B9, on leave in this path): the timing solve alone, which
 # touches no device, renderer or frame state. Its own object library, and a test that links it
@@ -105,6 +113,12 @@ if(APPLE)
   set_tests_properties(pld_daemon_jobs_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
+
+# A contact sheet's cells against the box filter's definition: no device, no daemon.
+pld_test(pld_daemon_box_filter_test SOURCES tests/box_filter_test.cpp src/box_filter.cpp)
+target_include_directories(pld_daemon_box_filter_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # box_filter.h
+pld_test(pld_daemon_caption_test SOURCES tests/caption_test.cpp src/caption.cpp)
+target_include_directories(pld_daemon_caption_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # caption.h
 
 # Narration clips through K1's build stages (no daemon).
 pld_test(pld_daemon_narration_test SOURCES tests/narration_test.cpp DEPS pld_ir_build pld_eval)
