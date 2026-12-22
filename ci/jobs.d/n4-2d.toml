@@ -197,8 +197,8 @@ timeout = 45
 # identity (fused, and the separate form), the forced cut to the finest chunk (through N3's lowering, under a named
 # fixture row), the straddling cut, the fold past kFold groups (and its padding widened by a row), two output orders in
 # one package and reuse across frames, the negative controls A, F, I and S, the warm cost per structure; then (b), only if
-# (a) passed: identity and the forced cut over every frame, unvalidated. mac: metal, kosmickrisp; l4: vulkan; linux: the
-# lock's lavapipe, single-threaded on the shared CPU host.
+# (a) passed: identity and the forced cut over every frame, unvalidated. mac: metal, kosmickrisp; l4: vulkan. Not on
+# linux: today's Prepass, the reference, does not open on lavapipe (cpp/rhi requires 4x samples).
 [[job]]
 name = "n4-expr"
 hosts = ["mac", "l4"]
@@ -220,15 +220,6 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS" identity'
 timeout = 45
-
-[[job]]
-name = "n4-expr"
-hosts = ["linux"]
-needs = ["build"]
-run = '''tools/bootstrap --require-extra cpu-vulkan || exit $?
-export LP_NUM_THREADS=1
-cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS"'''
-timeout = 120
 
 # M3's timed sweep on the mini (apple_tile's rows; cost.cpp): the validated cover first, then, only if it passed, every
 # dispatch of the sweep's points timed on its own without validation, two sweeps of a discarded warm-up and 7 repeats a
