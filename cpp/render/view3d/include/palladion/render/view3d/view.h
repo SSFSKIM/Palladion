@@ -28,6 +28,12 @@ regions::Footprint footprint(std::shared_ptr<const FrameData>);
 // the actual reader set permits reuse and reports declined groups.
 enum class ViewStorage { Stored, Recyclable };
 enum class CountLinks { Granted, Requested };
+// A view granted only its reader's box (RecordContext::needed) may resolve the 8x8 tiles that the motion composite
+// visits in it, which the frame both read names, and leave the rest of the box unwritten too. The picture is the same.
+// PerFrame: on vulkan_core, where the box is at least 1.5 times those tiles. Held at 1200 MHz, L4 at 4K spent 1.5 ms
+// on a million pixels of eight views left out and 0.5 ms more on a million resolved from a list, so that lists win from
+// about 1.3 times on. Never and Always are for comparisons; Apple stays with the box until it has its own figures.
+enum class TileResolve { PerFrame, Never, Always };
 inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
@@ -53,7 +59,7 @@ inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, 
 // First in each group: .opaque, eligible only when neither meshes nor
 // glyphs can build a list. The general member still accepts every view.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
-                     CountLinks counts = CountLinks::Granted);
+                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame);
 
 // After register_view3d with the same count policy: adds the sort that is not
 // the device's own as a second list member of each identity group, for a

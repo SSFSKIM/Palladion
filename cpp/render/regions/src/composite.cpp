@@ -1,4 +1,5 @@
 #include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/composite_step.h"
 
 #include <algorithm>
 #include <bit>
@@ -100,7 +101,7 @@ bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& cha
 // All per-step data is bound through the declared uses. A single view or overlay
 // can be broadcast for an n-step shutter; the arithmetic still has n contributions.
 enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
-// Low byte shared with compose_common.slang. Keep the view index above it so the
+// Low byte shared with compose_step.slang and compose_common.slang. Keep the view index above it so the
 // rectangle and all six descriptor handles still fit the 128-byte push.
 enum Flag : U {
   HasView = 1, HasOverlay = 2, Ids = 4, Local = 8, First = 16, Last = 32, Empty = 64, Compact = 128
@@ -133,13 +134,20 @@ struct ViewsPush {
 };
 static_assert(sizeof(StepRef) == 48 && sizeof(StepPush) == 64 && sizeof(ViewsPush) == 96);
 
+constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
+  const Address step_fs = c == gpu::DeviceClass::AppleTile ? 900'000 : 700'000;
+  return Cost::Fs::fs(step_fs * (3 + 2 * closes) / 2);
+}
+
+// The view's components that a step reads, in the order of InputUse.
+constexpr U kStepComponents[] = {0, 1, 2, 4};
+
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
   const auto& node = nodes.front();
   Fragment f;
   f.cpu = true;
-  f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream},
-             {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  f.slots = {composite_step::tables(), {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   if (pc.shutter_steps > 1) f.slots.push_back({"runs"});
   for (U k = 0; k < pc.shutter_steps; ++k) {
     PassTemplate pass;
@@ -149,7 +157,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     };
     add(SlotRef::own(0));
     add(SlotRef::own(1));
-    for (U component : {0u, 1u, 2u, 4u}) add(SlotRef::input(0, node.inputs[0].size() == 1 ? 0 : k, component));
+    for (U component : kStepComponents) add(SlotRef::input(0, node.inputs[0].size() == 1 ? 0 : k, component));
     add(SlotRef::input(1, node.inputs[1].size() == 1 ? 0 : k));
     const bool last = k + 1 == pc.shutter_steps;
     if (pc.shutter_steps > 1) add(SlotRef::own(2), !k ? Write : last ? Read : ReadWrite);
@@ -162,13 +170,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     // sparse area: the dispatch bound needs a dense worst row. Fixed
     // terms are the high end of N3 L8 added dispatch costs, 6.5/8 us.
     const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-    const U step_fs = apple ? 900'000 : 700'000;
     const U closes = U(last) + U(k != 0 && node.inputs[1].size() > 1);
     // Where the whole exposure holds, the last pass repeats the additions of every step before it: eight
     // register additions a step, charged 20 ps, several times what either device needs.
     const Address repeats = last && k > 1 ? Address(20'000) * k : 0;
     pass.cost = Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {},
-                     {{std::string(kTexels), Cost::Fs::fs(Address(step_fs) * (3 + 2 * closes) / 2 + repeats)}}};
+                     {{std::string(kTexels), Cost::Fs::fs(texel_price(pc.device_class, closes).value() + repeats)}}};
     if (!k && node.ids) {
       add(SlotRef::input(0, 0, 0, Port::Ids));
       add(SlotRef::input(1, 0, 0, Port::Ids));
@@ -182,11 +189,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 // The passes of a fold that adds `views` steps in each: with several, each has one before it to store their addresses.
 constexpr U batches(U steps, U views) { return (steps + views - 1) / views; }
 
-Sizes sizes_for(U views, const SizeContext& c) {
+// `passes`: of the fold, in the fragment.
+Sizes sizes_for(U views, std::size_t passes, const SizeContext& c) {
   Sizes s;
   auto* frame = static_cast<const CompositeFrame*>(c.frame);
   if (!frame || frame->width() != c.width || frame->height() != c.height ||
-      batches(frame->steps(), views) * (views > 1 ? 2 : 1) != c.fragment.passes.size()) {
+      batches(frame->steps(), views) * (views > 1 ? 2 : 1) != passes) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
@@ -222,25 +230,29 @@ Sizes sizes_for(U views, const SizeContext& c) {
   return s;
 }
 
-Sizes sizes(const SizeContext& c) { return sizes_for(1, c); }
+Sizes sizes(const SizeContext& c) { return sizes_for(1, c.fragment.passes.size(), c); }
 
-void upload(const CpuContext& c) {
-  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+// Returns the bytes it wrote: the background, then the view transforms' tables.
+Address upload_tables(const Node& node, std::span<std::byte> to) {
   float background[4]{};
   for (U i = 0; i < 3; ++i) {
-    const double v = c.nodes[0]->params[0].f[i], a = std::abs(v);
+    const double v = node.params[0].f[i], a = std::abs(v);
     const double linear = a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4);
     background[i] = float(_Float16(float(std::copysign(std::min(linear, 65504.0), v))));
   }
-  auto* stream = c.stream[0].data();
-  std::memcpy(stream, background, sizeof background);
-  const auto lut_bytes = c.sizes.slots[Tables] - sizeof background;
-  if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
+  std::memcpy(to.data(), background, sizeof background);
+  const auto lut_bytes = to.size() - sizeof background;
+  if (lut_bytes) std::memcpy(to.data() + sizeof background, kOcio.table, lut_bytes);
+  return to.size();
+}
+
+void upload(const CpuContext& c) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  const Address table_bytes = upload_tables(*c.nodes[0], c.stream[0].first(c.sizes.slots[Tables]));
   const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);
   else std::memset(c.stream[1].data(), 0, tile_bytes);
-  if (auto* counts = CounterScope::current())
-    counts->composite_stream_bytes += sizeof background + lut_bytes + tile_bytes;
+  if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += table_bytes + tile_bytes;
 }
 
 // How many edge pixels' samples the store bound to this use holds.
@@ -351,7 +363,7 @@ Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext
     auto inputs = [&](PassTemplate& pass) {
       const U held = U(node.inputs[0].size() == 1), still = U(node.inputs[1].size() == 1);
       for (U v = k; v < (held ? k + 1 : end); ++v)
-        for (U component : {0u, 1u, 2u, 4u}) add(pass, SlotRef::input(0, element(node.inputs[0].size(), v), component));
+        for (U component : kStepComponents) add(pass, SlotRef::input(0, element(node.inputs[0].size(), v), component));
       for (U o = k; o < (still ? k + 1 : end); ++o) add(pass, SlotRef::input(1, element(node.inputs[1].size(), o)));
     };
     PassTemplate refs;
@@ -446,6 +458,57 @@ void views_record(U views, RecordContext& c) {
 }
 
 }  // namespace
+
+namespace composite_step {
+
+SlotTemplate tables() { return {"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream}; }
+
+std::vector<UseTemplate> uses(U slot) {
+  std::vector<UseTemplate> out{{SlotRef::own(slot), gpu::Access::Read, gpu::kStageCompute}};
+  for (U component : kStepComponents)
+    out.push_back({SlotRef::input(0, 0, component), gpu::Access::Read, gpu::kStageCompute});
+  out.push_back({SlotRef::input(1, 0), gpu::Access::Read, gpu::kStageCompute});
+  return out;
+}
+
+Sizes sizes(const SizeContext& c) {
+  const auto* frame = static_cast<const CompositeFrame*>(c.frame);
+  Sizes s;
+  if (frame && frame->steps() != 1) s.error = "one step of the composite was asked for a longer exposure";
+  else s = sizes_for(1, 1, c);
+  if (s.error.empty()) s.slots.resize(1);
+  return s;
+}
+
+void upload(const CpuContext& c, U slot) {
+  const Address bytes = upload_tables(*c.nodes[0], c.stream[slot].first(c.sizes.slots[slot]));
+  if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += bytes;
+}
+
+Inputs inputs(const RecordContext& c, const gpu::PassEncoder& e) {
+  enum : U { Tables, Ow, S, Edge, Store, Overlay };
+  static_assert(Overlay + 1 == kUses);
+  Inputs p;
+  p.tables = e.address(c.uses[Tables][0]);
+  p.flags = static_cast<const CompositeFrame*>(c.frame)->view() << kViewShift;
+  if (!c.uses[Ow].empty()) {
+    p.flags |= HasView;
+    p.ow = e.handle(c.uses[Ow][0]);
+    p.s = e.handle(c.uses[S][0]);
+    p.edge = e.handle(c.uses[Edge][0]);
+    p.samples = e.address(c.uses[Store][0]);
+    p.records = store_records(c, Store);
+  }
+  if (!c.uses[Overlay].empty()) {
+    p.flags |= HasOverlay;
+    p.overlay = e.address(c.uses[Overlay][0]);
+  }
+  return p;
+}
+
+Cost::Fs price(gpu::DeviceClass c) { return texel_price(c, 1); }
+
+}  // namespace composite_step
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
                                const Footprint& bounds, bool restrict, OverlaySource source)
@@ -599,7 +662,7 @@ void register_composite_views(graph::Registry& r, ViewReads reads) {
                         gpu::ComputePipelineDesc{module, "csSingleRunViews", i.id + ".single"},
                         gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"}};
     i.exec.plan = [views](std::span<const NodeShape> nodes, const PlanContext& pc) { return views_plan(views, nodes, pc); };
-    i.exec.sizes = [views](const SizeContext& c) { return sizes_for(views, c); };
+    i.exec.sizes = [views](const SizeContext& c) { return sizes_for(views, c.fragment.passes.size(), c); };
     i.exec.record = [views](RecordContext& c) { views_record(views, c); };
     i.exec.input_region = {};
     if (reads == ViewReads::ActiveTiles) {

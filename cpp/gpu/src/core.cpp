@@ -2672,8 +2672,20 @@ public:
     // freed (gpu.h, Reclaimed).
     Reclaimed reclaimStep();
     bool idleLocked() const { return framesInFlight_ == 0 && subs_.empty(); }
-    std::chrono::steady_clock::time_point trimDueLocked() const {  // of an idle device
-        return idleSince_ + std::chrono::milliseconds(*opts_.reclaimIdleMs);
+    // Of an idle device: when its idle memory is due to be trimmed, and what each trim leaves, by the system's level.
+    std::chrono::steady_clock::time_point trimDueLocked() const {
+        uint32_t ms = *opts_.reclaimIdleMs;
+        if (systemMemory_ == SystemMemory::Warning) ms = std::min(ms, opts_.reclaimWarnedIdleMs);
+        if (systemMemory_ == SystemMemory::Critical) ms = std::min(ms, kCriticalIdleMs);
+        return idleSince_ + std::chrono::milliseconds(ms);
+    }
+    uint64_t trimFloorLocked() const { return systemMemory_ == SystemMemory::Critical ? 0 : framepool::kFloorBytes; }
+    static constexpr uint32_t kCriticalIdleMs = 250;
+    void systemMemory(SystemMemory level) override {
+        DeviceLock l(m_);
+        criticalDue_ = level == SystemMemory::Critical && (criticalDue_ || systemMemory_ != level);
+        systemMemory_ = level;
+        reclaimCv_.notify_all();
     }
     void becameIdle() {
         idleSince_ = std::chrono::steady_clock::now();
@@ -2685,6 +2697,10 @@ public:
     FramePoolStats framePool() const override;
     CompletionStats completions() const override;
     ReclaimStats reclaimStats() const override;
+    std::optional<SystemMemory> systemMemoryHeard() const override {
+        DeviceLock l(m_);
+        return systemMemory_;
+    }
     Reclaimed reclaim() override;
     Outstanding outstanding() const override;
     void armPark(ParkPoint p) override {
@@ -2805,6 +2821,8 @@ public:
     uint32_t framesInFlight_ = 0;
     std::chrono::steady_clock::time_point idleSince_ = std::chrono::steady_clock::now();
     bool pressure_ = false, stopping_ = false;
+    std::optional<SystemMemory> systemMemory_;  // as the backend last reported it; none: it has reported none
+    bool criticalDue_ = false;  // the critical level arrived and still lasts, and no step has freed for it yet
     bool idleStepDone_ = false;  // the pools have been trimmed in the current idle period
     uint64_t lastDeliveredAtNs_ = 0;  // when the last delivery (its hooks and waiters) was over: Instruments
     uint64_t reclaimRuns_ = 0, pressureFrees_ = 0, idleFrees_ = 0;
@@ -4802,7 +4820,7 @@ std::span<const std::byte> RecordingImpl::readbackLocked(uint32_t slot) const {
 std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
     DeviceLock l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
-    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp(timestampSerial[pass], pass);
+    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp({timestampSerial[pass], id_, pass});
     if (!timestamps[pass]) return std::nullopt;
     return timestamps[pass];
 }
@@ -5385,7 +5403,13 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
     });
 }
 
-bool ListImpl::handOff(uint32_t pass) { return open(pass, PassKind::HandOff, "handOff"); }
+bool ListImpl::handOff(uint32_t pass) {
+    return open(pass, PassKind::HandOff, "handOff", {}, [&](PassOpen& po) {
+        const uint32_t n = rec->graph->passes[pass].useCount;
+        po.surfaces.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) po.surfaces.push_back(enc.view(i));
+    });
+}
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
 
 #if PALLADION_GPU_PIPELINE_GUARD
@@ -5497,6 +5521,7 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     window_.resize(completions::kWindow);
     failures_.resize(completions::kFailures);
     if (opts_.reclaimThread) reclaimer_ = std::thread([this] { reclaimLoop(); });
+    backend_->watchSystemMemory();  // reports into the core: never under its lock
 }
 
 // Closed by its owner after wait(mark()) has returned, with no call into it in flight and no recording left (gpu.h,
@@ -5857,16 +5882,16 @@ void DeviceImpl::keepHeld(const Retired& r) {
 }
 
 bool DeviceImpl::reclaimWorkLocked() const {
-    if (pressure_ || poolRetired_) return true;
+    if (pressure_ || criticalDue_ || poolRetired_) return true;
     for (const Retired& r : retired_)
         if (takeable(r)) return true;
     uint64_t spare = 0;
     for (const auto& [k, a] : spare_) spare += a.bytes;
-    if (spare > framepool::kFloorBytes) return true;
+    if (spare > trimFloorLocked()) return true;
     for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         uint64_t idle = 0;
         idle += b->pool.idle.bytes();
-        if (idle > framepool::kFloorBytes) return true;
+        if (idle > trimFloorLocked()) return true;
     }
     return false;
 }
@@ -5887,13 +5912,26 @@ Reclaimed DeviceImpl::reclaimStep() {
     // kept; the rest of the retire list as retired.
     enum class From : uint8_t { Retired, Kept };
     std::vector<From> from;
-    bool pressureStep = false, trim = false;
+    bool pressureStep = false, trim = false, forSystem = false;
+    SystemMemory level = SystemMemory::Normal;
+    uint64_t idleFreed = 0;  // idle memory this step sent to its free
     Deferred d;
     {
         DeviceLock l(m_);
-        const bool pressure = std::exchange(pressure_, false);  // the device's: every pool's, spent by this step
-        trim = idleLocked() && std::chrono::steady_clock::now() >= trimDueLocked();
+        // The device's refusal, or the system's critical level as it arrives: every pool's, spent by this step.
+        const bool critical = std::exchange(criticalDue_, false);
+        const bool pressure = std::exchange(pressure_, false) || critical;
+        const auto now = std::chrono::steady_clock::now();
+        trim = idleLocked() && now >= trimDueLocked();
         poolRetired_ = false;
+        const uint64_t floor = trimFloorLocked();
+        // Given back for the system's sake, not for a need of the device's or its own idle time: said in the log. A trim
+        // is, at the critical level (it leaves no floor), and at the warning before the idle time itself has passed.
+        level = systemMemory_.value_or(SystemMemory::Normal);
+        forSystem = critical ||
+                    (trim && (level == SystemMemory::Critical ||
+                              (level == SystemMemory::Warning &&
+                               now < idleSince_ + std::chrono::milliseconds(*opts_.reclaimIdleMs))));
         // What the backend still holds stays (Retired::after) until its serial is delivered: one pass, which also finds
         // the next serial a held entry waits for (the delivery that reaches it marks the list due again).
         std::vector<Retired> stay;
@@ -5916,7 +5954,7 @@ Reclaimed DeviceImpl::reclaimStep() {
             uint64_t kept = 0;
             for (const FramePool::Chunk& c : p.idle.takeAll()) {  // the most recent first
                 const Allocation a = c.alloc;
-                if (!pressure && kept + a.bytes <= framepool::kFloorBytes) {
+                if (!pressure && kept + a.bytes <= floor) {
                     kept += a.bytes;
                     p.idle.restore(c);
                     continue;
@@ -5927,7 +5965,7 @@ Reclaimed DeviceImpl::reclaimStep() {
                 Retired chunk{a};
                 chunk.pool = b;  // counted in the pool until it is freed (below)
                 chunk.pressed = pressure;
-                p.retiring += a.bytes;
+                p.retiring += a.bytes, idleFreed += a.bytes;
                 todo.push_back(chunk), from.push_back(From::Retired);
             }
         }
@@ -5937,7 +5975,7 @@ Reclaimed DeviceImpl::reclaimStep() {
             uint64_t kept = 0;
             for (auto it = spare_.begin(); it != spare_.end();) {
                 const Allocation a = it->second;
-                if (!pressure && kept + a.bytes <= framepool::kFloorBytes) {
+                if (!pressure && kept + a.bytes <= floor) {
                     kept += a.bytes;
                     ++it;
                     continue;
@@ -5945,7 +5983,7 @@ Reclaimed DeviceImpl::reclaimStep() {
                 Retired x{a};
                 x.pressed = pressure;
                 if (a.kind == MemKind::Staging) stagingIdle_ -= a.bytes, x.staging = true;  // held until it is freed
-                it = spare_.erase(it);
+                it = spare_.erase(it), idleFreed += a.bytes;
                 todo.push_back(x), from.push_back(From::Kept);
             }
         }
@@ -6001,6 +6039,12 @@ Reclaimed DeviceImpl::reclaimStep() {
         noteReleases();
     }
     runAll(d);
+    // So that a slow first frame after a pause can be explained: its memory is made again. The bytes are those this step
+    // sent to their free; the backend may hold some until the work in flight ends.
+    if (forSystem && idleFreed)
+        std::fprintf(stderr,
+                     "palladion gpu: the system's memory is at its %s level: giving back %.1f MiB of idle memory\n",
+                     level == SystemMemory::Critical ? "critical" : "warning", double(idleFreed) / double(1u << 20));
     out.pressure = pressureStep;
     return out;
 }
@@ -6013,7 +6057,7 @@ void DeviceImpl::reclaimLoop() {
         // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread). None of these
         // is a reason to trim: the step judges the idle time itself.
         const bool trimmable = idleLocked() && (!idleStepDone_ || reclaimWorkLocked());
-        if (pressure_ || dueHeldLocked() || poolRetired_ ||
+        if (pressure_ || criticalDue_ || dueHeldLocked() || poolRetired_ ||
             (trimmable && std::chrono::steady_clock::now() >= trimDueLocked())) {
             l.unlock();
             l.runTaken();
@@ -7476,7 +7520,7 @@ void DeviceImpl::pump() {
                     for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
                         for (uint32_t p = g.lists[li].firstPass; p < g.lists[li].firstPass + g.lists[li].passCount; ++p)
                             if (g.passes[p].kind == PassKind::Timestamp)
-                                rec->timestamps[p] = backend_->timestamp(serial, p), rec->timestampSerial[p] = serial;
+                                rec->timestamps[p] = backend_->timestamp({serial, rec->id_, p}), rec->timestampSerial[p] = serial;
                 }
             }
             if (!d.empty()) {
@@ -8263,6 +8307,17 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
     return std::make_unique<DeviceImpl>(std::move(backend), options, std::move(facts), *c);
 }
 
+Refusal neverRefusal() { return TA::never(); }
+ExportedPlane exportPlane(Surface& surface, size_t plane) {
+    // A surface's planes and memory are fixed from its make to its destruction, so they are read without the lock, and
+    // the driver's call is made with none held.
+    auto& sf = static_cast<SurfaceImpl&>(surface);
+    ExportedPlane out;
+    if (plane < sf.allocs.size() && sf.planes_[plane].kind == SlotKind::Bytes)
+        out = sf.dev_->backend_->exportMemory(sf.allocs[plane]);
+    if (out.fd < 0) out.what = "surface '" + sf.label_ + "' plane " + std::to_string(plane) + ": no memory was exported";
+    return out;
+}
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
 Serial freeAsReclaimed(Device& d, Allocation& a) {

@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -410,27 +411,37 @@ inline std::shared_ptr<const scene::FrameDescription> point_frame(const CalPoint
   return pattern(p.pattern, p.n, p.width, p.height, p.n2);
 }
 
-/// The point's frame built as the node builds its section (its display list, then its strips), cut at chunk_groups, and
-/// charged as PassCut does with the row's fixture counts (per unit the worst group's, every count here having one). The
-/// fused row: the fused pass over both lists, each chunk at the dispatches it records under `form` (fused: one;
-/// separate: one per list it reaches). A list row: that list's own pass (the boundary cut), each chunk one dispatch; a
-/// list with no group has no chunk (the complementary set's lowering emits none).
+/// The work of the point's frame, its section built as the node builds it (its display list, then its strips at the
+/// point's width). Built once a process for each frame: the plan's rows and forms, and every sitting drawn over it, ask
+/// for the same frames, and the build is nearly all of what they cost. Not for more than one thread (one builder).
+inline const Work& point_work(const CalPoint& p) {
+  using Key = std::tuple<std::string, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, int>;
+  static std::map<Key, Work> built;
+  const Key key{p.pattern, p.n, p.n2, p.width, p.height, p.wide_w};
+  if (const auto it = built.find(key); it != built.end()) return it->second;
+  const auto d = point_frame(p);
+  static tier0::ThreadPool pool(0);
+  static tier0::StripBuilder builder(pool);
+  StepList list;
+  PathCache cache;
+  display_list(*d->overlay[0], 0, d->view->frame_size, int(p.width), int(p.height),
+               [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, cache, tier0::kFlattenTolerance, list);
+  tier0::Config cfg;
+  cfg.wide_w = p.wide_w;
+  tier0::StripBuffer strips;
+  builder.build(list.list, cfg, strips);
+  return built[key] = work_of(strips);
+}
+
+/// The point's frame (point_work) cut at chunk_groups, and charged as PassCut does with the row's fixture counts (per
+/// unit the worst group's, every count here having one). The fused row: the fused pass over both lists, each chunk at
+/// the dispatches it records under `form` (fused: one; separate: one per list it reaches). A list row: that list's own
+/// pass (the boundary cut), each chunk one dispatch; a list with no group has no chunk (the complementary set's lowering
+/// emits none).
 inline CpuPoint cpu_point(const CalPoint& p, ResolveForm form = ResolveForm::Fused, Row row = Row::Fused) {
   CpuPoint out;
   try {
-    // As pld-overlay2d-strips builds a section: the step's display list, then its strips at the point's width.
-    const auto d = point_frame(p);
-    static tier0::ThreadPool pool(0);
-    static tier0::StripBuilder builder(pool);
-    StepList list;
-    PathCache cache;
-    display_list(*d->overlay[0], 0, d->view->frame_size, int(p.width), int(p.height),
-                 [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, cache, tier0::kFlattenTolerance, list);
-    tier0::Config cfg;
-    cfg.wide_w = p.wide_w;
-    tier0::StripBuffer strips;
-    builder.build(list.list, cfg, strips);
-    out.work = work_of(strips);
+    out.work = point_work(p);
   } catch (const std::exception& e) {
     return out.error = e.what(), out;
   }

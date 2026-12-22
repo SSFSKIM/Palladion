@@ -2,7 +2,6 @@
 // any device runs, and the judge's run-level bound rule.
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -30,7 +29,6 @@ ResolveForm form_of(Row r) { return r == Row::Fused ? ResolveForm::Fused : Resol
 struct Planned {
   CalPoint point;  // its shape the row's (row_shape)
   CpuPoint cpu;
-  double build_ms = 0;  // its strips built on this CPU (the sweep's setup builds them once a plan point)
 };
 /// A row's sitting points (sitting_points): the fused row's a point a plan point, a list row's a point a plan point
 /// holding groups of its list.
@@ -39,16 +37,14 @@ const std::vector<Planned>& planned(Row row = Row::Fused) {
   if (const auto it = cache.find(row); it != cache.end()) return it->second;
   std::vector<Planned>& v = cache[row];
   const std::vector<CalPoint> plan = calibration_plan();
-  const auto t0 = std::chrono::steady_clock::now();
   std::string error;
   const std::vector<SitPoint> sits = sitting_points(plan, form_of(row), &error);
-  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   EXPECT_EQ(error, "") << row_name(row);
   for (const SitPoint& sp : sits) {
     if (sp.row != row) continue;
     CalPoint p = plan[sp.plan];
     p.shape = sp.shape;
-    v.push_back({p, sp.cpu, ms / double(std::max<std::size_t>(sits.size(), 1))});
+    v.push_back({p, sp.cpu});
   }
   return v;
 }
@@ -131,11 +127,11 @@ TEST(Overlay2dCalibratePlan, TheRunSumColumnsHaveFullRank) {
       std::string cols;
       for (std::size_t j = 0; j < terms; ++j) cols += (j ? ", " : "") + ("\"" + names[j] + "\": ") + std::to_string(x[j]);
       std::printf("{\"plan\": \"%s\", \"row\": \"%s\", \"kind\": \"%s\", \"size\": \"%ux%u\", \"chunk_groups\": %llu, "
-                  "\"chunks\": %u, \"lists\": \"%s%s\", \"depth\": [%llu, %llu], \"dispatches\": %u, \"build_ms\": %.1f, %s}\n",
+                  "\"chunks\": %u, \"lists\": \"%s%s\", \"depth\": [%llu, %llu], \"dispatches\": %u, %s}\n",
                   p.point.shape.c_str(), row_name(row), p.point.kind.c_str(), p.point.width, p.point.height,
                   (unsigned long long)p.point.chunk_groups, p.cpu.chunks, p.cpu.work.simple.groups ? "S" : "",
                   p.cpu.work.complex.groups ? "C" : "", (unsigned long long)p.cpu.work.thread_commands,
-                  (unsigned long long)p.cpu.work.thread_data_words, unsigned(x[0]), p.build_ms, cols.c_str());
+                  (unsigned long long)p.cpu.work.thread_data_words, unsigned(x[0]), cols.c_str());
     }
     EXPECT_EQ(column_rank(all), terms);
     EXPECT_EQ(column_rank(growing), terms);
@@ -831,6 +827,65 @@ TEST(Overlay2dCalibratePlan, TheSeparateArmNeverDeclaresACalibratedRow) {
   }
 }
 
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+constexpr bool kSanitized = true;
+#else
+constexpr bool kSanitized = false;
+#endif
+#else
+constexpr bool kSanitized = false;
+#endif
+
+/// Under a sanitizer, `fit`'s tight points cut to a sample, in both passes: of each kind and pattern of the plan, those of
+/// its smallest raster that lowers to several chunks (or whole, where none does); and the smallest frame of more units
+/// than the row's sweep holds in a chunk, where the lowering's search for a bound prices past the swept range. A charge
+/// is judged right or wrong in release, over every tight point; a sanitizer reads the memory a lowering walks, which a
+/// small frame walks as a large one does.
+void sample_tight(graph::check::CostCalibration& fit, const std::vector<graph::check::SweepPoint>& points,
+                  const std::vector<CalPoint>& plan, const std::vector<SitPoint>& sits, Row row) {
+  if (!kSanitized) return;
+  using Size = std::pair<bool, std::uint64_t>;  // whole, pixels
+  struct Tight {
+    std::pair<std::string, std::string> shape;  // kind, pattern
+    Size size;
+    bool past_swept = false;
+  };
+  std::uint64_t swept_units = ~0ull;
+  for (const graph::check::SweptRange& x : fit.swept)
+    if (x.name == "unit") swept_units = x.max;
+  std::vector<Tight> tight(fit.charges.size());
+  std::map<std::pair<std::string, std::string>, Size> least;
+  std::optional<Size> least_past;
+  for (std::size_t i = 0; i < tight.size(); ++i) {
+    const graph::check::SweepPoint& p = points.at(fit.charges[i].input);
+    const auto s = std::find_if(sits.begin(), sits.end(), [&](const SitPoint& x) {
+      return x.row == row && x.shape == p.shape && x.cpu.chunks == p.chunks;
+    });
+    ASSERT_NE(s, sits.end()) << p.shape;
+    const CalPoint& f = plan.at(s->plan);
+    Tight& t = tight[i] = {{f.kind, f.pattern}, {p.chunks == 1, std::uint64_t(f.width) * f.height}, p.extent > swept_units};
+    const auto [at, fresh] = least.try_emplace(t.shape, t.size);
+    if (!fresh) at->second = std::min(at->second, t.size);
+    if (t.past_swept) least_past = least_past ? std::min(*least_past, t.size) : t.size;
+  }
+  EXPECT_TRUE(least_past) << "no tight frame of more units than the sweep's largest chunk";
+  std::vector<graph::check::TightCharge> charges;
+  std::vector<std::string> names;
+  for (std::size_t i = 0; i < tight.size(); ++i) {
+    const Tight& t = tight[i];
+    if (t.size != least.at(t.shape) && !(t.past_swept && t.size == *least_past)) continue;
+    charges.push_back(fit.charges[i]);
+    names.push_back(fit.tight.at(i));
+  }
+  std::printf("{\"sanitizer_sample\": \"%s\", \"tight_points\": %zu, \"of\": %zu}\n", row_name(row), charges.size(),
+              tight.size());
+  fit.charges = std::move(charges);
+  fit.tight = std::move(names);
+}
+
 // The plan-charge check (plan_charge.h; the coordinator's over-charge check at the sitting's tight points, rule 16 (ii),
 // judged here until N3 exports its generic row check), for each row against its own template: a synthetic sitting's
 // Calibrated row, lowered on the trace device at each of its tight points, charges exactly the fit's own charge
@@ -843,14 +898,19 @@ TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCh
   auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   for (Row row : kRows) {
     SCOPED_TRACE(row_name(row));
-    const check::PlanRecovery r = recover(sitting(row), row);
+    check::PlanRecovery r = recover(sitting(row), row);
     ASSERT_EQ(r.fit.provenance, graph::Cost::Provenance::Calibrated) << r.fit.refusal;
     ASSERT_FALSE(r.fit.charges.empty());
     const std::vector<check::SweepPoint> points = plan_points("synthetic", row);
     std::string error;
     const std::vector<SitPoint> sits = sitting_points(plan, form_of(row), &error);
     ASSERT_EQ(error, "");
-    const std::vector<PlanCharge> exact = plan_charges(*dev, r.fit, points, plan, sits, row);
+    ASSERT_NO_FATAL_FAILURE(sample_tight(r.fit, points, plan, sits, row));
+    check::CostCalibration cheaper = r.fit;
+    cheaper.envelope.fixed = graph::Cost::Fs::fs(cheaper.envelope.fixed.value() - 1);
+    const std::vector<check::CostCalibration> both = {r.fit, cheaper};
+    const std::vector<std::vector<PlanCharge>> charged = plan_charges(*dev, both, points, plan, sits, row);
+    const std::vector<PlanCharge> &exact = charged[0], &moved = charged[1];
     ASSERT_EQ(exact.size(), r.fit.charges.size());
     for (const PlanCharge& c : exact) {
       EXPECT_EQ(c.error, "") << c.point;
@@ -859,10 +919,7 @@ TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCh
       EXPECT_TRUE(c.at_declared_fs == c.at_recorded_fs) << c.point << ": a chunk records its declared one";
       EXPECT_TRUE(c.within_bound()) << c.point << ": " << double(c.ratio()) << " over " << double(c.bound());
     }
-    print_plan_charges("recovery", std::string(row_name(row)) + ".row", *dev, r.fit, points, plan, sits, row);
-    check::CostCalibration cheaper = r.fit;
-    cheaper.envelope.fixed = graph::Cost::Fs::fs(cheaper.envelope.fixed.value() - 1);
-    const std::vector<PlanCharge> moved = plan_charges(*dev, cheaper, points, plan, sits, row);
+    print_plan_charges("recovery", std::string(row_name(row)) + ".row", r.fit, exact, row);
     ASSERT_EQ(moved.size(), exact.size());
     for (std::size_t i = 0; i < moved.size(); ++i) {
       EXPECT_EQ(moved[i].error, "") << moved[i].point;
@@ -915,12 +972,13 @@ TEST(Overlay2dCalibratePlan, TheComplexFallbackLowersThroughThePlanCharges) {
   ASSERT_EQ(specs[1].name, kFallbackFit);
   const std::vector<check::SweepPoint> points =
       synthetic_sitting_points(run, Row::Complex, kComplexDepthThreadBoundCuts);
-  const check::CostCalibration fit = check::calibrate_cost(points, specs[1].spec);
+  check::CostCalibration fit = check::calibrate_cost(points, specs[1].spec);
   ASSERT_EQ(fit.provenance, graph::Cost::Provenance::Calibrated) << fit.refusal;
   ASSERT_FALSE(fit.charges.empty());
   std::string error;
   const std::vector<SitPoint> sits = sitting_points(plan, ResolveForm::Boundary, &error);
   ASSERT_EQ(error, "");
+  ASSERT_NO_FATAL_FAILURE(sample_tight(fit, points, plan, sits, Row::Complex));
   const std::vector<PlanCharge> charges = plan_charges(*dev, fit, points, plan, sits, Row::Complex);
   ASSERT_EQ(charges.size(), fit.charges.size());
   for (const PlanCharge& c : charges) EXPECT_EQ(c.error, "") << c.point;
@@ -939,12 +997,13 @@ TEST(Overlay2dCalibratePlan, TheSimpleFallbackLowersThroughThePlanCharges) {
   ASSERT_EQ(specs.size(), 3u);
   ASSERT_EQ(specs[1].name, kFallbackFit);
   const std::vector<check::SweepPoint> points = synthetic_sitting_points(run, Row::Simple, kSimpleDepthThreadDataWords);
-  const check::CostCalibration fit = check::calibrate_cost(points, specs[1].spec);
+  check::CostCalibration fit = check::calibrate_cost(points, specs[1].spec);
   ASSERT_EQ(fit.provenance, graph::Cost::Provenance::Calibrated) << fit.refusal;
   ASSERT_FALSE(fit.charges.empty());
   std::string error;
   const std::vector<SitPoint> sits = sitting_points(plan, ResolveForm::Boundary, &error);
   ASSERT_EQ(error, "");
+  ASSERT_NO_FATAL_FAILURE(sample_tight(fit, points, plan, sits, Row::Simple));
   const std::vector<PlanCharge> charges = plan_charges(*dev, fit, points, plan, sits, Row::Simple);
   ASSERT_EQ(charges.size(), fit.charges.size());
   for (const PlanCharge& c : charges) EXPECT_EQ(c.error, "") << c.point;
@@ -1029,7 +1088,8 @@ TEST(Overlay2dCalibratePlan, ALoweringThatEmitsAnotherPartitionRefusesEvenAtTheS
   const std::vector<check::SweepPoint> points = {p};
   {  // as measured: the partition reproduced, the charge the fit's own
     const std::vector<CalPoint> plan = {pt};
-    const std::vector<PlanCharge> c = print_plan_charges("partition", "simple.row", *dev, fit, points, plan, sits, Row::Simple);
+    const std::vector<PlanCharge> c = plan_charges(*dev, fit, points, plan, sits, Row::Simple);
+    print_plan_charges("partition", "simple.row", fit, c, Row::Simple);
     ASSERT_EQ(c.size(), 1u);
     EXPECT_EQ(c[0].error, "");
     EXPECT_EQ(c[0].emitted, std::vector<std::uint64_t>(kK, kPer));
@@ -1042,7 +1102,8 @@ TEST(Overlay2dCalibratePlan, ALoweringThatEmitsAnotherPartitionRefusesEvenAtTheS
     CalPoint whole = pt;
     whole.chunk_groups = kK * kPer;
     const std::vector<CalPoint> plan = {whole};
-    const std::vector<PlanCharge> c = print_plan_charges("partition", "simple.row", *dev, fit, points, plan, sits, Row::Simple);
+    const std::vector<PlanCharge> c = plan_charges(*dev, fit, points, plan, sits, Row::Simple);
+    print_plan_charges("partition", "simple.row", fit, c, Row::Simple);
     ASSERT_EQ(c.size(), 1u);
     EXPECT_EQ(c[0].measured, std::vector<std::uint64_t>(kK, kPer));
     EXPECT_EQ(c[0].emitted, std::vector<std::uint64_t>{kK * kPer});

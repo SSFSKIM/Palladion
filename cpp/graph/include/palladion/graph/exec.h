@@ -724,6 +724,12 @@ struct RecordContext {
   /// (InstanceContext::count_dispatches). Where nothing is granted, all that `region` and `chunk` give is written.
   /// InstanceContext::lifetime_fill shows a reader that breaks its side.
   ///
+  /// A rectangle may carry a narrower promise: where the frame data that both kinds share defines it as the bounds of a
+  /// set, and says so where it gives the rectangle, a reader that states it (Executable::input_region) reads only that
+  /// set, and the producer may leave the rest of the rectangle unwritten on the same terms. The graph grants the
+  /// rectangle and knows nothing of the set; lifetime_fill still shows a reader that strays, since it fills the whole
+  /// slot.
+  ///
   /// It speaks of the main product only (never granted where the work writes ids), and only here: sizes, output layout,
   /// CPU work, estimates and cuts are those of the whole raster.
   Region needed{};
@@ -786,7 +792,8 @@ struct Executable {
   /// product's own raster (Region); none, the whole of it. Zero in width or height: it reads nothing of it. One that
   /// does not lie inside the product's raster is refused by name (Defect).
   /// It is a promise: what lies outside is undefined (RecordContext::needed), so every pass of the work, in every path
-  /// it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked at most once
+  /// it may take, stays inside. A rectangle that shared frame data defines as the bounds of a set promises that set
+  /// (RecordContext::needed). Pure: a function of the node's values and the frame's immutable data, asked at most once
   /// per input, and only for one the lowering may grant (a product whose ids are not demanded, of a group nothing has
   /// declined; Unit::needed): once a unit's recycling and reuse are settled, or before, where the answer decides whether
   /// a group read as one batch is recycled (Recycling). A fused form states it for itself, of its first
