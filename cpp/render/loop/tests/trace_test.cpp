@@ -60,6 +60,15 @@ struct EngineTestPeer {
       if (x.lane == Lane::Stream) engine->execStream(*engine->streams_.at(x.stream), x);
       else engine->execPool(x);
     }
+    // next(), or what comes from outside it: a completion, or an event the device's own reclaim thread posts at any moment.
+    // False after ten seconds with neither.
+    bool go(gpu::trace::TraceDevice& td) {
+      for (int i = 0; i < 10'000; ++i) {
+        if (next() || td.complete()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      return false;
+    }
     // One event or, when there is none, one task: false when neither is left, so only the GPU can go on.
     bool next() {
       Event ev;
@@ -1747,7 +1756,7 @@ TEST(TraceLoop, DeviceHoldIsCountedAndTimed) {
   };
   const auto until = [&](const std::function<bool()>& done) {
     for (int i = 0; i < 2000 && !done(); ++i)
-      if (!s.next() && !td.complete()) return done();
+      if (!s.go(td)) return done();
     return done();
   };
   const auto a = std::make_shared<TestSink>(0, Consumer::Eager), b = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -1833,7 +1842,7 @@ Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation 
   };
   s.engine->add(std::move(j));
   for (int i = 0; i < 4000 && !s.core().jobDone(1); ++i)
-    if (!s.next() && !td.complete()) break;
+    if (!s.go(td)) break;
   while (s.next()) {}
   EXPECT_TRUE(learned);
   EXPECT_TRUE(s.core().jobDone(1)) << s.core().describe();
