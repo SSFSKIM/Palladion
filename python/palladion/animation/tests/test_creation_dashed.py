@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+import palladion as P
 from palladion import expr as X
 from palladion import rate as R
 from palladion.animation import Create, DrawBorderThenFill, FadeOut, ShowPassingFlash, Uncreate, Write
@@ -210,12 +211,35 @@ def _refused(anim, match: str) -> None:
 
 
 # -- refused by name, each beside the nearest form that builds -----------------------------------------
-def test_a_dashed_line_whose_ends_vary_is_refused_and_one_whose_ends_are_numbers_builds() -> None:
-    moving = DashedLine((-2.0, 0.0, 0.0), (2.0 + X.time(), 0.0, 0.0), dash_length=0.4)
-    _refused(Create(moving), r"whose dashes have no one place.*points and dash offset are numbers: "
-                             r"`Create\(DashedVMobject\(path\)\)`")
-    _wire(Create(DashedLine([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0])))
-    _wire(Create(DashedVMobject(Line([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]))))  # the remedy as worded
+def _trims(subject, ev, frames) -> list:
+    return [float(np.ravel(ev.prop(subject, "trim_end", k))[0]) for k in frames]
+
+
+def test_dashes_that_move_are_drawn_along_their_path(pld_ir, tmp_path) -> None:
+    """A line between moving points and a plot of a live value have no Manim dashes to be drawn
+    one after another: Create moves the end of the visible range, as of an undashed path."""
+    def scene(line, plot, **kw):
+        s = Scene(fps=10)
+        k = P.ValueTracker(1.)
+        s.add(k)
+        s.play(Create(line(k), rate_func=R.linear), Create(plot(k), rate_func=R.linear), k.animate.set_value(2.))
+        return golden.Evaluated(pld_ir, s, tmp_path)
+
+    ev = scene(lambda k: DashedLine((-2., 0., 0.), (2*k.value, 0., 0.), dash_length=.4, key="line"),
+               lambda k: DashedVMobject(P.ParametricFunction(lambda u: (u, k.value*u*u, 0), t_range=(0, 1)),
+                                        num_dashes=32, key="plot"))
+    np.testing.assert_allclose(_trims("line", ev, range(0, 11, 5)), (0, .5, 1), atol=1e-6)
+    np.testing.assert_allclose(_trims("plot", ev, range(0, 11, 5)), (0, .5, 1), atol=1e-6)
+
+
+def test_a_dashed_plot_of_a_live_value_is_the_plot_with_a_dash() -> None:
+    k = P.ValueTracker(1.)
+    plot = P.ParametricFunction(lambda u: (u, k.value*u*u, 0), t_range=(0, 1), color=P.RED, stroke_width=5)
+    dashed = DashedVMobject(plot, num_dashes=32, dashed_ratio=.4, z_index=3)
+    assert isinstance(dashed, P.ParametricFunction) and dashed is not plot and plot.node.dash is None
+    assert (dashed.node.dash.count, dashed.node.dash.ratio, dashed.z_index) == (32, .4, 3)
+    assert dashed.get_stroke_width() == 5
+    _wire(Create(P.VGroup(dashed, dashed.copy()), lag_ratio=0))
 
 
 def test_a_dash_across_a_closed_paths_start_is_refused_and_an_offset_that_leaves_none_builds() -> None:

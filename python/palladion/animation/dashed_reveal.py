@@ -32,7 +32,13 @@ where Manim's estimate can miss (V4's named difference: nothing on a line or a c
 where a dash begins and ends differs, by that.
 
 A form whose drawn dashes are not such a run is refused by name (`plan` and
-`_ByDash.check`), as is a shape whose dashes have no one place.
+`_ByDash.check`).
+
+A shape whose dashes have no one place (a line between moving points, a plot of a live
+value, a pattern of lengths: `stand`) has no Manim dashes to be drawn by: `Create` moves the
+end of its visible range along the whole path, over the dashes and the voids, as it draws an
+undashed one. The engine lays the dashes on the whole path before it cuts, so they stay in
+their places while the line grows.
 """
 
 from __future__ import annotations
@@ -206,20 +212,34 @@ class _ByDash:
         return f"{type(self.member).__name__} {self.node.key or ''}".rstrip()
 
 
-def plan(member, what: str, site=None):
-    """Manim's dashes of a dashed drawn member, `(spans, offset, equal_lengths)`, each
-    span `(a, b)` in the path's parameter; refused by name where they have no one place,
-    or where `Create`'s map cannot show them (the module's docstring)."""
+def stand(member) -> bool:
+    """Whether a dashed member's dashes have one place when the scene is written: Manim's, on
+    points and at an offset that are numbers."""
     from palladion.geometry.dashed import MAX_DASHES, _Dashed
+    from palladion.mobject.values import constant
+
+    dash = member.node.dash
+    if not isinstance(member, _Dashed) or dash.pattern:
+        return False
+    if dash.dash_length == 0 and dash.count > MAX_DASHES:  # `plan` refuses it
+        return True
+    try:
+        member.get_dash_proportions()  # refuses points or an offset that vary
+        constant(member.node.dash_offset, "the dash offset of a dashed shape Create draws")
+    except DiagnosticError:
+        return False
+    return True
+
+
+def plan(member, what: str, site=None):
+    """Manim's dashes of a dashed drawn member whose dashes `stand`, `(spans, offset,
+    equal_lengths)`, each span `(a, b)` in the path's parameter; refused by name where
+    `Create`'s map cannot show them (the module's docstring)."""
+    from palladion.geometry.dashed import MAX_DASHES
     from palladion.mobject.values import constant
 
     node, shape = member.node, f"{type(member).__name__} {member.node.key or ''}".rstrip()
     dash = node.dash
-    if not isinstance(member, _Dashed) or dash.pattern:
-        raise _refuse(
-            f"{what} of {shape}, a path whose dash is not Manim's dashed shape (a pattern of lengths, or a dash set "
-            "on its node): Manim has no such shape to draw dash by dash. Reveal it undashed, or fade it in: "
-            "`FadeIn(mob)`", site)
     if dash.dash_length == 0 and dash.count > MAX_DASHES:
         raise _refuse(
             f"{what} of {shape}, of {dash.count} dashes: past 2^20 the engine draws none of them (Manim draws "
@@ -233,23 +253,13 @@ def plan(member, what: str, site=None):
             "a copy of them, drawn between the dashes, where here they are kept once. Create the dashed path and "
             "those members apart: `Create(VGroup(DashedVMobject(path), *members))` in its place, `path` the shape "
             "without those members", site)
-    try:
-        spans = member.get_dash_proportions()  # also refuses points or an offset that vary
-        # Manim's cut, taken when the shape was made: the curve each dash starts and ends on
-        # holds through every edit since, where the points now can round a dash end that
-        # meets a joint to the other side of it (V4's `manim_dash_cut`).
-        cut = getattr(member, "manim_dash_cut", None)
-        made = cut() if cut is not None else None
-        if made is not None:
-            spans = made
-        offset = constant(node.dash_offset, "the dash offset of a dashed shape Create draws")
-    except DiagnosticError as e:
-        raise _refuse(
-            f"{what} of {shape}, whose dashes have no one place when the scene is written (its points or its dash "
-            "offset vary): Manim draws the dashes it placed when the shape was made, one after another, and the "
-            "reveal is laid on them. Create a dashed shape whose points and dash offset are numbers: "
-            f"`Create(DashedVMobject(path))` of a `path` built from numbers, its `dash_offset` a number ({e})",
-            site) from None
+    # Manim's cut, taken when the shape was made: the curve each dash starts and ends on
+    # holds through every edit since, where the points now can round a dash end that
+    # meets a joint to the other side of it (V4's `manim_dash_cut`).
+    spans = member.manim_dash_cut()
+    if spans is None:
+        spans = member.get_dash_proportions()
+    offset = constant(node.dash_offset, "the dash offset of a dashed shape Create draws")
     for j, (a, b) in enumerate(spans):
         if a > b:
             raise _refuse(

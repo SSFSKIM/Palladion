@@ -266,13 +266,12 @@ def test_no_cut_where_none_is_defined() -> None:
     assert many.manim_dash_cut() is None
 
 
-def test_a_plot_is_dashed_by_manims_control_points_and_one_that_varies_is_refused_by_name() -> None:
+def test_a_plot_is_dashed_by_manims_control_points() -> None:
     """`DashedVMobject(ax.plot(...))`, `DashedVMobject(FunctionGraph(...))`: Manim cuts the dashes
     from the plot's control points (`get_subcurve` of them), so the dashed shape holds those
-    points and the plot's style, and builds. A plot that reads a value that varies has no points
-    to cut: refused by name, and the form it names (the value as a number) builds."""
-    from palladion import Axes, DashedVMobject, FunctionGraph, ValueTracker
-    from palladion.ir.diagnostics import DiagnosticError
+    points and the plot's style, and builds. (One that reads a value that varies:
+    `animation/tests/test_creation_dashed.py`.)"""
+    from palladion import Axes, DashedVMobject, FunctionGraph
     from palladion.animation import Create
     from palladion.timeline import Scene, Sequential
 
@@ -287,16 +286,3 @@ def test_a_plot_is_dashed_by_manims_control_points_and_one_that_varies_is_refuse
     s.add(ax, dashed, graph)
     s.timeline = Sequential(Create(dashed))
     s.to_wire()
-
-    t = ValueTracker(1.0)
-    moving = ax.plot(lambda x: t.get_value() * np.sqrt(x), x_range=(0, 4))
-    with pytest.raises(DiagnosticError, match=r"MANIM_FORM_UNSUPPORTED.*DashedVMobject\(ax\.plot\(lambda x: f\(x, v\)\)\)") \
-            as info:
-        DashedVMobject(moving)
-    assert info.value.line is not None
-    v = t.base  # the remedy as worded: the value as a number where the dashes are made
-    ax2 = Axes(x_range=(0, 4, 1), y_range=(0, 2, 1))  # a shape is on one scene
-    fixed = DashedVMobject(ax2.plot(lambda x: v * np.sqrt(x), x_range=(0, 4)))
-    s2 = Scene(fps=30)
-    s2.add(ax2, fixed)
-    s2.to_wire()
