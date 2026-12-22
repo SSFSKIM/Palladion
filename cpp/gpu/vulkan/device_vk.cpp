@@ -448,7 +448,7 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     void observeDeviceEnds() override;
     bool armNext(Hook h) override {
@@ -663,7 +663,7 @@ private:
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    std::map<StampKey, uint64_t> stampsDone;
     bool armFail = false, armLose = false, armRefuse = false;
     bool armThrow = false;  // testing (Hook::ThrowSubmission): submit throws before its batch reaches the queue
     VkResult armLoseDevice = VK_SUCCESS;
@@ -2274,9 +2274,9 @@ void VkBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t VkBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    auto it = stampsDone.find({serial, pass});
+    auto it = stampsDone.find(k);
     return it == stampsDone.end() ? 0 : it->second;
 }
 
@@ -2326,7 +2326,7 @@ void VkBackend::complete() {
             unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
-        std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
+        std::map<StampKey, uint64_t> stamps;
         if (facts_.timestamps)
             for (const SegmentRec& s : f->rec->segments)
                 for (const auto& n : s.native) {
@@ -2337,7 +2337,7 @@ void VkBackend::complete() {
                         if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
                                                               VK_QUERY_RESULT_64_BIT),
                                         serial, "reading a pass's timestamp failed") == VK_SUCCESS)
-                            stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
+                            stamps[{serial, s.recording, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
         const bool failed = f->fail;

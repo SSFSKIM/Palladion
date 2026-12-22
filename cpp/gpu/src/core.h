@@ -887,6 +887,14 @@ public:
     virtual ~NativeUpload() = default;
 };
 
+// Whose timestamp: a submission can hold several recordings, whose passes are counted from 0 in each.
+struct StampKey {
+    Serial serial = 0;
+    uint64_t recording = 0;  // SegmentRec::recording
+    uint32_t pass = 0;
+    auto operator<=>(const StampKey&) const = default;
+};
+
 struct SubmissionRec {
     Serial serial = 0;
     uint32_t queue = 0;  // 0: main; 1: transfer
@@ -1090,7 +1098,7 @@ public:
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
     // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check
     // waits (Recording::timestamp); asked again for one not yet, under the device's lock.
-    virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
+    virtual uint64_t timestamp(const StampKey&) = 0;
 
     Core* core = nullptr;
     // The last serial the backend took (submit, above): written only by submit, on the submitting thread, so it only
