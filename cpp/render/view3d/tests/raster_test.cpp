@@ -68,7 +68,7 @@ TEST(RasterOutputsRegistry, EveryTargetHasMemory) {
       PlanContext pc;
       pc.device_class = cls;
       std::vector<NodeShape> chain(f.chain.size());
-      chain[0].inputs.resize(1);  // no surface given as a formula
+      for (NodeShape& link : chain) link.inputs.resize(2);  // no surface given as a formula, no overlay
       for (const SlotTemplate& s : f.exec.plan(chain, pc).slots) EXPECT_EQ(s.usage & gpu::kTexTransient, 0u) << f.id << " " << s.role;
     }
 }
