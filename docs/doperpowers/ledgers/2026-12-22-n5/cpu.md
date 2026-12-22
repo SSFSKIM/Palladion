@@ -162,8 +162,21 @@ that: today's answer changes as a draw moves, the new one does not. As a yardsti
 from points composed in binary64 (a scratch program, not kept) is about as far from today's outlines
 as from the new ones on `illustration`, `recap` and `birthday`, up to 8 codes for either. The new
 ones are farther in two places: `linearity` at rest (about 40 pixels a frame against 13), and
-`tangent_zoom` beyond a zoom of about 20, where up to 6,000 edge pixels move by one code, because a
-kept outline's rounding is magnified with it.
+`tangent_zoom` beyond a zoom of about 20, where up to 6,000 edge pixels move by one code.
+
+That second case is rounding in the last map, where a large product and a large translation cancel in
+binary32, and today's form has it too. A scratch test zoomed slowly on a small polygon, drawn as far
+from its origin as the writer allows before it re-bases a draw (1,024 frame units). The farthest
+vertex from its place in binary64, at 1080p:
+
+| Zoom | in place, as today | kept |
+|---|---|---|
+| 20 | 0.003 px | 0.003 px |
+| 200 | 0.020 px | 0.025 px |
+| 2,000 | 0.020 px | 0.034 px |
+
+Building deep zooms in place would therefore not cure it. The design's *The last map* does, for fills
+and strokes alike; it comes with F, and changes neither an outline nor its key.
 
 **Reuse** over each whole video, in frame order with one store: `illustration` builds 2,894 outlines
 for 338,624 strokes, `projectile` 5,908 for 53,449, `recap` 3,311 for 10,810, `linearity` 4,436 for
