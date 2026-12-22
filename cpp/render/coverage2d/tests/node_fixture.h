@@ -25,6 +25,7 @@
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/shaders/pld_coverage2d_control_shaders.h"
 
 namespace palladion::render::coverage2d::test {
 
@@ -47,13 +48,15 @@ inline void register_stepped_capture(graph::Registry& r) {
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (!r.add_form({overlay2d::test::kCaptureY5, {y5}, "exact"}, &error)) throw std::logic_error(error);
   i.forms = {overlay2d::test::kCaptureY5, {}, {{}, {regions::kOverlay}}};
+  i.exec.modules = {controls::coverage2d_fold()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{controls::coverage2d_fold(), "coverage_fold", "coverage2d.fold"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     PassTemplate p;
     p.name = "capture.fold";
-    p.kind = gpu::PassKind::Copy;
     p.repeat = Axis::Step;
-    p.uses.push_back({SlotRef::input(1, SlotRef::kStep), gpu::Access::Read, gpu::kStageCopy});
-    UseTemplate sum{SlotRef::output(Port::Main), gpu::Access::Write, gpu::kStageCopy};
+    p.cost = Cost{Cost::Fs::fs(1'000'000'000'000), {}, {}};
+    p.uses.push_back({SlotRef::input(1, SlotRef::kStep), gpu::Access::Read, gpu::kStageCompute});
+    UseTemplate sum{SlotRef::output(Port::Main), gpu::Access::Write, gpu::kStageCompute};
     sum.accumulate = true;
     p.uses.push_back(sum);
     Fragment f;
@@ -66,8 +69,15 @@ inline void register_stepped_capture(graph::Registry& r) {
   };
   i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
   i.exec.record = [](RecordContext& c) {
-    const uint64_t bytes = uint64_t(c.width) * c.height * 16;
-    c.list.copy(c.pass, 0, bytes * c.repetition, bytes);
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    const uint32_t pixels = c.width * c.height;
+    const struct {
+      uint64_t step, kept;
+      uint32_t pixels, first;
+    } push{e->address(c.uses[0][0]), e->address(c.uses[1][0]), pixels, pixels * c.repetition};
+    e->dispatch(c.pipelines[0], &push, sizeof push, (pixels + 255) / 256);  // to 65,535 groups: 4K
+    e->end();
   };
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
   for (const auto cls : i.classes)

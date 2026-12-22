@@ -13,4 +13,4 @@ foreach(fault empty_skipped complex_skipped colour_step id_shifted)
   list(APPEND _controls "${_src}")
 endforeach()
 pld_gpu_shader_library(pld_coverage2d_control_shaders NAMESPACE palladion::render::coverage2d::controls NO_CONTRACT
-  SOURCES coverage2d_compose_found.slang ${_controls})
+  SOURCES coverage2d_compose_found.slang coverage2d_fold.slang ${_controls})
