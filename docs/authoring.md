@@ -216,8 +216,8 @@ left = P.DecimalNumber(100 * X.exp(-5 * u.value), num_decimal_places=0, value_ra
 count = page.area("count").place(P.VGroup(P.Text("left", font_size=40), left).arrange(P.RIGHT), align=P.RIGHT)
 
 scene.add(ax, u, *curves.values(), count)
-scene.play(P.FadeIn(names))
 scene.play(u.animate(run_time=2, rate_func=P.linear).set_value(1))
+scene.play(P.FadeIn(names))
 scene.wait(1)
 P.run(scene)
 ```
@@ -226,7 +226,7 @@ Add the rates 3 and 4, and draw the curves only to `set_value(.6)`: three names 
 
 - The label stands near the end of its curve; at the top of one that rises and comes down. `at="start"`, `"end"`, `"crest"` or a share of the length, and `side=P.UP`, `DOWN`, `LEFT` or `RIGHT`, say it yourself, for all the labels or by curve: `at={curves[5]: .3}`.
 - `clear_of=[arrow, note]` names what else to keep off. On a plot with no axes, give an area: `within=page.area("plot")`.
-- `names[curve]` is one label. It is in place before its curve is drawn, by `Create` or by a value as here, and it stays there. Move the plot with `P.VGroup(ax, *curves.values(), names).animate.shift(P.UP)`. A curve that bends, or moves without its label, stops the build. Name the moving end of such a curve with `P.LabelColumn`.
+- `names[curve]` is one label. Its place is settled before its curve is drawn, by `Create` or by a value as here, so it can also be shown first. Move the plot with `P.VGroup(ax, *curves.values(), names).animate.shift(P.UP)`. A curve that bends, or moves without its label, stops the build. Name the moving end of such a curve with `P.LabelColumn`.
 - Where a label has no clear place, first the labels get smaller, down to 85%, with a warning. Then the build stops and says which label, and what is in its way.
 - A number that follows a value never leaves its area: `area.place` keeps the room of the widest value in its `value_range`, alone or in a row or stack (`P.VGroup(words, number).arrange(P.RIGHT)`). It grows away from its left edge; `edge_to_fix=P.RIGHT` keeps the right one still.
 

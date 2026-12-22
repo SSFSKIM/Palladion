@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from palladion import expr as X
 from palladion.core import Tracker
 from palladion.mobject import ValueTracker
@@ -33,22 +35,26 @@ class LiveRange:
             raise ValueError(f"LiveRange{self.stops}: give two or more finite (low, high) pairs, low below high")
         self._progress = ValueTracker(0.)
         self._bounds = Tracker(label="range")
-        low, high = self.stops[0]
-        for i, ((a, b), (c, d)) in enumerate(zip(self.stops, self.stops[1:])):
-            t = self._progress.value - i
-            # Interpolate about the fixed point of the two maps: a shared end,
-            # for example, stays put. Equal spans give a pan.
-            w, v = b - a, d - c
-            ratio = v / w
-            if not 1e-12 <= ratio <= 1e12:
+        for (a, b), (c, d) in zip(self.stops, self.stops[1:]):
+            if not 1e-12 <= (d - c) / (b - a) <= 1e12:
                 raise ValueError(f"LiveRange: the scale changes by over 10¹² from {(a, b)} to {(c, d)}; "
                                  "add an intermediate stop")
-            # Avoid cancellation on a pan between nominally equal decimal spans.
-            f = t if abs(ratio - 1.) < 1e-7 else (X.exp(t * math.log(ratio)) - 1) / (ratio - 1)
-            low = X.where(t <= 0, low, X.where(t >= 1, c, a + f * (c - a)))
-            high = X.where(t <= 0, high, X.where(t >= 1, d, b + f * (d - b)))
-        self._bounds.value = low, high
+        self._bounds.value = self._at(self._progress.value, X)
         self.low, self.high = (self._bounds.read("value", i) for i in (0, 1))
+
+    def _at(self, progress, M):
+        """The range at `progress`, an expression (`M` is `expr`) or an array (`M` is numpy)."""
+        low, high = self.stops[0]
+        for i, ((a, b), (c, d)) in enumerate(zip(self.stops, self.stops[1:])):
+            t = progress - i
+            # Interpolate about the fixed point of the two maps: a shared end,
+            # for example, stays put. Equal spans give a pan.
+            ratio = (d - c) / (b - a)
+            # Avoid cancellation on a pan between nominally equal decimal spans.
+            f = t if abs(ratio - 1.) < 1e-7 else (M.exp(t * math.log(ratio)) - 1) / (ratio - 1)
+            low = M.where(t <= 0, low, M.where(t >= 1, c, a + f * (c - a)))
+            high = M.where(t <= 0, high, M.where(t >= 1, d, b + f * (d - b)))
+        return low, high
 
     @staticmethod
     def _check(scale):
@@ -99,10 +105,10 @@ def _graduations(stops):
     return values
 
 
-def _rise(gap, rests, width=.12):
+def _rise(M, gap, rests, width=.12):
     """Fade in across a clearance, finishing before any declared rest."""
     width = min([width, *(v * .95 for v in rests if v > 1e-8)])
-    return X.minimum(1., X.maximum(0., (gap - 1e-9) / width))
+    return M.minimum(1., M.maximum(0., (gap - 1e-9) / width))
 
 
 class _RollingPlan(_fit.Plan):
@@ -191,48 +197,81 @@ class _RollingPlan(_fit.Plan):
                     after = max(after, label.box[d + 2])
             pitches[scale] = max(pitch, before + after + _fit.TOUCH + .1)
         obstacles = list(self._obstacles(fit))
-        spans = [b - a for a, b in self.view.stops]
-        lo, hi = self.view.low, self.view.high
         tip = 0. if self.over else self.tip
         angle = line.get_angle()
         ticks, numbers = [], []
-        on = {scale: _rise(step * n / (hi - lo) - pitches[scale], [step * n / s - pitches[scale] for s in spans])
-              for step, scale in levels if step * n > min(spans) * pitches[scale]}
-        for v, (_, scale, k) in sorted(self.steps.items()):
-            if scale not in on:
+        progress = np.concatenate([np.linspace(i, i + 1, 97) for i in range(len(self.view.stops) - 1)])
+        with np.errstate(over="ignore", invalid="ignore"):  # a segment's formula far outside it, not taken there
+            ever = _Shown(self, np, progress, n, tip, pitches, levels, obstacles)
+        shown = _Shown(self, X, self.view._progress.value, n, tip, pitches, levels, obstacles)
+        for v in sorted(self.steps):
+            # What no stop and no move between them shows is not made.
+            show_tick = line.include_ticks and not (line.exclude_origin_tick and not v) and np.any(ever.tick(v) > 0)
+            show_number = v in self.marks and np.any(ever.number(v) > 0)
+            if not show_tick and not show_number:
                 continue
-            at = n * (v - lo) / (hi - lo)
-            positions = [n * (v - a) / (b - a) for a, b in self.view.stops]
-            visible = on[scale]
-            # 1, 2, 5 nest except at the handoff from halves to fifths.
-            # Retire .5 before .4 and .6 arrive. It rejoins the tenths.
-            digit, power = scale
-            if digit == 5 and k % 2:
-                visible *= X.maximum(1 - 2 * on.get((2, power), 0.), on.get((1, power), 0.))
-            elif digit == 2 and k % 5 in (2, 3):
-                visible = X.maximum(0., 2 * visible - 1.)
-            # A bare line starts with Manim's unit step. Blend in finer
-            # graduations once the first move has begun.
-            if self.plain and self.low.is_integer() and not v.is_integer():
-                visible *= X.minimum(1., X.maximum(0., self.view._progress.value * 4.))
-            # Keep an endpoint fully visible. Just beyond the end it fades
-            # in place rather than encroaching on the neighbouring area.
-            visible *= 1 - _rise(X.maximum(-at, at - n + tip), [max(-p, p - n + tip) for p in positions], .08)
-            point = line.n2p(X.maximum(lo, X.minimum(hi, v)))
-            if line.include_ticks and not (line.exclude_origin_tick and not v):
+            point = line.n2p(X.maximum(shown.lo, X.minimum(shown.hi, v)))
+            if show_tick:
                 size = line.tick_size * (line.longer_tick_multiple if v in line.numbers_with_elongated_ticks else 1)
                 tick = line._tick(v, size, line._part_key("tick"), angle, point=point)
-                tick.node.opacity = visible
+                tick.node.opacity = shown.tick(v)
                 ticks.append(tick)
-            if v in self.marks:
+            if show_number:
                 l = self.marks[v]
-                for a, b in obstacles:
-                    visible *= _rise(X.maximum(a - at, at - b), [max(a - p, p - b) for p in positions])
                 l.mob.shift(point - l.point)
                 l.mob.node.key = line._part_key("number")
-                l.mob.node.opacity = visible
+                l.mob.node.opacity = shown.number(v)
                 numbers.append(l.mob)
         if ticks:
             line.ticks.add(*ticks)
         if numbers:
             line.numbers.add(*numbers)
+
+
+class _Shown:
+    """How much of each tick and number shows at `progress`: expressions to draw with (`M` is
+    `expr`), or arrays over the whole route (`M` is numpy)."""
+
+    def __init__(self, plan, M, progress, length, tip, pitches, levels, obstacles):
+        self.plan, self.M, self.progress = plan, M, progress
+        self.n, self.tip, self.obstacles = length, tip, obstacles
+        stops = plan.view.stops
+        self.lo, self.hi = (plan.view.low, plan.view.high) if M is X else plan.view._at(progress, M)
+        spans = [b - a for a, b in stops]
+        self.on = {scale: _rise(M, step * length / (self.hi - self.lo) - pitches[scale],
+                                [step * length / s - pitches[scale] for s in spans])
+                   for step, scale in levels if step * length > min(spans) * pitches[scale]}
+        self.bare = plan.plain and plan.low.is_integer()
+
+    def _places(self, v):
+        n = self.n
+        return n * (v - self.lo) / (self.hi - self.lo), [n * (v - a) / (b - a) for a, b in self.plan.view.stops]
+
+    def tick(self, v):
+        M, on, (_, scale, k) = self.M, self.on, self.plan.steps[v]
+        if scale not in on:
+            return 0.
+        at, positions = self._places(v)
+        visible = on[scale]
+        # 1, 2, 5 nest except at the handoff from halves to fifths.
+        # Retire .5 before .4 and .6 arrive. It rejoins the tenths.
+        digit, power = scale
+        if digit == 5 and k % 2:
+            visible = visible * M.maximum(1 - 2 * on.get((2, power), 0.), on.get((1, power), 0.))
+        elif digit == 2 and k % 5 in (2, 3):
+            visible = M.maximum(0., 2 * visible - 1.)
+        # A bare line starts with Manim's unit step. Blend in finer
+        # graduations once the first move has begun.
+        if self.bare and not v.is_integer():
+            visible = visible * M.minimum(1., M.maximum(0., self.progress * 4.))
+        # Keep an endpoint fully visible. Just beyond the end it fades
+        # in place rather than encroaching on the neighbouring area.
+        n, tip = self.n, self.tip
+        return visible * (1 - _rise(M, M.maximum(-at, at - n + tip), [max(-p, p - n + tip) for p in positions], .08))
+
+    def number(self, v):
+        visible = self.tick(v)
+        at, positions = self._places(v)
+        for a, b in self.obstacles:
+            visible = visible * _rise(self.M, self.M.maximum(a - at, at - b), [max(a - p, p - b) for p in positions])
+        return visible
