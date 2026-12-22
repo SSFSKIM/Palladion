@@ -88,7 +88,8 @@ std::optional<std::array<std::uint32_t, 2>> builtin_output_size(std::string_view
 }
 
 std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const rhi::Caps& device, std::uint32_t width,
-                                                   std::uint32_t height, std::string* error) {
+                                                   std::uint32_t height, std::string* error,
+                                                   const std::function<void(schema::PresetSettingsT&)>& change) {
   std::optional<schema::PresetT> p = rhi::builtinPreset(name, registry());
   if (!p) {
     if (error) {
@@ -99,6 +100,7 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
     return std::nullopt;
   }
   replace_size(*p, width, height);
+  if (change && p->settings) change(*p->settings);
   // The output is a 2D render target: a side the device cannot allocate is refused here, as
   // the preset is resolved and before any renderer is made, rather than failing the allocation.
   if (p->settings) {
@@ -213,9 +215,9 @@ std::array<double, 2> PackageFrames::frame_size() const {
   return f ? std::array<double, 2>{f->x(), f->y()} : std::array<double, 2>{0, 0};
 }
 
-std::optional<std::vector<std::uint8_t>> PackageFrames::snapshot(std::int64_t frame, std::uint32_t steps,
+std::optional<std::vector<std::uint8_t>> PackageFrames::snapshot(std::int64_t frame, const eval::Shutter& shutter,
                                                                  ir::Diagnostics& diagnostics) const {
-  return evaluator_->snapshot(frame, steps, diagnostics);
+  return evaluator_->snapshot(frame, shutter, diagnostics);
 }
 
 std::span<const std::uint8_t> PackageFrames::resource(const ir::Hash& hash) const {
@@ -235,8 +237,8 @@ RenderDelegate::RenderDelegate(rhi::Device& device, rhi::ResolvedPreset preset, 
 
 RenderDelegate::~RenderDelegate() = default;
 
-std::uint32_t RenderDelegate::shutter_steps() const {
-  return preset_.table.settings ? std::max(1u, preset_.table.settings->shutter_steps) : 1u;
+eval::Shutter RenderDelegate::shutter() const {
+  return preset_.table.settings ? eval::Shutter::of(*preset_.table.settings) : eval::Shutter{};
 }
 
 std::uint32_t RenderDelegate::slots() const { return renderer_->slots(); }
@@ -301,7 +303,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   std::size_t in_flight = 0, held = 0;
   Last last;
   const frame::ResourceFn resources = package.resources();
-  const std::uint32_t steps = delegate.shutter_steps();
+  const eval::Shutter shutter = delegate.shutter();
   const auto& settings = delegate.preset().table.settings;
   const std::uint32_t width = settings ? settings->output_width : 0, height = settings ? settings->output_height : 0;
   // #360: the renderers map the frame to the output by its width alone, so an output of another
@@ -455,7 +457,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   try {
     for (std::int64_t f : frames) {
       ir::Diagnostics d;
-      std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, steps, d);
+      std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, shutter, d);
       if (!snap) throw std::runtime_error("frame " + std::to_string(f) + ": no snapshot: " + join(d));
       const std::optional<ir::Hash> key = ir::frame_key(*snap);
       if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");

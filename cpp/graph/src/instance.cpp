@@ -4576,6 +4576,14 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
       if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
       else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
     }
+    for (std::size_t k = 0; k < r.needed_count; ++k) {
+      if (r.needs[k].capacity >= w.capacities.size()) continue;
+      const std::uint32_t cap = w.capacities[r.needs[k].capacity];
+      std::size_t at = 0;
+      while (at < v.needed && v.needs[at].first != cap) ++at;
+      if (at < v.needed) v.needs[at].second = std::max(v.needs[at].second, r.needs[k].demand);
+      else if (v.needed < Verdict::kMax) v.needs[v.needed++] = {cap, r.needs[k].demand};
+    }
     // An index the judge's fixed storage could not hold (Judgement::dropped): outside the capacities too, terminal.
     if (r.dropped) {
       v.retry = true;
@@ -4587,6 +4595,7 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     }
   }
   if (v.broken_fit) v.count = 0;  // what a frame with a wrong promise demanded is not learned
+  if (v.retry) v.needed = 0;
   if (v.retry)
     for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
       const gpu::SlotDecl& d = u.graph.slots[s];

@@ -447,7 +447,7 @@ TEST(GlyphChoiceEval, AStepDrawnWholeInAFrameAnotherStepCutsDrawsTheChosenItemIn
   ASSERT_TRUE(a && b);
   auto ea = evaluator(*a), eb = evaluator(*b);
   ASSERT_TRUE(ea && eb);
-  const auto times = ea->step_times(0, 2);
+  const auto times = ea->step_times(0, {2});
   ASSERT_EQ(times.size(), 2u);
   ASSERT_EQ(ea->evaluate(times[0]).nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::PathResource);
   ASSERT_EQ(ea->evaluate(times[1]).nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::Path);
@@ -497,9 +497,9 @@ TEST(GlyphChoiceEval, TheStaticPathDrawsWhatTheReferenceDraws) {
   for (std::uint32_t steps : {1u, 2u, 8u})
     for (std::int64_t f = 0; f < e->duration() + 2; ++f) {
       ir::Diagnostics x, y;
-      const auto got = e->snapshot(f, steps, x);
+      const auto got = e->snapshot(f, {steps}, x);
       set_static_path(false);
-      const auto want = e->snapshot(f, steps, y);
+      const auto want = e->snapshot(f, {steps}, y);
       set_static_path(true);
       ASSERT_TRUE(got && want) << messages(x) << messages(y);
       ASSERT_EQ(*got, *want) << "frame " << f << " steps " << steps;
@@ -540,7 +540,7 @@ TEST(GlyphChoiceEval, OnlyAChoiceThatChangesWithinAFrameRunsItsStepsAgain) {
   const auto held = steps_of(still), changing = steps_of(moving);
   for (std::int64_t f = 0; f < 6; ++f) {
     SCOPED_TRACE(f);
-    const auto times = e->step_times(f, 8);
+    const auto times = e->step_times(f, {8});
     const auto rerun = impl.varying_steps(times.front(), times.back());
     // floor(t * 90) moves by 1.5 a frame: it changes between the frame's first and last steps.
     ASSERT_NE(e->evaluate(times.front()).nodes[moving][P::Choice][0],

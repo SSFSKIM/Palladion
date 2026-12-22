@@ -19,6 +19,7 @@ struct PictureOptions {
   std::string package_hash;
   std::string preset, sink;  // the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;
+  std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
   std::filesystem::path store;  // <cache root>/chunks; empty: neither looked in nor written
   std::filesystem::path out;    // where the chunks go, as entries (media/store.h): a directory that is there

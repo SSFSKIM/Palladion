@@ -614,9 +614,10 @@ void register_standins(Registry& r, bool with_tuning, const std::function<void(c
         demand += w.demand(gpu::BumpForm::Unguarded);
         over |= w.overflowed(gpu::BumpForm::Unguarded);
       }
-      if (over) j.overflowed(0, demand);
-      if (const gpu::BumpCounterWords w = counter_at(words[1]); w.overflowed(gpu::BumpForm::Unguarded))
-        j.overflowed(1, w.demand(gpu::BumpForm::Unguarded));
+      over ? j.overflowed(0, demand) : j.needed(0, demand);
+      const gpu::BumpCounterWords w = counter_at(words[1]);
+      const std::uint64_t store = w.demand(gpu::BumpForm::Unguarded);
+      w.overflowed(gpu::BumpForm::Unguarded) ? j.overflowed(1, store) : j.needed(1, store);
       return j;
     };
     runs(i.exec, m);

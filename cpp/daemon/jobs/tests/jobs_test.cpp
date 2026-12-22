@@ -52,17 +52,17 @@ TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   EXPECT_TRUE(daemon.call<W::LintReply>("lint", ok)->outcome()->ok());
 }
 
-// The loop's own daemon has one device: the present renderer's jobs are refused there before any is opened.
-TEST(Jobs, TheFrameLoopsDaemonRefusesThePresentRenderersJobs) {
+// The loop's own daemon has one device: what only the present renderer does is refused there before any is opened.
+TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
   Daemon daemon;
-  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const fs::path pkg = daemon.dir / "scene.pldn";
   const std::string hash = write_package(pkg, sliding_square(6));
+  const std::vector<std::uint32_t> at = {1, 1};
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), 0, out.c_str(), nullptr, true, false, hash.c_str()));
+  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), 0, 0, &at, hash.c_str()));
   ::setenv("PALLADION_FRAME_PATH", "loop", 1);
-  expect_refused([&] { daemon.call<W::RenderReply>("render", b); }, "PALLADION_FRAME_PATH=loop");
+  expect_refused([&] { daemon.call<W::PickReply>("pick", b); }, "PALLADION_FRAME_PATH=loop");
   ::unsetenv("PALLADION_FRAME_PATH");
-  EXPECT_FALSE(fs::exists(out / "frames.json"));
 }
 
 // Nor does the present renderer draw with a 2D function that only the loop has.

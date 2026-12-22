@@ -53,17 +53,20 @@ std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept
   return ok;
 }
 
+flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const PictureOptions& o) {
+  return W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, ipc::overlay_from_env().c_str(),
+                                       o.shutter_angle, o.shutter_steps);
+}
+
 // make_picture by one renderer, or by the daemon's choice for an empty `renderer`. `refused`: why the frame loop, that
 // choice, does not draw it after all; then there is no picture, and nothing is wrong.
 std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::string renderer, std::string& refused) {
-  const std::string overlay = ipc::overlay_from_env();
   Picture p;
   media::Facts maker;  // what a chunk made here says of its maker, the build left out
   {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-                                             W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, overlay.c_str()),
-                                             o.sink.c_str(), renderer.c_str(), o.cache_write));
+                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
@@ -108,6 +111,7 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
   for (const fs::path& dir : o.from) {
     const media::EntryDir theirs(dir, false);
     std::vector<std::string> left;
+    bool any = false;
     for (const std::string& key : todo) {
       // Taken first and judged after: a worker may be replacing its entry meanwhile.
       std::string error;
@@ -117,6 +121,7 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
         left.push_back(key);
         continue;
       }
+      any = true;
       const auto from = [&] { return "chunk " + key + " in " + dir.string(); };
       for (const auto& [name, value] : maker)
         if (e->fact(name) != value) {
@@ -139,6 +144,11 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
       }
     }
     todo = std::move(left);
+    // One whose chunks an earlier directory had is as good. A worker's other package or settings show only so: its
+    // chunks have other keys.
+    if (!any && std::ranges::none_of(keys, [&](const std::string& k) { return theirs.find(k).has_value(); }))
+      std::fprintf(stderr, "palladion: %s holds none of this video's chunks: a worker needs the same package, --preset, "
+                   "--size, --shutter-angle, --shutter-steps and --sink\n", dir.c_str());
   }
   settle();
   bool told = false;
@@ -149,8 +159,8 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
       specs.push_back(W::CreateChunkSpecDirect(b, wanted[k]->first, wanted[k]->count, k.c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(
         b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-        W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, overlay.c_str()), o.sink.c_str(), p.render_epoch.c_str(),
-        &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write, renderer.c_str()));
+        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write,
+        renderer.c_str()));
     const Reply reply = client.call("chunk_encode", bytes(b));
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);
     collect(r->outcome(), p.diagnostics);
