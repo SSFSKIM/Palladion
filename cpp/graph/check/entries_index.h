@@ -66,8 +66,9 @@ class MapIndex {
   std::unordered_map<ir::Hash, Entry, Word> map_;
 };
 
-/// The flat form: one array at most half full, linear probing, and a prefetch of a key's place some keys ahead of its
-/// lookup, so a batch's cache misses overlap instead of following one another. It never grows (the tool sizes it).
+/// The flat form: one array at most half full, a cache line an entry, linear probing. A key's place is known before the
+/// lock is taken, so a batch fetches all of them there: the misses overlap instead of following one another, and none is
+/// waited for under the lock. A fetch reads nothing, so it needs no lock. It never grows (the tool sizes it).
 class FlatIndex {
  public:
   static constexpr const char* kName = "flat table";
@@ -77,9 +78,7 @@ class FlatIndex {
     slots_.resize(n), mask_ = n - 1;
   }
   void prefetch(const ir::Hash& k) const {
-    const auto* s = reinterpret_cast<const char*>(&slots_[word(k) & mask_]);
-    __builtin_prefetch(s);
-    __builtin_prefetch(s + sizeof(Slot) - 1);
+    __builtin_prefetch(&slots_[word(k) & mask_]);
   }
   Entry* find(const ir::Hash& k) {
     for (std::size_t i = word(k) & mask_; slots_[i].entry.page; i = (i + 1) & mask_)
@@ -102,7 +101,7 @@ class FlatIndex {
   }
 
  private:
-  struct Slot {
+  struct alignas(64) Slot {
     ir::Hash key;
     Entry entry;
   };
@@ -162,14 +161,12 @@ struct Store {
     out.table.resize(asks.size());
     out.found = out.made = out.local = 0;
     out.new_bytes = out.local_bytes = 0;
+    for (const Ask& a : asks) index.prefetch(a.key);
     {
       std::lock_guard<std::mutex> l(m);
       const auto t0 = std::chrono::steady_clock::now();
       const std::uint64_t call = ++calls;
-      constexpr std::size_t kAhead = 12;
-      for (std::size_t i = 0; i < std::min(kAhead, asks.size()); ++i) index.prefetch(asks[i].key);
       for (std::size_t i = 0; i < asks.size(); ++i) {
-        if (i + kAhead < asks.size()) index.prefetch(asks[i + kAhead].key);
         Scratch::Seen& e = s.seen[i];
         e = {};
         e.entry = index.find(asks[i].key);
