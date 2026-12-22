@@ -264,7 +264,8 @@ class Clocks:
             gpus.add(index)
             if row["began_ns"] <= at <= row["began_ns"] + row["elapsed_ns"]:
                 inside.append((state, core, memory, most_core, most_memory))
-                watts.append(power), why[reasons] += 1
+                watts.append(power)
+                why[reasons] += 1
         if len(gpus) != 1 or not inside:
             return None
         states, core, memory, most_core, most_memory = zip(*inside)
