@@ -345,6 +345,18 @@ def test_a_background_rectangle_follows_the_box_of_the_value_shown(fake, ask) ->
     assert d.submobjects[0] is rect and rect.get_fill_opacity() == 0.75
 
 
+def test_a_constant_number_stays_readable_on_its_background_rectangle(fake) -> None:
+    """It has the paint a live number's has, whatever the number's own colour; Manim's takes
+    the number's, and hides it."""
+    d = DecimalNumber(12.5, include_background_rectangle=True, color="#FC6255")
+    live = DecimalNumber(ValueTracker(12.5).value, include_background_rectangle=True, color="#FC6255")
+    paint = [(r.get_fill_color(), r.get_fill_opacity(), r.get_stroke_width())
+             for r in (d.background_rectangle, live.background_rectangle)]
+    assert paint[0] == paint[1] and paint[0][0] != d.get_fill_color() and paint[0][1] == 0.75
+    assert d.submobjects[0] is d.background_rectangle
+    assert d.background_rectangle.width == pytest.approx(DecimalNumber(12.5).width, abs=1e-6)
+
+
 def test_a_constant_number_with_a_background_rectangle_is_not_made_to_follow(fake) -> None:
     d = DecimalNumber(2.0, include_background_rectangle=True)
     with pytest.raises(NotImplementedError, match="include_background_rectangle"):

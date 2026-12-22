@@ -52,10 +52,10 @@ Named differences from Manim 0.20.1:
 - `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
   infinite values are not available, nor is `set_value` on a number made with
   `include_background_rectangle` (Manim makes the new rectangle in the same rebuild,
-  which here would join its one change of the tree). The constructor option is Manim's,
-  quirk included: its constructor paints the family after adding the rectangle, so the
-  rectangle takes the number's paint (white and opaque by default). The rectangle of a number that
-  follows a value keeps the background's paint, and follows the width of what is shown.
+  which here would join its one change of the tree). That rectangle has the background's
+  paint, and of a number that follows a value it follows the width of what is shown;
+  Manim's takes the number's own paint (its constructor paints the family after adding
+  it), white by default, and hides the number.
 
 Recorded and not fixed (review of M2):
 - after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
@@ -302,19 +302,12 @@ class DecimalNumber(SingleStringMathTex):
                     fill_opacity=fill_opacity, **kwargs)
         self._waive_centring()  # the glyphs are placed where Manim's constructor puts them
         self._place(value, shown, None)
-        if include_background_rectangle:
-            self.add_background_rectangle()
-            # Manim's constructor then paints its whole family (`init_colors`), the rectangle
-            # included: in the pinned release the rectangle takes the number's paint (white,
-            # opaque by default), kept as Manim does it.
-            rect = self.background_rectangle
-            rect.set_fill(self.get_fill_color(), self.get_fill_opacity(), family=False)
-            rect.set_stroke(self.get_stroke_color(), self.get_stroke_width(), self.get_stroke_opacity(), family=False)
+        self._add_plate(include_background_rectangle)
 
     def _add_plate(self, wanted: bool) -> None:
-        """`include_background_rectangle` of a following number: the rectangle
-        `add_background_rectangle` gives. It keeps that one's paint, the background's: Manim's
-        constructor would paint it as the number, which it would then hide."""
+        """`include_background_rectangle`: the rectangle `add_background_rectangle` gives. It
+        keeps that one's paint, the background's, where Manim's constructor paints it as the
+        number (`init_colors` after adding it), which it then hides."""
         if wanted:
             self.add_background_rectangle()
             self.include_background_rectangle = True
