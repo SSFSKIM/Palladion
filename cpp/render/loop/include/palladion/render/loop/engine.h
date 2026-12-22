@@ -416,6 +416,14 @@ class Engine {
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
   std::uint32_t poolBusy_ = 0;  // under pM_
+  // One thread kept for the edits (under pM_): while an edit job is live, and for the edit reserve's linger after the
+  // last one, all but one of them run what is not an edit's task or a submit. A pool of one keeps none back.
+  std::uint32_t poolSize_ = 0;  // set before the threads start
+  std::uint32_t others_ = 0;    // threads inside a master's task or a destruction
+  std::uint32_t edits_ = 0;     // live edit jobs
+  std::chrono::steady_clock::time_point keptUntil_{};
+  bool otherMayRun() const;
+  void editEnded();
   std::deque<Over> over_;       // under pM_: after the edits' tasks and before the masters'
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim

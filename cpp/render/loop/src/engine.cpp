@@ -610,8 +610,8 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
   // S5's edit reserve: master work is admitted on a child of the frame budget whose limit the core lowers and raises.
   if (core_.config().reserveForm != ReserveForm::None)
     masterBudget_ = dev_.frameBudget().child("loop.master", core_.config().frameLimit);
-  const std::uint32_t threads = options_.poolThreads ? options_.poolThreads : defaultPoolThreads(usableCpus());
-  for (std::uint32_t i = 0; i < threads; ++i) pool_.emplace_back([this] { poolLoop(); });
+  poolSize_ = options_.poolThreads ? options_.poolThreads : defaultPoolThreads(usableCpus());
+  for (std::uint32_t i = 0; i < poolSize_; ++i) pool_.emplace_back([this] { poolLoop(); });
   reaper_ = std::thread([this] { reapLoop(); });
   // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
   // judged on the events' time).
@@ -739,6 +739,10 @@ void Engine::add(EngineJob job) {
     e.spec = job.spec;
     rt->job = std::move(job);
     accepted_.push_back(e.spec.id);
+    if (e.spec.cls == Class::Edit) {
+      std::lock_guard pl(pM_);
+      ++edits_;
+    }
     jobs_[e.spec.id] = std::move(rt);
     post(e);  // under the lock: the core numbers streams as it hears of jobs, and must number them as streams_ does
   }
@@ -1124,11 +1128,18 @@ void Engine::schedulerLoop() {
     readCharge(e);
     learnTiming(e);
     std::vector<Effect> out;
+    bool editDone = false;
     {
       std::lock_guard l(coreM_);
       core_.step(e, out);
+      if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
+        std::lock_guard el(eM_);
+        const JobId job = streams_[e.stream]->job;
+        editDone = core_.jobDone(job) && jobs_.at(job)->job.spec.cls == Class::Edit;
+      }
     }
-    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s: a job is done by no other event
+    if (editDone) editEnded();
+    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s
     for (Effect& f : out) dispatch(std::move(f));
     if (++steps_ % 64 == 0 || drained) reclaim();
     std::lock_guard l(in.m);
@@ -1173,20 +1184,40 @@ void Engine::dispatch(Effect e) {
   }
 }
 
+bool Engine::otherMayRun() const {
+  const bool keep = poolSize_ > 1 && (edits_ || std::chrono::steady_clock::now() < keptUntil_);
+  return others_ + keep < poolSize_;
+}
+
+void Engine::editEnded() {
+  {
+    std::lock_guard l(pM_);
+    if (--edits_) return;
+    keptUntil_ = std::chrono::steady_clock::now() + std::chrono::nanoseconds(core_.config().reserveLingerNs);
+  }
+  pCv_.notify_all();  // a thread kept until now waits for the linger's end
+}
+
 void Engine::poolLoop() {
   for (;;) {
     Effect e;
     Over over;
+    bool other = false;
     {
       std::unique_lock l(pM_);
       requireNonWorker("pool queue");
-      pCv_.wait(l, [&] { return poolStop_ || !poolEmpty(); });
+      while (!poolStop_ && pq_[0].empty() && (poolEmpty() || !otherMayRun())) {
+        if (poolEmpty() || edits_) pCv_.wait(l);
+        else pCv_.wait_until(l, keptUntil_);  // no event marks the linger's end
+      }
       if (poolStop_) return;
-      if (pq_[0].empty() && !over_.empty()) {
+      other = pq_[0].empty();
+      others_ += other;
+      if (other && !over_.empty()) {
         over = std::move(over_.front());
         over_.pop_front();
       } else {
-        std::deque<Effect>& q = pq_[pq_[0].empty() ? 1 : 0];
+        std::deque<Effect>& q = pq_[other];
         std::size_t i = 0;
         if (options_.shuffleSeed) {
           rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
@@ -1205,6 +1236,7 @@ void Engine::poolLoop() {
     }
     std::lock_guard l(pM_);
     --poolBusy_;
+    others_ -= other;
   }
 }
 

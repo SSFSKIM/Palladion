@@ -67,6 +67,11 @@ struct EngineTestPeer {
     std::lock_guard l(e.pM_);
     return {e.pq_[0].size(), e.pq_[1].size()};
   }
+  static void edits(Engine& e, int by) {  // a live edit job that does nothing
+    if (by < 0) return e.editEnded();
+    std::lock_guard l(e.pM_);
+    e.edits_ += std::uint32_t(by);
+  }
   static std::size_t overQueued(Engine& e) {  // what is over and waits for a thread to destroy it
     std::lock_guard l(e.pM_);
     std::size_t n = 0;
@@ -2140,7 +2145,8 @@ struct ShotRig {
   std::mutex m;
   std::vector<Made> made;
   std::map<std::string, std::uint32_t> drawn;  // works recorded, by implementation
-  std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, before it asks for a product
+  std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, once it has asked for every product
+  std::function<void()> onRecord;                 // as a unit's first work is recorded
   Rig r;
 
   static constexpr std::uint32_t kPools = 3;
@@ -2167,8 +2173,11 @@ struct ShotRig {
         };
       x.record = [&w, id, inner = x.record](graph::RecordContext& c) {
         if (c.template_index == 0 && c.repetition == 0) {
-          std::lock_guard l(w.m);
-          ++w.drawn[id];
+          {
+            std::lock_guard l(w.m);
+            ++w.drawn[id];
+          }
+          if (w.onRecord) w.onRecord();
         }
         inner(c);
       };
@@ -3042,6 +3051,109 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
   std::lock_guard l(m);
   ASSERT_GT(began.size(), 2u);
   EXPECT_EQ(began[2], 2u) << "the edit was described after master tasks that had only waited longer";
+}
+
+// While an edit job is live, and for the reserve's linger after it, the pool keeps one thread from the masters' tasks:
+// whatever holds the others, an edit's whole job runs on it. With no edit around the masters have every thread.
+struct KeptThread : ::testing::Test {
+  std::atomic<std::uint32_t> held{0};  // master descriptions begun, each of which holds its thread
+  std::atomic<bool> letMasters{false}, letEdit{false}, editAtSink{false};
+  std::optional<ShotRig> w;
+  ~KeptThread() override { letMasters = letEdit = true; }
+  void open(std::uint32_t threads, std::uint64_t lingerNs = 0) {
+    w.emplace(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+      o.narrowStart = false, o.poolThreads = threads, o.core.reserveLingerNs = lingerNs;
+    });
+  }
+  // A master of `positions`, those from `from` on holding the thread that describes them.
+  std::shared_ptr<TestSink> master(std::uint32_t positions, std::uint32_t from) {
+    struct Holding final : JobSource {
+      std::shared_ptr<JobSource> rest;
+      KeptThread* t = nullptr;
+      std::uint32_t from = 0;
+      std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+        if (pos >= from) {
+          ++t->held;
+          within(20s, [&] { return t->letMasters.load(); });
+        }
+        return rest->describe(s, pos);
+      }
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w->r, 1, Class::Master, 64, positions, positions, sink);
+    auto h = std::make_shared<Holding>();
+    h->rest = std::make_shared<ShotSource>(w->r, *j.preset, 1, positions, kMoving, kMoving);
+    h->t = this, h->from = from;
+    j.source = h;
+    w->r.engine->add(std::move(j));
+    return sink;
+  }
+  // An edit job that stays live, and holds no thread of the pool: its sink keeps its one frame.
+  void liveEdit() {
+    w->add(2, Class::Edit, 1, 1, 1, named("live"), named("live"), 64, [&](const Output&) {
+      editAtSink = true;
+      within(20s, [&] { return letEdit.load(); });
+    });
+    ASSERT_TRUE(within(10s, [&] { return editAtSink.load(); }));
+  }
+  std::size_t waiting() { return EngineTestPeer::queued(*w->r.engine).second; }
+};
+
+TEST_F(KeptThread, MastersHaveEveryThreadWithNoEdit) {
+  open(3);
+  const auto sink = master(6, 0);
+  EXPECT_TRUE(within(10s, [&] { return held == 3; }));
+  letMasters = true;
+  w->delivered(1, *sink, 6);
+}
+
+TEST_F(KeptThread, AnEditRunsBesideMastersThatHoldTheOthers) {
+  constexpr std::uint64_t kLinger = 200'000'000;
+  open(3, kLinger);
+  liveEdit();
+  const auto sink = master(6, 0);
+  ASSERT_TRUE(within(10s, [&] { return held == 2 && waiting() == 4; }));
+  const auto edit = w->add(3, Class::Edit, 2, 3, 3, kMoving, kMoving);
+  ASSERT_TRUE(w->r.engine->wait(3, 10s)) << "the edit waited for a master's task to end";
+  EXPECT_EQ(edit->committed().size(), 3u);
+  EXPECT_EQ(held, 2u) << "a master's task took the thread kept for the edits";
+  // The last edit ends. Its thread goes to the masters once the linger is over, though nothing else happens.
+  const auto from = std::chrono::steady_clock::now();
+  letEdit = true;
+  EXPECT_TRUE(within(10s, [&] { return held == 3; })) << "the kept thread did not go back to the masters";
+  EXPECT_GE(std::chrono::steady_clock::now() - from, std::chrono::nanoseconds(kLinger));
+  letMasters = true;
+  w->delivered(1, *sink, 6);
+}
+
+// The kept thread also runs a master's submit: its order is settled, and an edit can be waiting for what it draws.
+TEST_F(KeptThread, AMastersSubmitGoesWithTheEdits) {
+  open(2);
+  std::atomic<bool> recording{false}, go{false};
+  w->onRecord = [&] {
+    if (recording.exchange(true)) return;
+    within(20s, [&] { return go.load(); });
+  };
+  // One thread records the master's first frame, a single unit, the other is held by its second, and an edit becomes live.
+  const auto sink = master(2, 1);
+  ASSERT_TRUE(within(10s, [&] { return recording && held == 1; }));
+  EngineTestPeer::edits(*w->r.engine, +1);
+  go = true;
+  EXPECT_TRUE(within(10s, [&] { return sink->committed().size() == 1; })) << "the submit waited for the held thread";
+  EXPECT_EQ(held, 1u);
+  EngineTestPeer::edits(*w->r.engine, -1);
+  letMasters = true;
+  w->delivered(1, *sink, 2);
+}
+
+TEST_F(KeptThread, APoolOfOneKeepsNone) {
+  open(1);
+  liveEdit();
+  letMasters = true;
+  const auto sink = master(3, 0);
+  EXPECT_TRUE(within(10s, [&] { return sink->committed().size() == 3; })) << "no thread runs the master";
+  letEdit = true;
+  w->delivered(1, *sink, 3);
 }
 
 // S6's estimates (the table alone): a shape never seen is T_q; a completion past twice the estimate replaces it, any
