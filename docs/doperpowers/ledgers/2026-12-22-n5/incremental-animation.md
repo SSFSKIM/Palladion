@@ -119,7 +119,7 @@ taps and IDs with fresh, including drop/swap, fade, holes and poisoned targets.
 **Read in code; reasoned extension.** At `72d4d784f`,
 `cpp/eval/include/palladion/eval/trail.h:83` has a range, but
 `cpp/scene/src/writer.cpp:397` materialises partial trails. Wait for
-[the N1 range carry](../../plans/2026-12-11-p1-c12-n1-frame-values.md#L350).
+[the N1 range carry](../../plans/2026-12-11-p1-c12-n1-frame-values.md#d11-what-n1-carries-from-the-evaluator).
 Until then treat changed generated paths as changed draws. Later match
 resource, style, transform and common segment interval. Dirty added and
 removed pieces, both explicit ends, old/new caps and adjacent joins

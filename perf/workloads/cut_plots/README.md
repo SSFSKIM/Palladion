@@ -24,4 +24,4 @@ A wire records the script that built it as a site: its path from the tree's root
 ## Where the figures are
 
 - C3's K5.d cost rows: `docs/doperpowers/plans/2026-12-12-p1-c3-v7-k5d-fused-bounds.md`.
-- N1's rows on these packages: `docs/doperpowers/plans/2026-12-11-p1-c12-n1-frame-values.md` (C-C and the M3 lines).
+- N1's rows on these packages: `docs/doperpowers/plans/2026-12-11-p1-c12-n1-frame-values.report.md` ("`C3`'s cut plots", C-C, and the `M3c` retake).
