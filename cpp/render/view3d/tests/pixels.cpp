@@ -22,6 +22,7 @@
 #include "poison.h"
 #include "pressure_graph.h"
 #include "forecast.h"
+#include "breakdown.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
 #include "scratch.h"
@@ -482,6 +483,7 @@ struct Cycle {
   bool restrict_views = false;
   bool poison = false, shrink = false;
   bool region_pair = false;
+  breakdown::Meter* view_profile = nullptr;
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
@@ -607,7 +609,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   ASSERT_TRUE(prepare(inst, 0, *frame, ctx, &why)) << why;
   auto rec = d.record(frame, u.graph, u.bindings, u.labels);
   ASSERT_TRUE(record(inst, 0, *rec, d, ctx, &why)) << why;
-  ASSERT_EQ(work.restricted_views, grants);
+  const bool proxy = cycle.view_profile && cycle.view_profile->proxy != breakdown::Proxy::None;
+  ASSERT_EQ(work.restricted_views, proxy ? steps : grants);
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
@@ -633,6 +636,10 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
         std::memset(b.data(), int(cycle.position + 1), b.size());
       }
     }
+  }
+  if (cycle.view_profile) {
+    ASSERT_EQ(u.graph.passes.front().kind, gpu::PassKind::Timestamp);
+    ASSERT_EQ(u.graph.passes.back().kind, gpu::PassKind::Timestamp);
   }
   result.work += work;
   ++result.attempts;
@@ -715,6 +722,28 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
   ASSERT_EQ(d.errorCount(), 0u);
   if (!(cycle.region_pair && cycle.capture_large)) result.gpu.add(done);
+  if (cycle.view_profile) {
+    std::optional<A> whole;
+    if (!trace) whole = result.gpu.first;
+    const auto split = breakdown::collect(cycle.view_profile->sites, [&](U p) { return rec->timestamp(p); }, whole);
+    ASSERT_TRUE(split) << "incomplete or reversed GPU intervals";
+    cycle.view_profile->split = *split;
+    if (trace) {
+      // The trace clock increments once per pass, including a boundary.
+      const auto focus = cycle.view_profile->focus;
+      if (focus) {
+        ASSERT_LE(cycle.view_profile->sites.size(), 12u);
+        ASSERT_GT(split->other, 0u);
+        ASSERT_EQ(split->empty, 1u);
+      }
+      ASSERT_EQ(split->span(), u.passes.size() - 1);
+      const bool outer = focus == 0 || focus == steps - 1;
+      for (auto stage : {breakdown::Opaque, breakdown::Build, breakdown::Report}) {
+        ASSERT_EQ(split->outer.ns[stage], focus ? 2 * U(outer) : 4u);
+        ASSERT_EQ(split->middle.ns[stage], focus ? 2 * U(!outer) : 2 * (steps - 2));
+      }
+    }
+  }
   if (cycle.meter) ASSERT_NO_FATAL_FAILURE(cycle.meter->collect(inst, *rec));
   for (const auto& o : out) {
     ASSERT_TRUE(o.submitted);
@@ -871,7 +900,11 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
-  if (cycle.fail != UINT32_MAX) {
+  const auto proxy = cycle.view_profile ? cycle.view_profile->proxy : breakdown::Proxy::None;
+  if (proxy != breakdown::Proxy::None) {
+    ASSERT_TRUE(cycle.capacity_only && cycle.enabled && cycle.history && !cycle.restrict_views);
+    ASSERT_NO_FATAL_FAILURE(breakdown::register_proxy(r, proxy));
+  } else if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
   } else if (cycle.previous && !cycle.history->size()) {
@@ -902,7 +935,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto& s = *preset->settings;
   // Trace exercises the same roots and counters without allocating a
   // multi-gigabyte host frame. Only native runs supply 4K demand.
-  const bool large = (cycle.capacity_only || cycle.capture_large) && !trace;
+  const bool software_pair = cycle.region_pair && d.facts().executor == gpu::Executor::Cpu;
+  const bool large = (cycle.capacity_only || cycle.capture_large) && !trace && !software_pair;
   const bool compact_trace = cycle.capture_large || cycle.region_pair;
   s.output_width = large ? 3840 : compact_trace ? 256 : width;
   s.output_height = large ? 2160 : compact_trace ? 144 : height;
@@ -943,6 +977,15 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   std::string impl = view_implementation(d.deviceClass(), counts);
   if (cycle.plane_proxy) impl += ".plane";
   if (cycle.poison) impl += ".poison";
+  if (proxy != breakdown::Proxy::None) {
+    // Copy the colour run's forecast to this private implementation.
+    impl += breakdown::suffix(proxy);
+    auto id = cycle.view_profile->source;
+    for (const auto* role : {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"}) {
+      id.role = role;
+      if (auto n = cycle.history->get(id)) cycle.history->learn({id.kind, impl, role, resolved->key}, *n);
+    }
+  }
   if (cycle.tail == tail_control::Trial::Parallel) impl += ".parallel32";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
@@ -1006,6 +1049,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   ASSERT_EQ(inst.instance->units.size(), 1u);
+  if (cycle.view_profile) {
+    auto& meter = *cycle.view_profile;
+    ASSERT_NO_FATAL_FAILURE(breakdown::bracket(*inst.instance, d, meter));
+    meter.outer.fold = meter.outer.resolve;
+    meter.middle.fold = view.local() ? A(view.active()) * 64 * (steps - 2) : meter.middle.resolve;
+  }
   const auto& need = inst.instance->units.front().reservation;
   if (cycle.capacity_only || cycle.compare_policy) {
     const auto pool = tk::framePool(d);
@@ -1077,6 +1126,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(submit_attempt(d, trace, ctx, *inst.instance, a.frame, !y.records.empty(),
                                           cycle, result, out, id_segment));
     if (!cutoff(out)) break;
+    ASSERT_FALSE(cycle.view_profile) << "breakdown requires a warm first-fit submission";
     ASSERT_TRUE(cycle.history || cycle.fail != UINT32_MAX) << "pre-sized control overflowed";
     ASSERT_LT(result.attempts, cycle.history ? 8u : 2u) << "unexpected repeated overflow";
     ASSERT_NO_FATAL_FAILURE(replay(ctx, inst, a.frame, out, cycle, result, id_segment));
@@ -1922,10 +1972,92 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
   }
 }
 
+// Alternate the order of the whole round, including which of a pair
+// gets stamps first. Never subtract two separately aggregated timings.
+void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run,
+                     std::optional<U> focus = {}) {
+  SCOPED_TRACE(frame_number);
+  SCOPED_TRACE(camera);
+  using breakdown::Proxy;
+  enum Arm : U { Raw, Whole, RawRestricted, Restricted, Pixel, Empty, Arms };
+  std::array<breakdown::Meter, Arms> meters;
+  meters[Pixel].proxy = Proxy::Pixel;
+  meters[Empty].proxy = Proxy::Empty;
+  std::array<A, Arms> times{};
+  A bytes = 0;
+  for (U i = 0; i < Arms; ++i) {
+    const U arm = round % 2 ? Arms - 1 - i : i;
+    SCOPED_TRACE(arm);
+    auto& meter = meters[arm];
+    const bool raw = arm == Raw || arm == RawRestricted;
+    if (focus && raw) continue;
+    meter.focus = focus;
+    Result f;
+    ASSERT_NO_FATAL_FAILURE(run(f, arm == Restricted || arm == RawRestricted, raw ? nullptr : &meter));
+    if (!bytes) bytes = f.initial_bytes;
+    ASSERT_EQ(f.initial_bytes, bytes);
+    if (timed) ASSERT_TRUE(f.gpu.complete(1));
+    times[arm] = f.gpu.first;
+    if (raw) continue;
+    const auto& o = meter.outer;
+    const auto& m = meter.middle;
+    ASSERT_EQ(o.resolve, 2 * A(f.width) * f.height);
+    ASSERT_EQ(m.resolve, (steps - 2) * A(f.width) * f.height);
+    ASSERT_EQ(f.work.view_triangles, o.opaque + o.transparent + m.opaque + m.transparent);
+    ASSERT_EQ(f.work.view_raster_pixels, o.raster + m.raster);
+    ASSERT_EQ(f.work.view_triangles == 0, arm == Empty);
+    for (U k = 0; k < steps; ++k)
+      for (U j = 0; j < f.demand.size(); ++j) meter.work(k).demand[j] += f.accepted[k][j];
+    if (arm == Pixel || arm == Empty) {
+      ASSERT_EQ(f.work.view_raster_pixels, arm == Pixel ? steps : 0u);
+      ASSERT_EQ(f.work.restricted_views, steps);
+      ASSERT_EQ(f.work.view_draws == 0, arm == Empty);
+    }
+  }
+  for (auto arm : {Whole, Restricted, Pixel}) {
+    ASSERT_EQ(meters[arm].outer.opaque, meters[Whole].outer.opaque);
+    ASSERT_EQ(meters[arm].middle.opaque, meters[Whole].middle.opaque);
+    ASSERT_EQ(meters[arm].outer.transparent, meters[Whole].outer.transparent);
+    ASSERT_EQ(meters[arm].middle.transparent, meters[Whole].middle.transparent);
+  }
+  if (!timed) return;
+  constexpr const char* names[] = {"raw", "whole", "raw_restricted", "restricted", "pixel", "empty"};
+  for (auto arm : {Whole, Restricted, Pixel, Empty}) {
+    const auto& meter = meters[arm];
+    const auto& split = meter.split;
+    auto prefix = [&](const char* row) {
+      std::cout << row << " frame=" << frame_number << " camera=" << camera << " round=" << round
+                << " reverse=" << round % 2 << " arm=" << names[arm];
+    };
+    if (focus) {
+      prefix("view_sparse");
+      std::cout << " step=" << *focus << " stamps=" << meter.sites.size() << " empty_ns=" << split.empty;
+      breakdown::print_times(*focus == 0 || *focus == steps - 1 ? split.outer : split.middle);
+      std::cout << "\n";
+      continue;
+    }
+    prefix("view_split");
+    std::cout << " group=outer";
+    breakdown::print_group(split.outer, meter.outer);
+    prefix("view_split");
+    std::cout << " group=middle";
+    breakdown::print_group(split.middle, meter.middle);
+    prefix("view_closure");
+    std::cout << " stamps=" << meter.sites.size() << " span_ns=" << split.span()
+              << " residual_ns=" << split.edges << " closed=" << split.closed()
+              << " instrumented_ns=" << times[arm];
+    if (arm == Whole || arm == Restricted) {
+      const A raw = times[arm == Whole ? Raw : RawRestricted];
+      std::cout << " raw_ns=" << raw << " perturbation_ns=" << std::int64_t(times[arm]) - std::int64_t(raw);
+    }
+    std::cout << "\n";
+  }
+}
+
 // Anchor both arms to colour-checked demand on this device. Only the
 // subsequent pairs use CapacityViews' roots (no colour readback). Alternate
 // order and require one submission with the same whole-frame forecast.
-void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile) {
   const perf::w3d::Workload workload({.frames = 417});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
@@ -1944,6 +2076,7 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     Cycle c{.enabled = true, .position = i, .horizon = feedback_lag, .compare_policy = true,
             .candidate = true, .early_test = true, .region_pair = true};
     std::array<decltype(Result::accepted), 2> reports;
+    CapacityId source_pool;
     std::vector<U> ids;
     regions::Rect r;
     double fraction;
@@ -1991,9 +2124,46 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       fraction = double(r.x1 - r.x0) * (r.y1 - r.y0) / (double(seed.width) * seed.height);
       ASSERT_EQ(fraction == 1., camera);
       reports = {seed.accepted, regional.accepted};
+      source_pool = seed.node_pool;
       ids = std::move(seed.entity);
     }  // Release both 4K colour captures before the pairs.
     c.capacity_only = true;
+    if (profile) {
+      auto run = [&](Result& f, bool restrict_views, breakdown::Meter* meter) {
+        auto capacities = hints;
+        c.history = &capacities;
+        c.restrict_views = restrict_views;
+        c.view_profile = meter;
+        if (meter) meter->source = source_pool;
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, f,
+                                          fold, Arithmetic::Pinned, false, false, c));
+        ASSERT_EQ(f.attempts, 1u);
+        ASSERT_EQ(f.fitted, (1u << steps) - 1);
+        ASSERT_EQ(f.middle, r);
+        if (meter && meter->proxy != breakdown::Proxy::None) {
+          if (!trace) {
+            for (U k = 0; k < steps; ++k) {
+              ASSERT_LT(f.accepted[k][0], reports[0][k][0]);
+              if (meter->proxy == breakdown::Proxy::Empty) ASSERT_EQ(f.accepted[k][0], 0u);
+            }
+          }
+          return;
+        }
+        ASSERT_EQ(f.entity, ids);
+        ASSERT_EQ(f.accepted, reports[restrict_views]);
+        ASSERT_EQ(f.work.restricted_views, restrict_views && !camera ? steps - 2 : 0u);
+      };
+      for (U n = 0; n < (timed ? 4u : 1u); ++n) {
+        ASSERT_NO_FATAL_FAILURE(breakdown_round(317 + i, camera, n, timed, run));
+      }
+      if (d.deviceClass() == gpu::DeviceClass::AppleTile) {
+        // A different submission for each step: cross-check short stages
+        // without the commit-position bias of the full Metal split.
+        for (U k = 0; k < (timed || trace ? steps : 2u); ++k)
+          ASSERT_NO_FATAL_FAILURE(breakdown_round(317 + i, camera, k % 2, timed, run, k));
+      }
+      continue;
+    }
     std::array<double, samples> whole{}, selected{}, saved{};
     for (U pair = 0; pair < (timed ? samples : 2u); ++pair) {
       A bytes = 0;
@@ -2040,6 +2210,8 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 
 void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, false); }
 void check_large_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, true); }
+void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) { paired_frames(d, trace, false); }
+void check_breakdown(gpu::Device& d, gpu::trace::TraceDevice* trace) { paired_frames(d, trace, true); }
 
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
@@ -2060,7 +2232,7 @@ void validated(Control check, bool intervals = false) {
   auto options = tk::options();
   options.submissionTiming = intervals;
   if (check == check_capacity || check == check_policy || check == check_requests ||
-      check == check_large_colour || check == region_pairs || check == check_large_tail)
+      check == check_large_colour || check == region_pairs || check == check_breakdown || check == check_large_tail)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -2085,9 +2257,46 @@ TEST(ViewControl, PolicyViews) { validated(check_policy); }
 TEST(ViewControlTrace, LargeColour) { traced(check_large_colour); }
 TEST(ViewControl, LargeColour) { validated(check_large_colour); }
 TEST(ViewControlTrace, RegionPairs) { traced(region_pairs); }
+TEST(ViewControlTrace, Breakdown) { traced(check_breakdown); }
+TEST(ViewControlSoftware, Breakdown) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  auto options = tk::options();
+  options.reclaimThread = false;
+  options.submissionTiming = true;
+  PLD_GPU_OPEN(d, options);
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_breakdown(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+TEST(ViewControlTrace, BreakdownClock) {
+  // Two adjacent passes, with 5 ns of submission work outside their stamps.
+  using namespace breakdown;
+  const std::array<Boundary, 3> sites{{{0, 0, Opaque}, {2, 4, Build}, {6, 0, End}}};
+  const auto sample = [&](std::optional<A> mid, A whole) {
+    return collect(sites, [mid](U p) -> std::optional<A> {
+      if (p == 0) return 100;
+      if (p == 6) return 180;
+      if (p == 2) return mid;
+      return {};
+    }, whole);
+  };
+  const auto split = sample(120, 85);
+  ASSERT_TRUE(split);
+  EXPECT_EQ(split->outer.ns[Opaque], 20u);
+  EXPECT_EQ(split->middle.ns[Build], 60u);
+  EXPECT_EQ(split->edges, 5);
+  EXPECT_FALSE(split->closed());
+  EXPECT_TRUE(sample(120, 80)->closed());
+  EXPECT_FALSE(sample(120, 70)->closed());
+  EXPECT_FALSE(sample({}, 85));
+  EXPECT_FALSE(sample(gpu::kTimestampNotYet, 85));
+  EXPECT_FALSE(sample(190, 85));
+  EXPECT_FALSE(sample(120, 0));
+}
 TEST(ViewControl, RegionPairs) { validated(region_pairs); }
-TEST(ViewTiming, LargeColour) {
-  if (!std::getenv("PALLADION_VIEW_TIMING")) GTEST_SKIP() << "run after validated LargeColour";
+TEST(ViewControl, Breakdown) { validated(check_breakdown, true); }
+void timed_pairs(Control check) {
+  if (!std::getenv("PALLADION_VIEW_TIMING")) GTEST_SKIP() << "run the validated gate first";
   auto options = tk::options();
   ASSERT_FALSE(options.validation);
   options.reclaimThread = false;
@@ -2095,9 +2304,11 @@ TEST(ViewTiming, LargeColour) {
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_FALSE(d->validationState().api || d->validationState().shader);
-  ASSERT_NO_FATAL_FAILURE(region_pairs(*d, nullptr));
+  ASSERT_NO_FATAL_FAILURE(check(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
+TEST(ViewTiming, LargeColour) { timed_pairs(region_pairs); }
+TEST(ViewTiming, Breakdown) { timed_pairs(check_breakdown); }
 TEST(ViewControlTrace, ParallelTail) { traced(check_tail); traced(check_large_tail); }
 TEST(ViewControl, ParallelTail) { validated(check_tail); }
 TEST(ViewControl, ParallelTailLarge) { validated(check_large_tail); }

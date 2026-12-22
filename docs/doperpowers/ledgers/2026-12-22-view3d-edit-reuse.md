@@ -3,7 +3,7 @@
 **Recommendation (reasoned). Do not port the packed ray-hit cache to the GPU.**
 Try a restricted raster and resolve on fresh shutters first. Only then
 test whether keeping **one completed linear picture and its opening IDs**
-saves more across local edits. No new timings here.
+saves more across local edits. The raster-only L4 results are below.
 
 ## What could actually disappear?
 
@@ -151,11 +151,53 @@ These are logical stores on both backends, not observed memory traffic
 or a timing prediction; no separate exterior-clear dispatch is issued.
 Keeping the same clears in both arms prices the raster change alone.
 
-**Native comparison pending.** Run the [region jobs](../../../ci/jobs.d/n4-view3d-regions.toml)
-independently on each backend. Compare whole to selected with identical
-recycling, swept fold, trained capacities and pick root; validation and
-colour capture are not time samples. Eight alternating-order pairs per
-pose, plus camera motion at 317 (zero grants). Report the whole-frame
-GPU interval, paired differences and range; this is not delivery rate.
-Keep the default whole until the two backends show a worthwhile saving
-above the camera control's noise without changing a single pixel.
+## What the scissor leaves in place
+
+**Measured on L4, bd484c570.** [Region jobs](../../../ci/jobs.d/n4-view3d-regions.toml),
+3840×2160, eight shutter steps, four spatial samples. Whole and restricted
+use the same recycling, fold, trained capacities and pick root. Validation
+and colour capture passed and are not time samples. Eight alternating-order
+pairs per pose. GPU ms per warm submission, not delivery rate; subtract
+within each pair before taking the median and range.
+
+| Camera, frame | Whole | Restricted | Paired saving (range) | Raster area removed | Deep pixels removed / whole |
+|---|---:|---:|---:|---:|---:|
+| Fixed, 317 | 189.71 | 183.56 | 6.41 (3.88 to 8.78) | 39.92% | 702 / 4,283,540 |
+| Fixed, 321 | 183.71 | 175.45 | 8.15 (5.59 to 10.95) | 36.94% | 1,302 / 4,045,541 |
+| Moving, 317 | 199.78 | 199.66 | 0.02 (−1.76 to 1.49) | 0% | 0 / 4,286,251 |
+
+All 48 submissions drew 7,948,224 triangles each. Sum granted tickets,
+not reserved pages, over all eight views: every deep pixel used tail32,
+and the smaller scissors still kept 99.98% and 99.97% of them. This
+predicts little change in sorting, **not** the number of links built or
+the cost of shallow pixels. Metal comparison pending; leave defaults alone.
+
+**How to read the [breakdown job](../../../ci/jobs.d/n4-view3d-breakdown.toml).**
+Use each round's outer (0, 7) and middle (1–6) sums together. Opaque
+includes attachment clears and geometry. Clear/init is the full heads
+fill plus counter upload. Build includes translucent geometry, shading
+and link writes. Shallow visits the full raster even with a grant. Tail
+includes argument generation and all reserved indirect pages; tickets
+count actual work by class. Report copies counters. Fold uses active
+tiles on the fixed camera's middle views, not the scissor rectangle.
+
+Each boundary serializes GPU work. Compare the instrumented submission
+with its adjacent uninstrumented control, not a sum of pass medians.
+`residual_ns` is the signed difference between instrumented duration
+and first-to-last stamp span, including work outside the stamps and
+clock disagreement. `closed=0` flags more than 1% of span; do not
+assign that difference to a pass. Compare `pixel` (one raster pixel
+per view) with `empty` (no draws) within the same round, separately
+for opaque and build. This probes draw and geometry cost with minimal
+fragment work, not a separable vertex time to add to the frame. Both
+are deliberately different pictures and neither is a rendering option.
+
+**Metal:** even a closed span can put a queue delay in the wrong
+bucket. [StampGaps](../../../cpp/graph/check/include/palladion/graph/check/dispatch_timing.h#L180)
+found about 100 µs at fixed commit positions starting at the 13th.
+Treat short stages in the full split as unresolved. Cross-check with
+`view_sparse`: one step bracketed in a fresh matched submission, at most
+12 commits including an empty bracket (`empty_ns`), for each of the
+eight steps and four arms. The remaining steps still run. These single
+observations show scale, not stable rates. Do not add them to the full
+split or infer a copy cost below the empty-bracket noise.
