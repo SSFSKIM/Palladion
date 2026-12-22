@@ -13,6 +13,8 @@
 
 namespace palladion::render::source {
 
+enum class ViewBounds { Whole, Swept };
+
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
 // the high-water mark of concurrent evaluations survives for reuse.
@@ -36,7 +38,8 @@ class PackageSource final : public loop::JobSource {
   PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                 std::shared_ptr<const graph::RegistrySnapshot> registry,
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
-                graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false});
+                graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
+                ViewBounds bounds = ViewBounds::Whole);
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
 
@@ -47,6 +50,7 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<const graph::ResolvedPreset> preset_;
   const std::shared_ptr<loop::ResidentStore> store_;
   const graph::TodayRoots roots_;
+  const ViewBounds bounds_;
   graph::PlanMemo plans_;
 };
 
