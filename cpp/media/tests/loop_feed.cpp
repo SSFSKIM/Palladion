@@ -1,0 +1,114 @@
+#include "loop_feed.h"
+
+#include "builder.h"
+#include "palladion/gpu/gpu.h"
+#include "palladion/render/loop/outputs.h"
+
+#include <atomic>
+#include <cstring>
+
+namespace palladion::media::loopfeed {
+
+Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation) : format_(format) {
+    gpu::DeviceOptions o;
+    o.validation = validation;
+    device_ = gpu::Device::create(o, &why_);
+    if (!device_) return;
+    LoopEncoderOptions e;
+    e.format = format;
+    e.ring = ring;
+    encoder_ = createLoopEncoder(*device_, e, &why_);
+    if (encoder_) why_.clear();
+}
+
+Feeder::~Feeder() {
+    encoder_.reset();
+    if (device_) device_->wait(device_->mark());
+}
+
+uint32_t Feeder::errors() const { return uint32_t(device_->errorCount()); }
+
+// The frame, its rows padded as the encoder reads them, copied into the surface by the GPU and given.
+bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> frame) {
+    using namespace gpu;
+    const std::shared_ptr<Surface> surface = sink_->surface(index);
+    const uint32_t w = format_.width, h = format_.height, pitch = render::loop::surface_pitch(w);
+    const uint64_t bytes = render::loop::linear_surface_bytes(w, h);
+    testing::Builder b;
+    constexpr uint32_t kKey = 1;
+    const uint32_t from = b.stream(bytes, kKey);
+    SlotDecl s;
+    s.own = Ownership::EncoderSurface, s.kind = SlotKind::Bytes, s.bytes = bytes;
+    const uint32_t to = b.add(s);
+    b.copy(from, to);
+    b.handOff({to});
+    const PassGraph g = b.build();
+
+    Reservation need = d.need(g);
+    need.surfaces = {surface};
+    const Admission a = d.admit(d.frameBudget(), need);
+    if (!a.frame) return why_ = "a frame was not admitted: " + a.what, false;
+    const std::span<std::byte> into = a.frame->stream(kKey, bytes).bytes;
+    if (into.empty()) return why_ = "no stream memory", false;
+    for (uint32_t row = 0; row < h * 3 / 2; ++row)
+        std::memcpy(into.data() + size_t(row) * pitch, frame.data() + size_t(row) * w, w);
+    Bindings bind;
+    bind.slots.resize(g.slots.size());
+    bind.slots[to].surface = surface;
+    const auto r = d.record(a.frame, g, bind);
+    List* l = r->list(0);
+    if (!l || !l->copy(0, 0, 0, bytes) || !l->handOff(1) || !l->end()) return why_ = r->refusal(), false;
+    const SegmentRef ref{r, 0};
+    const Serial at = d.submit({&ref, 1});
+    if (!at || d.wait(at).outcome != Outcome::Completed) return why_ = "a frame's submission failed", false;
+    const bool given = surface->give();
+    a.frame->release();
+    if (!given) why_ = "the layer did not give a finished surface";
+    return given;
+}
+
+uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, Fault fault, std::string* failure) {
+    LoopEncoderSinkOptions o;
+    o.output = output;
+    const auto sink = createLoopEncoderSink(encoder_, o, failure);
+    if (!sink) return 0;
+    sink_ = sink;
+    std::atomic<uint32_t> early{0};
+    sink->onRelease([&](uint32_t i) { early += sink->surface(i)->state() != gpu::SurfaceState::Free; });
+    const size_t size = size_t(format_.width) * format_.height * 3 / 2;
+    const uint32_t frames = uint32_t(nv12.size() / size);
+    std::string broken;
+    for (uint32_t f = 0; f < frames && broken.empty(); ++f) {
+        // A free surface, as the loop finds one: when there is none, the encoder is made to let go of its oldest.
+        int32_t free = -1;
+        for (bool more = true; free < 0;) {
+            for (uint32_t i = 0; i < sink->ring() && free < 0; ++i)
+                if (sink->surface(i)->state() == gpu::SurfaceState::Free) free = int32_t(i);
+            if (free >= 0 || !more) break;
+            more = sink->drain();  // false also when the last surface came back just before: look once more
+        }
+        if (free < 0) {
+            broken = "the encoder let go of nothing";
+            break;
+        }
+        const auto frame = [&](uint32_t n) { return nv12.subspan(n * size, size); };
+        if (fault != Fault::NeverWritten && !write(*device_, uint32_t(free), frame(f))) broken = why_;
+        if (fault == Fault::TakenBackEarly && f + 1 < frames && broken.empty()) {
+            sink->surface(uint32_t(free))->released();
+            if (!write(*device_, uint32_t(free), frame(f + 1))) broken = why_;
+        }
+        render::loop::Output out;
+        out.position = f;
+        out.surface = free;
+        if (broken.empty()) sink->commit(out);
+        if (std::string why = sink->failure(); !why.empty()) break;
+    }
+    const uint32_t written = sink->finish();
+    *failure = broken.empty() ? sink->failure() : broken;
+    wokenEarly_ = early;
+    mostQueued_ = sink->stats().mostQueued;
+    sink_.reset();
+    return written;
+}
+
+}  // namespace palladion::media::loopfeed

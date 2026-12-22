@@ -85,4 +85,9 @@ if(PLD_FFNVCODEC_INCLUDE)
   target_compile_options(pld_loop_encoder PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=" -Wno-missing-field-initializers)
   target_include_directories(pld_loop_encoder SYSTEM PRIVATE "${PLD_FFNVCODEC_INCLUDE}")
   target_link_libraries(pld_loop_encoder PRIVATE ${CMAKE_DL_LIBS})
+  # encode-check on it, beside today's sinks and against their file.
+  target_sources(pld_media_gpu_test PRIVATE tests/loop_feed.cpp)
+  target_include_directories(pld_media_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/tests")  # builder.h
+  target_link_libraries(pld_media_gpu_test PRIVATE pld_loop_encoder pld_loop_outputs)
+  target_compile_definitions(pld_media_gpu_test PRIVATE PLD_LOOP_ENCODER)
 endif()

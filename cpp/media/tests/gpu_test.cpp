@@ -10,6 +10,9 @@
 // to DIR/<backend>/encode-check.jsonl; encoded files go to DIR/<backend>/. Without a device the tests skip, unless
 // PALLADION_REQUIRE_GPU=1; without a hardware encoder they fail when PALLADION_REQUIRE_HARDWARE_ENCODER=1.
 #include "palladion/media/process.h"
+#ifdef PLD_LOOP_ENCODER
+#include "loop_feed.h"
+#endif
 #include "palladion/media/sink.h"
 #include "palladion/media/testing.h"
 #include "palladion/reference/compare.h"
@@ -611,6 +614,86 @@ TEST_F(Encode, EveryNegativeControlIsCaught) {
         EXPECT_EQ(j.wrong, kFrames - 1) << "depth 1";
     }
 }
+
+#ifdef PLD_LOOP_ENCODER
+std::vector<uint8_t> readFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// The frame loop's encoder sink (loop_encoder.h). It is given the frames today's sink encodes, so its file must be
+// today's, byte for byte; and that file decodes to its sources, by the tests above and once more here.
+TEST_F(Encode, TheLoopsSinkWritesTodaysFile) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const Judged today = hardwareRun("today", SinkFault::None, 3, 0);
+    ASSERT_TRUE(today.pass) << today.summary();
+    const auto expected = readFile(g.out + "/today.mp4");
+    ASSERT_FALSE(expected.empty());
+    for (uint32_t ring : {1u, 4u, 20u}) {
+        loopfeed::Feeder feeder(kHardware, ring, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        // Twice through one session: the second stream starts over and refers to nothing of the first.
+        for (const char* pass : {"first", "second"}) {
+            const std::string file = g.out + "/loop-" + std::to_string(ring) + "-" + pass + ".mp4";
+            std::string failure;
+            EXPECT_EQ(feeder.run(nv12, file, loopfeed::Fault::None, &failure), kFrames);
+            EXPECT_EQ(failure, "");
+            EXPECT_EQ(feeder.wokenEarly(), 0u) << "a surface was handed back before it was free";
+            EXPECT_TRUE(readFile(file) == expected) << file << " is not today's file";
+            const Judged j = judge(sources(), decode(file), "decode");
+            EXPECT_TRUE(j.pass) << file << ":\n" << j.summary();
+            expectStream(file, kHardware, "hevc");
+            record("{\"case\": \"loop-" + std::to_string(ring) + "-" + pass + "\", \"frames_wrong\": " +
+                   std::to_string(j.wrong) + ", \"min_plane_psnr_db\": " + psnr(j) + ", \"most_queued\": " +
+                   std::to_string(feeder.mostQueued()) + "}");
+        }
+        EXPECT_EQ(feeder.errors(), 0u) << "the layer's errors";
+    }
+}
+
+TEST_F(Encode, TheLoopsSinkCatchesEveryNegativeControl) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    std::string failure;
+    {  // Taken back early, with one surface: every picture but the last shows the frame after its own.
+        loopfeed::Feeder feeder(kHardware, 1, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        const std::string file = g.out + "/loop-control-taken-back-early.mp4";
+        EXPECT_EQ(feeder.run(nv12, file, loopfeed::Fault::TakenBackEarly, &failure), kFrames);
+        EXPECT_EQ(failure, "");
+        const Judged j = judge(sources(), decode(file), "decode");
+        EXPECT_FALSE(j.pass) << "the decode check did not see the fault";
+        EXPECT_EQ(j.wrong, kFrames - 1);
+        for (size_t i = 0; i < j.d.frames.size(); ++i)
+            EXPECT_TRUE(asPredicted(Shows::Next, shown(j.d.frames[i], i), i, 1, {})) << "frame " << i;
+        EXPECT_EQ(feeder.errors(), 0u);
+    }
+    {  // Handed over before a frame wrote it: refused by name, and nothing of it reaches the file.
+        loopfeed::Feeder feeder(kHardware, 2, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        EXPECT_EQ(feeder.run(nv12, g.out + "/loop-control-never-written.mp4", loopfeed::Fault::NeverWritten, &failure), 0u);
+        EXPECT_NE(failure.find("a surface its frame did not write"), std::string::npos) << failure;
+        // The session's state after a failed stream is unknown, so it serves no other.
+        EXPECT_EQ(feeder.run(nv12, g.out + "/loop-after-failure.mp4", loopfeed::Fault::None, &failure), 0u);
+        EXPECT_NE(failure.find("an earlier stream of this encoder failed"), std::string::npos) << failure;
+    }
+}
+
+TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    loopfeed::Feeder feeder(kHardware, 2, g.validation);
+    ASSERT_EQ(feeder.why(), "");
+    LoopEncoderSinkOptions o;
+    std::string why;
+    o.output = g.out + "/loop-one.mp4";
+    auto one = createLoopEncoderSink(feeder.encoder(), o, &why);
+    ASSERT_TRUE(one) << why;
+    o.output = g.out + "/loop-two.mp4";
+    EXPECT_FALSE(createLoopEncoderSink(feeder.encoder(), o, &why));
+    EXPECT_NE(why.find("serves another sink"), std::string::npos) << why;
+}
+#endif
 
 }  // namespace
 
