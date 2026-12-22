@@ -1,0 +1,22 @@
+# On demand. One shutter step, what every built-in preset uses. Keep the same machine for
+# validation and timing.
+[[job]]
+name = "n4-view3d-onestep-build"
+hosts = ["mac", "l4"]
+run = 'cmake --preset release && cmake --build --preset release --target pld-view3d-onestep pld-w3d ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}'
+timeout = 30
+
+[[job]]
+name = "n4-view3d-onestep"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-onestep-build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-onestep "$PALLADION_ARTIFACTS" onestep'
+timeout = 10
+
+[[job]]
+name = "n4-view3d-onestep-time"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-onestep"]
+timed = true
+run = 'tools/measure --quiet-gpu bash cpp/render/view3d/one_step.sh build/release/bin "$PALLADION_ARTIFACTS"'
+timeout = 15

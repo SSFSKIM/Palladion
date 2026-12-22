@@ -4,6 +4,8 @@
 //   pld-w3d [--size 1080p|4k|WxH] [--frames N] [--steps N] [--transparency abuf_px_cs|tile] [--sync derived|oracle]
 //           [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b,...]]
 //           [--passes all|NAME,NAME,...] [--no-profile] [--hash FILE [--png-frames a,b,...]]
+//           [--hold F] [--no-overlay] [--opaque]   frame F every time; without its screen overlay; without its
+//                                               translucent draws and cards (cpp/render/view3d/tests/one_step.cpp's shots)
 //   pld-w3d --fixture NAME [--frames N] [...]   the same timing of a closed-form fixture (K4.b's registry), its
 //                                               one frame rendered N times at its own size and preset
 //   pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]   one opaque quad over the whole
@@ -84,7 +86,8 @@ struct Args {
   uint32_t width = 1920, height = 1080, frames = 120, slots = 3, steps = 8;
   std::string transparency = "abuf_px_cs", sync = "derived", backend, png, view = "AgX", fixture, flat, hash;
   std::vector<uint32_t> png_frames = {0, 60};
-  bool entity = false, validation = false, profile = true;
+  bool entity = false, validation = false, profile = true, overlay = true, opaque = false;
+  int64_t hold = -1;
   uint32_t passes = 0;  // FrameOptions::passes
 };
 
@@ -94,6 +97,7 @@ struct Args {
                "               [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b]]\n"
                "       pld-w3d --fixture NAME [--frames N] [...]\n"
                "       pld-w3d --flat scene|display|layers:N [--size ...] [--steps N] [--view NAME] [...]\n"
+               "       [--hold F] [--no-overlay] [--opaque]\n"
                "       [--passes all|NAME,...] [--no-profile] [--hash FILE]\n",
                why.c_str());
   std::exit(2);
@@ -149,6 +153,9 @@ Args parse(int argc, char** argv) {
         p = q + 1;
       }
     } else if (k == "--no-profile") a.profile = false;
+    else if (k == "--hold") a.hold = int64_t(std::stoul(value()));
+    else if (k == "--no-overlay") a.overlay = false;
+    else if (k == "--opaque") a.opaque = true;
     else if (k == "--entity") a.entity = true;
     else if (k == "--validation") a.validation = true;
     else usage("unknown argument " + k);
@@ -157,6 +164,7 @@ Args parse(int argc, char** argv) {
   if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0 && a.flat.rfind("overlay:", 0) != 0 &&
       a.flat.rfind("cards:", 0) != 0)
     usage("--flat is scene, display, layers:N, cards:N or overlay:N");
+  if ((a.hold >= 0 || !a.overlay || a.opaque) && !(a.flat.empty() && a.fixture.empty())) usage("--hold, --no-overlay and --opaque edit W-3d only");
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
   if (!a.hash.empty()) {
     a.entity = true;  // a hash covers the entity buffer, so the frame renders it
@@ -316,7 +324,7 @@ int argc, char** argv) try {
 
   const auto t_build = clock::now();
   w3d::Options wo;
-  wo.frames = a.frames;
+  wo.frames = std::max(a.frames, uint32_t(a.hold + 1));
   wo.steps = a.steps;
   std::unique_ptr<w3d::Workload> work;
   std::vector<std::vector<uint8_t>> snapshots;
@@ -401,7 +409,27 @@ int argc, char** argv) try {
     res = &fixture.resources;
   } else if (a.fixture.empty()) {
     work = std::make_unique<w3d::Workload>(wo);
-    for (uint32_t f = 0; f < a.frames; ++f) snapshots.push_back(work->snapshot(f));
+    for (uint32_t f = 0; f < a.frames; ++f) {
+      if (f && a.hold >= 0) {
+        snapshots.push_back(snapshots.front());
+        continue;
+      }
+      snapshots.push_back(work->snapshot(a.hold >= 0 ? uint32_t(a.hold) : f));
+      if (a.overlay && !a.opaque) continue;
+      std::unique_ptr<S::FrameSnapshotT> snap(flatbuffers::GetRoot<S::FrameSnapshot>(snapshots.back().data())->UnPack());
+      if (!a.overlay) {
+        snap->overlay->steps.resize(1);
+        snap->overlay->steps.front()->draws.clear();
+      }
+      if (a.opaque) {
+        std::erase_if(snap->tier1->draws, [](const auto& d) { return d->translucent; });
+        snap->tier1->cards.clear();
+      }
+      flatbuffers::FlatBufferBuilder fbb;
+      fbb.ForceDefaults(true);
+      fbb.Finish(S::FrameSnapshot::Pack(fbb, snap.get()));
+      snapshots.back().assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+    }
     preset = work->preset(a.width, a.height, a.view);
     res = &work->resources();
   } else {

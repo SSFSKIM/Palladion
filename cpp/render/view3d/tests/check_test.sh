@@ -42,9 +42,10 @@ export expected mode timing PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time breakdown breakdown-time; do
+  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time breakdown breakdown-time onestep onestep-time; do
     timing=ViewTiming.LargeColour
     if [[ $job == breakdown-time ]]; then timing=ViewTiming.Breakdown; fi
+    if [[ $job == onestep-time ]]; then timing=OneStepTiming.Passes; fi
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -58,6 +59,14 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == onestep-time ]]; then
+          diff -u - calls <<'CASES'
+OneStepTiming.Passes
+CASES
+        elif [[ $job == onestep ]]; then
+          diff -u - calls <<'CASES'
+OneStep.Validated
 CASES
         elif [[ $job == breakdown-time ]]; then
           diff -u - calls <<'CASES'

@@ -1,0 +1,344 @@
+// Where a frame with one shutter step spends its GPU time: every built-in preset uses one, and the
+// eight-step breakdown (breakdown.h) is mostly work such a frame repeats. W-3d's frame 317 without
+// its screen overlay, and the same frame with only its opaque draws, each against a one-pixel
+// scissor and against no draws. perf/tools/w3d renders the same frames through today's renderer
+// (--hold 317 --no-overlay [--opaque] --steps 1).
+#include <flatbuffers/flatbuffers.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <string>
+
+#include "breakdown.h"
+#include "cold.h"
+#include "palladion/gpu/testkit.h"
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/today.h"
+#include "palladion/perf/w3d.h"
+#include "palladion/render/regions/worker.h"
+#include "palladion/render/view3d/view.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/shaders/pld_view3d_control_shaders.h"
+#include "scratch.h"
+#include "store.h"
+
+namespace palladion::render::view3d {
+namespace {
+using namespace graph;
+namespace tk = gpu::testkit;
+using breakdown::Proxy;
+using U = std::uint32_t;
+using A = std::uint64_t;
+
+struct SinkArgs {
+  A overlay, entities, pixels;
+  U w, h, first_row, rows;
+  A out_id, picture;
+};
+static_assert(sizeof(SinkArgs) == check::push::control::g::size);
+
+// A reader for the picture, so nothing upstream is dropped. It writes 20 bytes a pixel to device
+// memory, where a real encode writes 1.5 to 4: read its time as a bound, and never as the fold's.
+// No opening pick: its 4 bytes a pixel cross to the host, which no plain render asks for.
+void register_sink(Registry& r) {
+  Component rgba;
+  rgba.name = "rgba";
+  rgba.kind = gpu::SlotKind::Bytes;
+  rgba.record_bytes = 20;
+  std::string why;
+  ASSERT_TRUE(r.add_form({"onestep.sink", {rgba}, "exact"}, &why)) << why;
+  Implementation i;
+  i.kind = output_kind_id(OutputKind::Rgba8);
+  i.id = "onestep.sink";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {"onestep.sink", "", {{regions::kPicture}}};
+  i.exec.modules = {check::control()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{check::control(), "csEncode", i.id}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    PassTemplate p;
+    p.name = "sink";
+    p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(1'000'000)}}};
+    p.uses = {{SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
+    f.passes.push_back(p);
+    return f;
+  };
+  i.exec.sizes = [](const SizeContext& c) {
+    Sizes s;
+    s.counts = {{"pixels", A(c.width) * c.height, c.width}};
+    return s;
+  };
+  i.exec.record = [](RecordContext& c) {
+    auto* e = c.open();
+    if (!e) return;
+    const SinkArgs push{0, 0, e->address(c.uses[1][0]), c.width, c.height, 0, c.height, 0, e->handle(c.uses[0][0])};
+    e->dispatch(c.pipelines.front(), &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
+  ASSERT_TRUE(r.add_implementation(i, &why)) << why;
+  for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
+}
+
+std::shared_ptr<const scene::FrameDescription> shot(const perf::w3d::Workload& w, bool light) {
+  const auto bytes = w.snapshot(317);
+  std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
+  snap->overlay->steps.resize(1);
+  snap->overlay->steps.front()->draws.clear();
+  if (light) {
+    std::erase_if(snap->tier1->draws, [](const auto& d) { return d->translucent; });
+    snap->tier1->cards.clear();
+  }
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
+  ir::Diagnostics diagnostics;
+  return scene::describe_snapshot(std::span(fb.GetBufferPointer(), fb.GetSize()), diagnostics);
+}
+
+struct Sample {
+  std::vector<std::pair<std::string, A>> passes;  // in submission order, adjacent work of one name together
+  A whole = 0, span = 0;
+  std::array<U, 26> report{};
+};
+
+// One timestamp between runs of differently named passes, as breakdown.h's: the lowered work and its
+// order stay as they are, and the intervals add up to the span.
+std::vector<std::pair<U, std::string>> bracket(Instance& inst, const gpu::Device& d) {
+  auto& u = inst.units.front();
+  auto& g = u.graph;
+  const auto decls = std::move(g.passes);
+  auto sites = std::move(u.passes);
+  auto labels = std::move(u.labels.passes);
+  g.passes.clear();
+  u.passes.clear();
+  u.labels.passes.clear();
+  std::vector<std::pair<U, std::string>> stamps;
+  auto stamp = [&](U first, U work, std::string name) {
+    stamps.push_back({U(g.passes.size()), std::move(name)});
+    g.passes.push_back({gpu::PassKind::Timestamp, first, 0});
+    PassSite t;
+    t.kind = PassSite::Kind::Timestamp;
+    t.work = work;
+    u.passes.push_back(std::move(t));
+    u.labels.passes.emplace_back("onestep");
+  };
+  for (auto& list : g.lists) {
+    const U first = list.firstPass;
+    list.firstPass = U(g.passes.size());
+    for (U p = first; p < first + list.passCount; ++p) {
+      const auto& w = inst.works.at(sites.at(p).work);
+      auto name = w.fragment->passes.at(sites[p].tmpl).name;
+      if (name == "tail args") name = "tail";
+      if (name == "initialize pools") name = "clear heads";
+      if (name == "compose.0") name = "fold";
+      std::ranges::replace(name, ' ', '_');
+      if (stamps.empty() || stamps.back().second != name) stamp(decls.at(p).firstUse, sites[p].work, name);
+      g.passes.push_back(decls[p]);
+      u.passes.push_back(std::move(sites[p]));
+      u.labels.passes.push_back(std::move(labels.at(p)));
+    }
+    list.passCount = U(g.passes.size()) - list.firstPass;
+  }
+  stamp(U(g.uses.size()), u.passes.back().work, "end");
+  ++g.lists.back().passCount;
+  EXPECT_LE(stamps.size(), 12u);  // below Metal's StampGaps threshold (graph/check/dispatch_timing.h)
+  EXPECT_EQ(check_unit(u, d.deviceClass()), "");
+  return stamps;
+}
+
+void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<const scene::FrameDescription>& desc,
+         const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, U width, U height, bool light, Proxy proxy,
+         bool split, Sample& out) {
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_graph_tuning(r);
+  if (proxy == Proxy::None) register_view3d(r, ViewStorage::Recyclable);
+  else ASSERT_NO_FATAL_FAILURE(breakdown::register_proxy(r, proxy));
+  regions::register_composite(r);
+  ASSERT_NO_FATAL_FAILURE(register_sink(r));
+  const auto registry = r.freeze();
+  auto preset = builtin_preset("preview", *registry);
+  ASSERT_TRUE(preset);
+  auto& s = *preset->settings;
+  s.output_width = width;
+  s.output_height = height;
+  ASSERT_EQ(s.shutter_steps, 1u);  // what ships
+  s.samples_3d = 4;
+  s.view_transform = "AgX";
+  std::string why;
+  const auto resolved = resolve_preset(*preset, *registry, d.deviceClass(), d.facts(), &why);
+  ASSERT_TRUE(resolved) << why;
+  const auto built = build_today(*desc, *registry, {.outputs = {OutputKind::Rgba8}, .cache_write = false, .ids = false});
+  ASSERT_TRUE(built.graph);
+  const auto canon = canonical(*built.graph);
+  const auto plan = lower(canon.shape, *resolved, *registry);
+  ASSERT_TRUE(plan.plan) << plan.error;
+  LocalResolver resolver(d, d.derivedBudget());
+  resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+  // Warm pools: about what this frame asks for at any size, measured at 4K (12.0M links and 0.18M
+  // edges on 8.3M pixels, 0.54M tickets). A miss fails the run rather than timing a retry.
+  LocalCapacityTable capacities;
+  std::string impl = view_implementation(d.deviceClass(), CountLinks::Granted);
+  if (proxy != Proxy::None) impl += breakdown::suffix(proxy);
+  const A pixels = A(width) * height;
+  const bool small = pixels < 1'000'000;  // smaller pixels, more triangle edges in each
+  for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
+                         {"tail128", small ? pixels / 8 : 4096}})
+    capacities.learn({"engine.view3d", impl, role, resolved->key}, light && std::string_view(role) == "nodes" ? pixels / 4 : n);
+  regions::Producers data;
+  {
+    regions::WorkerScope scope(nullptr, &shapes);
+    data.view = std::make_shared<const FrameData>(desc, s, resources, meshes);
+  }
+  const regions::FrameContext frame(desc, s, resources, data);
+  InstanceContext ctx;
+  ctx.graph = &*built.graph;
+  ctx.canonical = &canon;
+  ctx.plan = plan.plan.get();
+  ctx.registry = registry;
+  ctx.preset = &*resolved;
+  ctx.resolver = &resolver;
+  ctx.device = &d;
+  ctx.capacities = &capacities;
+  ctx.frame = frame.context();
+  ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+  ASSERT_TRUE(ctx.pipelines) << why;
+  auto inst = instantiate(ctx);
+  ASSERT_TRUE(inst.instance) << inst.error;
+  ASSERT_EQ(inst.instance->units.size(), 1u);
+  const auto stamps = split ? bracket(*inst.instance, d) : std::vector<std::pair<U, std::string>>{};
+  const auto& u = inst.instance->units.front();
+  ASSERT_EQ(u.judged.size(), 1u);
+  auto a = testing::serial_admit(d, u.reservation);
+  ASSERT_TRUE(a.frame) << a.what;
+  ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+  {
+    auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
+    ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
+    std::vector<gpu::SegmentRef> refs;
+    for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
+    bool judged = false;
+    rec->onSegment([&](gpu::SegmentEvent& event) {
+      if (event.segment() != u.judged.front().segment) return;
+      const auto verdict = judge(*inst.instance, 0, event.segment(), *rec);
+      EXPECT_TRUE(trace || !(verdict.retry || verdict.reject)) << "the pools do not fit this frame";  // no kernel, no report
+      const auto b = rec->readback(u.judged.front().readbacks.front());
+      ASSERT_EQ(b.size(), sizeof out.report);
+      std::memcpy(out.report.data(), b.data(), b.size());
+      judged = true;
+    });
+    const auto serial = d.submit(refs);
+    ASSERT_NE(serial, 0u) << rec->refusal();
+    if (trace) trace->completeAll();
+    const auto done = d.wait(serial);
+    ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
+    ASSERT_TRUE(judged);
+    out.whole = done.gpuEndNs - done.gpuStartNs;
+    A last = 0;
+    for (U i = 0; i < stamps.size(); ++i) {
+      const auto t = rec->timestamp(stamps[i].first);
+      ASSERT_TRUE(t && *t && *t != gpu::kTimestampNotYet && *t >= last);
+      if (i) out.passes.push_back({stamps[i - 1].second, *t - last}), out.span += *t - last;
+      last = *t;
+    }
+  }
+  a.frame->release();
+  ASSERT_TRUE(d.reclaim());
+  ASSERT_EQ(d.errorCount(), 0u);
+}
+
+void one_step(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
+  const perf::w3d::Workload workload({.frames = 417, .steps = 1});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  TestStore meshes(d);
+  ShapeCache shapes;
+  const bool full = timed || (!trace && d.facts().executor == gpu::Executor::Hardware);
+  const std::array<std::pair<U, U>, 2> sizes{full ? std::pair{1920u, 1080u} : std::pair{256u, 144u}, {3840u, 2160u}};
+  struct Arm { const char* name; Proxy proxy; bool split; };
+  constexpr Arm arms[] = {{"raw", Proxy::None, false}, {"split", Proxy::None, true}, {"pixel", Proxy::Pixel, true}, {"empty", Proxy::Empty, true}};
+  for (bool light : {false, true}) {
+    const auto desc = shot(workload, light);
+    ASSERT_TRUE(desc);
+    ASSERT_EQ(desc->view->steps.size(), 1u);
+    for (auto [width, height] : std::span(sizes).first(full ? 2 : 1)) {
+      std::map<std::string, std::vector<double>> seen;
+      std::vector<std::string> order;
+      std::array<U, 26> report{};
+      const U rounds = timed ? 16 : 1;
+      for (U round = 0; round < rounds; ++round) for (U i = 0; i < 4; ++i) {
+        const auto& arm = arms[round % 2 ? 3 - i : i];
+        SCOPED_TRACE(arm.name);
+        Sample f;
+        ASSERT_NO_FATAL_FAILURE(run(d, trace, desc, resources, meshes, shapes, width, height, light, arm.proxy, arm.split, f));
+        if (arm.split) ASSERT_GE(f.passes.size(), 8u);
+        if (arm.proxy == Proxy::None && !trace) {
+          if (!round && !i) report = f.report;
+          ASSERT_EQ(f.report[0], report[0]);  // links
+          ASSERT_EQ(f.report[0] == 0, light);
+        }
+        if (arm.proxy == Proxy::Empty && !trace) ASSERT_EQ(f.report[0], 0u);
+        if (!timed) continue;
+        auto keep = [&](const std::string& pass, A ns) {
+          const auto key = std::string(arm.name) + " pass=" + pass;
+          if (!seen.contains(key)) order.push_back(key);
+          seen[key].push_back(double(ns) / 1e6);
+        };
+        ASSERT_GT(f.whole, 0u);
+        for (const auto& [pass, ns] : f.passes) keep(pass, ns);
+        if (arm.split) keep("span", f.span);
+        keep("whole", f.whole);
+      }
+      std::cout << "one_step scene=" << (light ? "light" : "w3d") << " size=" << width << "x" << height << " links=" << report[0] / 8
+                << " edges=" << report[4] / 16 << " tickets32=" << report[10] / 2 << " tickets128=" << report[14] / 2 << "\n";
+      for (const auto& key : order) {
+        auto v = seen[key];
+        std::ranges::sort(v);
+        std::cout << "one_step scene=" << (light ? "light" : "w3d") << " size=" << width << "x" << height << " arm=" << key
+                  << " n=" << v.size() << " median_ms=" << v[v.size() / 2] << " min_ms=" << v.front() << " max_ms=" << v.back() << "\n";
+      }
+    }
+  }
+}
+
+TEST(OneStepTrace, EveryPassIsTimedOnce) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    const auto trace = gpu::trace::TraceDevice::create(cls);
+    ASSERT_NO_FATAL_FAILURE(one_step(trace->device(), trace.get(), false));
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
+}
+
+TEST(OneStep, Validated) {
+  auto options = tk::options();
+  options.reclaimThread = false;
+  options.submissionTiming = true;
+  PLD_GPU_OPEN(d, options);
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(one_step(*d, nullptr, false));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(OneStepTiming, Passes) {
+  if (!std::getenv("PALLADION_VIEW_TIMING")) GTEST_SKIP() << "run the validated gate first";
+  auto options = tk::options();
+  ASSERT_FALSE(options.validation);
+  options.reclaimThread = false;
+  options.submissionTiming = true;
+  PLD_GPU_OPEN(d, options);
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  ASSERT_FALSE(d->validationState().api || d->validationState().shader);
+  ASSERT_NO_FATAL_FAILURE(one_step(*d, nullptr, true));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d
