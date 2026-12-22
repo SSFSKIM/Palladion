@@ -1,0 +1,55 @@
+# N5's jobs (C12; docs/doperpowers/specs/2026-12-22-c12-n5-2d-function-design.md).
+
+[[job]]
+# Child F, the 2D function's oracle, on the CPU. Its unit tests (deep zoom, tiny floats, the tile
+# key's altered frames), then FD15's four fixtures, four frames each at 1080p and 4K, against the
+# exact-area reference, with a seam control that has to be caught
+# (cpp/render/coverage2d/tests/fixtures.py). Both parts run whichever fails. In no group: it runs
+# when named.
+name = "n5-function"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = '''t=0; ctest --preset release -R '^pld_coverage2d_test$' || t=$?
+f=0; python3 cpp/render/coverage2d/tests/fixtures.py --bin build/release/bin --json "$PALLADION_ARTIFACTS/n5-fixtures.json" || f=$?
+exit $(( t ? t : f ))'''
+timeout = 30
+
+# Child P. The four fixtures, lane boundary file, and all frames of the
+# three workloads and move/paint variants at 1x and 2x. No GPU required.
+[[job]]
+name = "n5-cpu-corpus"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-cpu.json"
+run = '''set -eu
+ctest --preset release -R '^pld_coverage2d_cpu_test$' --output-on-failure
+build/release/bin/pld-n5-cpu-check 4 all "$PALLADION_GATE_BLOBS"/*.pdl'''
+timeout = 120
+
+# On demand in a booked window. The historical sources are inputs only
+# to this target. Never build them into the production executor.
+[[job]]
+name = "n5-cpu-cost"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-cpu.json"
+timed = true
+run = '''set -eu
+bash cpp/render/coverage2d/tests/cpu_stage.sh
+cmake --preset release
+cmake --build --preset release --target pld-n5-cpu-bench
+tools/measure build/release/bin/pld-n5-cpu-bench cost "$PALLADION_GATE_BLOBS"'''
+timeout = 20
+
+# On demand in a booked window: P on neighbouring frames of real videos,
+# one thread, with the share of its time in tiles the frame before holds.
+[[job]]
+name = "n5-cpu-pairs"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-pairs.json"
+timed = true
+run = '''set -eu
+build/release/bin/pld-n5-cpu-pairs check "$PALLADION_GATE_BLOBS"
+tools/measure build/release/bin/pld-n5-cpu-pairs cost "$PALLADION_GATE_BLOBS"'''
+timeout = 10

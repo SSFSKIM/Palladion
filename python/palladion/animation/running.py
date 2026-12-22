@@ -254,4 +254,4 @@ def concrete(reads: ConcreteReads):
 
 def varies(v) -> bool:
     """Whether `v`, a component a step computed, still carries a traced read or time."""
-    return isinstance(v, Expr) and (v.has_time or v.has_runtime_input)
+    return isinstance(v, Expr) and v.has_time

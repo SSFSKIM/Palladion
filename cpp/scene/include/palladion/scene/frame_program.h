@@ -16,9 +16,10 @@
 //
 // Properties other children read (the plan's "Interfaces other children read"): an opened scene
 // is immutable once open returns, but for its once-realized slots, and is safe to share between
-// any number of workers on any threads; a worker is used by one thread; describe(frame, steps)
-// is a pure function of the opened scene and its two arguments, the same bytes whatever any
-// worker did before; a description is immutable and pins what it references (the opened scene,
+// any number of workers on any threads. A worker is used by one thread at a time; it may move
+// between threads between calls. describe(frame, steps) is a pure function of the opened scene
+// and its two arguments, the same bytes whatever any worker did before. A description is
+// immutable and pins what it references (the opened scene,
 // the resident realizations it reads, its record blocks and generated outputs); the opened scene
 // answers whether nothing can vary between two frames; EvaluatedScene(t) stays a query on the
 // opened scene's evaluator; every cache has a bound, a control that empties it and counters.
@@ -46,8 +47,6 @@ namespace palladion::scene {
 class SceneCache;
 
 struct OpenOptions {
-  /// A value per runtime-input slot; empty takes each slot's default (SceneEvaluator::create).
-  std::vector<double> inputs;
   /// Every evaluation step is treated as varying over every span: nothing is resident and every
   /// frame runs every step again. The descriptions are the same bytes (the plan's D5 soundness
   /// property; `--all-modes`' variant).

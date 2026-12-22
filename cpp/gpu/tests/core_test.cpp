@@ -2432,9 +2432,11 @@ TEST(Surface, APlaneRefusedFreesTheEarlierPlanesOnce) {
     const PlaneDesc uv{SlotKind::Texture, 0, {Format::RG8Unorm, 8, 8, 1, 1, 1, kTexStorage | kTexColorTarget}};
     EXPECT_EQ(f.t->surface({y, uv}, "nv12").surface, nullptr);
     EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the first plane was made, the second refused";
+    EXPECT_EQ(f.d().surfaceBudget().used(), used);
+    EXPECT_EQ(f.t->liveAllocations(), live + 1) << "the made plane was freed on the refused thread";
+    ASSERT_TRUE(f.d().reclaim().allowed);  // no reclaim thread: the owner's call frees it
     EXPECT_EQ(f.t->badFrees(), 0u) << "a plane freed twice";
     EXPECT_EQ(f.t->liveAllocations(), live);
-    EXPECT_EQ(f.d().surfaceBudget().used(), used);
 }
 
 // A closing device calls no waiter and destroys what waiters own: a waiter owning a product's last handle, whose
@@ -3082,11 +3084,14 @@ TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack)
     f.t->capTableEntries(~uint64_t(0));
 }
 
-// What an owner lets go of at an idle point is freed at once, but with no lock of the layer's held (the threading model:
-// a freeing driver call is made outside the device's lock): a product's memory, a range's, a surface's planes.
-TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
-    Fixture f;
+// What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
+// is queued, and the reclaim step frees it with no lock of the layer's held (a freeing driver call is made outside the
+// device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a product's memory, a
+// range's, a texture's, a surface's planes.
+TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
+    Fixture f;  // no reclaim thread
     const uint64_t before = f.t->liveAllocations();
+    detail::resetInstruments();
     {
         auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
         auto r = f.d().allocate(f.d().residentBudget(), 256, "r");
@@ -3096,8 +3101,29 @@ TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
         auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
         ASSERT_TRUE(s[0]);
     }
-    EXPECT_EQ(f.t->liveAllocations(), before) << "an idle owner's frees did not happen at once";
-    // A refused product or surface gives back what it had made: its first component's memory, its first plane's.
+    const uint64_t made = f.t->liveAllocations() - before;
+    ASSERT_GE(made, 4u) << "nothing was freed on the dropping thread, so all of it is still there";
+    detail::Instruments in = detail::instruments();
+    uint64_t frees = 0;
+    for (uint64_t v : in.backendFrees) frees += v;
+    EXPECT_EQ(frees, 0u) << "an idle owner's drop made a backend free on the dropping thread";
+    EXPECT_EQ(f.d().outstanding().pendingFrees, made) << "the dropped objects are not queued for the step";
+    EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "a range let go at an idle point was kept, not returned";
+    // The owner's call frees them: counted by kind, and as frees made off a reclaim thread.
+    ASSERT_TRUE(f.d().reclaim().allowed);
+    in = detail::instruments();
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Product)], 1u);
+    EXPECT_GE(in.backendFrees[size_t(detail::MemKind::Resident)], 2u) << "the range's memory and the texture's";
+    EXPECT_GE(in.backendFrees[size_t(detail::MemKind::Surface)], 1u);
+    frees = 0;
+    for (uint64_t v : in.backendFrees) frees += v;
+    EXPECT_EQ(frees, made);
+    EXPECT_EQ(in.backendFreesOffReclaimThread, frees);
+    EXPECT_EQ(f.t->liveAllocations(), before);
+    EXPECT_EQ(f.d().outstanding().pendingFrees, 0u);
+    // A refused product or surface gives back what it had made (its first component's memory, its first plane's), to
+    // the same queue: nothing freed on the refused thread.
+    const uint64_t queuedFrees = frees;
     f.t->refuseAllocationsAfter(1);
     auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}}, "p");
     EXPECT_EQ(p->state(), ProductState::Refused);
@@ -3108,8 +3134,176 @@ TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
     plane.texture.usage = kTexSampled;
     EXPECT_FALSE(f.t->surface({plane, plane}, "s").surface);
     f.t->refuseAllocationsAfter(~0ull);
-    EXPECT_EQ(f.t->liveAllocations(), before) << "a refusal's frees did not happen at once";
+    in = detail::instruments();
+    frees = 0;
+    for (uint64_t v : in.backendFrees) frees += v;
+    EXPECT_EQ(frees, queuedFrees) << "a refusal's free was made on the refused thread";
+    ASSERT_TRUE(f.d().reclaim().allowed);
+    EXPECT_EQ(f.t->liveAllocations(), before) << "a refusal's made parts were not freed by the step";
     EXPECT_EQ(f.t->freesUnderLock(), 0u) << "a free made under a layer lock";
+}
+
+// With a reclaim thread the same drop is freed by that thread, unasked: no free is made on any other thread, and a
+// drop made with a lock of the caller's own held, on a thread that is not the device's, neither frees nor waits for the
+// step (the drop takes the device's lock for its own bookkeeping and wakes the reclaim thread, nothing more).
+TEST(Device, TheReclaimThreadFreesWhatAnIdleOwnerDrops) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const uint64_t before = f.t->liveAllocations();
+    detail::resetInstruments();
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    TextureDesc td;
+    td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+    auto t = f.d().allocateTexture(f.d().residentBudget(), td, "t");
+    ASSERT_NE(p->state(), ProductState::Refused) << p->refusal();
+    ASSERT_EQ(f.t->liveAllocations(), before + 2);
+    std::mutex callers;  // a lock of the caller's own, held across the drop (an engine's, a store's)
+    std::thread dropper([&] {
+        std::lock_guard<std::mutex> hold(callers);
+        p.reset();
+        t.reset();
+    });
+    dropper.join();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (f.t->liveAllocations() != before && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_EQ(f.t->liveAllocations(), before) << "the reclaim thread did not free them";
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Product)], 1u);
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 1u);
+    EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "a free was made off the reclaim thread";
+    EXPECT_EQ(f.t->freesUnderLock(), 0u);
+}
+
+// The mode a daemon runs in: a reclaim thread, here with reclaimIdleMs at a minute, so a free that waited for the idle
+// time fails the case. A wait on the device that stays (the gated retry's Device ticket, registered and not called) is
+// served by a drop on another root without the idle wait: the drop frees nothing on its thread, but the device's
+// decision finds a retired entry that can be taken under a waiter that stays, presses (pressForDevice), and the
+// reclaim thread frees it at once; the memory's return calls the waiter, and its retry fits.
+TEST(Device, ADropUnderADeviceWaitIsFreedAtOnceByTheReclaimThread) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 60000;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto wait = [](auto pred) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!pred() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    const uint64_t before = f.t->liveAllocations();
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 8 * KiB, {}, "a"}}, "p");
+    ASSERT_NE(p->state(), ProductState::Refused) << p->refusal();
+    f.t->capMemory(f.t->liveBytes());
+    // The first refusal opens a recovery and waits for it; its retry, gated, is refused by the device and stays.
+    auto first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+    ASSERT_TRUE(first->refused().waits()) << first->refusal();
+    auto gated = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", first->refused().lineage());
+    ASSERT_TRUE(gated->refused().waits()) << gated->refusal();
+    ASSERT_EQ(gated->refused().ticket().obstacle(), RoomObstacle::Device);
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(f.d().residentBudget().whenRoom(gated->refused().ticket(), [&] { ++calls; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the refusals' own pressure steps, spent
+    ASSERT_EQ(calls.load(), 0) << "the ticket did not stay: the case shows nothing";
+    ASSERT_EQ(f.t->liveAllocations(), before + 1);
+    detail::resetInstruments();
+    const auto t0 = std::chrono::steady_clock::now();
+    p.reset();
+    wait([&] { return calls.load() >= 1 && f.t->liveAllocations() == before; });
+    ASSERT_EQ(calls.load(), 1) << "the waiter was not called";
+    EXPECT_EQ(f.t->liveAllocations(), before) << "the drop under a device wait was not freed";
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Product)], 1u);
+    EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "freed off the reclaim thread";
+    // Its retry fits (asked until the free's acknowledgement is published: the step's thread publishes it after the
+    // backend's count moved).
+    std::shared_ptr<ResidentRange> retry;
+    wait([&] {
+        if (!retry || retry->state() != RangeState::Allocated)
+            retry = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", gated->refused().lineage());
+        return retry->state() == RangeState::Allocated;
+    });
+    EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
+}
+
+// A kept range strands no waiter. A plain range let go with a frame in flight is kept for reuse, not retired, so
+// nothing is due and no memory returns by itself. The drop calls the waiter on the device all the same (what can come
+// back has changed); its retry is refused by the device, which presses it, and the pressure step gives every kept
+// range up at once on the reclaim thread, with the frame still in flight and the idle time a minute away; the next
+// retry fits. The range is of another size than the request, so no retry can reuse it.
+TEST(Device, AKeptRangeUnderADeviceWaitIsGivenUpAtOnce) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 60000;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto wait = [](auto pred) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!pred() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    auto kept = f.d().allocate(f.d().residentBudget(), 16 * KiB, "kept");
+    ASSERT_EQ(kept->state(), RangeState::Allocated) << kept->refusal();
+    auto frame = f.admit();
+    f.t->capMemory(f.t->liveBytes());
+    auto first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+    ASSERT_TRUE(first->refused().waits()) << first->refusal();
+    auto gated = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", first->refused().lineage());
+    ASSERT_TRUE(gated->refused().waits()) << gated->refusal();
+    ASSERT_EQ(gated->refused().ticket().obstacle(), RoomObstacle::Device);
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(f.d().residentBudget().whenRoom(gated->refused().ticket(), [&] { ++calls; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_EQ(calls.load(), 0) << "the ticket did not stay: the case shows nothing";
+    const uint64_t live = f.t->liveAllocations();
+    detail::resetInstruments();
+    kept.reset();  // a frame is in flight: kept, not retired
+    ASSERT_EQ(f.d().outstanding().spareRanges, 1u) << "the range was not kept: the case shows nothing";
+    wait([&] { return calls.load() >= 1; });
+    ASSERT_GE(calls.load(), 1) << "the drop did not call the waiter on the device";
+    // The waiter's retries, as its owner makes them: each one refused presents its lineage to the next.
+    std::shared_ptr<ResidentRange> retry;
+    Lineage lineage = gated->refused().lineage();
+    wait([&] {
+        retry = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r", lineage);
+        if (retry->state() == RangeState::Allocated) return true;
+        if (retry->refused().waits()) lineage = retry->refused().lineage();
+        return false;
+    });
+    EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
+    EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "the kept range was not given up under the device's refusal";
+    EXPECT_EQ(f.t->liveAllocations(), live) << "the kept range gone, the retry's made";
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 1u);
+    EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "freed off the reclaim thread";
+    frame->release();
+}
+
+// The backend's allocations are counted by what they are for: a product's component, a resident range and a resident
+// texture, a frame pool's chunks by kind; a second frame of the same shape, served from the pool, makes none.
+TEST(Device, BackendAllocationsAreCountedByKind) {
+    Fixture f;
+    detail::resetInstruments();
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 512, {}, "b"}}, "p");
+    auto r = f.d().allocate(f.d().residentBudget(), 256, "r");
+    TextureDesc td;
+    td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+    auto t = f.d().allocateTexture(f.d().residentBudget(), td, "t");
+    detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Product)], 2u);
+    EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Resident)], 2u);
+    f.admit(8 * KiB, 4 * KiB)->release();
+    in = detail::instruments();
+    EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Scratch)], 1u);
+    EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Stream)], 1u);
+    uint64_t allocs = 0, frees = 0;
+    for (uint64_t v : in.backendAllocs) allocs += v;
+    for (uint64_t v : in.backendFrees) frees += v;
+    EXPECT_EQ(allocs, f.t->allocationsMade()) << "an allocation the backend made was not counted";
+    f.admit(8 * KiB, 4 * KiB)->release();
+    in = detail::instruments();
+    uint64_t again = 0;
+    for (uint64_t v : in.backendAllocs) again += v;
+    EXPECT_EQ(again, allocs) << "a frame of a shape the pool had served made a backend allocation";
+    EXPECT_EQ(frees, 0u);
 }
 
 // With no growth waiting, neither an admission nor a frame's finish walks the device's frames: what one admit and one
@@ -6917,6 +7111,248 @@ TEST(Room, APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed) {
     EXPECT_FALSE(a.bytes.empty()) << "the region was not served after its batch";
     r.reset();
     F->release();
+}
+
+// Reservation::noLoan holds for the frame's whole life (gpu.h): a chunk a placement needs is exact or fresh, never a
+// larger idle chunk lent. The pool at its bound: an idle 2 MiB stream chunk and the frame's own 1 MiB of scratch. A
+// stream region needs a new 512 KiB chunk. A frame admitted with loans is lent the 2 MiB chunk for it, and its next
+// region then meets its own blocked loan (LoansEnd). A frame admitted without loans schedules the batch that retires
+// the idle chunk instead and waits for it (a Bound ticket); once the reclaim step has freed it, both regions are
+// served from fresh chunks of their own size, and no LoansEnd is met.
+namespace {
+void placementBesideALargerIdleChunk(bool noLoan) {
+    DeviceOptions o;
+    o.budgets.frame = 3 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 2 * MiB);
+        ASSERT_TRUE(x);
+        x->release();
+    }
+    Reservation res;
+    res.scratch = 1 * MiB, res.noLoan = noLoan;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto F = ad.frame;
+    detail::resetInstruments();
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    if (!noLoan) {
+        ASSERT_FALSE(a.bytes.empty()) << "a frame admitted with loans was not lent the idle chunk";
+        EXPECT_GT(F->held(), F->reserved()) << "the region's chunk was not a loan";
+        EXPECT_EQ(detail::instruments().loansDeclined, 0u);
+        a = F->stream(2, 1 * MiB);
+        ASSERT_TRUE(a.bytes.empty());
+        EXPECT_EQ(a.refused.action(), Refusal::Action::LoansEnd) << "the control met no LoansEnd behind its own loan";
+        F->release();
+        return;
+    }
+    ASSERT_TRUE(a.bytes.empty()) << "a frame admitted without loans was served at the bound: lent?";
+    EXPECT_LE(F->held(), F->reserved());
+    ASSERT_TRUE(a.refused.waits()) << "the region did not wait for its batch";
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+    EXPECT_EQ(detail::poolView(f.d(), fb).idle.size(), 0u) << "the batch did not send the idle chunk to its free";
+    EXPECT_EQ(detail::instruments().loansDeclined, 1u) << "the loan it declined was not counted";
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls.load(), 0);
+    f.d().reclaim();  // the batch's free completes: no holder ended
+    EXPECT_EQ(calls.load(), 1) << "the region's waiter was not called when its batch's free completed";
+    a = F->stream(1, 512 * KiB);
+    ASSERT_FALSE(a.bytes.empty()) << "the region was not served after its batch";
+    EXPECT_LE(F->held(), F->reserved()) << "a frame admitted without loans holds a chunk larger than its charge";
+    a = F->stream(2, 1 * MiB);
+    EXPECT_NE(a.refused.action(), Refusal::Action::LoansEnd) << "a frame admitted without loans met LoansEnd";
+    EXPECT_FALSE(a.bytes.empty()) << "the second region was not served";
+    EXPECT_LE(F->held(), F->reserved());
+    F->release();
+}
+}  // namespace
+TEST(Room, AFrameAdmittedWithLoansIsLentAPlacementsChunkAndMeetsLoansEnd) { placementBesideALargerIdleChunk(false); }
+TEST(Room, AFrameAdmittedWithoutLoansBatchesForAPlacementsChunkAndNeverMeetsLoansEnd) {
+    placementBesideALargerIdleChunk(true);
+}
+
+// A readback hold on a chunk a no-loan frame took at record is never refused for the chunk's uncharged rest
+// (ReadsInHook): there is none. The pool at its bound with an idle 32 KiB readback chunk; the frame records a graph
+// with an 8 KiB readback slot it reserved no readback for. Admitted with loans it is lent the 32 KiB chunk, charged
+// 8 KiB, and with its budget lowered to what it holds, the hold is refused. Admitted without loans, its record waits
+// for the batch that retires the idle chunk; recorded again after the reclaim step, its chunk is its slot's size and
+// the hold is granted under the same lowered budget.
+namespace {
+void holdOnAChunkTakenAtRecord(bool noLoan) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 0, 32 * KiB);
+        ASSERT_TRUE(x);
+        x->release();
+    }
+    Reservation res;
+    res.scratch = 32 * KiB, res.noLoan = noLoan;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto frame = ad.frame;
+    Builder b;
+    const uint32_t rb = b.readback(8 * KiB);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g);
+    if (noLoan) {
+        ASSERT_EQ(r->state(), RecordingState::Refused) << "a no-loan frame's readback chunk was served at the bound: lent?";
+        ASSERT_TRUE(r->refused().waits()) << r->refusal();
+        EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Bound);
+        std::atomic<int> calls{0};
+        ASSERT_TRUE(fb.whenRoom(r->refused().ticket(), [&] { ++calls; }));
+        r.reset();
+        f.d().reclaim();
+        EXPECT_EQ(calls.load(), 1) << "the record's waiter was not called when its batch's free completed";
+        r = f.record(frame, g);
+    }
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->held() > frame->reserved(), !noLoan);
+    fb.setLimit(40 * KiB);  // what the frame is charged: no room for a lent chunk's other 24 KiB
+    Refusal answer;
+    bool hookRan = false;
+    std::unique_ptr<ReadbackHold> hold;
+    r->onSegment([&](SegmentEvent&) {
+        hookRan = true;
+        Recording::ReadbackAnswer a = r->holdReadback(rb);
+        hold = std::move(a.hold), answer = a.refused;
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(hookRan);
+    if (noLoan) {
+        EXPECT_TRUE(hold) << "a hold on a no-loan frame's chunk was refused";
+        EXPECT_NE(answer.action(), Refusal::Action::ReadsInHook);
+    } else {
+        EXPECT_FALSE(hold);
+        EXPECT_EQ(answer.action(), Refusal::Action::ReadsInHook) << "the control's hold on its lent chunk was granted";
+    }
+    hold.reset();
+    r.reset();
+    frame->release();
+}
+}  // namespace
+TEST(Room, AHoldOnAChunkLentAtRecordIsRefusedForItsRest) { holdOnAChunkTakenAtRecord(false); }
+TEST(Room, AHoldOnANoLoanFramesChunkTakenAtRecordIsNeverRefusedForItsRest) { holdOnAChunkTakenAtRecord(true); }
+
+// The free a no-loan frame's placement waits for depends on no work of that frame's that is not yet submitted. The
+// frame has submitted a recording (serial `s`, still in flight), holds a second one it has not submitted, and asks a
+// region at the bound: its batch retires the idle chunk. With the device holding every free until `s` completes (as a
+// backend whose submitted work still names the memory answers), the reclaim step leaves the free started and the
+// region waits, not ended and not final. `s` completes, with nothing of the frame's submitted or ended since, and the
+// next step frees the chunk: the waiter is called and the region served. The unsubmitted recording then goes as usual.
+TEST(Room, ANoLoanFramesBatchWaitsOnlyForSubmittedWorkNeverItsOwnUnsubmitted) {
+    DeviceOptions o;
+    o.budgets.frame = 3 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 2 * MiB);
+        ASSERT_TRUE(x);
+        x->release();
+    }
+    Reservation res;
+    res.scratch = 1 * MiB, res.noLoan = true;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto F = ad.frame;
+    Builder b;
+    b.compute({{b.scratch(128 * KiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto first = f.record(F, g), second = f.record(F, g);
+    ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+    ASSERT_EQ(second->state(), RecordingState::Recording) << second->refusal();
+    const Serial s = f.submitAll(first);  // in flight
+    ASSERT_NE(s, 0u);
+    f.t->holdFrees(s);
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(a.bytes.empty());
+    ASSERT_TRUE(a.refused.waits()) << "the region did not wait for its batch";
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+    f.d().reclaim();  // the free is asked and held behind `s`
+    EXPECT_GE(f.t->heldFrees(), 1u) << "the device did not hold the batch's free";
+    EXPECT_EQ(calls.load(), 0) << "the waiter was called before the free completed";
+    Frame::StreamAnswer again = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(again.bytes.empty());
+    EXPECT_TRUE(again.refused.waits()) << "a region waiting on a started free was ended or answered final";
+    std::atomic<int> calls2{0};
+    if (again.refused.waits()) fb.whenRoom(again.refused.ticket(), [&] { ++calls2; });
+    ASSERT_TRUE(f.t->complete(s));  // the submitted work ends: nothing of the frame's was submitted or ended for it
+    f.d().reclaim();
+    EXPECT_GE(calls.load() + calls2.load(), 1) << "no waiter was called when the held free completed";
+    a = F->stream(1, 512 * KiB);
+    EXPECT_FALSE(a.bytes.empty()) << "the region was not served once the submitted work had ended";
+    EXPECT_LE(F->held(), F->reserved());
+    f.t->holdFrees(0);
+    EXPECT_NE(f.submitAll(second), 0u) << second->refusal();
+    f.t->completeAll();
+    first.reset(), second.reset();
+    F->release();
+}
+
+// The lowered-limit exception by name. A limit lowered below the pool stops new chunks, not the reuse of held ones:
+// a loan commits there because it makes nothing new, while a no-loan frame's fresh chunk does not fit until the pool
+// is back within its limit. The pool holds 8 MiB (the frame's 2 MiB of scratch, an idle 4 MiB stream chunk and a more
+// recent idle 2 MiB one) when its limit is lowered to 4.5 MiB: the lowering sends the 4 MiB chunk to its free (the
+// least recently used, enough to come within the limit) and keeps the 2 MiB one idle, in a pool that still holds 8 MiB
+// until the reclaim step runs. A 512 KiB region then: a frame admitted with loans is lent the idle 2 MiB chunk at
+// once. A frame admitted without loans waits on the free already started (it covers its chunk: no batch, the idle
+// chunk stays); after the reclaim step the pool is within its limit and the region is served from a fresh chunk. It
+// still finishes once the memory has returned, with no holder ended.
+namespace {
+void placementUnderALoweredLimit(bool noLoan) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 4 * MiB), y = f.admit(0, 2 * MiB);
+        ASSERT_TRUE(x && y);
+        x->release(), y->release();  // the 4 MiB chunk the least recently used
+    }
+    Reservation res;
+    res.scratch = 2 * MiB, res.noLoan = noLoan;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto F = ad.frame;
+    fb.setLimit(4 * MiB + 512 * KiB);
+    detail::PoolView v = detail::poolView(f.d(), fb);
+    ASSERT_EQ(v.idle.size(), 1u) << "the lowering was to keep the 2 MiB chunk idle";
+    ASSERT_GT(v.held, v.limit) << "the pool is not over its lowered limit";
+    ASSERT_EQ(v.retiring, 4 * MiB);
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    if (!noLoan) {
+        EXPECT_FALSE(a.bytes.empty()) << "a loan that makes nothing new did not commit under the lowered limit";
+        EXPECT_GT(F->held(), F->reserved());
+    } else {
+        ASSERT_TRUE(a.bytes.empty()) << "a no-loan frame was served in a pool over its limit: lent?";
+        ASSERT_TRUE(a.refused.waits()) << "the region was ended or answered final under the lowered limit";
+        EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+        EXPECT_EQ(detail::poolView(f.d(), fb).idle.size(), 1u) << "a batch was scheduled though the started free covers it";
+        std::atomic<int> calls{0};
+        ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+        EXPECT_EQ(calls.load(), 0);
+        f.d().reclaim();  // the memory returns
+        EXPECT_EQ(calls.load(), 1) << "the waiter was not called when the pool came back within its limit";
+        v = detail::poolView(f.d(), fb);
+        EXPECT_LE(v.held, v.limit);
+        a = F->stream(1, 512 * KiB);
+        EXPECT_FALSE(a.bytes.empty()) << "the no-loan frame's region was not served once the memory had returned";
+        EXPECT_LE(F->held(), F->reserved());
+    }
+    F->release();
+}
+}  // namespace
+TEST(Room, UnderALoweredLimitALoanCommitsBecauseItMakesNothingNew) { placementUnderALoweredLimit(false); }
+TEST(Room, UnderALoweredLimitANoLoanFramesPlacementWaitsAndFinishesOnceMemoryReturns) {
+    placementUnderALoweredLimit(true);
 }
 
 // Form S's stall answer with three independent holders (the model's caller; gpu.h, "Stalls"): A, B and D each hold
@@ -13142,6 +13578,146 @@ TEST(Delivery, AReadbackHoldKeepsItsChunkChargedAndUnreusedUntilItsDrop) {
     EXPECT_TRUE(retry.frame) << retry.what;
 }
 
+// What a hold keeps charged (gpu.h, ReadbackHold::chunkCharge and chunk): the charge is its chunk's, so two holds on
+// slots of one chunk name the same chunk and the whole chunk's bytes, and after the frame's finish the budget counts
+// that figure once, until the last of them drops.
+TEST(Delivery, TwoReadbackHoldsInOneChunkNameOneChunkAndOneCharge) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    Builder b;
+    const uint32_t first = b.readback(256), second = b.readback(512);
+    b.fill(first);
+    b.fill(second);
+    const PassGraph g = b.build();
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto r = f.record(frame, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    std::unique_ptr<ReadbackHold> a, c;
+    r->onSegment([&](SegmentEvent&) {
+        if (!a) a = r->holdReadback(first).hold;
+        if (!c) c = r->holdReadback(second).hold;
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(a && c);
+    EXPECT_NE(a->chunk(), 0u);
+    EXPECT_EQ(a->chunk(), c->chunk()) << "two holds in one chunk named two chunks";
+    EXPECT_EQ(a->chunkCharge(), 8 * KiB) << "the whole chunk, not the slot";
+    EXPECT_EQ(c->chunkCharge(), 8 * KiB);
+    EXPECT_EQ(frame->reserved(), 8 * KiB) << "while the frame lives the charge is the frame's";
+    EXPECT_EQ(budget.used(), 8 * KiB);
+    r.reset();
+    frame->release();
+    frame.reset();
+    EXPECT_EQ(budget.used(), a->chunkCharge()) << "the sum over distinct chunks: one charge for two holds";
+    const uint64_t id = c->chunk(), charge = c->chunkCharge();
+    a.reset();
+    EXPECT_EQ(budget.used(), 8 * KiB) << "a drop that was not the chunk's last credited it";
+    EXPECT_EQ(c->chunk(), id) << "a hold's chunk moved in its life";
+    EXPECT_EQ(c->chunkCharge(), charge) << "a hold's charge moved in its life";
+    c.reset();
+    EXPECT_EQ(budget.used(), 0u) << "the last drop did not credit the chunk";
+}
+
+// Holds in two chunks are two charges under two ids. A last drop while its frame lives credits nothing (the chunk is
+// the frame's again, in its reservation); after the frames' finish the budget counts each chunk still held, whichever
+// drops first. An id is not reused by a chunk held later.
+TEST(Delivery, ReadbackHoldsInTwoChunksAreTwoChargesWhicheverDropsFirst) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    Builder b;
+    const uint32_t rb = b.readback(256);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto hold = [&](const std::shared_ptr<Frame>& frame) {
+        auto r = f.record(frame, g);
+        EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        std::unique_ptr<ReadbackHold> h;
+        r->onSegment([&](SegmentEvent&) { h = r->holdReadback(rb).hold; });
+        f.submitAll(r);
+        f.t->completeAll();
+        return h;
+    };
+    auto one = f.admit(0, 0, 8 * KiB), two = f.admit(0, 0, 16 * KiB), three = f.admit(0, 0, 8 * KiB);
+    auto h1 = hold(one), h2 = hold(two), h3 = hold(three);
+    ASSERT_TRUE(h1 && h2 && h3);
+    EXPECT_NE(h1->chunk(), h2->chunk());
+    EXPECT_NE(h1->chunk(), h3->chunk());
+    EXPECT_NE(h2->chunk(), h3->chunk());
+    EXPECT_EQ(h1->chunkCharge(), 8 * KiB);
+    EXPECT_EQ(h2->chunkCharge(), 16 * KiB);
+    const uint64_t gone = h3->chunk();
+    EXPECT_EQ(budget.used(), 32 * KiB);
+    h3.reset();  // its frame lives: the chunk is the frame's again, and nothing is credited
+    EXPECT_EQ(budget.used(), 32 * KiB) << "a last drop inside its frame's life credited the budget";
+    EXPECT_EQ(three->reserved(), 8 * KiB);
+    auto again = hold(three);  // the same frame holds the chunk again: the same charge under the same id
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->chunk(), gone);
+    again.reset();
+    one->release(), two->release(), three->release();
+    one.reset(), two.reset(), three.reset();
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h2->chunkCharge()) << "the sum over the chunks still held";
+    auto four = f.admit(0, 0, 8 * KiB);  // takes the idle chunk `three` gave back
+    auto h4 = hold(four);
+    ASSERT_TRUE(h4);
+    EXPECT_NE(h4->chunk(), gone) << "a chunk held by a later frame took an id that was used before";
+    EXPECT_NE(h4->chunk(), h1->chunk());
+    EXPECT_NE(h4->chunk(), h2->chunk());
+    four->release();
+    four.reset();
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h2->chunkCharge() + h4->chunkCharge());
+    h2.reset();  // the larger first
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h4->chunkCharge());
+    h1.reset();
+    EXPECT_EQ(budget.used(), h4->chunkCharge());
+    h4.reset();
+    EXPECT_EQ(budget.used(), 0u);
+}
+
+// A chunk lent beyond its frame's charge (a larger idle chunk served at the pool's bound) is charged the rest as it is
+// first held, before the hold is granted: the hold's figure is the whole chunk from its first reading, the frame's
+// reservation has it, and it is what the budget counts after the frame's finish and credits at the drop.
+TEST(Delivery, AReadbackHoldOnALentChunkIsChargedTheWholeChunkFromItsGrant) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    {  // the pool at its bound with two idle readback chunks, 48 and 16 KiB
+        auto big = f.admit(0, 0, 48 * KiB), small = f.admit(0, 0, 16 * KiB);
+        ASSERT_TRUE(big && small);
+        big->release(), small->release();
+    }
+    auto frame = f.admit(0, 0, 8 * KiB);  // lent the 16 KiB chunk at the bound, charged 8 KiB
+    ASSERT_TRUE(frame);
+    ASSERT_EQ(frame->reserved(), 8 * KiB);
+    ASSERT_EQ(frame->held(), 16 * KiB) << "the frame was to be lent the idle 16 KiB chunk";
+    ASSERT_EQ(budget.used(), 8 * KiB);
+    Builder b;
+    const uint32_t rb = b.readback(256);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    std::unique_ptr<ReadbackHold> h;
+    uint64_t chargeInHook = 0, usedInHook = 0;
+    r->onSegment([&](SegmentEvent&) {
+        h = r->holdReadback(rb).hold;
+        if (h) chargeInHook = h->chunkCharge(), usedInHook = budget.used();
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(h);
+    EXPECT_EQ(chargeInHook, 16 * KiB) << "the figure at the grant was not the whole chunk";
+    EXPECT_EQ(usedInHook, 16 * KiB) << "the rest was not charged before the hold was granted";
+    EXPECT_EQ(frame->reserved(), 16 * KiB) << "while the frame lives the charge is the frame's";
+    r.reset();
+    frame->release();
+    frame.reset();
+    EXPECT_EQ(h->chunkCharge(), 16 * KiB);
+    EXPECT_EQ(budget.used(), h->chunkCharge());
+    h.reset();
+    EXPECT_EQ(budget.used(), 0u);
+}
+
 // A slot its frame keeps is not held (a later graph of the frame may write it); a frame not yet finished gets the
 // chunk back at the drop.
 TEST(Delivery, AKeptSlotIsNotHeldAndADropBeforeTheFinishGivesTheChunkBack) {
@@ -13302,12 +13878,17 @@ TEST(Delivery, EachHeldReadbackChunkIsChargedForItselfUntilItsDrop) {
     auto frame = f.admit(0, 0, 8 * KiB);
     auto h1 = holdOne(f, frame), h2 = holdOne(f, frame);
     ASSERT_TRUE(h1 && h2);
+    // Two chunks of one frame: two ids (ReadbackHold::chunk names the chunk, not the frame), each its own charge.
+    EXPECT_NE(h1->chunk(), h2->chunk()) << "two held chunks of one frame shared an id";
+    EXPECT_EQ(h1->chunkCharge() + h2->chunkCharge(), heldBytes(f));
     frame->release();
     frame.reset();
     EXPECT_EQ(budget.used(), heldBytes(f)) << "after the frame's finish";
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h2->chunkCharge()) << "the sum over the distinct chunks";
     h1.reset();
     EXPECT_GT(heldBytes(f), 0u);
     EXPECT_EQ(budget.used(), heldBytes(f)) << "after the first drop";
+    EXPECT_EQ(budget.used(), h2->chunkCharge()) << "the surviving chunk's own charge";
     h2.reset();
     EXPECT_EQ(heldBytes(f), 0u);
     EXPECT_EQ(budget.used(), 0u) << "after the last drop";
@@ -13953,8 +14534,14 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         ASSERT_NE(s, 0u);
         frame->release();
         f.t->holdFrees(s);
+        detail::resetInstruments();
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), s);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), s);
+        {
+            uint64_t frees = 0;
+            for (uint64_t v : detail::instruments().backendFrees) frees += v;
+            EXPECT_EQ(frees, 0u) << "a held free counted as done";
+        }
         // What the core keeps to ask again is what is asked again below: the bit must survive in it.
         EXPECT_TRUE(late.speculative) << "the core's held record lost the bit";
         EXPECT_FALSE(plain.speculative);
@@ -13967,8 +14554,18 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         ASSERT_TRUE(f.t->complete(s));
         (void)b.takeReleasedHere();  // the delivery's own releases (the frame's chunk on a reclaim), not the case's
         const ReleaseCounts c3 = releaseCounts(b);
+        const uint64_t deliveryFrees = [] {
+            uint64_t n = 0;
+            for (uint64_t v : detail::instruments().backendFrees) n += v;
+            return n;
+        }();
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), 0u);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), 0u);
+        {
+            uint64_t frees = 0;
+            for (uint64_t v : detail::instruments().backendFrees) frees += v;
+            EXPECT_EQ(frees - deliveryFrees, 2u) << "a free asked twice was not counted once";
+        }
         EXPECT_EQ(late.id, 0u) << "freed, and still kept to ask again";
         const ReleaseCounts c4 = releaseCounts(b);
         EXPECT_EQ(c4.bytes - c3.bytes, 17 * KiB);
@@ -14003,6 +14600,354 @@ TEST(SpeculativeRelease, TakeReleasedHereIsThisThreadsAndThisBackends) {
     const detail::BackendImpl::Released again = b.takeReleasedHere();
     EXPECT_EQ(again.bytes, 0u);
     EXPECT_EQ(again.speculative, 0u);
+}
+
+// ---- Indexed draws (gpu.h, PassEncoder::drawIndexed) -------------------------------------------------------------
+
+std::shared_ptr<Pipeline> indexedPipeline(Fixture& f) {
+    RenderPipelineDesc r;
+    r.module = trace::module("indexed"), r.vertex = "vs", r.fragment = "fs", r.label = "indexed";
+    r.colors.push_back({Format::RGBA8Unorm});
+    return f.d().renderPipeline(r);
+}
+// A published range of `bytes`, written in place.
+std::shared_ptr<ResidentRange> mappedRange(Fixture& f, uint64_t bytes, ResidentUsage usage, const char* label) {
+    auto r = f.d().allocate(f.d().residentBudget(), bytes, label, {}, usage);
+    EXPECT_EQ(r->state(), RangeState::Allocated) << r->refusal();
+    EXPECT_TRUE(r->cpu());
+    EXPECT_TRUE(r->publish());
+    return r;
+}
+// One flagged render pass (and, with `compute`, a compute pass before it), recorded up to the open render pass.
+struct IndexedPass {
+    std::shared_ptr<Frame> frame;
+    std::shared_ptr<Recording> r;
+    PassEncoder* e = nullptr;
+};
+IndexedPass openIndexedPass(Fixture& f, uint32_t flags = kPassIndexPinned) {
+    Builder b;
+    const uint32_t t = b.texture();
+    b.render({{t, W, kStageColorTarget}}, flags);
+    IndexedPass out;
+    out.frame = f.admit();
+    out.r = f.d().record(out.frame, b.build());
+    EXPECT_EQ(out.r->state(), RecordingState::Recording) << out.r->refusal();
+    out.e = out.r->list(0)->render(0, std::array{Attachment{.use = 0}});
+    EXPECT_TRUE(out.e) << out.r->refusal();
+    return out;
+}
+
+// A gated Bytes refusal stands for the same size and kind only. An Index request presenting it must get its own
+// attempt, not the Bytes request's Never, and only its own lineage can hold its retry back.
+TEST(IndexedDraw, AnIndexRangeDoesNotInheritABytesRangesStandingRefusal) {
+    Fixture f;
+    Budget& rb = f.d().residentBudget();
+    f.t->capMemory(f.t->liveBytes());
+    ASSERT_TRUE(f.d().allocate(rb, 256, "first")->refused().waits());  // enter pressure
+    auto bytes = f.d().allocate(rb, 256, "bytes");
+    ASSERT_TRUE(bytes->refused().lineage()) << bytes->refusal();
+    auto index = f.d().allocate(rb, 256, "index", bytes->refused().lineage(), ResidentUsage::Index);
+    ASSERT_TRUE(index->refused().waits() && index->refused().lineage()) << index->refusal();
+    auto retry = f.d().allocate(rb, 256, "retry", index->refused().lineage(), ResidentUsage::Index);
+    EXPECT_TRUE(retry->refused().never()) << retry->refusal();
+}
+
+// A range allocated ResidentUsage::Index is a buffer of its own kind (the trace device records what each allocation was
+// made as), reads its usage back, and its staged copy's dependency alone reaches the index fetch: a Bytes range's is
+// exactly the dependency of before, on both classes, and a batch holding both kinds is one dependency that reaches it.
+TEST(IndexedDraw, AnIndexRangeIsItsOwnKindAndOnlyItsUploadReachesTheIndexFetch) {
+    using namespace detail;
+    const Dep before{kStageCopy, kAccCopyWrite, kStagesAll, kAccDevice & ~kAccWrites};
+    const Dep widened{kStageCopy, kAccCopyWrite, kStagesAll | kStageIndex, (kAccDevice & ~kAccWrites) | kAccIndexRead};
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        Fixture f(c);
+        auto bytes = f.d().allocate(f.d().residentBudget(), 256, "bytes");
+        auto index = f.d().allocate(f.d().residentBudget(), 256, "index", {}, ResidentUsage::Index);
+        EXPECT_EQ(bytes->usage(), ResidentUsage::Bytes);
+        EXPECT_EQ(index->usage(), ResidentUsage::Index);
+        EXPECT_EQ(f.t->usageOf(*bytes), ResidentUsage::Bytes);
+        EXPECT_EQ(f.t->usageOf(*index), ResidentUsage::Index);
+        EXPECT_NE(bytes->location().buffer, index->location().buffer);
+        const auto uploadDep = [&](std::initializer_list<std::shared_ptr<ResidentRange>> ranges) {
+            for (const auto& r : ranges) {
+                auto st = f.d().stage(r);
+                EXPECT_TRUE(st->commit());
+            }
+            const Serial s = f.d().flushUploads();
+            auto rec = f.t->submission(s);
+            EXPECT_TRUE(rec);
+            std::vector<Dep> deps;
+            for (const Command& x : rec->head)
+                if (x.kind == Command::Barrier) deps.push_back(x.barrier.dep);
+            f.t->completeAll();
+            EXPECT_EQ(deps.size(), 1u);
+            return deps.empty() ? Dep{} : deps[0];
+        };
+        EXPECT_EQ(uploadDep({bytes}), before) << className(c) << ": a Bytes range's upload changed";
+        EXPECT_EQ(uploadDep({index}), widened) << className(c);
+        auto b2 = f.d().allocate(f.d().residentBudget(), 256, "bytes 2");
+        auto i2 = f.d().allocate(f.d().residentBudget(), 256, "index 2", {}, ResidentUsage::Index);
+        EXPECT_EQ(uploadDep({b2, i2}), widened) << className(c) << ": one batch, one dependency";
+        // A texture is Bytes; a refused range reads back what it was asked as.
+        TextureDesc td;
+        td.format = Format::R8Unorm, td.width = td.height = 4, td.usage = kTexSampled;
+        EXPECT_EQ(f.d().allocateTexture(f.d().residentBudget(), td, "t")->usage(), ResidentUsage::Bytes);
+        EXPECT_EQ(f.d().allocate(f.d().residentBudget(), 0, "none", {}, ResidentUsage::Index)->usage(), ResidentUsage::Index);
+    }
+}
+
+// On the transfer queue: the next main-queue submission's wait names the index fetch only when a copy it waits for went
+// into an Index range; a wait for Bytes ranges' copies names every stage as before.
+TEST(IndexedDraw, ATransferWaitNamesTheIndexFetchOnlyForAnIndexRangesCopy) {
+    DeviceOptions o;
+    o.transferQueue = true;
+    o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = 64 * KiB;
+    DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+    facts.transferQueue = true;
+    Fixture f;
+    f.t = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+    const auto waitStages = [&](ResidentUsage u) {
+        auto range = f.d().allocate(f.d().residentBudget(), 256, "r", {}, u);
+        auto st = f.d().stage(range);
+        EXPECT_TRUE(st->commit());
+        Builder g;
+        g.compute({{g.scratch(), W, kStageCompute}});
+        auto r = f.record(f.admit(), g.build());
+        EXPECT_TRUE(r->pin(range).ok());
+        const Serial s = f.submitAll(r);
+        auto rec = f.t->submission(s);
+        EXPECT_TRUE(rec && rec->waits.size() == 1u);
+        const uint32_t stages = rec && !rec->waits.empty() ? rec->waits[0].stages : 0u;
+        f.t->completeAll();
+        return stages;
+    };
+    EXPECT_EQ(waitStages(ResidentUsage::Bytes), detail::kStagesAll);
+    EXPECT_EQ(waitStages(ResidentUsage::Index), detail::kStagesAll | kStageIndex);
+    EXPECT_EQ(waitStages(ResidentUsage::Bytes), detail::kStagesAll) << "the index stage outlived its wait";
+}
+
+// A range retired on a frame's path is kept for the next range of its size and kind only: a Bytes range never takes an
+// Index range's buffer (whose usage it would then carry), nor the other way round.
+TEST(IndexedDraw, AKeptRangeIsTakenOnlyByARangeOfItsOwnKind) {
+    Fixture f;
+    auto frame = f.admit();  // a frame in flight: a retired range is kept, not freed
+    {
+        auto index = f.d().allocate(f.d().residentBudget(), 512, "index", {}, ResidentUsage::Index);
+        ASSERT_EQ(index->state(), RangeState::Allocated);
+    }
+    const uint64_t made = f.t->allocationsMade();
+    auto bytes = f.d().allocate(f.d().residentBudget(), 512, "bytes");
+    EXPECT_EQ(f.t->allocationsMade(), made + 1) << "a Bytes range took an Index range's buffer";
+    EXPECT_EQ(f.t->usageOf(*bytes), ResidentUsage::Bytes);
+    auto again = f.d().allocate(f.d().residentBudget(), 512, "index again", {}, ResidentUsage::Index);
+    EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the kept Index buffer was not reused";
+    EXPECT_EQ(f.t->usageOf(*again), ResidentUsage::Index);
+    frame->release();
+}
+
+// A retired range's buffer comes back to the next Index range of its size, so a Pin another recording took of the
+// retired range names a buffer this recording pinned: it is refused all the same, by the recording it names.
+TEST(IndexedDraw, AnOldPinOfAKeptBufferIsNotThisRecordingsPin) {
+    Fixture f;
+    auto pipe = indexedPipeline(f);
+    ASSERT_TRUE(pipe);
+    auto frame = f.admit();  // a frame in flight: a retired range is kept, not freed
+    Pin old;
+    uint64_t buffer = 0;
+    {
+        auto first = mappedRange(f, 256, ResidentUsage::Index, "first");
+        IndexedPass a = openIndexedPass(f);
+        ASSERT_TRUE(a.e);
+        old = a.r->pin(first);
+        ASSERT_TRUE(old.ok());
+        EXPECT_NE(old.owner, 0u);
+        buffer = first->location().buffer;
+        a.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(old), 3);
+        a.e->end();
+        ASSERT_TRUE(a.r->list(0)->end()) << a.r->refusal();
+        EXPECT_NE(f.submitAll(a.r), 0u);
+        f.t->completeAll();
+    }
+    auto second = mappedRange(f, 256, ResidentUsage::Index, "second");
+    ASSERT_EQ(second->location().buffer, buffer) << "the kept buffer did not come back";
+    IndexedPass b = openIndexedPass(f);
+    ASSERT_TRUE(b.e);
+    ASSERT_TRUE(b.r->pin(second).ok());
+    const uint64_t errors = f.d().errorCount();
+    b.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(old), 3);
+    EXPECT_EQ(b.r->state(), RecordingState::Refused);
+    EXPECT_NE(b.r->refusal().find("not one this recording took"), std::string::npos) << b.r->refusal();
+    EXPECT_EQ(f.d().errorCount(), errors + 1);
+    EXPECT_EQ(f.t->indexedDraws().size(), 1u) << "the old pin drew the kept buffer's new range";
+    frame->release();
+}
+
+// Two devices that allocate and record alike give a buffer the same handle, and their recordings the same id: one's pin
+// passed to the other's recording names a buffer that recording pinned. It is refused all the same (Pin::owner is
+// unique in the process).
+TEST(IndexedDraw, AnotherDevicesPinOfTheSameHandleIsNotThisRecordingsPin) {
+    Fixture fx, fy;
+    auto px = indexedPipeline(fx), py = indexedPipeline(fy);
+    ASSERT_TRUE(px && py);
+    auto rx = mappedRange(fx, 256, ResidentUsage::Index, "x's");
+    auto ry = mappedRange(fy, 256, ResidentUsage::Index, "y's");
+    IndexedPass x = openIndexedPass(fx), y = openIndexedPass(fy);
+    ASSERT_TRUE(x.e && y.e);
+    const Pin xs = x.r->pin(rx), ys = y.r->pin(ry);
+    ASSERT_TRUE(xs.ok() && ys.ok());
+    ASSERT_EQ(xs.location.buffer, ys.location.buffer) << "the two devices' handles differ: the case shows nothing";
+    ASSERT_EQ(x.r->id(), y.r->id()) << "the two recordings' ids differ: the case shows nothing";
+    EXPECT_NE(xs.owner, ys.owner);
+    const uint64_t errors = fy.d().errorCount();
+    y.e->drawIndexed(py.get(), nullptr, 0, IndexSource::pinned(xs), 3);
+    EXPECT_EQ(y.r->state(), RecordingState::Refused);
+    EXPECT_NE(y.r->refusal().find("not one this recording took"), std::string::npos) << y.r->refusal();
+    EXPECT_EQ(fy.d().errorCount(), errors + 1);
+    EXPECT_TRUE(fy.t->indexedDraws().empty()) << "x's pin drew y's range";
+    x.e->drawIndexed(px.get(), nullptr, 0, IndexSource::pinned(xs), 3);  // its own recording's: drawn
+    EXPECT_EQ(fx.t->indexedDraws().size(), 1u) << x.r->refusal();
+}
+
+// The draw reaches the backend with the range the recording pinned, found by the Pin's buffer: its address and extent
+// are the range's own, whatever the Pin's other fields say. Zero indices or instances record nothing and refuse nothing.
+TEST(IndexedDraw, TheBackendGetsThePinnedRangesBufferAddressAndExtent) {
+    Fixture f;
+    auto pipe = indexedPipeline(f);
+    ASSERT_TRUE(pipe);
+    auto range = mappedRange(f, 256, ResidentUsage::Index, "mesh");
+    IndexedPass x = openIndexedPass(f);
+    ASSERT_TRUE(x.e);
+    Pin pin = x.r->pin(range);
+    ASSERT_TRUE(pin.ok());
+    Pin forged = pin;
+    forged.address += 4096;  // the layer reads the range, not this
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(forged, 64), 48, 2);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin, 0), 0);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin, 0), 3, 0);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin, 252), 1);  // the range's last index
+    x.e->end();
+    ASSERT_TRUE(x.r->list(0)->end()) << x.r->refusal();
+    EXPECT_EQ(x.r->state(), RecordingState::Recording) << x.r->refusal();
+    const auto draws = f.t->indexedDraws();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws[0].recording, x.r->id());
+    EXPECT_EQ(draws[0].pass, 0u);
+    EXPECT_EQ(draws[0].buffer, range->location().buffer);
+    EXPECT_EQ(draws[0].address, pin.address);
+    EXPECT_EQ(draws[0].bytes, 256u);
+    EXPECT_EQ(draws[0].offset, 64u);
+    EXPECT_EQ(draws[0].count, 48u);
+    EXPECT_EQ(draws[0].instances, 2u);
+    EXPECT_EQ(draws[1].offset, 252u);
+    EXPECT_EQ(draws[1].count, 1u);
+    EXPECT_NE(f.submitAll(x.r), 0u);
+    f.t->completeAll();  // before `pipe` goes: it outlives the recording that drew with it (gpu.h, Pipeline)
+    EXPECT_EQ(f.d().errorCount(), 0u);
+}
+
+// Each refusal names its cause, counts one error, and refuses the recording.
+TEST(IndexedDraw, EachRefusalNamesItsCause) {
+    struct Case {
+        const char* what;
+        std::function<void(Fixture&, PassEncoder*, Recording&, Pipeline*)> draw;
+        uint32_t flags = kPassIndexPinned;
+        bool compute = false;
+    };
+    const auto pinned = [](Fixture& f, Recording& r, ResidentUsage u, uint64_t bytes = 256) {
+        return r.pin(mappedRange(f, bytes, u, "mesh"));
+    };
+    const std::vector<Case> cases = {
+        {"not a Render pass",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index)), 3);
+         },
+         kPassIndexPinned, true},
+        {"not built",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             IndexSource s = IndexSource::pinned(pinned(f, r, ResidentUsage::Index));
+             s.kind = IndexSource::Kind::Slot;
+             e->drawIndexed(p, nullptr, 0, s, 3);
+         }},
+        {"not flagged kPassIndexPinned",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index)), 3);
+         },
+         0},
+        {"not one this recording took",
+         [&](Fixture& f, PassEncoder* e, Recording&, Pipeline* p) {
+             Builder b;
+             b.compute({{b.scratch(), W, kStageCompute}});
+             auto other = f.d().record(f.admit(), b.build());
+             const Pin pin = other->pin(mappedRange(f, 256, ResidentUsage::Index, "other's"));
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pin), 3);
+         }},
+        {"was not allocated ResidentUsage::Index",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Bytes)), 3);
+         }},
+        {"is not a multiple of 4",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index), 2), 3);
+         }},
+        {"run past range",  // the offset past the range's end
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index), 260), 0);
+         }},
+        {"run past range",  // one index too many
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index), 4), 64);
+         }},
+        {"run past range",  // a count whose bytes overflow 32 bits
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index)), 0x40000001u);
+         }},
+    };
+    for (const Case& c : cases) {
+        Fixture f;
+        auto pipe = indexedPipeline(f);
+        ASSERT_TRUE(pipe);
+        Builder b;
+        if (c.compute) b.compute({{b.scratch(), W, kStageCompute}});
+        else b.render({{b.texture(), W, kStageColorTarget}}, c.flags);
+        auto r = f.d().record(f.admit(), b.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        PassEncoder* e = c.compute ? r->list(0)->compute(0) : r->list(0)->render(0, std::array{Attachment{.use = 0}});
+        ASSERT_TRUE(e) << r->refusal();
+        const uint64_t errors = f.d().errorCount();
+        c.draw(f, e, *r, pipe.get());
+        EXPECT_EQ(r->state(), RecordingState::Refused) << c.what;
+        EXPECT_NE(r->refusal().find("drawIndexed"), std::string::npos) << r->refusal();
+        EXPECT_NE(r->refusal().find(c.what), std::string::npos) << r->refusal();
+        EXPECT_EQ(f.d().errorCount(), errors + 1) << c.what;
+        EXPECT_TRUE(f.t->indexedDraws().empty()) << c.what;
+        e->end();
+    }
+}
+
+// The index buffer is a name the list holds (the lifetime rule): retired and let go by its owner while the draw's
+// submission is in flight, the range's memory stays until the recording's last segment completes, and goes after.
+TEST(IndexedDraw, TheIndexBufferOutlivesItsOwnersHandleUntilTheDrawCompletes) {
+    Fixture f;
+    auto pipe = indexedPipeline(f);
+    IndexedPass x = openIndexedPass(f);
+    ASSERT_TRUE(x.e);
+    auto range = mappedRange(f, 256, ResidentUsage::Index, "mesh");
+    const Pin pin = x.r->pin(range);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin), 6);
+    x.e->end();
+    ASSERT_TRUE(x.r->list(0)->end());
+    const Serial s = f.submitAll(x.r);
+    ASSERT_NE(s, 0u);
+    x.frame->release();
+    const uint64_t live = f.t->liveAllocations();
+    range->retire();
+    range.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->liveAllocations(), live) << "the index buffer went while its draw was in flight";
+    f.t->completeAll();
+    x.r.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
 }
 
 }  // namespace

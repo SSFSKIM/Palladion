@@ -1,0 +1,90 @@
+// C12 N5, X2. Values shared by the executors; no allocator layout or
+// addresses in the identity. One index entry per frame tile, row-major.
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace palladion::render::coverage2d {
+
+constexpr uint32_t kVersion = 2;
+constexpr int kTile = 16;
+constexpr int kGridBits = 10;
+constexpr int kGrid = 1 << kGridBits;
+constexpr int kFragments = 6;
+constexpr uint32_t kHasComplex = 1;
+constexpr uint32_t kExtensions = 2;
+constexpr uint32_t kEdged = 1u << 31;
+constexpr uint32_t kOpaqueSolid = 1u << 30;
+constexpr uint32_t kIndexMask = kOpaqueSolid - 1;
+using Key = std::array<uint32_t, 4>;
+using Record = std::span<const uint32_t>;
+
+// A tile key is for one position. Cross-position reuse needs a different
+// key. Seed by version, grid, extent, position, tolerance and sample
+// pattern, plus the post-cut entry count. Add one term per surviving entry
+// (rank, segment count, rule, corner backdrop, edged and opaque-solid flags)
+// and one per in-list segment (rank,
+// directed absolute snapped ends). Never use a draw index, paint, entity,
+// pointer, or the record itself: area and four bits don't imply a mask.
+struct Index {
+  Key key{};
+  uint32_t offset = 0, length = 0;  // words; length 0 denotes an empty tile
+  bool operator==(const Index&) const = default;
+};
+
+// Empty, or:
+//   n (u32); flags; if bit 0, eight words of complex pixels (bit 16*y+x);
+//   n words in paint order from the cut (kEdged, kOpaqueSolid, draw index);
+//   if bit 1, n extension words (0 ordinary, 1+descriptor for C2; reserved);
+//   per edged entry, eight chunk offsets LOCAL to this record (0 absent).
+// A chunk contains two successive pixel rows (low 16 covered uniformly,
+// high 16 touched), then payloads in row-major touched order. Simple:
+// coverage in 0..65536 | four point bits <<17. Complex: mask low then high.
+// Two or more edged entries require the complex block even if all bits
+// are zero. No draw-count ceiling other than representability/resources.
+struct Coverage {
+  int width, height;
+  std::span<const Index> index;
+  Record words;
+  Record tile(size_t i) const;
+};
+
+// Canonical comparison expands offsets, absent chunks and padding:
+// header through entries, then per edged entry 16 rows followed by
+// all its payloads in order. Unsupported flags and malformed records throw.
+std::vector<uint32_t> canonical(Record record);
+
+// Proof and rebasing for the same position, with the current frame's
+// directory as witness. Never copy the reference's frame-local indices.
+// An all-zero key is a tile written without one and never matches.
+// A miss returns nullopt. The returned record owns its storage.
+std::optional<std::vector<uint32_t>> rebase(Coverage reference, Coverage current, size_t tile);
+
+// Optional sidecar per requested tile. Like the record, intrinsic to
+// the child's geometry. Eight presence words and *every* locally simple
+// touched pixel's mask, low/high words in row-major order.
+struct Masks {
+  uint32_t tile;
+  Key key;
+  std::vector<uint32_t> words;
+};
+
+// One shutter step. Each word holds a low, high pair of binary16 values:
+// premultiplied encoded R,G; B,A; exact point alphas 0,1 and 2,3.
+using Y5 = std::array<uint32_t, 4>;
+struct Paint {
+  std::array<float, 4> color;
+  uint32_t entity;
+};
+struct Overlay {
+  std::vector<Y5> pixels;
+  std::vector<uint32_t> entity;
+};
+// Coverage and paints must describe the same frame (rebase before replay).
+Overlay replay(Coverage coverage, std::span<const Paint> paints);
+
+}  // namespace palladion::render::coverage2d

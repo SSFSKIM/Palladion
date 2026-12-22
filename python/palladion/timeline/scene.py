@@ -60,7 +60,7 @@ def scenes() -> list:
 class Scene:
     # The SDK's declarations and settings are part of the score. A scene subclass
     # can still carry its author's own Python state between callbacks.
-    _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "narrations", "generated")
+    _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
 
     def __setattr__(self, name, value):
         if name in self._SETTINGS:
@@ -143,6 +143,9 @@ class Scene:
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+        # Whether an unbound narration gets estimated words over silence (`--rehearse`). None:
+        # as this process's command line says; set it before `narrate`, as a caller of `run(argv)` does.
+        self.rehearse: bool | None = None
         self._tex_measurements: dict = {}  # construct runs once; its measured literals survive every hand-over
         _made.append(weakref.ref(self, _made.remove))
 
@@ -176,6 +179,13 @@ class Scene:
         if not self._lock_read:
             self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
         return self._lock_dir
+
+    def _rehearsing(self) -> bool:
+        if self.rehearse is None:
+            from palladion.narration.rehearsal import asked_for
+
+            return asked_for()
+        return bool(self.rehearse)
 
     def _lock_sources(self):
         """`(lock_dir, store)` as `_lock_dir_read()` and `blob_store` would give them, changing
@@ -788,7 +798,7 @@ class Scene:
         malformed = [d for d in self._declared if d.malformed is not None]
         if malformed:
             raise MalformedLockEntry(malformed)
-        unbound = [n for n in self.narrations if not n.bound]
+        unbound = [n for n in self.narrations if n.entry is None]
         if unbound:
             raise UnboundSpeech(unbound)
         rejected = [g for g in self.generated if g.rejected]
@@ -1019,8 +1029,7 @@ def _drop_script(new, site=None) -> None:
     of `new`) as `new`'s script takes over the reads at that play. Where a scene that played
     and was not handed over still answers reads (`plain_reads.HOOK`), its reads after this
     line answer the bases, not where its plays leave its objects: named once, at that line."""
-    import warnings
-
+    from palladion.ir.diagnostics import warn_at
     from palladion.mobject import plain_reads
 
     state = plain_reads.HOOK[0]
@@ -1043,7 +1052,7 @@ def _drop_script(new, site=None) -> None:
                f"handed over: from here, a plain read of that scene's objects answers where they are before its "
                f"timeline, not where its plays leave them, as one scene's script is read at a time. Build one scene "
                f"per script, or hand the first over (first.to_wire(), or run it) before making the next")
-    warnings.warn_explicit(ScriptDroppedWarning(message), ScriptDroppedWarning, file, line)
+    warn_at(ScriptDroppedWarning(message), file, line)
 
 
 def run_construct(scene) -> bool:

@@ -26,11 +26,6 @@
 //   writer before the clip: the property's base value (predecessor -1).
 // - Captures (captures.h): clips that need one another's captures or ends at one
 //   instant are EXPR_READ_CYCLE.
-// - A Spring's start is baked, so a start value that depends on a RuntimeInput,
-//   through any predecessor's end value or the base value, is refused
-//   (RUNTIME_INPUT_IN_BAKED_SINK). Its target is a `baked_sink` the binding-time
-//   stage checks. So is a StepClip's start (C3 AD13), with binding times taken through
-//   reads, since what it starts from may read the scene; its step is a `baked_sink`.
 // - A StepClip that solves to zero length takes no step and is refused (PACKAGE_INVALID).
 // - Structure, checked by check_tracks in the validation stage (FD3 step 2, before
 //   anything typesets or solves): every reference in range, one track per (node,

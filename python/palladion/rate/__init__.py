@@ -179,7 +179,7 @@ def wiggle(t, wiggles: float = 2):
 
 
 def _varies(v) -> bool:
-    return _is(v) and (v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+    return _is(v) and (v.has_time or v.has_param or v.has_loop)
 
 
 def squish_rate_func(func, a: float = 0.4, b: float = 0.6):

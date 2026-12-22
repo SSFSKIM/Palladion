@@ -531,6 +531,11 @@ typedef struct PldTsResults {
 int32_t pld_typeset_checked(uint32_t abi, size_t request_size, const PldTsRequest* requests, size_t count,
                             PldTsResults** out);
 
+/* Which requests of a pld_typeset_checked call that has not returned a thread is setting now, the
+ * longest running first: what a call that does not end is stuck on. `requests` is the pointer that
+ * call was given. Writes up to `cap` indices and returns how many there are. Any thread may ask. */
+size_t pld_typeset_running(const PldTsRequest* requests, uint32_t* indices, size_t cap);
+
 /* Releases an arena from pld_typeset_checked. NULL is allowed. */
 void pld_typeset_free(PldTsResults* results);
 

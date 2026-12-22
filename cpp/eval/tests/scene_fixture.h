@@ -63,7 +63,7 @@ struct Scene {
   }
   S::TimingT& t() { return *pkg->composition->timing; }
 
-  // -- nodes and inputs
+  // -- nodes
   std::uint32_t node(std::string type_name = "Circle", std::uint64_t id = 0) {
     auto n = std::make_unique<S::NodeT>();
     const auto i = std::uint32_t(pkg->composition->nodes.size());
@@ -80,13 +80,6 @@ struct Scene {
     p->id = id;
     p->value = std::move(v);
     pkg->composition->nodes[node]->properties.push_back(std::move(p));
-  }
-  E slider(std::string name) {
-    auto slot = std::make_unique<S::RuntimeInputSlotT>();
-    slot->name = std::move(name);
-    slot->max = 1;
-    pkg->runtime_inputs.push_back(std::move(slot));
-    return b.runtime_input(std::uint32_t(pkg->runtime_inputs.size() - 1));
   }
 
   // -- timing

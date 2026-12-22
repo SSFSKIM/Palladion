@@ -23,3 +23,14 @@ hosts = ["linux"]
 needs = ["build"]
 run = "PLD_LOOP_MODEL_STATES=150000000 build/release/cpp/render/loop/pld_loop_model_test"
 timeout = 240
+
+[[job]]
+# `tools/gate run n4-loop-outputs`: the output kinds' two GPU tests (S16), validated: every kind's bytes against the CPU
+# reference on every executor of the host, and the present Converter's against the kinds' on the host's own API
+# (reported, and the job fails if that comparison did not run). Run it after a change to shaders/loop, to
+# cpp/render/loop/src/outputs.cpp, to N3's unorm8 rounding functions or to the media library's Converter.
+name = "n4-loop-outputs"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/render/loop/check_outputs.sh build/release/cpp/render/loop "$PALLADION_ARTIFACTS"'
+timeout = 30

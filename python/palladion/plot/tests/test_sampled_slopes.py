@@ -159,12 +159,18 @@ def test_live_and_fixed_chords_agree_on_log_axes():
         assert _live(ax, g, x) == ax.slope_of_tangent(x, g)
 
 
-def test_a_curve_with_no_cartesian_ordinate_keeps_manims_secant():
+def test_a_polar_trace_keeps_manims_radius_secant():
     ax = P.PolarPlane() if hasattr(P, "PolarPlane") else P.Axes()
-    g = ax.plot_polar_graph(lambda th: 2 + math.cos(th))
+    g = ax.plot_polar_graph(lambda th: 2 + np.cos(th))
     x = .7
     want = math.atan2(math.cos(x + 1e-8) - math.cos(x), x + 1e-8 - x)
     assert ax.angle_of_tangent(x, g) == pytest.approx(want)
+
+
+def test_a_numbers_only_radius_secant_reads_the_sampled_radii():
+    ax = P.Axes()
+    g = ax.plot_polar_graph(lambda th: 2 + math.cos(th), theta_range=(0., 2.), samples=3)
+    assert ax.angle_of_tangent(.7, g) == pytest.approx(math.atan2(math.cos(1.) - 1., 1.))
 
 
 def test_a_slope_on_a_graph_that_varies_follows_it():
