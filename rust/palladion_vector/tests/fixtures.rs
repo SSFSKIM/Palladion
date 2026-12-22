@@ -22,7 +22,7 @@ fn committed_results_are_current() {
         let path = shape.path();
         text += &format!("{name}\t{}\t{}\t{}\n", shape.contours.len(), path.area(), path.to_svg());
     }
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/results.tsv");
+    let file = "tests/fixtures/results.tsv"; // cargo runs a test in its package's directory
     if std::env::var_os("PLD_VECTOR_REWRITE").is_some() {
         std::fs::write(file, &text).unwrap();
     }

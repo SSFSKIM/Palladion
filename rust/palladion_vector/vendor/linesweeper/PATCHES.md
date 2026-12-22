@@ -30,7 +30,8 @@ after (`rejoined_parts_give_back_the_whole`).
 
 ## Known and left
 
-On random shapes whose points are drawn from a 6 by 6 integer grid (doubled-back curves, cusps and
-tangencies in almost every one), a few in ten thousand results are wrong and about as many stop with a panic at
-`CurveOrder::entry_at`, which `combine` tries again. On 30,000 with free points, and on 5,013 pairs from
-real illustrations, none.
+On shapes with many cusps, doubled-back curves and tangencies the sweep can still lose its order, and then
+stops with a panic at `CurveOrder::entry_at` or gives a wrong result. `combine` checks every result and tries
+again (`src/shape/check.rs`). On 40,000 operations over random shapes, half of them with every point on a 6 by 6
+integer grid, the check refused 31 first attempts and none of its other results was wrong; with the retries,
+120,000 operations gave no wrong result and no error.

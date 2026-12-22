@@ -1,5 +1,6 @@
 //! Operations on filled shapes whose results are curves, not polygons.
 mod boolean;
+mod check;
 
 pub use boolean::{Op, combine};
 
@@ -77,7 +78,7 @@ pub enum ShapeError {
     NotFinite,
     /// A path has a segment before its first move.
     NoMove,
-    /// The curve library failed on this input; the message is its own.
+    /// `SHAPE_OP_FAILED` (cpp/ir/diagnostics/c2.toml): no attempt gave a result that holds up against the operands; the message is the last one's.
     Internal(String),
 }
 
@@ -86,14 +87,14 @@ impl std::fmt::Display for ShapeError {
         match self {
             ShapeError::NotFinite => f.write_str("a coordinate or parameter is not finite"),
             ShapeError::NoMove => f.write_str("a path draws before its first move"),
-            ShapeError::Internal(m) => write!(f, "the curve library failed: {m}"),
+            ShapeError::Internal(m) => write!(f, "SHAPE_OP_FAILED: these shapes could not be combined ({m}); move or simplify one of them slightly"),
         }
     }
 }
 
 impl std::error::Error for ShapeError {}
 
-fn check(path: &BezPath) -> Result<(), ShapeError> {
+fn check_path(path: &BezPath) -> Result<(), ShapeError> {
     if !path.is_finite() {
         return Err(ShapeError::NotFinite);
     }

@@ -7,17 +7,19 @@
 //! - Coincident curved boundaries leave contours of almost no width, and crossings leave edges of
 //!   almost no length. A fill hides both and a stroke draws them, so both are removed.
 //! - Points come from arithmetic and square roots alone, so every host computes the same bits.
-//! - A panic in the crate is tried again at a looser tolerance, then comes back as an error.
+//! - Every result is checked against the operands (`check.rs`). One that is wrong, or a panic in the
+//!   crate, is tried again in another direction and at a looser tolerance, then comes back as an error.
 use std::cell::RefCell;
 use std::ops::{Add, AddAssign};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Once;
 
-use kurbo::{Affine, BezPath, ParamCurve, ParamCurveNearest, PathEl, PathSeg, Point, Rect, Shape as _};
+use kurbo::{Affine, BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathEl, PathSeg, Point, Rect, Shape as _, Vec2};
 use linesweeper::topology::{Topology, WindingNumber};
 use smallvec::SmallVec;
 
-use super::{Contour, Region, Shape, ShapeError, check};
+use super::check::{Crossings, holds};
+use super::{Contour, Region, Shape, ShapeError, check_path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -33,16 +35,27 @@ pub enum Op {
 
 /// The sweep's tolerance, of the operands' extent.
 const SWEEP: f64 = 1e-10;
-/// A contour narrower than this (twice its area over its length), of the extent, is removed, and an
-/// edge shorter than `EDGE` is collapsed. A shape as wide as a 4K frame has 0.04 px at `WIDTH`.
+/// A contour nowhere wider than this, of the extent, may be a sliver (`sliver`), and an edge shorter
+/// than `EDGE` is collapsed. A shape as wide as a 4K frame has 0.04 px at `WIDTH`.
 const WIDTH: f64 = 1e-5;
 const EDGE: f64 = 1e-8;
+
+/// Swaps x and y, exactly: the sweep then runs across the shapes instead of down them.
+const TRANSPOSE: Affine = Affine::new([0.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+const WRONG: &str = "the result does not match the shapes it came from";
+
+/// A contour as the sweep gives it.
+struct Found {
+    path: BezPath,
+    parent: Option<usize>,
+    outer: bool,
+}
 
 /// Combines `operands`. No operand, or an operation nothing satisfies, gives an empty shape.
 pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
     let mut paths = Vec::with_capacity(operands.len());
     for r in operands {
-        check(&r.path)?;
+        check_path(&r.path)?;
         paths.push(closed(&r.path));
     }
     let bounds = paths.iter().filter(|p| !p.elements().is_empty()).map(|p| p.control_box()).reduce(|a, b| a.union(b));
@@ -63,29 +76,50 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
     }
     // Far from the origin float64 itself is coarser than SWEEP.
     let far = reach * scale * f64::EPSILON * 64.0;
-    let sweep = |tolerance: f64| {
+    let inside = |winding: &dyn Fn(usize) -> i32| {
+        let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(winding(i)));
+        match op {
+            Op::Union => within.any(|x| x),
+            Op::Intersect => within.all(|x| x),
+            Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
+            Op::Xor => within.filter(|&x| x).count() % 2 == 1,
+        }
+    };
+    let crossings: Vec<Crossings> = paths.iter().map(Crossings::of).collect();
+    let attempt = |tolerance: f64, turned: bool| {
         guarded(|| {
-            let tagged = paths.iter().enumerate().map(|(i, p)| (p, i as u32));
-            let topology = Topology::<Windings>::from_paths(tagged, tolerance.max(far)).map_err(|e| format!("{e:?}"))?;
-            let inside = |w: &Windings| {
-                let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(w.of(i)));
-                match op {
-                    Op::Union => within.any(|x| x),
-                    Op::Intersect => within.all(|x| x),
-                    Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
-                    Op::Xor => within.filter(|&x| x).count() % 2 == 1,
-                }
+            let sideways: Vec<BezPath>;
+            let swept = if turned {
+                sideways = paths.iter().map(|p| TRANSPOSE * p).collect();
+                &sideways
+            } else {
+                &paths
             };
-            let contours = topology.contours(inside);
-            let swept = contours.contours().map(|c| (c.path.clone(), c.parent.map(|p| p.0))).collect();
-            let mut shape = clean(swept, WIDTH.max(far * 16.0), EDGE.max(far * 16.0));
+            let tagged = swept.iter().enumerate().map(|(i, p)| (p, i as u32));
+            let topology = Topology::<Windings>::from_paths(tagged, tolerance.max(far)).map_err(|e| format!("{e:?}"))?;
+            let contours = topology.contours(|w| inside(&|i| w.of(i)));
+            let found = contours.contours().map(|c| {
+                let path = if turned { TRANSPOSE * c.path.reverse_subpaths() } else { c.path.clone() };
+                Found { path, parent: c.parent.map(|p| p.0), outer: c.outer }
+            });
+            let mut shape = clean(found.collect(), WIDTH.max(far * 16.0), EDGE.max(far * 16.0));
             order(&mut shape, &paths);
+            // Far from the origin the points beside an edge are lost in rounding, and nothing is checked.
+            if far < 1e-9 && !holds(&crossings, &paths, &shape.path(), |w| inside(&|i| w[i])) {
+                return Err(WRONG.into());
+            }
             Ok(shape)
         })
     };
-    // On shapes full of cusps and doubled-back curves the sweep can lose its order and stop, about one
-    // in a thousand of those; at another tolerance it seldom does.
-    let mut shape = sweep(SWEEP).or_else(|_| sweep(SWEEP * 10.0)).or_else(|_| sweep(SWEEP * 100.0))?;
+    // A sweep that loses its order at one tolerance or in one direction seldom does in the next.
+    let mut result = attempt(SWEEP, false);
+    for (tolerance, turned) in [(SWEEP, true), (SWEEP * 10.0, false), (SWEEP * 10.0, true), (SWEEP * 100.0, false)] {
+        if result.is_ok() {
+            break;
+        }
+        result = attempt(tolerance, turned);
+    }
+    let mut shape = result?;
     for c in &mut shape.contours {
         c.path.apply_affine(Affine::scale(1.0 / scale));
     }
@@ -134,45 +168,52 @@ fn closed(path: &BezPath) -> BezPath {
     out
 }
 
-/// Drops contours without width and edges without length, and rebuilds the nesting without them.
-fn clean(swept: Vec<(BezPath, Option<usize>)>, width: f64, edge: f64) -> Shape {
-    let kept: Vec<Option<BezPath>> = swept
-        .iter()
-        .map(|(path, _)| {
-            let path = collapse(path, edge);
-            let solid = 2.0 * path.area().abs() > width * polygon_length(&path);
-            solid.then_some(path)
-        })
-        .collect();
-    let mut index = vec![None; kept.len()];
-    let mut n = 0;
-    for (i, k) in kept.iter().enumerate() {
-        if k.is_some() {
-            index[i] = Some(n);
-            n += 1;
+/// Drops slivers and edges without length. A sliver encloses nothing with width, so no contour that is
+/// kept can have lain inside one, and the nesting stays as the sweep found it.
+fn clean(swept: Vec<Found>, width: f64, edge: f64) -> Shape {
+    let mut index = Vec::with_capacity(swept.len());
+    let mut contours: Vec<Contour> = Vec::with_capacity(swept.len());
+    for f in &swept {
+        let path = collapse(&f.path, edge);
+        if path.elements().is_empty() || sliver(&path, width) {
+            index.push(None);
+            continue;
         }
+        index.push(Some(contours.len()));
+        contours.push(Contour { path, parent: f.parent, hole: !f.outer });
     }
-    let ancestor = |i: usize| {
-        let mut p = swept[i].1;
-        while let Some(q) = p.filter(|&q| index[q].is_none()) {
-            p = swept[q].1;
+    for c in &mut contours {
+        while let Some(p) = c.parent {
+            if index[p].is_some() {
+                break;
+            }
+            c.parent = swept[p].parent;
         }
-        p.and_then(|q| index[q])
-    };
-    let parents: Vec<_> = (0..kept.len()).map(ancestor).collect();
-    let mut contours = Vec::with_capacity(n);
-    for (path, parent) in kept.into_iter().zip(parents) {
-        let Some(path) = path else { continue };
-        let hole = path.area() < 0.0;
-        contours.push(Contour { path, parent, hole });
+        c.parent = c.parent.and_then(|p| index[p]);
     }
     Shape { contours }
 }
 
-/// The length of a path's control polygon: at least the path's, and close to it for a sliver. (kurbo's
-/// own arc length is NaN for a quadratic whose control point is one of its ends.)
-fn polygon_length(path: &BezPath) -> f64 {
-    path.segments().map(|s| seg_points(&s).windows(2).map(|w| w[0].distance(w[1])).sum::<f64>()).sum()
+/// Whether a contour is nowhere as wide as `width`, nor as a ten-thousandth of its own size: what two
+/// boundaries leave that should coincide. A shape that is small beside the others is not one, nor is a
+/// long tail with something at its end.
+fn sliver(path: &BezPath, width: f64) -> bool {
+    let size = path.control_box();
+    let width = width.min(1e-4 * size.width().max(size.height()));
+    // A point that far in from an edge is outside, wherever it is taken.
+    let around = Crossings::of(path);
+    let side = area(path).signum();
+    path.segments().flat_map(|s| [0.25, 0.5, 0.75].map(|t| (s.to_cubic(), t))).all(|(c, t)| {
+        let v = c.deriv().eval(t).to_vec2();
+        let speed = v.dot(v).sqrt();
+        speed == 0.0 || around.count(c.eval(t) + Vec2::new(-v.y, v.x) * (side * width / speed)) == 0
+    })
+}
+
+/// The signed area, summed from the path's own start: far from the origin the plain sum loses it.
+fn area(path: &BezPath) -> f64 {
+    let Some(PathEl::MoveTo(from)) = path.elements().first() else { return 0.0 };
+    (Affine::translate(-from.to_vec2()) * path).area()
 }
 
 /// `path` (one closed contour) without edges shorter than `edge`: the edge before one ends where it ended.
@@ -231,28 +272,37 @@ fn set_end(seg: &mut PathSeg, end: Point) {
 /// Orders contours, and turns each to start, by the first input curve it runs along (`Shape`).
 fn order(shape: &mut Shape, operands: &[BezPath]) {
     struct Source {
-        seg: PathSeg,
+        seg: CubicBez,
         near: Rect,
     }
     const ON: f64 = 1e-5;
     let sources: Vec<Source> = operands
         .iter()
         .flat_map(|p| p.segments())
-        .map(|seg| Source { seg, near: seg.bounding_box().inflate(ON, ON) })
+        .map(|seg| Source { near: seg.bounding_box().inflate(ON, ON), seg: seg.to_cubic() })
         .collect();
-    // The first curve an edge runs along, and where on it, so that two edges of one curve keep its order.
+    // The curve an edge runs along is the nearest one, and the first of those equally near; and where on
+    // it, so that two edges of one curve keep its order.
     let source = |edge: &PathSeg| {
         let probes = [0.25, 0.5, 0.75].map(|t| edge.eval(t));
-        let along = |s: &Source| {
-            probes.iter().all(|&p| s.near.contains(p) && s.seg.nearest(p, 1e-9).distance_sq <= ON * ON)
-        };
-        sources.iter().position(along).map(|i| (i, sources[i].seg.nearest(probes[1], 1e-9).t))
+        let mut best = (f64::MAX, usize::MAX, 0.0);
+        for (i, s) in sources.iter().enumerate() {
+            if !probes.iter().all(|&p| s.near.contains(p)) {
+                continue;
+            }
+            let on = probes.map(|p| nearest(&s.seg, p));
+            let apart = on.iter().fold(0.0, |m: f64, n| m.max(n.1));
+            if apart <= ON && apart < best.0 - 1e-8 {
+                best = (apart, i, on[1].0);
+            }
+        }
+        (best.1, best.2)
     };
     let by_key = |a: &(usize, f64), b: &(usize, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1));
     let mut keyed: Vec<((usize, f64), usize)> = Vec::with_capacity(shape.contours.len());
     for (at, c) in shape.contours.iter_mut().enumerate() {
         let mut segs: Vec<PathSeg> = c.path.segments().collect();
-        let keys = segs.iter().map(|s| source(s).unwrap_or((usize::MAX, 0.0)));
+        let keys = segs.iter().map(source);
         let (key, first) = keys.zip(0..).min_by(|a, b| by_key(&a.0, &b.0)).unwrap();
         segs.rotate_left(first);
         c.path = loop_path(&segs);
@@ -268,6 +318,22 @@ fn order(shape: &mut Shape, operands: &[BezPath]) {
     for c in &mut shape.contours {
         c.parent = c.parent.map(|p| place[p]);
     }
+}
+
+/// The parameter of the point of `c` nearest to `q`, and how far it is. (kurbo's own goes through cosines,
+/// whose last bits differ between hosts.)
+fn nearest(c: &CubicBez, q: Point) -> (f64, f64) {
+    let far = |t: f64| (c.eval(t) - q).hypot2();
+    const STEPS: usize = 16;
+    let at = |i: usize| i as f64 / STEPS as f64;
+    let i = (0..=STEPS).min_by(|&a, &b| far(at(a)).total_cmp(&far(at(b)))).unwrap();
+    let (mut lo, mut hi) = (at(i.saturating_sub(1)), at((i + 1).min(STEPS)));
+    for _ in 0..40 {
+        let third = (hi - lo) / 3.0;
+        if far(lo + third) <= far(hi - third) { hi -= third } else { lo += third }
+    }
+    let t = 0.5 * (lo + hi);
+    (t, far(t).sqrt())
 }
 
 /// Winding numbers by operand; an operand past the end has 0. Trailing zeros are never stored, so

@@ -1,18 +1,16 @@
-# rust/palladion_vector/ — owner C2: shape operations on curves (and SVG import, as it lands). Nothing
-# links the static library yet; when the daemon needs this crate, palladion_typeset depends on it and
-# exports it, so that no binary links two Rust static libraries.
-if(APPLE)
-  set(_native "")
-else()
-  set(_native pthread dl m)
-endif()
-pld_rust_staticlib(pld_vector
-  MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-  CRATE palladion_vector
-  INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}"
-  NATIVE_LIBS ${_native}
-  TESTS)
-# Release only, as palladion_typeset's: built with the library, so that ctest only runs them.
+# rust/palladion_vector/ — owner C2: shape operations on curves (and SVG import, as it lands). A Rust
+# library and the tool pld-vector; no C++ links it yet (Cargo.toml says how the daemon will).
+#
+# Its own cargo commands and target directory: pld_rust_staticlib keeps one crate's prebuilt state in
+# build/<preset>/cargo, and a second crate there would remove palladion_typeset's files.
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-  pld_rust_test(pld_vector_rust_tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml")
+  find_program(PALLADION_CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
+  set(_cargo "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-vector"
+    "${PALLADION_CARGO}" test --quiet --locked --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml")
+  add_custom_target(pld_vector ALL
+    COMMAND ${_cargo} --no-run
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "cargo test --no-run palladion_vector"
+    VERBATIM)
+  add_test(NAME pld_vector_rust_tests COMMAND ${_cargo} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
