@@ -28,6 +28,8 @@
 #include "store.h"
 #include "tail_control.h"
 #include "tail_meter.h"
+#include "build_trial.h"
+#include "batch_probe.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
@@ -485,6 +487,8 @@ struct Cycle {
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
+  PoolLimits::Records forecast{};
+  char build_arm = 0;  // private list-build controls A–F
 };
 
 A node_capacity(const Work& w) {
@@ -871,7 +875,26 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
-  if (cycle.fail != UINT32_MAX) {
+  if (cycle.build_arm) {
+    ASSERT_EQ(d.deviceClass(), gpu::DeviceClass::VulkanCore);
+    ASSERT_EQ(cycle.tail, tail_control::Trial::Off);
+    ASSERT_EQ(counts, CountLinks::Granted);
+    if (!trace) {
+      ASSERT_GT(d.facts().subgroupSize, 0u);
+      ASSERT_LE(d.facts().subgroupSize, 32u);
+      if (d.facts().executor == gpu::Executor::Hardware) ASSERT_EQ(d.facts().adapter, "NVIDIA L4");
+    }
+    if (cycle.build_arm >= 'C') {
+      ASSERT_TRUE(cycle.capacity_only && (cycle.meter || d.facts().executor == gpu::Executor::Cpu));
+    }
+    Registry source = r;
+    if (cycle.fail != UINT32_MAX) {
+      ASSERT_NO_FATAL_FAILURE(register_short_view(source, cycle.fail, storage));
+    } else {
+      register_view3d(source, storage);
+    }
+    build_trial::install(r, source, cycle.build_arm);
+  } else if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
   } else if (cycle.previous && !cycle.history->size()) {
@@ -902,7 +925,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto& s = *preset->settings;
   // Trace exercises the same roots and counters without allocating a
   // multi-gigabyte host frame. Only native runs supply 4K demand.
-  const bool large = (cycle.capacity_only || cycle.capture_large) && !trace;
+  const bool large = (cycle.capacity_only || cycle.capture_large) && !trace &&
+                     !(cycle.build_arm && d.facts().executor == gpu::Executor::Cpu);
   const bool compact_trace = cycle.capture_large || cycle.region_pair;
   s.output_width = large ? 3840 : compact_trace ? 256 : width;
   s.output_height = large ? 2160 : compact_trace ? 144 : height;
@@ -941,6 +965,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   std::string impl = view_implementation(d.deviceClass(), counts);
+  if (cycle.build_arm) impl = build_trial::id(cycle.build_arm);
   if (cycle.plane_proxy) impl += ".plane";
   if (cycle.poison) impl += ".poison";
   if (cycle.tail == tail_control::Trial::Parallel) impl += ".parallel32";
@@ -953,6 +978,13 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // deduplication, not the visible layer count.
   capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 16'384);
   capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 512);
+  if (cycle.forecast[0]) {
+    ASSERT_TRUE(cycle.history && !cycle.history->size());
+    U i = 0;
+    for (auto role : {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"}) {
+      if (const A n = cycle.forecast[i++]) cycle.history->learn({"engine.view3d", impl, role, resolved->key}, n);
+    }
+  }
   regions::Producers data;
   {
     regions::WorkerScope scope(nullptr, &shapes);
@@ -1024,6 +1056,11 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.tail != tail_control::Trial::Off) {
     ASSERT_FALSE(u.judged.empty());
     for (const auto& j : u.judged) ASSERT_EQ(inst.instance->works.at(j.work).implementation, impl);
+  }
+  if (cycle.build_arm) {
+    ASSERT_FALSE(u.judged.empty());
+    for (const auto& j : u.judged)
+      ASSERT_TRUE(inst.instance->works.at(j.work).implementation.ends_with(std::string(".build") + cycle.build_arm));
   }
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
   {
@@ -2065,6 +2102,42 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, false); }
 void check_large_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, true); }
 
+// A and B are complete renderers. Validate both the retry and every
+// accepted word, not the order in which atomics allocated their links.
+void check_build(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  if (trace && d.deviceClass() != gpu::DeviceClass::VulkanCore) return;
+  if (!trace) ASSERT_NO_FATAL_FAILURE(build_trial::probe(d));
+  const perf::w3d::Workload scene({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  for (bool large : {false, true}) {
+    if (large && !trace && d.facts().executor != gpu::Executor::Hardware) continue;
+    ir::Diagnostics diagnostics;
+    auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, large ? 317 : 17), diagnostics);
+    ASSERT_TRUE(desc);
+    Result reference;
+    for (char arm : {'A', 'B'}) {
+      LocalCapacityTable history;
+      Result r;
+      Cycle c{.enabled = true, .fail = large ? UINT32_MAX : 3u, .history = large ? &history : nullptr,
+              .position = trace && !large ? UINT32_MAX : 0u, .compare_policy = true, .candidate = true,
+              .early_test = true, .capture_large = large, .restrict_views = true, .build_arm = arm};
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r,
+                                        Fold::Swept, Arithmetic::Pinned, false, false, c));
+      ASSERT_GT(r.attempts, 1u);
+      ASSERT_EQ(r.work.restricted_views, (steps - 2) * r.attempts);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(r));
+      if (arm == 'A') reference = std::move(r);
+      else {
+        ASSERT_EQ(reference.accepted, r.accepted);
+        ASSERT_EQ(reference.attempts, r.attempts);
+        if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, r));
+      }
+    }
+  }
+}
+
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -2084,7 +2157,7 @@ void validated(Control check, bool intervals = false) {
   auto options = tk::options();
   options.submissionTiming = intervals;
   if (check == check_capacity || check == check_policy || check == check_requests ||
-      check == check_large_colour || check == check_large_tail || check == region_pairs)
+      check == check_large_colour || check == check_large_tail || check == check_build || check == region_pairs)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -2239,6 +2312,154 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+// A: original allocator, B: batched. C–F are never pictures; only
+// compare their bracketed build intervals. All six have identical pools.
+void build_cost(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  if (trace && d.deviceClass() != gpu::DeviceClass::VulkanCore) return;
+  const perf::w3d::Workload scene({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  ir::Diagnostics diag;
+  const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, 317), diag);
+  ASSERT_TRUE(desc);
+  ColourAnchor anchor;
+  ASSERT_NO_FATAL_FAILURE(anchor.take(d, trace, desc, resources, cache, shapes, Fold::Swept,
+      {.enabled = true, .position = 0, .horizon = feedback_lag, .compare_policy = true,
+       .candidate = true, .early_test = true, .region_pair = true}));
+  PoolLimits::Records forecast{};
+  auto key = anchor.pool;
+  U i = 0;
+  for (auto role : {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"}) {
+    key.role = role;
+    forecast[i++] = anchor.hints.get(key).value_or(0);
+  }
+  ASSERT_GT(forecast[0], 0u);
+  A bytes = 0, pages = 0;
+  auto run = [&](char arm, tail_control::Meter* meter, A& ns) {
+    LocalCapacityTable table;
+    Result r;
+    Cycle c{.enabled = true, .history = &table, .position = 0, .capacity_only = true,
+            .compare_policy = true, .candidate = true, .early_test = true, .restrict_views = true,
+            .region_pair = true, .meter = meter, .forecast = forecast, .build_arm = arm};
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r,
+                                      Fold::Swept, Arithmetic::Pinned, false, false, c));
+    ASSERT_EQ(r.attempts, 1u);
+    ASSERT_EQ(r.work.restricted_views, steps - 2);
+    ASSERT_EQ(r.middle, anchor.r);
+    if (!bytes) {
+      bytes = r.initial_bytes;
+      pages = r.pages;
+    }
+    ASSERT_EQ(r.initial_bytes, bytes);
+    ASSERT_EQ(r.pages, pages);
+    if (arm <= 'B') {
+      ASSERT_EQ(r.entity, anchor.ids);
+      ASSERT_EQ(r.accepted, anchor.reports[1]);
+    } else if (!trace) {
+      ASSERT_EQ(r.active_pages, 0u);
+      for (U k = 0; k < steps; ++k)
+        ASSERT_EQ(r.accepted[k][0], arm == 'C' ? 0u : anchor.reports[1][k][0]);
+    }
+    if (meter) {
+      ASSERT_EQ(meter->stamps, 10 * meter->views);
+      ASSERT_TRUE(meter->ns.contains("build"));
+      ns = meter->ns.at("build");
+    } else if (!trace) {
+      ASSERT_TRUE(r.gpu.complete(1));
+      ns = r.gpu.first;
+    }
+  };
+  for (U lap = 0; lap < (trace ? 1u : 8u); ++lap) {
+    std::array<A, 2> ns{};
+    for (U arm : {lap % 2, 1 - lap % 2})
+      ASSERT_NO_FATAL_FAILURE(run(char('A' + arm), nullptr, ns[arm]));
+    if (!trace && lap >= 2)
+      std::cout << "listPair frame=317 lap=" << lap << " first=" << lap % 2
+                << " original_ns=" << ns[0] << " batch_ns=" << ns[1]
+                << " saved_ns=" << std::int64_t(ns[0]) - std::int64_t(ns[1]) << "\n";
+  }
+  // Each row sums two measured four-step windows (not a scaled
+  // sample). Rotate all six through each position, after one warm row.
+  for (U lap = 0; lap < (trace ? 1u : 7u); ++lap) {
+    std::array<A, 6> ns{};
+    for (U half = 0; half < 2; ++half) {
+      for (U offset : {0u, 1u, 5u, 2u, 4u, 3u}) {
+        const U arm = (offset + lap + 3 * half) % 6;
+        tail_control::Meter m;
+        m.first_step = half * m.views;
+        A value = 0;
+        ASSERT_NO_FATAL_FAILURE(run(char('A' + arm), &m, value));
+        ns[arm] += value;
+      }
+    }
+    if (!trace && lap) {
+      std::cout << "listBuild frame=317 lap=" << lap << " build_only=1";
+      for (U j = 0; j < ns.size(); ++j) std::cout << " " << char('A' + j) << "_ns=" << ns[j];
+      std::cout << "\n";
+    }
+  }
+}
+
+TEST(ViewControlTrace, ListCost) { traced(build_cost); }
+TEST(ViewCost, ListBuild) {
+  ASSERT_NE(std::getenv("PALLADION_MEASURE_LOCK_FILE"), nullptr);
+  ASSERT_NE(std::getenv("PALLADION_VIEW_TIMING"), nullptr);
+  auto options = tk::options();
+  ASSERT_FALSE(options.validation);
+  options.submissionTiming = true;
+  options.reclaimThread = false;
+  PLD_GPU_OPEN(d, options);
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  ASSERT_TRUE(tk::runsKernels(*d) && d->facts().timestamps);
+  ASSERT_FALSE(d->validationState().on());
+  ASSERT_NO_FATAL_FAILURE(build_cost(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(ViewControlTrace, ListBuild) { traced(check_build); }
+TEST(ViewControl, ListBuild) { validated(check_build); }
+// No timing on software. C writes no nodes. D/E/F must request exactly
+// the original nodes, but none of the controls may produce a tail read.
+TEST(ViewControlSoftware, BuildFloors) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  auto options = tk::options();
+  options.reclaimThread = false;
+  PLD_GPU_OPEN(d, options);
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  const perf::w3d::Workload scene;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
+  TestStore cache(*d);
+  ShapeCache shapes;
+  ir::Diagnostics diag;
+  const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers), diag);
+  ASSERT_TRUE(desc);
+  decltype(Result::accepted) reference{};
+  for (char arm : {'A', 'C', 'D', 'E', 'F'}) {
+    SCOPED_TRACE(arm);
+    Result r;
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, r,
+        Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .position = 0, .capacity_only = true,
+        .restrict_views = true, .build_arm = arm}));
+    ASSERT_EQ(r.width, width);
+    if (arm == 'A') {
+      ASSERT_GT(r.active_pages, 0u);
+      reference = r.accepted;
+    } else {
+      ASSERT_EQ(r.active_pages, 0u);
+      for (U k = 0; k < steps; ++k)
+        ASSERT_EQ(r.accepted[k][0], arm == 'C' ? 0u : reference[k][0]);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+TEST(ViewControlSoftware, BatchReservation) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(build_trial::probe(*d));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
 TEST(ViewControlTrace, TailPairs) { traced(tail_pairs); }
 TEST(ViewCost, ParallelTail) {
   ASSERT_NE(std::getenv("PALLADION_MEASURE_LOCK_FILE"), nullptr);

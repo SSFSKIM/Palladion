@@ -14,6 +14,7 @@
 #include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "pool_bounds.h"
+#include "record.h"
 
 namespace palladion::render::view3d {
 
@@ -360,7 +361,9 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4 };
 
-void record(RecordContext& c, bool requested) {
+}  // namespace
+
+void record_view(graph::RecordContext& c, bool requested, U max_node_words) {
   switch (c.template_index) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
@@ -434,7 +437,7 @@ void record(RecordContext& c, bool requested) {
     push.heads = addr(7);
     push.counter = addr(8);
     push.nodes = addr(9);
-    e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
+    e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), max_node_words, 0, gpu::BumpForm::Guarded});
   }
   auto* counts = regions::CounterScope::current();
   if (counts && opaque) {
@@ -473,8 +476,6 @@ void record(RecordContext& c, bool requested) {
   }
   e->end();
 }
-
-}  // namespace
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts) {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
@@ -541,7 +542,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   x.sizes = [metal](const SizeContext& c) { return sizes(c, metal); };
   x.cpu = prepare_step;
-  x.record = [requested](RecordContext& c) { record(c, requested); };
+  x.record = [requested](RecordContext& c) { record_view(c, requested, 8); };
   x.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
     return judge_pools(requested, metal, words);
   };

@@ -92,7 +92,18 @@ import palladion.gpu.bump;
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
 #endif""")
-    emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
+    abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
+    emit("tier1_abuf", abuf)
+
+    # Private test modules; do not put ablated readers or writers in the engine.
+    trial = (here / "build_trial.slang").read_text()
+    header, writer = abuf.split("// Appends")
+    emit("trial_abuf", header + trial + "\n#ifdef BUILD_BATCH\n// Appends" +
+         replace(writer, "uint idx = takeNode();", "uint idx = batchNode(gScene.counter);") + "\n#endif\n")
+    for arm in ("batch", "floor", "counter", "compact", "unlinked"):
+        for name, shader in (("mesh", build), ("card", cards)):
+            emit(f"trial_{arm}_{name}", "//! targets spirv\n#define VIEW_COUNT_LINKS\n" +
+                 f"#define BUILD_{arm.upper()}\n" + replace(shader, '"tier1_abuf.slang"', '"trial_abuf.slang"'))
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")
     for before, after in [
@@ -116,6 +127,10 @@ import palladion.gpu.bump;
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
+    # The diagnostic writers have no valid links. Never follow one, or enqueue a tail.
+    empty = replace((here / "shallow.slang").read_text(), "    if (shallow) shallow = !deferred(p, s, width);", "")
+    empty = replace(empty, "compositeList(gRes.heads[uint(p.y) * width + uint(p.x)]", "compositeList(0u")
+    emit("trial_empty", "#define VIEW_RESOLVE\n" + replace(shallow, '#include "shallow.slang"', empty))
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
