@@ -6,7 +6,7 @@ each, at each size, in blocks that alternate which path goes first: a daemon sta
 then the same video again (`again`). No frame or chunk is kept between the two (--no-cache), and only one daemon is alive.
 
     tools/env python3 cpp/media/tests/loop_time.py --out DIR [--blocks 3] [--presets master-1080p,master-4k]
-        [--packages film,shot,titled] [--cold-driver] [--kept-pipelines]
+        [--packages film,shot,titled] [--paths present,loop] [--cold-driver] [--kept-pipelines]
 
 A package made beforehand goes in as NAME=FILE.pldn (perf/c11/film.py's eleven minutes: long=film.pldn).
 --cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. --kept-pipelines
@@ -75,9 +75,13 @@ def main() -> int:
     ap.add_argument("--blocks", type=int, default=3)
     ap.add_argument("--presets", default=",".join(PRESETS))
     ap.add_argument("--packages", default="film,shot,titled")
+    ap.add_argument("--paths", default="present,loop", help="the renderers to time (default both)")
     ap.add_argument("--cold-driver", action="store_true")
     ap.add_argument("--kept-pipelines", action="store_true")
     a = ap.parse_args()
+    paths = a.paths.split(",")
+    if not set(paths) <= {"present", "loop"}:
+        ap.error("--paths takes present, loop or both")
     a.out.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="pld-loop-time-"))
     base = {k: v for k, v in os.environ.items() if k != "PALLADION_FRAME_PATH"}
@@ -87,7 +91,7 @@ def main() -> int:
         for preset in a.presets.split(","):
             for name, package in made.items():
                 for block in range(a.blocks):
-                    for path in ("present", "loop") if block % 2 == 0 else ("loop", "present"):
+                    for path in paths if block % 2 == 0 else paths[::-1]:
                         runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
                         env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
                                "PALLADION_CACHE_DIR": str((scratch if a.kept_pipelines else runtime) / "cache")}
@@ -126,7 +130,7 @@ def main() -> int:
     print("\nmedian wall seconds (jobs' own), frames drawn of the video's")
     for key in dict.fromkeys((r["preset"], r["package"], r["turn"]) for r in rows):
         line = []
-        for path in ("present", "loop"):
+        for path in paths:
             of = [r for r in rows if (r["preset"], r["package"], r["turn"]) == key and r["path"] == path]
             line.append(f"{path} {statistics.median(r['wall'] for r in of):.2f} ({statistics.median(r['jobs'] for r in of):.2f}), "
                         f"{of[0]['drawn']} of {of[0]['frames']}")
