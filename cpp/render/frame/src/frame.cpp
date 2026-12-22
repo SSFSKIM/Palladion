@@ -649,6 +649,7 @@ FrameRenderer::FrameRenderer(Device& device, const ResolvedPreset& preset, Frame
     : impl_(std::make_unique<Impl>(device, preset, options)) {}
 FrameRenderer::~FrameRenderer() = default;
 
+tier0::ThreadPool& FrameRenderer::workers() { return impl_->pool; }
 uint32_t FrameRenderer::slots() const { return uint32_t(impl_->slot.size()); }
 uint32_t FrameRenderer::width() const { return impl_->width; }
 uint32_t FrameRenderer::height() const { return impl_->height; }
