@@ -116,6 +116,8 @@ const char* name(Mutation m) {
     case Mutation::GenerationStartsOver: return "generation-starts-over";
     case Mutation::SettledRangeStaysOpen: return "settled-range-stays-open";
     case Mutation::AttemptSearchesRecords: return "attempt-searches-records";
+    case Mutation::OrderKeepsDead: return "order-keeps-dead";
+    case Mutation::PassFollowsOrder: return "pass-follows-order";
     case Mutation::DeviceTurnOutlivesWinner: return "device-turn-outlives-winner";
     case Mutation::ProductTurnOutlivesWinner: return "product-turn-outlives-winner";
     case Mutation::DeviceAdmitAsRoom: return "device-admit-as-room";
@@ -593,7 +595,7 @@ bool Core::isWinner(const Attempt& a) const {
   return winnerAttempt() == a.id;
 }
 
-std::vector<AttemptId> Core::priority() const {
+std::vector<AttemptId> Core::orderNow() const {
   std::vector<std::tuple<int, Class, std::uint32_t, std::uint64_t, AttemptId>> v;
   const AttemptId w = winnerAttempt();
   for (const auto& [id, a] : attempts_) {
@@ -605,6 +607,17 @@ std::vector<AttemptId> Core::priority() const {
   std::vector<AttemptId> out;
   for (const auto& t : v) out.push_back(std::get<4>(t));
   return out;
+}
+
+const std::vector<AttemptId>& Core::priority() const {
+  const AttemptId w = winnerAttempt();
+  // A lent class (Inherit) follows the claims' states, which change in many places.
+  if (!orderStands_ || orderOf_ != w || config_.editDependency == EditDependency::Inherit) {
+    order_ = orderNow();
+    orderOf_ = w;
+    orderStands_ = true;
+  }
+  return order_;
 }
 
 Resolved Core::resolve(AttemptId att, Key key) {
@@ -892,6 +905,7 @@ void Core::kill(Attempt& a, Death d) {
   }
   ++returnsEpoch_;
   a.death = d;
+  if (config_.mutation != Mutation::OrderKeepsDead) orderStands_ = false;
   if (lead_.deviceTurn == a.id && config_.mutation != Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = 0;
   if (lead_.productTurn == a.id) lead_.productTurn = 0;
   // A new refusal preserves its original turn even if another wake arrives before Released.
@@ -1020,6 +1034,7 @@ void Core::maybeGone(Attempt& a) {
 
 void Core::collect() {
   for (const AttemptId id : gone_) attempts_.erase(id);
+  if (!gone_.empty()) orderStands_ = false;
   gone_.clear();
   if (config_.mutation == Mutation::KeepFinishedClaims) loose_.clear();
   for (const Key key : loose_) {
@@ -1068,6 +1083,8 @@ std::string Core::indexFault() const {
   if (ranges != making_) return "the ranges being made";
   if (published != publishedBytes_) return "the published ranges' bytes";
   if (serials != unfinished_) return "the submissions not final";
+  if (priority() != orderNow()) return "the attempts in their order";
+  if (passLeftOrder_) return "a pass's attempts";
   return {};
 }
 
@@ -2059,7 +2076,7 @@ void Core::reserveStep() {
 // the lead, or ends. The edit-over-master block (editAdmissible) is the same reading across classes.
 bool Core::parkedBehindBind(const Attempt& a) const {
   if (bindPending_.empty()) return false;
-  const std::vector<AttemptId> order = priority();
+  const std::vector<AttemptId>& order = priority();
   for (const auto& [s, p] : bindPending_) {
     if (s == a.stream && p == a.pos) continue;  // its own (a position refused too waits behind one ahead of it)
     const Position& pos = streams_[s].positions[p];
@@ -2291,8 +2308,9 @@ bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
       for (AttemptId id : priority()) {
         if (id == a.id) break;
         const Attempt* o = attempt(id);
-        for (const Unit& u : o->rounds.empty() ? std::vector<Unit>{} : o->rounds.back().units)
-          if (u.wait == Unit::Wait::Room) return false;
+        if (!o->rounds.empty() &&
+            std::ranges::any_of(o->rounds.back().units, [](const Unit& u) { return u.wait == Unit::Wait::Room; }))
+          return false;
       }
       return true;
     }
@@ -3771,6 +3789,7 @@ void Core::onCommitted(const Event& e) {
       }
     p.current = pd.att;
     while (st.head < st.positions.size() && st.positions[st.head].committed) ++st.head;
+    orderStands_ = false;
     if (a) {
       a->phase = Phase::Committed;
       a->holdsOutput = false;  // the sink holds it now; a surface is the consumer's
@@ -4781,6 +4800,7 @@ void Core::startAttempts() {
     pos.current = a.id;
     tally_.add(&CoreCounters::attempts);
     attempts_[a.id] = std::move(a);
+    orderStands_ = false;
     guard(attempts_[pos.current], false);
   };
   if (config_.conservative) {
@@ -5046,7 +5066,8 @@ bool Core::unitSubmittedOrSubmitting(const Attempt& p, Key key) const {
 // submitted is waited on (that ends without the edit). The rework is the producer's unsubmitted round, counted.
 void Core::editClaims() {
   if (config_.editDependency != EditDependency::Takeover || config_.mutation == Mutation::NoEditDependency) return;
-  for (AttemptId id : priority()) {
+  if (std::ranges::none_of(openJobs_, [&](JobId id) { return jobs_.at(id).spec.cls == Class::Edit; })) return;
+  for (const AttemptId id : std::vector(priority())) {  // a copy: a takeover ends attempts
     Attempt* e = attempt(id);
     if (!e || e->death != Death::None || e->cls != Class::Edit) continue;
     std::vector<AttemptId> victims;
@@ -5082,11 +5103,17 @@ void Core::pump() {
     startAttempts();
     bool changed = false;
     const AttemptId w = winnerAttempt();
-    for (AttemptId id : priority()) {
+    // The pass goes by the order it began with, whatever a step of one attempt does to another.
+    const std::vector<AttemptId> began = priority();
+    const std::vector<AttemptId>& order = config_.mutation == Mutation::PassFollowsOrder ? priority() : began;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      const AttemptId id = order[i];
+      passLeftOrder_ |= i >= began.size() || id != began[i];
       Attempt* a = attempt(id);
       if (!a) continue;
       changed |= advance(*a, id == w);
     }
+    passLeftOrder_ |= order.size() != began.size();
     if (!changed && out_->size() == before && head == winnerHead()) break;  // a lead passed in this pass is settled
   }
   // An admission waiting at the pool's bound with nothing in flight: no completion will call its waiter (the layer calls

@@ -4339,6 +4339,8 @@ TEST(DeviceRoom, StaleProduct) {
 // step walks only the ranges being made.
 TEST(Past, KeepFinishedClaims) { expectRed(staleProduct(), Mutation::KeepFinishedClaims, "claims: "); }
 TEST(Past, GenerationStartsOver) { expectRed(staleProduct(), Mutation::GenerationStartsOver, "progress: job 1 never finished"); }
+TEST(Past, OrderKeepsDead) { expectRed(staleProduct(), Mutation::OrderKeepsDead, "index: the attempts in their order"); }
+TEST(Past, PassFollowsOrder) { expectRed(staleProduct(), Mutation::PassFollowsOrder, "index: a pass's attempts"); }
 TEST(Past, SettledRangeStaysOpen) { expectRed(deviceWorld(true), Mutation::SettledRangeStaysOpen, "index: the ranges being made"); }
 
 // Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent
