@@ -612,20 +612,36 @@ class Flex(_Container):
         super().__init__(_CoreFlex(key=key).set_layout(**members), *children)  # refused before it owns anything
 
 
+def _named_columns(areas) -> int:
+    """How many columns the rows of `areas` name."""
+    if not isinstance(areas, (list, tuple)) or not areas or not isinstance(areas[0], str):
+        raise TypeError("Grid(...): say how many columns it has: `columns=2`, the columns themselves, "
+                        "`columns=(5, \"1fr\")`, or its areas by name, `areas=[\"math plot\"]`, one string per row")
+    counts = [len(row.split()) if isinstance(row, str) else None for row in areas]
+    if len(set(counts)) > 1:
+        raise ValueError(f"Grid(...): areas={list(areas)!r}: every row names every column, a name across several of "
+                         "them once for each and \".\" where none is, as [\"title title\", \"math plot\"]")
+    return counts[0]
+
+
 class Grid(_Container):
     """Items in cells, laid out at build (CSS grid): `columns=` and `rows=` a count or the
     tracks (`"auto"`, a length, `"1fr"`, `"min"`, `"max"`), `column_gap`, `row_gap`,
     `areas` (one string per row, CSS's grid-template-areas), `padding`, `align` and
-    `justify` (the items in their cells), and its own `width` and `height`. An item is
-    placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
+    `justify` (the items in their cells), and its own `width` and `height`. `columns` left
+    out is as many as the rows of `areas` name. A bare count of columns or rows is of auto
+    tracks, as large as what they hold; in a page that holds nothing when an `area` of it is
+    asked for, they share its stated width or height equally. An item is placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
     and the named differences from Manim are `Flex`'s.
 
     Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
     or the tracks as a list or tuple (`2.0` and `"2"` are refused), and a length
     (`column_gap`, `row_gap`) is one number or expression, never `FROM_CURRENT`."""
 
-    def __init__(self, *children: Mobject, columns, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
+    def __init__(self, *children: Mobject, columns=None, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
                  padding=None, areas=None, align=None, justify=None, key: str | None = None):
+        if columns is None:
+            columns = _named_columns(areas)
         given = dict(columns=columns, rows=rows, column_gap=column_gap, row_gap=row_gap, width=width, height=height,
                      padding=padding, areas=areas)
         given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
@@ -635,8 +651,8 @@ class Grid(_Container):
     def area(self, name: str, *, type_scale: float | None = None) -> Area:
         """The rectangle of one of its `areas`, to place content in (`Area.place`) or to give
         axes (`within=`), before anything is in the grid or in the scene. It is where the
-        grid stands now, so move the grid first. Its columns and rows are lengths or `fr`
-        shares of a stated `width` and `height`.
+        grid stands now, so move the grid first. Its columns and rows are lengths, `fr`
+        shares of a stated `width` and `height`, or a count of equal shares.
 
         `type_scale` sets how large type is in the area, of the size its author gave it;
         left out, the first text or equation placed there settles it. Asking again for a name

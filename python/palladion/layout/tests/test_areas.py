@@ -69,14 +69,31 @@ def test_the_page_with_items_and_a_page_in_a_page_are_solved_by_the_layout():
 
 @pytest.mark.parametrize("more, said", [
     (dict(columns=("auto", "1fr")), "columns are sized by what they hold"),
-    (dict(columns=2), "columns are sized by what they hold"),
-    (dict(areas=["title title", "math plot"]), "rows are sized by what they hold"),
+    (dict(rows=(1, "auto"), areas=["title title", "math plot"]), "rows are sized by what they hold"),
     (dict(width=None), "no `width`"),
+    (dict(width=None, columns=2), "columns are sized by what they hold.*give `columns=` as lengths or shares"),
     (dict(height=None), "no `height`"),
 ])
 def test_an_area_no_stated_length_fixes_is_refused(more, said):
     with pytest.raises(ValueError, match=said):
         page(**more).area("math")
+
+
+def test_columns_and_rows_that_are_only_counted_share_an_empty_page_equally():
+    g = P.Grid(width=12, height=6, rows=4, areas=["title title", "math plot", "math plot", "note note"])
+    assert rect(g.area("title")) == (-6, 1.5, 6, 3) and rect(g.area("plot")) == (0, -1.5, 6, 1.5)
+    assert rect(P.Grid(width=12, height=6, rows=(1, "1fr"), areas=["a b c", "d d d"]).area("b")) == (-2, 2, 2, 3)
+    assert rect(P.Grid(width=12, height=6, areas=["one", "two"]).area("two")) == (-6, -3, 6, 0)
+    filled = P.Grid(P.Square(1), P.Square(3), width=12, height=6, columns=2, areas=["a b"])
+    with pytest.raises(ValueError, match="columns are sized by what they hold"):
+        filled.area("a")
+
+
+def test_a_grid_that_says_nothing_of_its_columns_is_told_the_three_ways():
+    with pytest.raises(TypeError, match=r"columns=2.*columns=\(5, \"1fr\"\).*areas=\["):
+        P.Grid(width=12, height=6)
+    with pytest.raises(ValueError, match="every row names every column"):
+        P.Grid(areas=["a b", "c"])
 
 
 def test_an_unknown_area_and_a_turned_page_are_refused():

@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from palladion.core import GridTrack
+from palladion.mobject.handle import is_view
 from palladion.mobject.membership import to_scene
 from palladion.mobject.frame import frame_of
 from palladion.theme.constants import UL
@@ -123,6 +125,8 @@ def page_area(grid, name: str, type_scale) -> Area:
                                         "it names no areas: write them as `areas=[\"math plot\"]`, one string per row"))
     grid._guard(what)
     measure.check_flow(node, what)
+    if not grid._submobjects and not is_view(grid):
+        _share_equally(node)
     _refuse_content_sized(node, what)
     b = measure.solve_areas(grid, names)[name]
     corners = np.array([[b.x0, b.y0, 0.0], [b.x1, b.y0, 0.0], [b.x1, b.y1, 0.0], [b.x0, b.y1, 0.0]])
@@ -151,6 +155,15 @@ def page_area(grid, name: str, type_scale) -> Area:
     return area
 
 
+def _share_equally(node) -> None:
+    """Gives the columns and rows of an empty grid that are only counted equal shares of its
+    stated size: they hold nothing to be sized by, and its areas are asked for."""
+    for size, count, tracks in (("width", node.columns, "column_tracks"),
+                                ("height", node.rows or len(node.areas or ()), "row_tracks")):
+        if getattr(node, size) is not None and getattr(node, tracks) is None and count > 1:
+            setattr(node, tracks, (GridTrack("fraction", 1.0),) * count)
+
+
 def _refuse_content_sized(node, what: str) -> None:
     """Refuses an area whose edges depend on what the grid holds: nothing is in it yet."""
     for size, track_name, count, tracks in (("width", "columns", node.columns, node.column_tracks),
@@ -160,7 +173,7 @@ def _refuse_content_sized(node, what: str) -> None:
         content = [i for i, s in enumerate(sizing) if s not in ("fixed", "fraction")] if len(sizing) > 1 else []
         if content:
             raise ValueError(f"{what}: its {track_name} are sized by what they hold ({track_name[:-1]} {content[0] + 1} is "
-                             f"\"{sizing[content[0]]}\"), so the area has no size before they hold it: give "
+                             f"\"{sizing[content[0]]}\"), so the area has no size of its own: give "
                              f"`{track_name}=` as lengths or shares, as (1.2, \"1fr\")")
         if getattr(node, size) is None and any(s != "fixed" for s in sizing):
             raise ValueError(f"{what}: the grid has no `{size}`, and its {track_name} share it: give the grid "
