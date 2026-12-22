@@ -251,28 +251,18 @@ int main(int argc, char** argv) try {
   std::string mode = argc >= 9 ? argv[8] : "";
   // A row makes this a whole-video run: any frame rate, a start at frame
   // zero, and a small ring of host frames instead of all of them.
-<<<<<<< HEAD
   const std::string row = argc >= 10 ? argv[9] : "";
   if (argc < 8 || argc > 11 || (argc == 11 && mode != "verify") ||
-      (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile") ||
-      (argc >= 10 && row != "draw" && row != "reuse")) {
-=======
-  const std::string row = argc == 10 ? argv[9] : "";
-  if ((argc != 8 && argc != 9 && argc != 10) ||
       (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile" && mode != "passes") ||
-      (argc == 10 && row != "draw" && row != "reuse")) {
->>>>>>> c12/n4-classroom-rate
+      (argc >= 10 && row != "draw" && row != "reuse")) {
     std::cerr << "usage: " << argv[0]
-              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile [draw|reuse [write:FD]]]\n";
+              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile|passes [draw|reuse [write:FD]]]\n";
     return 2;
   }
-<<<<<<< HEAD
   std::optional<rate::Pixels> pixels;  // a whole video's, for the new core's program to compare
   if (argc == 11) pixels.emplace(argv[10]);
-=======
   const bool passes = mode == "passes";  // a profile with every pass timed, which itself costs GPU time
   if (passes) mode = "profile";
->>>>>>> c12/n4-classroom-rate
   constexpr std::uint32_t warm = 6, ring = 16;
   const std::int64_t first = number(argv[3], "FIRST_FRAME", true);
   if (!mode.empty() && row.empty() && first < warm) throw std::runtime_error("need six preceding warm frames");
