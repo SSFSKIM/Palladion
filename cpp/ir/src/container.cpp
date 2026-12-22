@@ -204,6 +204,25 @@ std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& 
   return bytes;
 }
 
+bool file_holds(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) {
+  int fd;
+  do fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  while (fd < 0 && errno == EINTR);
+  if (fd < 0) return false;
+  std::vector<std::uint8_t> part(1 << 18);  // so that what is read is still in the cache when it is compared
+  std::size_t at = 0;
+  bool same = true, end = false;
+  while (same && !end) {
+    const ssize_t n = ::read(fd, part.data(), part.size());
+    if (n < 0 && errno == EINTR) continue;
+    end = n == 0;
+    same = n >= 0 && std::size_t(n) <= bytes.size() - at && std::memcmp(part.data(), bytes.data() + at, std::size_t(n)) == 0;
+    if (same) at += std::size_t(n);
+  }
+  ::close(fd);
+  return same && at == bytes.size();
+}
+
 namespace {
 
 // Creates a temporary no other writer can open: in `path`'s directory (so the rename stays
