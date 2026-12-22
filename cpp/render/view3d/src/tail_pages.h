@@ -16,6 +16,7 @@ inline std::uint64_t scratch_words(std::uint64_t pixels) { return std::max(2 * p
 struct Rates {
   Time fixed;
   std::array<Time, 4> group;
+  Time visit = 0;  // one link
 
   // Both limits are in ps, including one dispatch's fixed cost; zero is unbounded.
   Time groups_within(Time limit, U k) const {
@@ -29,7 +30,7 @@ struct Rates {
 // Throughput is NOT a bound on a lone dependent chain; calibrate both.
 inline Rates rates(bool apple) {
   const Time visit = apple ? 3000 : 600;
-  Rates result{apple ? 6'500'000u : 8'000'000u, {}};
+  Rates result{apple ? 6'500'000u : 8'000'000u, {}, visit};
   constexpr U levels[] = {5, 7, 9, 12};
   for (U k = 0; k < 4; ++k) {
     const U n = levels[k];
@@ -44,6 +45,10 @@ inline U initial(const Rates& cost, Time bound, U limit, std::uint64_t pixels, U
   constexpr U shift[] = {5, 9, 13, 17};
   return U(std::min<Time>({limit, std::max<Time>(1, cold), 1 + ((pixels - 1) >> shift[k])}));
 }
+
+// The tickets of lists of at most eight links, eight pixels to a group, in a queue and pages of their own.
+inline constexpr U lists_a_group = 8;
+inline std::uint64_t initial_lists(std::uint64_t pixels) { return 1 + (pixels - 1) / 8; }
 
 // All offsets and counts are tickets, NOT bump words. The caller checks
 // the combined ticket store fits 32-bit word addressing before recording.
@@ -73,6 +78,22 @@ struct Reservation {
     return {};  // all queues empty: the argument writer emits (0,1,1)
   }
 };
+
+struct ListPages {
+  U tickets = 0, quantum = 0;
+
+  static constexpr U bucket = 4;  // after the classes
+  // Eight links a pixel, and as much again as one for the pixel itself.
+  static Time group_ps(const Rates& r) { return r.visit * lists_a_group * 9; }
+  U pages() const { return tickets ? 1 + (tickets - 1) / quantum : 0; }
+  Page page(U rep) const { return {bucket, rep * quantum, std::min(quantum, tickets - rep * quantum)}; }
+  Time work_ps(const Rates& r) const { return (quantum + lists_a_group - 1) / lists_a_group * group_ps(r); }
+};
+inline ListPages list_pages(const Rates& rates, Time target, U device_limit, std::uint64_t tickets) {
+  Time groups = device_limit;
+  if (target) groups = std::clamp<Time>(target > rates.fixed ? (target - rates.fixed) / ListPages::group_ps(rates) : 0, 1, groups);
+  return {U(tickets), U(std::min<std::uint64_t>(tickets, groups * lists_a_group))};
+}
 
 // The target sets page length, not whether a requested class may run.
 // A single indivisible group can exceed the target but not the ceiling.

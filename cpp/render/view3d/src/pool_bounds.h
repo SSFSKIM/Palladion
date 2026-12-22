@@ -7,7 +7,7 @@ namespace palladion::render::view3d {
 
 struct PoolLimits {
   using A = std::uint64_t;
-  using Records = std::array<A, 6>;
+  using Records = std::array<A, 7>;  // in the order of the stored view's capacities
 
   A pixels, slot_bytes, bound_ps, dispatch_limit;
   bool apple;
@@ -31,7 +31,7 @@ struct PoolLimits {
       return std::min<A>(UINT32_MAX / words - gpu::kBumpInFlight, bytes / (4 * words));
     };
     const A tickets = std::min(pixels, cap(2));
-    return {cap(8), std::min(pixels, cap(16)), tickets, tickets, tickets, tickets};
+    return {cap(8), std::min(pixels, cap(16)), tickets, tickets, tickets, tickets, tickets};
   }
 
   tail::Reservation pages(tail::Counts requested) const {
@@ -69,13 +69,16 @@ struct PoolLimits {
       requested[k] = effective[k + 2] ? tail::U(effective[k + 2])
           : tail::initial(tail::rates(apple), bound_ps, groups(), pixels, k);
     const auto q = pages(requested);
-    A words = tail::scratch_words(pixels);
+    const auto lists = tail::list_pages(tail::rates(apple), bound_ps, groups(),
+                                        effective[6] ? effective[6] : tail::initial_lists(pixels));
+    A words = tail::scratch_words(pixels) + 2ull * lists.tickets;
     for (unsigned k = 0; k < 4; ++k) {
       if (demanded[k] && effective[k + 2] && !q.tickets[k]) return false;
       words += 2ull * q.tickets[k];
     }
-    if (words > UINT32_MAX || q.bands() > UINT32_MAX / 3) return false;
-    return !slot_bytes || std::max(4 * words, A(q.bands()) * 12) <= slot_bytes;
+    const A bands = A(q.bands()) + lists.pages();
+    if (words > UINT32_MAX || bands > UINT32_MAX / 3) return false;
+    return !slot_bytes || std::max(4 * words, bands * 12) <= slot_bytes;
   }
 };
 
