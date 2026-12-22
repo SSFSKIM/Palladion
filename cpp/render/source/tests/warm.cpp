@@ -1,0 +1,73 @@
+// How long the frame loop's pipelines for a master preset take to make on a device. Once in a process, since a driver remembers them within
+// one, and with a cache of the driver's that is empty where the first time ever is asked for: NVIDIA's is where
+// __GL_SHADER_DISK_CACHE_PATH says, Apple's for this program is the folder org.palladion.source-warm in
+// `getconf DARWIN_USER_CACHE_DIR`.
+//   pld-source-warm each | THREADS
+// each: one after another, the time of each, the slowest first. THREADS: all of them as the daemon makes them, on that
+// many. On the device that $PALLADION_GPU_ADAPTER names, or the default one.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "palladion/gpu/gpu.h"
+#include "palladion/render/source/setup.h"
+
+int main(int argc, char** argv) try {
+  using namespace palladion;
+  using Clock = std::chrono::steady_clock;
+  const auto ms = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
+  if (argc != 2) throw std::runtime_error("usage: pld-source-warm each|THREADS");
+  const std::string how = argv[1];
+  gpu::DeviceOptions options;
+  options.validation = false;
+  if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
+  std::string why;
+  const auto device = gpu::Device::create(options, &why);
+  if (!device) throw std::runtime_error(why);
+  const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass()),
+                                                    std::make_shared<const render::exprnodes::Package>());
+  const auto preset = render::source::make_preset("master-1080p", *registry, *device);
+  std::vector<std::pair<double, std::string>> each;
+  const auto start = Clock::now();
+  if (how == "each") {
+    const auto make = [&](const graph::Executable& e) {
+      for (const auto& d : e.pipelines) {
+        const auto from = Clock::now();
+        const bool made = std::visit(
+            [&](const auto& x) {
+              if constexpr (requires { x.entry; }) return device->computePipeline(x) != nullptr;
+              else return device->renderPipeline(x) != nullptr;
+            },
+            d);
+        const std::string label = std::visit([](const auto& x) { return x.label; }, d);
+        if (!made) throw std::runtime_error(label + " was refused");
+        each.emplace_back(ms(from), label);
+      }
+    };
+    for (const auto& i : registry->implementations())
+      if (i->runs_on(device->deviceClass()) && preset->group(i->kind) == i->group_id() &&
+          std::ranges::all_of(i->needs, [&](const auto& n) { return n.holds(device->facts()); }))
+        make(i->exec);
+    for (const graph::FusedForm* f : registry->fused_forms())
+      if (f->runs_on(device->deviceClass()) &&
+          std::ranges::all_of(f->chain, [&](const auto& l) { return preset->group(l.kind) == l.group; }))
+        make(f->exec);
+  } else {
+    render::source::warm_pipelines(*registry, *preset, *device, nullptr, std::uint32_t(std::stoul(how)));
+  }
+  std::printf("%s: %s: %.0f ms", device->facts().adapter.c_str(), how.c_str(), ms(start));
+  std::printf(how == "each" ? " for %zu pipelines\n" : "\n", each.size());
+  std::ranges::sort(each, std::greater{});
+  for (const auto& [t, label] : each) std::printf("%8.1f  %s\n", t, label.c_str());
+  device->wait(device->mark());
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr << "pld-source-warm: " << e.what() << '\n';
+  return 1;
+}

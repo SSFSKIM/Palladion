@@ -11,8 +11,9 @@
 //      return is its I/O done (the position is delivered).
 //      On a surface sink the position's surface is the consumer's by then: its frame completed, the loop judged it and
 //      gave it (gpu.h, Surface::give). A surface given and never committed comes back by the loop's released().
-//   3. It proves a consumer's release before reporting it (the wake): on VideoToolbox, the session's pool handing that
-//      IOSurface out again; on NVENC, the encoder having returned that frame's bitstream and unmapped its input (N2-3:
+//   3. It proves a consumer's release before reporting it (the wake): on VideoToolbox, the picture's output and then the
+//      IOSurface in nobody's use (IOSurfaceIsInUse; the ring's IOSurfaces are the sink's own, so no pool recycles them);
+//      on NVENC, the encoder having returned that frame's bitstream and unmapped its input (N2-3:
 //      the layer never calls Surface::released(); the sink does, on the consumer's evidence).
 //   4. It answers drain(): it forces the consumer to release what it can (VTCompressionSessionCompleteFrames; NVENC's
 //      flush), and answers false when nothing is released within its bound (the stream then fails by name).

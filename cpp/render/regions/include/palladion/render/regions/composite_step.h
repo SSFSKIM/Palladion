@@ -8,11 +8,16 @@
 
 namespace palladion::render::regions::composite_step {
 
+/// Each context's first node is the composite: a form with links before it hands a copy without them.
+///
 /// An own slot of the form: the background and the view transforms' tables, which `upload` writes.
 graph::SlotTemplate tables();
 /// The first uses of the pass that composes, `tables` being own slot `slot`, for the form's first link as lowered: how
 /// many there are depends on the overlay's form. `inputs` reads them by position, so the form's own come after them.
 std::vector<graph::UseTemplate> uses(U slot, const graph::NodeShape& composite);
+/// The same for a form that draws the view itself and stores none: `raster` in the view's place, the composite being
+/// link `link` of the form. `raster_inputs` reads them.
+std::vector<graph::UseTemplate> raster_uses(U slot, graph::SlotRef raster, const graph::NodeShape& composite, U link);
 /// The bytes of that one slot, or why this frame cannot be composed.
 graph::Sizes sizes(const graph::SizeContext&);
 /// The form's CPU work.
@@ -24,6 +29,7 @@ struct Inputs {
   std::uint64_t ow = 0, s = 0, edge = 0;
 };
 Inputs inputs(const graph::RecordContext&, const gpu::PassEncoder&);
+Inputs raster_inputs(const graph::RecordContext&, const gpu::PassEncoder&);  // `ow` is the raster
 /// The composite's own estimate of a texel of one step.
 graph::Cost::Fs price(gpu::DeviceClass);
 

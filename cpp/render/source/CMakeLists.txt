@@ -1,7 +1,7 @@
 # The residency interface exports the loop headers without the engine.
 pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/meshes.cpp
   PUBLIC_DEPS pld_loop_residency pld_scene pld_render_context pld_motion_composite pld_exprnodes
-  DEPS pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_loop_outputs pld_loop_fused_outputs)
+  DEPS pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_loop_outputs pld_loop_fused_outputs)
 
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks)
@@ -17,12 +17,36 @@ target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_exprnodes pld_
 add_executable(pld-source-2d tests/video_2d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_coverage2d_node pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})
-# cpp/media comes later, and has an encoder for the loop on Linux only.
+# cpp/media comes later, and has an encoder for the loop only where the host's SDK has one.
 target_link_libraries(pld-source-2d PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
 target_compile_definitions(pld-source-2d PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 add_executable(pld-source-runs tests/runs.cpp)
 target_link_libraries(pld-source-runs PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_view3d)
+add_executable(pld-source-warm tests/warm.cpp)
+target_link_libraries(pld-source-warm PRIVATE pld_package_source)
+# A bundle identifier of its own gives it a folder of its own in Apple's shader cache, which can be emptied without
+# touching another program's (tests/warm.cpp). Signed again, since the linker's signature binds no plist.
+if(APPLE)
+  set(_pld_warm_plist "${CMAKE_CURRENT_BINARY_DIR}/pld-source-warm.plist")
+  file(WRITE "${_pld_warm_plist}" [=[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>org.palladion.source-warm</string>
+  <key>CFBundleName</key>
+  <string>pld-source-warm</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+</dict>
+</plist>
+]=])
+  target_link_options(pld-source-warm PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${_pld_warm_plist}")
+  set_target_properties(pld-source-warm PROPERTIES LINK_DEPENDS "${_pld_warm_plist}")
+  add_custom_command(TARGET pld-source-warm POST_BUILD
+    COMMAND codesign --force --sign - --identifier org.palladion.source-warm "$<TARGET_FILE:pld-source-warm>" VERBATIM)
+endif()
 add_executable(pld-source-spare tests/spare_room.cpp)
 target_link_libraries(pld-source-spare PRIVATE pld_package_source pld_loop_engine pld_loop_outputs
   pld_loop_sinks pld_overlay2d pld_view3d pld_perf_w3d)
@@ -30,7 +54,7 @@ add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
 set_target_properties(pld-first-3d pld-source-2d pld-source-legacy PROPERTIES ENABLE_EXPORTS ON)
-foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-spare pld-source-legacy)
+foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-spare pld-source-warm pld-source-legacy)
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()

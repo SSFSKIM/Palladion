@@ -17,15 +17,17 @@
 //     is read at an offset; otherwise Local. A Shared product is materialised when the answer is to read it or to
 //     produce and publish it; where the answer is to produce and keep it, it is elided when a match the instance takes
 //     covers it, and is otherwise a frame-local slot of the host's recording. A Local product is elided exactly when a
-//     match the instance takes covers it. A demand for ids changes none of this: a node's ids are made in the host
-//     frame's own recording, by the production that writes its main product there, or else by one more production of
-//     the node whose main product goes unused (instance.h).
+//     match the instance takes covers it. A demand for ids changes none of this, but for a fused form that says it is
+//     without ids (FusedForm::without_ids), which such a frame does not take; the chain gives the same bytes. A node's
+//     ids are made in the host frame's own recording, by the production that writes its main product there, or else by
+//     one more production of the node whose main product goes unused (instance.h).
 //
 // Fusion. The plan holds every match of a fused form where these, the shape's conditions, hold: every product it
 // elides has one read in the graph (through any port), is no root, is reached through no port with an offset (the
 // condition "is read by no other frame" in graph terms), and has a form with a rounding function; tuning `unfused` is
-// off; every module carries the noContract mark (checked by the registry); the resolved group of each link's kind is
-// the one the fused form replaces; and every input port a link needs absent has no product (ChainLink::absent). A match
+// off; no module contracts but one that the chain runs too (FusedForm, checked by the registry); the resolved group of
+// each link's kind is the one the fused form replaces; every input port a link needs absent has no product
+// (ChainLink::absent); and no link's ids are demanded where the form is without them (FusedForm::without_ids). A match
 // whose fragment names no use of a present input from outside its chain is a refusal of the lowering, by name: the form
 // would ignore that input and report nothing. Matches are ordered longest first, then by the lexically first id, then by the chain
 // whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match

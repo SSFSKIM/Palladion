@@ -39,7 +39,7 @@ That production's makers already had a geometric check in most of those films. I
 | `TEXT_STRUCK` | a stroke runs through a text's letters, or an opaque shape is painted over some of them, for 1 s or longer |
 | `TEXT_PAST_FRAME` | a text partly in the frame has ink past its edge, or within a pixel of it, for 1 s or longer |
 | `DEAD_AIR` | nothing on screen changes and no word is spoken for 4 s or longer, other than the closing hold |
-| `JUMPS` | an element stands 0.2 units or more away from one frame to the next, with no motion between |
+| `JUMPS` | an element stands a fortieth of the frame's height or more away (0.2 units of the usual 8) from one frame to the next, with no motion between |
 | `OFF_FRAME`, narrowed | an element is shown and never once reaches the frame |
 | `NEVER_SHOWN` | an element of the scene is drawn in no frame |
 

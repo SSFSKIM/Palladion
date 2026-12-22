@@ -723,6 +723,34 @@ TEST(AbsentInputs, AFlatFormMatchesOnlyTheFrameWithNoView) {
   }
 }
 
+TEST(AbsentInputs, AFormThatWritesIdsIsNotWithoutThem) {
+  World w(true);
+  FusedForm f = reading("t.flat", flat_chain({0}), nothing);
+  ASSERT_TRUE(f.ids);
+  f.without_ids = true;
+  std::string e;
+  EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
+  EXPECT_NE(e.find("without_ids"), std::string::npos) << e;
+}
+
+// A form that says so is matched only where no link's ids are asked for: made beside it, they would run its first
+// links' work a second time.
+TEST(AbsentInputs, AFormWithoutIdsIsNoMatchWhereALinksIdsAreDemanded) {
+  for (const bool without : {false, true}) {
+    World w(true);
+    FusedForm f = reading("t.flat", flat_chain({0}), nothing);
+    f.ids = false;
+    f.without_ids = without;
+    put(w, std::move(f));
+    for (const bool ids : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "without_ids " << without << " ids " << ids);
+      const Planned p = plan_of(frame_of(*w.snapshot(), {std::nullopt}, {0}, ids), w.preset(), w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      EXPECT_EQ(chain_ids(*p.plan), without && ids ? std::vector<std::string>{} : std::vector<std::string>{"t.flat"});
+    }
+  }
+}
+
 // Every element of a listed port must be absent, wherever the present one is; an empty list has none present. The link
 // is the chain's first, whose `port` (0, unused) is the listed one.
 TEST(AbsentInputs, AListPortWithSomeElementsPresentDoesNotMatch) {
@@ -992,6 +1020,82 @@ TEST(Fusion, AModuleWithoutTheContractionMarkIsRefused) {
     EXPECT_FALSE(fused(w.r, "t.fuse.tint_offset", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}}, true, &e));
     EXPECT_NE(e.find("noContract"), std::string::npos) << e;
     EXPECT_TRUE(fused(w.r, "t.fuse.fill_blur", {{"t.fill", "t.fill", 0}, {"t.blur", "t.blur", 0}}, true, &e)) << e;
+  }
+}
+
+// What a driver makes of a module without the mark follows from its code and the entry it is made from. So a form may
+// run one that the member it names runs too, and only that very code, by content: a module's name is no claim.
+TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
+  const auto code = [](const std::string& id, std::uint8_t word) {
+    auto m = std::make_shared<gpu::ShaderModule>(*module(id, false));
+    m->spirv = {word, 0, 0, 0};
+    m->msl = std::string(1, char('a' + word));
+    return std::shared_ptr<const gpu::ShaderModule>(m);
+  };
+  const auto other_metal = [&] {
+    auto m = std::make_shared<gpu::ShaderModule>(*code("t.raster", 1));
+    m->msl += " ";
+    return std::shared_ptr<const gpu::ShaderModule>(m);
+  };
+  const auto also_runs = [](Executable& x, const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry) {
+    x.modules.push_back(m);
+    x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, m->id + "." + entry});
+  };
+  const auto raster = code("t.raster", 1);
+  struct Case {
+    const char* what;
+    std::string named;  // the member the first link names
+    std::shared_ptr<const gpu::ShaderModule> module;
+    std::string entry;
+    bool admitted;
+  };
+  const Case cases[] = {{"the member's module", "tint.raster", raster, "main", true},
+                        {"a copy of its code under another name", "tint.raster", code("t.copy", 1), "main", true},
+                        {"other code under its name", "tint.raster", code("t.raster", 2), "main", false},
+                        {"other Metal code alone", "tint.raster", other_metal(), "main", false},
+                        {"another entry of it", "tint.raster", raster, "second", false},
+                        {"no module of the member's", "tint.raster", module("t.raster", false), "main", false},
+                        {"a link that names no member", "", raster, "main", false},
+                        {"a link that names another", "t.tint", raster, "main", false}};
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    World w;
+    Implementation member = impl("t.tint", "tint.raster", "own", {"t.rgba16", "", {}}, generic);
+    also_runs(member.exec, raster, "main");
+    Implementation plain = impl("t.tint", "tint.plain", "own", {"t.rgba16", "", {}}, generic, false);
+    add(w.r, member);
+    add(w.r, plain);  // no link stands in for it, so its own module is no matter
+    std::string e;
+    const std::string group = c.named == "t.tint" ? "t.tint" : "own";
+    const bool ok = fused(w.r, "t.fuse.raster", {{"t.tint", group, 0, 0, {}, c.named}, {"t.offset", "t.offset", 0}}, true, &e,
+                          false, false, [&](const std::string&, Executable& x) { also_runs(x, c.module, c.entry); });
+    EXPECT_EQ(ok, c.admitted) << e;
+    if (!c.admitted) EXPECT_NE(e.find("noContract"), std::string::npos) << e;
+  }
+}
+
+// The other side of it: an unmarked module of the member that the form does not run is arithmetic the form replaces.
+TEST(Fusion, AMemberTheFormNamesNeedsTheMarkOnWhatTheFormDoesNotRun) {
+  for (const bool form_first : {false, true}) {
+    SCOPED_TRACE(form_first);
+    World w;
+    std::string e;
+    const auto member = [](const std::string& id, bool marked) { return impl("t.tint", id, "own", {"t.rgba16", "", {}}, generic, marked); };
+    const auto form = [&](const std::string& id, const std::string& named) {
+      return fused(w.r, id, {{"t.tint", "own", 0, 0, {}, named}, {"t.offset", "t.offset", 0}}, true, &e);
+    };
+    if (form_first) {
+      EXPECT_TRUE(form("t.fuse.marked", "tint.marked")) << e;
+      EXPECT_TRUE(form("t.fuse.unmarked", "tint.unmarked")) << e;
+    }
+    EXPECT_TRUE(w.r.add_implementation(member("tint.marked", true), &e)) << e;
+    EXPECT_TRUE(w.r.add_implementation(member("tint.other", false), &e)) << e;
+    EXPECT_EQ(w.r.add_implementation(member("tint.unmarked", false), &e), !form_first);
+    if (!form_first) {
+      EXPECT_TRUE(form("t.fuse.marked", "tint.marked")) << e;
+      EXPECT_FALSE(form("t.fuse.unmarked", "tint.unmarked"));
+    }
+    EXPECT_NE(e.find("noContract"), std::string::npos) << e;
   }
 }
 
