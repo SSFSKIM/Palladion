@@ -308,7 +308,7 @@ std::shared_ptr<const graph::RegistrySnapshot> world(std::optional<Cost> composi
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  for (const char* id : {kOverlay, kPicture, kPicking}) EXPECT_TRUE(r.add_form(*scratch.form(id)));
+  for (const char* id : {kOverlay, kOverlayTiled, kPicture, kPicking}) EXPECT_TRUE(r.add_form(*scratch.form(id)));
   std::string e;
   for (const char* id : {"motion.composite", "motion.composite.views8"}) {
     Implementation c = *scratch.implementation("engine.composite", id);

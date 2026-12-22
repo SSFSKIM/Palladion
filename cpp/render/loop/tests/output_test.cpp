@@ -972,7 +972,7 @@ struct FusedWorld {
     graph::Registry production = r;
     regions::register_composite(production);
     std::string e;
-    for (const char* form : {regions::kOverlay, regions::kPicture, regions::kPicking}) ASSERT_TRUE(r.add_form(*production.form(form), &e)) << e;
+    for (const char* form : {regions::kOverlay, regions::kOverlayTiled, regions::kPicture, regions::kPicking}) ASSERT_TRUE(r.add_form(*production.form(form), &e)) << e;
     register_output_forms(r);
     const auto counted = [](graph::Executable& x, std::atomic<U>& n) {
       x.record = [record = x.record, &n](graph::RecordContext& c) { ++n, record(c); };

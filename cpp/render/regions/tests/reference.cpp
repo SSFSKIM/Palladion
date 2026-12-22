@@ -18,7 +18,7 @@ void default_contraction(graph::Registry& r) {
   graph::register_engine_forms(source);
   register_composite(source);
   std::string why;
-  for (auto id : {kOverlay, kPicture, kPicking}) {
+  for (auto id : {kOverlay, kOverlayTiled, kPicture, kPicking}) {
     const auto* form = source.form(id);
     if (!form) throw std::logic_error(std::string("missing composite form: ") + id);
     if (const auto* prior = r.form(id)) {

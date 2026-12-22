@@ -115,7 +115,7 @@ void register_overlay(Registry& r, const scene::FrameDescription& desc) {
     if (!e) return;
     const auto key = c.nodes.front()->params[0].hash;
     const auto step = std::ranges::find_if(desc.overlay, [&](const auto& o) { return o->hash == key; }) - desc.overlay.begin();
-    struct { A records; U w, h, id, opaque; A entity; } push{e->address(c.uses[0][0]), c.width, c.height, 0, step % 2 ? 2u : 0u, 0};
+    struct { A records; U w, h, id, opaque; A tiles, entity; } push{e->address(c.uses[0][0]), c.width, c.height, 0, step % 2 ? 2u : 0u, 0, 0};
     e->dispatch(c.pipelines.front(), &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
