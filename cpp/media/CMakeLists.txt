@@ -49,6 +49,7 @@ target_compile_definitions(pld_hevc_repeats_test PRIVATE
 pld_test(pld_hevc_strips_test SOURCES tests/hevc_strips_test.cpp DEPS pld_hevc_repeats)
 target_compile_definitions(pld_hevc_strips_test PRIVATE
   PLD_HEVC_STRIPS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_strips")
+pld_test(pld_strip_rule_test SOURCES tests/strip_rule_test.cpp DEPS pld_loop)
 add_executable(pld-hevc-repeats tools/pld_hevc_repeats.cpp)
 target_compile_options(pld-hevc-repeats PRIVATE -Wall -Wextra)
 target_link_libraries(pld-hevc-repeats PRIVATE pld_hevc_repeats)
