@@ -34,6 +34,42 @@
 #include "palladion/shaders/pld_loop_shaders.h"
 
 namespace palladion::render::loop {
+
+// An engine without threads: its events, effects and tasks one at a time, in a fixed order.
+struct EngineTestPeer {
+  struct Sync {
+    Engine::ProductProbe probe{[](Key) {}, [](auto&&...) {}, [](const Event&) {}, {}};
+    std::unique_ptr<Engine> engine;
+    std::deque<Effect> pool, stream;
+    std::function<void()> stepped;  // between a step of the core and its effects, where another thread can run
+    Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
+    const Core& core() const { return engine->core_; }
+    void reclaim() { engine->reclaim(); }  // lets go of the attempts the core is done with
+    bool next() {
+      Event ev;
+      if (engine->takePosted(ev)) {
+        engine->readCharge(ev);
+        engine->learnTiming(ev);
+        std::vector<Effect> out;
+        engine->core_.step(ev, out);
+        if (stepped) stepped();
+        for (Effect& x : out)
+          if (x.lane == Lane::Scheduler) engine->execSched(x);
+          else (x.lane == Lane::Pool ? pool : stream).push_back(std::move(x));
+        engine->reclaim();
+        return true;
+      }
+      std::deque<Effect>& q = stream.empty() ? pool : stream;
+      if (q.empty()) return false;
+      const Effect x = std::move(q.front());
+      q.pop_front();
+      if (x.lane == Lane::Stream) engine->execStream(*engine->streams_.at(x.stream), x);
+      else engine->execPool(x);
+      return true;
+    }
+  };
+};
+
 namespace {
 
 using namespace std::chrono_literals;
@@ -768,6 +804,76 @@ EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U 
   out.released = sink->released();
   out.drains = sink->drains();
   return out;
+}
+
+// A job of `positions` frames through an engine without threads, `stepped` run between each step of the core and its
+// effects with the engine and the ring's surfaces.
+EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
+                      const std::function<void(EngineTestPeer::Sync&, const std::vector<std::shared_ptr<gpu::Surface>>&)>& stepped) {
+  World w(cls);
+  auto p = w.preset(65, 33);
+  EngineRun out;
+  if (!p) return out;
+  Planned pl = plan_of(w, *p, {OutputKind::Surface}, 65, 33);
+  EXPECT_TRUE(pl.plan) << pl.error;
+  if (!pl.plan) return out;
+  std::vector<std::shared_ptr<gpu::Surface>> surfaces;
+  for (U i = 0; i < ring; ++i) surfaces.push_back(encoder_surface(*w.td, 65, 33));
+  const auto sink = std::make_shared<SurfaceSink>(surfaces);
+  {
+    EngineTestPeer::Sync s(w.td->device(), {});
+    s.stepped = [&] { stepped(s, surfaces); };
+    EngineJob job;
+    job.spec.id = 1;
+    job.spec.streams.resize(1);
+    job.spec.streams[0].positions = positions;
+    job.source = std::make_shared<Source>(pl.graph, std::make_shared<const graph::Canonical>(std::move(pl.canonical)), pl.plan);
+    job.registry = w.snapshot;
+    job.preset = std::make_shared<const graph::ResolvedPreset>(*p);
+    job.pipelines = w.pipelines;
+    job.sinks = {sink};
+    job.estimateNs = 1000;
+    s.engine->add(std::move(job));
+    for (int i = 0; i < 20'000 && !s.core().jobDone(1); ++i)
+      if (!s.next() && !w.td->complete()) std::this_thread::sleep_for(1ms);  // the device's own threads post too
+    EXPECT_TRUE(s.core().jobDone(1)) << s.core().describe();
+    out.failure = s.engine->failure(1);
+    out.text = s.engine->failureText(1);
+    while (s.next() || w.td->complete()) {}
+  }
+  out.committed = sink->committed();
+  out.used = sink->used();
+  out.given = sink->given();
+  out.ring = sink->states();
+  out.released = sink->released();
+  return out;
+}
+
+// A pool thread that finds the store full lets go of every attempt the core is done with, and it can come between the step
+// that ends an attempt's frame and the frame's release, which is where the surface is given: it is the consumer's all the
+// same when its commit comes.
+TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
+  for (gpu::DeviceClass cls : kClasses) {
+    SCOPED_TRACE(gpu::className(cls));
+    const EngineRun r = run_stepped(cls, 3, 6, [](EngineTestPeer::Sync& s, const auto&) { s.reclaim(); });
+    EXPECT_EQ(r.failure, Failure::None) << r.text;
+    EXPECT_EQ(r.committed.size(), 6u);
+    EXPECT_EQ(r.given, 6u);
+    EXPECT_EQ(r.released, 6u);
+    for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
+  }
+}
+
+// A surface the engine could not give never reaches the sink: the job ends by name, with what the engine met. Here another
+// hand gives each surface first.
+TEST(OutputKinds, ASurfaceThatWasNotGivenIsRefusedByName) {
+  const EngineRun r = run_stepped(gpu::DeviceClass::VulkanCore, 3, 6, [](EngineTestPeer::Sync&, const auto& surfaces) {
+    for (const auto& s : surfaces) s->give();
+  });
+  EXPECT_EQ(r.failure, Failure::Sink);
+  EXPECT_NE(r.text.find("position 0: its surface was not given to the sink: the layer refused to give it, the consumer's already"),
+            std::string::npos) << r.text;
+  EXPECT_TRUE(r.committed.empty());
 }
 
 TEST(OutputKinds, EngineBindsTheAttemptsSurface) {

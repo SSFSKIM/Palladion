@@ -344,6 +344,8 @@ struct Engine::StreamRt {
   // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
   // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
   std::set<std::uint32_t> gave;
+  // Under eM_: why a surface's frame was released without giving it. Its commit is refused with it.
+  std::map<std::uint32_t, std::string> ungiven;
   std::mutex m;
   std::condition_variable cv;
   std::deque<Effect> q;
@@ -968,24 +970,51 @@ void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
   }
 }
 
+namespace {
+const char* stateName(gpu::SurfaceState s) {
+  switch (s) {
+    case gpu::SurfaceState::Free: return "free";
+    case gpu::SurfaceState::Held: return "held by a frame and not written";
+    case gpu::SurfaceState::Bound: return "bound and not finished";
+    case gpu::SurfaceState::Finished: return "finished by a segment that did not end well";
+    case gpu::SurfaceState::ConsumerHeld: return "the consumer's already";
+  }
+  return "in no known state";
+}
+}  // namespace
+
 // The output's surface goes to its consumer as its frame is released, which would free it: past here a commit finds it
 // the consumer's, and an attempt that never commits gets it back by ReturnSurface. Only the last instance that writes
 // the surface may give it, and only when none of that unit's segments asked for the output again, since the layer calls a
 // frame that overflowed good. A round that is retried writes it again, in a later instance or in the same frame.
 void Engine::giveSurfaces(AttRt& a, FrameId frame) {
+  if (a.surface < 0) return;
+  StreamRt& st = *streams_[a.stream];
+  const std::uint32_t index = std::uint32_t(a.surface);
+  if (st.gave.contains(index)) return;
   for (const auto& s : a.ctx.surfaces) {
     const UnitTrack* writer = nullptr;
-    for (std::uint32_t r = std::uint32_t(a.rounds.size()); r-- > 0 && !writer;)
-      for (std::uint32_t u = 0; u < a.rounds[r]->units.size() && !writer; ++u) {
+    std::string why;
+    for (std::uint32_t r = std::uint32_t(a.rounds.size()); r-- > 0 && !writer && why.empty();)
+      for (std::uint32_t u = 0; u < a.rounds[r]->units.size() && !writer && why.empty(); ++u) {
         const auto& bound = a.rounds[r]->units[u].reservation.surfaces;
         if (std::find(bound.begin(), bound.end(), s) == bound.end()) continue;
+        const auto named = [&] { return "unit " + std::to_string(u) + " of round " + std::to_string(r); };
         const auto t = a.tracks.find({r, u});
-        if (t == a.tracks.end()) return;  // written again, and not recorded yet
-        writer = t->second.get();
-        if (std::lock_guard l(t->second->m); writer->again || writer->frame != frame) return;
+        if (t == a.tracks.end()) {
+          why = named() + " writes it again and is not recorded yet";
+          continue;
+        }
+        std::lock_guard l(t->second->m);
+        if (t->second->frame != frame) return;  // that frame's release gives it
+        if (t->second->again) why = "a segment of " + named() + " asked for the output again";
+        else writer = t->second.get();
       }
+    if (!writer && why.empty()) why = "no unit of its attempt writes it";
     // Refused by the layer unless this frame finished it and completed.
-    if (writer && s->give() && a.surface >= 0) streams_[a.stream]->gave.insert(std::uint32_t(a.surface));
+    if (writer && !s->give()) why = std::string("the layer refused to give it, ") + stateName(s->state());
+    if (why.empty()) st.gave.insert(index), st.ungiven.erase(index);
+    else st.ungiven[index] = std::move(why);
   }
 }
 
@@ -1382,7 +1411,13 @@ std::vector<std::unique_ptr<Engine::AttRt>> Engine::takeGone() {
       ++it;
       continue;
     }
-    keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
+    // Its frame's release may still be to come (another thread's eviction, between the core's step and its effects). What
+    // that release would take from here is taken now: the output's holds, and the surface, which it would free ungiven.
+    AttRt& a = *it->second;
+    if (!core_.attemptDead(id) && core_.phase(id) >= Phase::Eligible)
+      for (const auto& [ru, frame] : a.frames)
+        if (frames_.contains(frame)) giveSurfaces(a, frame);
+    keepHolds(id, a);
     gone.push_back(std::move(it->second));
     it = atts_.erase(it);
     admitLineage_.erase(admitLineage_.lower_bound({id, 0, 0}), admitLineage_.lower_bound({id + 1, 0, 0}));
@@ -1901,7 +1936,11 @@ void Engine::execSched(const Effect& e) {
       std::shared_ptr<Sink> sink;
       {
         std::lock_guard l(eM_);  // add() may be growing streams_
-        if (e.stream < streams_.size() && streams_[e.stream]->gave.erase(std::uint32_t(e.value))) sink = streams_[e.stream]->sink;
+        if (e.stream < streams_.size()) {
+          StreamRt& st = *streams_[e.stream];
+          if (st.gave.erase(std::uint32_t(e.value))) sink = st.sink;
+          st.ungiven.erase(std::uint32_t(e.value));
+        }
       }
       if (sink)
         if (const std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(e.value))) s->released();
@@ -2881,18 +2920,31 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
   // attempt can go.
   KeptSet kept;
+  std::optional<std::string> notGiven;  // the surface is not the consumer's, and why
   if (c.commit == CommitResult::Done) {
     kept = takeHolds(e.att);
-    // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
-    std::lock_guard l(eM_);
-    s.gave.erase(std::uint32_t(e.value));
+    if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
+      // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
+      std::lock_guard l(eM_);
+      if (!s.gave.erase(std::uint32_t(e.value))) {
+        const auto why = s.ungiven.find(std::uint32_t(e.value));
+        notGiven = why == s.ungiven.end() ? "no frame of its attempt was released with it" : why->second;
+      }
+    }
   }
   const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
+  // What the consumer would read is another frame's or none: the job ends by name, and the sink never hears of it.
+  if (notGiven)
+    failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven);
   post(c);
   if (c.commit != CommitResult::Done) return;
+  if (notGiven) {
+    dropHolds(e.att, std::move(kept));
+    return;
+  }
   if (s.sink) {
     // The output: of the latest round (and unit) that wrote it. The holds go when the sink's commit returns.
     const Held* output = nullptr;
