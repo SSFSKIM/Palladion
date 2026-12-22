@@ -34,6 +34,7 @@ SCENES = {
     "illustration": ("perf/c11/library/illustration", 3, '"204775"', '"20{:02x}75"'),
     "formula": ("perf/c11/library/formula", 20, "DISC_C = TEAL ", 'DISC_C = "#5c{:02x}ad" '),
     "recap": ("perf/c11/library/recap", 15, '"#7BE495"', '"#7B{:02x}95"'),
+    "classroom": ("perf/c11/library/classroom", 9, "(1., .065, .025) if revised", "(1., .{:03d}, .025) if True"),  # 3D
     "shapes_10k": (None, 0, "#336699", "#33{:02x}99"),
 }
 SHAPES = '''import palladion
