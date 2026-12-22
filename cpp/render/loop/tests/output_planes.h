@@ -55,7 +55,7 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
   const auto m = check::check();
   x.modules.push_back(m);
   x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCapturePlanes", id + ".capture"});
-  x.plan = [plan = x.plan, link, passes](std::span<const NodeShape> s, const PlanContext& pc) {
+  x.plan = [plan = x.plan, id, link, passes](std::span<const NodeShape> s, const PlanContext& pc) {
     Fragment f = plan(s, pc);
     const std::uint32_t luma = std::uint32_t(f.slots.size()), chroma = luma + 1;
     if (f.passes.size() != passes) throw std::logic_error(id + " has other passes than the capture follows");
