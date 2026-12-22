@@ -94,7 +94,8 @@ def metrics(row, kind):
             seen["queued_ms_per_frame"] += t["queued_ns"] / n / 1e6
         listed = sum(t["ran_ns"] for t in row["threads"])
         result.update(draw_gpu_ms_per_drawn_frame=(row["gpu_ns"] - row["copy_gpu_ns"]) / drawn / 1e6,
-                      copy_gpu_ms_per_frame=row["copy_gpu_ns"] / n / 1e6, threads=threads,
+                      copy_gpu_ms_per_frame=row["copy_gpu_ns"] / n / 1e6,
+                      copies_timed=row["copies_timed"], threads=threads,
                       unlisted_cpu_ms_per_frame=(row["cpu_ns"] - listed) / n / 1e6)
     return result
 

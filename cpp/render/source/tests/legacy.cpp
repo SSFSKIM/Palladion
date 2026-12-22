@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <iostream>
 #include <numeric>
@@ -120,7 +121,8 @@ std::string_view validation_level(const rhi::Caps& caps) {
 
 struct Stats {
   std::uint64_t gpu_ns = 0;   // drawing and copying
-  std::uint64_t copy_ns = 0;  // copying alone
+  std::uint64_t copy_ns = 0;  // copying alone; untimed copies are counted at the timed ones' mean
+  std::size_t copies_timed = 0;
   std::uint32_t retries = 0;
   dl::RenderStats frames;
   rate::DriverMemory memory;  // during the measured stream
@@ -152,18 +154,25 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
   if (!sink) throw std::runtime_error("legacy RGBA8 sink: " + error);
 
   Stats stats;
-  std::vector<rhi::SubmitSerial> copies(profile ? frames.size() : 0);
-  std::size_t read = 0;
-  // Only read copies drained by the sink. Two submissions per frame: collect
-  // long profiles in batches before 256 later submissions evict a timestamp.
+  // The device keeps the timestamps of the last 256 submissions that wrote any. A drawn frame's
+  // are read only when the delegate finishes it, after every copy of the still stretch before it.
+  // So time only a stretch's first copies: the frames in flight behind it then keep theirs.
+  constexpr std::size_t kTimedPerStretch = 32;
+  struct Copy {
+    std::size_t position;
+    rhi::SubmitSerial serial;
+  };
+  std::deque<Copy> copies;
+  std::size_t stretch = 0;  // copies since the last drawn frame, its own included
+  // Only read copies drained by the sink, in batches of fewer than the device keeps.
   const auto read_copies = [&] {
-    while (read < delivered) {
+    while (!copies.empty() && copies.front().position < delivered) {
       std::array<std::uint64_t, 2> ns{};
-      const auto serial = copies.at(read++);
-      if (device.lastSubmitted() - serial >= 256 || !device.readTimestamps(serial, ns) || ns[1] < ns[0])
+      if (!device.readTimestamps(copies.front().serial, ns) || ns[1] < ns[0])
         throw std::runtime_error("missing legacy RGBA8 copy timestamps");
-      stats.gpu_ns += ns[1] - ns[0];
+      copies.pop_front();
       stats.copy_ns += ns[1] - ns[0];
+      ++stats.copies_timed;
     }
   };
   std::size_t next = 0;
@@ -180,13 +189,15 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
       if (s.gpu_time != frame::GpuTime::Measured) throw std::runtime_error("missing legacy frame timestamps");
       stats.gpu_ns += s.gpu_ns;
     }
+    stretch = repeated ? stretch + 1 : 1;
+    const bool timed = profile && stretch <= kTimedPerStretch;
     auto* enc = device.beginCommands();
     if (!enc) throw std::runtime_error("legacy copy encoder unavailable");
     bool ok = false, bracket = true;
     try {
-      if (profile) bracket = enc->writeTimestamp() == 0;
+      if (timed) bracket = enc->writeTimestamp() == 0;
       ok = sink->record(*enc, *f.output->target);
-      if (profile) bracket = enc->writeTimestamp() == 1 && bracket;
+      if (timed) bracket = enc->writeTimestamp() == 1 && bracket;
     } catch (...) {
       device.submit(enc);  // Only submit ends the encoder.
       throw;
@@ -194,10 +205,10 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
     const auto serial = device.submit(enc);
     if (!ok) throw std::runtime_error(sink->error());
     sink->submitted(serial);
-    if (profile) {
+    if (timed) {
       if (!bracket) throw std::runtime_error("legacy RGBA8 copy timestamps unavailable");
-      copies[next] = serial;
-      if (delivered - read >= 100) read_copies();
+      copies.push_back({next, serial});
+      if (copies.size() >= 100) read_copies();
     }
     ++next;
   };
@@ -215,7 +226,13 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
     throw std::runtime_error("legacy frames neither drawn nor reused");
   if (!valid || next != frames.size() || delivered != frames.size())
     throw std::runtime_error("incomplete legacy RGBA8 stream");
-  if (profile) read_copies();
+  if (profile) {
+    read_copies();
+    if (!copies.empty() || !stats.copies_timed) throw std::runtime_error("unread legacy RGBA8 copy timestamps");
+    const double mean = double(stats.copy_ns) / double(stats.copies_timed);
+    stats.copy_ns += std::uint64_t(mean * double(frames.size() - stats.copies_timed));
+    stats.gpu_ns += stats.copy_ns;
+  }
   return stats;
 }
 
@@ -341,6 +358,7 @@ int main(int argc, char** argv) try {
       extra = ",\"row\":\"" + row + "\",\"drawn\":" + std::to_string(stats.frames.rendered) +
               ",\"reused\":" + std::to_string(stats.frames.reused) +
               ",\"copy_gpu_ns\":" + std::to_string(stats.copy_ns) +
+              ",\"copies_timed\":" + std::to_string(stats.copies_timed) +
               ",\"driver_allocations\":" + std::to_string(stats.memory.allocations) +
               ",\"driver_frees\":" + std::to_string(stats.memory.frees) +
               ",\"driver_bytes\":" + std::to_string(stats.memory.bytes) + ",\"threads\":" + stats.threads;

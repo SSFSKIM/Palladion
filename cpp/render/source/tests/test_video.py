@@ -82,9 +82,10 @@ class VideoTest(unittest.TestCase):
     def test_profile_sums_threads_by_name(self):
         threads = [dict(name="w", ran_ns=30_000_000, queued_ns=1_000_000), dict(name="w", ran_ns=10_000_000, queued_ns=0),
                    dict(name="main", ran_ns=5_000_000, queued_ns=0)]
-        row = dict(timed("draw", threads=threads), mode="profile", gpu_ns=80_000_000, copy_gpu_ns=20_000_000)
+        row = dict(timed("draw", threads=threads), mode="profile", gpu_ns=80_000_000, copy_gpu_ns=20_000_000, copies_timed=64)
         result = video.metrics(row, KINDS)
         self.assertEqual(result["threads"]["w"], dict(count=2, ran_ms_per_frame=.4, queued_ms_per_frame=.01))
         self.assertAlmostEqual(result["unlisted_cpu_ms_per_frame"], .05)
         self.assertAlmostEqual(result["draw_gpu_ms_per_drawn_frame"], .6)
         self.assertAlmostEqual(result["copy_gpu_ms_per_frame"], .2)
+        self.assertEqual(result["copies_timed"], 64)

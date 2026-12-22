@@ -56,6 +56,10 @@ frames would pass a timed run, but not the validated one.
 - GPU time, the split between drawing and copying, and time per thread come from a
   separate profile run. `ran` is on a CPU, `queued` is ready but waiting for one, and the
   rest is blocked. A thread that ended during the run is in `unlisted_cpu`.
+- In a profile only the first 32 copies of each still stretch are timed, and the rest are
+  counted at the timed copies' mean; `copies_timed` says how many were. The device keeps
+  timestamps for 256 submissions, so timing every copy of a long stretch would push out
+  those of the frames drawn behind it.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
 
