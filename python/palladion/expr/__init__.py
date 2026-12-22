@@ -538,14 +538,16 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
 
 
 def _f64(x) -> Expr:
-    e = lift(x)
+    if type(x) is float:  # most operands
+        return Expr(Op.Const, Type.F64, (), x)
+    e = x if isinstance(x, Expr) else lift(x)
     if e.type != Type.F64:
         raise TypeError(f"{e!r} is a boolean; arithmetic needs a number (use where())")
     return e
 
 
 def _bool(x) -> Expr:
-    e = lift(x)
+    e = x if isinstance(x, Expr) else lift(x)
     if e.type != Type.Bool:
         raise TypeError(f"{e!r} is a number; a condition needs a comparison")
     return e
