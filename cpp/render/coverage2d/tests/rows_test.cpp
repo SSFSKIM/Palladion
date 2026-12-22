@@ -1,0 +1,159 @@
+#include "palladion/render/coverage2d/rows.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <random>
+
+namespace palladion::render::coverage2d {
+namespace {
+using namespace scene;
+using Rows = std::vector<std::array<uint64_t, 2>>;
+
+constexpr int kWidth = 208, kHeight = 150, kRows = 10;  // the last row of tiles is cut
+constexpr uint32_t kRest[] = {7, 9};
+
+Draw2 polygon(std::vector<Vec2> points, std::array<float, 4> color, float opacity) {
+  std::vector<uint8_t> verbs(points.size(), 1);
+  verbs[0] = 0;
+  verbs.push_back(4);
+  Draw2 d;
+  d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+  d.transform = {1, 0, 0, 1, 0, 0};
+  d.color = {color[0], color[1], color[2], color[3]};
+  d.opacity = opacity;
+  d.entity = 3;
+  return d;
+}
+Draw2 box(float x0, float y0, float x1, float y1, float opacity = 1) {
+  return polygon({{x0, y0}, {x0, y1}, {x1, y1}, {x1, y0}}, {.2f, .7f, .125f, 1}, opacity);
+}
+
+struct Picture {
+  Rows rows;
+  std::vector<Y5> pixels;
+};
+Picture draw(std::vector<Draw2> draws, std::shared_ptr<CpuReuse> reuse = nullptr, std::span<const uint32_t> rest = kRest) {
+  DescriptionBuilder db;
+  View view;
+  view.frame_size = {kWidth, kHeight};
+  db.view(view);
+  db.overlay_step(std::move(draws));
+  CpuExecutor worker;
+  CpuFrame frame(db.finish(), kWidth, kHeight, {}, .05f, Keys::Write, std::move(reuse));
+  const CpuStep& step = frame.sizes(0, worker);
+  return {row_hashes(tile_lists(step), step, rest), step.finish().pixels};
+}
+
+std::vector<int> differ(const Rows& a, const Rows& b) {
+  std::vector<int> out;
+  EXPECT_EQ(a.size(), size_t(kRows));
+  EXPECT_EQ(b.size(), size_t(kRows));
+  for (int r = 0; r < kRows; ++r)
+    if (a[size_t(r)] != b[size_t(r)]) out.push_back(r);
+  return out;
+}
+bool pixels_differ(const Picture& a, const Picture& b, int row) {
+  const auto begin = ptrdiff_t(row) * kTile * kWidth, end = std::min<ptrdiff_t>(begin + kTile * kWidth, kWidth * kHeight);
+  return !std::equal(a.pixels.begin() + begin, a.pixels.begin() + end, b.pixels.begin() + begin);
+}
+
+TEST(CoverageRows, NameTheRowsADrawWasInAndIsIn) {
+  // y goes up from the middle. The top box is in row 1, the other goes from row 7 to row 8.
+  const auto still = box(-60, 45, -30, 57), before = box(10, -50, 30, -40), after = box(10, -65, 30, -56);
+  const auto a = draw({still, before}), b = draw({still, after});
+  EXPECT_EQ(differ(a.rows, draw({still, before}).rows), std::vector<int>{});
+  EXPECT_EQ(differ(a.rows, b.rows), (std::vector<int>{7, 8}));
+  EXPECT_EQ(differ(a.rows, draw({still}).rows), (std::vector<int>{7}));
+}
+
+TEST(CoverageRows, ChangeWithEveryKindOfPaintAndOrder) {
+  const auto back = box(-90, -70, 90, 70), glass = box(-40, -30, 40, 40, .5f);  // flat tiles and edged ones
+  const auto glass_rows = std::vector<int>{2, 3, 4, 5, 6};
+  const auto a = draw({back, glass});
+  auto colour = glass, faint = glass, other = glass;
+  colour.color[2] += 1.f / 64;
+  faint.opacity = .51f;
+  other.entity = 12;
+  EXPECT_EQ(differ(a.rows, draw({back, colour}).rows), glass_rows);
+  EXPECT_EQ(differ(a.rows, draw({back, faint}).rows), glass_rows);
+  EXPECT_EQ(differ(a.rows, draw({glass, back}).rows), glass_rows);
+  EXPECT_EQ(differ(a.rows, draw({back, other}).rows), std::vector<int>{});  // who drew it is no pixel's
+}
+
+TEST(CoverageRows, TellATilesPlaceInItsRow) {
+  // The same whole tile, one place on: nothing but its number differs.
+  const auto at = [](int tx) { return box(float(tx * 16) - 104, 75 - 48, float(tx * 16 + 16) - 104, 75 - 32); };
+  EXPECT_EQ(differ(draw({at(4)}).rows, draw({at(5)}).rows), std::vector<int>{2});
+  EXPECT_EQ(differ(draw({at(4)}).rows, draw({at(4), at(5)}).rows), std::vector<int>{2});
+}
+
+TEST(CoverageRows, HoldWhatElseThePictureDependsOn) {
+  const uint32_t other[] = {7, 10};
+  std::vector<int> all(kRows);
+  for (int r = 0; r < kRows; ++r) all[size_t(r)] = r;
+  const auto a = draw({box(0, 0, 9, 9)});
+  EXPECT_EQ(differ(a.rows, draw({box(0, 0, 9, 9)}, nullptr, other).rows), all);
+  // Without an overlay: the same everywhere, and no drawn step's, though a clear one has the same pixels.
+  const auto none = row_hashes(size_t(kRows), kRest);
+  EXPECT_EQ(none, Rows(size_t(kRows), none[0]));
+  EXPECT_EQ(differ(none, draw({}).rows), all);
+  EXPECT_NE(none, row_hashes(size_t(kRows), other));
+}
+
+TEST(CoverageRows, NeedKeys) {
+  DescriptionBuilder db;
+  View view;
+  view.frame_size = {kWidth, kHeight};
+  db.view(view);
+  db.overlay_step({box(0, 0, 9, 9)});
+  CpuExecutor worker;
+  CpuFrame frame(db.finish(), kWidth, kHeight, {}, .05f, Keys::Skip);
+  const CpuStep& step = frame.sizes(0, worker);
+  EXPECT_THROW(row_hashes(tile_lists(step), step, kRest), std::logic_error);
+}
+
+// A film of random edits: a row whose pixels change is always named, whatever the stores hold, and a row that no
+// edited draw touches never is.
+TEST(CoverageRows, NeverMissAChangedPixel) {
+  std::mt19937 random(20261223);
+  const auto within = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(random); };
+  const auto any = [&] {
+    std::vector<Vec2> points;
+    const float x = within(-100, 100), y = within(-75, 75), size = random() % 4 ? within(1, 24) : within(40, 160);
+    for (unsigned n = 3 + random() % 4; n; --n) points.push_back({x + within(-size, size), y + within(-size, size)});
+    auto d = polygon(std::move(points), {within(0, 1), within(0, 1), within(0, 1), 1}, random() % 2 ? 1 : within(0, 1));
+    if (random() % 3 == 0) d.stroke = Stroke{within(.2f, 6), schema::LineJoin::Round, schema::LineCap::Butt, 4};
+    return d;
+  };
+  std::vector<Draw2> draws;
+  for (int i = 0; i < 14; ++i) draws.push_back(any());
+  const auto reuse = std::make_shared<CpuReuse>();
+  auto last = draw(draws, reuse);
+  int changed = 0, named = 0, held = 0;
+  for (int k = 0; k < 400; ++k) {
+    const size_t i = random() % draws.size();
+    switch (random() % 6) {
+      case 0: draws[i] = any(); break;
+      case 1: draws[i].color[random() % 3] = within(0, 1); break;
+      case 2: draws[i].opacity = random() % 3 ? within(0, 1) : 1; break;
+      case 3: draws[i].transform[4] += within(-1, 1); break;
+      case 4: draws[i].transform[5] += within(-.01f, .01f); break;
+      default: std::swap(draws[i], draws[random() % draws.size()]);
+    }
+    const auto next = draw(draws, reuse);
+    EXPECT_EQ(next.rows, draw(draws).rows) << k;  // nothing kept: the same list
+    for (int r = 0; r < kRows; ++r) {
+      const bool listed = last.rows[size_t(r)] != next.rows[size_t(r)], differs = pixels_differ(last, next, r);
+      EXPECT_FALSE(differs && !listed) << k << ", row " << r;
+      changed += differs, named += listed, held += !listed;
+    }
+    last = next;
+  }
+  EXPECT_GT(changed, 400);
+  EXPECT_GT(held, 400);
+  EXPECT_LT(named, changed * 3 / 2);  // and seldom without need
+}
+
+}  // namespace
+}  // namespace palladion::render::coverage2d

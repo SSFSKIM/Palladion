@@ -28,6 +28,12 @@ enum class ViewBounds { Whole, Swept };
 // caller has them, are one position, drawn once.
 // Frames: each frame is a position of its own (what a run is checked against).
 enum class Positions { Runs, Frames };
+// Hashed: with a picture goes what each of its rows shows (Described::rows), for a sink that can leave out the rows
+// that did not change. It has the overlay drawn as the frame is described, also where its section is already published.
+// Only where N5's group draws the overlay, over a plain background in one step, without ids, and only with fewer path
+// points than its front passes take (coverage2d::CostRow::front_from): the description alone says which pictures have
+// them. All others have none.
+enum class Rows { None, Hashed };
 
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
@@ -62,7 +68,7 @@ class PackageSource final : public loop::JobSource {
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
-                std::span<const ir::Hash> keys = {});
+                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None);
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
@@ -72,6 +78,8 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
+  std::shared_ptr<const loop::RowHashes> rows_of(const graph::Graph&, const regions::FrameContext&) const;
+
   const std::shared_ptr<SceneWorkers> workers_;
   std::vector<scene::OpenedScene::Run> runs_;
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
@@ -79,6 +87,7 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<loop::ResidentStore> store_;
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
+  const Rows rows_;
   graph::PlanMemo plans_;
   // Made with the source, because several workers describe at once. One reuse, since a source is one stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;

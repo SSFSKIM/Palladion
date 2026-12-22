@@ -63,15 +63,16 @@ class Counted final : public loop::JobSource {
     auto frame = source_->describe(stream, pos);
     if (frame && frame->refusal.empty()) {
       std::lock_guard l(m_);
-      frames_[pos] = frame->context;
+      frames_[pos] = frame->context, rows_[pos] = frame->rows;
     }
     return frame;
   }
   U frames(U stream, U pos) const override { return source_->frames(stream, pos); }
-  void delivered(U at) {  // a frame of the stream; a run is counted at its first
+  void delivered(U at, std::span<const std::uint8_t> bytes, U width) {  // a frame of the stream; a run is counted at its first
     const auto position = first_.find(at);
     if (position == first_.end()) return;
     std::lock_guard l(m_);
+    compare(rows_.extract(position->second).mapped(), bytes, 4 * std::size_t(width));
     const auto frame = frames_.extract(position->second);
     if (!frame) return;
     const auto& made = frame.mapped()->producers;
@@ -81,6 +82,13 @@ class Counted final : public loop::JobSource {
         builds_ += (made.overlay && made.overlay->find(step->hash)) || (made.coverage && (made.coverage->find(step->hash) || made.coverage->find_front(step->hash)));
   }
   std::uint64_t builds() const { return builds_; }
+  // Over two pictures in a row that both have row hashes: the rows of 16 pixels whose hash changed, those whose pixels
+  // did, and those whose pixels alone did, which must be none.
+  std::string rows_json() const {
+    return "{\"pictures\":" + std::to_string(lists_) + ",\"compared\":" + std::to_string(compared_) + ",\"named\":" +
+           std::to_string(named_) + ",\"changed\":" + std::to_string(changed_) + ",\"missed\":" + std::to_string(missed_) + "}";
+  }
+  std::uint64_t missed() const { return missed_; }
 
  private:
   std::shared_ptr<loop::JobSource> source_;
@@ -88,7 +96,26 @@ class Counted final : public loop::JobSource {
   std::mutex m_;
   std::map<U, std::shared_ptr<const regions::FrameContext>> frames_;
   std::uint64_t builds_ = 0;
+
+  void compare(std::shared_ptr<const loop::RowHashes> rows, std::span<const std::uint8_t> bytes, std::size_t line) {
+    lists_ += bool(rows);
+    if (rows && last_ && rows->size() == last_->size())
+      for (std::size_t r = 0; r < rows->size(); ++r) {
+        const std::size_t begin = r * loop::kRowBand * line, n = std::min(loop::kRowBand * line, bytes.size() - begin);
+        const bool named = (*rows)[r] != (*last_)[r], changed = !std::ranges::equal(bytes.subspan(begin, n), std::span(before_).subspan(begin, n));
+        ++compared_, named_ += named, changed_ += changed, missed_ += changed && !named;
+      }
+    last_ = std::move(rows);
+    if (last_) before_.assign(bytes.begin(), bytes.end());
+  }
+  std::map<U, std::shared_ptr<const loop::RowHashes>> rows_;  // of the frames not delivered yet
+  std::shared_ptr<const loop::RowHashes> last_;
+  std::vector<std::uint8_t> before_;
+  std::uint64_t lists_ = 0, compared_ = 0, named_ = 0, changed_ = 0, missed_ = 0;
 };
+
+// The source gives what each picture's rows show (source::Rows): for the check of them, and to time what it costs.
+source::Rows rows_asked() { return std::getenv("PLD_ROWS") ? source::Rows::Hashed : source::Rows::None; }
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
                         bool passes) {
@@ -136,6 +163,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
 
   rate::Used used;
   std::uint64_t builds = 0;
+  std::string rows;
   U drawn = 0;  // the measured job's positions: each is drawn once
   auto submit = [&](U id, U n, rate::Capture& capture, bool measured) {
     loop::EngineJob job = base;
@@ -149,7 +177,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, store,
         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
-        measured ? positions : source::Positions::Frames);
+        measured ? positions : source::Positions::Frames, {}, rows_asked());
     job.spec.streams.push_back({packaged->positions(), 0});
     if (measured) drawn = packaged->positions();
     job.source = packaged;
@@ -166,7 +194,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
       };
     else if (verify)
       raw.deliver = [&, counted](U pos, auto bytes) {
-        counted->delivered(pos);
+        counted->delivered(pos, bytes, format.width);
         return capture.deliver(pos, bytes) && (!measured || !pixels || pixels->frame(bytes));
       };
     else
@@ -192,7 +220,8 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     require(engine.failure(id) == loop::Failure::None, engine.failureText(id));
     capture.check();
     require(!device.errorCount() && sink->finish() == n, "unclean raw delivery");
-    if (counted && measured) builds = counted->builds();
+    if (counted && measured) builds = counted->builds(), rows = counted->rows_json();
+    require(!counted || !counted->missed(), "pixels changed in a row whose hash did not: " + (counted ? counted->rows_json() : ""));
   };
   auto counters = [&] {
     loop::CoreCounters c;
@@ -216,7 +245,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
                       ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) +
                       ",\"positions\":\"" + (positions == source::Positions::Runs ? "runs" : "frames") + "\"" + used.json();
   if (facts) extra += facts->json(drawn, 0);
-  if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
+  if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds) + ",\"rows\":" + rows;
   if (pixels) extra += pixels->json();
   if (profile) times->finish(), extra += threads.json() + times->json();
   if (nodes) extra += nodes->json(drawn);
@@ -281,7 +310,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
       std::iota(frames.begin(), frames.end(), first);
       return std::make_shared<source::PackageSource>(
           workers, std::move(frames), base.registry, base.preset, store,
-          graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions);
+          graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions, {}, rows_asked());
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.
     const auto submit = [&](U id, U n, const std::filesystem::path& path, bool measured) {
