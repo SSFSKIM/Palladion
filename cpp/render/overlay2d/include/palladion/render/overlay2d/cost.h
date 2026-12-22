@@ -13,8 +13,9 @@
 // commands, and the mask and alpha data words its commands read. A chunk of e units is estimated (exec.h, Cost) as if
 // it could hold e groups of either list, which bounds what it holds.
 //
-// The coefficients are one table per device class (cost_rows). apple_tile's row is a provisional figure until the
-// timed sweep on the mini calibrates it; vulkan_core's declares none (it holds no bound by default).
+// The coefficients are one table per device class (cost_rows). apple_tile's rows are a provisional ceiling
+// over what the mini measured (cost.cpp says from which points); vulkan_core's declares none (it holds no bound by
+// default).
 #pragma once
 #include <cstdint>
 #include <optional>

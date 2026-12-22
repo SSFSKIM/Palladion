@@ -25,6 +25,8 @@ target_compile_definitions(pld_overlay2d_test PRIVATE PLD_OVERLAY2D_REFIT="$<TAR
 add_dependencies(pld_overlay2d_test pld-overlay2d-refit)
 target_compile_definitions(pld_overlay2d_test PRIVATE PLD_GRAPH_CALIBRATE_REFIT="$<TARGET_FILE:graph-calibrate-refit>")
 add_dependencies(pld_overlay2d_test graph-calibrate-refit)
+# The sealed sitting the table's ceiling is checked against (cost_test.cpp).
+target_compile_definitions(pld_overlay2d_test PRIVATE PLD_OVERLAY2D_CALIBRATION="${CMAKE_CURRENT_SOURCE_DIR}/calibration")
 # The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
 add_test(NAME pld_overlay2d_link_closure_test
   COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/link_closure_test.sh" "${CMAKE_COMMAND}"

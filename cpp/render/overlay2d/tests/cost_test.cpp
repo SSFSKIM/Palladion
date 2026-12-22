@@ -4,9 +4,13 @@
 // node's cost table.
 #include <gtest/gtest.h>
 
+#include <map>
 #include <numeric>
+#include <string>
 
+#include "finest.h"
 #include "fixtures.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/overlay2d/adapter.h"
 #include "palladion/render/overlay2d/cost.h"
@@ -193,7 +197,7 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
     EXPECT_EQ(row->provenance, graph::Cost::Provenance::Provisional);
     EXPECT_EQ(row->dispatches, 1u);
     EXPECT_EQ(row->fixed, apple->fixed);
-    EXPECT_EQ(row->unit, apple->unit);
+    EXPECT_GT(row->unit.value(), apple->unit.value()) << "with no commands term, the group term covers a deep group's commands";
     std::vector<std::string> list_named;
     for (const auto& [name, price] : row->counts) list_named.push_back(name);
     EXPECT_EQ(list_named, complex ? (std::vector<std::string>{kComplexDataWords, kComplexBoundBlends, kComplexBoundCuts,
@@ -202,6 +206,76 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
                                   : (std::vector<std::string>{kSimpleDataWords, kSimpleDepthThreadCommands,
                                                               kSimpleDepthThreadDataWords}));
     EXPECT_FALSE(declared_list_cost(cost_rows(), gpu::DeviceClass::VulkanCore, complex));
+  }
+}
+
+// The table's rows are a ceiling over the machine, not a guess: every point of the mini's sealed sitting (189 of them,
+// both passes, ../calibration/) is charged at least nine times its measured time by its own list's row, and at least
+// four times by the fused row, a simple list's time doubled first (the fused entry runs a large dispatch of simple tiles
+// up to 1.9 times slower than the list's own). A lower price that lost that margin, or a term dropped, fails here.
+TEST(Overlay2dCost, EveryPointTheMiniMeasuredIsChargedSeveralTimesItsTime) {
+  const std::string stem = std::string(PLD_OVERLAY2D_CALIBRATION) + "/overlay2d.";
+  const std::string run = ".20261222-012630-c12-n4-2d-mini2-9fb7881-53849.points.txt";
+  const auto fused = declared_cost(cost_rows(), gpu::DeviceClass::AppleTile);
+  ASSERT_TRUE(fused);
+  // The fused row's name for a list's count (the count over both lists, which a frame of one list's groups equals).
+  const auto fused_name = [](std::string name) {
+    for (const char* list : {"overlay2d.simple_", "overlay2d.complex_"})
+      if (name.starts_with(list)) return "overlay2d." + name.substr(std::string(list).size());
+    return name;
+  };
+  const auto charge_ns = [](const graph::Cost& c, const std::map<std::string, std::uint64_t>& columns) {
+    double fs = double(c.fixed.value()) * double(columns.at("fixed")) + double(c.unit.value()) * double(columns.at("unit"));
+    for (const auto& [name, price] : c.counts) fs += double(price.value()) * double(columns.at(name));
+    return fs / 1e6;
+  };
+  for (const bool complex : {false, true}) {
+    std::string error;
+    const auto a = graph::check::read_calibration_artifact(stem + (complex ? "complex" : "simple") + run, &error);
+    ASSERT_TRUE(a) << error;
+    ASSERT_GE(a->points.size(), 148u);
+    const auto row = declared_list_cost(cost_rows(), gpu::DeviceClass::AppleTile, complex);
+    ASSERT_TRUE(row);
+    for (const graph::check::SweepPoint& p : a->points) {
+      ASSERT_TRUE(p.median_ps && p.empty_median_ps) << p.shape;
+      const double ns = (double(*p.median_ps) - double(*p.empty_median_ps)) / 1000;
+      std::map<std::string, std::uint64_t> own, both;
+      for (const auto& [name, n] : p.columns) own[name] = n, both[fused_name(name)] = n;
+      EXPECT_GE(charge_ns(*row, own), 9 * ns) << p.shape << " K=" << p.chunks << ": the list's own row";
+      EXPECT_GE(charge_ns(*fused, both), 4 * (complex ? 1 : 2) * ns) << p.shape << " K=" << p.chunks << ": the fused row";
+    }
+  }
+}
+
+// A ceiling must not refuse what the device can draw: hundreds of translucent draws whose edges fall in one 4-pixel
+// column of one tile keep that one group under the hard ceiling, under the fused row and under the list's own, so the
+// frame is lowered. An ALPHA command reads 2 words a column, a MASK 8, and a complex MASK may also cut a fragment.
+TEST(Overlay2dCost, ADeepStackOfNarrowEdgesInOneTileIsNotRefused) {
+  const auto fused = declared_cost(cost_rows(), gpu::DeviceClass::AppleTile);
+  ASSERT_TRUE(fused);
+  struct Stack {
+    const char* name;
+    bool complex;
+    std::uint64_t words, cuts, layers;  // a layer's data words and cuts, and the depth the list's own row admits
+  };
+  for (const Stack& k : {Stack{"simple ALPHA", false, 8, 0, 1000}, Stack{"simple MASK", false, 32, 0, 1000},
+                         Stack{"complex ALPHA", true, 8, 0, 1000}, Stack{"complex MASK", true, 32, 1, 500}}) {
+    SCOPED_TRACE(k.name);
+    const auto stack = [&](std::uint64_t layers) {
+      Work w;
+      ListWork& l = k.complex ? w.complex : w.simple;
+      l.tiles = l.groups = 1;
+      l.commands = l.worst_commands = l.worst_tile_commands = w.thread_commands = layers;
+      l.data_words = l.worst_data_words = l.worst_tile_data_words = layers * k.words;
+      l.worst_thread_data_words = w.thread_data_words = 2 * layers;
+      l.bound_cuts = l.worst_bound_cuts = 16 * layers * k.cuts;
+      l.worst_thread_bound_cuts = layers * k.cuts;
+      return w;
+    };
+    const auto row = declared_list_cost(cost_rows(), gpu::DeviceClass::AppleTile, k.complex);
+    ASSERT_TRUE(row);
+    EXPECT_FALSE(cut_of(*fused, stack(500), graph::kAppleTileDispatchNs * 1000).refused) << "the fused row";
+    EXPECT_FALSE(cut_of(*row, stack(k.layers), graph::kAppleTileDispatchNs * 1000).refused) << "the list's own row";
   }
 }
 
