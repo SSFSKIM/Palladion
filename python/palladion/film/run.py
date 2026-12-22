@@ -360,7 +360,8 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
         R._write_atomic(file, json.dumps(film_file(film, of_shots, shown, music, out), indent=1) + "\n")
         status = _pictures(film, flags, runner, of_shots, shown, size, file)
     video = _video(flags, out, stem, any(b is not None and b.rehearsed for b in built.values()))
-    if status != EXIT_OK and (flags.encode or flags.all) and video.exists():
+    encoded = any(j["job"] == "master" and j["ok"] for j in runner.report["jobs"])
+    if (flags.encode or flags.all) and not encoded and video.exists():
         _say(f"{video.name} is an earlier run's")
     R._finish(runner, status)
     if argv is not None:

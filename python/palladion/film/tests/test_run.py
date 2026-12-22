@@ -311,6 +311,9 @@ print(json.dumps(dict(ok=True, encode=dict(ok=True, seconds=1), master=dict(shot
     status, err = said("--encode", "--sink", "readback")
     a = json.loads(calls.read_text())
     assert status == 0 and a[a.index("--sink") + 1] == "readback" and a[4] == str(out / "both.mkv") and "earlier" not in err
+    monkeypatch.setattr(runner.Runner, "sheet_of_parts", lambda *a, **kw: False)
+    status, err = said("--encode", "--sheet")
+    assert status == 1 and "earlier" not in err  # the sheet failed, and the video is this run's
     broken = P.Film(P.Shot(str(script), scene="question"), P.Shot(str(script), scene="bad"))
     lesson(bench, "question, bad")
     calls.unlink()
