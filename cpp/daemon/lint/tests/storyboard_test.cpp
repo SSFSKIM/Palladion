@@ -71,12 +71,12 @@ TEST(Storyboard, ALiveNumberIsTheDigitsItShows) {
   et::Package p;
   et::HandEquation h = abc(p);
   p.pkg->composition->nodes[h.node]->kind.AsEquation()->source = "-15";
-  // The slots of a sign (none), and of a digit that is the source's 1 or its 5.
+  p.pkg->composition->nodes.pop_back();  // two slots: a sign, not shown, and a digit, the 1 or the 5
+  h.glyphs.pop_back();
   S::GlyphT& digit = *p.pkg->composition->nodes[h.glyphs[1]]->kind.AsGlyph();
   digit.alternates = {S::GlyphAlt(2, 3, 0, 0xFFFFFFFF)};
   p.base(h.glyphs[1], P::Choice, constant({1}));
   p.base(h.glyphs[0], P::Opacity, constant({0}));
-  p.base(h.glyphs[2], P::Opacity, constant({0}));
   p.t().root = p.seq({p.frames(2 * kSecond)});
   const std::string md = markdown(p, &h);
   EXPECT_TRUE(has(md, "s | **5** |\n")) << md;
