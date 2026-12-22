@@ -16,7 +16,7 @@ TUNED = ("linearity", "recap", "projectile", "illustration")
 # on vertex_form and checked on circle_area.
 EXAMPLES = ("vertex_form", "circle_area", "camera_pixels")
 GROUPS = ("tuned", "untouched", "3D and mixed", "examples", "held out")
-RENDERERS = dict(present="today's", loop="the loop", n5="the loop with N5's 2D")
+RENDERERS = dict(today="the renderer before", default="the new one")
 TURNS = ("again", "first")  # a video from a daemon that has made one, and its first
 
 
@@ -50,10 +50,10 @@ def score(shots, turn):
         mine = {n: s["seconds"] for n, s in shots.items() if group(n) == g}
         if mine:
             total = {p: sum(mean(s[p][turn]) for s in mine.values()) for p in RENDERERS}
-            out[g] = dict(shots=len(mine), seconds=total, lead={p: total["present"]/total[p] for p in RENDERERS},
-                          median={p: median(mean(s["present"][turn])/mean(s[p][turn]) for s in mine.values()) for p in RENDERERS},
+            out[g] = dict(shots=len(mine), seconds=total, lead={p: total["today"]/total[p] for p in RENDERERS},
+                          median={p: median(mean(s["today"][turn])/mean(s[p][turn]) for s in mine.values()) for p in RENDERERS},
                           # by every pair of blocks, or it is undecided
-                          slower={p: sorted(n for n, s in mine.items() if min(s[p][turn]) > max(s["present"][turn])) for p in RENDERERS})
+                          slower={p: sorted(n for n, s in mine.items() if min(s[p][turn]) > max(s["today"][turn])) for p in RENDERERS})
     return out
 
 

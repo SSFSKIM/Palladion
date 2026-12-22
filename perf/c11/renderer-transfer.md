@@ -1,9 +1,11 @@
 # Does the new renderer's lead carry over?
 
-**Yes. On 14 shots nobody had tuned it on, the new renderer makes the
-same videos 3.3 times as fast as today's, against 4.2 times on the four
-it was tuned on. The whole difference is one shot.** Without
-`illustration` the tuned lead by 3.0.
+**Yes, at 1080p and at 4K. On 14 shots nobody had tuned it on, the new
+renderer makes the same finished videos 3.3 times as fast as the one before
+at 1080p and 2.7 times at 4K.** On the four it was tuned on it is 4.2 and
+3.4 times, and the whole difference is one shot: without `illustration`
+they lead by 3.0 and 2.4. Of 43 shots none is slower at either size, once a
+daemon has made its first video.
 
 The new renderer's authors measured and optimized on four videos, so a
 lead on those four could have come from looking at them. The groups were
@@ -25,79 +27,73 @@ timed nor tuned it on the untouched ones:
   constant was chosen on it, but it isn't untouched.
 
 [Its pictures](renderer-quality.md) are compared on another page: slightly more
-accurate than today's.
+accurate than before.
 
 ## Later videos
 
-`palladion master` from a built package to a finished file at 1080p, in
-a daemon that has made one video before. Seconds of the whole command,
-summed over each group:
+`palladion master` from a built package to a finished file, in a daemon
+that has made one video before. Seconds of the whole command, summed over
+each group:
 
-| | Shots | Today's | The loop | The loop, N5's 2D | Lead | Median shot |
-|---|---:|---:|---:|---:|---:|---:|
-| Tuned | 4 | 24.3 | 9.4 | 5.8 | 4.2× | 3.3× |
-| **Untouched** | 14 | 68.3 | 26.9 | 20.8 | **3.3×** | 3.2× |
-| 3D and mixed | 5 | 7.2 | 3.4 | 3.1 | 2.3× | 1.9× |
-| Examples | 16 | 12.9 | 5.7 | 4.6 | 2.8× | 2.9× |
-| Held out | 4 | 21.4 | 9.3 | 6.7 | 3.2× | 3.4× |
+| | Shots | 1080p, before | New | Lead | Median shot | 4K, before | New | Lead | Median shot |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Tuned | 4 | 24.2 | 5.7 | 4.2× | 3.3× | 35.2 | 10.5 | 3.4× | 2.6× |
+| **Untouched** | 14 | 67.9 | 20.8 | **3.3×** | 3.2× | 99.9 | 37.2 | **2.7×** | 2.6× |
+| 3D and mixed | 5 | 7.2 | 3.1 | 2.3× | 2.0× | 14.0 | 7.3 | 1.9× | 1.9× |
+| Examples | 16 | 12.3 | 4.3 | 2.8× | 2.9× | 18.5 | 7.5 | 2.5× | 2.4× |
+| Held out | 4 | 21.2 | 6.7 | 3.2× | 3.4× | 31.6 | 13.8 | 2.3× | 2.4× |
 
-- **None of the 43 is slower.**
-- The frame loop with today's 2D pass leads by 2.6× on the tuned and
-  2.5× on the untouched: it owes nothing to the four.
-- `illustration` is the outlier, 15× with N5's 2D. Six seconds with a fifth
+- **None of the 43 is slower at either size.** The least gain is on
+  `cube_shell`, 216 glass cubes: 1.6× and 1.09×. Other solids and glass
+  (`classroom`, `volume`, `expr_surface`, `tetrahedron`) gain 1.8 to 2.1× at
+  1080p and 1.4 to 2.0× at 4K.
+- In frames a second of the whole command the slowest at 1080p are
+  `tangent_zoom` (502), `cube_shell` (526) and `physics` (575); at 4K
+  `cube_shell` (149), `tangent_zoom` (297) and `physics` (304).
+- `illustration` is the outlier, 15× and 13×. Six seconds with a fifth
   held and no path reshaped can't speak for illustration in general; the
   library's [One raindrop](library/README.md#a-film-that-never-holds-still)
   is there to test that.
 
 ## A daemon's first video
 
-| | Today's | The loop, N5's 2D | Lead | Median shot | Slower |
-|---|---:|---:|---:|---:|---:|
-| Tuned | 26.6 | 9.6 | 2.8× | 2.3× | 0 |
-| **Untouched** | 75.4 | 34.1 | **2.2×** | 2.1× | 0 |
-| 3D and mixed | 9.8 | 9.4 | 1.0× | 1.0× | 3 of 5 |
-| Examples | 19.8 | 20.5 | 1.0× | 1.0× | 6 of 16 |
-| Held out | 23.5 | 11.2 | 2.1× | 2.3× | 0 |
+| | Shots | 1080p, before | New | Lead | Median shot | 4K, before | New | Lead | Median shot |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Tuned | 4 | 26.1 | 7.9 | 3.3× | 2.7× | 37.4 | 12.9 | 2.9× | 2.3× |
+| **Untouched** | 14 | 74.6 | 27.6 | **2.7×** | 2.5× | 106.6 | 44.8 | **2.4×** | 2.2× |
+| 3D and mixed | 5 | 9.6 | 6.3 | 1.5× | 1.4× | 16.7 | 11.8 | 1.4× | 1.4× |
+| Examples | 16 | 18.5 | 11.8 | 1.6× | 1.6× | 25.5 | 16.0 | 1.6× | 1.6× |
+| Held out | 4 | 22.9 | 8.8 | 2.6× | 2.8× | 33.5 | 16.0 | 2.1× | 2.2× |
 
-A daemon's first video costs the new renderer half a second more than it
-costs today's (0.54 s, the median of the 43), and a video that takes today's
-a second can't win that back. Nine of the 43 are
-slower, in both blocks, all of them under 1.8 s.
-
-## At 4K
-
-Ten scenes, later videos:
-
-| | Shots | Today's | The loop | The loop, N5's 2D | Lead | Median shot |
-|---|---:|---:|---:|---:|---:|---:|
-| Tuned | 4 | 35.1 | 17.7 | 10.5 | 3.3× | 2.6× |
-| 3D and mixed | 5 | 14.0 | 9.4 | 8.5 | 1.6× | 1.9× |
-| Held out | 1 | 10.9 | 6.7 | 5.3 | 2.0× | 2.0× |
-
-**None of the untouched shots is among them, so at 4K it isn't known
-whether the lead carries over.** `cube_shell`, 216 translucent cubes, is
-slower with the new renderer: 1.48 s against 1.31 s, in both blocks.
-`volume`, translucent too, gains 1.1×.
+A daemon's first video costs both renderers about half a second more than a
+later one, so short videos gain less. In no shot is the new renderer slower in both blocks. The
+nearest to it is `cube_shell`, 2% slower at 1080p and 7% at 4K on average,
+with blocks further apart than that. This takes the pipelines a daemon
+keeps on disk: compiling all of them, once for a machine and a build, adds
+up to 0.6 s more.
 
 ## How it was timed
 
-One NVIDIA L4 host with 16 CPUs, booked, 2026-12-22, natural clocks (2,040
-MHz almost throughout), at `c135a5271` of the forty-sixth landing's tree
-with the film's branch and a third path added to
-[`loop_time.py`](../../cpp/media/tests/loop_time.py). Two blocks, the
-order turned round between them; the same frames are drawn in all three.
-Neither the scene's Python nor its package is in the time. The
-two blocks of a row are 0.4% apart at the median for later videos and
-0.9% for first ones. Four short scenes' clocks are 1.2 to 1.5 times
-apart (`vertex_form`, `like_terms`, `live_tangent`, `cube_shell`).
+One NVIDIA L4 host with 16 CPUs, booked, 2026-12-22, natural clocks, at
+`4a750bf80`: the forty-sixth landing's tree (`604298489`), which makes the new
+renderer the default on Linux, and the timing scripts
+([`loop_time.py`](../../cpp/media/tests/loop_time.py)). The new renderer's rows set
+nothing, as a user's do; the other's set `PALLADION_FRAME_PATH=present`. Each
+row says which renderer drew it, and none of the new one's fell back. Two
+blocks, the order turned round between them. Neither the scene's Python nor
+its package is in the time.
+
+The two blocks of a row are 0.4% apart at the median for later videos, 5.5%
+at most, and 1.5% for first ones. Three first videos are 18 to 43% apart: `vertex_form`, the
+run's very first, which compiled the pipelines, `cube_shell`, and `physics`,
+timed while another process ended.
 
 All of it is one maker's lessons and the repository's examples, on one
-device. 43 shots from them support no interval for another studio.
+device. 43 shots from them support no interval for another studio, and
+today's Macs still use the renderer before.
 
-This replaces a comparison planned through
-[`encoded.py`](../../cpp/render/source/tests/encoded.py), whose clock left
-out the plan, the chunks and the join. That one also fixed a forecast
-beforehand; these rows came first, so none was made.
+An earlier run at `c135a5271`, in this file's history, had the new frame loop
+with the old 2D pass as well: 2.5× on the untouched at 1080p.
 
 ```sh
 tools/env python3 -B -m perf.c11.renderer_transfer        # the tables, from the record

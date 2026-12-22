@@ -21,20 +21,23 @@ def test_the_groups_are_the_ones_fixed_beforehand():
 
 
 def test_a_lead_needs_every_pair_of_blocks_to_be_called_slower():
-    rows = [row("physics", p, t, b, w) for p, walls in dict(present=(2., 3.), loop=(1., 1.), n5=(2.5, 4.)).items() for t in study.TURNS for b, w in enumerate(walls)]
+    rows = [row("physics", p, t, b, w) for p, walls in dict(today=(2., 3.), default=(2.5, 4.)).items() for t in study.TURNS for b, w in enumerate(walls)]
     shots = study.pack([dict(rows=rows)])["p"]
     s = study.score(shots, "again")["untouched"]
-    assert s["lead"] == pytest.approx(dict(present=1, loop=2.5, n5=2.5/3.25)) and not any(s["slower"].values())
-    shots["physics"]["seconds"]["n5"]["again"] = [3.5, 4.]
-    assert study.score(shots, "again")["untouched"]["slower"]["n5"] == ["physics"]
+    assert s["lead"] == pytest.approx(dict(today=1, default=2.5/3.25)) and not any(s["slower"].values())
+    shots["physics"]["seconds"]["default"]["again"] = [3.5, 4.]
+    assert study.score(shots, "again")["untouched"]["slower"]["default"] == ["physics"]
     with pytest.raises(ValueError, match="uneven"):
         study.pack([dict(rows=rows[:-1])])
 
 
-@pytest.mark.parametrize("preset,turn,columns", [("master-1080p", "again", ("present", "loop", "n5")), ("master-1080p", "first", ("present", "n5")),
-                                                 ("master-4k", "again", ("present", "loop", "n5"))])
-def test_the_page_says_what_the_record_holds(preset, turn, columns):
-    for name, s in study.score(RECORD[preset], turn).items():
-        cells = [f"{s['seconds'][p]:.1f}" for p in columns] + [f"{s[k]['n5']:.1f}×" for k in ("lead", "median")]
-        shown = [line.replace("*", "") for line in PAGE.splitlines() if line.replace("*", "").lower().startswith(f"| {name.lower()} |")]
-        assert any(" | ".join(cells) in line for line in shown), (name, cells)
+@pytest.mark.parametrize("turn,heading", [("again", "## Later videos"), ("first", "## A daemon's first video")])
+def test_the_page_says_what_the_record_holds(turn, heading):
+    section = PAGE.split(heading)[1].split("\n## ")[0].replace("*", "").lower()
+    sizes = [study.score(RECORD[p], turn) for p in ("master-1080p", "master-4k")]
+    for name in study.GROUPS:
+        cells = [str(sizes[0][name]["shots"])]
+        for s in (s[name] for s in sizes):
+            cells += [f"{s['seconds'][p]:.1f}" for p in study.RENDERERS] + [f"{s[k]['default']:.1f}×" for k in ("lead", "median")]
+            assert not s["slower"]["default"]
+        assert f"| {name.lower()} | {' | '.join(cells)} |" in section, (name, cells)

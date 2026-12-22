@@ -101,7 +101,12 @@ def package(name, out):
         shutil.copyfile(root/"first/scene.pldn", out/f"{name}.pldn")
 
 
-def films(directory):
+def solids():
+    """Its shots with 3D in them."""
+    return [n for n in suite.SHOTS if renderer_transfer.group(n) == "3D and mixed"]
+
+
+def films(directory, names, *flags, suffix="mp4"):
     """Each package as a finished file from each renderer, untimed, on a booked device."""
     from . import executor
 
@@ -110,10 +115,10 @@ def films(directory):
             env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(suite.BIN/"palladiond"),
                        PALLADION_DAEMON_IDLE_EXIT="60", PALLADION_FRAME_PATH="present" if name == "tier0" else "loop", PALLADION_2D="")
             try:
-                for shot in shots():
+                for shot in names:
                     for h, preset in zip(HEIGHTS, ("master-1080p", "master-4k"), strict=True):
-                        subprocess.run([suite.BIN/"palladion", "master", directory/f"{shot}.pldn", "--preset", preset, "--no-cache",
-                                        "--out", directory/f"{shot}-{h}-{name}.mp4"], check=True, env=env)
+                        subprocess.run([suite.BIN/"palladion", "master", directory/f"{shot}.pldn", "--preset", preset, "--no-cache", *flags,
+                                        "--out", directory/f"{shot}-{h}-{name}.{suffix}"], check=True, env=env)
             finally:
                 executor.stop_private(suite.BIN/"palladion", env)
 
@@ -145,19 +150,20 @@ def hold(name, directory, h=1080):
             decoded(directory/f"{name}-{h}-{p}.mp4", first, suite.SHOTS[name][4], w, h, 40)] for p in PASSES})
 
 
-def likeness(name, directory):
-    """The new renderer's file of a shot that has no exact picture against today's: PSNR of every decoded frame's planes."""
-    out = {}
-    for h in HEIGHTS:
-        today, new = (directory/f"{name}-{h}-{p}.mp4" for p in PASSES)
-        log = directory/f"{name}-{h}.psnr"
-        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", new, "-i", today, "-lavfi", f"psnr=stats_file={log}", "-f", "null", "-"], check=True)
-        rows = [dict(re.findall(r"psnr_([yuv]):(\S+)", line)) for line in log.read_text().splitlines()]
-        require(len(rows) == suite.SHOTS[name][3], f"{name}: not every frame was compared")
-        luma, chroma = [float(r["y"]) for r in rows], [min(float(r["u"]), float(r["v"])) for r in rows]
-        out[h] = dict(luma_least=min(luma), at=luma.index(min(luma)), luma_median=median(luma), chroma_least=min(chroma),
-                      bytes={p: f.stat().st_size for p, f in zip(PASSES, (today, new))})
-    return out
+def alike(task, directory):
+    """Both renderers' own pictures of a shot that has no exact one, every frame, from lossless files; no encoder between."""
+    import numpy as np
+
+    name, h = task
+    size, rows = h*h*16//9*3, []
+    today, new = (subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-i", directory/f"{name}-{h}-{p}.mkv", "-f", "rawvideo",
+                                    "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE) for p in PASSES)
+    while (a := today.stdout.read(size)) and (b := new.stdout.read(size)):
+        d = np.abs(np.frombuffer(a, "u1").astype("i2")-np.frombuffer(b, "u1")).reshape(-1, 3)
+        worst = d.max(1)
+        rows.append([round(float((d.astype("i4")**2).mean()), 6), int(worst.max()), int((worst > 1).sum()), int((worst > OVER).sum())])
+    require(today.wait() == new.wait() == 0 and len(rows) == suite.SHOTS[name][3], f"{name}: not every frame was compared")
+    return rows  # squared error, the worst pixel's, pixels more than one code apart, and more than OVER
 
 
 def study(directory, files, jobs):
@@ -204,13 +210,22 @@ if __name__ == "__main__":
     parser.add_argument("--films", type=Path, help="make both renderers' files of this directory's packages")
     parser.add_argument("--measure", type=Path, help="draw all moments of this directory's packages and write quality.json.gz there")
     parser.add_argument("--files", action="store_true", help="and compare each renderer's finished files, made beforehand")
+    parser.add_argument("--solids", type=Path, help="on a booked device: the shots with 3D from both renderers, compared, into solids.json.gz there")
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
     if args.packages:
         with ProcessPoolExecutor(args.jobs) as pool:
             list(pool.map(package, shots(), repeat(args.packages)))
     elif args.films:
-        films(args.films)
+        films(args.films, shots())
+    elif args.solids:
+        for name in solids():
+            package(name, args.solids)
+        films(args.solids, solids(), "--sink", "readback", suffix="mkv")
+        tasks = [(n, h) for n in solids() for h in HEIGHTS]
+        with ProcessPoolExecutor(args.jobs) as pool:
+            found = {f"{n} {h}": rows for (n, h), rows in zip(tasks, pool.map(alike, tasks, repeat(args.solids)))}
+        (args.solids/"solids.json.gz").write_bytes(gzip.compress(json.dumps(found, sort_keys=True).encode(), mtime=0))
     elif args.measure:
         rows = study(args.measure, args.files, args.jobs)
         (args.measure/"quality.json.gz").write_bytes(gzip.compress(json.dumps(rows, sort_keys=True).encode(), mtime=0))
