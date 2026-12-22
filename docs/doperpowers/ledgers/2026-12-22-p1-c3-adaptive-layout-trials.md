@@ -46,7 +46,7 @@ Counts are the authors', from their diffs; this session read the decay repairs l
 
 ## Second round, registered before any draft
 
-The SDK is the first round's with the wave its results called for (live ranges, equal units, curve names, bars, trails, plain reads in narrated scenes, turning lines of a stack) on the forty-third landing; its commit is written here when the first author starts, and it is frozen until the last film is in. New authors, new lessons, the same rules for authors, and each saves every script a render showed to be wrong before repairing it.
+The SDK is the first round's with the wave its results called for (live ranges, equal units, curve names, bars, trails, plain reads in narrated scenes, turning lines of a stack) on the forty-third landing; at 77997c37c, after an independent review's 52 findings were fixed; it is frozen until the last film is in. New authors, new lessons, the same rules for authors, and each saves every script a render showed to be wrong before repairing it.
 
 1. **Fit.** Six points, a line that turns about their mean, the squares of the misses, their total against the slope, b = Σ(x − x̄)(y − ȳ) / Σ(x − x̄)².
 2. **Test.** A 95% test for an illness one person in a hundred has: 10,000 people split and split again, Bayes' rule, the answer against how common the illness is.
