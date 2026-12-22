@@ -153,6 +153,29 @@ After this step, in the study's order: reflections by ray, water and glass, ligh
 - **Look.** Baked light (`fill` from a small picture), a film of shots (each shot states its look; a film gives the default), and cached frames all carry it in their keys.
 - **Names** an author writes go past C3-Manim-Advisor before they land. The Manim-named 3D classes stay where they are: they wait for `C12` by the owner's ruling, and they take this step's defaults when they come.
 
+## Schema 41: the proposed shape
+
+Proposed by `3d-light`, 2026-12-23; open until palladion-e4 (schema), palladion-architecture-design (ledger) and C3-Manim-Advisor (names) have read it. The surfaces' half (a colour per corner, colour by value) joins from `L2`.
+
+**In the package.** `LightKind` gains `Rectangle`, `Sky` and `Fill`.
+
+| Kind | Animated properties | Constant fields | What it is |
+|---|---|---|---|
+| `Directional` (today's) | direction by its rotation, colour, illuminance in lux | `angle`, the disc's width in radians, 0.0093 (the real sun) when absent | a sun |
+| `Environment` (today's) | colour, scale | | a sky equal on all sides |
+| `Rectangle` | place and direction by its transform, colour, power in lumens | `width`, `height` in metres; `two_sided` | a softbox: it shines along its local -Z, with the same luminance everywhere on it |
+| `Sky` | the colours overhead, at the horizon and below it, and a scale | | light that depends on height above the horizon alone, so that what a matte or a rough surface gets from it is a function of one number and needs no cube map |
+| `Fill` | colour, scale | | an artist's light, equal on all sides, darkened by near occlusion only; a path tracer leaves it out |
+
+- `Light.casts` and `Surface.casts`: true unless stated.
+- The composition's view gains `look`, by name (`film` when absent).
+- An automatic fill is written into the package at build as a `Fill` marked automatic, so that a reader never has to decide.
+- One sky and one fill at most, and at most eight lamps, as today. A picture as a sky comes with textures.
+
+**In the frame description** (`NX1`). A table of lamps, each with its kind, its values per shutter step and its constants. A lamp that does not change within the shutter is described once, and steps that are otherwise equal keep equal hashes, so a still view is still drawn once a frame. The look is a value of the view. Whether a surface casts is a value of its draw.
+
+**What an author writes** (names to be settled): `Light(kind="rectangle", size=(3, 2))`, `lamp.aim(at=point, illuminance=3)`, which finds the rotation and the power that give 3 lux there, `Light(kind="sky", color=..., horizon=..., ground=...)`, `Light(kind="fill", color=...)`, `Scene(look="vivid")`, `surface.casts = False`.
+
 ## Risks
 
 - **Grain and crawl** are what a renderer that may not read earlier frames is worst at, and nobody has looked at this step in motion. So the shadow comparison is judged on moving pictures before anything is built on it.
