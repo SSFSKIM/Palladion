@@ -374,10 +374,12 @@ Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext
     inputs(pass);
     // At 4K on L4, held at 1200 MHz, eight views and eight changing overlays took 705 ps a texel, a still or absent
     // overlay 245. The general figure with half as much again, spread as one pass and its steps; Apple's in the same
-    // proportion as the fold above. A held exposure repeats its additions here as there.
+    // proportion as the fold above. A held exposure repeats its additions here as there. A pass that writes or reads
+    // the running sums is charged what the fold above is for a step.
     const Address step_fs = apple ? 160'000 : 120'000;
+    const Address runs = steps > views ? (apple ? 900'000 : 700'000) : 0;
     const Address repeats = last ? Address(20'000) * steps : 0;
-    pass.cost = Cost{fixed, {}, {{std::string(kTexels), Cost::Fs::fs(step_fs * (end - k + 1) + repeats)}}};
+    pass.cost = Cost{fixed, {}, {{std::string(kTexels), Cost::Fs::fs(step_fs * (end - k + 1) + runs + repeats)}}};
     f.passes.push_back(std::move(pass));
   }
   return f;
@@ -584,33 +586,35 @@ void register_composite(graph::Registry& r, ViewReads views) {
 }
 
 void register_composite_views(graph::Registry& r, ViewReads reads) {
-  constexpr U views = kViewsPerPass;
   const auto* one = r.implementation("engine.composite", "motion.composite");
   if (!one) throw std::logic_error("the fold of several views joins motion.composite's group: register that first");
-  auto i = *one;
-  i.group = one->group_id();
-  i.id = "motion.composite.views" + std::to_string(views);
-  auto module = shaders::motion_views();
-  i.exec.modules = {module};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csCompositeViews", i.id},
-                      gpu::ComputePipelineDesc{module, "csSingleRunViews", i.id + ".single"},
-                      gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"}};
-  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) { return views_plan(views, nodes, pc); };
-  i.exec.sizes = [](const SizeContext& c) { return sizes_for(views, c); };
-  i.exec.record = [](RecordContext& c) { views_record(views, c); };
-  i.exec.input_region = {};
-  if (reads == ViewReads::ActiveTiles) {
-    i.exec.input_region = [](const SizeContext& c, U port, U element) -> std::optional<graph::Region> {
-      const auto& f = *static_cast<const CompositeFrame*>(c.frame);
-      // Where everything holds, the last pass takes the exposure from its first step's view alone.
-      if (port || !f.local() || c.nodes.front()->inputs[0].size() != f.steps() ||
-          element == (f.steps() - 1) / views * views) return std::nullopt;
-      const Rect r = f.middle_bounds();
-      return graph::Region{r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
-    };
+  const Implementation first = *one;
+  const auto module = shaders::motion_views();
+  for (U views : kViewsPerPass) {
+    auto i = first;
+    i.group = first.group_id();
+    i.id = "motion.composite.views" + std::to_string(views);
+    i.exec.modules = {module};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csCompositeViews", i.id},
+                        gpu::ComputePipelineDesc{module, "csSingleRunViews", i.id + ".single"},
+                        gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"}};
+    i.exec.plan = [views](std::span<const NodeShape> nodes, const PlanContext& pc) { return views_plan(views, nodes, pc); };
+    i.exec.sizes = [views](const SizeContext& c) { return sizes_for(views, c); };
+    i.exec.record = [views](RecordContext& c) { views_record(views, c); };
+    i.exec.input_region = {};
+    if (reads == ViewReads::ActiveTiles) {
+      i.exec.input_region = [views](const SizeContext& c, U port, U element) -> std::optional<graph::Region> {
+        const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+        // Where everything holds, the last pass takes the exposure from its first step's view alone.
+        if (port || !f.local() || c.nodes.front()->inputs[0].size() != f.steps() ||
+            element == (f.steps() - 1) / views * views) return std::nullopt;
+        const Rect r = f.middle_bounds();
+        return graph::Region{r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
+      };
+    }
+    std::string error;
+    if (!r.add_implementation(i, &error)) throw std::logic_error(error);
   }
-  std::string error;
-  if (!r.add_implementation(i, &error)) throw std::logic_error(error);
 }
 
 }  // namespace palladion::render::regions
