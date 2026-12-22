@@ -27,8 +27,8 @@ if [[ $# -gt 0 ]]; then
   [[ "$PALLADION_GPU_EXECUTOR" == "$expected" && "$PALLADION_REQUIRE_GPU" == 1 ]]
   [[ "$PALLADION_GPU_NO_VALIDATION" == 1 && "$PALLADION_VIEW_TIMING" == 1 ]]
   [[ -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-} ]]
-  [[ "$1" == "--gtest_filter=ViewTiming.LargeColour" ]]
-  GTEST_FILTER=ViewTiming.LargeColour
+  [[ "$1" == "--gtest_filter=$timing" ]]
+  GTEST_FILTER=$timing
   echo "$GTEST_FILTER" >> calls
 fi
 if [[ $mode == fail ]]; then exit 1; fi
@@ -38,11 +38,13 @@ echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
 chmod +x cpp/gpu/testkit/run_battery.sh stub
 export PALLADION_GPU_NO_VALIDATION=1 PALLADION_GPU_FRAME_CHURN=1 PALLADION_GPU_PIPELINED_RATE=1 GTEST_TOTAL_SHARDS=2
-export expected mode PALLADION_GATE_HOST
+export expected mode timing PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time; do
+  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time breakdown breakdown-time; do
+    timing=ViewTiming.LargeColour
+    if [[ $job == breakdown-time ]]; then timing=ViewTiming.Breakdown; fi
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -56,6 +58,14 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == breakdown-time ]]; then
+          diff -u - calls <<'CASES'
+ViewTiming.Breakdown
+CASES
+        elif [[ $job == breakdown ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.Breakdown
 CASES
         elif [[ $job == regions-time ]]; then
           diff -u - calls <<'CASES'
