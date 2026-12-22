@@ -36,7 +36,8 @@ def test_the_recorded_costs_are_the_pages():
     record = json.loads((suite.ROOT/"perf/c11/film-cost.json").read_text())
     page = (suite.ROOT/"perf/c11/film.md").read_text()
     lines = [("scene", "two", "two shots"), ("scene", "four", "four"), ("scene", "no_clock", "the eight that never read the clock"),
-             ("scene", "all", "all eleven"), ("own", "all", "all eleven, a clock of its own in each")]
+             ("scene", "all", "all eleven"), ("own", "all", "all eleven, a clock of its own in each"),
+             ("presence", "no_clock", "the eight, with *presence*"), ("presence", "all", "all eleven, with *presence*")]
     for clock, name, row in lines:
         cells = next(line for line in page.splitlines() if line.startswith(f"| {row} |")).split("|")[3:5]
         for renderer, cell in zip(("today", "new"), cells):

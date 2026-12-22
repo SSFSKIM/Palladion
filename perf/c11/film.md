@@ -27,6 +27,8 @@ time, the middle 200 frames of each shot scaled to the shot's length.
 C12's renderer. [Record](film-cost.json): 2026-12-22, `0d689b82f`, on
 C7's branch before it landed. The host is shared, so read ratios, not
 rates.
+*Presence* is the same tool at `fd64e8156`, where N1 takes the steps of
+objects that aren't on screen out of a frame.
 
 | Film | Frames | Today: shots alone → film | New: shots alone → film |
 |---|---:|---:|---:|
@@ -35,9 +37,11 @@ rates.
 | the eight that never read the clock | 14,506 | 4.70 → 28.6 s (6.1×) | 1.80 → 6.55 s (3.6×) |
 | all eleven | 20,271 | 7.68 → 113.7 s (14.8×) | 3.45 → 35.3 s (10.2×) |
 | all eleven, a clock of its own in each | 20,271 | 7.67 → 101.5 s (13.2×) | 3.42 → 18.5 s (5.4×) |
+| the eight, with *presence* | 14,506 | 4.84 → 38.0 s (7.9×) | 1.60 → 2.32 s (1.5×) |
+| all eleven, with *presence* | 20,271 | 7.64 → 106.1 s (13.9×) | 2.82 → 4.94 s (1.8×) |
 
-- **A step that reads the scene's clock runs at every frame of the film,**
-  though its object is off screen. The new renderer runs about 2,500
+- **A step that reads the scene's clock ran at every frame of the film,**
+  though its object is off screen. The new renderer ran about 2,500
   steps a frame everywhere in the film, against 1 to 110 in eight of the
   shots alone. Three shots read the clock (`physics`, `impulse`,
   `squeeze`) and the other eight pay for them.
