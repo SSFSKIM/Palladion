@@ -9,9 +9,8 @@
 #include <future>
 
 #include "boundary_cases.h"
+#include "stroke_lists.h"
 #include "palladion/render/coverage2d/oracle.h"
-#include "palladion/render/tier0/overlay.h"
-#include "palladion/scene/bridge.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -28,15 +27,15 @@ Draw2 shape(uint32_t id = 3) {
   return d;
 }
 
-// Independent N1 -> snapshot -> display list -> scalar model. This also
-// catches narrowing the view transform early and stroking in local units.
+// Independent N1 -> snapshot -> display list -> scalar model, but for the
+// strokes' outlines, which both sides take from N5's one definition.
 void compare(const CpuStep& step, const FrameDescription& f, size_t i,
              std::span<const uint8_t> resource = {}, float tolerance = .05f) {
   auto v = step.view();
-  auto bytes = to_snapshot(f);
   t0::OverlayLists lists;
-  t0::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()), v.width, v.height,
-                    [&](const auto&) { return resource; }, tolerance, lists);
+  const CpuResources resources = [&](const ir::Hash&) { return resource; };
+  testing::tier0_lists(f, v.width, v.height, resources, tolerance, lists);
+  testing::n5_strokes(f, v.width, v.height, resources, tolerance, lists);
   t0::ThreadPool pool(1);
   Output expected;
   Model(pool).render(lists.steps.at(i), expected, {}, tolerance);
@@ -239,6 +238,45 @@ TEST(CoverageCpu, OneWorkerAcrossFrameSizes) {
     CpuFrame frame(f, w, h);
     compare(frame.sizes(0, worker), *f, 0);
   }
+}
+
+// A run of frames through one store: a moving object, a zooming and turning
+// camera, and a step without a camera. Kept outlines change nothing.
+TEST(CoverageCpu, KeptOutlinesChangeNothing) {
+  auto stroke = shape();
+  stroke.stroke = Stroke{1.5f, schema::LineJoin::Round, schema::LineCap::Butt, 4};
+  auto seen = stroke;
+  seen.place = Place::InView;
+  seen.transform = {};
+  seen.placement = {.6, .1, -.1, .6, 0, 0};
+  seen.width_in_view = .8;
+  auto store = std::make_shared<OutlineStore>();
+  CpuExecutor keeps(3, store), other(1, store), fresh(3);
+  View view;
+  view.frame_size = {60, 40};
+  size_t built = 0;
+  for (int i = 0; i < 6; ++i) {
+    SCOPED_TRACE(i);
+    stroke.transform[4] = float(i) * 1.37f;
+    seen.placement[5] = -i * .77;
+    const double k = 1.05 + .05 * i, a = .1 * i;
+    DescriptionBuilder db;
+    db.view(view);
+    db.overlay_step({stroke, shape(5), seen}, OverlayHeader{{k * std::cos(a), k * std::sin(a), -k * std::sin(a), k * std::cos(a), .3 * i, 0}, k});
+    auto f = db.finish();
+    CpuFrame with(f, 120, 80), without(f, 120, 80);
+    CpuProfile p, q;
+    const auto& w = with.sizes(0, i % 2 ? other : keeps, &p);
+    const auto& o = without.sizes(0, fresh, &q);
+    compare(w, *f, 0);
+    EXPECT_TRUE(std::ranges::equal(w.view().words, o.view().words));
+    EXPECT_TRUE(std::ranges::equal(w.view().index, o.view().index));
+    EXPECT_EQ(p.strokes, 2u);
+    EXPECT_EQ(q.outlines_built, 2u);
+    built += p.outlines_built;
+  }
+  EXPECT_EQ(built, 2u);
+  EXPECT_EQ(store->built(), 2u);
 }
 
 TEST(CoverageCpu, ClosedTileBoundsOnBothAxesAndLastColumn) {

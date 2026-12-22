@@ -118,3 +118,74 @@ median and 90th percentile by `segments × tiles` among those that differ from t
 * `same_key_tile_ns / tile_sum_ns` is the share of tile time in tiles whose key the frame before
   already holds. It bounds the saving. A hit still pays for geometry, lists, its key and a copy.
 * `whole_frame_same=1` marks a frame where every key matches, so one lookup could serve it all.
+
+## Stroke outlines
+
+A second change on top of the executor, by the design's *Strokes*. `outline.h` is the one definition
+for F's checks, P and G: `plan_stroke()` gives the outline's key and the map still to be applied,
+and `build_outline()` is a pure function of the key and the path. `OutlineStore` keeps outlines for
+all workers of a render. `CpuExecutor(threads, store)` uses one; without a store every stroke is
+expanded afresh, to the same bytes. Today's renderer keeps `curve::stroke_draw`, bytes included.
+
+Choices the design leaves open:
+
+* The camera's linear part may differ from "k times a rotation" by 2⁻²⁰ relative. k itself is read
+  as the stroke scale, which a turning camera does not touch, so the √2 step is chosen exactly.
+* The closed bits enter the key as they are. The test reads end points only, once a frame.
+* The store is two tables of 16 MiB. A table without room is replaced at the next step, and what
+  the older one still serves moves along. Lookups take no lock; a step takes one, once, to pin both.
+
+**Checks** (`palladion-eng1`, x86, release):
+
+* `pld-n5-outlines STRIDE HEIGHT THREADS PACKAGE...` runs whole scenes. On every changed frame of the
+  18 example scenes and the four videos (7,705 frames, 455,042 strokes), P with a store gives the
+  records and keys P gives without one, byte for byte.
+* Unit tests pass, and ThreadSanitizer reports nothing on the store's. Seven deliberate faults (closed
+  bits left out of the key, √2 step off by its boundary, nothing carried between tables, a table out
+  of slots never replaced, the camera's turn reversed, two in the closing rule) each fail a test.
+* F's sources and frame hashes are unchanged: its files hold strokes already expanded.
+
+**Pixels against today's outlines**, both drawn by the 2D function, as 8-bit sRGB at 1080p; every
+fifth changed frame of the examples and every 15th of the videos. 66,425 pixels of 1.98 billion
+differ (1 in 30,000); 7,123 by more than one code; the largest difference is 11 codes, in `recap`.
+
+| Scene | pixels that differ | over one code | largest |
+|---|---|---|---|
+| `illustration` | 1,408 of 41 M | 169 | 9 |
+| `linearity` | 13,940 of 176 M | 595 | 10 |
+| `projectile` | 3,037 of 299 M | 646 | 5 |
+| `recap` | 1,493 of 108 M | 674 | 11 |
+| `tangent_zoom` | 31,985 of 60 M | 4,195 | 4 |
+| the other 17 | 14,562 of 1.29 G | 844 | 9 |
+
+In the outlines looked at, no closing decision had changed. Where the two have other vertices, the
+stroker had to decide whether two nearly straight pieces meet with one tangent, and rounding decides
+that: today's answer changes as a draw moves, the new one does not. As a yardstick, a third picture
+from points composed in binary64 (a scratch program, not kept) is about as far from today's outlines
+as from the new ones on `illustration`, `recap` and `birthday`, up to 8 codes for either. The new
+ones are farther in two places: `linearity` at rest (about 40 pixels a frame against 13), and
+`tangent_zoom` beyond a zoom of about 20, where up to 6,000 edge pixels move by one code.
+
+That second case is rounding in the last map, where a large product and a large translation cancel in
+binary32, and today's form has it too. A scratch test zoomed slowly on a small polygon, drawn as far
+from its origin as the writer allows before it re-bases a draw (1,024 frame units). The farthest
+vertex from its place in binary64, at 1080p:
+
+| Zoom | in place, as today | kept |
+|---|---|---|
+| 20 | 0.003 px | 0.003 px |
+| 200 | 0.020 px | 0.025 px |
+| 2,000 | 0.020 px | 0.034 px |
+
+Building deep zooms in place would therefore not cure it. The design's *The last map* does, for fills
+and strokes alike; it comes with F, and changes neither an outline nor its key.
+
+**Reuse** over each whole video, in frame order with one store: `illustration` builds 2,894 outlines
+for 338,624 strokes, `projectile` 5,908 for 53,449, `recap` 3,311 for 10,810, `linearity` 4,436 for
+16,404. `tangent_zoom` reuses none: its curve is cut to the view anew in every frame.
+
+**Rough time** (`pld-n5-cpu-pairs loop`, the same host, one pinned thread, 45 laps, no guard; for
+direction, not a result), `illustration` frame 173: 25.3 ms without a store, 21.9 ms with one. The
+geometry phase falls from 7.0 to 3.6 ms; 6 of 1,184 strokes are expanded. What is left there is
+flattening, clipping and binning, of fills and outlines alike. `n5-cpu-pairs` now times both ways
+(`no_store_ns`, `no_store_geometry_ns`).

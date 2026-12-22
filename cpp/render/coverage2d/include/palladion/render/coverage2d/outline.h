@@ -1,0 +1,112 @@
+// N5's strokes (the design's *Strokes*, binding): the one definition that
+// F's checks, P and G share. A stroke is the non-zero fill of an outline
+// that does not depend on where the draw is, under a map that does. Keep
+// the pair together; nobody derives the camera's part again.
+//
+//  * Outline: the path under the linear part of the draw's map at the
+//    output scale, stroked in px there. The map left over: a translation.
+//  * Draw in view, 2D camera a uniform scale k with or without rotation,
+//    stroke scale k: the camera is left out too. The outline is the one
+//    the draw has at k = 1, with the draw's own width below the camera;
+//    the map left over is the camera's. Flattening tolerance and closing
+//    distance (1/256 px) are divided by the smallest power of sqrt 2 not
+//    below k.
+//  * k is read as the stroke scale, which a turning camera leaves alone;
+//    the matrix, a product, need only match it within kCameraSlack.
+//  * The closed bits are the frame's: Manim's test reads scene units,
+//    translation included (curve::closed_subpaths).
+//
+// The outline is a pure function of (OutlineKey, path), always built this
+// way, so keeping one cannot change a picture.
+#pragma once
+#include <memory>
+
+#include "palladion/curve/stroke.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::coverage2d {
+
+constexpr double kCameraSlack = 0x1p-20;
+
+// Everything an outline depends on; the path by its content hash. Equality
+// is of bits. No frame, step, draw or worker enters it.
+struct OutlineKey {
+  scene::GeometryRef::Kind kind = scene::GeometryRef::Kind::Resource;
+  ir::Hash path;
+  struct Shape {
+    std::array<float, 4> linear;  // a, b, c, d
+    float width, miter_limit, tolerance, closing;
+    uint32_t join, cap;  // curve::Join, curve::Cap
+  } shape{};
+  std::vector<uint32_t> closed;  // a bit per subpath that draws something
+  bool operator==(const OutlineKey&) const;
+  uint64_t hash() const;  // for a table; not a name
+};
+
+struct StrokePlan {
+  OutlineKey key;
+  curve::Affine to_px;  // from the outline to device px, still to be applied
+};
+
+// `path`: the draw's geometry, decoded; its points beyond each subpath's
+// ends are not read. `px`: output px per frame unit. Reuses `out`'s memory.
+// Throws std::invalid_argument for a path whose arrays disagree.
+void plan_stroke(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header,
+                 const scene::Path32& path, float px, int width, int height, float tolerance, StrokePlan& out);
+
+// Lines only, non-zero rule; `hash` is left empty. Throws as curve::stroke.
+scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path);
+
+// The smallest power of sqrt 2 not below k (> 0, finite), by comparison
+// with one constant, so that every machine picks the same.
+double camera_step(double k);
+
+// Outlines kept across frames, shared by every worker of a render: named by
+// content alone, so it does not matter who built one. A lookup takes no
+// lock. Bounded: once a table has no room (half of `bytes`), the next step
+// starts another and drops the one before last; what is still found moves
+// along. A step being built holds the tables it began with, so for that
+// long up to `bytes` more can live. Two workers that miss at the same moment both
+// build, and one result is kept.
+class OutlineStore {
+ public:
+  explicit OutlineStore(size_t bytes = size_t(32) << 20);
+  ~OutlineStore();
+  OutlineStore(const OutlineStore&) = delete;
+  OutlineStore& operator=(const OutlineStore&) = delete;
+
+ private:
+  struct Entry;
+  struct Table;
+  struct Impl;
+
+ public:
+  // The tables as they stand, for one step. Takes a lock once, here.
+  class Reader {
+   public:
+    // An outline and, when the store did not take it, its owner.
+    struct Got {
+      const scene::Path32* outline;
+      std::unique_ptr<const Entry> own;
+      bool built;
+      Got(const scene::Path32*, std::unique_ptr<const Entry>, bool);
+      Got(Got&&) noexcept;
+      ~Got();
+    };
+    // Valid while both the result and this reader live. Any thread.
+    Got get(const OutlineKey& key, const scene::Path32& path) const;
+
+   private:
+    friend class OutlineStore;
+    std::shared_ptr<Impl> store_;
+    std::shared_ptr<Table> now_, before_;
+  };
+  Reader read();
+  size_t bytes() const;    // held now by both tables, an entry in both counted twice
+  uint64_t built() const;  // outlines built, those not kept included
+
+ private:
+  std::shared_ptr<Impl> impl_;
+};
+
+}  // namespace palladion::render::coverage2d

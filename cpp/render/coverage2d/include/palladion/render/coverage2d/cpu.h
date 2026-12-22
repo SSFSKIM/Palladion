@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 
+#include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/coverage2d/record.h"
 #include "palladion/scene/description.h"
 
@@ -45,7 +46,9 @@ class CpuStep {
 
 class CpuExecutor {
  public:
-  explicit CpuExecutor(int threads = 1);
+  // `outlines`: one store for all the workers of a render. Without one
+  // every stroke is expanded afresh, to the same bytes.
+  explicit CpuExecutor(int threads = 1, std::shared_ptr<OutlineStore> outlines = nullptr);
   ~CpuExecutor();
 
  private:
@@ -63,6 +66,7 @@ using CpuResources = std::function<std::span<const uint8_t>(const ir::Hash&)>;
 struct CpuProfile {
   uint64_t geometry_ns, lists_ns, tiles_ns, pack_ns;
   uint64_t key_replay_ns;  // wall time to recompute the busy tiles' keys from finished lists; in no phase above, 0 without keys
+  size_t strokes, outlines_built;  // strokes drawn, and those whose outline no store held
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 

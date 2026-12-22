@@ -17,7 +17,6 @@
 
 #include "cpu_flat.h"
 #include "cpu_lanes.h"
-#include "palladion/curve/stroke.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/key.h"
 #include "palladion/render/tier0/pattern.h"
@@ -194,33 +193,6 @@ scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash)
 
 curve::Affine affine(const scene::Affine2& a) { return {a[0],a[1],a[2],a[3],a[4],a[5]}; }
 
-scene::Path32 outline(const scene::Draw2& draw, const scene::Path32& path, const curve::Affine& transform,
-                      float width, float tolerance) {
-  const auto& s = *draw.stroke;
-  curve::StrokeStyle style;
-  style.width = width;
-  style.miter_limit = s.miter_limit;
-  style.join = curve::Join(s.join);
-  style.cap = s.cap == schema::LineCap::Square ? curve::Cap::Square :
-              s.cap == schema::LineCap::Round ? curve::Cap::Round : curve::Cap::Butt;
-  std::vector<curve::Verb> verbs;
-  std::vector<curve::Point> points;
-  verbs.reserve(path.verbs.size());
-  points.reserve(path.points.size());
-  for (auto v : path.verbs) verbs.push_back(curve::Verb(v));
-  for (auto p : path.points) points.push_back({p[0], p[1]});
-  auto local = curve::Path::from(verbs, points);
-  for (auto& p : points) p = transform.apply(p);
-  auto expanded = curve::stroke_draw(local, affine(scene::scene_units_map(draw)),
-                                     curve::Path::from(verbs, points), style, tolerance);
-  scene::Path32 result;
-  result.verbs.reserve(expanded.verbs().size());
-  result.points.reserve(expanded.points().size());
-  for (auto v : expanded.verbs()) result.verbs.push_back(uint8_t(v));
-  for (auto p : expanded.points()) result.points.push_back({p.x, p.y});
-  return result;
-}
-
 struct Input {
   const scene::Draw2* draw;
   const scene::Path32* path;
@@ -283,6 +255,8 @@ struct Scratch {
   // Per-worker staging of complete X2 records, no per-tile payload vectors.
   std::vector<uint32_t> region;
   size_t entries = 0;  // of the draws this worker binned
+  size_t strokes = 0, built = 0;
+  StrokePlan plan;
   std::vector<curve::Point> fb;
   std::vector<curve::Segment> raw;
   std::vector<Seg> segs;
@@ -295,6 +269,7 @@ struct Scratch {
 
 struct CpuExecutor::Impl {
   tier0::ThreadPool pool;
+  std::shared_ptr<OutlineStore> outlines;
   std::vector<DrawW> draws;
   std::vector<DrawHead> heads;
   std::vector<Scratch> scratch;
@@ -312,7 +287,8 @@ struct CpuExecutor::Impl {
   int8_t lane_ge[kGrid + 2];
   const Lanes* lk = &lanes();
 
-  explicit Impl(int threads) : pool(threads), scratch(pool.size()) {
+  Impl(int threads, std::shared_ptr<OutlineStore> store)
+      : pool(threads), outlines(std::move(store)), scratch(pool.size()) {
     const auto& pat = tier0::standard_pattern();
     for (int k = 0; k < kLanes; ++k) {
       sxq[k] = int32_t(pat.x[k] * kGrid);
@@ -975,6 +951,8 @@ struct CpuExecutor::Impl {
     const Grid grid{{-b, -b, float(WA) + b, float(HA) + b}, {-1, -1, float(WA + 1), float(HA + 1)}};
     const float scale = float(W) / fw;
     const curve::Affine view{scale, 0, 0, -scale, float(W)*.5f, float(H)*.5f};
+    std::optional<OutlineStore::Reader> kept;
+    if (outlines) kept = outlines->read();
     out.width_ = W;
     out.height_ = H;
 
@@ -1000,7 +978,7 @@ struct CpuExecutor::Impl {
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
-    for (auto& s : scratch) s.entries = 0;
+    for (auto& s : scratch) s.entries = s.strokes = s.built = 0;
     pool.parallel_for(int((ND + grain - 1) / grain), [&](int ch, int tid) {
       const size_t begin = size_t(ch) * grain;
       for (size_t i = begin; i < std::min(ND, begin + grain); ++i) {
@@ -1014,22 +992,32 @@ struct CpuExecutor::Impl {
         out.paints_[i] = {{c[0]*a, c[1]*a, c[2]*a, a}, d.entity};
         w.visible = false;
         if (!p) continue;
-        // Path::from checks a stroke's path in outline().
+        // plan_stroke and build_outline check a stroke's path.
         if ((!d.stroke || p->verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated) check_path(*p);
         if (p->verbs.empty()) continue;
         w.rule = !d.stroke && d.fill_rule == schema::FillRule::EvenOdd;
         w.opaque = a == 1;
-        const auto transform = view * affine(scene::composed_transform(d, step.header));
+        auto& s = scratch[tid];
         if (d.stroke) {
-          auto stroke = outline(d, *p, transform, scene::composed_width(d, step.header) * scale, tolerance);
-          geometry(stroke, {}, w, grid, TX, TY, tolerance, scratch[tid]);
-        } else geometry(*p, transform, w, grid, TX, TY, tolerance, scratch[tid]);
+          plan_stroke(d, step.header, *p, scale, W, H, tolerance, s.plan);
+          ++s.strokes;
+          if (kept) {
+            const auto got = kept->get(s.plan.key, *p);
+            s.built += got.built;
+            geometry(*got.outline, s.plan.to_px, w, grid, TX, TY, tolerance, s);
+          } else {
+            ++s.built;
+            geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
+          }
+        } else geometry(*p, view * affine(scene::composed_transform(d, step.header)), w, grid, TX, TY, tolerance, s);
         heads[i] = {w.ents.data(), w.ent_row.data(), w.pseg.data(), w.ty0, uint8_t(w.rule), w.opaque};
-        scratch[tid].entries += w.visible ? w.ents.size() : 0;
+        s.entries += w.visible ? w.ents.size() : 0;
       }
     });
     if (profile) {
       profile->geometry_ns = nanos(start);
+      profile->strokes = profile->outlines_built = 0;
+      for (const auto& s : scratch) profile->strokes += s.strokes, profile->outlines_built += s.built;
       start = Clock::now();
     }
     // per tile row the draws reaching it, in paint order (chunks of draws counted and scattered in parallel); per
@@ -1206,7 +1194,8 @@ struct CpuExecutor::Impl {
   }
 };
 
-CpuExecutor::CpuExecutor(int threads) : impl_(std::make_unique<Impl>(threads)) {}
+CpuExecutor::CpuExecutor(int threads, std::shared_ptr<OutlineStore> outlines)
+    : impl_(std::make_unique<Impl>(threads, std::move(outlines))) {}
 CpuExecutor::~CpuExecutor() = default;
 
 struct CpuFrame::Impl {
