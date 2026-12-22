@@ -191,9 +191,12 @@ class PassTimes {
       }
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        if (!from || !to || *to == gpu::kTimestampNotYet || *to < *from)
-          throw std::runtime_error("a node's timestamps are missing");
-        spent_[b.name][w.pos] += *to - *from;
+        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet)
+          throw std::runtime_error("a node's timestamps are missing: " + b.name + ", position " + std::to_string(w.pos));
+        // lavapipe may write a closing one before its opening one. Its times mean nothing anyway.
+        if (*to < *from && device_.facts().executor == gpu::Executor::Hardware)
+          throw std::runtime_error("a node ended before it began: " + b.name + ", position " + std::to_string(w.pos));
+        spent_[b.name][w.pos] += *to < *from ? 0 : *to - *from;
       }
     }
   }
