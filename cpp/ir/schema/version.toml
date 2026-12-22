@@ -4,6 +4,7 @@
 # neither takes no number (the schema owner rules). Set `fingerprint` to what the
 # failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
 # schema flatc builds from the schema files.
-# 35: ParametricCurve.cuts records exact, pre-scaling parameter gaps.
-version = 35
-fingerprint = "41a7c2de6c0fa49653721dccf8497d1b8fec7e4f51e6cdde0463d5e16e3a91f0"
+# 36: ExprOp.RuntimeInput, RuntimeInputSlot and ScenePackage.runtime_inputs are gone
+#     (the ids after each close up); StepClip.step is no baked_sink.
+version = 36
+fingerprint = "d167012e04bdc35c43b7cdeab11d0893df88c7f6ab82649efa74fec1ca1106a0"

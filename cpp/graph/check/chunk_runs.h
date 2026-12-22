@@ -67,13 +67,13 @@ struct StampSite {
 std::vector<StampSite> stamp_sites(const Unit& u);
 /// Per segment of a unit: its timestamps.
 std::vector<std::uint32_t> segment_stamps(const Unit& u);
-/// A Timestamp pass's value, asked again briefly while the device answers kTimestampNotYet; none when unanswered.
-std::optional<std::uint64_t> stamp_ns(const gpu::Recording& rec, std::uint32_t pass);
 
 /// The K chunks bracketed once, as one execution saw them.
 struct ChunkTiming {
-  std::string error;  // the run failed, its cut is not c.chunks x c.rows, or the chunks do not share one bracket
-  std::optional<std::uint64_t> bracket_ns;  // none where the device did not answer both stamps
+  /// The run failed, its cut is not c.chunks x c.rows, the chunks do not share one bracket, or the shared validator
+  /// refused the bracket (take.h, stampInterval: a stamp missing or pending, the pair reversed or zero-length).
+  std::string error;
+  std::optional<std::uint64_t> bracket_ns;  // set exactly when `error` is empty
   std::uint32_t segment = 0;                // the bracket's segment (submission) in the run's one unit
   std::uint32_t open_stamp = 0;             // the bracket's opening stamp, its ordinal in that segment
   std::vector<std::uint32_t> stamps;        // per segment: its timestamps

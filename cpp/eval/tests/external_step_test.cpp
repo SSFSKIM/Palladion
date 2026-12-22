@@ -134,7 +134,7 @@ std::optional<SceneEvaluator> stage_evaluator(const Built& b) {
   EvaluatorOptions o;
   o.defer_missing_bakes = true;
   o.step_stage = true;
-  auto e = SceneEvaluator::create(*b.container, d, {}, o);
+  auto e = SceneEvaluator::create(*b.container, d, o);
   EXPECT_TRUE(e) << messages(d);
   return e;
 }
@@ -793,36 +793,6 @@ TEST(ExternalStep, AnExternalTrackMixesItsSamplesAsATweenAndHoldsADiscreteOne) {
   EXPECT_EQ(at(4, 1, 2, s.x, P::Value), base + 45.5);  // sample 4 and the ending reply, 51
   EXPECT_EQ(at(2, 1, 2, v, P::Visible), 0);            // V's sample at frame 2 (frame % 2), held
   EXPECT_EQ(at(3, 3, 4, v, P::Visible), 1);
-}
-
-TEST(ExternalStep, AReadThatCarriesARuntimeInputIsRefusedInEveryState) {
-  // G follows a slider. A declared read of it (how 0); a query in shown_before of K, which follows
-  // G's read (1, through it); K following a constant instead is served (2).
-  for (int how : {0, 1, 2}) {
-    SCOPED_TRACE(how);
-    CutScene s;
-    const auto g = s.f.tracker(0, "G"), k = s.f.tracker(0, "K");
-    s.f.follow(g, s.f.s.slider("knob"));
-    const auto rg = s.f.read_index(g);
-    s.f.follow(k, how == 2 ? s.f.s.b.constant(3) : s.f.read(rg) * s.f.s.b.constant(2));
-    Marks mk(s.hb);
-    if (how == 0) mk.reads[{s.f.track(s.y), 0}] = {{rg, ReadState::Shown}};
-    Fake fake;
-    fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
-      if (how != 0 && r.frame == 3)
-        q.query({k, S::ReadChannel::Property, P::Value, 0, kWorldFrame}, ReadState::ShownBefore);
-      return std::nullopt;
-    };
-    Stage r;
-    r.go(s.f, mk, fake);
-    if (how == 2) {
-      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
-      continue;
-    }
-    EXPECT_TRUE(r.refused_with("RUNTIME_INPUT_IN_BAKED_SINK",
-                               {how == 0 ? "G (node " : "K (node ", "depends on a runtime input", "frame "}))
-        << messages(r.d);
-  }
 }
 
 /// A Morph under `parent` between two unit squares at the root, its progress tweened over `iv`:

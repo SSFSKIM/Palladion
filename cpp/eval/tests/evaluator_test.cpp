@@ -10,8 +10,11 @@
 #include <functional>
 #include <map>
 #include <random>
+#include <thread>
 
+#include "../src/node_marks.h"
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/testing/reference_exprs.h"
 
 namespace palladion::eval {
@@ -26,7 +29,7 @@ bool same(double a, double b) {
 
 Program compile(const ReferenceExpr& e) {
   std::string error;
-  auto p = Program::compile(e.graph, e.outputs, e.params, 0, error);
+  auto p = Program::compile(e.graph, e.outputs, e.params, error);
   EXPECT_TRUE(p) << e.id << ": " << error;
   return std::move(*p);
 }
@@ -77,7 +80,7 @@ void check_derivative(const Program& p, std::span<const double> at, int axis, do
   Decisions taken;
   taken.near_margin = INFINITY;
   std::vector<Dual> d(n);
-  p.evaluate(Point{time, {}, params}, d, &taken);
+  p.evaluate(Point{time, params}, d, &taken);
   Decisions forced;
   for (const NearDecision& nd : taken.near) forced.forced.push_back({nd.at, nd.side});
 
@@ -91,7 +94,7 @@ void check_derivative(const Program& p, std::span<const double> at, int axis, do
     }
     for (std::size_t k = 0; k < params.size(); ++k) box[k] = Interval::point(params[k]);
     box[axis] = Interval::of(x - h, x + h);
-    p.evaluate(Box{Interval::point(time), {}, box}, iv);
+    p.evaluate(Box{Interval::point(time), box}, iv);
     bool clean = true;
     for (const Interval& v : iv) clean &= !v.may_jump && !v.may_be_nan && !v.empty();
     if (clean) break;
@@ -102,7 +105,7 @@ void check_derivative(const Program& p, std::span<const double> at, int axis, do
     auto f = [&](double s) {
       q[axis] = s;
       Decisions fd = forced;
-      p.evaluate(Point{time, {}, q}, tmp, &fd);
+      p.evaluate(Point{time, q}, tmp, &fd);
       return tmp[o].v;
     };
     double err = 0;
@@ -155,7 +158,7 @@ TEST(Derivatives, EachOperationAgreesWithFiniteDifferences) {
     }
     std::string error;
     const std::uint32_t outputs[1] = {out.id};
-    auto p = Program::compile(b.graph, outputs, 2, 0, error);
+    auto p = Program::compile(b.graph, outputs, 2, error);
     ASSERT_TRUE(p) << row.name << ": " << error;
     // Domains where each op is defined and smooth.
     double lo = -3, hi = 3;
@@ -183,19 +186,19 @@ TEST(Derivatives, PowWhereTheFunctionIsConstant) {
   const E p = pow(x, y);
   std::string error;
   const std::uint32_t out[1] = {p.id};
-  auto prog = Program::compile(b.graph, out, 2, 0, error);
+  auto prog = Program::compile(b.graph, out, 2, error);
   ASSERT_TRUE(prog) << error;
   std::vector<Dual> d(1);
   const double at0[2] = {0.0, 0.0};
-  prog->evaluate(Point{0, {}, at0}, d);
+  prog->evaluate(Point{0, at0}, d);
   EXPECT_EQ(d[0].v, 1.0);
   EXPECT_EQ(d[0].d[0], 0.0);  // x^0 = 1 for every x
   const double at1[2] = {0.0, 2.5};
-  prog->evaluate(Point{0, {}, at1}, d);
+  prog->evaluate(Point{0, at1}, d);
   EXPECT_EQ(d[0].d[0], 0.0);  // d/dx x^2.5 = 2.5 x^1.5 = 0 at 0
   EXPECT_EQ(d[0].d[1], 0.0);  // 0^y = 0 for every y > 0
   const double at2[2] = {0.0, 1.0};
-  prog->evaluate(Point{0, {}, at2}, d);
+  prog->evaluate(Point{0, at2}, d);
   EXPECT_EQ(d[0].d[0], 1.0);
 }
 
@@ -206,7 +209,7 @@ TEST(Evaluators, AgreeOnValuesBitForBit) {
     std::vector<Dual> d(3), bv(3);
     std::vector<Err> be(3);
     for (const auto& s : testing::sample_points(e)) {
-      const Point pt{e.time, {}, std::span<const double>(s.data(), e.params)};
+      const Point pt{e.time, std::span<const double>(s.data(), e.params)};
       p.evaluate(pt, v);
       p.evaluate(pt, d);
       p.bound(pt, bv, be);
@@ -225,13 +228,13 @@ TEST(Evaluators, DecisionsAreReportedAndForced) {
   const E y = floor(x) + abs(x - 2.0);
   std::string error;
   const std::uint32_t out[1] = {y.id};
-  auto p = Program::compile(b.graph, out, 1, 0, error);
+  auto p = Program::compile(b.graph, out, 1, error);
   ASSERT_TRUE(p) << error;
   const double at[1] = {std::nextafter(2.0, 0.0)};
   Decisions d;
   d.near_margin = 1.0 / 65536;
   std::vector<Dual> r(1);
-  p->evaluate(Point{0, {}, at}, r, &d);
+  p->evaluate(Point{0, at}, r, &d);
   ASSERT_EQ(d.near.size(), 2u);  // floor near 2, abs near 0
   EXPECT_EQ(r[0].v, 1.0 + (2.0 - at[0]));
   // Forcing floor to its upper side gives the right-hand limit's branch.
@@ -239,7 +242,7 @@ TEST(Evaluators, DecisionsAreReportedAndForced) {
   for (const NearDecision& n : d.near)
     if (n.at.node == b.graph.nodes[y.id].a) f.forced.push_back({n.at, 1});
   ASSERT_EQ(f.forced.size(), 1u);
-  p->evaluate(Point{0, {}, at}, r, &f);
+  p->evaluate(Point{0, at}, r, &f);
   EXPECT_EQ(r[0].v, 2.0 + (2.0 - at[0]));
 }
 
@@ -256,7 +259,7 @@ class F32Eval {
  public:
   F32Eval(const Graph& g, double time, std::span<const double> params) : g_(g), time_(time), params_(params) {
     std::string error;
-    facts_ = validate(g, 0, error);
+    facts_ = validate(g, error);
     EXPECT_FALSE(facts_.empty()) << error;
     main_.resize(g.nodes.size());
     for (std::uint32_t i = 0; i < g.nodes.size(); ++i)
@@ -392,7 +395,7 @@ int check_bound(const Graph& g, std::span<const std::uint32_t> outputs, const Pr
                 std::span<const double> at, std::uint32_t params, int& unbounded, const std::string& what) {
   std::vector<Dual> v(outputs.size());
   std::vector<Err> err(outputs.size());
-  p.bound(Point{time, {}, at}, v, err);
+  p.bound(Point{time, at}, v, err);
   const F32Eval f(g, time, at);
   int checked = 0;
   for (std::size_t k = 0; k < outputs.size(); ++k) {
@@ -427,18 +430,18 @@ TEST(F32Bound, JointErrorsAndTangentOverflow) {
   const E sq = c * c, big = (x * 1e20) * 1e20;
   std::string error;
   const std::uint32_t outs[2] = {sq.id, big.id};
-  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  auto p = Program::compile(b.graph, outs, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<Dual> v(2);
   std::vector<Err> err(2);
   const double one[1] = {1.0}, zero[1] = {0.0};
-  p->bound(Point{0, {}, one}, v, err);
+  p->bound(Point{0, one}, v, err);
   const F32Eval f(b.graph, 0, one);
   EXPECT_EQ(v[0].v, 0.0);
   EXPECT_EQ(f[sq.id].v, 1.0f);
   EXPECT_FALSE(err[0].unbounded);
   EXPECT_GE(err[0].v, 1.0);
-  p->bound(Point{0, {}, zero}, v, err);
+  p->bound(Point{0, zero}, v, err);
   EXPECT_EQ(v[1].d[0], 1e40);
   EXPECT_TRUE(err[1].unbounded);
 }
@@ -454,12 +457,12 @@ TEST(F32Bound, UnderflowHasAnAbsoluteAllowance) {
   const E angle = b.op(ExprOp::Atan2, x, b.constant(0x1p-90));
   std::string error;
   const std::uint32_t outs[2] = {tiny.id, angle.id};
-  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  auto p = Program::compile(b.graph, outs, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<Dual> v(2);
   std::vector<Err> err(2);
   const double zero[1] = {0.0};
-  p->bound(Point{0, {}, zero}, v, err);
+  p->bound(Point{0, zero}, v, err);
   const F32Eval f(b.graph, 0, zero);
   EXPECT_EQ(v[0].v, 0x1p-150);
   EXPECT_EQ(f[tiny.id].v, 0.0f);
@@ -477,12 +480,12 @@ TEST(F32Bound, ASubnormalConstantMayFlushToZero) {
   const E positive = lt(b.constant(0), tiny);
   std::string error;
   const std::uint32_t outs[2] = {tiny.id, positive.id};
-  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  auto p = Program::compile(b.graph, outs, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<Dual> v(2);
   std::vector<Err> err(2);
   const double zero[1] = {0.0};
-  p->bound(Point{0, {}, zero}, v, err);
+  p->bound(Point{0, zero}, v, err);
   EXPECT_EQ(v[0].v, 0x1p-140);
   EXPECT_GE(err[0].v, 0x1p-140);
   EXPECT_EQ(v[1].v, 1.0);
@@ -498,12 +501,12 @@ TEST(F32Bound, AtanTwoBoundsEachSquareOfItsDenominator) {
   const E angle = b.op(ExprOp::Atan2, x + 0x1.8p-64, b.constant(0x1.8p-64));
   std::string error;
   const std::uint32_t outs[1] = {angle.id};
-  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  auto p = Program::compile(b.graph, outs, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<Dual> v(1);
   std::vector<Err> err(1);
   const double zero[1] = {0.0};
-  p->bound(Point{0, {}, zero}, v, err);
+  p->bound(Point{0, zero}, v, err);
   EXPECT_TRUE(std::isfinite(v[0].d[0]));
   EXPECT_TRUE(err[0].unbounded);
 }
@@ -523,12 +526,12 @@ TEST(F32Bound, TheUnderflowAllowanceLeavesExactResultsExact) {
   })[0];
   std::string error;
   const std::uint32_t outs[3] = {power.id, whole.id, signs.id};
-  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  auto p = Program::compile(b.graph, outs, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<Dual> v(3);
   std::vector<Err> err(3);
   const double at[1] = {1.5};
-  p->bound(Point{0, {}, at}, v, err);
+  p->bound(Point{0, at}, v, err);
   EXPECT_EQ(v[0].v, -2.0);
   EXPECT_FALSE(err[0].unbounded);
   EXPECT_EQ(err[1].v, 0.0);
@@ -577,12 +580,12 @@ TEST(F32Bound, ACancelledTangentThroughEachNonlinearOp) {
   for (const Case& k : cases) {
     std::string error;
     const std::uint32_t out[1] = {k.e.id};
-    auto p = Program::compile(b.graph, out, 1, 0, error);
+    auto p = Program::compile(b.graph, out, 1, error);
     ASSERT_TRUE(p) << k.what << ": " << error;
     const double at[1] = {0.0};
     std::vector<Dual> v(1);
     std::vector<Err> err(1);
-    p->bound(Point{0, {}, at}, v, err);
+    p->bound(Point{0, at}, v, err);
     const F32Eval f(b.graph, 0, at);
     EXPECT_FALSE(err[0].unbounded) << k.what;
     EXPECT_GT(err[0].d[0], 0.0) << k.what << ": f32 tangent " << f[k.e.id].d[0] << ", f64 " << v[0].d[0];
@@ -642,7 +645,7 @@ TEST(F32Bound, CoversCancellationThresholdsAndPoles) {
   for (const Case& k : cases) {
     std::string error;
     const std::uint32_t out[1] = {k.e.id};
-    auto p = Program::compile(b.graph, out, 1, 0, error);
+    auto p = Program::compile(b.graph, out, 1, error);
     ASSERT_TRUE(p) << k.what << ": " << error;
     int unbounded = 0, checked = 0;
     for (int i = -300; i <= 300; ++i) {
@@ -652,7 +655,7 @@ TEST(F32Bound, CoversCancellationThresholdsAndPoles) {
     const double at[1] = {1.25};
     std::vector<Dual> v(1);
     std::vector<Err> err(1);
-    p->bound(Point{0, {}, at}, v, err);
+    p->bound(Point{0, at}, v, err);
     EXPECT_EQ(err[0].unbounded, k.unbounded_at_125) << k.what;
     for (double extra : {0.0, 1.0}) {  // the reported points: (c - x)^2 at 1, the overflow at 0
       const double pt[1] = {extra};
@@ -697,7 +700,7 @@ TEST(F32Bound, ModCoversItsKernelForm) {
   for (const Case& k : cases) {
     std::string error;
     const std::uint32_t out[1] = {k.e.id};
-    auto p = Program::compile(b.graph, out, 1, 0, error);
+    auto p = Program::compile(b.graph, out, 1, error);
     ASSERT_TRUE(p) << k.what << ": " << error;
     int unbounded = 0, checked = 0;
     for (int i = -600; i <= 600; ++i) {
@@ -725,14 +728,76 @@ TEST(F32Bound, ModCoversItsKernelForm) {
   const E big = mod(b.constant(-0x3p126) + 0.0 * x, b.constant(0x1p127));
   std::string error;
   const std::uint32_t out[1] = {big.id};
-  auto p = Program::compile(b.graph, out, 1, 0, error);
+  auto p = Program::compile(b.graph, out, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<Dual> v(1);
   std::vector<Err> err(1);
   const double at[1] = {0.5};
-  p->bound(Point{0, {}, at}, v, err);
+  p->bound(Point{0, at}, v, err);
   EXPECT_EQ(v[0].v, 0x1p126);
   EXPECT_TRUE(err[0].unbounded);
+}
+
+TEST(Program, CompilingEveryExpressionOfAGraphCostsTheGraphOnce) {
+  // An evaluator compiles each of a package's expressions from the package's one graph, so what a
+  // compile costs beyond the nodes it reaches must not grow with the graph (a table of the graph's
+  // length per compile made opening a package quadratic in its length). The slots cleared over all
+  // compiles and all read walks: the graph's length, once.
+  Builder b;
+  const E x = b.param(0);  // shared by every expression
+  std::vector<std::uint32_t> outs;
+  for (int i = 0; i < 2000; ++i) outs.push_back((x * double(i + 2) + b.read(std::uint32_t(i))).id);
+  std::vector<double> reads(outs.size());
+  for (std::size_t i = 0; i < reads.size(); ++i) reads[i] = double(i) / 8;
+  // On a thread of its own, whose table starts empty: exactly the graph's length, so an operation
+  // that walks past the counted table shows as 0.
+  const auto cleared = [](const std::function<void()>& run) {
+    std::uint64_t slots = 0;
+    std::thread([&] {
+      run();
+      slots = NodeMarks::slots_cleared();
+    }).join();
+    return slots;
+  };
+  const auto compile_all = [&] {
+    for (std::uint32_t i = 0; i < outs.size(); ++i) {
+      const std::uint32_t out[1] = {outs[i]};
+      std::string error;
+      const auto p = Program::compile(b.graph, out, 1, error);
+      ASSERT_TRUE(p) << error;
+      const double at[1] = {3};
+      double v = 0;
+      p->evaluate(Point{0, at, reads}, std::span<double>(&v, 1));
+      ASSERT_EQ(v, 3.0 * (i + 2) + reads[i]) << i;
+    }
+  };
+  const auto read_all = [&] {
+    for (std::uint32_t i = 0; i < outs.size(); ++i) {
+      const std::uint32_t out[1] = {outs[i]};
+      ASSERT_EQ(reads_of(b.graph, out), std::vector<std::uint32_t>{i});
+    }
+  };
+  EXPECT_EQ(cleared(compile_all), b.graph.nodes.size());
+  EXPECT_EQ(cleared(read_all), b.graph.nodes.size());
+}
+
+TEST(NodeMarks, AWalkSeesNoMarkOfAnother) {
+  // Walks one after another, and one inside another, over graphs of different lengths.
+  for (int k = 0; k < 3; ++k) {
+    NodeMarks outer(8);
+    EXPECT_TRUE(outer.mark(7));
+    outer.value(7) = 70;
+    {
+      NodeMarks inner(20);
+      EXPECT_TRUE(inner.mark(7));
+      EXPECT_FALSE(inner.mark(7));
+      EXPECT_TRUE(inner.mark(19));
+      inner.value(7) = 1;
+    }
+    EXPECT_FALSE(outer.mark(7));
+    EXPECT_EQ(outer.value(7), 70u);
+    EXPECT_TRUE(outer.mark(0));
+  }
 }
 
 }  // namespace
