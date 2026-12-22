@@ -2,9 +2,10 @@
 
   tools/gate list [--json]
   tools/gate run <job|group>... [--host h1,h2] [--as h1,h2] [--run-dir DIR]
-                 [--post] [--resume] [--skip-consumers] [--no-remote]
+                 [--post] [--landing] [--resume] [--skip-consumers] [--no-remote]
                  [--lane L [--shard K/N]]
-  tools/gate hold <host> [--timed] [--timeout MIN] -- <command>
+  tools/gate hold <host> [--timed] [--timeout MIN] [--landing] -- <command>
+  tools/gate queue <host>
   tools/gate blobs run <manifest> '<command>' | add <manifest> <name> <file>
   tools/gate ci-workflow [--check]
   tools/gate ci-verify --host <host> <lanes dir>
@@ -36,7 +37,9 @@ from this machine's when missing, size and hash checked there). Logs and
 artifacts land in a run directory outside the repository
 (~/.local/share/palladion-gate/runs/<id>/<host>/<job>/). Remote hosts are reached
 through tools/on, which syncs the worktree first; on each machine, gate jobs
-from every session share that host's `slots`. A remote node runs detached on its
+from every session share that host's `slots`, waiting in one queue: a landing's jobs
+first (`--post`, or `--landing` on a landing's trial), then arrival order
+(tools/lib/machine_queue.py). A remote node runs detached on its
 machine (`exec --detach`, which keeps its deadline there) and the run follows its
 output (`follow`), so a dropped link costs nothing while the machine answers again
 within RECONNECT_BUDGET_S; past it the node is `lost`. A failing job fails the run.
@@ -81,6 +84,7 @@ from pathlib import Path
 import gate_blobs
 import gate_announce
 import host_hold
+import machine_queue
 import on
 import shard as shards_lib
 
@@ -93,7 +97,7 @@ HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_pla
              "ci_env", "ci_lanes"}
 LANE_KEYS = {"name", "jobs", "shards", "after"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
-                "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
+                "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb", "ci_turn"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
 LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "standby", "others", "wake_s", "build_load", "test_workers",
                                                   "budget_gb"}
@@ -199,6 +203,13 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             raise GateError(f"ci/hosts.toml: {m}: announce_file needs slots = 1 (two holders would share one line)")
         if not isinstance(spec.get("foreign_job", ""), str):
             raise GateError(f"ci/hosts.toml: {m}: foreign_job is a process pattern (pgrep -f)")
+        turn = spec.get("ci_turn")
+        if turn is not None and not (
+                isinstance(turn, dict) and set(turn) == {"after_min", "max_min", "jobs"} and isinstance(turn["jobs"], str)
+                and all(type(turn[k]) in (int, float) and turn[k] > 0 for k in ("after_min", "max_min"))
+                and spec.get("announce_file")):
+            raise GateError(f"ci/hosts.toml: {m}: ci_turn is {{ after_min, max_min, jobs }} (minutes, and a process "
+                            "pattern) on a machine with an announce_file")
         hd = str(spec.get("hold_dir", "~/x"))
         if not HOLD_DIR_RE.fullmatch(hd) or ".." in hd.split("/") or hd.endswith("/") or "//" in hd:
             raise GateError(f"ci/hosts.toml: {m}: hold_dir is a directory under ~ on that machine (~/...)")
@@ -1482,13 +1493,7 @@ FOREIGN_WAIT_MIN = 45  # default ceiling on waiting out a foreign job (`foreign_
 FOREIGN_POLL_S = 15
 
 
-def foreign_jobs(pattern: str) -> list[int]:
-    """Processes on this machine matching `pattern` (pgrep -f): read, never signalled.
-    OSError when the probe itself fails (a bad pattern): an unknown answer is not idle."""
-    r = subprocess.run(["pgrep", "-f", "--", pattern], capture_output=True, text=True)
-    if r.returncode not in (0, 1):
-        raise OSError(f"pgrep -f {pattern!r} failed (exit {r.returncode}): {r.stderr.strip()}")
-    return [int(p) for p in r.stdout.split() if p.isdigit() and int(p) != os.getpid()]
+foreign_jobs = machine_queue.matching
 
 
 def line_up_since(run_id: str, path: str, now=gate_announce.utcnow) -> datetime:
@@ -1522,6 +1527,15 @@ def foreign_hold() -> dict | None:
     return None if h is None or host_hold.mine(h) else h
 
 
+def held_by_another() -> bool:
+    """Whether another session holds this machine host-alone, or that cannot be read (which never
+    counts as free: wait_out_hold says why)."""
+    try:
+        return foreign_hold() is not None
+    except host_hold.Unreadable:
+        return True
+
+
 def wait_out_hold(say) -> str:
     """Wait while this machine is held host-alone by another, as for a busy slot: "" once it is
     not, else why the node cannot run (a hold that cannot be read, which never counts as free)."""
@@ -1542,27 +1556,33 @@ def wait_out_hold(say) -> str:
         time.sleep(max(1.0, min(hold_poll_s(), h["until"] - time.time() + 1)))
 
 
-def take_slot_unheld(slots: int, say) -> tuple:
+def slot_queue(spec: dict) -> machine_queue.Queue:
+    """This machine's gate slots and the queue for them, shared by every session's gate runs.
+    $PALLADION_GATE_SLOTS_DIR points elsewhere (the gate's own tests, which run inside a gate job
+    that already holds a slot)."""
+    return machine_queue.Queue(Path(os.environ.get("PALLADION_GATE_SLOTS_DIR") or RUNS_ROOT.parent / "slots"),
+                               int(spec.get("slots", 1)), spec.get("announce_file"), spec.get("ci_turn"))
+
+
+def take_slot_unheld(spec: dict, who: machine_queue.Who, say) -> tuple:
     """A gate slot on a machine no other session holds host-alone: (the slot, ""), or (None, why)
-    when the hold cannot be read. The hold is waited out before the slot is taken, so a waiting
-    node keeps no slot from the holder's own run, and looked at again once it is."""
+    when the hold cannot be read. The hold is waited out before the slot is queued for, so a waiting
+    node keeps no slot from the holder's own run, and looked at again once it is; a node sent back
+    to wait for one keeps its place (`who.arrived`)."""
     while True:
         why = wait_out_hold(say)
         if why:
             return None, why
-        slot = take_slot(slots)
-        try:
-            if foreign_hold() is None:
-                return slot, ""
-        except host_hold.Unreadable:
-            pass  # said by the wait, next time round
-        slot.close()  # taken while the slot was awaited: wait for it again, holding nothing
+        slot = slot_queue(spec).take(who, say, held=held_by_another)
+        if slot is not None:
+            return slot, ""  # else a hold taken while the slot was awaited: wait for it, holding nothing
 
 
 @contextlib.contextmanager
 def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool = False,
-                 now=None, sleep=time.sleep, foreign=foreign_jobs):
-    """One of the machine's gate slots, and on a host with an `announce_file`, the
+                 now=None, sleep=time.sleep, foreign=foreign_jobs, landing: bool = False):
+    """One of the machine's gate slots, waited for in its queue (tools/lib/machine_queue.py; the jobs of a
+    `landing` go first), and on a host with an `announce_file`, the
     run's line there (tools/lib/gate_announce.py), written as the slot is taken and
     refreshed while it is held, up to the node's own deadline. A node that returns
     (its job passed, failed or timed out) leaves the line for the run's next node on
@@ -1580,7 +1600,8 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
     (take_slot_unheld); a hold that cannot be read refuses it (`held["refused"]`), and so does
     one taken after the slot, while the node settled or waited out a foreign job."""
     now = now or gate_announce.utcnow
-    slot, unheld = take_slot_unheld(int(spec.get("slots", 1)), say)
+    who = machine_queue.Who(run_id, entries[0].name if entries else "node", sum(e.timeout for e in entries), landing)
+    slot, unheld = take_slot_unheld(spec, who, say)
     ann = None
     held: dict = {"refused": unheld} if unheld else {}
     try:
@@ -1626,9 +1647,13 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
                 if late is not None:
                     held["refused"] = (f"this machine became {host_hold.describe(late)} while the node waited to "
                                        "start, so nothing ran; run it again once the hold ends")
+        if slot is not None and not held.get("refused"):
+            slot.begin()
         yield held
         if ann is not None:
             ann.remove() if last else ann.halt()
+        if last and slot is not None:
+            slot.run_over = True
     except BaseException:
         if ann is not None:
             ann.remove()
@@ -1642,10 +1667,12 @@ def release_here(spec: dict, run_id: str) -> str:
     """The end of a run's work on this machine: remove its line, if the line is still
     the run's own and no gate holds the slot (one that does has written its own).
     What happened, for the log."""
+    queue = slot_queue(spec)
+    queue.run_over(run_id)  # a landing with no more jobs here keeps nobody waiting
     path = spec.get("announce_file")
     if not path:
         return "nothing announced"
-    slot = take_slot(int(spec.get("slots", 1)), wait=False)
+    slot = queue.try_slot()
     if slot is None:
         return f"left {path}: the slot is held by another run, which writes its own line there"
     try:
@@ -1655,29 +1682,6 @@ def release_here(spec: dict, run_id: str) -> str:
         return f"could not remove {path}: {e.strerror}; its line expires on its own"
     finally:
         slot.close()
-
-
-def take_slot(slots: int, wait: bool = True):
-    """One of the machine's gate slots, shared by every session's gate runs; None when
-    all are busy and not `wait`. $PALLADION_GATE_SLOTS_DIR points elsewhere (the gate's
-    own tests, which run inside a gate job that already holds a slot)."""
-    sdir = Path(os.environ.get("PALLADION_GATE_SLOTS_DIR") or RUNS_ROOT.parent / "slots")
-    sdir.mkdir(parents=True, exist_ok=True)
-    said = False
-    while True:
-        for i in range(max(1, slots)):
-            f = open(sdir / f"{i}.lock", "w")
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return f
-            except BlockingIOError:
-                f.close()
-        if not wait:
-            return None
-        if not said:
-            print(f"gate: all {slots} gate slot(s) on this machine are busy; waiting", flush=True)
-            said = True
-        time.sleep(3)
 
 
 def procs_in_checkout(root: Path) -> list[str]:
@@ -1961,7 +1965,7 @@ def cmd_exec(a) -> int:
         if watch:
             watch.start()
         log(ARRIVED)
-        with holding_slot(spec, entries, a.run_id, lambda s: log(f"{NOTICE}{s}\n")) as held:
+        with holding_slot(spec, entries, a.run_id, lambda s: log(f"{NOTICE}{s}\n"), landing=a.landing) as held:
             if "foreign_wait_s" in held:
                 log(f"{FOREIGN_WAIT}{held['foreign_wait_s']}\n")
             log(STARTED)
@@ -2024,7 +2028,8 @@ def cmd_hold(a) -> int:
     if not a.here and a.host not in local_hosts(cfg):
         if not spec.get("ssh"):
             raise GateError(f"{a.host} has no ssh machine")
-        line = "tools/gate hold --here " + ("--timed " if a.timed else "") + f"--timeout {a.timeout:g} " \
+        line = "tools/gate hold --here " + ("--timed " if a.timed else "") \
+               + ("--landing " if a.landing else "") + f"--timeout {a.timeout:g} " \
                + f"--run-id {shlex.quote(run_id)} {shlex.quote(a.host)} -- {shlex.quote(command)}"
         live = on.take_live(f"run {run_id} {spec['ssh']}", wait=False)  # as a gate run: no sync over it
         if live is None:
@@ -2075,7 +2080,8 @@ def cmd_hold(a) -> int:
             sys.stdout.write(s)
             sys.stdout.flush()
         log(f"gate: hold {run_id} on {a.host}\n")
-        with holding_slot(spec, [entry], run_id, lambda s: log(f"gate: {a.host}: {s}\n"), last=True) as held:
+        with holding_slot(spec, [entry], run_id, lambda s: log(f"gate: {a.host}: {s}\n"), last=True,
+                          landing=a.landing) as held:
             if held.get("refused"):
                 status, reason = "fail", held["refused"]
             else:
@@ -2086,6 +2092,25 @@ def cmd_hold(a) -> int:
                     drop_bytecode(run_id)  # a hold is never reaped; a daemon it started keeps the directory
         log(f"gate: hold {status} {reason}\n")
     return 0 if status == "pass" else 1
+
+
+def cmd_queue(a) -> int:
+    """What runs in a host's gate slots and what waits for them (machine_queue.py show)."""
+    cfg = load_config(ROOT)
+    name = a.host if a.host in cfg.machines else (cfg.hosts.get(a.host) or {}).get("machine")
+    if a.host not in cfg.hosts and a.host not in cfg.machines:
+        raise GateError(f"unknown host {a.host!r}; hosts: {', '.join(cfg.hosts)}")
+    if not name or (a.host in cfg.hosts and a.host in local_hosts(cfg)):
+        print(slot_queue(cfg.machines.get(name) or cfg.hosts[a.host]).show())
+        return 0
+    spec = cfg.machines[name]
+    if "wake_s" in spec:
+        raise GateError(f"{name} is stopped when idle and any contact starts it, so its queue is not read from here; "
+                        "a run waiting there says what it waits for")
+    line = shlex.join(["/usr/bin/python3", "-", "--slots", str(spec.get("slots", 1)),
+                       "--announce", spec.get("announce_file", ""), "show"])
+    with open(Path(machine_queue.__file__)) as src:
+        return subprocess.run([*SSH, spec["ssh"], line], stdin=src).returncode
 
 
 def cmd_reap(a) -> int:
@@ -2259,11 +2284,12 @@ class Machine:
     """Where nodes run: this machine, or a [machine.*] reached over ssh."""
 
     def __init__(self, name: str, ssh: str | None, spec: dict | None = None, commit: str | None = None,
-                 run_id: str = "", epoch: int = 1):
+                 run_id: str = "", epoch: int = 1, landing: bool = False):
         self.name = name  # a [machine.*] name, or "local"
         self.run_id = run_id
         self.epoch = epoch  # this driver's attempt at the run (1, then one more per resume): run_state
         self.starts = 0  # its node starts on the machine so far
+        self.landing = landing  # its nodes go ahead of other runs' in the machine's queue
         self.ssh = ssh
         # what tools/on is given: the machine's name, which it resolves before any role (an
         # ssh alias equal to a role's name must not send a node to that role's machine)
@@ -2481,7 +2507,7 @@ class Machine:
             def say(s):
                 print(f"gate: {node.host}: {s}", flush=True)
                 log(f"{NOTICE}{s}\n")
-            with holding_slot(spec, node.entries, run_id, say) as held:
+            with holding_slot(spec, node.entries, run_id, say, landing=self.landing) as held:
                 node.foreign_wait_s = held.get("foreign_wait_s")
                 if held.get("refused"):
                     return "fail", held["refused"]
@@ -2552,6 +2578,8 @@ class Machine:
             cmd += ["--group", g]
         if self.commit:
             cmd += ["--expect-commit", self.commit]
+        if self.landing:
+            cmd += ["--landing"]
         # run from the home, not the checkout: a node refuses to start beside processes working there
         launched = time.time()
         r = self.contact([*on_, "--no-sync", f'cd && exec "$OLDPWD"/tools/gate exec {shlex.join(cmd)} --detach'],
@@ -3503,8 +3531,9 @@ def cmd_run(a) -> int:
 
     def machine(name: str) -> Machine:
         if name not in machines:
-            machines[name] = Machine("local", None, run_id=run_id) if name == "local" else \
-                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id, epoch)
+            first = a.post or a.landing
+            machines[name] = Machine("local", None, run_id=run_id, landing=first) if name == "local" else \
+                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id, epoch, first)
             if name == "local":
                 machines[name].before = before_here
         return machines[name]
@@ -4493,6 +4522,8 @@ def main(argv=None) -> int:
                    help="run that role's group on this machine instead of picking one (ci/hosts.toml)")
     p.add_argument("--post", action="store_true",
                    help="premerge only: sync the exact (clean, pushed) HEAD and set commit statuses on GitHub")
+    p.add_argument("--landing", action="store_true",
+                   help="a landing's own trial: its jobs go ahead of every other run's (--post implies it)")
     p.add_argument("-v", "--verbose", action="store_true", help="stream job output")
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("exec", help=argparse.SUPPRESS)
@@ -4503,6 +4534,7 @@ def main(argv=None) -> int:
     p.add_argument("--expect-commit")
     p.add_argument("--machine")
     p.add_argument("--token")
+    p.add_argument("--landing", action="store_true")
     p.add_argument("--epoch", type=int, default=1)  # the driver's attempt at the run (detach_node)
     p.add_argument("--seq", type=int, default=0)  # and its start on the machine
     p.add_argument("--detach", action="store_true")  # start it detached, and return (detach_node)
@@ -4521,9 +4553,13 @@ def main(argv=None) -> int:
     p.add_argument("host")
     p.add_argument("--timed", action="store_true", help="a measurement: normal priority, settle, foreign-job wait")
     p.add_argument("--timeout", type=float, default=60, help="minutes (default 60)")
+    p.add_argument("--landing", action="store_true", help="a landing's own check: ahead of every other run's jobs")
     p.add_argument("--here", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--run-id", help=argparse.SUPPRESS)
     p.set_defaults(fn=cmd_hold, command=[])
+    p = sub.add_parser("queue", help="what runs on a host's machine, what waits, and how long each could still wait")
+    p.add_argument("host")
+    p.set_defaults(fn=cmd_queue)
     p = sub.add_parser("sweep", help="list, per machine, the synced checkouts (~/c1/<name>) whose worktree is gone, "
                                      "and with --remove delete them (tools/lib/gate_sweep.py)")
     p.add_argument("targets", nargs="+", help="machines or hosts (ci/hosts.toml), or `all`; a sweep wakes them")

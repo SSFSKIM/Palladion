@@ -15,15 +15,18 @@ from pathlib import Path
 
 from .formats.speech import FLICKS_PER_SECOND
 
-# What S4 measured Wan 3.0 output to be when the stream carries no colour tags.
-UNTAGGED_COLOUR = {"matrix": "bt601", "range": "limited", "transfer": "srgb", "primaries": "bt709"}
+# What S4 measured Wan 3.0 output to be when the stream carries no colour tags. Its chroma sits at the centre of its four
+# pixels: read so, all twelve ends of six clips are nearer to the frames they were given, by 0.04 to 1.2 dB (C7, 2026-12-22).
+UNTAGGED_COLOUR = {"matrix": "bt601", "range": "limited", "transfer": "srgb", "primaries": "bt709",
+                   "chroma_location": "center"}
 _MATRIX = {"bt470bg": "bt601", "smpte170m": "bt601", "bt709": "bt709", "bt2020nc": "bt2020"}
 _RANGE = {"tv": "limited", "pc": "full"}
 
 
 def probe_video(path: str | Path) -> dict:
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-count_frames", "-show_format", "-show_streams", "-of", "json", str(path)],
+        ["ffprobe", "-v", "error", "-count_frames", "-show_format", "-show_streams", "-show_entries",
+         "packet=stream_index,pts_time,flags", "-of", "json", str(path)],
         check=True, capture_output=True,
     ).stdout
     info = json.loads(out)
@@ -33,15 +36,19 @@ def probe_video(path: str | Path) -> dict:
     frames = int(video.get("nb_read_frames") or video["nb_frames"])
     tagged = video.get("color_space") not in (None, "unknown") or video.get("color_range") not in (None, "unknown")
     colour = dict(UNTAGGED_COLOUR)
-    if tagged:
-        colour.update(
-            matrix=_MATRIX.get(video.get("color_space", ""), video.get("color_space", "unknown")),
-            range=_RANGE.get(video.get("color_range", ""), "limited"),
-            transfer=video.get("color_transfer", colour["transfer"]),
-            primaries=video.get("color_primaries", colour["primaries"]),
-        )
+    if tagged:  # else ffprobe says "left" of an H.264 file that states nothing
+        colour["chroma_location"] = video.get("chroma_location", "left").replace("unspecified", "left")
+    # Each tag for itself: a file may state its transfer and leave its matrix out.
+    for name, tag, names in (("matrix", "color_space", _MATRIX), ("range", "color_range", _RANGE),
+                             ("transfer", "color_transfer", {}), ("primaries", "color_primaries", {})):
+        value = video.get(tag)
+        if value not in (None, "unknown", "unspecified"):
+            colour[name] = names.get(value, value)
     colour["tagged"] = tagged
     fmt = info["format"]["format_name"]
+    times = sorted(Fraction(p["pts_time"]) for p in info["packets"]
+                   if p["stream_index"] == video["index"] and "D" not in p.get("flags", "") and "pts_time" in p)
+    irregular = irregularities(times, rate, video)
     return {
         "container": "mp4" if "mp4" in fmt.split(",") else fmt.split(",")[0],
         "codec": video["codec_name"],
@@ -52,10 +59,25 @@ def probe_video(path: str | Path) -> dict:
         "frames": frames,
         "duration_flicks": frames * FLICKS_PER_SECOND * rate.denominator // rate.numerator,
         "colour": colour,
+        **({"irregular": irregular} if irregular else {}),
         "audio": None if audio is None else {
             "codec": audio["codec_name"], "sample_rate": int(audio["sample_rate"]), "channels": int(audio["channels"]),
         },
     }
+
+
+def irregularities(times: list[Fraction], rate: Fraction, video: dict) -> list[str]:
+    """What keeps the engine from decoding a video as it stands: it takes frame n at n / rate, upright, of
+    square pixels. The SDK refuses such a file where it is bound."""
+    out = []
+    if any(abs((t - times[0]) * rate - n) > Fraction(45, 100) for n, t in enumerate(times)):
+        out.append("a variable frame rate")
+    turned = [s["rotation"] for s in video.get("side_data_list", ()) if s.get("rotation")]
+    if turned:
+        out.append(f"a rotation of {turned[0]} degrees")
+    if video.get("sample_aspect_ratio", "1:1") not in ("1:1", "0:1"):
+        out.append(f"pixels that are not square ({video['sample_aspect_ratio']})")
+    return out
 
 
 def probe_image(data: bytes) -> dict:

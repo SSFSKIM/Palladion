@@ -229,8 +229,6 @@ bool Registry::add_form(Form f, std::string* error) {
       return fail(error, "form '" + f.id + "': byte component '" + c.name + "' has no record size");
     if (c.kind == gpu::SlotKind::Bytes && c.memory == gpu::Memory::Stream)
       return fail(error, "form '" + f.id + "': byte component '" + c.name + "' in stream memory, which only the CPU writes");
-    if (f.surface && c.kind != gpu::SlotKind::Texture)
-      return fail(error, "form '" + f.id + "': a surface's component '" + c.name + "' is no texture plane");
   }
   extend(Item(4).form(f).b);
   std::string id = f.id;

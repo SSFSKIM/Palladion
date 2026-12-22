@@ -854,6 +854,8 @@ void TraceDevice::capMemory(uint64_t bytes) {
     backend_->cap = bytes;
 }
 
+void TraceDevice::systemMemory(detail::SystemMemory level) { backend_->core->systemMemory(level); }
+
 void TraceDevice::throwOnAllocate(uint64_t allocations) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->throwAfter = allocations;

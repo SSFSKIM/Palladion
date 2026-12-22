@@ -1,4 +1,5 @@
-"""Whole runs with either wire writer: every example of examples/SUPPORTED, scripts with updaters, and scripts that fail, each
+"""Whole runs with the SDK's compiled parts (the wire writer, `palladion.ir.builder`, and the expression nodes,
+`palladion.expr._nodes`) and with their Python twins: every example of examples/SUPPORTED, scripts with updaters, and scripts that fail, each
 run as an author runs it. The package, the exit status and what is printed are the same."""
 
 import json
@@ -55,14 +56,14 @@ EXAMPLES = [line.split("#")[0].split()[0] for line in (ROOT / "examples" / "SUPP
 
 def run(script: Path, writer: str):
     out = script.parent / "out"
-    env = {**os.environ, "PALLADION_WIRE_WRITER": writer}
+    env = {**os.environ, "PALLADION_WIRE_WRITER": writer, "PALLADION_EXPR_NODES": writer}
     p = subprocess.run([sys.executable, str(script), "--build", "--out", str(out)], cwd=script.parent, env=env,
                        capture_output=True, text=True, timeout=120)
     report = json.loads((out / "report.json").read_text()) if (out / "report.json").exists() else {"jobs": []}
     package = next((j.get("package_hash") for j in report["jobs"] if j["job"] == "build"), None)
     shutil.rmtree(out, ignore_errors=True)
     if package:
-        assert report["wire_writer"]["writer"] == writer
+        assert report["wire_writer"]["writer"] == report["expression_nodes"]["nodes"] == writer
     return package, p.returncode, p.stdout, re.sub(r"palladion: .*started palladiond.*\n", "", p.stderr)
 
 

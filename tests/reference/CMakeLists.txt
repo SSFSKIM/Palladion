@@ -33,11 +33,14 @@ target_include_directories(pld_closedform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cl
 add_library(pld_closedform_s3 OBJECT closedform/fixtures/s3.cpp)
 target_compile_options(pld_closedform_s3 PRIVATE -Wall -Wextra)
 target_link_libraries(pld_closedform_s3 PUBLIC pld_closedform)
+add_library(pld_closedform_c9 OBJECT closedform/fixtures/c9.cpp)
+target_compile_options(pld_closedform_c9 PRIVATE -Wall -Wextra)
+target_link_libraries(pld_closedform_c9 PUBLIC pld_closedform)
 add_executable(pld-closedform tools/pld_closedform.cpp)
 target_compile_options(pld-closedform PRIVATE -Wall -Wextra)
-target_link_libraries(pld-closedform PRIVATE pld_closedform_s3)
+target_link_libraries(pld-closedform PRIVATE pld_closedform_s3 pld_closedform_c9)
 set_target_properties(pld-closedform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_pld_ref_bin}")
-pld_test(pld_closedform_test SOURCES closedform/tests/closedform_test.cpp DEPS pld_closedform_s3 LABELS reference)
+pld_test(pld_closedform_test SOURCES closedform/tests/closedform_test.cpp DEPS pld_closedform_s3 pld_closedform_c9 LABELS reference)
 
 find_program(PLD_PYTHON3 python3 REQUIRED)
 set(_pld_ref_fixtures "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
@@ -52,9 +55,9 @@ set_tests_properties(pld_reference_test PROPERTIES FIXTURES_REQUIRED pld_ref_fix
   ENVIRONMENT "PLD_FIXTURE_DIR=${_pld_ref_fixtures}")
 
 # The fixture generators (Python): byte-identical output on every host, and the end-to-end
-# path generator -> pld-exact -> pld-compare.
+# path generator -> pld-exact -> pld-compare; and geometry/'s judge on made errors.
 add_test(NAME pld_reference_fixtures
-  COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+  COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" "${CMAKE_CURRENT_SOURCE_DIR}/geometry"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_tests_properties(pld_reference_fixtures PROPERTIES LABELS reference
   ENVIRONMENT "PLD_BIN=${_pld_ref_bin}")
