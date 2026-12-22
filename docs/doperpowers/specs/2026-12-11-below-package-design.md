@@ -19,7 +19,7 @@ Section 12 states it, with the parent-level acceptance.
 
 - [x] (2026-12-11) Direction approved by the owner at `c9c3be378`; cut (sections 12 to 20) approved at `c9df13096`; the replacement of 2D's identities ruled on the design at `09639f552` (section 9, item 5).
 - [x] (2026-12-11) Spikes A to D reported and applied; three critic rounds and one architectural read of the cut folded.
-- [ ] `N1`: on `main` and checked, except the ranged geometry it still owes and the mini's timed rows (section 14).
+- [ ] `N1`: on `main` and checked; one check of its symbol-order script on the mini and its closing text remain (section 14).
 - [ ] `N2`: the layer and its budget are on `main`; its memory rows, then milestones `M4` to `M7`, remain.
 - [ ] `N3`: graph, plan, fusion and calibration are on `main`; requests from the frame loop and `N5`, then its closing milestone, remain.
 - [ ] `N4`: four parts in flight; no scene renders to a file through the loop on `main` yet.
@@ -397,7 +397,7 @@ The old frame is a fixed sequence written in one function, so anything new (a fi
 1. Which of several executors held to byte identity runs a node (which worker thread; the CPU or the GPU executor of one 2D function).
 2. A capacity learned from earlier frames. A count the frame itself gives is preferred; the alternative is an overflow and a retry on every heavy frame.
 3. For kept 2D coverage, which pinned frame serves as the reference and whether a frame writes records. The 2D section is one node with several forms held to byte identity, not a chain with a memoised coverage product inside it, so fusion's first condition is not what governs it.
-4. Whether the frame that produces a reusable product publishes it to the store or keeps it to itself, which is the scheduler's choice. An unpublished product is frame-local and is never a hit. Without this choice every frame's 3D view would be allocated from the shared budget and produced in a unit of its own, for nothing under a moving camera. The reuse arm of `graph-check` compares a reader's bytes with the product read, published, kept and fused, and kept and unfused.
+4. Whether the frame that produces a reusable product publishes it to the store or keeps it to itself, which is the scheduler's choice. An unpublished product is frame-local and is never a hit. Without this choice every frame's 3D view would be allocated from the shared budget and produced in a unit of its own, for nothing under a moving camera. The reuse arm of `graph-check` compares a reader's bytes with the product read, published, kept and fused, and kept and unfused (not built yet: `N3`'s `M3` part 2, section 14).
 
 **The key is the logical graph's Merkle hash.** A node's hash is its kind, its parameter values and its inputs' hashes; for a package kernel, the hash of its source. Compiled code and the engine build stay in the render epoch, so a frame key is the same on both backends. The preset enters at lowering, so it stays in the render key and out of the frame key. A node at its identity (a blur of radius 0, an identity grade) is left out of the graph, and a package kernel declares its identity condition or is always present. Otherwise animating a filter late in a scene would re-key every earlier frame.
 
@@ -721,7 +721,7 @@ Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks; all a
 #### N1: Frame Values — Resident Scene, Frame Description, Keys — `plan`
 
 - **Purpose:** Replace the per-frame rebuild of everything with the resident scene, the frame program, generators and the by-value key (4.2 to 4.4), on the CPU, with production's snapshot as the oracle.
-- **Acceptance:** met, except the ranged geometry and the mini's timed rows (Status): the same draws and the same key classes as production's on every supported example and the plan's corpus, `NA3`'s fixtures, lazy and content-addressed opening shown by counts, generators equal from any worker in any order, and `K4`'s fixtures through the bridge. Each item is checked with its evidence in `N1`'s plan, Outcomes, on `c12/n1-close`.
+- **Acceptance:** met: the same draws and the same key classes as production's on every supported example and the plan's corpus, `NA3`'s fixtures, lazy and content-addressed opening shown by counts, generators equal from any worker in any order, and `K4`'s fixtures through the bridge. Each item is checked with its evidence in `N1`'s plan, Outcomes, on `c12/n1-close`.
 - **Edges:** `blocked-by: C1` (`K1`, `K4`, `K9.a`, `K5.d`, the step clip); `blocks: N3, N4`.
 - **Contracts:** `NX1`, `NX2`, `NX9`; root `I2`, `I3`.
 - **Design inheritance:** 4.2, 4.3, 4.4, 4.10; `B1`, `B2`, `B3`, `B13`.
@@ -735,11 +735,11 @@ Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks; all a
   - *The carry, when the first emitter appears:* three changes in the analysis of what varies, with their acceptance, in `N1`'s plan on `c12/n1-close`. `C3` reviews the diff. The preset that picks between this and the second form is 4.14's item 7.
 - **Required:** required for parent acceptance.
 - **Status:** `in-flight`. Everything but what follows is on `main`, checked against its acceptance (the text is on `c12/n1-close`, not yet on `main`). On `palladion-cpu` a described frame on the deep glyph tiling takes 0.94 ms against production's 121. What remains:
-  - **the tagged ranged geometry of 4.4** (its plan's `D11`), whose source, `C3`'s #337, is on `main`: a third kind of geometry reference, equal byte for byte, after expansion, to what `C3`'s narrowing gives. `N5`'s advisory on a growing stroke rests on it;
-  - the mini's timed rows: `N1`'s side was taken there on 2026-12-21 (this document's writer holds the figures); `orderfile.sh check` is rerun once #631 (in #657) is in;
+  - `orderfile.sh check` on the mini, once #631 (in #657) is in; the timed rows there are done;
   - a cold contact sheet is slower than production's on 18 of 24 packages: a finding, no row yet;
   - the empty-stroke drop of 4.4, after `C3`'s half;
-  - the redraw carry above, waiting for an emitter.
+  - the redraw carry above, waiting for an emitter;
+  - *deferred:* **the tagged ranged geometry of 4.4** (its plan's `D11`; source `C3`'s #337, on `main`), a third kind of geometry reference, equal byte for byte, after expansion, to what `C3`'s narrowing gives. No scene we have uses it. It is built when the first scene calls `plot.trail` or an exported `TracedPath`; `N5`'s advisory on a growing stroke rests on it.
 
 #### N2: The GPU Layer — Both Backends and Its Battery — `plan`
 
@@ -800,10 +800,11 @@ Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks; all a
 - **Contracts:** `NX2`, `NX4`, `NX6`, `NX8`; root `I3`, `I4`, `I6`.
 - **Design inheritance:** 4.12; `B1`, `B9`, `B10`, `B11`, `B19`. Stages 2, 3 and 5 get no kind from this child; their owners register them under `NX6`. The product disk cache: this child defines the key and builds nothing. The plan's ordering keeps render passes on the same attachments adjacent (4.6).
 - **Required:** required for parent acceptance.
-- **Status:** `in-flight`. `M1` to `M3`, calibration and zero chunks, the over-bound chunk and the row quantum are on `main` (section 20). *In #657:* #624 and #633. What remains:
+- **Status:** `in-flight`. `M1`, `M2`, `M3`'s first part, calibration and zero chunks, the over-bound chunk and the row quantum are on `main` (section 20). *In #657:* #624 and #633. What remains:
   - `N5`'s requests, in its plan ("`N5`'s requests of the graph"). **The reader's region grant:** built, waits for a landing (`c12/n3-needed-region`). **A:** a fused form that applies only where an input is absent, and a refusal where a form leaves a present input unread: built, waits for a landing. **C:** an executable says whether it fits a frame: in flight (`c12/n3-fit-check`). **B** (a reduction that ends in an output) and **D** (a store for kept coverage) are built when `N5`'s children near them.
+  - **`M3` part 2, next after C:** the two arms of `graph-check` that need the layer's `M3`. One compares a frame's bytes when a stored product is read, published or kept, fused and unfused; the other covers frames that read other frames. Without the first, only whole-video hashes show that a hit and a miss give the same picture. It lands before *Publishing inside the frame's own unit* and before `N5`'s first fused form over a 3D view.
   - *Publishing inside the frame's own unit*, agreed with the loop's author, whose three binding rules are in the plan. No code yet. Until it lands each published product is a unit of its own.
-  - The split of a regional run at a recycled group; the transient attachment on `vulkan_core`; the per-range charge; `M5` as above.
+  - The split of a regional run at a recycled group; the transient attachment on `vulkan_core`; the per-range charge; the deep chain; expression wiring; rings; the `OnRefusal` row; the carry-identity note; `linux` as a host of `graph-check`; `M5` as above. `N3`'s plan says what each is.
   - `M4`: the gate job, the rows and the report.
 
 #### N4: Frame Production — Workers, Scheduler, and the Present Passes Ported — `decomposing`
@@ -1034,7 +1035,7 @@ The output stage (4.9) is not a child here. Its hand-off is `N2`'s and `N4`'s; i
 |---|---|---|
 | `N1` | `cpp/scene/`, `ci/jobs.d/n1.toml`, its plan and report. It edits no file under `cpp/eval/` or `cpp/curve/`, and compiles against `cpp/eval/src/scene_impl.h` and the kit headers of `cpp/eval/tests/` read-only | `scene-values` (in `premerge`: every workload in full on `cross`; on `mac` the supported scenes in full and each workload's first frames) |
 | `N2` | `cpp/gpu/` with `metal/` and `vulkan/`; `shaders/gpu/` for battery kernels; `ci/jobs.d/n2.toml`; `deps.d/n2.lock`; its plan and report | `gpu-battery` (hosts `mac`, `l4`, `linux`; beside `rhi-battery` until `N7`); on demand `gpu-fuzz`, `gpu-stress`, `gpu-hang`, `gpu-indexed`, `gpu-w3d`, `gpu-rows` |
-| `N3` | `cpp/graph/` (`N6` under `kernel/`); `shaders/graph/`; `ci/jobs.d/n3.toml`; its plan and report | `graph-check` (hosts `mac`, `l4`, `linux`); on demand `graph-cost`, `graph-fuzz`, `graph-rows` |
+| `N3` | `cpp/graph/` (`N6` under `kernel/`); `shaders/graph/`; `ci/jobs.d/n3.toml`; its plan and report | `graph-check` (hosts `mac`, `l4`; `linux` is an open row of `N3`'s); on demand `graph-cost`, `graph-fuzz`, `graph-rows` |
 | `N4`, first and second parts | `cpp/render/regions/`, `cpp/render/view3d/`, `shaders/regions/`, `shaders/view3d/`, `ci/jobs.d/n4-motion.toml`, `ci/jobs.d/n4-view3d.toml`; `cpp/render/source/` until the loop's `M3` takes it over | the on-demand jobs `n4-motion`, `n4-view3d-*`; the standing whole-frame comparison |
 | `N4`, third part | `cpp/render/loop/`, `shaders/loop/`, `ci/jobs.d/n4-loop.toml`; `cpp/daemon/jobs/` for every frame job (render, frame, sheet, encode, pick and keys); the ported sinks in `cpp/media/` under new file names, with the targets `pld_media_io` and `pld_frame_cache`, so that the on-disk format has one writer. `sink.h`, `cpp/daemon/core/`, `cpp/daemon/cli/`, `python/palladion/client/` and the `Y8` wire change by request to the Phase 1 writer | `engine-parity` (new path against old); `encode-check` carried |
 | `N4`, fourth part | `cpp/render/overlay2d/`, `cpp/render/exprnodes/`, `shaders/overlay2d/`, `shaders/exprnodes/`, `ci/jobs.d/n4-2d.toml` | its on-demand jobs |
