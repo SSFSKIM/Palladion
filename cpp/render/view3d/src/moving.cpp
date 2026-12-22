@@ -4,6 +4,7 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"

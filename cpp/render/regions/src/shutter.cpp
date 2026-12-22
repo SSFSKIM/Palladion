@@ -7,6 +7,7 @@
 #include <string>
 
 #include "ocio_views.h"
+#include "palladion/graph/graph.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/regions/counters.h"
@@ -59,7 +60,7 @@ Fragment plan(std::span<const NodeShape>, const PlanContext&) {
   const auto add = [&](const char* name, gpu::PassKind kind, std::vector<UseTemplate> uses, U dispatches = 1, Address texel_fs = 0) {
     PassTemplate p{name, kind, 0, Axis::None, std::move(uses), {}, {}};
     if (kind == gpu::PassKind::Compute)
-      p.cost = Cost{.fixed = Cost::Fs::fs(8'000'000'000ull), .counts = {{"texels", Cost::Fs::fs(texel_fs)}}, .dispatches = dispatches};
+      p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"texels", Cost::Fs::fs(texel_fs)}}, dispatches};
     f.passes.push_back(std::move(p));
   };
   const auto fill = [&](const char* name, Slot s) { add(name, gpu::PassKind::Fill, {own(s, Write, copy)}); };

@@ -3,9 +3,10 @@
 // negative where it is display-linear, and 0, which the clear leaves, where nothing is drawn. So the raster has one
 // target where the stored view's has two.
 #pragma once
+#include "half16.slang"
 static const uint kMovingDraws = 30720u;  // the positive normal halves; view3d/moving.h's
 float drawCode(uint draw, bool display) {
-    const float code = f16tof32(0x400u + draw);
+    const float code = h2f(0x400u + draw);
     return display ? -code : code;
 }
-uint drawOf(float code) { return (f32tof16(abs(code)) & 0x7fffu) - 0x400u; }
+uint drawOf(float code) { return f2h(abs(code)) - 0x400u; }
