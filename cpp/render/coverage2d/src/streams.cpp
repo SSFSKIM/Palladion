@@ -16,7 +16,7 @@ void require(bool ok, const char* what) {
 TileWork edged(const TileCounts& c) { return {c.entries, c.simple, c.simple ? 1u : 0u, 0, 0}; }
 TileWork complex(const TileCounts& c) {
   const uint32_t batches = (c.complex + 31u) / 32;
-  return {c.entries, 2 * c.masks, 2 * c.deepest, batches, batches * c.entries};
+  return {c.entries, 2 * c.masks, 2 * c.deepest, batches, uint64_t(batches) * c.entries};
 }
 
 void add(ListWork& sum, const TileWork& t) {

@@ -113,8 +113,8 @@ median and 90th percentile by `segments × tiles` among those that differ from t
 
 * `check` runs first: keys, records, Y5 and ids of both frames equal F's, reached through the
   snapshot and the display list. All 14 frames passed on x86.
-* The packages carry the schema of the engine that opens them. For schema 36 all four were built
-  anew with their `scene.py --build` (`perf/c11/library`); the seven pairs passed again on x86.
+* The job builds the packages from their scenes first (`tests/packages.py`), since a package opens only
+  in an engine of its own schema.
   Results: *Tile reuse*, below.
 * `same_key_tile_ns / tile_sum_ns` is the share of tile time in tiles whose key the frame before
   already holds. It bounds the saving. A hit still pays for geometry, lists, its key and a copy.
@@ -340,7 +340,23 @@ start in order, at most 26 past the last one finished in order. It has no GPU, n
 writer. Threads work on one video together, or on one each (`apart`), which separates what they
 share from what the machine limits. The timed job is `n5-supply`.
 
-First run, `palladion-eng1` (8 cores, 16 hardware threads), with other sessions' work beside it (load
+**Measured, the L4's host** at `431f578a6`, guarded (run
+`20261222-075411-advisor-635-gate-431f578-89001`), middle of three laps, frames a second:
+
+| Video | 1080p: 1 thread | 8 | 16 | 16 apart | 4K: 1 | 8 | 16 | 16 apart |
+|---|---|---|---|---|---|---|---|---|
+| `linearity` | 2,127 | 13,054 | 13,862 | 19,700 | 1,243 | 8,046 | 8,740 | 10,749 |
+| `projectile` | 1,524 | 10,327 | 12,472 | 14,024 | 890 | 6,006 | 6,936 | 7,155 |
+| `recap` | 941 | 6,374 | 7,100 | 8,652 | 603 | 3,946 | 4,500 | 5,300 |
+| `illustration` | 28 | 209 | 250 | 268 | 18 | 129 | 155 | 167 |
+
+The maths videos pass 3,000 a second at both sizes. `n5-cpu-pairs` at the same commit (run
+`20261222-075053-advisor-635-gate-431f578-74818`, one thread, 1080p, medians of 15 laps, in full and with reuse): `linearity` 1.28
+to 0.27 ms on the median frame and 3.62 to 0.10 on the 90th percentile, `projectile` 6.51 to 0.41
+and 11.09 to 0.52, `recap` 8.01 to 0.68 and 12.94 to 1.40, `illustration` 47.8 to 48.5. `n5-reuse`
+passed there too.
+
+An earlier run, `palladion-eng1` (8 cores, 16 hardware threads), with other sessions' work beside it (load
 10 to 14), medians of three laps. For direction only; thread counts above 8 suffer most from the load.
 
 | Video | frames, changed | frames a second: 1 thread | 8 | 16 | 16 apart | 4K: 1 | 8 | 16 |
@@ -396,3 +412,8 @@ work (`tests/streams_check.h`); `n5-reuse` runs it on every changed frame of the
 `evict` and `check` modes. Unit tests add tiles of every kind, tiles the frame's edge cuts, 700 entries on
 one pixel, two edged entries with no complex pixel, a step seen twice, a failed step and many
 callers at once. Four deliberate faults each fail a test.
+
+**In the loop** each thread that prepares keeps one `CpuExecutor` for its life, beside its strip
+builder and shape cache. Its scratch after three frames of `illustration` is 6.4 MB at 1080p and
+11.5 MB at 4K, and 0.5 and 1.6 MB for `recap`; 2 KB before the first. Thirteen threads would hold
+150 MB after 4K illustration, and none of it is per frame in flight.

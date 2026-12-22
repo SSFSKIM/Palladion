@@ -34,7 +34,7 @@ struct TileWork {
   uint32_t payload = 0;        // words: simple ones for the edged list, masks for the complex
   uint32_t pixel_payload = 0;  // the most of them that one pixel reads
   uint32_t batches = 0;        // complex list: of up to 32 complex pixels
-  uint32_t batch_entries = 0;  // batches x entries
+  uint64_t batch_entries = 0;  // batches x entries
   bool operator==(const TileWork&) const = default;
 };
 // Of one tile, whichever list it is in; zero for an empty one.

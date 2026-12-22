@@ -45,7 +45,7 @@ inline PlainWork plain_work(Record record) {
     out.complex.payload += masks[q], out.complex.pixel_payload = std::max(out.complex.pixel_payload, masks[q]);
   }
   out.complex.batches = (complex + 31) / 32;
-  out.complex.batch_entries = out.complex.batches * n;
+  out.complex.batch_entries = uint64_t(out.complex.batches) * n;
   return out;
 }
 
@@ -113,7 +113,7 @@ inline Seen check_streams(const CpuStep& step) {
   ListWork simple, mask;
   const auto add = [](ListWork& sum, const TileWork& t) {
     sum.entries += t.entries, sum.payload += t.payload, sum.batches += t.batches, sum.batch_entries += t.batch_entries;
-    const auto most = [](uint32_t& a, uint32_t b) { a = std::max(a, b); };
+    const auto most = [](auto& a, auto b) { a = std::max(a, b); };
     most(sum.worst.entries, t.entries), most(sum.worst.payload, t.payload), most(sum.worst.pixel_payload, t.pixel_payload);
     most(sum.worst.batches, t.batches), most(sum.worst.batch_entries, t.batch_entries);
   };

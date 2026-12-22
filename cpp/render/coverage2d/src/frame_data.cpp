@@ -64,10 +64,11 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
         executor = own.get();
       }
       const CpuStep& drawn = drawn_->sizes(d.step, *executor);
-      d.lists = tile_lists(drawn);
-      d.drawn = &drawn;
       const auto n = drawn.bytes();
-      s->bytes += sizeof(CpuStep) + n.index + n.words + n.paint + d.lists.tiles.capacity() * 4;
+      s->bytes += sizeof(CpuStep) + n.index + n.words + n.paint + drawn.counts().size_bytes();
+      d.lists = tile_lists(drawn);
+      s->bytes += d.lists.tiles.capacity() * 4;
+      d.drawn = &drawn;
     } catch (const std::exception& e) {
       d.lists = {};
       d.error = *e.what() ? e.what() : "coverage2d: a step could not be drawn";

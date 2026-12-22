@@ -1136,6 +1136,7 @@ struct LeaseLog {
     std::thread::id thread;
     const tier0::StripBuilder* strips;
     const view3d::ShapeCache* shapes;
+    const coverage2d::CpuExecutor* coverage;
   };
   std::mutex m;
   std::condition_variable cv;
@@ -1157,7 +1158,7 @@ struct LeaseLog {
       EXPECT_FALSE(out.commands.empty());
     }
     std::unique_lock l(m);
-    seen.push_back({id, call, pos, std::this_thread::get_id(), lease.strips(), lease.shapes()});
+    seen.push_back({id, call, pos, std::this_thread::get_id(), lease.strips(), lease.shapes(), lease.coverage()});
     if (call == Call::Record) return;
     threads.insert(std::this_thread::get_id());
     cv.notify_all();
@@ -1211,31 +1212,36 @@ struct LeasingSource final : JobSource {
   }
 };
 
-// Every preparing call had both builders, always the same two on one thread and never the same on two; no record call
-// had either.
+// Every preparing call had all three builders, always the same on one thread and never the same on two; no record call
+// had any.
 void checkLeases(const LeaseLog& log) {
-  std::map<std::thread::id, std::pair<const void*, const void*>> own;
+  using Own = std::array<const void*, 3>;
+  std::map<std::thread::id, Own> own;
   std::size_t records = 0;
   for (const LeaseLog::Seen& s : log.seen) {
     if (s.call == LeaseLog::Call::Record) {
       ++records;
       EXPECT_EQ(s.strips, nullptr) << s.implementation;
       EXPECT_EQ(s.shapes, nullptr) << s.implementation;
+      EXPECT_EQ(s.coverage, nullptr) << s.implementation;
       continue;
     }
     ASSERT_NE(s.strips, nullptr) << s.implementation;
     ASSERT_NE(s.shapes, nullptr) << s.implementation;
-    const std::pair<const void*, const void*> pair{s.strips, s.shapes};
-    EXPECT_EQ(own.emplace(s.thread, pair).first->second, pair) << s.implementation << ": a thread's builders changed";
+    ASSERT_NE(s.coverage, nullptr) << s.implementation;
+    const Own all{s.strips, s.shapes, s.coverage};
+    EXPECT_EQ(own.emplace(s.thread, all).first->second, all) << s.implementation << ": a thread's builders changed";
   }
   EXPECT_GE(records, 1u);
-  std::set<const void*> strips, shapes;
-  for (const auto& [thread, pair] : own) {
-    strips.insert(pair.first);
-    shapes.insert(pair.second);
+  std::set<const void*> strips, shapes, coverage;
+  for (const auto& [thread, all] : own) {
+    strips.insert(all[0]);
+    shapes.insert(all[1]);
+    coverage.insert(all[2]);
   }
   EXPECT_EQ(strips.size(), own.size()) << "two threads shared a strip builder";
   EXPECT_EQ(shapes.size(), own.size()) << "two threads shared a shape cache";
+  EXPECT_EQ(coverage.size(), own.size()) << "two threads shared a coverage executor";
 }
 
 // One position whose view overflows once, on one pool thread: describe, instantiate, retry and prepare each lease the
