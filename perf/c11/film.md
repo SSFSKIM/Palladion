@@ -43,6 +43,18 @@ landed.
 The film's build is linear: 12.4 s, as long as its shots built one by
 one. But an edit anywhere repeats all of it.
 
+## A longer hold near the start
+
+Ten more frames at the end of the first shot move the other ten shots.
+C7's chunk cuts then encode **1,186 of 20,281 frames** again, 10 of 139
+chunks. Cuts every eight seconds would encode 19,081.
+
+1,110 of the 1,186 are one shot, `physics`. It reads its values from the
+scene's clock less its own start, and after the move that difference
+rounds differently: 67 of its frames differ in their last bits, spread
+over all its chunks. The other nine shots keep every frame, `impulse`
+and `squeeze` too, which round the clock to a frame number first.
+
 ## To a finished file, and again after an edit
 
 `sitting` runs `scene.py --encode`, as an author does: from nothing, again
@@ -71,6 +83,7 @@ new one, first frame to closed file. Not measured yet.
 tools/env cmake --build --preset release --target palladion palladiond pld-ir pld-scene pld-overlay-pdl pld-tier0
 tools/env python3 -B -m perf.c11.film check
 tools/env python3 -B -m perf.c11.film cost "$NEW.json"
+tools/env python3 -B -m perf.c11.film hold      # also needs pld-chunk-ranges
 # On a booked device:
 tools/measure --quiet-gpu python3 -u -B -m perf.c11.film sitting "$NEW_DIRECTORY" --size 1920x1080
 ```

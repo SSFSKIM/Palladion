@@ -12,7 +12,7 @@ import time
 
 import numpy as np
 
-from . import suite
+from . import chunk_edits, suite
 from .evidence import require
 
 # Ten source projects, all at 30 fps on the default canvas. The order is the library's, ordinary lessons and
@@ -41,8 +41,9 @@ def speech(shots, seconds):
     return out
 
 
-def stage(root, names=SHOTS, *, edit=None, spoken=True):
-    """An author's project: the film's script, the shots' own scripts, and the narration's lock."""
+def stage(root, names=SHOTS, *, edit=None, longer=0):
+    """An author's project: the film's script, the shots' own scripts, and the narration's lock. `edit` names a shot to
+    revise; `longer` holds the first shot's last picture that many frames more, so that everything after it moves."""
     takes = {name: json.loads(path.read_text()) for name, path in TAKES.items()}
     data = suite.catalog(list(names))
     require(not data["gaps"] and all(s["fps"] == FPS for s in data["shots"]), "a shot is missing or at another rate")
@@ -52,16 +53,17 @@ def stage(root, names=SHOTS, *, edit=None, spoken=True):
             suite.edit(shot, script)
     require(edit is None or edit in names, "the edited shot is not in the film")
     shots = [dict(name=s["name"], script=s["script"], frames=s["frames"]) for s in data["shots"]]
-    said = speech(shots, {k: t["media"]["duration_flicks"]/FLICKS for k, t in takes.items()}) if spoken else []
+    shots[0]["frames"] += longer
+    said = speech(shots, {k: t["media"]["duration_flicks"]/FLICKS for k, t in takes.items()})
     for n in said:
         spec = dict(takes[n["take"]]["request"]["spec"])
         n.update(text=spec.pop("text"), voice=spec)
         lock = root/"scene.lock/assets/narr"/f"{n['id']}.json"
         lock.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(TAKES[n["take"]], lock)
+    require(said, "no shot is long enough for a take")
     project = "palladion-c11-film"
-    if said:
-        (root/"scene.lock/lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene="scene")))
+    (root/"scene.lock/lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene="scene")))
     (root/"palladion.json").write_text(json.dumps(dict(format="palladion.project/1", project=project)))
     (root/"film.json").write_text(json.dumps(dict(shots=shots, narration=said)))
     shutil.copyfile(SCENE, root/"scene.py")
@@ -70,8 +72,8 @@ def stage(root, names=SHOTS, *, edit=None, spoken=True):
 
 class Built:
     """The film and each of its shots alone, built by one private daemon."""
-    def __init__(self, names, *, alone=True):
-        self.names, self.alone = names, alone
+    def __init__(self, names, *, alone=True, longer=0):
+        self.names, self.alone, self.longer = names, alone, longer
 
     def __enter__(self):
         shot, = suite.catalog([self.names[0]])["shots"]
@@ -80,7 +82,7 @@ class Built:
         try:
             self.root, self.env, self.report = root, env, {}
             (root/"film").mkdir()
-            script, self.shots = stage(root/"film", self.names)
+            script, self.shots = stage(root/"film", self.names, longer=self.longer)
             self.film = self._build("film", script)
             if self.alone:
                 for s in suite.catalog(list(self.names))["shots"]:
@@ -217,6 +219,19 @@ def as_video(names, out):
     return dict(film=dict(path=path, keys=found, hash=info["package_hash"], fps=FPS))
 
 
+def hold(longer=10, jobs=8):
+    """What C7's chunk cuts encode again once the first shot's end is held longer, and the frames of each shot that are new."""
+    videos = []
+    for more in (0, longer):
+        with Built(SHOTS, alone=False, longer=more) as built:
+            spans = list(built.spans())
+            videos.append(dict(keys=keys(built.film, sum(n for *_, n in spans), jobs), beats=chunk_edits._beats(built.film), fps=FPS))
+    before, after = videos
+    old = set(before["keys"])
+    return dict({rule.__name__: chunk_edits.cost(before, after, rule) for rule in (chunk_edits.shipped, chunk_edits.fixed)},
+                new={name: sum(k not in old for k in after["keys"][at:at + n]) for name, at, n in spans})
+
+
 def host():
     ask = ["nvidia-smi", "--query-gpu=name,driver_version,clocks.applications.graphics", "--format=csv,noheader"]
     gpu = subprocess.run(ask, capture_output=True, text=True).stdout.strip() if shutil.which("nvidia-smi") else None
@@ -267,6 +282,7 @@ if __name__ == "__main__":
     p = sub.add_parser("check", help="compare each shot's pictures in the film with its own alone")
     p = sub.add_parser("cost", help="what a frame costs to describe, alone and in films of growing length")
     p.add_argument("out", type=Path)
+    sub.add_parser("hold", help="frames, not times: what a longer hold in the first shot encodes again")
     p = sub.add_parser("sitting", help="on a booked device under tools/measure: the film to a finished file, and again after edits")
     p.add_argument("directory", type=Path)
     p.add_argument("--size", choices=PRESETS, default="1920x1080")
@@ -284,6 +300,8 @@ if __name__ == "__main__":
         for row in rows:
             print(*row)
         require(not any(r[2] for r in rows), "a shot looks different in the film")
+    elif args.command == "hold":
+        print(json.dumps(hold(), indent=1))
     elif args.command == "encoded":
         sys.path.insert(0, str(suite.ROOT/"cpp/render/source/tests"))
         import encoded
