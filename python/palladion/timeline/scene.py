@@ -769,17 +769,20 @@ class Scene:
         blob that is not honoured (C6-D7: approval and local blob)."""
         return [n.asset_id for n in self.narrations if not n.bound]
 
-    def to_wire(self, *, for_build: bool = False) -> bytes:
+    def to_wire(self, *, for_build: bool = False, at=None) -> bytes:
         """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
         build's solve must give and that finds no solver to answer is refused
         (`solve.NoSolverAnswered`), where a compile for a test answers from the tree.
         Only the build materializes missing external TeX at hand-over.
         This ends the active play script. Serializing again is fine; append
-        all plays and waits before the first hand-over."""
+        all plays and waits before the first hand-over.
+        `at` (a `Fraction` of seconds) asks for the wire of the frame on screen then and
+        nothing else, sooner (`timeline/oneframe.py`). What refuses or warns is left to the
+        whole wire, so ask for that one after it."""
         with scene_scope(self):
-            return self._to_wire(for_build=for_build)
+            return self._to_wire(for_build=for_build, at=at)
 
-    def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
+    def _to_wire(self, arm=None, *, for_build: bool = False, at=None) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         self._refuse_incomplete()
@@ -790,11 +793,11 @@ class Scene:
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
                 refuse_misfits([*self._handles, *self._timeline_handles()])
-                return self._handed_over(arm, for_build=for_build)
+                return self._handed_over(arm, for_build=for_build, at=at)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
 
-    def _handed_over(self, arm, *, for_build: bool) -> bytes:
+    def _handed_over(self, arm, *, for_build: bool, at=None) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
         malformed = [d for d in self._declared if d.malformed is not None]
@@ -813,7 +816,8 @@ class Scene:
 
         from .compile import wire
 
-        edits.check(self)  # names a base edit made after an animation of its family that the timeline plays
+        if at is None:
+            edits.check(self)  # names a base edit made after an animation of its family that the timeline plays
 
         from palladion.morph.matching import COMPILE
 
@@ -822,7 +826,7 @@ class Scene:
         try:
             self._hand_over(adopted, for_build=for_build)
             with emitting():
-                out = wire(self, arm, for_build=for_build)
+                out = wire(self, arm, for_build=for_build, at=at)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")

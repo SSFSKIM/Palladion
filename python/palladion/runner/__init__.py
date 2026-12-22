@@ -474,7 +474,7 @@ class Runner:
 
     # ---------------------------------------------------------------- jobs
 
-    def build(self, wire: bytes, package: Path) -> bool:
+    def build(self, wire: bytes, package: Path, *, show: bool = True) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
         J.BuildRequestStart(b)
@@ -493,7 +493,7 @@ class Runner:
         extra["stages"] = [[r.Stages(i).Name().decode(), round(r.Stages(i).Seconds(), 6)] for i in range(r.StagesLength())]
         extra["write_seconds"] = round(r.WriteSeconds(), 6)
         extra["job_seconds"] = round(r.JobSeconds(), 6)
-        self._record("build", dt, o, extra)
+        self._record("build", dt, o, extra, show=show)
         return bool(o and o.Ok())
 
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int]) -> int:
@@ -659,6 +659,81 @@ class Runner:
         if ok:  # said now: the run may go on to longer work
             print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
         return ok
+
+    def render_key(self, package: Path, preset: str, size: tuple[int, int], index: int) -> str:
+        """Frame `index`'s render key in the package built last: a hash of what it draws and how."""
+        b = flatbuffers.Builder(256)
+        sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
+        ph = b.CreateString(self.package_hash)
+        st = self._settings(b, preset, size)
+        J.FrameDescriptorStart(b)
+        J.FrameDescriptorAddFrame(b, index)
+        d = J.FrameDescriptorEnd(b)
+        J.KeysRequestStartFramesVector(b, 1)
+        b.PrependUOffsetTRelative(d)
+        frames = b.EndVector()
+        J.KeysRequestStart(b)
+        J.KeysRequestAddJobsSchema(b, sid)
+        J.KeysRequestAddPackage(b, pkg)
+        J.KeysRequestAddSettings(b, st)
+        J.KeysRequestAddFrames(b, frames)
+        J.KeysRequestAddPackageHash(b, ph)
+        b.Finish(J.KeysRequestEnd(b))
+        payload, dt = self._job("keys", bytes(b.Output()), (), "KeysReply")
+        r = J.KeysReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("keys", dt, oc, {"frame": index})
+        return r.RenderKeys(0).decode() if oc and oc.Ok() else ""
+
+    def first_frame(self, scene, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+                    cache: bool = True) -> None:
+        """The frame at `at` seconds, sooner than the scene's whole build gives it: the wire of that
+        frame alone (`Scene.to_wire(at=...)`), built and drawn. The whole build follows, and says
+        whether this was the frame (`frame_again`), and everything that is wrong with the scene;
+        so nothing here is shown but the picture, and any failure only leaves it to that build.
+        Reported as `first_frame`: its jobs, or why there is none."""
+        import warnings
+
+        from palladion.ir.diagnostics import given
+
+        said, jobs = len(given), self.report["jobs"]
+        first = self.report["first_frame"] = {"jobs": []}
+        self.report["jobs"] = first["jobs"]
+        t0 = time.perf_counter()
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                wire = scene.to_wire(for_build=True, at=at)
+            first["builder_seconds"] = round(time.perf_counter() - t0, 4)
+            if self.build(wire, package, show=False):
+                self.frame(package, out, preset, size, at, cache=cache)
+            else:
+                first["none"] = "the build refused its package"
+        except JobFailed as e:  # the daemon answered
+            first["none"] = str(e)
+        except (DaemonError, VerifyError):
+            raise
+        except Exception as e:  # noqa: BLE001 - the whole compile meets it again, or it is this one's alone
+            first["none"] = f"{type(e).__name__}: {e}"
+        finally:
+            self.report["jobs"] = jobs
+            del given[said:]
+            package.unlink(missing_ok=True)
+
+    def frame_again(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+                    cache: bool = True) -> bool:
+        """The frame at `at` of the whole scene: nothing to do where `first_frame` drew the same
+        one, by its render key; else drawn in its place, the difference reported."""
+        first = self.report.get("first_frame", {})
+        drawn = next((j for j in first.get("jobs", ()) if j["job"] == "frame" and j["ok"]), None)
+        if drawn is not None:
+            key = self.render_key(package, preset, size, drawn["frame"])
+            first["same"] = key == drawn["render_key"]
+            if first["same"]:
+                return True
+            print("palladion: the first picture was not this frame's; drawing it again (please report the scene)",
+                  file=sys.stderr)
+        return self.frame(package, out, preset, size, at, cache=cache)
 
     def master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
                cache: bool = True, cache_write: bool = False) -> bool:
@@ -1225,6 +1300,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 raise _Stop(EXIT_UNBOUND)
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect))
+            if flags.at is not None and scene is not core:
+                runner.first_frame(scene, out / f".{stem}.frame.pldn", out / f"{stem}.frame.png", flags.preset, size,
+                                   flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
@@ -1234,8 +1312,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
-            if flags.at is not None and not runner.frame(package, out / f"{stem}.frame.png", flags.preset, size,
-                                                         flags.at, cache=cache):
+            if flags.at is not None and not runner.frame_again(package, out / f"{stem}.frame.png", flags.preset, size,
+                                                               flags.at, cache=cache):
                 status = EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path, strict=flags.strict):

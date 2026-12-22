@@ -13,6 +13,7 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import itertools
@@ -29,7 +30,7 @@ import numpy as np
 
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
-from palladion.expr import Expr, call_site, lift, param, read, trace
+from palladion.expr import Expr, Op, call_site, lift, param, read, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -275,6 +276,60 @@ class Clip:
     updater: object = None  # step: its Updater, which orders it among a frame's step clips
 
 
+_DEFER = [False]  # whether a clip's functions wait to be traced (`deferring`)
+
+
+@contextlib.contextmanager
+def deferring():
+    """Inside it, a clip written by `tween`, `progress` or `warp` keeps its function and traces
+    it when its `expr` or `rate` is first read (`DeferredClip`): for a compile that writes one
+    frame, which needs few of the clips it decides over (`timeline/oneframe.py`)."""
+    before, _DEFER[0] = _DEFER[0], True
+    try:
+        yield
+    finally:
+        _DEFER[0] = before
+
+
+class DeferredClip(Clip):
+    """A clip whose `expr` (`rate`, for a tween) is traced at its first read. `made(first)`
+    traces it, with `first` in the progress's place when given."""
+
+    def __init__(self, *args, made: Callable | None = None, **kw):
+        self._made, self._own = made, {}
+        super().__init__(*args, **kw)
+
+    def _read(self, field: str, empty):
+        if field not in self._own:
+            self._own[field] = empty if self._made is None else self._made()
+        return self._own[field]
+
+    def _write(self, field: str, value, empty) -> None:
+        if value is not empty and value != empty:
+            self._own[field], self._made = value, None  # what a pass wrote is no longer the function's
+
+    expr = property(lambda s: s._read("expr", ()) if s.kind != "tween" else (), lambda s, v: s._write("expr", v, ()))
+    rate = property(lambda s: s._read("rate", None) if s.kind == "tween" else None,
+                    lambda s, v: s._write("rate", v, None))
+
+    def ended(self) -> Clip:
+        """The clip as it holds after its end: its function at progress 1, with nothing left
+        of the time it took. Itself where only the whole is known, or the function takes no
+        plain number."""
+        if self._made is None:
+            return self
+        try:
+            end = self._made(1.0)
+        except TypeError:
+            return self
+        if self.kind == "tween":
+            fields = {"rate": None if end.op == Op.Const and end.value == 1.0 else end}
+        else:
+            fields = {"expr": end}
+        return Clip(self.prop, self.interval, self.kind, self.start, self.end, smooth_handles=self.smooth_handles,
+                    additive=self.additive, release=self.release, site=self.site, **fields)
+
+
 def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
@@ -494,9 +549,13 @@ class Node:
             start = p.neutral if additive else FROM_CURRENT
         elif additive and isinstance(start, FromCurrent):
             raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
-        rate_expr = None if rate is None else trace(rate)[0]
-        clip = Clip(p, during, "tween", coerce(start, p.components, what), coerce(to, p.components, what),
-                    rate=rate_expr, additive=additive, release=bool(release), site=site_of(site))
+        ends = coerce(start, p.components, what), coerce(to, p.components, what)
+        kw = {"additive": additive, "release": bool(release), "site": site_of(site)}
+        if _DEFER[0]:
+            made = None if rate is None else lambda first=None: trace(rate, first=first)[0]
+            clip = DeferredClip(p, during, "tween", *ends, made=made, **kw)
+        else:
+            clip = Clip(p, during, "tween", *ends, rate=None if rate is None else trace(rate)[0], **kw)
         self._clips.append(clip)
         return clip
 
@@ -623,10 +682,17 @@ class Node:
         Reads in it marked captured are taken at the clip's start. Traced, never
         stored."""
         p = self._prop(prop)
-        out = trace(fn, 1 + p.components + (1 if _takes_one_more(fn, 1 + p.components) else 0))
-        if len(out) != p.components:
-            raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
-        clip = Clip(p, during, "progress", expr=out, release=bool(release), site=site_of(site))
+        arity = 1 + p.components + (1 if _takes_one_more(fn, 1 + p.components) else 0)
+
+        def made(first=None):
+            out = trace(fn, arity, first=first)
+            if len(out) != p.components:
+                raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
+            return out
+
+        kw = {"release": bool(release), "site": site_of(site)}
+        clip = DeferredClip(p, during, "progress", made=made, **kw) if _DEFER[0] else \
+            Clip(p, during, "progress", expr=made(), **kw)
         self._clips.append(clip)
         return clip
 
@@ -718,11 +784,15 @@ class _Shape(Node):
         through the map and handles carried with them (C3 AD8): p the clip's linear
         progress, (x, y) the point captured at the clip's start in the coordinates of the
         node's embedding. Traced, never stored."""
-        out = trace(fn, 3)
-        if len(out) != 2:
-            raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
-        clip = Clip(type(self).geometry, during, "warp", expr=out, smooth_handles=bool(smooth_handles),
-                    release=bool(release), site=site_of(site))
+        def made(first=None):
+            out = trace(fn, 3, first=first)
+            if len(out) != 2:
+                raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
+            return out
+
+        kw = {"smooth_handles": bool(smooth_handles), "release": bool(release), "site": site_of(site)}
+        clip = DeferredClip(type(self).geometry, during, "warp", made=made, **kw) if _DEFER[0] else \
+            Clip(type(self).geometry, during, "warp", expr=made(), **kw)
         self._clips.append(clip)
         return clip
 

@@ -834,11 +834,12 @@ def substitute(roots, params) -> tuple[Expr, ...]:
     return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None)
 
 
-def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
+def trace(fn: Callable, arity: int = 1, *, first=None) -> tuple[Expr, ...]:
     """Calls `fn(param(0), ..., param(arity - 1))` and returns its outputs as Exprs
-    (one per component; a number becomes a constant). A function that cannot be
-    traced raises here; sample it at build time instead."""
-    out = fn(*(param(i) for i in range(arity)))
+    (one per component; a number becomes a constant); `first`, when given, is passed
+    in param(0)'s place. A function that cannot be traced raises here; sample it at
+    build time instead."""
+    out = fn(*(param(i) if i or first is None else first for i in range(arity)))
     if isinstance(out, (tuple, list, np.ndarray)):
         return tuple(lift(o) for o in out)
     return (lift(out),)

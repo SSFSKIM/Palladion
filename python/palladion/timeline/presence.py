@@ -1704,8 +1704,11 @@ class PresenceMixin:
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
-        reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
-        stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
+        if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
+            stack = [r.node for r in self.only.reads()]
+        else:
+            reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
+            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen, others = set(), []
         while stack:
             n = stack.pop()
