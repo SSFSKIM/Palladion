@@ -3,12 +3,13 @@
 //
 // Three objects, because opening costs more than a short chunk takes to render and because a job's sink ends with its job:
 //   LoopEncoderHost  what every encoder on a device needs of the host first: CUDA's context, most of the time of opening
-//                 (VideoToolbox: nothing). A process that will encode makes one beside its device and keeps it; an encoder
-//                 without one makes its own.
+//                 (VideoToolbox: a process's first session, about 100 ms). A process that will encode makes one beside its
+//                 device and keeps it; an encoder without one makes its own.
 //   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time. Only the ring is
 //                 there when createLoopEncoder returns: the session opens on a thread of its own, beside the job's first
-//                 frames, and the first commit waits for it. VideoToolbox makes the ring itself, so there an encoder is
-//                 open once it is made; and it restarts no session, so there each sink opens one of its own.
+//                 frames, and the first commit waits for it. VideoToolbox makes the ring itself, so there a session is
+//                 open once before (about 5 ms); and it restarts none, so there each sink opens one of its own, on its
+//                 own thread.
 //   its sink      one job's stream into one file, made with createLoopEncoderSink.
 //
 // Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface: on Vulkan
@@ -92,7 +93,7 @@ public:
 };
 // Null, with the reason in *error, where the device hands no surface to an encoder or the ring's do not fit. What the
 // host's encoder refuses is known only at opened(): ask there before choosing between this and another sink. (VideoToolbox
-// refuses here: no encoder, no ring.)
+// refuses a session here: no encoder, no ring.)
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device&, const LoopEncoderOptions&, std::string* error = nullptr);
 
 // What a sink did, from finish() on.
