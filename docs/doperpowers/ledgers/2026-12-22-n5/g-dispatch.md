@@ -816,6 +816,18 @@ most. Today's renderer has one session:
 | projectile | 400 | 2,308 (2,262–2,369) | 2,323 (2,244–2,359) |
 | illustration | 43 | 833 (778–872) | 234 (230–237) |
 
+The same at 4K, with one encoder session:
+
+| | Today | Chosen for each frame | CPU's records everywhere | Encoder busy |
+|---|---|---|---|---|
+| linearity | 401 | 803 (801–804) | 802 (800–803) | 93% |
+| recap | 290 | 861 (855–867) | 858 (854–862) | 87% |
+| projectile | 271 | 684 (684–685) | 685 (683–685) | 96% |
+| illustration | 31 | 468 (449–482) | 141 (140–142) | 55% |
+
+At 4K the maths films wait for the encoder, whichever member draws them.
+Illustration does not yet.
+
 Points only add up over a maths scene, so none of the four alternates: recap
 changes member once, the others never. A video that did would pay the full
 price of the first CPU step after each GPU stretch, which has no tiles to
