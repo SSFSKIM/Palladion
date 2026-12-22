@@ -348,13 +348,17 @@ def build_package(build, out, name, **variant):
     return package
 
 
+def lavapipe():
+    env = dict(VK_DRIVER_FILES=os.environ["PALLADION_LAVAPIPE_ICD"])
+    if lib := os.getenv("PALLADION_LAVAPIPE_LIBRARY_PATH"):
+        env["LD_LIBRARY_PATH"] = ":".join(filter(None, (lib, os.getenv("LD_LIBRARY_PATH"))))
+    return env
+
+
 def long_job(build, out):
     """The loop's own CPU per frame at the two ends of one long job. No GPU; see rate.md."""
     package = build_package(build, out, "long", move_seconds=(FIRST+LONG_COUNT)//30, smallest=3)
-    env = environment(False, out)
-    env["VK_DRIVER_FILES"] = os.environ["PALLADION_LAVAPIPE_ICD"]
-    if lib := os.getenv("PALLADION_LAVAPIPE_LIBRARY_PATH"):
-        env["LD_LIBRARY_PATH"] = ":".join(filter(None, (lib, os.getenv("LD_LIBRARY_PATH"))))
+    env = dict(environment(False, out), **lavapipe())
     report = {}
     for arm in ("plain", "kept"):
         path = out / f"long-{arm}.json"

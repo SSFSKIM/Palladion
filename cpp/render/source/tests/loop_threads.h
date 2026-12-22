@@ -46,18 +46,19 @@ class LoopThreads {
     for (std::uint32_t i = 0; i < pool; ++i) call(pool_[i], "pool " + std::to_string(i + 1));
   }
 
-  // The clocks so far, taken on the stream's thread (a profile, at every delivery).
+  // The clocks so far, taken on the stream's thread (a profile, at every delivery), without its `copy` into the
+  // program's memory.
   void reserve(std::uint32_t count) {
     for (auto& [name, at] : at_) at.reserve(count);
   }
-  void sample() noexcept {
+  void sample([[maybe_unused]] std::uint64_t copy) noexcept {
 #ifdef __linux__
     if (before_.empty()) return;
     at_["scheduler"].push_back(clock(of(scheduler_)));
     std::uint64_t pool = 0;
     for (int id : pool_) pool += clock(of(id));
     at_["pool"].push_back(pool);
-    at_["stream"].push_back(clock(CLOCK_THREAD_CPUTIME_ID));
+    at_["stream"].push_back(clock(CLOCK_THREAD_CPUTIME_ID) - copy);
 #endif
   }
   std::string json() const {
