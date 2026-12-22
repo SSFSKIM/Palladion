@@ -27,7 +27,7 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "no step lies in the middle of its half";
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
   EXPECT_FALSE(ran({.moving_overlay = true}, 8).contains(lookup));
-  for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}}) {
+  for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}, {.shapes = true}}) {
     EXPECT_TRUE(ran(s, 8).contains(glass));
     EXPECT_FALSE(ran(s, 8).contains(lookup)) << "a transparent surface or a card has another member";
   }

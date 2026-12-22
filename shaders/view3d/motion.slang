@@ -1,7 +1,7 @@
 // One view of engine.shutter (view3d/shutter.h) from its raster: each pixel's light, as the stored view has it, and beside
 // it the nearest sample's motion on the screen over the view's part of the shutter and its depth, which tells which of two
 // surfaces is nearer. Every triangle of a draw moves as the draw does, so a place's motion follows from its depth and its
-// draw, and the raster interpolates nothing for it. A group is a tile, whose distinct motions it lists.
+// draw, and the raster interpolates nothing for it; of a draw that changes its shape, shape.slang has drawn it. A group is a tile, whose distinct motions it lists.
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
@@ -13,7 +13,18 @@ import palladion.gpu.bump;
 // Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
 // / (1 + dot(dw, p)) with dx, dy as x' - x: all zero for one that stands still.
 struct End { float4 dx, dy, dw; };
-struct DrawMotion { End from, to; };
+struct DrawMotion { End from, to; };  // a large from.dw.w: the draw changes its shape
+bool changes(DrawMotion d) { return d.from.dw.w > 1e29; }
+// Of the draw with this code at a pixel, by shape.slang: its nearest sample's.
+float2 shapeMotion(DescriptorHandle<Texture2DMS<float4>> shapes, int2 xy, float code) {
+    float2 motion = float2(0);
+    float near = -1.0;
+    for (int k = 0; k < 4; ++k) {
+        const float4 s = loadMS(shapes, xy, k);
+        if (s.w == abs(code) && s.z > near) { near = s.z; motion = s.xy; }
+    }
+    return motion;
+}
 struct MotionPush {
     DrawMotion* draws;
     uint2 size;
@@ -30,6 +41,7 @@ struct MotionPush {
     DescriptorHandle<WTexture2D<float4>> s;  // not bound with one light (regions/shutter.slang's ONE_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
+    DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
 
@@ -64,7 +76,8 @@ float2 resolve<let one : bool>(int2 xy) {
     if (code != 0.0) {
         const DrawMotion d = g.draws[drawOf(code)];
         const float4 p = float4(float2(xy) + 0.5, near, 1.0);
-        motion = clamp((shift(d.to, p) - shift(d.from, p)) * g.scale, -8192.0, 8192.0);
+        if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
+        else motion = clamp((shift(d.to, p) - shift(d.from, p)) * g.scale, -8192.0, 8192.0);
     }
     if (one) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
@@ -153,6 +166,7 @@ struct GlassPush {
     DescriptorHandle<Texture2D<float2>> near;
     DescriptorHandle<Texture2D<float2>> solid;
     DescriptorHandle<WTexture2D<float2>> motion;
+    DescriptorHandle<Texture2DMS<float4>> shapes;
 };
 [[vk::push_constant]] ConstantBuffer<GlassPush> layer;
 [shader("compute")]
@@ -171,7 +185,8 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
         if (near.y != 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];
             const float4 p = float4(float2(xy) + 0.5, near.x, 1.0);
-            motion = clamp((shift(d.to, p) - shift(d.from, p)) * layer.scale, -8192.0, 8192.0);
+            if (changes(d)) motion = shapeMotion(layer.shapes, int2(xy), near.y);
+            else motion = clamp((shift(d.to, p) - shift(d.from, p)) * layer.scale, -8192.0, 8192.0);
             layer.motion.Store(xy, motion);
             InterlockedOr(sharedGlass, 1u);
         } else motion = layer.solid.Load(int3(xy, 0));

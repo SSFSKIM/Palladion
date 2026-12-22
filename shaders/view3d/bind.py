@@ -79,6 +79,7 @@ import palladion.gpu.bump;
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("view_motion", (here / "motion.slang").read_text())
+    emit("view_shape", (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.

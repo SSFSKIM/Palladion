@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "palladion/render/exprnodes/layout.h"
@@ -92,6 +93,15 @@ static_assert(sizeof(DrawMotion) == 96);
 // One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
 std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                        std::uint32_t at, std::uint32_t from, std::uint32_t to);
+
+// Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
+// (x px, y px, 1) times w.
+struct DrawEnds {
+  float end[2][3][4]{};
+};
+static_assert(sizeof(DrawEnds) == 96);
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws,
+                                   std::uint32_t from, std::uint32_t to);
 
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,

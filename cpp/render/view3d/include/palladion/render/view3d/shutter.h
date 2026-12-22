@@ -41,6 +41,8 @@ struct ShutterData {
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
+  std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
+  std::vector<DrawEnds> ends[2];        // theirs
 };
 
 /// Whether the node draws the frame at this size: nothing translucent and no card, no surface that changes its shape

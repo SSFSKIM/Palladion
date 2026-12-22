@@ -15,6 +15,7 @@ struct Shutter {
   bool glass = false;     // a transparent cube that stands still over the still draws, and one that crosses, turning
   bool display_glass = false;  // they are display-referred
   bool cards = false;     // a card of two shapes that stands still, and one that crosses
+  bool shapes = false;    // two surfaces given as a formula that change their shape, one of them transparent, and a still one
   int deep = 0;           // so many more transparent cubes, one inside another, that cross
   float turn = 1.2f;      // radians, times `way`, of the crossing cube
   bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
@@ -65,6 +66,21 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     put(meshes.cube, [](float) { return P{-2.9f, -.5f, 1.6f, .8f, .3f}; }, {.5f, .5f, .7f, .4f}, !s.display_glass, true);
     put(meshes.cube, [](float t) { return P{-.2f + 1.3f * t, .9f, 1.7f, .6f, .3f + .8f * t}; }, {.9f, .5f, .2f, .45f}, !s.display_glass, true);
   }
+  if (s.shapes)
+    for (const auto& [x, y, z, glass, moves] : {std::tuple{1.f, -1.9f, 1.2f, false, true}, {2.6f, 1.1f, 1.8f, true, true}, {-3.f, 1.4f, 1.5f, false, false}}) {
+      scene::Draw3 d;
+      d.kind = scene::Draw3::Kind::Kernel;
+      d.kernel = {meshes.ring, meshes.ring_outputs, 1, {}, 33, 17, {0, 1, 0, 1}};
+      if (moves) for (float t : times) d.kernel.params.push_back(.4f + 1.5f * t);
+      else d.kernel.params = {.4f};
+      d.model = {{1.3f, 0, 0, 0, 0, 1.f, .8f, 0, 0, -.8f, 1.f, 0, x, y, z, 1}};
+      d.domain = schema::RadiometricDomain::SceneReferred;
+      d.material = {{.3f, .6f, .8f, glass ? .5f : 1.f}, .1f, .4f, {}};
+      d.double_sided = true;
+      d.translucent = glass;
+      scene::seal(d);
+      b.draw3(d);
+    }
   for (int k = 0; k < s.deep; ++k)
     put(meshes.cube, [k](float t) { return P{.2f + t, -1.5f, 1.5f, .9f - .8f * float(k) / 64, .2f}; }, {.4f, .8f, .9f, .04f}, true, true);
   if (s.cards) {

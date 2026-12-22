@@ -1,0 +1,49 @@
+// The motion of the surfaces that change their shape during engine.shutter's shutter (view3d/shutter.h), which follows from
+// no matrix: each of the view's samples of them gets, beside its depth and its draw's code, how far the place it shows goes
+// on the screen over the view's part of the shutter, from where the surface's formula puts its corners at the two ends.
+struct Ends {  // object space to (x px, y px, 1) times w
+    float4 from[3], to[3];
+};
+struct ShapePush {
+    float4* clip;  // the draw's matrix, column after column
+    Ends* ends;
+    float* now;    // six floats a corner: the view's step, and the two ends
+    float* from;
+    float* to;
+    uint* indices;
+    float scale;   // of the way between the two ends, as motion.slang's
+    float code;    // draw_code.slang's
+    uint cull;     // 0: both faces are drawn; else one more than whether the front faces are the culled ones
+    uint pad;
+};
+[[vk::push_constant]] ConstantBuffer<ShapePush> g;
+
+struct Corner {
+    float4 pos : SV_Position;
+    float3 from : FROM;
+    float3 to : TO;
+};
+float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
+// A corner that the surface doesn't have at that end stays where the view has it.
+float3 there(float* points, uint i, float3 now, float4 rows[3]) {
+    float3 p = at(points, i);
+    if (!(abs(p.x) + abs(p.y) + abs(p.z) < 1e30)) p = now;
+    const float4 q = float4(p, 1.0);
+    return float3(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q));
+}
+[shader("vertex")]
+Corner vsShape(uint v : SV_VertexID) {
+    const uint i = g.indices[v];
+    const float3 p = at(g.now, i);
+    Corner o;
+    o.pos = g.clip[0] * p.x + g.clip[1] * p.y + g.clip[2] * p.z + g.clip[3];
+    o.from = there(g.from, i, p, g.ends->from);
+    o.to = there(g.to, i, p, g.ends->to);
+    return o;
+}
+[shader("fragment")]
+float4 fsShape(Corner i, bool front : SV_IsFrontFace) : SV_Target0 {
+    if (g.cull != 0u && front == (g.cull == 2u)) discard;
+    const float2 way = i.to.xy / max(i.to.z, 1e-3) - i.from.xy / max(i.from.z, 1e-3);
+    return float4(clamp(way * g.scale, -8192.0, 8192.0), i.pos.z, g.code);
+}

@@ -443,16 +443,38 @@ M4 inverse_on_surface(M4 a) {
     for (int k = 0; k < 3; ++k) a.at(r, k) += most * normal[size_t(r)] * given[size_t(k)];
   return inverse(a);
 }
+
+M4 raster_of(uint32_t width, uint32_t height) {  // clip to pixels
+  M4 m;
+  m.at(0, 0) = .5 * width, m.at(0, 3) = .5 * width;
+  m.at(1, 1) = -.5 * height, m.at(1, 3) = .5 * height;
+  m.at(2, 2) = m.at(3, 3) = 1;
+  return m;
+}
 }  // namespace
+
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,
+                                   uint32_t from, uint32_t to) {
+  std::vector<DrawEnds> out(draws.size());
+  const uint32_t steps[2] = {from, to};
+  for (int e = 0; e < 2; ++e) {
+    const auto& cam = at_step(d.view->steps, steps[e]);
+    const M4 there = mul(raster_of(width, height), mul(projection(cam, double(width) / height), of(cam.view_from_world)));
+    for (size_t i = 0; i < draws.size(); ++i) {
+      const M4 m = mul(there, of(at_step(d.scene3->draws[draws[i]].model, steps[e])));
+      for (int c = 0; c < 4; ++c)
+        for (int row = 0; row < 3; ++row) out[i].end[e][row][c] = float(m.at(row == 2 ? 3 : row, c));
+    }
+  }
+  return out;
+}
 
 std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t at,
                                        uint32_t from, uint32_t to) {
   const auto& cameras = d.view->steps;
   const double aspect = double(width) / height;
-  M4 raster, back;  // clip to pixels, and pixels to clip
-  raster.at(0, 0) = .5 * width, raster.at(0, 3) = .5 * width;
-  raster.at(1, 1) = -.5 * height, raster.at(1, 3) = .5 * height;
-  raster.at(2, 2) = raster.at(3, 3) = 1;
+  const M4 raster = raster_of(width, height);
+  M4 back;  // pixels to clip
   back.at(0, 0) = 2. / width, back.at(0, 3) = -1;
   back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
   back.at(2, 2) = back.at(3, 3) = 1;

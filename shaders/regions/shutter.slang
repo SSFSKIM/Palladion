@@ -192,7 +192,7 @@ bool alike(uint view, uint layer, uint tile) {
                 const uint from = (view * kLayers + layer) * tileCount() + uint(y) * tiles.x + uint(x);
                 const uint n = min(g.own[from].n & 0xffu, kMost);
                 for (uint m = 0; m < n; ++m)
-                    if (distance(unpacked(g.own[from].v[m]), v) > g.p->tolerance) return false;
+                    if (between(unpacked(g.own[from].v[m]), v) > g.p->tolerance) return false;
             }
     }
     return true;
@@ -316,7 +316,7 @@ float4 read(DescriptorHandle<Texture2D<float4>> t, Bilinear b) {
 float past(ViewRef r, float t) { return (t - r.time.x) / (r.time.z - r.time.y); }
 bool inside(float2 p) { return all(p >= 0.0) && all(p < float2(g.p->size)); }
 
-struct Hit { float2 at; float near; };
+struct Hit { float2 at; float near; float2 motion; };  // the motion of what is seen there
 struct Motions { float2 v[kMost]; };
 Motions motionsOf(uint slot, uint n) {
     Motions m;
@@ -330,12 +330,13 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
     float2 seen[kMost];
     uint have = 0;
     for (uint m = 0; m < n; ++m) {
-        float2 q = at - f * own.v[m], lastPlace = float2(0), lastMotion = float2(0);
+        const float2 start = own.v[m];
+        float2 q = at - f * start, lastPlace = float2(0), lastMotion = float2(0);
         for (uint i = 0; i < 4u; ++i) {
             bool known = false;
             for (uint j = 0; j < have; ++j) known = known || all(abs(seen[j] - q) < 0.75);
             if (known) break;
-            const float2 v = motionAt<layer>(r, q);
+            float2 v = motionAt<layer>(r, q);
             const float2 off = at - f * v - q;
             // On a face that turns from edge-on the motion changes faster than the place, and the plain step leads away
             // from what is sought: the last two reads tell how fast (Broyden's step).
@@ -348,6 +349,20 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
             lastPlace = q;
             lastMotion = v;
             if (all(abs(off) < 0.75)) {
+                float2 on = q;
+                if (i == 0u && between(start, v) > g.p->tolerance) {
+                    // What creeps past something still has moved by less than a pixel here, and both have a place for it.
+                    // The nearer one is seen, where a read there touches it.
+                    const Bilinear b = bilinear(q);
+                    float nearest = nearAt<layer>(r, q);
+                    for (uint j = 0; j < 4u; ++j) {
+                        const float2 beside = float2((j & 1u) != 0u ? b.b.x : b.a.x, (j & 2u) != 0u ? b.b.y : b.a.y) + 0.5;
+                        const float near = nearAt<layer>(r, beside);
+                        if (near > nearest) { nearest = near; on = beside; }
+                    }
+                    v = motionAt<layer>(r, on);
+                    p = at - f * v;
+                }
                 seen[have++] = p;
                 uint nearest = m;  // of those listed, to the motion found: another one's surface is no start for this one
                 float best = distance(v, unpacked(g.lists[slot].v[m]));
@@ -357,8 +372,8 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
                 }
                 own.v[nearest] = v;
                 if (inside(p)) {
-                    const float near = nearAt<layer>(r, q);
-                    if (!found || near > hit.near) { found = true; hit.at = p; hit.near = near; }
+                    const float near = nearAt<layer>(r, on);
+                    if (!found || near > hit.near) { found = true; hit.at = p; hit.near = near; hit.motion = v; }
                 }
                 break;
             }
@@ -375,12 +390,13 @@ bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
     for (uint i = 0; i < 4u; ++i) {
         const int3 on = clamped(q);
         if (!isOpen(on.xy)) return false;
-        const float2 p = at - f * r.motion0.Load(on);
+        const float2 motion = r.motion0.Load(on), p = at - f * motion;
         if (all(abs(p - q) < 0.75)) {
             const Bilinear b = bilinear(p);
             if (!inside(p) || !isOpen(b.a) || !isOpen(b.b) || !isOpen(int2(b.a.x, b.b.y)) || !isOpen(int2(b.b.x, b.a.y))) return false;
             hit.at = p;
             hit.near = r.near0.Load(on).x;
+            hit.motion = motion;
             return true;
         }
         q = p;
@@ -397,7 +413,7 @@ Hit place<let layer : uint, let again : bool, let compare : bool>(uint k, uint t
     from = k;
     const ViewRef r = g.views[k];
     const float f = past(r, t);
-    Hit hit = {at - f * here, 0.0};
+    Hit hit = {at - f * here, 0.0, here};
     if ((g.kinds[tile] >> (16u + 2u * k + layer) & 1u) != 0u) {
         if (inside(hit.at)) {
             if (compare) hit.near = nearAt<layer>(r, at);
@@ -415,6 +431,7 @@ Hit place<let layer : uint, let again : bool, let compare : bool>(uint k, uint t
     }
     hit.at = at - f * here;
     const float2 beside = motionAt<layer>(r, hit.at);
+    hit.motion = beside;
     if (compare) hit.near = nearAt<layer>(r, hit.at);
     // More of the object that hides it, which is turning; or what lies behind it, which the layer under it has at the place
     // itself, and which is as far from there as the two have moved apart.
@@ -508,7 +525,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             uint from;
             const Hit hit = place<0, again, kind == GLASS>(k, tile, at, t, own, solid, here, from);
             const Bilinear p = bilinear(hit.at);
-            moved = moved || from != k || any(abs(hit.at - at) > kStill);
+            moved = moved || from != k || any(abs(hit.motion) > kStill);
             float4 c;
             float3 d = float3(0);
             if (!again && from == 2u) {
@@ -530,7 +547,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             }
             if (kind == GLASS) {
                 const Hit on = place<1, again, true>(k, tile, at, t, ownGlass, glassy, hereGlass, from);
-                moved = moved || from != k || any(abs(on.at - at) > kStill);
+                moved = moved || from != k || any(abs(on.motion) > kStill);
                 apart(c, d);
                 if (on.near >= hit.near) {
                     const Bilinear q = bilinear(on.at);

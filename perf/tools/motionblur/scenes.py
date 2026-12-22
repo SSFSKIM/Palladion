@@ -69,6 +69,43 @@ def flight(glass=True):
     return s.add(key, sky, spin, eye)
 
 
+def waves():
+    """Surfaces given as a formula that change their shape: a sheet with rings running outwards, a transparent ribbon that
+    waves in front of it, two bars between them that stand still, and at last the camera going round."""
+    s = Scene(fps=30, key="waves", background=(.012, .02, .04))
+    rings, turn, rest = s.beat(3), s.beat(1), s.beat(.5)
+    s.timeline = s.seq(rings, turn, rest)
+    run = Tracker(key="run")
+    run.value = (0., 0.)
+    run.tween("value", to=(9., 0.), during=rings, rate=smooth)
+    t = run.read("value")
+
+    def sheet(u, v):
+        r = E.sqrt(u * u + v * v + .05)
+        return u, v, .45 * E.sin(4. * r - 2. * t) / (1. + .25 * r * r)
+    floor = Surface(sheet, u_range=(-4., 4.), v_range=(-3., 3.), samples=(160, 120), double_sided=True, key="sheet")
+    floor.base_color, floor.roughness = (.08, .42, .85), .35
+    ribbon = Surface(lambda u, v: (u, -1.6 + .5 * E.sin(1.3 * u + 1.5 * t), .9 + v + .3 * E.sin(2. * u - 3. * t)),
+                     u_range=(-3.4, 3.4), v_range=(-.4, .4), samples=(120, 8), double_sided=True, key="ribbon")
+    ribbon.base_color, ribbon.roughness, ribbon.opacity = (1., .45, .12), .4, .55
+    s.add(floor, ribbon)
+    for i, x in enumerate((-2., 1.5)):
+        bar = Surface(**boxes(((0, 0, 0), (.16, .16, 2.2))), key=f"bar-{i}")
+        bar.base_color, bar.roughness, bar.translation = (.8, .78, .7), .6, (x, -.4, .9)
+        s.add(bar)
+    key = Light(key="key")
+    key.rotation = (.4, .15, 0, math.sqrt(1 - .4**2 - .15**2))
+    key.illuminance = 4.
+    sky = Light(kind="environment", key="sky")
+    sky.illuminance = .5
+    eye = Camera(key="eye")
+    eye.vertical_fov = math.radians(34)
+    tilt = math.radians(62) / 2
+    eye.translation, eye.rotation = (0., -11., 6.2), (math.sin(tilt), 0., 0., math.cos(tilt))
+    eye.tween("translation", to=(1.6, -11., 5.4), during=turn, rate=smooth)
+    return s.add(run, key, sky, eye)
+
+
 def classroom():
     from perf.c11.library.classroom.scene import classroom as scene
     return scene(revised=False, move_seconds=4)
@@ -112,7 +149,7 @@ def caption():
 
 
 if __name__ == "__main__":
-    scene = {"flight": flight, "flight-solid": lambda: flight(glass=False), "classroom": classroom, "caption": caption}[sys.argv[1]]()
+    scene = {"flight": flight, "flight-solid": lambda: flight(glass=False), "classroom": classroom, "waves": waves, "caption": caption}[sys.argv[1]]()
     if len(sys.argv) > 3:
         scene._frame_rate = Fraction(int(sys.argv[3]))  # their beats are in seconds
     scene.write_wire(Path(sys.argv[2]))
