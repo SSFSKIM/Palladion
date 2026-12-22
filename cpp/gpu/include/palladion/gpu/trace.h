@@ -182,8 +182,9 @@ public:
     // Testing: the system lets this process hold `bytes` of device memory (none: it does not say, the default), as
     // Vulkan's backend reads it (BackendImpl::memoryBudget). What the process holds of it is budgetedBytes(): of the
     // live allocations all but the staging, stream and readback memory, which is the host's as on a discrete GPU. `then`
-    // runs once, on the thread of the next reading, between the reading and its use.
-    void memoryBudget(std::optional<uint64_t> bytes);
+    // runs once, on the thread of the next reading, between the reading and its use. `heap` is the size of the heap, a
+    // part of which unused counts as little left (DeviceOptions::lowHeadroomBytes).
+    void memoryBudget(std::optional<uint64_t> bytes, uint64_t heap = 0);
     uint64_t budgetedBytes() const;
     void onMemoryBudgetRead(std::function<void()> then);
     uint64_t liveBytes() const;

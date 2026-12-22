@@ -169,8 +169,8 @@ struct ReclaimStats {
     uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
     uint64_t stagingMade = 0, stagingReused = 0;
     uint32_t framesInFlight = 0;
-    // What the last step read of the system's budget (BackendImpl::memoryBudget); 0: it was not told.
-    uint64_t systemBudget = 0, systemUsed = 0;
+    // What the last step read of the system's budget (BackendImpl::memoryBudget), and its heap's size; 0: it was not told.
+    uint64_t systemBudget = 0, systemUsed = 0, systemHeap = 0;
 };
 
 // What the pipelined-rate row prints beside the fps (P3), process-wide since the last reset (resetInstruments):
@@ -1008,13 +1008,15 @@ public:
     // each change until shutdown. Called once, as the core is ready for it.
     virtual void watchSystemMemory() {}
     // What the system now lets this process hold of the heap the GPU's own memory comes from, what the process holds of
-    // it (this device and everything else in it), and which kinds of the layer's memory are of that heap (one bit a
-    // MemKind), where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
+    // it (this device and everything else in it), which kinds of the layer's memory are of that heap (one bit a MemKind)
+    // and the heap's size, where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
     struct MemoryBudget {
         uint64_t budget = 0, used = 0;
         uint32_t kinds = 0;
+        uint64_t heap = 0;
     };
     virtual std::optional<MemoryBudget> memoryBudget() { return std::nullopt; }
+    virtual bool tellsMemoryBudget() const { return false; }  // whether memoryBudget answers; asked under the core's lock
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}

@@ -98,13 +98,14 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         for (const auto& [id, a] : live) n += kCounted >> int(a.kind) & 1 ? a.size : 0;
         return n;
     }
+    bool tellsMemoryBudget() const override { return tellsBudget; }
     std::optional<MemoryBudget> memoryBudget() override {
         std::optional<MemoryBudget> b;
         std::function<void()> then;
         {
             std::lock_guard<std::mutex> l(m);
             if (!systemBudget) return b;
-            b = MemoryBudget{*systemBudget, countedBytes(), kCounted};
+            b = MemoryBudget{*systemBudget, countedBytes(), kCounted, systemHeap};
             then.swap(budgetRead);
         }
         if (then) then();
@@ -140,6 +141,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
     std::optional<uint64_t> systemBudget;  // TraceDevice::memoryBudget
+    uint64_t systemHeap = 0;
+    std::atomic<bool> tellsBudget{false};  // of systemBudget: whether there is one
     std::function<void()> budgetRead;      // TraceDevice::onMemoryBudgetRead
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
@@ -876,9 +879,10 @@ void TraceDevice::capMemory(uint64_t bytes) {
     backend_->cap = bytes;
 }
 
-void TraceDevice::memoryBudget(std::optional<uint64_t> bytes) {
+void TraceDevice::memoryBudget(std::optional<uint64_t> bytes, uint64_t heap) {
     std::lock_guard<std::mutex> l(backend_->m);
-    backend_->systemBudget = bytes;
+    backend_->systemBudget = bytes, backend_->systemHeap = heap;
+    backend_->tellsBudget = bytes.has_value();
 }
 
 uint64_t TraceDevice::budgetedBytes() const {
