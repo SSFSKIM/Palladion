@@ -2,8 +2,9 @@
 // snapshots that encode alike share a frame key and one is served the other's
 // frame, so the plan must write the reflective encoder's bytes for every table it
 // serves. Both the plan and this test's generator are driven by the binary schema:
-// a field added to snapshot.fbs is planned, generated and compared with no change
-// here, and the field-list test fails if the plan ever leaves one out.
+// a field added to snapshot.fbs or scene.fbs is planned, generated and compared with
+// no change here, and the field-list test fails if the plan ever leaves one out. The
+// planned walks of reflect.h are compared with their reflective ones on the same tables.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "palladion/ir/hash.h"
+#include "palladion/ir/reflect.h"
 #include "palladion/ir/schema.h"
 #include "palladion/ir/self_check.h"
 
@@ -26,18 +28,26 @@ bool is_scalar(reflection::BaseType t) { return t >= reflection::UType && t <= r
 
 const reflection::Object& object_at(std::int32_t index) { return *schema().objects()->Get(index); }
 
-/// Every table a FrameSnapshot reaches through fields, vector elements and union
-/// members, found here independently of the plan.
-std::vector<const reflection::Object*> snapshot_tables() {
+bool non_semantic(const reflection::Field& f) {
+  if (f.attributes() == nullptr) return false;
+  for (const reflection::KeyValue* kv : *f.attributes())
+    if (kv->key()->string_view() == "non_semantic") return true;
+  return false;
+}
+
+/// Every table `root` reaches through fields, vector elements and union members,
+/// found here independently of the plan; with `hashed`, not through a non_semantic field.
+std::vector<const reflection::Object*> tables_of(const char* root, bool hashed) {
   std::vector<const reflection::Object*> out;
   std::set<const reflection::Object*> seen;
-  std::vector<const reflection::Object*> todo{&object("palladion.schema.FrameSnapshot")};
+  std::vector<const reflection::Object*> todo{&object(root)};
   while (!todo.empty()) {
     const reflection::Object* o = todo.back();
     todo.pop_back();
     if (!seen.insert(o).second) continue;
     out.push_back(o);
     for (const reflection::Field* f : *o->fields()) {
+      if (hashed && non_semantic(*f)) continue;
       const reflection::Type& t = *f->type();
       const bool obj = t.base_type() == reflection::Obj ||
                        (t.base_type() == reflection::Vector && t.element() == reflection::Obj);
@@ -50,16 +60,22 @@ std::vector<const reflection::Object*> snapshot_tables() {
   return out;
 }
 
-bool non_semantic(const reflection::Field& f) {
-  if (f.attributes() == nullptr) return false;
-  for (const reflection::KeyValue* kv : *f.attributes())
-    if (kv->key()->string_view() == "non_semantic") return true;
-  return false;
+std::vector<const reflection::Object*> snapshot_tables() { return tables_of("palladion.schema.FrameSnapshot", false); }
+
+/// Those a ScenePackage reaches and a FrameSnapshot does not.
+std::vector<const reflection::Object*> package_tables(bool hashed) {
+  const auto drawn = snapshot_tables();
+  auto out = tables_of("palladion.schema.ScenePackage", hashed);
+  std::erase_if(out, [&](const auto* o) { return std::find(drawn.begin(), drawn.end(), o) != drawn.end(); });
+  return out;
 }
 
-TEST(EncodingPlan, EncodesEveryFieldOfEveryTableASnapshotReaches) {
-  const auto tables = snapshot_tables();
+TEST(EncodingPlan, EncodesEveryFieldOfEveryTableASnapshotOrAPackageReaches) {
+  auto tables = snapshot_tables();
   ASSERT_GE(tables.size(), 17u);  // FrameSnapshot, its sections, steps, draws, geometry, paint, ...
+  const auto more = package_tables(true);
+  ASSERT_GE(more.size(), 50u);  // ScenePackage, Composition, Node, its kinds, tracks, clips, timing, bakes, ...
+  tables.insert(tables.end(), more.begin(), more.end());
   for (const reflection::Object* o : tables) {
     std::vector<std::uint16_t> want;
     std::map<std::uint16_t, const reflection::Field*> by_id;
@@ -71,11 +87,10 @@ TEST(EncodingPlan, EncodesEveryFieldOfEveryTableASnapshotReaches) {
       want.push_back(id);
     }
     const auto planned = planned_field_ids(*o);
-    ASSERT_TRUE(planned.has_value()) << o->name()->str() << " is reached from a snapshot and has no plan";
+    ASSERT_TRUE(planned.has_value()) << o->name()->str() << " is reached and has no plan";
     EXPECT_EQ(*planned, want) << o->name()->str();
   }
-  // Tables a snapshot does not reach keep the reflective encoder.
-  EXPECT_FALSE(planned_field_ids(object("palladion.schema.ScenePackage")).has_value());
+  // Tables neither reaches keep the reflective encoder.
   EXPECT_FALSE(planned_field_ids(object("palladion.schema.ResolvedPreset")).has_value());
 }
 
@@ -85,12 +100,15 @@ TEST(EncodingPlan, EncodesEveryFieldOfEveryTableASnapshotReaches) {
 /// length 0, 1 and several.
 class Generator {
  public:
-  explicit Generator(std::uint64_t seed) : rng_(seed) {}
+  /// With `fault_in`, enum values and union tags are ones the schema lists, but for one in
+  /// `fault_in`; without, they are any bits.
+  explicit Generator(std::uint64_t seed, std::uint64_t fault_in = 0) : fault_in_(fault_in), rng_(seed) {}
 
-  std::vector<std::uint8_t> build(const reflection::Object& root) {
+  /// `depth`: how far down the root counts as being, so how much is built below it.
+  std::vector<std::uint8_t> build(const reflection::Object& root, int depth = 0) {
     flatbuffers::FlatBufferBuilder fbb;
     fbb.ForceDefaults(true);
-    fbb.Finish(flatbuffers::Offset<void>(table(fbb, root, 0)));
+    fbb.Finish(flatbuffers::Offset<void>(table(fbb, root, depth)));
     return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
   }
 
@@ -102,6 +120,30 @@ class Generator {
   std::uint64_t below(std::uint64_t n) { return std::uniform_int_distribution<std::uint64_t>(0, n - 1)(rng_); }
   void note(const reflection::Object& o, const reflection::Field& f, const std::string& shape) {
     seen.insert(o.name()->str() + "." + f.name()->str() + ":" + shape);
+  }
+
+  bool sound() { return fault_in_ != 0 && below(fault_in_) != 0; }
+
+  /// A listed value over an enum's bytes, unless this one is to be a fault.
+  void listed(const reflection::Type& type, reflection::BaseType t, std::uint8_t* out) {
+    if (!is_scalar(t) || type.index() < 0 || !sound()) return;
+    const auto& values = *schema().enums()->Get(type.index())->values();
+    const std::int64_t v = values.Get(flatbuffers::uoffset_t(below(values.size())))->value();
+    std::memcpy(out, &v, flatbuffers::GetTypeSize(t));
+  }
+  void listed(const reflection::Object& o, std::uint8_t* out) {
+    for (const reflection::Field* f : *o.fields()) {
+      const reflection::Type& t = *f->type();
+      const bool array = t.base_type() == reflection::Array;
+      const auto of = array ? t.element() : t.base_type();
+      const std::size_t size = of == reflection::Obj ? object_at(t.index()).bytesize() : flatbuffers::GetTypeSize(of);
+      for (std::size_t i = 0; i < (array ? t.fixed_length() : 1u); ++i) {
+        if (of == reflection::Obj)
+          listed(object_at(t.index()), out + f->offset() + i * size);
+        else
+          listed(t, of, out + f->offset() + i * size);
+      }
+    }
   }
 
   /// A scalar's bytes: its default, or random bits, or a float that hashes by its
@@ -153,6 +195,7 @@ class Generator {
       for (const reflection::Field* f : *o.fields())
         if (f->type()->base_type() == reflection::Float) scalar_bytes(reflection::Float, nullptr, b.data() + f->offset());
     }
+    listed(o, b.data());
     return b;
   }
 
@@ -213,6 +256,7 @@ class Generator {
         Pending p{f, Pending::Scalar};
         p.bytes.resize(8);
         scalar_bytes(bt, f, p.bytes.data());
+        listed(type, bt, p.bytes.data());
         pending.push_back(std::move(p));
       } else if (bt == reflection::String) {
         const std::uint64_t pick = below(3);
@@ -244,7 +288,7 @@ class Generator {
         // value under no type; a type the schema does not list.
         const reflection::Enum& e = *schema().enums()->Get(type.index());
         const reflection::Field* tf = by_id.count(id - 1) ? by_id[id - 1] : nullptr;
-        const std::uint64_t pick = deep ? 0 : below(e.values()->size() + 3);
+        const std::uint64_t pick = deep ? 0 : below(e.values()->size() + (sound() ? 0 : 3));
         std::uint8_t utype = 0;
         const reflection::Object* member = nullptr;
         std::string shape;
@@ -294,6 +338,7 @@ class Generator {
     return fbb.EndTable(start);
   }
 
+  std::uint64_t fault_in_;
   std::mt19937_64 rng_;
 };
 
@@ -328,13 +373,17 @@ class PlanCorpus : public ::testing::Test {
 };
 
 TEST_F(PlanCorpus, GeneratedTablesOfEveryShapeEncodeAsTheReflectiveEncoderDoes) {
-  const auto tables = snapshot_tables();
+  auto tables = snapshot_tables();
+  const std::size_t drawn = tables.size();
+  const auto more = package_tables(true);
+  tables.insert(tables.end(), more.begin(), more.end());
   std::set<std::string> seen;
   for (std::size_t r = 0; r < tables.size(); ++r) {
     const reflection::Object* root = tables[r];
     for (std::uint64_t seed = 0; seed < 300; ++seed) {
       Generator g(seed * 7919 + r);
-      const auto buffer = g.build(*root);
+      // A package's tables are many and wide: each is a root, with two levels below it.
+      const auto buffer = g.build(*root, r < drawn ? 0 : 5);
       expect_same(*root, buffer, root->name()->str() + " seed " + std::to_string(seed));
       if (HasFatalFailure()) return;
       seen.insert(g.seen.begin(), g.seen.end());
@@ -396,6 +445,41 @@ TEST_F(PlanCorpus, ALargeTableStreamsIntoTheHashAcrossItsBuffer) {
   fbb.Finish(S::OverlayStep::Pack(fbb, &step));
   const std::vector<std::uint8_t> buffer(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   expect_same(object_of<S::OverlayStep>(), buffer, "a large overlay step");
+}
+
+TEST_F(PlanCorpus, ThePlannedWalksFindWhatTheReflectiveOnesDo) {
+  auto tables = package_tables(false);
+  const auto drawn = snapshot_tables();
+  tables.insert(tables.end(), drawn.begin(), drawn.end());
+  std::set<std::string> at_fault;  // "<table>.<field>" the reflective walk named
+  std::size_t sound = 0, refs = 0;
+  for (std::size_t r = 0; r < tables.size(); ++r) {
+    const reflection::Object* root = tables[r];
+    for (std::uint64_t seed = 0; seed < 400; ++seed) {
+      // Every bit pattern; one fault in a few values; none but a rare one, some levels down.
+      const std::uint64_t fault_in = seed % 4 == 0 ? 0 : seed % 4 == 3 ? 200 : 6;
+      const auto buffer = Generator(seed * 7919 + r, fault_in).build(*root, seed % 4 == 3 ? 4 : 6);
+      const auto& table = *flatbuffers::GetRoot<flatbuffers::Table>(buffer.data());
+      const std::string want = reflective_first_invalid_enum_or_union(*root, table);
+      ASSERT_EQ(first_invalid_enum_or_union(*root, table), want) << root->name()->str() << " seed " << seed;
+      const auto places = reflective_resource_refs(*root, table);
+      ASSERT_EQ(resource_refs(*root, table), places) << root->name()->str() << " seed " << seed;
+      sound += want.empty();
+      refs += places.size();
+      if (!want.empty()) at_fault.insert(root->name()->str() + "." + want.substr(0, want.find_first_of(":[.")));
+    }
+  }
+  EXPECT_GT(sound, 1000u);
+  EXPECT_GT(refs, 1000u);
+  // Every enum field and every union of every table was once the first at fault.
+  for (const reflection::Object* o : tables)
+    for (const reflection::Field* f : *o->fields()) {
+      const auto t = f->type()->base_type();
+      if (f->deprecated() || !(t == reflection::Union || (t != reflection::UType && is_scalar(t) && f->type()->index() >= 0)))
+        continue;
+      const std::string name = o->name()->str() + "." + f->name()->str();
+      EXPECT_TRUE(at_fault.contains(name)) << name;
+    }
 }
 
 TEST_F(PlanCorpus, ARunAsLongAsTheHashBufferGoesStraightIntoTheHash) {
