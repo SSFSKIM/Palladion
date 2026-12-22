@@ -902,7 +902,7 @@ FusedForm raster_output(bool linear, const std::string& member) {
       std::copy_n(v.steps[k].background, 3, targets[0].clear);
       auto* e = c.list.render(c.pass, targets, {});
       if (!e) return;
-      draw_opaque(c, *e, k, 1, e->address(c.uses[0][0]), e->address(c.uses[1][0]));
+      if (!(trial() & 16)) draw_opaque(c, *e, k, 1, e->address(c.uses[0][0]), e->address(c.uses[1][0]));
       e->end();
       return;
     }
@@ -914,7 +914,8 @@ FusedForm raster_output(bool linear, const std::string& member) {
                      linear ? loop::surface_pitch(c.width) / 4 : 0,
                      (c.uses[2].empty() ? 0u : 2u) | static_cast<const regions::CompositeFrame*>(c.frame)->view() << 8,
                      e->handle(c.uses[1][0])};
-    if (units) e->dispatch(c.pipelines[0], &push, sizeof push, ((linear ? (c.width + 3) / 4 : c.width) + 31) / 32, (units + 1) / 2);
+    if (trial() & 8) e->dispatch(c.pipelines[0], &push, sizeof push, 1, 1);
+    else if (units) e->dispatch(c.pipelines[0], &push, sizeof push, ((linear ? (c.width + 3) / 4 : c.width) + 31) / 32, (units + 1) / 2);
     e->end();
   };
   return f;

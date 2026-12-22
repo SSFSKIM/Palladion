@@ -297,6 +297,7 @@ class Facts {
       const auto& [att, units] = *attempts.rbegin();  // the latest submitted attempt: the one that delivered
       fewest = std::min(fewest, units.size()), most = std::max(most, units.size());
       const auto output = outputs_.find(att);
+      if (output == outputs_.end() && std::getenv("PLD_DEVICE_SINK")) continue;  // a surface is no slot
       if (output == outputs_.end()) throw std::runtime_error("a delivered frame's output unit was not observed");
       leastViews = std::min(leastViews, output->second.views), mostViews = std::max(mostViews, output->second.views);
       leastFolds = std::min(leastFolds, output->second.folds), mostFolds = std::max(mostFolds, output->second.folds);
