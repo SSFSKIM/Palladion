@@ -276,11 +276,12 @@ def cli(tmp_path, *args, **kw):
 def test_a_command_outside_the_gate_holds_the_slot_and_the_line_only_while_it_runs(tmp_path):
     (tmp_path / "d").mkdir()
     show = f"cat {tmp_path}/d/palladion {tmp_path}/slots/queue/running-0; exit 7"
-    r = subprocess.run(cli(tmp_path, "--limit", "1", "--lanes", "vm", "--", "sh", "-c", show), capture_output=True,
+    r = subprocess.run(cli(tmp_path, "--limit", "1", "--landing", "--lanes", "vm", "--", "sh", "-c", show), capture_output=True,
                        text=True, timeout=60)
     assert r.returncode == 7, r
     line, running = r.stdout.split("\n", 1)
     assert line.endswith("Z lanes=vm maws: load run") and json.loads(running)["limit_min"] == 1
+    assert json.loads(running)["landing"] and not (tmp_path / "slots/queue/landing").exists()
     assert not (tmp_path / "d/palladion").exists() and mq.Queue(tmp_path / "slots").try_slot() is not None
 
 

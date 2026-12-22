@@ -421,10 +421,11 @@ def cmd_run(a, q: Queue) -> int:
     def say(s: str) -> None:
         with contextlib.suppress(OSError, ValueError):  # a caller that is gone must not cut the cleanup short
             print(f"queue: {s}", file=sys.stderr, flush=True)
-    who = Who(a.name, "a command", a.limit)
+    who = Who(a.name, "a command", a.limit, a.landing)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the slot and the line go with it
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
     slot = q.take(who, say)
+    slot.run_over = True  # one command: nothing is kept for a next one
     ann = None
     try:
         wait = timedelta(minutes=a.alone_wait if a.alone else 0)
@@ -495,6 +496,7 @@ def main(argv: list[str]) -> int:
     r.add_argument("--lanes", choices=["host", "vm"], help="hold only this CI lane while it runs (default: both)")
     r.add_argument("--alone", action="store_true", help="a measured run: first wait for the CI jobs already running")
     r.add_argument("--alone-wait", type=float, default=45, metavar="MIN", help="how long --alone waits for them")
+    r.add_argument("--landing", action="store_true", help="only for a Palladion landing's own check: ahead of the rest")
     r.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND")
     a = ap.parse_args(argv)
     q = Queue(Path(os.path.expanduser(a.slots_dir)), a.slots, a.announce or None,
