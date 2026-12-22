@@ -196,7 +196,7 @@ void coverageBudget(WorldConfig& w) {
       {"lead/edit-in-placement-turn", {0, 1'000}},
       {"lent-master-over-backlog", {0, 1'000}},
       {"non-winner-own-reclaim", {0, 1'000}},
-      {"pack-quarantine-retry", {300'000, 0}},
+      {"pack-quarantine-retry", {400'000, 0}},
       {"parked-holder/pooled", {0, 1'000}},
       {"pool-lends-larger-chunk", {0, 1'000}},
       {"pool-lends-larger-chunk/reclaim-thread", {0, 1'000}},
@@ -4474,6 +4474,18 @@ TEST(DeviceRoom, ParkedLoserWaits) {
   EXPECT_GT(r.witness.heldParked, 0u);
 }
 TEST(DeviceRoom, ParkedReturnsEarly) { expectRed(parkedLoser(), Mutation::ParkedReturnsEarly, "hold: "); }
+
+// What the core holds of its past: a claim leaves with its last name, its key's next generation is a new one, and a
+// step walks only the ranges being made.
+TEST(Past, KeepFinishedClaims) { expectRed(evictProduct(), Mutation::KeepFinishedClaims, "claims: "); }
+TEST(Past, GenerationStartsOver) {
+  WorldConfig w = evictProduct();
+  w.name = "device/evict-product-again";
+  w.cancels = 1;
+  expectRed(w, Mutation::GenerationStartsOver, "single flight:");
+}
+TEST(Past, OrderKeepsDead) { expectRed(editInDeviceCreation(), Mutation::OrderKeepsDead, "index: the attempts in their order"); }
+TEST(Past, SettledRangeStaysOpen) { expectRed(deviceWorld(true), Mutation::SettledRangeStaysOpen, "index: the ranges being made"); }
 
 // Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent
 // resident. With no layer reclaim to report, the drop's Room must beat the finality judgement.
