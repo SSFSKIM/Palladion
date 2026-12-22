@@ -37,10 +37,14 @@ void fusedRgba8(uint3 t) {
 void fusedBlocks(uint3 t) {
     const uint2 e = even();
     if (t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
-    const Composed picture = {};
     const uint pair = low(g.chunk) + t.y;
-    nv12Block(picture, source(), videoRows(), g.bytes, g.stride, e.y * g.stride, pair, t.x,
-              picture.oneValue(min(uint2(t.x * 4u, pair * 2u), source() - 1u)));
+    float3 linear;
+    if (flatAt(uint2(t.x * 4u, pair * 2u), linear)) {
+        nv12Flat(linear, videoRows(), g.bytes, g.stride, e.y * g.stride, pair, t.x);
+        return;
+    }
+    const Composed picture = {};
+    nv12Block(picture, source(), videoRows(), g.bytes, g.stride, e.y * g.stride, pair, t.x);
 }
 
 [shader("compute")]

@@ -24,7 +24,12 @@ struct FusedPlanesPush {
 [numthreads(8, 8, 1)]
 void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
     if (t.y >= high(g.chunk) || t.x * 2u >= even().x) return;
-    const Composed picture = {};
     const uint2 block = uint2(t.x, low(g.chunk) + t.y);
-    planesBlock(picture, source(), videoRows(), g.luma, g.chroma, block, picture.oneValue(min(block * 2u, source() - 1u)));
+    float3 linear;
+    if (flatAt(block * 2u, linear)) {
+        planesFlat(linear, videoRows(), g.luma, g.chroma, block);
+        return;
+    }
+    const Composed picture = {};
+    planesBlock(picture, source(), videoRows(), g.luma, g.chroma, block);
 }

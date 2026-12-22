@@ -112,20 +112,12 @@ void nv12Word<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, u
 // Rows of whole words, `stride` words apart, the CbCr rows from word `chroma`: block t of row pair p, 4x2 texels, owns
 // exactly two luma words and one CbCr word. Codes each texel once, keeping nv12Chroma's column-first sum.
 // Where rows are padded, a width of 2 mod 4 has a last block too, whose last two columns repeat the edge's.
-// `one`: the picture has one value in the whole block, which is then asked for once and goes through the same sums.
-void nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t,
-                             bool one) {
+void nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
     uint top = 0, bottom = 0, uv = 0;
-    float3 a, b, c, d;
     for (uint i = 0; i < 4; i += 2) {
         const uint x = t * 4u + i, y = p * 2u;
-        if (i == 0u || !one) a = paddedValue(picture, source, x, y);
-        if (one) {
-            b = a, c = a, d = a;
-        } else {
-            b = paddedValue(picture, source, x, y + 1u);
-            c = paddedValue(picture, source, x + 1u, y), d = paddedValue(picture, source, x + 1u, y + 1u);
-        }
+        const float3 a = paddedValue(picture, source, x, y), b = paddedValue(picture, source, x, y + 1u);
+        const float3 c = paddedValue(picture, source, x + 1u, y), d = paddedValue(picture, source, x + 1u, y + 1u);
         const uint2 cc = chromaCode(m, (a + b) + (c + d));
         top |= (lumaCode(m, a) | (lumaCode(m, c) << 8)) << (8u * i);
         bottom |= (lumaCode(m, b) | (lumaCode(m, d) << 8)) << (8u * i);
@@ -136,20 +128,39 @@ void nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, 
     bytes[chroma + p * stride + t] = uv;
 }
 
+// nv12Block where its eight texels have the one display-linear value.
+void nv12Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+    const float3 v = finalValue(linear);
+    const uint2 cc = chromaCode(m, (v + v) + (v + v));
+    const uint y = lumaCode(m, v) * 0x01010101u;
+    bytes[2u * p * stride + t] = y;
+    bytes[(2u * p + 1u) * stride + t] = y;
+    bytes[chroma + p * stride + t] = (cc.x | (cc.y << 8)) * 0x00010001u;
+}
+
 // ---- NV12 in planes -----------------------------------------------------------------------------------------------
 
 // The 2x2 block (bx, by): four luma samples and one CbCr pair, summed as csPlanes sums them (row by row). Each code is
-// stored as the value the 8-bit format holds (unorm8Value), so the store has nothing to round. `one` as in nv12Block.
+// stored as the value the 8-bit format holds (unorm8Value), so the store has nothing to round.
 void planesBlock<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D<float> luma,
-                               RWTexture2D<float2> chroma, uint2 block, bool one) {
-    float3 sum = float3(0, 0, 0), c;
+                               RWTexture2D<float2> chroma, uint2 block) {
+    float3 sum = float3(0, 0, 0);
     for (uint j = 0; j < 2; ++j)
         for (uint i = 0; i < 2; ++i) {
             const uint2 at = block * 2u + uint2(i, j);
-            if ((i | j) == 0u || !one) c = paddedValue(picture, source, at.x, at.y);
+            float3 c = paddedValue(picture, source, at.x, at.y);
             luma[at] = unorm8Value(lumaCode(m, c));
             sum += c;
         }
     const uint2 cc = chromaCode(m, sum);
+    chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
+}
+
+// planesBlock where its four texels have the one display-linear value.
+void planesFlat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
+    const float3 v = finalValue(linear);
+    const float y = unorm8Value(lumaCode(m, v));
+    for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = y;
+    const uint2 cc = chromaCode(m, ((v + v) + v) + v);
     chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
 }
