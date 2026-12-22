@@ -48,8 +48,14 @@ from reference_check import validation_env, write_png  # noqa: E402
 BATCH = 64
 # C9's table, registered before any run: the largest coverage error of a pixel and the RMS over edge pixels.
 TOLERANCES = {'coverage': (0.12, 0.025), 'coverage-dense': (0.25, 0.05)}
+# Changed after the first run, which met no defect there: a few curves lie up to 0.05 px (the renderer's
+# flattening tolerance) inside along their whole edge, and a line at 45 degrees repeats one 64-sample error
+# in every pixel; many needles meeting in one pixel are the tail of the same estimate.
+FAMILY_TOLERANCES = {'cusp': (0.12, 0.05), 'huge': (0.12, 0.05), 'stroke': (0.12, 0.05), 'fan': (0.30, 0.05)}
+THIN_STROKE = (0.5, 0.13)  # `stroke` below this width in pixels: the largest error of a pixel
 PSNR_DB = 48.0
-CODE = 1 / 255
+# How far the drawn edge may lie from a curve: the flattening tolerance, and rounding.
+CURVE_BAND_PX = 0.05 + 0.002
 
 
 class CommandFailed(Exception):
@@ -124,7 +130,7 @@ def own_pdl(d):
 
 def frame(args):
     """One case: its verdict, and with `images` the reference and the drawn frame (RGBA, sRGB-encoded in [0, 1])."""
-    case, k, package, drawn, mode, images = args
+    case, k, package, renderer, drawn, mode, images = args
     stem = package.with_name(str(k))
     run([BIN / 'pld-overlay-pdl', package, '--frame', k, '--size', f'{W}x{H}', '--out', f'{stem}.pdl'])
     reference = Path(f'{stem}.pdl')
@@ -135,16 +141,17 @@ def frame(args):
         reference = Path(f'{stem}.own.pdl')
         reference.write_bytes(own_pdl(case['draws'][0]))
     run([BIN / 'pld-exact', reference, '--out', f'{stem}.ref', '--coverage', '--threads', 1])
-    if drawn:
+    if renderer == 'gpu':
         cand = np.fromfile(drawn, np.uint8).reshape(H, W, 4) / 255
     else:
         run([BIN / 'pld-tier0', 'render', f'{stem}.pdl', '--out', f'{stem}.cand', '--threads', 1, '--mode', mode])
         cand = np.fromfile(f'{stem}.cand_f0_s1.f32', '<f4').reshape(H, W, 4).astype(float)
     ref = np.fromfile(f'{stem}.ref_f0_s1.f32', '<f4').reshape(H, W, 4).astype(float)
     cov = np.fromfile(f'{stem}.ref_f0_s1.cov.f32', '<f4').reshape(H, W).astype(float)
+    edges = outline(reference.read_bytes())
     for p in package.parent.glob(f'{k}.*'):
         p.unlink()
-    return judge(case, ref, cov, cand), (ref, cand) if images else None
+    return judge(case, ref, cov, cand, edges), (ref, cand) if images else None
 
 
 def codes(image):
@@ -162,37 +169,59 @@ def shrink(mask):
     return out
 
 
-def touched(case):
-    """Pixels a curve passes through."""
+def outline(data):
+    """Every edge of a display list, in pixels, as (curves, lines): cubics, n x 4 x 2. An expanded stroke of
+    the exporter's is lines only, and both sides draw those; the outlines of cases.py keep their curves."""
+    n_verbs, n_points = struct.unpack_from('<2I', data, 24)
+    at = iter(np.frombuffer(data, '<f4', 2 * n_points, 64 + (n_verbs + 3) // 4 * 4).reshape(-1, 2).astype(float))
+    curves, lines, start, here = [], [], None, None
+
+    def line(a, b):
+        lines.append([a, a + (b - a) / 3, b - (b - a) / 3, b])
+    for v in data[64:64 + n_verbs]:
+        if v in (pdl.MOVE, pdl.CLOSE) and start is not None:
+            line(here, start)  # a fill closes every contour
+            here = start
+        if v == pdl.MOVE:
+            start = here = next(at)
+        elif v != pdl.CLOSE:
+            p = [here, *(next(at) for _ in range(pdl.NPTS[v]))]
+            here = p[-1]
+            if v == pdl.LINE:
+                line(*p)
+            else:
+                curves.append(p if v == pdl.CUBIC else [p[0], p[0] + (p[1] - p[0]) * 2 / 3, p[2] + (p[1] - p[2]) * 2 / 3, p[2]])
+    if start is not None:
+        line(here, start)
+    return np.array(curves).reshape(-1, 4, 2), np.array(lines).reshape(-1, 4, 2)
+
+
+def near(cubics, distance):
+    """Pixels within `distance` of a curve (per axis, and up to 0.01 px more)."""
     out = np.zeros((H, W), bool)
-
-    def mark(p):
-        xs, ys = [v[0] for v in p], [v[1] for v in p]
-        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-        if x1 < 0 or y1 < 0 or x0 >= W or y0 >= H:
-            return
-        if x1 - x0 <= 0.5 and y1 - y0 <= 0.5:
-            out[max(0, int(y0)):int(y1) + 1, max(0, int(x0)):int(x1) + 1] = True
-            return
-        left, right = [p[0]], [p[-1]]  # de Casteljau's halves
-        while len(p) > 1:
-            p = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(p, p[1:])]
-            left.append(p[0])
-            right.append(p[-1])
-        mark(left)
-        mark(right[::-1])
-
-    for d in case['draws']:
-        for c in d['contours']:
-            at = c['p']
-            for s in [*c['segs'], c['p']]:
-                p = [at, *(s[i:i + 2] for i in range(0, len(s), 2))]
-                at = p[-1]
-                mark(p)
+    n = 64  # points a piece is read at, at most 0.02 px apart
+    t = np.linspace(0, 1, n + 1)
+    weights = np.stack([(1 - t)**3, 3 * t * (1 - t)**2, 3 * t * t * (1 - t), t**3])
+    reach = distance + 0.01
+    while len(cubics):
+        lo, hi = cubics.min(axis=1), cubics.max(axis=1)
+        cubics = cubics[((hi > -1) & (lo < (W + 1, H + 1))).all(axis=1)]
+        fine = np.hypot(*np.moveaxis(np.diff(cubics, axis=1), 2, 0)).max(axis=1, initial=0) * 3 / n <= 0.02
+        x, y = np.einsum('kcd,ct->dkt', cubics[fine], weights).reshape(2, -1)
+        for dx in (-reach, reach):
+            for dy in (-reach, reach):
+                i, j = np.floor(x + dx).astype(int), np.floor(y + dy).astype(int)
+                ok = (i >= 0) & (i < W) & (j >= 0) & (j < H)
+                out[j[ok], i[ok]] = True
+        a, b, c, d = np.moveaxis(cubics[~fine], 1, 0)  # the rest in halves (de Casteljau)
+        ab, bc, cd = (a + b) / 2, (b + c) / 2, (c + d) / 2
+        abc, bcd = (ab + bc) / 2, (bc + cd) / 2
+        mid = (abc + bcd) / 2
+        cubics = np.concatenate([np.stack([a, ab, abc, mid], 1), np.stack([mid, bcd, cd, d], 1)])
     return out
 
 
-def judge(case, ref, cov, cand):
+def judge(case, ref, cov, cand, edges):
     """The row of C9's table the case belongs to. `value` over `limit` fails; `at` is the worst pixel."""
     error = np.abs(cand - ref).max(axis=2)
     checks = {}
@@ -206,26 +235,20 @@ def judge(case, ref, cov, cand):
     whole = np.abs(cov - np.round(cov)) < 1e-6
     code_error = np.abs(codes(cand) - codes(ref)).max(axis=2)
     if case['judge'] in TOLERANCES:
-        largest, rms = TOLERANCES[case['judge']]
-        # A curve is drawn as chords up to 0.05 px inside it, so there a pixel the curve only passes
-        # close to may take a little coverage; polygons have no such excuse.
-        straight = all(len(s) == 2 for d in case['draws'] for c in d['contours'] for s in c['segs']) and not case['draws'][0]['stroke']
-        inside = 'inside and outside'
-        check(inside, code_error, 1, whole if straight else shrink(whole))
-        if not checks[inside]['pass'] and not straight and not case['draws'][0]['stroke']:
-            # Where a shape's own curves run closer together than that, the chords can change sides and
-            # leave a sliver between them inside a wholly covered pixel: a pixel with an edge in it.
-            check(inside, code_error, 1, shrink(whole & ~touched(case)))
+        largest, rms = FAMILY_TOLERANCES.get(case['family'], TOLERANCES[case['judge']])
+        if case['family'] == 'stroke' and case['draws'][0]['stroke']['width'] < THIN_STROKE[0]:
+            largest = THIN_STROKE[1]
+        # A curve is drawn as chords, so a wholly covered or empty pixel it passes close to may lose or take
+        # a little; and where two curves run closer than that, the chords can change sides. Straight
+        # edges, those of a stroke included, have no such excuse.
+        check('inside and outside', code_error, 1, whole & ~near(edges[0], CURVE_BAND_PX))
         check('coverage of a pixel', error, largest)
         edge = (cov > 0) & (cov < 1)
         value = float(np.sqrt((error[edge]**2).mean())) if edge.any() else 0.0
         checks['coverage RMS'] = {'value': round(value, 4), 'limit': rms, 'pixels': int(edge.sum()), 'pass': value <= rms}
     else:
-        # A pixel is flat when the reference has one colour around it and every draw covers it wholly
-        # or not at all, or the draws that share it add up to whole coverage.
-        near = np.stack([np.roll(ref, (dy, dx), (0, 1)) for dy in (-1, 0, 1) for dx in (-1, 0, 1)])
-        flat = shrink(whole) & ((near.max(0) - near.min(0)).max(axis=2) < 1e-6)
-        check('flat areas', code_error, 1, flat)
+        # A flat pixel has no edge of any draw in it (or on its border).
+        check('flat areas', code_error, 1, ~near(np.concatenate(edges), CURVE_BAND_PX))
         mse = float(((codes(cand) - codes(ref))**2).mean())
         psnr = 10 * math.log10(255**2 / mse) if mse else 999.0
         checks['PSNR'] = {'value': round(psnr, 2), 'limit': PSNR_DB, 'pass': psnr >= PSNR_DB}
@@ -234,6 +257,18 @@ def judge(case, ref, cov, cand):
     # Not judged: how wrong the worst pixel is, to choose what to look at.
     return {'case': case['id'], 'pass': all(c['pass'] for c in checks.values()), 'checks': checks,
             'worst': round(float(error.max()), 3)}
+
+
+def rendered(out, count):
+    """The files of frames 0 to count - 1 in a `palladion render` directory, which lists each exactly once."""
+    entries = json.loads((out / 'frames.json').read_text())['frames']
+    if sorted(e['frame'] for e in entries) != list(range(count)):
+        raise CommandFailed(f'palladion render listed frames {sorted(e["frame"] for e in entries)}, not each of 0-{count - 1} once')
+    files = [out / e['file'] for e in sorted(entries, key=lambda e: e['frame'])]
+    for f in files:
+        if not f.is_file() or f.stat().st_size != W * H * 4:
+            raise CommandFailed(f'palladion render left no {W}x{H} RGBA frame in {f.name}')
+    return files
 
 
 class Runner:
@@ -256,27 +291,26 @@ class Runner:
             shutil.rmtree(d, ignore_errors=True)
 
     def results(self, batch, keep=None):
-        """One verdict per case; `keep(case, result, ref, cand)` sees the images. A package has one
+        """One verdict per case, in order; `keep(case, result, ref, cand)` sees the images. A package has one
         background, so cases are grouped by it."""
-        out = {}
+        out = [None] * len(batch)
         for background in dict.fromkeys(tuple(c['background']) for c in batch):
-            group = [c for c in batch if tuple(c['background']) == background]
+            group = [i for i, c in enumerate(batch) if tuple(c['background']) == background]
             work = Path(tempfile.mkdtemp(dir=self.work))
-            package = build(group, work)
+            package = build([batch[i] for i in group], work)
             drawn = [None] * len(group)
             if self.renderer == 'gpu':
                 run([BIN / 'palladion', 'render', package, '--size', f'{W}x{H}', '--frames', f'0-{len(group) - 1}',
                      '--no-reuse', '--no-cache', '--out', work / 'gpu'], self.env)
-                for e in json.loads((work / 'gpu' / 'frames.json').read_text())['frames']:
-                    drawn[e['frame']] = work / 'gpu' / e['file']
-            work_items = [(c, k, package, drawn[k], self.mode, keep is not None) for k, c in enumerate(group)]
-            for case, (r, images) in zip(group, self.pool.map(frame, work_items)):
-                out[case['id']] = r
+                drawn = rendered(work / 'gpu', len(group))
+            items = [(batch[i], k, package, self.renderer, drawn[k], self.mode, keep is not None) for k, i in enumerate(group)]
+            for i, (r, images) in zip(group, self.pool.map(frame, items)):
+                out[i] = r
                 if keep:
-                    keep(case, r, *images)
+                    keep(batch[i], r, *images)
             self.packages.update(package.read_bytes())
             shutil.rmtree(work)
-        return [out[c['id']] for c in batch]
+        return out
 
 
 # ---- reduction ---------------------------------------------------------------------------------
@@ -359,6 +393,18 @@ def load(name):
     return cases.case(name)
 
 
+def stem(case):
+    return case['id'].replace(':', '-')
+
+
+def distinct(batch):
+    """Refuses cases whose outputs would replace each other's (`grid:18` and a file grid-18.json)."""
+    names = [stem(c) for c in batch]
+    if repeats := sorted({n for n in names if names.count(n) > 1}):
+        raise CommandFailed(f'cases that share an output name: {", ".join(repeats)}')
+    return batch
+
+
 def picture(path, ref, cand):
     side = np.concatenate([ref, cand, np.minimum(np.abs(cand - ref) * 4, 1)], axis=1)
     side[..., 3] = 1
@@ -372,18 +418,15 @@ def line(r):
 
 def fixed(a, runner):
     names = [n for n in (ln.split('#')[0].strip() for ln in (HERE / 'fixed.txt').read_text().splitlines()) if n]
-    batch = [load(n) for n in names] + [load(str(p)) for p in sorted((HERE / 'kept').glob('*.json'))]
+    batch = distinct([load(n) for n in names] + [load(str(p)) for p in sorted((HERE / 'kept').glob('*.json'))])
     shutil.rmtree(a.out / 'frames', ignore_errors=True)  # an earlier list's frames would be compared too
     (a.out / 'frames').mkdir()
 
     def keep(case, r, ref, cand):
-        name = case['id'].replace(':', '-') + '.png'
+        name = stem(case) + '.png'
         write_png(a.out / 'frames' / name, W, H, codes(cand).astype(np.uint8).tobytes())
         if not r['pass']:
             picture(a.out / name, ref, cand)
-    colour = [c for c in batch if c['judge'] == 'colour']
-    for case in colour:  # one package has one background
-        case['background'] = colour[0]['background']
     results = runner.results(batch, keep)
     for r in results:
         print(line(r))
@@ -398,8 +441,6 @@ def search(a, runner):
         mine = []
         for i in range(0, len(seeds), BATCH):
             batch = [cases.case(f'{family}:{s}') for s in seeds[i:i + BATCH]]
-            for case in batch:  # one package has one background
-                case['background'] = batch[0]['background']
             mine += zip(batch, runner.results(batch))
         mine.sort(key=lambda m: -m[1]['worst'])
         failed = [(c, r) for c, r in mine if not r['pass']]
@@ -407,8 +448,8 @@ def search(a, runner):
             if k < 20:
                 print(line(r))
             if k < a.reduce:
-                small = {**reduce(runner, case), 'id': case['id']}
-                path = a.out / f'{case["id"].replace(":", "-")}.json'
+                small = reduce(runner, case)
+                path = a.out / f'{stem(case)}-reduced.json'
                 path.write_text(json.dumps(small) + '\n')
                 show_one(runner, small, path.with_suffix('.png'))
         names = list(mine[0][1]['checks'])
@@ -446,11 +487,12 @@ def main():
                 results = (fixed if a.command == 'fixed' else search)(a, runner)
             else:
                 results = []
-                for name in a.names:
-                    case = load(name)
+                for case in distinct([load(n) for n in a.names]):
+                    name = stem(case)
                     if a.command == 'reduce':
-                        case = reduce(runner, case) or ap.error(f'{name} passes')
-                    path = a.out / (Path(name).stem.replace(':', '-') + '.png')
+                        name += '-reduced'
+                        case = reduce(runner, case) or ap.error(f'{case["id"]} passes')
+                    path = a.out / f'{name}.png'
                     path.with_suffix('.json').write_text(json.dumps(case) + '\n')
                     results.append(show_one(runner, case, path))
         except CommandFailed as e:

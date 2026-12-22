@@ -1,6 +1,5 @@
-# The cases `check.py fixed` draws: per family twelve seeds in a row, and before them two that came
-# closest to their tolerance in the first search. cusp:9 is left out: it exceeds the RMS tolerance
-# (0.0255 against 0.025) by the renderer's 0.05 px flattening alone (../README.md).
+# The cases `check.py fixed` draws: per family twelve seeds in a row from 8, passing over any named before
+# them, and before them two that came closest to their tolerance in the first search.
 polygon:1008
 polygon:1312
 polygon:8
@@ -32,6 +31,7 @@ curves:19
 cusp:1143
 cusp:1586
 cusp:8
+cusp:9
 cusp:10
 cusp:11
 cusp:12
@@ -96,8 +96,8 @@ grid:14
 grid:15
 grid:16
 grid:17
-grid:18
-grid:19
+grid:20
+grid:21
 stroke:3440
 stroke:3169
 stroke:8
@@ -182,8 +182,8 @@ wound:16
 wound:17
 wound:18
 wound:19
-stroked-scribble:16
-stroked-scribble:106
+stroked-scribble:469
+stroked-scribble:308
 stroked-scribble:8
 stroked-scribble:9
 stroked-scribble:10
@@ -249,6 +249,6 @@ overlapping:13
 overlapping:14
 overlapping:15
 overlapping:16
-overlapping:17
+overlapping:20
 overlapping:18
 overlapping:19

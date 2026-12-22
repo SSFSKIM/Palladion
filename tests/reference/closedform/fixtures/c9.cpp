@@ -7,7 +7,8 @@
 //  c9-overlay-over-90      opaque labels exactly over 3D shapes that fill 90% of one pixel: four
 //                          whose missing strip holds no 3D sample, one whose missing corner holds
 //                          sample 1; then the same shapes without the labels
-//  c9-label-on-emitter     a label riding a moving emissive rectangle through 4 shutter steps
+//  c9-label-on-emitter     a label riding a moving emissive rectangle through 4 shutter steps; the
+//                          background outside the two is exact
 //  c9-white-furnace        white dielectric and metal spheres in a constant environment before a
 //                          background of the same colour: every pixel is that colour
 //  c9-lit-sphere           a dielectric sphere under one directional light and an environment, its
@@ -187,7 +188,14 @@ Built label_on_emitter() {
     const double x = 60 + 10.25 * k + 1 / 16.0, y = 50 + 6.5 * k + 1 / 16.0;
     steps.push_back({{{rect(x, y, x + 96, y + 48), {3, 1.5, 0.5}, 1}}, {{rect(x + 20.5, y + 14.25, x + 70.5, y + 32.25), {0.9, 0.95, 1}, 100}}});
   }
-  return edges(steps, kBlack);
+  Built b = edges(steps, kBlack);
+  // Outside the label and the emitter's trail nothing may show, not even a code.
+  for (std::uint32_t y = 0; y < H; ++y)
+    for (std::uint32_t x = 0; x < W; ++x)
+      b.expect.exact.push_back(std::none_of(steps.begin(), steps.end(), [&](const Step2D3D& st) {
+        return fraction(st.lit[0].at, x, y) > 0 || fraction(st.labels[0].at, x, y) > 0;
+      }));
+  return b;
 }
 
 // ---- the shading model -------------------------------------------------------------------

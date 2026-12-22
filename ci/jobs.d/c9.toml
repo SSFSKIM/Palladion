@@ -3,7 +3,7 @@
 
 [[job]]
 # M3: 2D pictures nobody chose, against the exact-area reference. The fixed list (tests/reference/
-# geometry/fixed.txt and the reduced defects in kept/), 251 shapes at 640x360, is built into a
+# geometry/fixed.txt and the reduced defects in kept/), 252 cases at 640x360, is built into a
 # package per background, rendered by `palladion render` under the backend's validation, and judged by
 # C9's table of tolerances (check.py). The frames land in the artifacts for `c9-geometry-xbackend`; a
 # failed case leaves the reference, the frame and their difference side by side. In no group until its

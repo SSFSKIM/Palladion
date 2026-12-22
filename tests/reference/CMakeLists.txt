@@ -55,9 +55,9 @@ set_tests_properties(pld_reference_test PROPERTIES FIXTURES_REQUIRED pld_ref_fix
   ENVIRONMENT "PLD_FIXTURE_DIR=${_pld_ref_fixtures}")
 
 # The fixture generators (Python): byte-identical output on every host, and the end-to-end
-# path generator -> pld-exact -> pld-compare.
+# path generator -> pld-exact -> pld-compare; and geometry/'s judge on made errors.
 add_test(NAME pld_reference_fixtures
-  COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+  COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" "${CMAKE_CURRENT_SOURCE_DIR}/geometry"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_tests_properties(pld_reference_fixtures PROPERTIES LABELS reference
   ENVIRONMENT "PLD_BIN=${_pld_ref_bin}")

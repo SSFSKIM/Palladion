@@ -238,6 +238,17 @@ TEST(C9Fixtures, EdgesByHand) {
   EXPECT_EQ(red("c9-label-on-emitter", 59, 49), 0.0);
 }
 
+TEST(C9Fixtures, NothingShowsOutsideTheLabelAndTheTrail) {
+  const Fixture& f = find("c9-label-on-emitter");
+  const Built& b = built(f.name);
+  // One code more in one channel: allowed on the trail, refused beside it (the first emitter starts in column 60).
+  for (const auto& [x, beyond] : {std::pair{95u, 0u}, {60u, 0u}, {59u, 1u}, {0u, 1u}}) {
+    Rendered r = ideal(b);
+    ++r.rgba8[(size_t(72) * b.expect.width + x) * 4];
+    EXPECT_EQ(judge(prepare(f, b), b.expect, r).pixels_beyond_tolerance, beyond) << x;
+  }
+}
+
 TEST(C9Fixtures, SphereByASecondDerivation) {
   // The same model written with Smith's Lambda and D in its tangent form, evaluated apart from this code
   // (numpy, float64): red, green and blue codes at a highlight, on its flank, below, and beyond the terminator.

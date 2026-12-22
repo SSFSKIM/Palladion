@@ -16,6 +16,7 @@ import random
 
 W, H = 640, 360
 WHITE, BLACK = [255, 255, 255], [0, 0, 0]
+BACKGROUNDS = [WHITE, [15, 18, 23], [214, 60, 40], [90, 150, 200]]  # of the `colour` families: few, since a package has one
 
 
 # ---- helpers ------------------------------------------------------------------------------
@@ -317,11 +318,14 @@ def _ccw(c):
 
 def _swept(a, b, u, v, radius):
     """What the normals of a curve sweep between two near points a and b with unit tangents u and v:
-    on each side two triangles between the true normals, and a sector where they turn fast."""
+    on each side two triangles between the true normals, and a sector where they turn fast. The side that
+    is a piece of the offset curve is written as a cubic, for check.outline to know it from a straight end."""
     out = []
     for side in (radius, -radius):
         p, q = [a[0] - side * u[1], a[1] + side * u[0]], [b[0] - side * v[1], b[1] + side * v[0]]
-        out += [contour([a, b, q]), contour([a, q, p])]
+        third = [(p[k] - q[k]) / 3 for k in (0, 1)]
+        out += [contour([a, b, q]),
+                {'p': a, 'segs': [q, [q[0] + third[0], q[1] + third[1], p[0] - third[0], p[1] - third[1], *p]], 'closed': True}]
     return out + (_join(a, u, v, radius, 'round', 1) if u[0] * v[0] + u[1] * v[1] < 0.9995 else [])
 
 
@@ -341,11 +345,20 @@ def stroke_outline(d):
                     ends.append((*p, u, u))
                     out.append(quad(*p, s['width']))
                 continue
+            if all(v == p[0] for v in p):
+                continue
+
+            def slope(t):
+                dw = [(1 - t)**2, 2 * t * (1 - t), t * t]
+                return [sum(dw[k] * (p[k + 1][j] - p[k][j]) for k in range(3)) for j in (0, 1)]
             n, points, tangents = 256, [], []
             for t in (i / n for i in range(n + 1)):
-                w, dw = [(1 - t)**3, 3 * t * (1 - t)**2, 3 * t * t * (1 - t), t**3], [(1 - t)**2, 2 * t * (1 - t), t * t]
+                w = [(1 - t)**3, 3 * t * (1 - t)**2, 3 * t * t * (1 - t), t**3]
                 points.append([sum(w[k] * p[k][j] for k in range(4)) for j in (0, 1)])
-                tangents.append(unit(*(sum(dw[k] * (p[k + 1][j] - p[k][j]) for k in range(3)) for j in (0, 1))))
+                along = slope(t)
+                if along == [0, 0]:  # a handle on its end, or a cusp: the tangent from one side
+                    along = slope(t + 1e-4 if t < 1 else t - 1e-4)
+                tangents.append(unit(*along))
             for i in range(n):
                 out += _swept(*points[i:i + 2], *tangents[i:i + 2], radius)
             ends.append((points[0], points[-1], tangents[0], tangents[-1]))
@@ -448,9 +461,10 @@ OWN_OUTLINE = {'stroke', 'curve-stroke'}
 def case(name):
     family, seed = name.rsplit(':', 1)
     make, judge = FAMILIES[family]
-    r = random.Random(f'{family}:{int(seed)}')
+    seed = int(seed)
+    r = random.Random(f'{family}:{seed}')
     out = {'id': name, 'family': family, 'judge': judge, 'draws': make(r)}
-    out['background'] = colour(r) if judge == 'colour' else BLACK
+    out['background'] = list(BACKGROUNDS[seed % len(BACKGROUNDS)]) if judge == 'colour' else BLACK
     for d in out['draws']:
         for c in d['contours']:
             c['p'], c['segs'] = [q(v) for v in c['p']], [[q(v) for v in s] for s in c['segs']]

@@ -25,11 +25,10 @@ failure is reduced and written with a picture. `--renderer mirror`, the default,
 list in `fixed.txt` (job `c9-geometry`). The families `stroke` and `curve-stroke` take their reference
 outline from its definition, not from the engine's stroker, which the exporter shares.
 
-About 2 cases in 100 of `huge` and `cusp` and 1 in 100 of `stroke` exceed the RMS tolerance (0.025, met by
-`S1`'s mixed fixture) without a defect. A shape made of a few curves lies along its whole edge up to
-0.05 px inside, the renderer's flattening tolerance; with a tenth of that they pass. A line thinner than
-about half a pixel at 45 degrees has the same estimate from 64 samples, and so the same error, in every
-pixel. Read `inside and outside`, `coverage of a pixel` and `bleed` first.
+Three limits are wider than the registered rows, for errors that are no defect: the RMS of `cusp`, `huge`
+and `stroke` (a few curves lie along their whole edge up to 0.05 px inside, the renderer's flattening
+tolerance; a line at 45 degrees has the same estimate from 64 samples, so the same error, in every pixel),
+one pixel of `fan`, and one pixel of a stroke under half a pixel wide (`FAMILY_TOLERANCES`).
 
 ## Fixtures
 
