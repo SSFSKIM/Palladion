@@ -6,6 +6,7 @@
 #include "palladion/graph/exec.h"
 #include "palladion/render/regions/regions.h"
 
+namespace palladion::render::regions { class CompositeFrame; }
 namespace palladion::render::regions::composite_step {
 
 /// Each context's first node is the composite: a form with links before it hands a copy without them.
