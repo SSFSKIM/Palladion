@@ -243,11 +243,13 @@ def judge(case, ref, cov, cand, edges):
             largest = THIN_STROKE[1]
         # A curve is drawn as chords, so a wholly covered or empty pixel it passes close to may lose or take
         # a little; and where two curves run closer than that, the chords can change sides. So with the outline
-        # of a stroked curve, which the exporter and the renderer each cut into chords of their own. Other
-        # straight edges, those of a stroke included, have no such excuse.
-        bent = any(d['stroke'] and any(len(s) > 2 for c in d['contours'] for s in c['segs']) for d in case['draws'])
-        chords = np.concatenate(edges) if bent else edges[0]
-        check('inside and outside', code_error, 1, whole & ~near(chords, CURVE_BAND_PX))
+        # of a stroked curve, which the exporter and the renderer each cut into chords of their own: there a
+        # pixel is excused beside a straight edge too, but only where the covered area ends, since such an
+        # outline also has edges all through its inside. Other straight edges have no such excuse.
+        excused = near(edges[0], CURVE_BAND_PX)
+        if any(d['stroke'] and any(len(s) > 2 for c in d['contours'] for s in c['segs']) for d in case['draws']):
+            excused |= near(edges[1], CURVE_BAND_PX) & ~shrink(cov > 1 - 1e-6) & ~shrink(cov < 1e-6)
+        check('inside and outside', code_error, 1, whole & ~excused)
         check('coverage of a pixel', error, largest)
         edge = (cov > 0) & (cov < 1)
         value = float(np.sqrt((error[edge]**2).mean())) if edge.any() else 0.0
