@@ -101,112 +101,106 @@ class GpuTimes {
 };
 
 // GPU time by node, from the graph's own timestamps (its tuning `timed`, which runs each unit in program order, so the
-// total is not a production frame's). The unit with the output is named by its passes' labels; one that publishes a
-// product has only that product's node in it.
+// total is not a production frame's), beside what the rules estimate for the node's passes (their Costs, summed). The
+// unit with the output is named by its passes' labels; one that publishes a product has only that product's node in it.
 class PassTimes {
  public:
   explicit PassTimes(gpu::Device& device) : device_(device) {}
-  // After Facts, whose hooks it calls.
+  // After the other hooks, which it calls.
   void hook(loop::EngineOptions& options) {
-    options.heldSlotOf = [this, before = std::move(options.heldSlotOf)](const graph::Unit& unit, std::uint32_t chosen) {
-      std::vector<Bracket> found;
-      std::optional<std::uint32_t> open;
-      std::string name;
-      for (std::uint32_t p = 0; p < unit.passes.size(); ++p) {
-        if (unit.passes[p].kind == graph::PassSite::Kind::Work) {
-          if (open && name.empty()) name = unit.labels.passes.at(p);
-        } else if (unit.passes[p].kind == graph::PassSite::Kind::Timestamp) {
-          if (open) found.push_back({*std::exchange(open, std::nullopt), p, std::exchange(name, {})});
-          else open = p;
-        }
-      }
-      {
-        std::lock_guard l(m_);
-        shown_[std::this_thread::get_id()] = std::move(found);
-      }
-      return before(unit, chosen);
-    };
-    options.onOutputSlots = [this, before = std::move(options.onOutputSlots)](loop::AttemptId att, std::uint32_t round, const auto& s) {
-      {
-        std::lock_guard l(m_);
-        if (auto shown = shown_.extract(std::this_thread::get_id())) brackets_[att] = std::move(shown.mapped());
-      }
-      before(att, round, s);
+    options.onInstance = [this, before = std::move(options.onInstance)](loop::JobId job, std::uint32_t pos, bool retry,
+                                                                        const graph::Instance& instance) {
+      if (before) before(job, pos, retry, instance);
+      std::vector<std::vector<Bracket>> units;
+      for (const auto& unit : instance.units) units.push_back(brackets(unit));
+      std::lock_guard l(m_);
+      made_[{job, pos}] = std::move(units);  // a retry's, once there is one: only its units are submitted after it
     };
     options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
-      before(serial, segments);
+      if (before) before(serial, segments);
       std::lock_guard l(m_);
-      for (const auto& s : segments) {
-        if (s.segment) continue;
-        auto named = s.producer ? decltype(brackets_)::node_type{} : brackets_.extract(s.att);
-        waiting_.push_back({serial, s.pos, s.recording, named ? std::move(named.mapped()) : std::vector<Bracket>{}});
-      }
+      for (const auto& s : segments)
+        if (!s.segment) waiting_.push_back({serial, s.pos, s.recording, made_.at({s.job, s.pos}).at(s.unit)});
       if (waiting_.size() >= 256) read(128);
     };
   }
   void clear() {
     std::lock_guard l(m_);
-    waiting_.clear(), spent_.clear();
+    made_.clear(), waiting_.clear(), spent_.clear();
   }
-  // Once settled: per node, each frame's nanoseconds, 0 where it did not run.
+  // Once settled: per node, each frame's nanoseconds and its rules' estimate, 0 where it did not run.
   std::string json(std::uint32_t count) {
     std::lock_guard l(m_);
     read(0);
     if (spent_.empty()) throw std::runtime_error("no node was timed");
-    std::string out = ",\"node_ns\":{";
-    for (const auto& [name, frames] : spent_) {
-      if (out.back() != '{') out += ',';
-      out += "\"" + name + "\":[";
-      for (std::uint32_t i = 0; i < count; ++i) {
-        const auto it = frames.find(i);
-        out += (i ? "," : "") + std::to_string(it == frames.end() ? 0 : it->second);
-      }
-      out += ']';
-    }
-    return out + "}";
+    return list("node_ns", count, [](const Spent& s) { return s.ns; }) +
+           list("node_estimate_ns", count, [](const Spent& s) { return s.estimate_ps / 1000; });
   }
 
  private:
   struct Bracket {
     std::uint32_t open = 0, close = 0;
     std::string name;
+    std::uint64_t estimate_ps = 0;
   };
   struct Waiting {
     gpu::Serial serial;
     std::uint32_t pos;
     std::shared_ptr<gpu::Recording> recording;
-    std::vector<Bracket> brackets;  // empty: a unit that publishes a product
+    std::vector<Bracket> brackets;
   };
+  struct Spent {
+    std::uint64_t ns = 0, estimate_ps = 0;
+  };
+  static std::vector<Bracket> brackets(const graph::Unit& unit) {
+    std::vector<Bracket> found;
+    std::optional<Bracket> open;
+    for (std::uint32_t p = 0; p < unit.passes.size(); ++p) {
+      const auto& site = unit.passes[p];
+      if (site.kind == graph::PassSite::Kind::Work && open) {
+        if (open->name.empty())
+          open->name = unit.kind == graph::Unit::Kind::Producer ? "published product" : unit.labels.passes.at(p);
+        open->estimate_ps += site.estimate_ps;
+      } else if (site.kind == graph::PassSite::Kind::Timestamp) {
+        if (open) open->close = p, found.push_back(*std::exchange(open, std::nullopt));
+        else open.emplace().open = p;
+      }
+    }
+    return found;
+  }
+  std::string list(const char* key, std::uint32_t count, auto value) const {
+    std::string out = std::string(",\"") + key + "\":{";
+    for (const auto& [name, frames] : spent_) {
+      if (out.back() != '{') out += ',';
+      out += "\"" + name + "\":[";
+      for (std::uint32_t i = 0; i < count; ++i) {
+        const auto it = frames.find(i);
+        out += (i ? "," : "") + std::to_string(it == frames.end() ? 0 : value(it->second));
+      }
+      out += ']';
+    }
+    return out + "}";
+  }
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
       device_.wait(w.serial);
-      if (w.brackets.empty()) {
-        std::optional<std::uint32_t> open;
-        for (std::uint32_t p = 0; p < 256; ++p)
-          if (w.recording->timestamp(p)) {
-            if (open) w.brackets.push_back({*std::exchange(open, std::nullopt), p, "published product"});
-            else open = p;
-          }
-      }
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet)
-          throw std::runtime_error("a node's timestamps are missing: " + b.name + ", position " + std::to_string(w.pos));
-        // lavapipe may write a closing one before its opening one. Its times mean nothing anyway.
-        if (*to < *from && device_.facts().executor == gpu::Executor::Hardware)
-          throw std::runtime_error("a node ended before it began: " + b.name + ", position " + std::to_string(w.pos));
-        spent_[b.name][w.pos] += *to < *from ? 0 : *to - *from;
+        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from)
+          throw std::runtime_error("position " + std::to_string(w.pos) + ", " + b.name + ": a node's timestamps are missing, or its "
+                                   "closing one is before its opening one");
+        auto& spent = spent_[b.name][w.pos];
+        spent.ns += *to - *from, spent.estimate_ps += b.estimate_ps;
       }
     }
   }
 
   gpu::Device& device_;
   std::mutex m_;
-  std::map<std::thread::id, std::vector<Bracket>> shown_;
-  std::map<loop::AttemptId, std::vector<Bracket>> brackets_;
+  std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<std::vector<Bracket>>> made_;  // by unit
   std::deque<Waiting> waiting_;
-  std::map<std::string, std::map<std::uint32_t, std::uint64_t>> spent_;
+  std::map<std::string, std::map<std::uint32_t, Spent>> spent_;
 };
 
 // For PassTimes: the preset with the graph's node timestamps on.

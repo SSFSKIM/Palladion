@@ -119,6 +119,10 @@ class VideoTest(unittest.TestCase):
         self.assertAlmostEqual(result["published product"]["every frame"], .03)
         self.assertEqual((result["published product"]["new"], result["published product"]["held"]), (.3, 0))
         self.assertEqual(result["output"]["repeat"], 1.6)
+        self.assertNotIn("rules, new", result["output"])  # today's renderer has no estimates
+        row["node_estimate_ns"] = {"published product": [700_000] * 10 + [0] * 90, "output": [2_000_000] * 100}
+        result = video.nodes(row, KINDS)
+        self.assertEqual((result["published product"]["rules, new"], result["output"]["rules, new"]), (.7, 2))
 
     def test_a_timed_run_matches_its_own_validated_row(self):
         ref = verified("reuse")

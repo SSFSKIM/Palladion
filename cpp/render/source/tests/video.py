@@ -119,13 +119,18 @@ def default_window():
 
 
 def nodes(row, kind):
-    """GPU ms of each node, for a new and for a held frame, and over all delivered frames."""
+    """GPU ms of each node, for a new and for a held frame, and over all delivered frames; and what the rules estimate
+    for it in a new frame, which only the new core's have."""
     result = {}
+    rules = rate.node_ns(row, "node_estimate_ns") if "node_estimate_ns" in row else {}
     for name, spent in rate.node_ns(row).items():
         result[name] = {"every frame": sum(spent) / len(spent) / 1e6}
         for which in KINDS:
             ours = [ns for ns, k in zip(spent, kind, strict=True) if k == which]
             result[name][which] = median(ours) / 1e6 if ours else None
+        if name in rules:
+            ours = [ns for ns, k in zip(rules[name], kind, strict=True) if k == "new"]
+            result[name]["rules, new"] = median(ours) / 1e6 if ours else None
     return result
 
 
@@ -219,6 +224,7 @@ def main():
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
+    parser.add_argument("--no-passes", action="store_true", help="leave out the runs that time each node")
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
@@ -385,7 +391,8 @@ def main():
         profiles = {shot: {row: sample(shot, row, "profile", 0) for row in rows} for shot in packages}
         data["nodes"] = {shot: {} for shot in packages}
         for shot in packages:
-            for row in dict.fromkeys((rows[0], *(firsts[name] for name in ("core", "coverage") if name in firsts))):  # where the time goes does not depend on the settings
+            timed = [rows[0], *(firsts[name] for name in ("core", "coverage") if name in firsts)]
+            for row in [] if args.no_passes else dict.fromkeys(timed):  # where the time goes does not depend on the settings
                 got = launch(shot, row, "passes", width, height)
                 match(refs[shot][row], got)
                 data["nodes"][shot][row] = by_node = nodes(got, kinds(packages[shot]["keys"]))

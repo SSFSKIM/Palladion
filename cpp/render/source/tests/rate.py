@@ -284,18 +284,19 @@ class Clocks:
                     memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)))
 
 
-def node_ns(row):
-    """Each frame's time in each kind of node: a node's number in the graph differs between frames."""
+def node_ns(row, key="node_ns"):
+    """Each frame's time in each kind of node: a node's number in the graph differs between frames. With
+    `node_estimate_ns`, what the rules estimate for it."""
     result = {}
-    for name, spent in row["node_ns"].items():
+    for name, spent in row[key].items():
         name = re.sub(r"#\d+", "", name)
         result[name] = [a + b for a, b in zip(result.get(name, [0] * len(spent)), spent, strict=True)]
     return result
 
 
-def nodes(row):
-    """Median GPU ms of each node over the measured frames."""
-    return {name: median(spent) / 1e6 for name, spent in node_ns(row).items()}
+def nodes(row, key="node_ns"):
+    """Median GPU ms of each node over the measured frames; its estimate with `node_estimate_ns`, where there is one."""
+    return {name: median(spent) / 1e6 for name, spent in node_ns(row, key).items()} if key in row else {}
 
 
 def table(rows):
@@ -474,16 +475,18 @@ def main():
         save()
         # Once more with the graph's timestamps around each node: in program order, which a recycled view refuses.
         # Today's renderer names its own passes; `step3d` there contains the ones after it.
-        data["nodes"], data["node_clocks"] = {}, {}
+        data["nodes"], data["node_estimates"], data["node_clocks"] = {}, {}, {}
         for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]:
             with Clocks() as clocks:
                 row = launch(arm, "passes", width, height, steps)
             # Plain is drawn here with the first run's settings, which need not be a timed arm's; the pixels are.
             match(dict(refs.get(arm, refs[arms[1]]), slots=row["slots"], workers=row["workers"]), row)
             by_node = data["nodes"][arm] = nodes(row)
+            rules = data["node_estimates"][arm] = nodes(row, "node_estimate_ns")
             data["node_clocks"][arm] = clock = clocks.over(row)
             print(f"{arm}, GPU ms by node (median frame), clocks {json.dumps(clock)}: " +
-                  ", ".join(f"{name} {ms:.3f}" for name, ms in by_node.items()), flush=True)
+                  ", ".join(f"{name} {ms:.3f}" + (f" (rules {rules[name]:.3f})" if name in rules else "")
+                            for name, ms in by_node.items()), flush=True)
         print(f"{height}p, {steps} step{'s' * (steps > 1)}\n{table(data['overview'])}", flush=True)
         save()
 
