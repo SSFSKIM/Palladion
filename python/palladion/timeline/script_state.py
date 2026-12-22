@@ -1071,7 +1071,7 @@ class ScriptState:
             for a in item.animations:
                 first = len(out)
                 self._leaves(a, out, end=None, place=None if own else here)
-                self._clips(item, shown, a, here, out[first:])
+                self._shown_clips(item, shown, a, here, out[first:])
             return
         if isinstance(item, ChangeSpeed):
             held = item.anim
@@ -1125,7 +1125,7 @@ class ScriptState:
         out.append(self._leaf(item, end, here))
 
     @staticmethod
-    def _clips(group, shown, member, place, leaves) -> None:
+    def _shown_clips(group, shown, member, place, leaves) -> None:
         """`group`, compiled as `shown`, writes its members' changes on its own clip, and its hold
         covers them, but for the members the compile gives a clip each: a Succession's, and an
         instant one's."""

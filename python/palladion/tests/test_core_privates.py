@@ -43,6 +43,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("timeline/mapped.py", "_layout_poses"): "a public way to lay out a copy of a row as the row (C1)",
     # The edits of live places and instants, taken in the order their intervals were listed.
     ("timeline/mapped.py", "_intervals"): "a public order of the scene's intervals (C1)",
+    # Whether anything in the scene is held to a time, which can squeeze a short step to no frame.
+    ("timeline/mapped.py", "_constraints"): "a public read of the scene's constraints (C1)",
     # Presence's check of an object kept off: where a pose of the layout may move a node it reads.
     ("timeline/presence.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
     # A text written on its own lines for the wire: the poses that name it name its group.

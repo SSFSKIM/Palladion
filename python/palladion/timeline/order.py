@@ -11,6 +11,7 @@ none, the order is not known here. A script can also use the order requested by 
 from __future__ import annotations
 
 from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.narration.narration import Narration, NarrationCue
 
 from .animation import Animation, Item, Parallel, Sequential, TimePoint, played
@@ -115,7 +116,12 @@ class Order:
                 last = b
 
     def _length(self, item, start: tuple, end: tuple) -> None:
-        kind, lo, *hi = item.length
+        try:
+            kind, lo, *hi = item.length
+        except DiagnosticError as e:
+            if e.code != "UNMATERIALIZED_EXTERNAL_TEX":
+                raise
+            return  # as long as its glyphs are many, which the page says at the build
         if kind == "fixed":  # on whole frames, either side of it
             iv = T.make_interval(lo, frame=self.core.frame, site=item.site)
             lo, hi = iv.min, iv.max
