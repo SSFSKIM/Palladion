@@ -805,20 +805,19 @@ struct SurfaceAnswer {
 // memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
 // or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain resident
-// range is the exception to the list, not to the rule, unless an owner's thread lets it go at an idle point (a thread
-// that is not admitting, recording, committing, submitting or delivering, with no frame in flight: then it is retired
-// like the rest and its memory returns to the device). Let go with a frame in flight, or on one of those threads
-// whether a frame is in flight or not (a completion callback's drop, say), it is kept for the next allocation of its
-// size and kind (reused, never freed on the thread either), and counts among the kept ranges the trim below reaches; a
-// device's refusal gives them all up at the next step (Room: a kept range is memory that can come back; the drop that
-// kept it calls a waiter on the device, whose retry, refused, presses). Only the reclaim step frees, and what it frees
-// depends on what it is. What is retired is asked of the backend at the reclaim thread's next step, with frames in
-// flight or not (nothing reuses it, so waiting gains nothing). The backend frees it then unless a submission still uses
-// it; then it answers with that submission's serial, the entry is asked again once that serial is delivered, and the
-// backend may answer with a later serial still: a delivery makes an entry due to be asked, it does not promise the
-// release. Idle memory (every pool's idle chunks, the idle staging and the kept ranges) is another matter: work that
-// pauses and resumes finds it again, so a step frees it for these reasons only, whether the reclaim thread runs the
-// step or an owner's Device::reclaim does:
+// range is the exception to the list, not to the rule, unless a wait on the device stands or an owner's thread lets it
+// go at an idle point (a thread that is not admitting, recording, committing, submitting or delivering, with no frame
+// in flight): then it is retired like the rest and its memory returns to the device. Otherwise, let go with a frame in
+// flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
+// kept for the next allocation of its size and kind (reused, never freed on the thread either), and counts among the
+// kept ranges the trim below reaches; a device's refusal gives them all up at the next step (Room: a kept range is
+// memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is retired is
+// asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing reuses it, so waiting
+// gains nothing). The backend frees it then unless a submission still uses it; then it answers with that submission's
+// serial, the entry is asked again once that serial is delivered, and the backend may answer with a later serial still:
+// a delivery makes an entry due to be asked, it does not promise the release. Idle memory (every pool's idle chunks,
+// the idle staging and the kept ranges) is another matter: work that pauses and resumes finds it again, so a step frees
+// it for these reasons only, whether the reclaim thread runs the step or an owner's Device::reclaim does:
 //  - a need under its own root: the chunks a refused request's batch, or a lowered limit, sent to their free (Room),
 //    exactly those. A wait that idle memory cannot serve (a budget's credit, another root's bound) frees none.
 //  - the device: the next step after it refuses memory, and every step while a wait on the device stands, frees every

@@ -3238,12 +3238,11 @@ TEST(Device, ADropUnderADeviceWaitIsFreedAtOnceByTheReclaimThread) {
     EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
 }
 
-// A kept range strands no waiter. A plain range let go with a frame in flight is kept for reuse, not retired, so
-// nothing is due and no memory returns by itself. The drop calls the waiter on the device all the same (what can come
-// back has changed); its retry is refused by the device, which presses it, and the pressure step gives every kept
-// range up at once on the reclaim thread, with the frame still in flight and the idle time a minute away; the next
-// retry fits. The range is of another size than the request, so no retry can reuse it.
-TEST(Device, AKeptRangeUnderADeviceWaitIsGivenUpAtOnce) {
+// A range let go under a wait on the device strands no waiter. A plain range let go with a frame in flight is kept for
+// reuse, but not while such a wait stands: it is retired, and the reclaim thread frees it at once, with the frame still
+// in flight and the idle time a minute away; its return calls the waiter, whose retry fits. The range is of another size
+// than the request, so no retry could reuse it.
+TEST(Device, ARangeLetGoUnderADeviceWaitIsGivenUpAtOnce) {
     DeviceOptions o;
     o.reclaimIdleMs = 60000;
     Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
@@ -3252,8 +3251,8 @@ TEST(Device, AKeptRangeUnderADeviceWaitIsGivenUpAtOnce) {
         while (!pred() && std::chrono::steady_clock::now() < until)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     };
-    auto kept = f.d().allocate(f.d().residentBudget(), 16 * KiB, "kept");
-    ASSERT_EQ(kept->state(), RangeState::Allocated) << kept->refusal();
+    auto range = f.d().allocate(f.d().residentBudget(), 16 * KiB, "range");
+    ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
     auto frame = f.admit();
     f.t->capMemory(f.t->liveBytes());
     auto first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
@@ -3267,10 +3266,10 @@ TEST(Device, AKeptRangeUnderADeviceWaitIsGivenUpAtOnce) {
     ASSERT_EQ(calls.load(), 0) << "the ticket did not stay: the case shows nothing";
     const uint64_t live = f.t->liveAllocations();
     detail::resetInstruments();
-    kept.reset();  // a frame is in flight: kept, not retired
-    ASSERT_EQ(f.d().outstanding().spareRanges, 1u) << "the range was not kept: the case shows nothing";
+    range.reset();
+    EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "kept beside a wait on the device";
     wait([&] { return calls.load() >= 1; });
-    ASSERT_GE(calls.load(), 1) << "the drop did not call the waiter on the device";
+    ASSERT_GE(calls.load(), 1) << "the range's return did not call the waiter on the device";
     // The waiter's retries, as its owner makes them: each one refused presents its lineage to the next.
     std::shared_ptr<ResidentRange> retry;
     Lineage lineage = gated->refused().lineage();
@@ -3281,8 +3280,7 @@ TEST(Device, AKeptRangeUnderADeviceWaitIsGivenUpAtOnce) {
         return false;
     });
     EXPECT_EQ(retry->state(), RangeState::Allocated) << retry->refusal();
-    EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "the kept range was not given up under the device's refusal";
-    EXPECT_EQ(f.t->liveAllocations(), live) << "the kept range gone, the retry's made";
+    EXPECT_EQ(f.t->liveAllocations(), live) << "the range gone, the retry's made";
     const detail::Instruments in = detail::instruments();
     EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 1u);
     EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "freed off the reclaim thread";
@@ -12284,6 +12282,53 @@ TEST(FramePool, AReclaimBesideADeviceTicketLeavesNothingIdleOnAnyRoot) {
             EXPECT_EQ(n.stagingBytes, 0u);
             EXPECT_EQ(n.spareRanges, 0u);
             EXPECT_EQ(n.spareBytes, 0u);
+        }
+}
+
+// A plain range let go with a frame in flight is kept for the next of its size, unless a wait on the device stands:
+// then it goes to its free, which calls the ticket, whichever root the ticket is on. One kept before the wait began is
+// freed for it too.
+TEST(FramePool, ARangeLetGoUnderADeviceWaitIsFreedAndCallsIt) {
+    for (bool sameRoot : {false, true})
+        for (bool before : {false, true}) {
+            SCOPED_TRACE(std::string(sameRoot ? "the range's root" : "another root") +
+                         (before ? ", let go before the wait" : ", let go under the wait"));
+            DeviceOptions o;
+            o.budgets.frame = o.budgets.resident = o.budgets.derived = 1 * MiB;
+            Fixture f(DeviceClass::VulkanCore, o);
+            Budget& root = sameRoot ? f.d().residentBudget() : f.d().derivedBudget();
+            auto open = f.admit(4 * KiB);
+            auto range = f.d().allocate(f.d().residentBudget(), 64 * KiB, "range");
+            ASSERT_EQ(range->state(), RangeState::Allocated);
+            f.t->capMemory(f.t->liveBytes());
+            if (before) {
+                range.reset();
+                EXPECT_EQ(f.d().outstanding().spareRanges, 1u) << "no wait stands: kept for reuse";
+            }
+            Refusal last;
+            int calls = 0;
+            const auto ask = [&](Lineage lineage) {
+                auto p = f.d().product(root, {{SlotKind::Bytes, 128 * KiB, {}, "p"}}, "p", lineage);
+                last = p->refused();
+                if (last.waits()) root.whenRoom(last.ticket(), [&] { ++calls; });
+            };
+            ask({});  // its cohort's refusal, called once by the recovery; the retry's stands
+            ASSERT_EQ(calls, 1);
+            ask(last.lineage());
+            ASSERT_TRUE(last.waits());
+            ASSERT_EQ(last.ticket().obstacle(), RoomObstacle::Device);
+            ASSERT_EQ(calls, 1);
+            if (!before) {
+                range.reset();
+                const Outstanding n = f.d().outstanding();
+                EXPECT_EQ(n.spareRanges, 0u) << "kept beside a wait on the device";
+                EXPECT_EQ(n.pendingFrees, 1u);
+            }
+            ASSERT_TRUE(f.d().reclaim());
+            EXPECT_EQ(calls, 2) << "the range's return did not call the ticket";
+            const Outstanding n = f.d().outstanding();
+            EXPECT_EQ(n.idleBytes + n.stagingBytes + n.spareRanges + n.pendingFrees, 0u);
+            open->release();
         }
 }
 

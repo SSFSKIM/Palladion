@@ -2627,6 +2627,16 @@ public:
         for (const Retired& r : retired_)
             if (takeable(r)) return notePressure();
     }
+    // Under the lock: whether a wait on the device stands, a registered ticket's that does not wake or a frame's
+    // refusal not yet answered (what decide() presses for).
+    bool deviceWaitStands() const {
+        for (const Waiter& w : waiters_)
+            if (w.token.obstacle == needplan::Obstacle::Device && !wakes(w)) return true;
+        if (book_.count())
+            for (const auto& [seq, f] : frames_)
+                if (pressDue(*f)) return true;
+        return false;
+    }
     // A surface back to Free: a marked change on every root (an admission on any root may name it).
     void surfacesFreed() {
         for (BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) x->surfaceFreed();
@@ -5787,10 +5797,11 @@ void DeviceImpl::retire(Retired r) {
     // A speculative range (made by a refused call) goes to its free: kept, it would never come back as the return its
     // pending count waits for (needplan::Pressure::pendingSpec). So does a range an owner lets go at an idle point
     // (no frame in flight, off a frame's path), as it always did: its memory returns to the device, which a wait on
-    // the device may be waiting for. Only its free moved, from the owner's thread to the reclaim step.
+    // the device may be waiting for. Only its free moved, from the owner's thread to the reclaim step. And so does a
+    // range let go while a wait on the device stands, frames in flight or not: its return is what the wait is for.
     const bool idleOwner = role() == Role::Other && framesInFlight_ == 0;
     if (r.alloc.id && !r.alloc.texture && residentKind(r.alloc.kind) && r.entry == kNoTableIndex &&
-        !r.alloc.speculative && !idleOwner) {
+        !r.alloc.speculative && !idleOwner && !deviceWaitStands()) {
         spare_.emplace(std::make_pair(int(r.alloc.kind), r.alloc.bytes), r.alloc);  // reused by its own kind only
     } else {
         retired_.push_back(r);
