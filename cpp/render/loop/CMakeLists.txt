@@ -191,7 +191,7 @@ target_compile_options(pld_loop_output_reference PRIVATE -Wall -Wextra ${_pld_lo
 # table against the reference over every binary32 in [0, 1] (in release; a stride and every threshold's neighbours under
 # the sanitizers).
 pld_test(pld_loop_output_test SOURCES tests/output_test.cpp
-  DEPS pld_loop_outputs pld_loop_fused_outputs pld_loop_output_reference pld_loop_shaders pld_loop_engine pld_motion_composite pld_render_context
+  DEPS pld_loop_outputs pld_loop_fused_outputs pld_loop_output_reference pld_loop_shaders pld_loop_fused_shaders pld_loop_engine pld_motion_composite pld_render_context
        pld_gpu_trace pld_graph_exec_kinds pld_graph_test_kinds Threads::Threads)
 target_include_directories(pld_loop_output_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_output_test PRIVATE ${_pld_loop_prefix_map})

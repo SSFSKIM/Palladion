@@ -3,6 +3,7 @@
 //   csFusedBlocks  NV12 in rows of whole words, `stride` words apart: engine.out.nv12 where the width is a multiple of 4,
 //                  and engine.out.surface's linear plane.
 //   csFusedWords   engine.out.nv12 at any other even width: every texel is composed twice or more.
+// csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
 struct FusedBytesPush {
     uint* bytes;      // the product
     float* tables;
@@ -22,9 +23,7 @@ struct FusedBytesPush {
 [[vk::push_constant]] ConstantBuffer<FusedBytesPush> g;
 #include "fused_picture.slang"
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csFusedRgba8(uint3 t : SV_DispatchThreadID) {
+void fusedRgba8(uint3 t) {
     const uint width = low(g.extent);
     if (t.x >= width || t.y >= high(g.chunk)) return;  // the local row, before the base
     const uint2 xy = uint2(t.x, low(g.chunk) + t.y);
@@ -32,14 +31,28 @@ void csFusedRgba8(uint3 t : SV_DispatchThreadID) {
     g.bytes[xy.y * width + xy.x] = rgba8Word(picture, xy);
 }
 
-[shader("compute")]
-[numthreads(8, 4, 1)]
-void csFusedBlocks(uint3 t : SV_DispatchThreadID) {
+void fusedBlocks(uint3 t) {
     const uint2 e = even();
     if (t.y >= high(g.chunk) || t.x >= (e.x + 3u) / 4u) return;
     const Composed picture = {};
     nv12Block(picture, source(), g.rows, g.bytes, g.stride, e.y * g.stride, low(g.chunk) + t.y, t.x);
 }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFusedRgba8(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
+
+[shader("compute")]
+[numthreads(32, 2, 1)]
+void csFusedRgba32(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
+
+[shader("compute")]
+[numthreads(8, 4, 1)]
+void csFusedBlocks(uint3 t : SV_DispatchThreadID) { fusedBlocks(t); }
+
+[shader("compute")]
+[numthreads(32, 2, 1)]
+void csFusedBlocks32(uint3 t : SV_DispatchThreadID) { fusedBlocks(t); }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

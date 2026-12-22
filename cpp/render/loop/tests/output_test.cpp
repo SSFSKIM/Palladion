@@ -32,6 +32,7 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/composite.h"
+#include "palladion/shaders/pld_loop_fused_shaders.h"
 #include "palladion/shaders/pld_loop_shaders.h"
 
 namespace palladion::render::loop {
@@ -147,14 +148,18 @@ TEST(OutputKinds, ModuleIsPinned) {
 // The record callbacks size their groups from abi's constants: each kernel's own (the module's reflection) must be them,
 // or a kernel of another group size would launch other lanes than the drift test counts.
 TEST(OutputKinds, GroupSizesAreTheKernels) {
-  const auto m = shaders::outputs();
-  ASSERT_TRUE(m);
-  const std::pair<const char*, const U*> kernels[] = {
-      {"csRgba8", abi::kRgba8Group}, {"csRgba32", abi::kWideGroup}, {"csNv12", abi::kNv12Group},
-      {"csPack32", abi::kWideGroup}, {"csPlanes", abi::kPlanesGroup}};
-  for (const auto& [name, group] : kernels) {
-    const auto e = std::ranges::find_if(m->entries, [&](const gpu::ShaderEntry& x) { return x.name == name; });
-    ASSERT_NE(e, m->entries.end()) << name;
+  const auto outputs = shaders::outputs(), bytes = shaders::fused_bytes(), planes = shaders::fused_planes();
+  ASSERT_TRUE(outputs && bytes && planes);
+  const struct { const gpu::ShaderModule* module; const char* name; const U* group; } kernels[] = {
+      {outputs.get(), "csRgba8", abi::kRgba8Group},           {outputs.get(), "csRgba32", abi::kWideGroup},
+      {outputs.get(), "csNv12", abi::kNv12Group},             {outputs.get(), "csPack32", abi::kWideGroup},
+      {outputs.get(), "csPlanes", abi::kPlanesGroup},         {bytes.get(), "csFusedRgba8", abi::kFusedRgba8Group},
+      {bytes.get(), "csFusedRgba32", abi::kFusedWideGroup},   {bytes.get(), "csFusedBlocks", abi::kFusedBlocksGroup},
+      {bytes.get(), "csFusedBlocks32", abi::kFusedWideGroup}, {bytes.get(), "csFusedWords", abi::kFusedWordsGroup},
+      {planes.get(), "csFusedPlanes", abi::kFusedPlanesGroup}};
+  for (const auto& [module, name, group] : kernels) {
+    const auto e = std::ranges::find_if(module->entries, [&](const gpu::ShaderEntry& x) { return x.name == name; });
+    ASSERT_NE(e, module->entries.end()) << name;
     EXPECT_EQ(e->threads[0], group[0]) << name;
     EXPECT_EQ(e->threads[1], group[1]) << name;
     EXPECT_EQ(e->threads[2], 1u) << name;

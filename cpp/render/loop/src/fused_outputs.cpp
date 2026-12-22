@@ -50,6 +50,9 @@ constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 // Rows of whole words: a 4x2 block then composes each of its texels once.
 constexpr bool whole_words(U even_width) { return even_width % 4 == 0; }
 
+// The host byte forms' pipelines after the narrow kernel's. The linear plane is Vulkan's alone and has just its wide one.
+enum : U { kWide = 1, kWords = 2 };
+
 Fragment plan(FusedOutput o, const PlanContext& pc) {
   PassTemplate p;
   p.name = name(o);
@@ -128,9 +131,13 @@ void record(FusedOutput o, RecordContext& c) {
     const abi::FusedBytes p{e->address(c.uses[step::kUses][0]), in.tables, in.samples, in.overlay, rows, extent, chunk,
                             stride, in.flags, in.records, 0, in.ow, in.s, in.edge};
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
-    const auto& group = o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group : words ? abi::kFusedWordsGroup : abi::kFusedBlocksGroup;
+    const bool wide = !words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
+    const auto& group = wide                      ? abi::kFusedWideGroup
+                        : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
+                        : words                   ? abi::kFusedWordsGroup
+                                                  : abi::kFusedBlocksGroup;
     const std::uint64_t threads = o == FusedOutput::Rgba8 ? c.width : words ? nv12_threads(x.width) : groups(x.width, 4);
-    e->dispatch(c.pipelines[words ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
+    e->dispatch(c.pipelines[o == FusedOutput::Linear ? 0 : wide ? kWide : words ? kWords : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
   }
   e->end();
 }
@@ -169,8 +176,15 @@ FusedForm fused_output(FusedOutput o) {
   if (o == FusedOutput::Linear) f.classes = {gpu::DeviceClass::VulkanCore};
   const auto module = o == FusedOutput::Planes ? shaders::fused_planes() : shaders::fused_bytes();
   f.exec.modules = {module};
-  const char* entry = o == FusedOutput::Rgba8 ? "csFusedRgba8" : o == FusedOutput::Planes ? "csFusedPlanes" : "csFusedBlocks";
+  const char* entry = o == FusedOutput::Rgba8    ? "csFusedRgba8"
+                      : o == FusedOutput::Planes ? "csFusedPlanes"
+                      : o == FusedOutput::Linear ? "csFusedBlocks32"
+                                                 : "csFusedBlocks";
   f.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, f.id}};
+  if (o == FusedOutput::Rgba8 || o == FusedOutput::Nv12) {
+    const char* wide = o == FusedOutput::Rgba8 ? "csFusedRgba32" : "csFusedBlocks32";
+    f.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, wide, f.id + ".wide"});
+  }
   if (o == FusedOutput::Nv12) f.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "csFusedWords", f.id + ".words"});
   f.exec.plan = [o](std::span<const NodeShape>, const PlanContext& pc) { return plan(o, pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
