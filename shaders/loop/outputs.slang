@@ -5,6 +5,7 @@
 //   csNv12, csPack32
 //              engine.out.nv12: NV12 of the even extent, luma rows `width` bytes apart, then interleaved CbCr rows, in
 //              whole words (a zero tail where the bytes are not a multiple of 4).
+//              csPack32 also writes engine.out.surface's linear form: the same bytes with rows `pitch` bytes apart.
 //   csPlanes   engine.out.surface: the same NV12 into an encoder surface's two planes (R8 luma, RG8 CbCr at half size).
 // The arithmetic is the present path's, with every rounding pinned so that each byte equals the CPU reference's on every
 // device (the coordinator's gate, 2026-12-22: exact equality, both GPUs): writeFinal's code (shaders/frame/
@@ -113,7 +114,7 @@ struct Nv12Push {
     VideoRows rows;
     uint pair0;      // the chunk: row pairs [pair0, pair0 + pairs)
     uint pairs;
-    uint pad0;
+    uint pitch;      // csPack32: the bytes from one row to the next, a multiple of 4 (csNv12's rows are `width` apart)
     uint pad1;
     DescriptorHandle<Texture2D<float4>> picture;
 };
@@ -169,12 +170,12 @@ void csNv12(uint3 t : SV_DispatchThreadID) {
 }
 
 // For word-aligned rows a 4x2 block owns exactly two luma words and one CbCr word. Code the eight texels
-// once, keeping nv12Chroma's column-first sum. For widths of 2 mod 4, csNv12 still owns the straddling words.
+// once, keeping nv12Chroma's column-first sum. For tight rows of 2 mod 4, csNv12 still owns the straddling words; in
+// padded rows the last block of such a width repeats the last column into the padding.
 [shader("compute")]
 [numthreads(32, 2, 1)]
 void csPack32(uint3 t : SV_DispatchThreadID) {
-    const uint w = gNv12.width;
-    if ((w & 3u) != 0u || t.y >= gNv12.pairs || t.x >= w / 4u) return;
+    if ((gNv12.pitch & 3u) != 0u || t.y >= gNv12.pairs || t.x >= (gNv12.width + 3u) / 4u) return;
     const uint p = gNv12.pair0 + t.y;
     uint top = 0, bottom = 0, uv = 0;
     for (uint i = 0; i < 4; i += 2) {
@@ -186,7 +187,7 @@ void csPack32(uint3 t : SV_DispatchThreadID) {
         bottom |= (lumaCode(gNv12.rows, b) | (lumaCode(gNv12.rows, d) << 8)) << (8u * i);
         uv |= (cc.x | (cc.y << 8)) << (8u * i);
     }
-    const uint stride = w / 4u;
+    const uint stride = gNv12.pitch / 4u;
     gNv12.bytes[2u * p * stride + t.x] = top;
     gNv12.bytes[(2u * p + 1u) * stride + t.x] = bottom;
     gNv12.bytes[(gNv12.height + p) * stride + t.x] = uv;
