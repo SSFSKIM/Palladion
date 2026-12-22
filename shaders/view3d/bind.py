@@ -61,7 +61,7 @@ import palladion.gpu.bump;
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
-    build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
+    build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front) || gScene.doubleSided >> 8 == 1u) return;\n    int2 p =")
     cards = read("card_build")
     def variants(name, text):
         emit(f"view_{name}", text)
@@ -83,15 +83,21 @@ import palladion.gpu.bump;
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
     emit("request_count", (here / "request_count.slang").read_text())
     abuf = '#ifdef VIEW_REQUESTED_LINKS\n#include "request_count.slang"\n#endif\n' + abuf
-    abuf = replace(abuf, "    uint idx = takeNode(gScene.step.size.z);", """#ifdef VIEW_REQUESTED_LINKS
+    abuf = replace(abuf, "    uint idx = takeNode(gScene.step.size.z);", """
+    const uint probe = gScene.doubleSided >> 8;
+    if (probe == 6u) { gBuild.heads[gScene.step.size.x * gScene.step.size.y + uint(p.y) * gScene.step.size.x + uint(p.x)].add(1u); return; }
+#ifdef VIEW_REQUESTED_LINKS
+    if (probe != 4u) {
     uint pixels = gScene.step.size.x * gScene.step.size.y;
     countRequest(gBuild.heads + pixels, uint(p.y) * gScene.step.size.x + uint(p.x));
+    }
 #endif
-    uint idx = takeNode();""")
+    uint idx = takeNode(uint(p.y) * gScene.step.size.x + uint(p.x));""")
     abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """uint prev = gBuild.heads[cell].exchange(idx);
 #ifdef VIEW_COUNT_LINKS
-    gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
-#endif""")
+    if (probe != 4u) gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
+#endif
+    if (probe == 5u) { gBuild.nodes[8u * (idx - 1u)] = prev; gBuild.nodes[8u * (idx - 1u) + 7u] = 0u; return; }""")
     emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")

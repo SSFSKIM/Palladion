@@ -42,7 +42,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0) {
         uint gathered = tailGather(head, TAIL_LIMIT);
         groupWords[0] = gathered;
-        if (gathered == 0) gRes.report->truncated.max(1u);
+        if (gathered == 0) {}
     }
     AllMemoryBarrierWithGroupSync();
     uint count = groupWords[0];

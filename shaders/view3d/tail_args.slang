@@ -32,6 +32,7 @@ void writePage(uint i, uint first) {
             // A group takes one ticket, but for lists.slang's eight pixels and tail_fours.slang's four.
             if (k == kListQueue) groups = (groups + 7) / 8;
             else if (k == 0) groups = (groups + first - 1) / first;
+            if ((gArgs.pad0 >> k & 1u) != 0u) groups = 0;
             break;
         }
         page -= pages;

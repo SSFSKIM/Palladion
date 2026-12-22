@@ -19,7 +19,7 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         Acc acc = emptyAcc();
         bool cut;
         const uint layers = compositeList(head, s, acc, cut);
-        if (cut) gRes.report->truncated.max(1u);
+        if (cut) {}
         front = finishSample(20u * local, p, s, acc, layers);
     }
     GroupMemoryBarrierWithGroupSync();

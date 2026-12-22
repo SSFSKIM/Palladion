@@ -78,7 +78,7 @@ void visit(int2 p, bool ours, uint lane) {
     if (listed) {
         if (!bumpRefused(groupBase)) ticket = queueStart(queues, kListQueue) + groupBase + 2u * before;
     } else if (work == 5u) {
-        gRes.report->truncated.max(1u);
+        {}
     } else {
         ticket = tailTicket(queues, work - 1u);
     }

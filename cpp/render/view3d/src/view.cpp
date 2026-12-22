@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "palladion/render/view3d/view.h"
 
 #include <algorithm>
@@ -145,6 +146,7 @@ struct SampleReport {
   U layers, truncated;
 };
 static_assert(sizeof(SampleReport) == 24);
+U probe_of(const char* n) { const char* v = std::getenv(n); return v ? U(std::atoi(v)) : 0; }
 struct alignas(16) TailArgs {
   Bytes queues, args;
   tail::Counts quantum;
@@ -554,7 +556,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
   const U k = c.nodes.front()->params[2].u;
   for (U draw : draws) {
     push.draw = draw;
-    push.double_sided = v.double_sided[draw];
+    push.double_sided = v.double_sided[draw] | probe_of("PQ_FILL") << 8;
     if (const auto* s = v.surface(draw)) {
       const auto streams = e.address(c.uses[use[std::size_t(s - v.surfaces.data())]][0]);
       const U step = std::min(k, s->layout.steps - 1);
@@ -612,7 +614,7 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Th
     const U groups = std::min((count + 31) / 32, group_limit(c.sizes));
     const auto q = pages(c.sizes);
     const TailArgs push{addr(0) + offsetof(Report, queues), addr(1), q.deep.quantum,
-                        U(c.chunk.begin), count, requested ? addr(0) : 0, groups * 32, q.lists.quantum, {}};
+                        U(c.chunk.begin), count, requested ? addr(0) : 0, groups * 32, q.lists.quantum, {probe_of("PQ_SKIP"), 0}};
     e->dispatch(c.pipelines[MakeArguments], &push, sizeof push, groups);
     e->end();
     return;
