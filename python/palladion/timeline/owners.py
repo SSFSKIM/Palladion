@@ -416,9 +416,10 @@ class SequentialSlots:
         previous = h if prior is None else prior.view
         pose = self.state.state(previous)
         data.update(_style=dict(pose._style), _background=dict(pose._background))
-        if id(previous) in self.state.unknown:
-            self.state.unknown[id(result)] = self.state.unknown[id(previous)]
-            self.state.pinned.append(result)
+        for marks in (self.state.unknown, self.state.item_unknown):
+            if id(previous) in marks:
+                marks[id(result)] = marks[id(previous)]
+                self.state.pinned.append(result)
         self.views[id(h)] = _Projection(version, h, result, aliases)
         return result
 

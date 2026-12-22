@@ -468,6 +468,8 @@ READS = {
     "a turn": lambda s, w: s.play(P.Rotate(w[1], P.PI / 2)),
     "a part": lambda s, w: s.play(w[1][0].animate.shift(P.UP)),
     "the whole": lambda s, w: s.play(w.animate.scale(1.4)),
+    "a neighbour's morph": lambda s, w: s.play(P.Transform(w[0], P.MathTex("a+c", font_size=60).move_to(w[0]))),
+    "a neighbour replaced": lambda s, w: s.play(P.ReplacementTransform(w[0], P.Circle(.3).move_to(w[0]))),
     "both": lambda s, w: (s.play(w[2].animate.scale(2)), s.play(w.animate.shift(P.UP)), s.play(w[1].animate.scale(.5))),
 }
 

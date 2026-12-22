@@ -341,6 +341,9 @@ class ScriptState:
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
+        # id(layout container) -> why an item's is not. Its other items keep their slots, so
+        # only a read of the container itself is refused for it.
+        self.item_unknown: dict[int, _Unknown] = {}
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.plays = 0  # the plays applied
@@ -482,17 +485,31 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         mark = _Unknown(item, why, reads, remedy)
-        for real in reachable([h]) + _owners_above(h):
+        for real in reachable([h]):
             self._mark(real, mark)
+        self._mark_above(h, mark)
 
-    def _mark(self, real, mark: _Unknown) -> None:
-        cur = self.unknown.get(id(real))
+    def _mark(self, real, mark: _Unknown, marks=None) -> None:
+        marks = self.unknown if marks is None else marks
+        cur = marks.get(id(real))
         if cur is None or (cur.reads is not None and mark.reads is None):
-            self.unknown[id(real)] = mark
+            marks[id(real)] = mark
         elif cur.reads is not None and (cur.fields or not mark.reads <= cur.reads):
             cause = mark if cur.fields else cur
-            self.unknown[id(real)] = _Unknown(cause.item, cause.why, cur.reads | mark.reads, cause.remedy)
+            marks[id(real)] = _Unknown(cause.item, cause.why, cur.reads | mark.reads, cause.remedy)
         self.pinned.append(real)
+
+    def _mark_above(self, h, mark: _Unknown) -> None:
+        for owner in _owners_above(h):
+            self._mark(owner, mark, self.item_unknown if getattr(owner, "LAYS_OUT", False) else None)
+
+    def _marks(self, family):
+        """Each object a read of `family` depends on that is not known here, with why."""
+        within = {id(x) for x in family}
+        for x in _contributors(family):
+            for marks in (self.unknown, self.item_unknown) if id(x) in within else (self.unknown,):
+                if (mark := marks.get(id(x))) is not None:
+                    yield x, mark
 
     # -- a play ------------------------------------------------------------------------
     def _slots(self, play, leaves) -> None:
@@ -538,7 +555,7 @@ class ScriptState:
                 for h in (source, target):
                     for ref in h._parents.values():
                         if (parent := ref()) is not None:
-                            self._mark(parent, mark)
+                            self._mark(parent, mark, self.item_unknown if getattr(parent, "LAYS_OUT", False) else None)
         if not self._replacements:
             return
         for leaf in leaves:
@@ -579,8 +596,8 @@ class ScriptState:
             mark = _Unknown(leaf.item, "moves a part of an external equation that is not compiled yet",
                             remedy="Bind the equation with scene.materialize_tex(eq) before this play. ")
             for h in reach:
-                for real in (h, *_owners_above(h)):
-                    self._mark(real, mark)
+                self._mark(h, mark)
+                self._mark_above(h, mark)
         if leaves and not compiled:
             self._answers.clear()
             return
@@ -1020,14 +1037,12 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            family = reachable([h]) + _owners_above(h)
+            family = reachable([h])
         except ValueError:
             family = []
-        for x in family:
-            mark = self.unknown.get(id(x))
-            if mark is not None:
-                return (f"an earlier play left unknown (the {_written(mark.item)} at "
-                        f"{_where(getattr(mark.item, 'site', None))}), and its end is not known here either")
+        for _, mark in self._marks(family):
+            return (f"an earlier play left unknown (the {_written(mark.item)} at "
+                    f"{_where(getattr(mark.item, 'site', None))}), and its end is not known here either")
         return ""
 
     def _marked(self, h, *, whole, operand=False) -> bool:
@@ -1038,10 +1053,9 @@ class ScriptState:
             family = reachable([h])
         except ValueError:
             return True
+        if any(whole or mark.fields is None for _, mark in self._marks(family)):
+            return True
         for x in _contributors(family):
-            mark = self.unknown.get(id(x))
-            if mark is not None and (whole or mark.fields is None):
-                return True
             if operand and (id(x) in self.updated or _carries_updater(x) is not None):
                 return True
         return False
@@ -1120,8 +1134,9 @@ class ScriptState:
             worn = copy_placed(at_start, {}, family=_shadow_family(at_start))
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
-        for real in reachable([source])[1:] + _owners_above(source):
+        for real in reachable([source])[1:]:
             self._mark(real, mark)
+        self._mark_above(source, mark)
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         self.memo[id(source)] = worn
@@ -1178,14 +1193,13 @@ class ScriptState:
         partly = False  # a mark that leaves this read answered: the answer is not kept for another read
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
+        for x, mark in self._marks(family):
+            if mark.refuses(name, h, x):
+                _refuse_unknown(h, name, x, mark)
+            partly = True
         for x in _contributors(family):
             placed = placed or self.shadowed(x)
             taken = taken or "_taken_by" in vars(x)
-            mark = self.unknown.get(id(x))
-            if mark is not None:
-                if mark.refuses(name, h, x):
-                    _refuse_unknown(h, name, x, mark)
-                partly = True
             got = self.updated.get(id(x))
             if got is not None and self.plays > got:
                 _refuse_updated(h, name, x, None)
