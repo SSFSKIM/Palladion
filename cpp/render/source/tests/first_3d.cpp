@@ -128,8 +128,8 @@ void run(gpu::Device& d, loop::EngineJob job, std::uint64_t room, const media::V
   require(engine.holding().holds == 0 && engine.holding().described == 0, "leaked holds or descriptions");
 }
 
-// Same output ABI, sizing, recording and dispatch cuts as the real kind.
-// The loop's writeFinal control changes only the final sRGB arithmetic.
+// Same ABI, sizing and cuts as the real kind. The control has only one pipeline, with 8x8 groups,
+// independent of which output pipeline and group dimensions production selects on this device.
 void register_old_encode(graph::Registry& registry) {
   loop::register_output_forms(registry);
   auto output = loop::output_implementation_of(graph::OutputKind::Rgba8);
@@ -137,6 +137,14 @@ void register_old_encode(graph::Registry& registry) {
   auto module = loop::present::present();
   output.exec.modules = {module};
   output.exec.pipelines = {gpu::ComputePipelineDesc{module, "csWriteFinal", output.id}};
+  output.exec.record = [](graph::RecordContext& c) {
+    auto* e = c.open();
+    if (!e) return;
+    const loop::abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin),
+                             U(c.chunk.end - c.chunk.begin), e->handle(c.uses[0][0])};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (p.rows + 7) / 8);
+    e->end();
+  };
   std::string why;
   require(registry.add_implementation(output, &why), why);
   for (auto cls : output.classes) require(registry.prefer(output.kind, cls, {output.id}, &why), why);
