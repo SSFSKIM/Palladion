@@ -13,8 +13,10 @@ add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m 
 add_executable(pld-first-3d tests/first_3d.cpp)
 target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_loop_engine pld_loop_outputs
   pld_loop_sinks pld_view3d pld_gpu_trace pld_motion_reference pld_loop_present_shaders)
-add_executable(pld-source-legacy tests/legacy.cpp)
-target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media)
+add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
+target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
+# driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
+set_target_properties(pld-source-legacy PROPERTIES ENABLE_EXPORTS ON)
 foreach(target pld-first-3d pld-source-legacy)
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

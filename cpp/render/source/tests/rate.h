@@ -1,7 +1,11 @@
 // Common end of both raw sinks. Copy to pre-touched memory during
 // delivery; digest the complete ordered stream only after the interval.
+// A whole video does not fit in memory: with `ring`, keep only that many
+// frames. A verify run then digests every frame as it arrives. A timed one
+// samples a few KiB of each, and digests what is left once the clock stops.
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -30,12 +34,14 @@ class Capture {
   }
 
  public:
-  Capture(std::uint32_t count, std::uint32_t width, std::uint32_t height, bool measure)
-      : width_(width), height_(height), measure_(measure), times_(count) {
-    if (!count || !width || !height || std::uint64_t(width) * height > bytes_.max_size() / 4 / count)
+  Capture(std::uint32_t count, std::uint32_t width, std::uint32_t height, bool measure, std::uint32_t ring = 0)
+      : width_(width), height_(height), measure_(measure), ring_(ring && ring < count),
+        kept_(ring_ ? ring : count), times_(count) {
+    if (!count || !width || !height || std::uint64_t(width) * height > bytes_.max_size() / 4 / kept_)
       throw std::invalid_argument("bad capture size");
     stride_ = std::size_t(width) * height * 4;
-    bytes_.resize(stride_ * count);
+    bytes_.resize(stride_ * kept_);
+    if (ring_ && !measure_) frames_.reserve(count * sizeof(ir::Hash::bytes));
   }
 
   void start() {
@@ -45,7 +51,15 @@ class Capture {
   }
   bool deliver(std::uint64_t pos, std::span<const std::uint8_t> bytes) noexcept {
     if (pos != next_ || pos >= times_.size() || bytes.size() != stride_) return false;
-    std::memcpy(bytes_.data() + pos * stride_, bytes.data(), stride_);
+    auto* frame = bytes_.data() + pos % kept_ * stride_;
+    std::memcpy(frame, bytes.data(), stride_);
+    if (ring_) {
+      sample(frame, pos);
+      if (!measure_) {
+        const auto hash = ir::blake3({frame, stride_});
+        frames_.insert(frames_.end(), hash.bytes.begin(), hash.bytes.end());
+      }
+    }
     if (measure_) times_[pos] = elapsed();
     ++next_;
     return true;
@@ -61,7 +75,7 @@ class Capture {
   }
   void write(const std::filesystem::path& path, std::string_view mode, std::string_view arm,
              std::string_view package, const std::string& adapter, std::uint32_t slots,
-             std::uint32_t workers, std::uint64_t gpuNs, std::uint32_t retries) const {
+             std::uint32_t workers, std::uint64_t gpuNs, std::uint32_t retries, std::string_view extra = {}) const {
     if (next_ != times_.size() || measure_ != (mode != "verify") || (mode == "profile") != (gpuNs != 0))
       throw std::runtime_error("incomplete measurement");
     if (std::filesystem::exists(std::filesystem::symlink_status(path)))
@@ -72,17 +86,47 @@ class Capture {
     f << "{\"mode\":" << std::quoted(mode) << ",\"arm\":" << std::quoted(arm)
       << ",\"package\":" << std::quoted(package) << ",\"adapter\":" << std::quoted(adapter)
       << ",\"slots\":" << slots << ",\"workers\":" << workers << ",\"width\":" << width_
-      << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << ir::blake3(bytes_).hex()
+      << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << digest()
       << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"gpu_ns\":" << gpuNs
-      << ",\"retries\":" << retries << ",\"delivered_ns\":[";
+      << ",\"retries\":" << retries;
+    if (ring_) f << ",\"kept\":" << kept_ << ",\"tail\":\"" << tail() << "\",\"sampled\":\"" << sampled_ << '"';
+    f << extra << ",\"delivered_ns\":[";
     for (std::size_t i = 0; i < next_; ++i) f << (i ? "," : "") << times_[i];
     f << "]}\n";
     f.close();
   }
 
  private:
+  // 512 words spread over the frame, starting elsewhere in each one.
+  void sample(const std::uint8_t* frame, std::uint64_t pos) noexcept {
+    constexpr std::size_t kWords = 512;
+    const std::size_t words = stride_ / 8, step = std::max<std::size_t>(1, words / kWords);
+    for (std::size_t i = pos * 7 % step; i < words; i += step) {
+      std::uint64_t word;
+      std::memcpy(&word, frame + i * 8, 8);
+      sampled_ = (sampled_ ^ word) * 0x100000001b3ull;
+      sampled_ ^= sampled_ >> 29;
+    }
+  }
+  // The whole stream's digest, or nothing for a timed run that kept a tail.
+  std::string digest() const {
+    if (!ring_) return ir::blake3(bytes_).hex();
+    return measure_ ? std::string() : ir::blake3(frames_).hex();
+  }
+  std::string tail() const {
+    std::vector<std::uint8_t> hashes;
+    for (std::size_t pos = next_ - kept_; pos < next_; ++pos) {
+      const auto hash = ir::blake3({bytes_.data() + pos % kept_ * stride_, stride_});
+      hashes.insert(hashes.end(), hash.bytes.begin(), hash.bytes.end());
+    }
+    return ir::blake3(hashes).hex();
+  }
+
   std::uint32_t width_, height_;
-  bool measure_;
+  bool measure_, ring_;
+  std::uint32_t kept_;
+  std::uint64_t sampled_ = 0xcbf29ce484222325ull;
+  std::vector<std::uint8_t> frames_;  // each frame's digest, in order (ring, verify)
   std::size_t stride_ = 0, next_ = 0;
   std::vector<std::uint64_t> times_;
   std::vector<std::uint8_t> bytes_;
