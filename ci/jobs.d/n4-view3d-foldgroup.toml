@@ -1,0 +1,22 @@
+# On demand. The members of the composite's identity group on W-3d: equal words, then their times. Keep the same
+# machine for both.
+[[job]]
+name = "n4-view3d-foldgroup-build"
+hosts = ["mac", "l4"]
+run = 'cmake --preset release && cmake --build --preset release --target pld-view3d-foldgroup ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}'
+timeout = 30
+
+[[job]]
+name = "n4-view3d-foldgroup"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-foldgroup-build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-foldgroup "$PALLADION_ARTIFACTS" foldgroup'
+timeout = 25
+
+[[job]]
+name = "n4-view3d-foldgroup-time"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-foldgroup"]
+timed = true
+run = 'tools/measure --quiet-gpu bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-foldgroup "$PALLADION_ARTIFACTS" foldgroup-time'
+timeout = 25
