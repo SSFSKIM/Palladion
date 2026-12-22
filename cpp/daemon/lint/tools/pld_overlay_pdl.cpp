@@ -6,9 +6,8 @@
 //                   [--shutter-steps K] [--stroke-tolerance PX] [--json FILE]
 //
 // --size is the output the frame is compared at (a render's frames.json gives it);
-// --shutter-angle and --shutter-steps are the render's own options and draw what they draw there (neither: no
-// blur). --json writes what was
-// converted: the package hash, frame, scale, background and counts.
+// --shutter-angle and --shutter-steps are the render's own options, and take what they draw there (neither: no
+// blur). --json writes what was converted: the package hash, frame, scale, background and counts.
 //
 // Exit status: 0 written; 1 the package, the frame or the conversion was refused (the message
 // names why); 2 a usage error.
