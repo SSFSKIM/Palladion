@@ -69,9 +69,11 @@ ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
 /// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
-/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices.
+/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices; and with
+/// `order`, the read graph it made, as below.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr);
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr,
+                          std::optional<ReadGraph>* order = nullptr);
 /// The same, keeping in `through` the graph's facts through reads it computed
 /// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
 /// package has no composition or fails before they are computed. With `order`, the read graph it

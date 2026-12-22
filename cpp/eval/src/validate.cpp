@@ -1754,9 +1754,11 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources, std::vector<std::uint32_t>* deferred) {
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred,
+                          std::optional<ReadGraph>* order) {
   if (deferred) deferred->clear();
-  return validate_expressions(pkg, diagnostics, schema_plan(), nullptr, &resources, deferred);
+  if (order) order->reset();
+  return validate_expressions(pkg, diagnostics, schema_plan(), nullptr, &resources, deferred, order);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,

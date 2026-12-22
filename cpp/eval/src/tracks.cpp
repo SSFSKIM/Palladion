@@ -32,7 +32,7 @@ class Resolver {
       : pkg_(pkg), comp_(*pkg.composition()), solved_(solved), d_(d),
         grid_(pkg.frame_rate()->num(), pkg.frame_rate()->den()), equal_(comp_) {}
 
-  std::optional<std::vector<Predecessor>> run();
+  std::optional<std::vector<Predecessor>> run(std::optional<ReadGraph> order);
   bool check_structure();
   /// The external StepClips and the heartbeat, as a whole (check_structure).
   bool external_whole(bool traced_steps,
@@ -570,7 +570,7 @@ void Resolver::springs_from_steps(std::span<const Predecessor> resolved) {
   }
 }
 
-std::optional<std::vector<Predecessor>> Resolver::run() {
+std::optional<std::vector<Predecessor>> Resolver::run(std::optional<ReadGraph> order) {
   // The shape stage 2 checked (check_tracks): rechecked so a direct call is safe; it
   // adds nothing for a package that passed.
   if (!check_structure()) return std::nullopt;
@@ -602,7 +602,7 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
   springs_from_steps(out);
   if (d_.items().size() != before) return std::nullopt;
   // Captures (C3 AD7): computations that need one another at one instant.
-  if (!check_captures(pkg_, solved_, out, d_)) return std::nullopt;
+  if (!check_captures(pkg_, solved_, out, d_, std::move(order))) return std::nullopt;
   return out;
 }
 
@@ -615,9 +615,9 @@ bool check_tracks(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 
 std::optional<std::vector<Predecessor>> resolve_tracks(const schema::ScenePackage& package,
                                                        std::span<const schema::SolvedInterval> solved,
-                                                       ir::Diagnostics& diagnostics) {
+                                                       ir::Diagnostics& diagnostics, std::optional<ReadGraph> order) {
   if (!package.composition()) return std::vector<Predecessor>{};
-  return Resolver(package, solved, diagnostics).run();
+  return Resolver(package, solved, diagnostics).run(std::move(order));
 }
 
 }  // namespace palladion::eval
