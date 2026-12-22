@@ -332,6 +332,29 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(recycled, 8u) << declined;
 }
 
+// A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
+// the other pipelines are shared.
+TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  p.camera();
+  p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0) * p.b.param(1));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const SceneWorkers curved(scene::OpenedScene::open(std::move(package->file), diag));
+  const auto plain = add_kernels(*registry, workers->formulas), own = add_kernels(*registry, curved.formulas);
+  EXPECT_THROW(make_preset("master-1080p", *registry, *device), std::runtime_error);
+  const auto one = make_preset("master-1080p", *plain, *device), other = make_preset("master-1080p", *own, *device);
+  EXPECT_EQ(one->key, other->key);
+  EXPECT_EQ(other->group(graph::kExprSurface), exprnodes::kKernelGroup);
+  EXPECT_EQ(plain->content_hash(), add_kernels(*registry, std::make_shared<const exprnodes::Package>())->content_hash());
+  const auto shared = warm_pipelines(*plain, *device), more = warm_pipelines(*own, *device, shared.get());
+  EXPECT_GT(more->created(), 0u);
+  EXPECT_EQ(more->size(), shared->size() - shared->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->created());
+}
+
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);
