@@ -21,6 +21,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
@@ -300,11 +301,13 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const auto box = frame.middle_bounds();
   out.active = arm.bounded ? double(frame.active()) * 64 / (double(width) * height) : 1;
   out.box = double(box.x1 - box.x0) * (box.y1 - box.y0) / (double(width) * height);
+  regions::ProducerCounts work;
   auto a = testing::serial_admit(d, u.reservation);
   ASSERT_TRUE(a.frame) << a.what;
   ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
   {
     auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
+    const regions::CounterScope scope(&work);
     ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
     std::vector<gpu::SegmentRef> refs;
     for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
@@ -340,6 +343,16 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
       ASSERT_TRUE(t && *t && *t != gpu::kTimestampNotYet && *t >= last);
       if (i) out.passes.push_back({stamps[i - 1].second, *t - last}), out.span += *t - last;
       last = *t;
+    }
+  }
+  if (arm.bounded) {  // the views that are not granted resolve whole
+    const A pixels = A(width) * height, whole = arm.views > 1 ? 1 : 2, area = A(box.x1 - box.x0) * (box.y1 - box.y0);
+    const A resolved = (work.view_resolve_pixels - whole * pixels) / (8 - whole);
+    if (arm.tiles) {  // a tile across two chunks counts in both
+      ASSERT_GE(resolved, A(frame.active()) * 64);
+      ASSERT_LT(resolved, area);
+    } else {
+      ASSERT_EQ(resolved, area);
     }
   }
   a.frame->release();

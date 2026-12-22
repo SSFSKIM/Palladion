@@ -80,13 +80,15 @@ void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     resolveGroup(gid.xy + uint2(gRes.firstRow >> 16, gRes.firstRow & 0xffffu), lane, gRes.width);
 }
 
-// Only the tiles that the reader visits, eight groups each: their indices follow the step's record.
+// Only the tiles that the reader visits, eight groups each and two tiles to a row of groups: their indices follow the step's record. firstRow is the first
+// one's place in that list, width the chunk's first row and its end.
 [shader("compute")]
 [numthreads(32, 1, 1)]
 void csTiles(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint width = gRes.width, across = (width + 7) / 8, tile = ((uint*)(gRes.step + 1))[gid.y];
-    const uint2 group = uint2(tile % across, tile / across * 8 + gid.x);
-    resolveGroup(group, lane, group.y < gScene.step[0].size.y ? width : 0);
+    const uint width = gScene.step[0].size.x, across = (width + 7) / 8;
+    const uint tile = ((uint*)(gRes.step + 1))[gRes.firstRow + 2 * gid.y + gid.x / 8];
+    const uint2 group = uint2(tile % across, tile / across * 8 + gid.x % 8);
+    resolveGroup(group, lane, group.y >= (gRes.width & 0xffffu) && group.y < gRes.width >> 16 ? width : 0);
 }
 
 // Same chunk and cost, one dispatch. Only small group limits need

@@ -359,7 +359,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists) {
     return s;
   }
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
-  s.slots = {sizeof(StepUniforms) + visited(c.frame).size_bytes(), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
+  s.slots = {sizeof(StepUniforms) + (visited(c.frame).size() + 1) * sizeof(U), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              report, report, report, 0, 0, 0};
   auto finish = [&](U limit) {
@@ -438,6 +438,8 @@ void prepare_step(const CpuContext& c, bool lists) {
   }
   if (const auto tiles = visited(c.frame); !tiles.empty()) {
     std::memcpy(c.stream[Step].data() + sizeof(StepUniforms), tiles.data(), tiles.size_bytes());
+    const U none = ~0u;  // two tiles go in a row of groups, and the last may be one
+    std::memcpy(c.stream[Step].data() + sizeof(StepUniforms) + tiles.size_bytes(), &none, sizeof none);
     written += tiles.size_bytes();
   }
   put(Draws, std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
@@ -571,14 +573,19 @@ void record(RecordContext& c, bool requested, bool lists) {
       }
       const auto tiles = visited(c.frame);
       const auto middle = regions::FrameContext::from(c.frame).middle_bounds();
-      const bool listed = !tiles.empty() && tiles.size() <= limit && restricted && !none && !limited && !c.chunk.begin &&
-                          c.chunk.end == c.height && need.x == middle.x0 && need.y == middle.y0 &&
-                          need.width == middle.x1 - middle.x0 && need.height == middle.y1 - middle.y0;
-      if (counts && !none) counts->view_resolve_pixels += listed ? tiles.size() * 64 : Bytes(x1 - x0) * 8 * (y1 - y0);
+      // The chunk's rows of them: the list ascends.
+      const U across = (c.width + 7) / 8;
+      const auto from = std::ranges::lower_bound(tiles, U(c.chunk.begin) / 8 * across);
+      const auto to = std::ranges::lower_bound(tiles, (U(c.chunk.end) + 7) / 8 * across);
+      const U count = U(to - from);
+      const bool listed = !tiles.empty() && count <= 2 * limit && restricted && !none && !limited && need.x == middle.x0 &&
+                          need.y == middle.y0 && need.width == middle.x1 - middle.x0 && need.height == middle.y1 - middle.y0;
+      if (counts && !none) counts->view_resolve_pixels += listed ? Bytes(count) * 64 : Bytes(x1 - x0) * 8 * (y1 - y0);
       const U pipeline = listed ? (lists ? U(TileResolve) : 3u) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       if (listed) {
-        push.first_row = 0;
-        e->dispatch(c.pipelines[pipeline], &push, sizeof push, 8, U(tiles.size()));
+        push.first_row = count ? U(from - tiles.begin()) : 0;  // none in this chunk: one tile that it leaves alone
+        push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
+        e->dispatch(c.pipelines[pipeline], &push, sizeof push, 16, std::max(1u, (count + 1) / 2));
         e->end();
         return;
       }
