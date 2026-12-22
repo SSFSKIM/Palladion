@@ -1108,7 +1108,7 @@ TEST(SceneGenerators, ThePerNodeGateKeysNoPathThatNeverRepeatsAndKeepsOneThatDoe
     std::vector<ir::Hash> out;
     for (const std::int64_t f : frames) {
       ir::Diagnostics x;
-      const auto desc = w.describe(f, 1, x);
+      const auto desc = w.describe(f, {1}, x);
       EXPECT_TRUE(desc) << messages(x);
       out.push_back(desc ? desc->digest : ir::Hash{});
     }
@@ -1162,7 +1162,7 @@ TEST(SceneGenerators, APathThatStopsMovingKeepsItsNarrowingWhileItsPaintChanges)
     Worker off(o, off_options), gated(o), always(o, gate_off);
     for (std::int64_t f = 0; f < o->duration(); ++f) {
       ir::Diagnostics x;
-      const auto a = off.describe(f, 1, x), g = gated.describe(f, 1, x), w = always.describe(f, 1, x);
+      const auto a = off.describe(f, {1}, x), g = gated.describe(f, {1}, x), w = always.describe(f, {1}, x);
       ASSERT_TRUE(a && g && w) << messages(x);
       want.push_back(a->digest), with.push_back(g->digest), asked.push_back(w->digest);
     }
