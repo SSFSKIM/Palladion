@@ -99,6 +99,7 @@ def _arrow_tip(cls):
 SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
     "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
+    "TracedPath": lambda cls: cls(_path()),
     "MathTex": lambda cls: cls("x"),
     "TransformMatchingTex": lambda cls: cls(palladion.MathTex("x"), palladion.MathTex("2x")),
     "SingleStringMathTex": lambda cls: cls("x"),

@@ -823,7 +823,7 @@ class StepTrail(_Path2D):
     written and gives `keep` in its place: a count in frames from a duration in seconds.
 
     The holder's `prop` has 2 or more components and only step clips; the holder may be a child
-    of the trail (a hidden Tracker, as `palladion.plot.trail` makes). Not built for a trail yet,
+    of the trail (a hidden Tracker, as `TracedPath` makes: `timeline/trails.py`). Not built for a trail yet,
     and refused at build: a trim, a dash or a warp of it, a morph from or to it, and a step or
     spring that reads its geometry or box."""
 

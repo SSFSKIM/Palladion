@@ -359,6 +359,14 @@ def test_what_a_trail_cannot_do_names_what_to_write(change, match) -> None:
         s.to_wire()
 
 
+def test_a_line_that_would_keep_no_segment_is_refused() -> None:
+    s, dot, trail = start(dissipating_time=0.01)
+    s.add(trail, dot)
+    s.play(dot.animate.shift(P.UP))
+    with pytest.raises(trails.TraceRefused, match="keeps no segment at 30 fps"):
+        s.to_wire()
+
+
 def test_a_group_with_a_morphed_shape_names_the_changes_it_can_make(film) -> None:
     def scene(change):
         s, dot, trail = start()
