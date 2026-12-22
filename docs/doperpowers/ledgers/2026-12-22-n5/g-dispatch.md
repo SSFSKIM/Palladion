@@ -31,6 +31,10 @@ memory), 1080p / 4K:
   there. It is a check on overhead, not the target to tune for.
 - On the Mac the fresh path is P's CPU coverage plus the G.1 composite.
   Tune the pair, by whole-frame time.
+- **Time G.2 on illustration first.** It is the only one of the four videos
+  the CPU half holds back: 250 fps on the L4 at 1080p with 16 threads, where
+  recap gets 7,100 ([times](#what-r-would-keep-and-how-it-finds-it)). The
+  maths videos then check that G.2 is not slower there than P + G.1.
 
 ### What bounds the fine pass, and what could be saved
 
@@ -344,7 +348,26 @@ frame, 1080p. A busy tile has an entry; there are 8,160 tiles:
 | projectile 1474, median / 2628, p90 | 790 / 1,368 | 93% / 97% |
 | illustration 173, median | 4,641 | 13% |
 
-Also not times. `n5-cpu-pairs` on the mini gives the time, and decides R.
+The advisor's times on the L4 at `431f578a6` on 2026-12-22: one CPU thread,
+1080p, whole step without → with kept draws and tiles, median of 15 laps:
+
+| | Median frame | p90 frame |
+|---|---|---|
+| linearity | 1.28 → 0.27 ms | 3.62 → 0.10 ms |
+| projectile | 6.51 → 0.41 ms | 11.09 → 0.52 ms |
+| recap | 8.01 → 0.68 ms | 12.94 → 1.40 ms |
+| illustration | 47.8 → 48.5 ms | |
+
+So the CPU half's reuse stands on the L4; `n5-cpu-pairs` on the mini decides
+the Mac's default. Tile work is 39 of illustration's 48 ms, and few of its
+tiles repeat, so only G.2 lifts that video.
+
+**G.2 may choose by frame, not by render.** P and the GPU both equal F's
+oracle exactly, so mixing them inside one video keeps same-host identity.
+The signal is the share of tile work P already holds. Two things to settle:
+the crossover has to be measured, and a frame the GPU draws leaves P's store
+without that frame's tiles, so the next CPU frame can miss. Time sequences of
+frames for this, not single pairs.
 
 ## Stroke outlines that stay on the GPU
 
