@@ -11,6 +11,7 @@
 #include <iterator>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <vector>
 
 #include <fcntl.h>
@@ -45,7 +46,8 @@ struct Plan {
   media::Rate rate;
   std::uint64_t frames = 0;
   std::int64_t length = 0;
-  std::vector<media::Stem> stems;
+  std::vector<media::Stem> stems;    // the music's last
+  std::size_t music = 0;
   std::vector<std::string> digests;  // of the stems' files, in hex
   std::vector<media::Utterance> utterances;
   std::size_t narrations = 0;
@@ -223,6 +225,7 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     if (!resolve(o.blobs, m.blob, s.name, &s.file)) return std::nullopt;
     p.digests.push_back(m.blob);
     p.stems.push_back(std::move(s));
+    ++p.music;
   }
   return p;
 }
@@ -300,6 +303,7 @@ struct Sound {
   std::uint64_t samples = 0;
   double loudness = -1e9, loudness_in = -1e9, gain_db = 0, limited_db = 0;
   bool kept = false;  // an earlier run's
+  std::vector<double> music;  // seconds each piece of music plays
   double seconds = 0;
 };
 
@@ -330,6 +334,15 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
     m.loudness = o.loudness;
     media::Mix mix;
     if (!media::mix(plan.stems, plan.length, m, &mix, error)) return false;
+    std::string music;
+    for (std::size_t i = plan.stems.size() - plan.music; i < plan.stems.size(); ++i) {
+      const media::Stem& s = plan.stems[i];
+      if (mix.played[i] == 0) {
+        *error = s.name + ": its offset, " + number(double(s.from) / media::kFlicksPerSecond) + " s, is at or past the end of its file";
+        return false;
+      }
+      music += (music.empty() ? "" : " ") + number17(mix.played[i]);
+    }
     std::optional<media::EntryDir::Staged> staged = mine.stage(error);
     if (!staged || !media::encodeSound(mix, (staged->path() / file).string(), error)) return false;
     e = mine.publish(std::move(*staged), key, file,
@@ -337,7 +350,8 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
                       {"loudness", number17(mix.loudness)},
                       {"loudness_in", number17(mix.loudnessIn)},
                       {"gain_db", number17(mix.gainDb)},
-                      {"limited_db", number17(mix.limitedDb)}},
+                      {"limited_db", number17(mix.limitedDb)},
+                      {"music", music}},
                      error);
     if (!e) return false;
     if (store) store->link(mine, key, nullptr);  // one not kept is only mixed again
@@ -347,6 +361,8 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
   out->samples = std::strtoull(e->fact("samples").c_str(), nullptr, 10);
   out->loudness = fact("loudness"), out->loudness_in = fact("loudness_in");
   out->gain_db = fact("gain_db"), out->limited_db = fact("limited_db");
+  std::istringstream music(e->fact("music"));
+  for (double s; music >> s;) out->music.push_back(s);
   out->seconds = seconds_since(t0);
   return true;
 }
@@ -480,6 +496,14 @@ bool master(Client& client, const MasterOptions& o) {
     join_seconds = seconds_since(t0);
     if (sound && track.loudness < -1e8)
       std::fprintf(stderr, "palladion: master: the narration is silent: is this a rehearsal's package?\n");
+    // Nothing in a picture shows it.
+    for (std::size_t i = 0; i < track.music.size(); ++i) {
+      const media::Stem& s = plan->stems[plan->stems.size() - plan->music + i];
+      const double start = double(s.start) / media::kFlicksPerSecond, length = double(s.duration) / media::kFlicksPerSecond;
+      if (length - track.music[i] > 0.1)
+        std::fprintf(stderr, "palladion: warning: %s is over at %s s of the film, and its place in it ends at %s s: its file is no longer\n",
+                     s.name.c_str(), number(start + track.music[i]).c_str(), number(start + length).c_str());
+    }
   }
   if (o.json) {
     std::string diagnostics;

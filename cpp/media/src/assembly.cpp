@@ -249,6 +249,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         const int64_t from = std::min(sampleOf(s.from), int64_t(p.samples.size() / p.channels));
         int64_t n = int64_t(p.samples.size() / p.channels) - from;
         if (s.duration > 0) n = std::min(n, sampleOf(s.duration));
+        out->played.push_back(double(n) / kMixRate);
         const double gain = std::pow(10, s.gainDb / 20);
         const int64_t in = sampleOf(s.fadeIn), fadeOut = sampleOf(s.fadeOut);
         for (int64_t k = 0; k < n && start + k < total; ++k) {

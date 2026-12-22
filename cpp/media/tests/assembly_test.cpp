@@ -124,9 +124,11 @@ TEST_F(Assembly, AStemPlaysFromInsideItsFile) {
     std::string error;
     ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
     EXPECT_EQ(loudest(m.samples, 0, 144000), 48000u + 14400 - 12000);
+    EXPECT_NEAR(m.played.at(0), 0.15, 1e-4) << "what the file had left";
     s.from = 100 * kS;
     ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
     EXPECT_EQ(m.loudness, -1e9) << "nothing is left to play";
+    EXPECT_EQ(m.played.at(0), 0);
 }
 
 TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
