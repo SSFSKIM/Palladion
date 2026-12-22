@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -17,6 +18,7 @@
 #include <utility>
 
 #include "fixed_store.h"
+#include "loop_threads.h"
 #include "rate.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/tally_view.h"
@@ -37,30 +39,76 @@ void active_tiles(graph::Registry& r, void (*registration)(graph::Registry&, Arg
     throw std::runtime_error("regions requires the #636 composite and graph support");
 }
 
-inline std::uint64_t busy(gpu::Device& device, const std::vector<gpu::Serial>& serials) {
-  std::vector<std::pair<std::uint64_t, std::uint64_t>> spans;
-  for (const auto serial : serials) {
-    // After settle, outside the timed interval. Missing (including expired)
-    // brackets invalidate a profile rather than counting as zero.
-    const auto c = device.wait(serial);
-    if (c.outcome != gpu::Outcome::Completed || !c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs)
-      throw std::runtime_error("missing submission GPU interval");
-    spans.emplace_back(c.gpuStartNs, c.gpuEndNs);
+// Every submission's GPU interval, by frame, for a profile. Read as the job goes: the layer keeps the last few thousand.
+class GpuTimes {
+ public:
+  explicit GpuTimes(gpu::Device& device) : device_(device) {}
+  // After the hook that is already there.
+  void hook(loop::EngineOptions& options) {
+    options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
+      if (before) before(serial, segments);
+      std::lock_guard l(m_);
+      waiting_.push_back({serial, segments.empty() ? UINT32_MAX : segments.front().pos});
+      // More than a window ever holds stay unread, so a submission still running is not waited for.
+      if (waiting_.size() >= 1024) read(512);
+    };
   }
-  std::sort(spans.begin(), spans.end());
-  std::uint64_t end = 0, total = 0;
-  for (auto [a, b] : spans) {
-    if (b > end) total += b - std::max(a, end);
-    end = std::max(end, b);
+  void clear() {
+    std::lock_guard l(m_);
+    waiting_.clear(), spans_.clear(), frames_.clear();
   }
-  return total;
-}
+  // Once the job has settled. Time covered by any interval, and between one frame's last and the next one's first:
+  // negative where they overlap.
+  void finish() {
+    std::lock_guard l(m_);
+    read(0);
+    std::sort(spans_.begin(), spans_.end());
+    std::uint64_t end = 0;
+    for (auto [a, b] : spans_) {
+      if (b > end) busy_ += b - std::max(a, end);
+      end = std::max(end, b);
+    }
+    std::vector<std::int64_t> gaps;
+    for (auto it = frames_.begin(); it != frames_.end(); ++it)
+      if (const auto next = std::next(it); next != frames_.end())
+        gaps.push_back(std::int64_t(next->second.first) - std::int64_t(it->second.second));
+    if (gaps.empty()) return;
+    std::sort(gaps.begin(), gaps.end());
+    gap_ = gaps[gaps.size() / 2], longGap_ = gaps[gaps.size() * 9 / 10];
+  }
+  std::uint64_t busy() const { return busy_; }
+  std::string json() const {
+    return ",\"gpu_gap_ns\":{\"median\":" + std::to_string(gap_) + ",\"p90\":" + std::to_string(longGap_) + "}";
+  }
+
+ private:
+  void read(std::size_t keep) {
+    for (; waiting_.size() > keep; waiting_.pop_front()) {
+      const auto [serial, pos] = waiting_.front();
+      // Missing (including expired) brackets invalidate a profile rather than counting as zero.
+      const auto c = device_.wait(serial);
+      if (c.outcome != gpu::Outcome::Completed || !c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs)
+        throw std::runtime_error("missing submission GPU interval");
+      spans_.emplace_back(c.gpuStartNs, c.gpuEndNs);
+      if (pos == UINT32_MAX) continue;  // uploads alone
+      const auto [frame, made] = frames_.try_emplace(pos, spans_.back());
+      if (!made) frame->second = {std::min(frame->second.first, c.gpuStartNs), std::max(frame->second.second, c.gpuEndNs)};
+    }
+  }
+  gpu::Device& device_;
+  std::mutex m_;
+  std::deque<std::pair<gpu::Serial, std::uint32_t>> waiting_;
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> spans_;
+  std::map<std::uint32_t, std::pair<std::uint64_t, std::uint64_t>> frames_;
+  std::uint64_t busy_ = 0;
+  std::int64_t gap_ = 0, longGap_ = 0;
+};
 
 // What the frames of one job were made of, read through the engine's test hooks. Only in the
 // untimed verify and the separate profile: a rate run installs none of it.
 class Facts {
  public:
-  Facts(gpu::Device& device, loop::EngineOptions& options, bool serials) : device_(device) {
+  Facts(gpu::Device& device, loop::EngineOptions& options) : device_(device) {
     // The production choice, returned unchanged: this hook is where the loop shows the unit that holds the output.
     // The loop calls the next one straight after on the same thread, with the attempt. A recording the layer refused
     // is made again, so an attempt keeps its last.
@@ -74,11 +122,10 @@ class Facts {
       const auto shown = shown_.extract(std::this_thread::get_id());
       if (!round && shown) outputs_[att] = std::move(shown.mapped());  // later rounds rerun part of the frame
     };
-    options.onSubmitted = [this, serials](gpu::Serial serial, const std::vector<loop::SubmittedSegment>& segments) {
+    options.onSubmitted = [this](gpu::Serial, const std::vector<loop::SubmittedSegment>& segments) {
       std::uint32_t live = 0;
       engine_->read([&](const loop::Core& core) { live = core.liveAttempts(); });
       std::lock_guard l(m_);
-      if (serials) serials_.push_back(serial);
       for (const auto& s : segments)
         if (!s.round) units_[s.pos][s.att].insert(s.unit);
       live_ = std::max(live_, live);
@@ -90,12 +137,11 @@ class Facts {
   void attach(loop::Engine& engine) { engine_ = &engine; }
   void clear() {
     std::lock_guard l(m_);
-    units_.clear(), shown_.clear(), outputs_.clear(), serials_.clear();
+    units_.clear(), shown_.clear(), outputs_.clear();
     live_ = 0;
     submissions_ = liveSum_ = frame_ = derived_ = 0;
   }
   std::uint64_t peakFrame() const { return frame_; }
-  const std::vector<gpu::Serial>& serials() const { return serials_; }
   std::string json(std::uint32_t count, std::uint64_t alone) const {
     std::size_t fewest = SIZE_MAX, most = 0;
     std::uint32_t leastViews = UINT32_MAX, mostViews = 0;
@@ -143,7 +189,6 @@ class Facts {
   std::map<std::uint32_t, std::map<loop::AttemptId, std::set<std::uint32_t>>> units_;
   std::map<std::thread::id, Output> shown_;
   std::map<loop::AttemptId, Output> outputs_;
-  std::vector<gpu::Serial> serials_;
   std::uint32_t live_ = 0;
   std::uint64_t submissions_ = 0, liveSum_ = 0, frame_ = 0, derived_ = 0;
 };
@@ -183,9 +228,11 @@ class EngineThreads {
 
 inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr<const scene::OpenedScene>& scene,
                 std::uint32_t first, const media::VideoFormat& format, const std::filesystem::path& output,
-                std::string_view mode, std::string_view arm) {
-  constexpr std::uint32_t warm = 6, window = 3;
-  if (first < warm) throw std::invalid_argument("need six preceding warm frames");
+                std::string_view mode, std::string_view arm, std::uint32_t pool,
+                std::uint32_t window, std::uint32_t queueMs) {
+  // Twice what a job holds at once, so that no measured frame is the first to ask for its memory.
+  const std::uint32_t warm = std::max(6u, 2 * window);
+  if (first < warm) throw std::invalid_argument("need " + std::to_string(warm) + " preceding warm frames");
   const auto count = base.spec.streams.at(0).positions;
   auto store = std::make_shared<test::FixedStore>(device);
   auto workers = std::make_shared<SceneWorkers>(scene);
@@ -211,14 +258,21 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   }
   loop::EngineOptions options;
   options.core.residentLimit = store->seal();
+  options.poolThreads = pool;
+  options.core.tq = std::uint64_t(queueMs) * 1'000'000;
   std::optional<Facts> facts;
-  if (mode == "verify" || mode == "profile") facts.emplace(device, options, mode == "profile");
+  if (mode == "verify" || mode == "profile") facts.emplace(device, options);
+  std::optional<GpuTimes> gpu;
+  if (mode == "profile") gpu.emplace(device), gpu->hook(options);
   std::optional<EngineThreads> threads;
   if (mode == "long") threads.emplace();
   std::vector<std::uint64_t> cpuAt;  // the long job's: as its first and last 500 frames begin and end
+  LoopThreads names;
+  Used used;
   loop::Engine engine(device, options);
+  names.engine_made(options.poolThreads);
   if (facts) facts->attach(engine);
-  auto submit = [&](std::uint32_t id, std::uint32_t start, std::uint32_t n, Capture& capture, std::uint32_t inFlight = window) {
+  auto submit = [&](std::uint32_t id, std::uint32_t start, std::uint32_t n, Capture& capture, std::uint32_t inFlight) {
     loop::EngineJob job = base;
     job.spec.id = id;
     job.spec.window = inFlight;
@@ -233,17 +287,22 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
         return capture.deliver(pos, bytes);
       };
     else
-      raw.deliver = [&capture](auto pos, auto bytes) { return capture.deliver(pos, bytes); };
+      raw.deliver = [&capture](auto pos, auto bytes) {
+        if (!pos) name_this_thread("stream");
+        return capture.deliver(pos, bytes);
+      };
     std::string why;
     auto sink = media::createLoopRawSink(raw, &why);
     if (!sink) throw std::runtime_error(why);
     job.sinks.push_back(sink);
+    if (id == 2) require_counting(), used.start();
     capture.start();
     engine.add(std::move(job));
     // The job ends once its sink has finished: stop the clocks there, not at settle's 1 ms poll.
     // Settle before anything can throw, so the engine is never torn down with callbacks outstanding.
     const bool ended = engine.wait(id, std::chrono::seconds(300));
     capture.stop();
+    if (id == 2) used.stop();
     if (!ended || !engine.settle(std::chrono::seconds(300))) {
       std::cerr << "rate job did not end and settle; no rate recorded\n";
       std::_Exit(2);
@@ -259,7 +318,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   };
   Capture measured(count, format.width, format.height, mode != "verify");
   Capture priming(warm, format.width, format.height, false);
-  submit(1, first - warm, warm, priming);
+  submit(1, first - warm, warm, priming, window);
   // One frame by itself, after one that teaches the capacities: what a frame is charged with no other in flight.
   std::uint64_t alone = 0;
   if (mode == "verify" && first >= warm + 2) {
@@ -272,19 +331,21 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   }
   const auto before = counts();
   if (facts) facts->clear();
-  submit(2, first, count, measured);
+  if (gpu) gpu->clear();
+  submit(2, first, count, measured, window);
   const auto after = counts();
   if (after.loadPauses) throw std::runtime_error("load guard interrupted measurement");
-  std::string extra;
-  if (facts) extra = facts->json(count, alone);
+  std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs);
+  if (facts) extra += facts->json(count, alone);
+  if (gpu) gpu->finish(), extra += gpu->json();
   if (threads) {
     if (cpuAt.size() != 4) throw std::runtime_error("missing engine CPU samples");
     std::ostringstream o;
     o << ",\"engine_cpu_ns\":[" << cpuAt[0] << ',' << cpuAt[1] << ',' << cpuAt[2] << ',' << cpuAt[3] << ']';
-    extra = o.str();
+    extra += o.str();
   }
   measured.write(output, mode, arm, scene->package_hash().hex(), device.facts().adapter, window, options.poolThreads,
-                 facts ? busy(device, facts->serials()) : 0, after.retries - before.retries, extra);
+                 gpu ? gpu->busy() : 0, after.retries - before.retries, extra);
 }
 
 }  // namespace palladion::render::source::rate

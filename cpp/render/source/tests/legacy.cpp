@@ -213,12 +213,12 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
     ++next;
   };
   const auto memory = rate::driver_memory();
-  const auto threads = profile ? rate::threads() : std::vector<rate::Thread>{};
+  const auto threads = rate::threads();
   capture.start();
   stats.frames = dl::render_frames(delegate, package, frames, deliver, /*entity=*/false, held == Held::Reused);
   if (!sink->finish()) throw std::runtime_error(sink->error());
   capture.stop();
-  if (profile) stats.threads = rate::threads_json(threads, rate::threads());
+  stats.threads = rate::threads_json(threads, rate::threads());
   const auto used = rate::driver_memory();
   stats.memory = {used.allocations - memory.allocations, used.frees - memory.frees, used.bytes - memory.bytes};
   capture.check();
@@ -353,15 +353,14 @@ int main(int argc, char** argv) try {
   if (output)
     output->publish();
   else {
-    std::string extra;
+    std::string extra = ",\"driver_allocations\":" + std::to_string(stats.memory.allocations) +
+                        ",\"driver_frees\":" + std::to_string(stats.memory.frees) +
+                        ",\"driver_bytes\":" + std::to_string(stats.memory.bytes) + ",\"threads\":" + stats.threads;
     if (!row.empty())
-      extra = ",\"row\":\"" + row + "\",\"drawn\":" + std::to_string(stats.frames.rendered) +
-              ",\"reused\":" + std::to_string(stats.frames.reused) +
-              ",\"copy_gpu_ns\":" + std::to_string(stats.copy_ns) +
-              ",\"copies_timed\":" + std::to_string(stats.copies_timed) +
-              ",\"driver_allocations\":" + std::to_string(stats.memory.allocations) +
-              ",\"driver_frees\":" + std::to_string(stats.memory.frees) +
-              ",\"driver_bytes\":" + std::to_string(stats.memory.bytes) + ",\"threads\":" + stats.threads;
+      extra += ",\"row\":\"" + row + "\",\"drawn\":" + std::to_string(stats.frames.rendered) +
+               ",\"reused\":" + std::to_string(stats.frames.reused) +
+               ",\"copy_gpu_ns\":" + std::to_string(stats.copy_ns) +
+               ",\"copies_timed\":" + std::to_string(stats.copies_timed);
     capture->write(argv[2], mode, "legacy", package->container().package_hash.hex(), adapter, slots, workers,
                    stats.gpu_ns, stats.retries, extra);
   }

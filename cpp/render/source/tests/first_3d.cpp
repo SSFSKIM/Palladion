@@ -144,7 +144,7 @@ void register_old_encode(graph::Registry& registry) {
 
 void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene,
               const fs::path& out, U first, U count, const media::VideoFormat& format, U steps,
-              std::string_view mode, const ir::Hash& build, std::string_view arm) {
+              std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs) {
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
@@ -182,7 +182,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   job.spec.id = 1;
   job.spec.streams.push_back({count, 0});
   if (!arm.empty())
-    return source::rate::run(d, job, scene, first, format, out, mode == "lavapipe" ? "verify" : mode, arm);
+    return source::rate::run(d, job, scene, first, format, out, mode == "lavapipe" ? "verify" : mode, arm, pool, window, queueMs);
   std::vector<std::int64_t> frames(count);
   std::iota(frames.begin(), frames.end(), std::int64_t(first));
   auto workers = std::make_shared<source::SceneWorkers>(scene);
@@ -256,15 +256,18 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 9 || argc == 10, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
+  require((argc >= 9 && argc <= 10) || argc == 13, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
                                   "trace|lavapipe|hardware|default-contraction|old-encode|both or "
-                                  "verify|lavapipe|rate|profile plain|regions or long plain|kept");
+                                  "verify|lavapipe|rate|profile plain|regions [POOL_THREADS WINDOW QUEUE_MS] or long plain|kept");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
   const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
   const bool trace = mode == "trace";
   const bool control = mode == "default-contraction" || mode == "old-encode" || mode == "both";
-  const std::string_view arm = argc == 10 ? argv[9] : "";
+  const std::string_view arm = argc >= 10 ? argv[9] : "";
+  const U pool = argc == 13 ? number(argv[10]) : 3, window = argc == 13 ? number(argv[11]) : 3,
+          queueMs = argc == 13 ? number(argv[12]) : 4;
+  require(pool && window && queueMs, "the loop needs a pool thread, a frame in flight and room on the queue");
   const bool timed = mode == "rate" || mode == "profile";
   // The long job runs on the CPU executor: its question is the loop's own cost as a job grows. Its arms differ in the
   // product store only: plain, a store of a few frames, as at 1080p on a 24 GB device; kept, one that never fills.
@@ -290,8 +293,10 @@ int main(int argc, char** argv) try {
   if (lengthy)
     options.budgets.derived = arm == "kept" ? std::uint64_t(64) << 30
                                             : std::uint64_t(6) * 8 * 72 * format.width * format.height;
+  source::rate::name_this_thread("gpu layer");
   auto d = trace ? gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore)
                  : gpu::Device::create(options, &why);
+  source::rate::name_this_thread("main");
   require(d != nullptr, why);
   auto state = d->validationState();
   std::cerr << mode << " adapter=" << d->facts().adapter << " driver=" << d->facts().driver
@@ -305,7 +310,7 @@ int main(int argc, char** argv) try {
             "unexpected executor");
   }
   try {
-    exercise(*d, scene, argv[2], first, count, format, steps, mode, build, arm);
+    exercise(*d, scene, argv[2], first, count, format, steps, mode, build, arm, pool, window, queueMs);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

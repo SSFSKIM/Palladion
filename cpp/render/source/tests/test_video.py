@@ -9,7 +9,7 @@ def verified(row="draw", **changes):
     base = dict(arm="legacy", row=row, mode="verify", package="p", adapter="gpu", slots=3, workers=8,
                 count=100, width=64, height=36, drawn=drawn, reused=100 - drawn, hash="h", kept=16,
                 tail="t", sampled="1", driver_allocations=0, driver_frees=0, driver_bytes=0, retries=0,
-                threads=[], elapsed_ns=0, cpu_ns=0, gpu_ns=0, delivered_ns=[0] * 100)
+                threads=[], elapsed_ns=0, cpu_ns=0, gpu_ns=0, copy_cpu_ns=0, delivered_ns=[0] * 100)
     return dict(base, **changes)
 
 
@@ -78,6 +78,14 @@ class VideoTest(unittest.TestCase):
         self.assertAlmostEqual(result["fps"]["high"], 1000)
         self.assertAlmostEqual(result["ms_per_drawn_frame"]["median"], 5)
         self.assertAlmostEqual(result["driver_allocations_per_frame"], .05)
+
+    def test_summary_gives_the_busiest_threads_range(self):
+        def sample(ms):
+            return video.metrics(timed("reuse", copy_cpu_ns=10_000_000,
+                                       threads=[dict(name="job", ran_ns=ms * 1_000_000, queued_ns=0)]), KINDS)
+        busiest = video.summary([sample(60), sample(110), sample(210)])["cpu_by_thread"]["busiest"]
+        self.assertEqual(busiest, dict(thread="job", median=1.0, low=.5, high=2.0))
+        self.assertNotIn("cpu_by_thread", video.summary([video.metrics(timed("reuse"), KINDS)]))
 
     def test_profile_sums_threads_by_name(self):
         threads = [dict(name="w", ran_ns=30_000_000, queued_ns=1_000_000), dict(name="w", ran_ns=10_000_000, queued_ns=0),

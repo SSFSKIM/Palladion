@@ -84,7 +84,7 @@ def metrics(row, kind):
                   ms_per_drawn_frame=row["elapsed_ns"] / drawn / 1e6, retries=row["retries"],
                   driver_allocations_per_frame=row["driver_allocations"] / n,
                   driver_frees_per_frame=row["driver_frees"] / n, driver_bytes=row["driver_bytes"],
-                  by_kind=by_kind(row["delivered_ns"], kind))
+                  by_kind=by_kind(row["delivered_ns"], kind), cpu_by_thread=rate.cpu_by_thread(row))
     if row["mode"] == "profile":
         threads = {}
         for t in row["threads"]:
@@ -108,6 +108,12 @@ def summary(samples):
         result[name] = dict(median=median(values), low=min(values), high=max(values))
     for name in ("driver_allocations_per_frame", "driver_frees_per_frame", "driver_bytes", "retries"):
         result[name] = max(s[name] for s in samples)
+    threads = [s["cpu_by_thread"] for s in samples if s["cpu_by_thread"]]
+    if threads:
+        busiest = [t["busiest"]["ms_per_frame"] for t in threads]
+        result["cpu_by_thread"] = {k: median(t[k] for t in threads) for k in threads[0] if k != "busiest"}
+        result["cpu_by_thread"]["busiest"] = dict(thread=threads[0]["busiest"]["thread"], median=median(busiest),
+                                                  low=min(busiest), high=max(busiest))
     result["by_kind"] = {}
     for name, kind in first["by_kind"].items():
         costs = [s["by_kind"][name]["ms_per_frame"] for s in samples]

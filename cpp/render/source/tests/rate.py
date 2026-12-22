@@ -1,6 +1,5 @@
 """Paired, whole-frame throughput check for a booked native device. See rate.md."""
 import argparse
-from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -15,28 +14,59 @@ SIZES = {1080: (1920, 1080), 2160: (3840, 2160)}
 LONG_COUNT, LONG_ENDS, LONG_LIMIT = 3000, 500, 1.25
 
 
-def orders(arms, blocks):
-    # Reverse adjacent blocks. Three arms get the six permutations once.
-    cycle = [list(row) for row in permutations(arms) if row[0] < row[-1]]
-    balanced = [order for row in cycle for order in (row, row[::-1])]
-    if blocks < len(balanced) or blocks % len(balanced):
-        raise ValueError(f"need a positive multiple of {len(balanced)} blocks")
-    return balanced * (blocks // len(balanced))
+def orders(arms, blocks=6):
+    """Blocks in which every arm takes every place, and follows every other arm, equally often. An even number of
+    arms needs that many blocks, an odd number twice as many, each order beside its reverse: `blocks` is rounded up."""
+    n = len(arms)
+    zigzag = [(i + 1) // 2 if i % 2 else (n - i // 2) % n for i in range(n)]
+    square = [[arms[(k + shift) % n] for k in zigzag] for shift in range(n)]
+    balanced = square if n % 2 == 0 else [order for row in square for order in (row, row[::-1])]
+    return balanced * -(-max(blocks, 1) // len(balanced))
+
+
+def setting(text):
+    """POOLxWINDOW or POOLxWINDOWxQUEUE: the loop's pool threads, the most frames of a job it works on at once, and the
+    ms of estimated GPU work a video may have on the queue. The loop keeps that to 4 so that an edit never waits long."""
+    values = tuple(map(int, text.split("x")))
+    if not 2 <= len(values) <= 3 or min(values) < 1:
+        raise ValueError(text)
+    return (*values, QUEUE_MS)[:3]
+
+
+def loop_arms(kind, settings):
+    return {f"{kind}-{pool}x{window}" + (f"x{queue}" if queue != QUEUE_MS else ""): (kind, pool, window, queue)
+            for pool, window, queue in settings}
+
+
+QUEUE_MS = 4
+FIRST_RUN = (3, 3, QUEUE_MS)  # what the first comparison ran with
+
+
+def default_settings(steps):
+    """Every CPU, with more and more frames at once, and at last without a limit on the queue. At eight steps the first
+    run's settings too, and the window between."""
+    cpus = os.cpu_count() or 3
+    windows = [(cpus, window, QUEUE_MS) for window in ((4, 16) if steps == 1 else (4, 8, 16))]
+    return [*([] if steps == 1 else [FIRST_RUN]), *windows, (cpus, 16, 10_000)]
 
 
 def check_references(refs):
     if len({(r["package"], r["adapter"]) for r in refs.values()}) != 1:
         raise ValueError("package or device differs between arms")
-    if "regions" in refs and refs["regions"]["hash"] != refs["plain"]["hash"]:
-        raise ValueError("regions changed plain pixels in validation")
+    loop = {arm: row for arm, row in refs.items() if arm != "legacy"}
+    first = next(iter(loop))
+    for arm, row in loop.items():
+        if row["hash"] != loop[first]["hash"]:
+            raise ValueError(f"{arm} changed {first}'s pixels in validation")
 
 
 def check_recycling(refs, views):
     """The regions arm is only that arm if every frame reuses one view's storage for all of them.
     With one view there is nothing to reuse."""
-    row = refs.get("regions")
-    if row and views > 1 and row["recycled_views"] != [views, views]:
-        raise ValueError(f"regions recycled {row['recycled_views']} of {views} views a frame (fewest, most): "
+    for arm, row in refs.items():
+        if not arm.startswith("regions") or views == 1 or row["recycled_views"] == [views, views]:
+            continue
+        raise ValueError(f"{arm} recycled {row['recycled_views']} of {views} views a frame (fewest, most): "
                          f"{row['recycling_declined'] or 'no view is made in the unit that holds the output'}")
 
 
@@ -52,6 +82,29 @@ def check_growth(report):
     slow = [f"{arm} {row['ratio']:.2f}" for arm, row in report.items() if row["ratio"] > LONG_LIMIT]
     if slow:
         raise ValueError(f"the engine's CPU per frame grew more than {LONG_LIMIT} times over the job: {', '.join(slow)}")
+
+
+def cpu_by_thread(row):
+    """CPU ms per delivered frame, by what the thread does; the copy into the program's memory apart, since it is
+    neither renderer's work. `busiest` is the most any one thread spent on anything else: that thread alone caps the
+    rate at its inverse. Threads the program did not name are today's renderer's, or the driver's."""
+    if not row.get("threads"):
+        return None  # not Linux
+    n, copy = row["count"] * 1e6, row["copy_cpu_ns"]
+    threads = [(t["name"], t["ran_ns"]) for t in row["threads"]]
+    named = any(name == "scheduler" for name, _ in threads)
+    # The copy runs on the loop's stream thread, and in today's renderer on the job's own: the program's main one.
+    copier = max((t for t in threads if t[0] == "stream" or not named), key=lambda t: t[1], default=None)
+    own = [(name, ran - copy if (name, ran) == copier else ran) for name, ran in threads]
+    name, ran = max(own, key=lambda t: t[1])
+    result = dict(busiest=dict(thread=name, ms_per_frame=ran / n), copy_ms_per_frame=copy / n,
+                  all_ms_per_frame=sum(t for _, t in own) / n)
+    if named:
+        pool = [ran for name, ran in own if name.startswith("pool ")]
+        result.update(scheduler=sum(r for name, r in own if name == "scheduler") / n, pool=sum(pool) / n,
+                      pool_busiest=max(pool, default=0) / n, stream=sum(r for name, r in own if name == "stream") / n,
+                      gpu_layer_busiest=max((r for name, r in own if name == "gpu layer"), default=0) / n)
+    return result
 
 
 def match(reference, sample):
@@ -198,32 +251,39 @@ def main():
     parser.add_argument("output", type=Path, help="fresh directory for the complete result set")
     parser.add_argument("--build", type=Path, default=ROOT / "build/release")
     parser.add_argument("--regions", action="store_true", help="add #636 on builds that support it")
-    parser.add_argument("--blocks", type=int, help="multiple of two (or six with --regions)")
+    parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the arms")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--sizes", type=int, nargs="+", choices=list(SIZES), default=list(SIZES), help="frame heights")
     parser.add_argument("--steps", type=int, nargs="+", choices=(1, 8), default=[1, 8], help="shutter steps")
+    parser.add_argument("--settings", type=setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS]",
+                        help="what the loop runs with, in place of default_settings()")
     parser.add_argument("--long", action="store_true", help="only the long job on the CPU executor: no GPU, no rates")
     args = parser.parse_args()
-    arms = ["legacy", "plain"] + (["regions"] if args.regions else [])
-    schedule = orders(arms, args.blocks if args.blocks is not None else (6 if args.regions else 4))
     out = args.output.resolve()
     out.mkdir()
     if args.long:
         return long_job(args.build, out)
     package = build_package(args.build, out, "classroom")
 
+    kind = "regions" if args.regions else "plain"
+    cases = {(height, steps): loop_arms(kind, args.settings or default_settings(steps))
+             for steps in args.steps for height in args.sizes}
+
     def launch(arm, mode, width, height, steps, index=0):
         path = out / f"{height}-{steps}step-{mode}-{index}-{arm}.json"
         binary = "pld-source-legacy" if arm == "legacy" else "pld-first-3d"
         cmd = [args.build / "bin" / binary, package, path, *map(str, (FIRST, COUNT, width, height, steps)), mode]
+        kind, *settings = {**cases[height, steps], "plain": ("plain", *FIRST_RUN)}.get(arm, ("legacy",))
         if arm != "legacy":
-            cmd.append(arm)
+            cmd += [kind, *map(str, settings)]
         print(path.name, flush=True)
         with path.with_suffix(".log").open("x") as log:
             subprocess.run(cmd, env=environment(mode == "verify", out), stdout=log, stderr=subprocess.STDOUT,
                            timeout=720, check=True)
         row = json.loads(path.read_text())
-        if (row["arm"], row["mode"], row["width"], row["height"], row["count"]) != (arm, mode, width, height, COUNT):
+        if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"]] != settings:
+            raise ValueError(f"{path.name}: ran with other settings")
+        if (row["arm"], row["mode"], row["width"], row["height"], row["count"]) != (kind, mode, width, height, COUNT):
             raise ValueError(f"{path.name}: wrong sample identity")
         return row
 
@@ -232,36 +292,47 @@ def main():
             row = launch(arm, "verify", width, height, steps)
         return dict(row, device_peak_bytes=memory.bytes())
 
-    report = {"first": FIRST, "count": COUNT, "order": schedule, "cases": {}}
-    for height, steps in [(h, s) for h in args.sizes for s in args.steps]:
+    report = {"first": FIRST, "count": COUNT, "cpus": os.cpu_count(), "cases": {}}
+
+    def save():  # after every case: a later one that fails leaves the earlier ones readable
+        (out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+
+    for (height, steps), loops in cases.items():
         width = SIZES[height][0]
-        refs = {arm: reference(arm, width, height, steps) for arm in arms}
+        arms = ["legacy", *loops]
+        schedule = orders(arms, args.blocks)
+        # With --regions, plain is drawn once for its pixels and never timed.
+        refs = {arm: reference(arm, width, height, steps) for arm in [*arms, *(["plain"] if args.regions else [])]}
         check_references(refs)
         check_recycling(refs, steps)
         info = {arm: {k: v for k, v in r.items() if k != "delivered_ns"} for arm, r in refs.items()}
         print(json.dumps(info), flush=True)
-        report["cases"][f"{height}p-{steps}step"] = data = {"references": info}
+        report["cases"][f"{height}p-{steps}step"] = data = {"order": schedule, "references": info}
         if args.verify_only:
+            save()
             continue
 
         def sample(arm, mode, index):
             row = launch(arm, mode, width, height, steps, index)
             match(refs[arm], row)
-            result = dict(metrics(row), retries=row["retries"])
-            result.update({k: row[k] for k in ("units", "live_frames", "frame_bytes_at_submission", "store_bytes_at_submission") if k in row})
+            result = dict(metrics(row), workers=row["workers"], slots=row["slots"], retries=row["retries"],
+                          cpu_by_thread=cpu_by_thread(row),
+                          driver_allocations_per_frame=row["driver_allocations"] / COUNT,
+                          driver_frees_per_frame=row["driver_frees"] / COUNT, driver_bytes=row["driver_bytes"])
+            result.update({k: row[k] for k in ("units", "live_frames", "frame_bytes_at_submission",
+                                              "store_bytes_at_submission", "queue_ms", "gpu_gap_ns") if k in row})
             print(json.dumps(result), flush=True)
             return result
 
         data["blocks"] = [{arm: sample(arm, "rate", i) for arm in order} for i, order in enumerate(schedule)]
         data["paired"] = paired(data["blocks"], "legacy")
-        if args.regions:
-            against_plain = paired(data["blocks"], "plain")
-            data["paired"].update({k: v for k, v in against_plain.items() if k.startswith("regions/")})
+        between = paired(data["blocks"], arms[1])  # and the loop's own arms against the first of them
+        data["paired"].update({k: v for k, v in between.items() if not k.startswith("legacy")})
         print(json.dumps(data["paired"]), flush=True)
         data["profiles"] = {arm: sample(arm, "profile", 0) for arm in arms}
         data["pressure"] = {arm: pressure([b[arm] for b in data["blocks"]], data["profiles"][arm]) for arm in arms}
         print(json.dumps(data["pressure"]), flush=True)
-    (out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+        save()
 
 
 if __name__ == "__main__":

@@ -5,13 +5,49 @@ import rate
 
 
 class RateTest(unittest.TestCase):
-    def test_order_balances_every_arm_and_its_reverse(self):
-        self.assertEqual(rate.orders(["legacy", "plain"], 4),
-                         [["legacy", "plain"], ["plain", "legacy"]] * 2)
-        rows = rate.orders(["legacy", "plain", "regions"], 6)
-        self.assertEqual(len(set(map(tuple, rows))), 6)
-        for i in range(0, 6, 2):
-            self.assertEqual(rows[i], rows[i + 1][::-1])
+    def test_every_arm_takes_every_place_and_follows_every_other_equally(self):
+        self.assertEqual(rate.orders(["legacy", "plain"], 3), [["legacy", "plain"], ["plain", "legacy"]] * 2)
+        for n in range(2, 8):
+            arms = list("abcdefg"[:n])
+            blocks = n if n % 2 == 0 else 2 * n
+            rows = rate.orders(arms, blocks)
+            with self.subTest(arms=n):
+                for i in range(n):
+                    self.assertEqual({a: [r[i] for r in rows].count(a) for a in arms}, dict.fromkeys(arms, blocks // n))
+                pairs = [p for r in rows for p in zip(r, r[1:])]
+                self.assertEqual({pairs.count((a, b)) for a in arms for b in arms if a != b}, {blocks // n})
+                self.assertEqual(rate.orders(arms, blocks + 1), rows * 2)
+
+    def test_one_step_leaves_out_the_first_runs_settings(self):
+        one, eight = rate.default_settings(1), rate.default_settings(8)
+        self.assertEqual([s[1:] for s in one], [(4, 4), (16, 4), (16, 10_000)])
+        self.assertEqual(eight[0], rate.FIRST_RUN)
+        self.assertLess(set(one), set(eight))
+
+    def test_a_loop_arm_names_its_settings(self):
+        self.assertEqual(rate.loop_arms("regions", [rate.setting(x) for x in ("3x3", "16x8x4", "16x8x900")]),
+                         {"regions-3x3": ("regions", 3, 3, 4), "regions-16x8": ("regions", 16, 8, 4),
+                          "regions-16x8x900": ("regions", 16, 8, 900)})
+        for bad in ("16", "0x4", "4x0", "axb", "4x4x0", "4x4x4x4"):
+            with self.subTest(setting=bad), self.assertRaises(ValueError):
+                rate.setting(bad)
+
+    def test_cpu_is_charged_to_the_thread_and_the_copy_to_neither(self):
+        def threads(**ran):
+            return [dict(name=k.replace("_", " "), ran_ns=v * 1_000_000, queued_ns=0) for k, v in ran.items()]
+        loop = dict(count=100, copy_cpu_ns=70_000_000,
+                    threads=threads(main=1, scheduler=30, pool_1=10, pool_2=20, stream=75, gpu_layer=5))
+        cpu = rate.cpu_by_thread(loop)
+        self.assertEqual(cpu["busiest"], dict(thread="scheduler", ms_per_frame=.3))
+        self.assertEqual({k: cpu[k] for k in ("scheduler", "pool", "pool_busiest", "stream", "gpu_layer_busiest")},
+                         dict(scheduler=.3, pool=.3, pool_busiest=.2, stream=.05, gpu_layer_busiest=.05))
+        self.assertAlmostEqual(cpu["copy_ms_per_frame"], .7)
+        self.assertAlmostEqual(cpu["all_ms_per_frame"], .71)
+        # Today's renderer names nothing, and copies on the job's own thread.
+        today = rate.cpu_by_thread(dict(count=100, copy_cpu_ns=70_000_000, threads=threads(job=170, helper=40)))
+        self.assertEqual(today["busiest"], dict(thread="job", ms_per_frame=1.0))
+        self.assertNotIn("scheduler", today)
+        self.assertIsNone(rate.cpu_by_thread(dict(loop, threads=[])))
 
     def test_own_validated_stream_only(self):
         reference = {"arm": "legacy", "mode": "verify", "adapter": "gpu", "package": "p",
@@ -30,6 +66,8 @@ class RateTest(unittest.TestCase):
         rate.check_references(dict(refs, regions=plain.copy()))
         with self.assertRaisesRegex(ValueError, "regions"):
             rate.check_references(dict(refs, regions=dict(plain, hash="missing tile")))
+        with self.assertRaisesRegex(ValueError, "regions-3x3"):
+            rate.check_references(dict(refs, **{"regions-3x3": dict(plain, hash="a late thread")}))
         with self.assertRaisesRegex(ValueError, "device"):
             rate.check_references(dict(refs, legacy=dict(legacy, adapter="other")))
 

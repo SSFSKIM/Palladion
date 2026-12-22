@@ -25,15 +25,15 @@ camera move, 30 fps grid and preview 4× AgX to sRGB are used at 1920×1080
 and 3840×2160, each at one shutter step (what every built-in preset uses)
 and at eight (motion blur, the stress case). There is no fallback to a smaller
 resolution, shutter or queue if a configuration runs out of memory.
-Each sample launches one arm in a fresh process. Warm frames 96–101 are
-disjoint from the 96 measured frames 102–197. The latter span includes
+Each sample launches one arm in a fresh process. Six warm frames, 96–101, or
+twice the window if that is more, are disjoint from the 96 measured frames 102–197. The latter span includes
 neither stationary hold. No frame-cache hits or repeat shortcuts.
 
 ## Clock boundaries
 
 - Before the clock: process launch, opening/verifying the package, device,
   registry, pipelines, output buffers, the loop program's fixed mesh preload
-  and six rendered warm frames. The loop recreates the source for each
+  and the rendered warm frames. The loop recreates the source for each
   job but reuses the scene workers, device, engine and capacity learning.
   The legacy delegate stays alive between warm-up and measurement. Neither
   renderer gets a prebuilt list of measured render commands or snapshots.
@@ -46,9 +46,18 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   slots and Tier 0 pool size (including the caller, resolving automatic
   to hardware concurrency), not a limit on all CPU threads. K7's raw sink
   rotates four buffers and copies the final texture on a separately
-  submitted RHI encoder. The loop uses three pool threads, a window of
-  three and its raw sink: the output shader itself writes the readback
-  hold, consumed on the stream thread. Plain uses stored views. The
+  submitted RHI encoder. The loop uses its raw sink: the output shader itself writes the readback
+  hold, consumed on the stream thread. An arm's name ends in its settings,
+  POOLxWINDOW: pool threads, and frames of the job worked on at once. The
+  first run was 3x3, today's three slots. A pool wider than the window has
+  little to do when frames are light, so the default is every CPU with a
+  window of 4 and 16, and at eight steps also 3x3 and a window of 8. A third
+  number is the ms of estimated GPU work the loop lets a video have on the
+  queue, 4 unless given, so that an edit never waits long. When a frame takes
+  longer than that, the next is not queued behind it; the last arm lifts the
+  limit to show what that costs. `--settings` replaces all of this. With
+  `--regions`, plain is drawn once for its pixels and not timed.
+  Plain uses stored views. The
   regions arm requests recyclable views and the swept fold's active
   tiles; the graph can decline restriction, e.g. on dense motion. Each
   log counts preflight local and single-run folds. With zero local folds
@@ -82,6 +91,28 @@ the first two it is null.
 At eight steps the regions arm is refused before any timing unless every
 frame recycles all its views. Without that it measures the fold alone.
 
+## Which thread
+
+Every run on Linux, timed ones included, reports each thread's CPU time over
+the measured stream, read from the kernel before and after it. In
+`cpu_by_thread`, in ms per delivered frame:
+
+- `busiest`: the most any one thread spent. The stages overlap in time, so
+  it is this and not their sum that caps the rate: under 0.33 ms for 3,000
+  frames a second.
+- `scheduler`, `pool` (all of it) and `pool_busiest`, `stream`, and
+  `gpu_layer_busiest`, which is the completion thread unless something is wrong.
+  The driver's own unnamed threads are counted there too.
+- `copy_ms_per_frame`: the copy into this program's memory, on the stream's
+  thread or, in today's renderer, on the job's. Both renderers pay it and it is
+  in the rate, but it is left out of `busiest` and of `stream`: at 25 GB/s for
+  1080p at 3,000 frames a second, no loop could stay under the figure with it.
+
+Time a thread waits for a lock is not CPU time and is not here.
+`driver_allocations_per_frame` and its companions count the process's calls into
+the Vulkan driver for memory, by a definition of the two calls that stands in
+front of the loader's. In a warm loop they should be near zero.
+
 ## The long job
 
 A cost that grows with the length of a job cannot show in 96 frames. `--long`
@@ -99,15 +130,18 @@ Whole-job fps includes fill and drain. First delivery is time to CPU
 RGBA8, not time to submit. Steady fps is the slope between delivery
 timestamps after trimming eight frames at each end. Wall and process CPU
 are reported separately: process time sums all threads and can exceed
-elapsed time. Pair ratios by block, never the two best runs. Alternate
-the order, and for three arms balance the six permutations. Report spread;
+elapsed time. Pair ratios by block, never the two best runs. The
+order of the arms is balanced: over the blocks each takes every place, and follows
+every other, equally often. Report spread;
 a noisy comparison is not evidence of a few-percent change.
 
 GPU timestamps can perturb the work. Collect a separate, untimed-for-rate
 **profile** replay per arm with the same byte check. N2 uses the union of
 submission GPU intervals; legacy uses the frame renderer's recording brackets
 and the readback-copy brackets. These are device time covered by brackets,
-not shader utilization or CPU time subtracted from elapsed time. A missing
+not shader utilization or CPU time subtracted from elapsed time. `gpu_gap_ns` is the
+time from one loop frame's last interval to the next one's first, negative
+where they overlap. A missing
 bracket (including an unmeasured legacy retry) cannot count as zero.
 Report uncovered wall time and the profile's own elapsed time. A mostly
 covered queue suggests GPU pressure. Gaps can be CPU preparation, host

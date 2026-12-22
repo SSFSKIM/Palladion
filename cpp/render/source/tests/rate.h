@@ -3,6 +3,8 @@
 // A whole video does not fit in memory: with `ring`, keep only that many
 // frames. A verify run then digests every frame as it arrives. A timed one
 // samples a few KiB of each, and digests what is left once the clock stops.
+// The copy is both renderers' and neither one's work: a timed run reports its
+// thread's CPU time on its own.
 #pragma once
 
 #include <algorithm>
@@ -24,6 +26,11 @@ namespace palladion::render::source::rate {
 
 class Capture {
   using Clock = std::chrono::steady_clock;
+  static std::uint64_t thread_cpu() noexcept {
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return std::uint64_t(t.tv_sec) * 1'000'000'000 + std::uint64_t(t.tv_nsec);
+  }
   static std::uint64_t cpu() {
     timespec t{};
     if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t) != 0) throw std::runtime_error("process clock unavailable");
@@ -51,6 +58,7 @@ class Capture {
   }
   bool deliver(std::uint64_t pos, std::span<const std::uint8_t> bytes) noexcept {
     if (pos != next_ || pos >= times_.size() || bytes.size() != stride_) return false;
+    const auto began = measure_ ? thread_cpu() : 0;
     auto* frame = bytes_.data() + pos % kept_ * stride_;
     std::memcpy(frame, bytes.data(), stride_);
     if (ring_) {
@@ -60,7 +68,10 @@ class Capture {
         frames_.insert(frames_.end(), hash.bytes.begin(), hash.bytes.end());
       }
     }
-    if (measure_) times_[pos] = elapsed();
+    if (measure_) {
+      copy_ += thread_cpu() - began;
+      times_[pos] = elapsed();
+    }
     ++next_;
     return true;
   }
@@ -87,7 +98,7 @@ class Capture {
       << ",\"package\":" << std::quoted(package) << ",\"adapter\":" << std::quoted(adapter)
       << ",\"slots\":" << slots << ",\"workers\":" << workers << ",\"width\":" << width_
       << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << digest()
-      << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"gpu_ns\":" << gpuNs
+      << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"copy_cpu_ns\":" << copy_ << ",\"gpu_ns\":" << gpuNs
       << ",\"retries\":" << retries;
     if (ring_) f << ",\"kept\":" << kept_ << ",\"tail\":\"" << tail() << "\",\"sampled\":\"" << sampled_ << '"';
     f << extra << ",\"delivered_ns\":[";
@@ -131,7 +142,7 @@ class Capture {
   std::vector<std::uint64_t> times_;
   std::vector<std::uint8_t> bytes_;
   Clock::time_point start_{};
-  std::uint64_t wall_ = 0, cpu_ = 0;
+  std::uint64_t wall_ = 0, cpu_ = 0, copy_ = 0;
 };
 
 }  // namespace palladion::render::source::rate
