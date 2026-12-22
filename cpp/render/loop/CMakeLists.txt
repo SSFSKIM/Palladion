@@ -192,6 +192,11 @@ pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp
        pld_gpu_testkit LABELS gpu)
 target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)
+if(APPLE)
+  # The testkit opens its device with validation, and Metal reads its switches when the process starts.
+  set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 
 # The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
 # a baseline only ("Beside, not on top"): the kinds' matrix rows held to kVideoTags (gated), and the present Converter's
