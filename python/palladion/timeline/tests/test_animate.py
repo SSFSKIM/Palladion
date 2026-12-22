@@ -536,16 +536,6 @@ def test_a_move_inside_a_container_collapsed_by_a_clip_is_refused_naming_it() ->
         s.to_wire()
 
 
-def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:
-    a = square()
-    row = LayoutStub(a)
-    s = TL.Scene(fps=30)
-    s.add(row)
-    with pytest.raises((NotImplementedError, TypeError), match="layout"):
-        s.timeline = a.animate.scale(2.0)
-        s.to_wire()
-
-
 def test_a_move_of_a_part_inside_another_owner_is_converted() -> None:
     a = square()
     w = M.InWorld(a)
@@ -2068,19 +2058,6 @@ def test_a_line_whose_own_scale_also_sets_its_stroke_refuses_put_start_and_end_o
 def test_a_line_and_an_arced_line_take_put_start_and_end_on() -> None:
     for ln in (_geometry_line(C.LEFT, C.RIGHT), _geometry_line(C.LEFT, C.RIGHT, path_arc=1.0)):
         ln.animate.put_start_and_end_on(C.DOWN, C.UP)
-
-
-def test_a_lines_ends_inside_an_owner_are_refused_until_its_owners_frame_is_taken() -> None:
-    from palladion.core import Group as CoreGroup
-
-    ln = _geometry_line(C.LEFT, C.RIGHT)
-    owner = M.Owner(CoreGroup(), ln)
-    owner.node.translation = (0.5, 0.0, 0.0)
-    s = TL.Scene(fps=30)
-    s.add(owner)
-    s.timeline = TL.Sequential(ln.animate.put_start_and_end_on(C.DOWN, C.UP))
-    with pytest.raises(NotImplementedError, match="drawn inside another's"):
-        s.to_wire()
 
 
 @pytest.mark.parametrize("order", ["warp first", "warp after"])

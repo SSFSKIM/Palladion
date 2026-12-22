@@ -179,7 +179,7 @@ def parts(anim, arrow, copy, factor, *, moved: complex | None = None) -> list[Pa
     move (the point it is moved to is read when the animation starts)."""
     head = _head(anim, arrow)
     what = type(anim).__name__
-    framed = {id(n): f for n, _, _, f in D.placed(arrow, what, None, turns=True, scales=True)}
+    framed = {id(n): f for n, _, _, f in D.placed(arrow, what, None, turns=True)}
     family = arrow.get_family()
     # The ratio times the length `scale` sets the copy's stroke from: the copy's stroke
     # with no initial width to cap it (a probe edited by the same `scale`).

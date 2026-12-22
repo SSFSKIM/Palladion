@@ -80,12 +80,13 @@ class _Turn(Recorded):
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
-        for node, i, n, _ in made["nodes"]:  # at the scene's root (`tilts`: a member under an owner refuses)
+        for node, i, n, frame in made["nodes"]:  # at the scene's root, or in containers that turn nothing
+            c = frame.point(centre)
             def phi(p, i=i, n=n):
                 return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta  # Rotating's own
 
-            def translation(p, cur, phi=phi):
-                return D.about(D.turn_matrix(u, phi(p)), cur, centre)
+            def translation(p, cur, phi=phi, c=c):
+                return D.about(D.turn_matrix(u, phi(p)), cur, c)
 
             def rotation(p, cur, phi=phi):
                 half = 0.5 * phi(p)

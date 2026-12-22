@@ -407,6 +407,11 @@ class Mobject(Placement, StyleMixin):
         a node reached twice at its last place (an owner's members come with its node)."""
         return family_nodes([self], type(self).__name__)
 
+    def _offset_member(self, member, v) -> bool:
+        """Takes a shift of `member` by `v` (the scene's) on its own node, where its member's
+        place says nothing (the group of a container's item); False: the member moves itself."""
+        return False
+
     def _owns_members(self) -> bool:
         """An owner's members' nodes are its node's children: they come with it."""
         return False

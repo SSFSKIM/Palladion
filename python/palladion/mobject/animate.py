@@ -217,7 +217,7 @@ class AnimationBuilder(Animation):
 
         for v in self._views.views.values():
             node = v._real.node
-            if not v._ops or v._ops[0][0] == "ends" or node is None or node.parent is None \
+            if not v._ops or node is None or node.parent is None \
                     or _is_root(node.parent):
                 continue
             for n in _chain(node):
