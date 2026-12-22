@@ -310,6 +310,7 @@ TEST(Turns, AParkedSessionHoldsAChunkUpOnlyAsAQuietClientDoes) {
   q.ask(kEditor, "session", "s1");
   q.wait_started("s1");
   q.do_at_once(kMaster, "chunk", "a2");
+  EXPECT_GE(q.started_at("a2") - q.started_at("s1"), 100ms);
   EXPECT_EQ(q.queue().parked(), 1u);
 }
 

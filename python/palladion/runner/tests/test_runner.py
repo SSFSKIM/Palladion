@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -235,6 +236,26 @@ def test_a_scene_that_requests_nothing_builds_with_python_alone(tmp_path, runtim
     p = subprocess.run([sys.executable, "-I", str(root / "examples" / "walking_skeleton" / "scene.py"), "--build",
                         "--out", str(tmp_path / "out")], env=env, capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-2000:]
+
+
+def test_no_connection_of_the_runs_is_open_while_its_master_is_made(tmp_path, monkeypatch):
+    """The daemon holds masters up for a client that may still be editing."""
+    class Client:
+        build_id, daemon, roots, open = "b", tmp_path / "palladiond", runner.Roots(blobs=tmp_path, project=tmp_path), True
+
+        def close(self):
+            self.open = False
+
+    run, measuring = (runner.Runner(out=tmp_path, stem="scene", project=tmp_path) for _ in range(2))
+    run.client, measuring.client = Client(), Client()
+    monkeypatch.setattr(runner, "_measuring", measuring)
+
+    def master(cmd, **_):
+        assert cmd[1] == "master" and not run.client.open and not measuring.client.open
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true, "encode": {}, "master": {}}')
+
+    monkeypatch.setattr(runner.subprocess, "run", master)
+    assert run.encode(tmp_path / "p.pldn", tmp_path / "v.mp4", "master-1080p", (0, 0), narrated=False)
 
 
 def test_a_failed_job_is_a_job_error_not_an_unreachable_daemon(tmp_path, monkeypatch):
