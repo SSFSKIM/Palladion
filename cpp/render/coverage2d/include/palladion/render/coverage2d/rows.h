@@ -19,6 +19,10 @@ namespace palladion::render::coverage2d {
 // that a pixel of the picture depends on, the same in each row. Throws where
 // the step was drawn without keys.
 std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const CpuStep& step, std::span<const uint32_t> rest);
+// From the description alone, without drawing anything: a row holds each draw whose own path, with its stroke, reaches
+// into it. A path that changes far from a row it also reaches is named there too.
+std::vector<std::array<uint64_t, 2>> row_hashes(const scene::FrameDescription& frame, size_t step, int width, int height,
+                                                const CpuResources& resources, std::span<const uint32_t> rest);
 // Of a picture that has no overlay at all, `rows` tiles high. It equals no drawn step's.
 std::vector<std::array<uint64_t, 2>> row_hashes(size_t rows, std::span<const uint32_t> rest);
 

@@ -1,5 +1,6 @@
 // A whole 2D video on the new core, as raw RGBA8 in memory: the third row of video.py. See video.md.
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
@@ -26,6 +27,7 @@
 #endif
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
@@ -52,6 +54,43 @@ U number(std::string_view s) {
   return n;
 }
 
+// The source gives what each picture's rows show (source::Rows): for the check of them, and to time what it costs.
+source::Rows rows_asked() { return std::getenv("PLD_ROWS") ? source::Rows::Hashed : source::Rows::None; }
+
+// Over two pictures in a row that both have row hashes: the rows of 16 pixels whose hash changed, those whose pixels did,
+// and those whose pixels alone did, which must be none. The same for the picture cut into eight strips.
+struct RowCheck {
+  std::uint64_t pictures = 0, compared = 0, named = 0, changed = 0, missed = 0, named_strips = 0, changed_strips = 0;
+
+  void compare(std::shared_ptr<const loop::RowHashes> rows, std::span<const std::uint8_t> bytes, std::size_t line) {
+    pictures += bool(rows);
+    if (rows && last_ && rows->size() == last_->size()) {
+      U named_in = 0, changed_in = 0;
+      for (std::size_t r = 0; r < rows->size(); ++r) {
+        const std::size_t begin = r * loop::kRowBand * line, n = std::min(loop::kRowBand * line, bytes.size() - begin);
+        const bool other = (*rows)[r] != (*last_)[r];
+        const bool differs = !std::ranges::equal(bytes.subspan(begin, n), std::span(before_).subspan(begin, n));
+        ++compared, named += other, changed += differs, missed += differs && !other;
+        named_in |= U(other) << (8 * r / rows->size()), changed_in |= U(differs) << (8 * r / rows->size());
+      }
+      named_strips += U(std::popcount(named_in)), changed_strips += U(std::popcount(changed_in));
+    }
+    last_ = std::move(rows);
+    if (last_) before_.assign(bytes.begin(), bytes.end());
+  }
+  std::string json() const {
+    std::string out = "{";
+    for (const auto& [name, n] : {std::pair{"pictures", pictures}, {"compared", compared}, {"named", named}, {"changed", changed},
+                                  {"missed", missed}, {"named_strips", named_strips}, {"changed_strips", changed_strips}})
+      out += (out.size() > 1 ? ",\"" : "\"") + std::string(name) + "\":" + std::to_string(n);
+    return out + "}";
+  }
+
+ private:
+  std::shared_ptr<const loop::RowHashes> last_;
+  std::vector<std::uint8_t> before_;
+};
+
 // Counts the overlay sections the node built, as each frame is delivered: a frame whose section is already
 // published builds none. Only in the validated run.
 class Counted final : public loop::JobSource {
@@ -72,9 +111,16 @@ class Counted final : public loop::JobSource {
     const auto position = first_.find(at);
     if (position == first_.end()) return;
     std::lock_guard l(m_);
-    compare(rows_.extract(position->second).mapped(), bytes, 4 * std::size_t(width));
     const auto frame = frames_.extract(position->second);
     if (!frame) return;
+    tiles_.compare(rows_.extract(position->second).mapped(), bytes, 4 * std::size_t(width));
+    if (const auto& d = *frame.mapped()->description; rows_asked() == source::Rows::Hashed && d.overlay.size() == 1) {
+      const auto start = std::chrono::steady_clock::now();
+      const auto& s = frame.mapped()->settings;
+      auto rows = std::make_shared<const loop::RowHashes>(coverage2d::row_hashes(d, 0, int(s.output_width), int(s.output_height), frame.mapped()->resources, {}));
+      draws_ns_ += std::uint64_t((std::chrono::steady_clock::now() - start).count());
+      draws_.compare(std::move(rows), bytes, 4 * std::size_t(width));
+    }
     const auto& made = frame.mapped()->producers;
     std::set<ir::Hash> steps;  // equal ones are one section
     for (const auto& step : frame.mapped()->description->overlay)
@@ -82,13 +128,10 @@ class Counted final : public loop::JobSource {
         builds_ += (made.overlay && made.overlay->find(step->hash)) || (made.coverage && (made.coverage->find(step->hash) || made.coverage->find_front(step->hash)));
   }
   std::uint64_t builds() const { return builds_; }
-  // Over two pictures in a row that both have row hashes: the rows of 16 pixels whose hash changed, those whose pixels
-  // did, and those whose pixels alone did, which must be none.
   std::string rows_json() const {
-    return "{\"pictures\":" + std::to_string(lists_) + ",\"compared\":" + std::to_string(compared_) + ",\"named\":" +
-           std::to_string(named_) + ",\"changed\":" + std::to_string(changed_) + ",\"missed\":" + std::to_string(missed_) + "}";
+    return "{\"tiles\":" + tiles_.json() + ",\"draws\":" + draws_.json() + ",\"draws_ns\":" + std::to_string(draws_ns_) + "}";
   }
-  std::uint64_t missed() const { return missed_; }
+  std::uint64_t missed() const { return tiles_.missed + draws_.missed; }
 
  private:
   std::shared_ptr<loop::JobSource> source_;
@@ -97,25 +140,11 @@ class Counted final : public loop::JobSource {
   std::map<U, std::shared_ptr<const regions::FrameContext>> frames_;
   std::uint64_t builds_ = 0;
 
-  void compare(std::shared_ptr<const loop::RowHashes> rows, std::span<const std::uint8_t> bytes, std::size_t line) {
-    lists_ += bool(rows);
-    if (rows && last_ && rows->size() == last_->size())
-      for (std::size_t r = 0; r < rows->size(); ++r) {
-        const std::size_t begin = r * loop::kRowBand * line, n = std::min(loop::kRowBand * line, bytes.size() - begin);
-        const bool named = (*rows)[r] != (*last_)[r], changed = !std::ranges::equal(bytes.subspan(begin, n), std::span(before_).subspan(begin, n));
-        ++compared_, named_ += named, changed_ += changed, missed_ += changed && !named;
-      }
-    last_ = std::move(rows);
-    if (last_) before_.assign(bytes.begin(), bytes.end());
-  }
+  RowCheck tiles_, draws_;
+  std::uint64_t draws_ns_ = 0;
   std::map<U, std::shared_ptr<const loop::RowHashes>> rows_;  // of the frames not delivered yet
-  std::shared_ptr<const loop::RowHashes> last_;
-  std::vector<std::uint8_t> before_;
-  std::uint64_t lists_ = 0, compared_ = 0, named_ = 0, changed_ = 0, missed_ = 0;
 };
 
-// The source gives what each picture's rows show (source::Rows): for the check of them, and to time what it costs.
-source::Rows rows_asked() { return std::getenv("PLD_ROWS") ? source::Rows::Hashed : source::Rows::None; }
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
                         bool passes) {

@@ -3,7 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <random>
+#include <utility>
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -30,19 +32,21 @@ Draw2 box(float x0, float y0, float x1, float y1, float opacity = 1) {
 }
 
 struct Picture {
-  Rows rows;
+  Rows rows, reached;  // from the tiles, and from the draws alone
   std::vector<Y5> pixels;
 };
-Picture draw(std::vector<Draw2> draws, std::shared_ptr<CpuReuse> reuse = nullptr, std::span<const uint32_t> rest = kRest) {
+Picture draw(std::vector<Draw2> draws, std::shared_ptr<CpuReuse> reuse = nullptr, std::span<const uint32_t> rest = kRest,
+             std::optional<OverlayHeader> header = std::nullopt) {
   DescriptionBuilder db;
   View view;
   view.frame_size = {kWidth, kHeight};
   db.view(view);
-  db.overlay_step(std::move(draws));
+  db.overlay_step(std::move(draws), header);
   CpuExecutor worker;
-  CpuFrame frame(db.finish(), kWidth, kHeight, {}, .05f, Keys::Write, std::move(reuse));
+  const auto description = db.finish();
+  CpuFrame frame(description, kWidth, kHeight, {}, .05f, Keys::Write, std::move(reuse));
   const CpuStep& step = frame.sizes(0, worker);
-  return {row_hashes(tile_lists(step), step, rest), step.finish().pixels};
+  return {row_hashes(tile_lists(step), step, rest), row_hashes(*description, 0, kWidth, kHeight, {}, rest), step.finish().pixels};
 }
 
 std::vector<int> differ(const Rows& a, const Rows& b) {
@@ -129,36 +133,57 @@ TEST(CoverageRows, NeverMissAChangedPixel) {
     const float x = within(-100, 100), y = within(-75, 75), size = random() % 4 ? within(1, 24) : within(40, 160);
     for (unsigned n = 3 + random() % 4; n; --n) points.push_back({x + within(-size, size), y + within(-size, size)});
     auto d = polygon(std::move(points), {within(0, 1), within(0, 1), within(0, 1), 1}, random() % 2 ? 1 : within(0, 1));
-    if (random() % 3 == 0) d.stroke = Stroke{within(.2f, 6), schema::LineJoin::Round, schema::LineCap::Butt, 4};
+    if (random() % 3 == 0)
+      d.stroke = Stroke{within(.2f, 6), std::array{schema::LineJoin::Round, schema::LineJoin::Miter, schema::LineJoin::Bevel}[random() % 3],
+                        std::array{schema::LineCap::Butt, schema::LineCap::Square, schema::LineCap::Round}[random() % 3], within(1, 8)};
+    if (d.stroke && random() % 2) d.geometry = GeometryRef::generated(make_path32({0, 2, 1}, {{x, y}, {x + 9, y + size}, {x + 20, y}, {x - 9, y - 9}}));
+    if (random() % 2) d.transform = {within(-1, 1), within(-1, 1), within(-1, 1), within(-1, 1), within(-20, 20), within(-20, 20)};
+    if (random() % 2) {
+      d.place = Place::InView;
+      std::ranges::copy(d.transform, d.placement.begin());
+      d.transform = {};
+      if (d.stroke) d.width_in_view = std::exchange(d.stroke->width, 0.f);
+    }
     return d;
   };
   std::vector<Draw2> draws;
   for (int i = 0; i < 14; ++i) draws.push_back(any());
+  OverlayHeader camera;
+  const auto shoot = [&](std::shared_ptr<CpuReuse> kept) { return draw(draws, std::move(kept), kRest, camera); };
   const auto reuse = std::make_shared<CpuReuse>();
-  auto last = draw(draws, reuse);
-  int changed = 0, named = 0, held = 0;
+  auto last = shoot(reuse);
+  int changed = 0, named = 0, held = 0, reached = 0;
   for (int k = 0; k < 400; ++k) {
     const size_t i = random() % draws.size();
-    switch (random() % 6) {
+    switch (random() % 7) {
       case 0: draws[i] = any(); break;
       case 1: draws[i].color[random() % 3] = within(0, 1); break;
       case 2: draws[i].opacity = random() % 3 ? within(0, 1) : 1; break;
-      case 3: draws[i].transform[4] += within(-1, 1); break;
-      case 4: draws[i].transform[5] += within(-.01f, .01f); break;
+      case 3: (draws[i].place == Place::InView ? draws[i].placement[4] : draws[i].transform[4]) += within(-1, 1); break;
+      case 4: draws[i].transform[5] += draws[i].place == Place::InView ? 0 : within(-.01f, .01f); break;
+      case 5:
+        if (random() % 8 == 0) {
+          const double a = within(-3, 3), z = within(.5f, 3);
+          camera = {{z * std::cos(a), z * std::sin(a), -z * std::sin(a), z * std::cos(a), within(-20, 20), within(-20, 20)}, z};
+        }
+        break;
       default: std::swap(draws[i], draws[random() % draws.size()]);
     }
-    const auto next = draw(draws, reuse);
-    EXPECT_EQ(next.rows, draw(draws).rows) << k;  // nothing kept: the same list
+    const auto next = shoot(reuse);
+    EXPECT_EQ(next.rows, shoot(nullptr).rows) << k;  // nothing kept: the same list
     for (int r = 0; r < kRows; ++r) {
       const bool listed = last.rows[size_t(r)] != next.rows[size_t(r)], differs = pixels_differ(last, next, r);
       EXPECT_FALSE(differs && !listed) << k << ", row " << r;
-      changed += differs, named += listed, held += !listed;
+      const bool touched = last.reached[size_t(r)] != next.reached[size_t(r)];
+      EXPECT_FALSE(differs && !touched) << k << ", row " << r << ", from the draws";
+      changed += differs, named += listed, held += !listed, reached += touched;
     }
     last = next;
   }
   EXPECT_GT(changed, 400);
   EXPECT_GT(held, 400);
   EXPECT_LT(named, changed * 3 / 2);  // and seldom without need
+  EXPECT_LT(reached, changed * 2);
 }
 
 }  // namespace
