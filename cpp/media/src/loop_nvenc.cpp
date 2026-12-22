@@ -928,13 +928,13 @@ private:
                 }
                 freed_.notify_all();
                 if (!good) continue;
+                const auto t = Clock::now();
                 bool ok = repeats_.more(q.count);
                 if (ok && q.ends) ok = repeats_.endPart(), open = false;
                 if (ok && q.ends) partWritten();
-                if (!ok) {
-                    std::lock_guard l(m_);
-                    fail();
-                }
+                std::lock_guard l(m_);
+                stats_.writeNs += since(t);
+                if (!ok) fail();
                 continue;
             }
             auto t = Clock::now();
