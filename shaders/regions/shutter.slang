@@ -310,15 +310,25 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
     float2 seen[kMost];
     uint have = 0;
     for (uint m = 0; m < n; ++m) {
-        float2 q = at - f * own.v[m];
+        float2 q = at - f * own.v[m], lastPlace = float2(0), lastMotion = float2(0);
         for (uint i = 0; i < 4u; ++i) {
             bool known = false;
             for (uint j = 0; j < have; ++j) known = known || all(abs(seen[j] - q) < 0.75);
             if (known) break;
             float near;
             const float2 v = motionAt<layer>(r, q, near);
-            const float2 p = at - f * v;
-            if (all(abs(p - q) < 0.75)) {
+            const float2 off = at - f * v - q;
+            // On a face that turns from edge-on the motion changes faster than the place, and the plain step leads away
+            // from what is sought: the last two reads tell how fast (Broyden's step).
+            float2 p = q + off;
+            if (i != 0u) {
+                const float2 d = q - lastPlace, u = f * (v - lastMotion);
+                const float dd = dot(d, d), den = dd + dot(d, u);
+                if (den > 0.1 * dd) p -= u * (dot(d, off) / den);
+            }
+            lastPlace = q;
+            lastMotion = v;
+            if (all(abs(off) < 0.75)) {
                 seen[have++] = p;
                 uint nearest = m;  // of those listed, to the motion found: another one's surface is no start for this one
                 float best = distance(v, unpacked(g.lists[slot].v[m]));
