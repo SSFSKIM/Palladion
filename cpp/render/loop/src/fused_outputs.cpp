@@ -57,11 +57,11 @@ static_assert(offsetof(abi::FusedPlanes, flags) == shaders::push::raster_planes:
 static_assert(offsetof(abi::FusedPlanes, ow) == shaders::push::raster_planes::g::offset::ow);
 static_assert(offsetof(abi::FusedPlanes, chroma) == shaders::push::raster_planes::g::offset::chroma);
 static_assert(sizeof(abi::FusedBytes) == shaders::push::lists_bytes::g::size);
-static_assert(offsetof(abi::FusedBytes, ow) == shaders::push::lists_bytes::g::offset::ow);
-static_assert(offsetof(abi::FusedBytes, s) == shaders::push::lists_bytes::g::offset::heads);
+static_assert(offsetof(abi::FusedBytes, ow) == shaders::push::lists_bytes::g::offset::heads);
+static_assert(offsetof(abi::FusedBytes, s) == shaders::push::lists_bytes::g::offset::ow);
 static_assert(sizeof(abi::FusedPlanes) == shaders::push::lists_planes::g::size);
-static_assert(offsetof(abi::FusedPlanes, ow) == shaders::push::lists_planes::g::offset::ow);
-static_assert(offsetof(abi::FusedPlanes, s) == shaders::push::lists_planes::g::offset::heads);
+static_assert(offsetof(abi::FusedPlanes, ow) == shaders::push::lists_planes::g::offset::heads);
+static_assert(offsetof(abi::FusedPlanes, s) == shaders::push::lists_planes::g::offset::ow);
 static_assert(offsetof(abi::FusedPlanes, chroma) == shaders::push::lists_planes::g::offset::chroma);
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }

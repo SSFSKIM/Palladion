@@ -94,7 +94,8 @@ FusedForm list_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
       auto in = step::raster_inputs(c, e);
       in.samples = e.address(c.uses[step::kRasterUses][0]);
       in.records = std::uint32_t(c.sizes.slots[list_step::kSamples] / 64);
-      in.s = e.address(c.uses[step::kRasterUses + 1][0]);  // the heads (fused_picture.slang, FUSED_LISTS)
+      in.s = in.ow;
+      in.ow = e.address(c.uses[step::kRasterUses + 1][0]);  // the heads (loop::fused_pass::list_module)
       return in;
     });
   };

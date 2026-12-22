@@ -15,7 +15,7 @@ namespace palladion::render::loop::fused_pass {
 /// The module of `o` that reads a view's opaque raster in the stored view's place (fused_picture.slang, FUSED_RASTER).
 std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o);
 /// The same where a pixel may have its four samples composed already (FUSED_LISTS): Inputs::samples and records are
-/// their store, and Inputs::s is the address of a word a pixel that names its record there.
+/// their store, Inputs::ow is the address of a word a pixel that names its record there, and Inputs::s is the raster.
 std::shared_ptr<const gpu::ShaderModule> list_module(FusedOutput o);
 /// The pass's pipelines, from `module`. `record` takes them from the form's, at the index where they start.
 std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared_ptr<const gpu::ShaderModule>& module,
