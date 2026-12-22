@@ -652,9 +652,11 @@ class Build {
     unfit_match_.assign(P.chains.size(), 0);
     elidable_ = elidable_products(P);
     for (const FusedForm* f : ctx_.registry->fused_forms())
-      if (f->exec.fits)
+      if (f->exec.fits) {
+        match_check_.resize(P.chains.size(), nullptr);
         for (std::uint32_t c = 0; c < P.chains.size(); ++c)
-          if (P.chains[c].id == f->id && held(c) == Held::Open) match_checks_.push_back({c, f});
+          if (P.chains[c].id == f->id && held(c) == Held::Open) match_check_[c] = f;
+      }
     I_.answers.resize(Q);
     draft_.resize(N);
     drafted_.assign(N, 0);
@@ -1063,18 +1065,15 @@ class Build {
     return std::nullopt;
   }
 
-  /// Asks the check of match `c`, or with kNone of every match over node `i`, that it could yet take, once each.
-  std::string check_matches(std::uint32_t c, std::uint32_t i = kNone) {
-    for (MatchCheck& k : match_checks_) {
-      const PlanChain& ch = ctx_.plan->chains[k.chain];
-      if (k.asked || (c != kNone ? k.chain != c : std::find(ch.nodes.begin(), ch.nodes.end(), i) == ch.nodes.end())) continue;
-      k.asked = true;
-      const std::optional<Misfit> m = misfit(k.form->exec, ch.nodes, ch.fragment, ch.with_ids ? &ch.ids_fragment : nullptr);
-      if (m && m->defect)
-        return refuse(Refusal::Kind::Defect, ch.nodes.back(),
-                      who(ch.nodes.back()) + ", fused form '" + ch.id + "': " + m->text);
-      unfit_match_[k.chain] = m.has_value();
-    }
+  /// Asks the check of match `c` of the plan, where it has one and a retry may yet take it: once.
+  std::string check_match(std::uint32_t c) {
+    const FusedForm* f = match_check_.empty() ? nullptr : std::exchange(match_check_[c], nullptr);
+    if (!f) return {};
+    const PlanChain& ch = ctx_.plan->chains[c];
+    const std::optional<Misfit> m = misfit(f->exec, ch.nodes, ch.fragment, ch.with_ids ? &ch.ids_fragment : nullptr);
+    if (m && m->defect)
+      return refuse(Refusal::Kind::Defect, ch.nodes.back(), who(ch.nodes.back()) + ", fused form '" + ch.id + "': " + m->text);
+    unfit_match_[c] = m.has_value();
     return {};
   }
 
@@ -1146,7 +1145,7 @@ class Build {
     for (std::size_t k = bearing.size(); k-- > 0;) {
       const PlanChain& ch = P.chains[bearing[k]];
       if (over(ch, covered) || !comes_to(ch.nodes.back())) continue;
-      if (std::string e = check_matches(bearing[k]); !e.empty()) return e;
+      if (std::string e = check_match(bearing[k]); !e.empty()) return e;
       if (!open(bearing[k])) continue;
       if (elides(ch)) {
         out = true;
@@ -1228,7 +1227,11 @@ class Build {
       }
       I_.settled[i].picked = true;
     }
-    if (std::string e = check_matches(kNone, i); !e.empty()) return e;
+    for (std::uint32_t c = 0; c < match_check_.size(); ++c) {
+      const std::vector<std::uint32_t>& links = ctx_.plan->chains[c].nodes;
+      if (!match_check_[c] || std::find(links.begin(), links.end(), i) == links.end()) continue;
+      if (std::string e = check_match(c); !e.empty()) return e;
+    }
     Draft& d = draft_[i];
     if (std::string e = draft_node(i, false, d); !e.empty()) return e;
     d.outputs.clear();
@@ -3581,13 +3584,9 @@ class Build {
   bool checked_ = false;  // some implementation of the registry has a check
   /// Per node none of whose members fits (Executable::fits): each member's id and why.
   std::map<std::uint32_t, std::vector<std::pair<std::string, Misfit>>> unfit_;
-  /// The matches whose form has a check and that this instance may take afresh, and whether it was asked.
-  struct MatchCheck {
-    std::uint32_t chain = 0;
-    const FusedForm* form = nullptr;
-    bool asked = false;
-  };
-  std::vector<MatchCheck> match_checks_;
+  /// Per match of the plan, its form where the form has a check, this instance may take the match afresh and the check
+  /// was not asked yet; empty where no form has one.
+  std::vector<const FusedForm*> match_check_;
   std::vector<std::uint8_t> elidable_;     // per product: elidable_products
   std::vector<std::uint8_t> main_side_;    // per node: the main walk can come to it (comes_to); made on first use
   std::vector<std::uint8_t> unfit_match_;  // per match of the plan: its form's check said it does not fit
