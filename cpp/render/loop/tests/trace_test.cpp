@@ -2937,17 +2937,17 @@ struct FoldRig {
   }
   // Frames with nothing in common, so each needs the same. `estimateNs`: the GPU time the job says one takes.
   Failure run(std::uint32_t positions, std::uint32_t window, Class cls = Class::Master, std::uint64_t estimateNs = 0,
-              StepsOf stepsAt = {}) {
+              StepsOf stepsAt = {}, JobId id = kJob) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
-    EngineJob j = jobAt(r, kJob, cls, 64, positions, window, sink);
+    EngineJob j = jobAt(r, id, cls, 64, positions, window, sink);
     j.preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset({}, steps));
     j.estimateNs = estimateNs;
     if (!stepsAt) stepsAt = [this](std::uint32_t) { return steps; };
     j.source = std::make_shared<ShotSource>(r, *j.preset, stepsAt, positions, kMoving, kMoving);
     r.engine->add(std::move(j));
-    EXPECT_TRUE(r.engine->wait(kJob, 30s));
+    EXPECT_TRUE(r.engine->wait(id, 30s));
     EXPECT_TRUE(r.engine->settle(10s));
-    const Failure f = r.engine->failure(kJob);
+    const Failure f = r.engine->failure(id);
     if (f == Failure::None) EXPECT_EQ(sink->committed().size(), positions);
     return f;
   }
@@ -2973,6 +2973,38 @@ std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes, Class cls = Cla
   EXPECT_EQ(w.run(1, 1, cls), Failure::None);
   EXPECT_EQ(w.members(), Members{views > 1 ? ".views" + std::to_string(views) : ""});
   return w.made.front().need;
+}
+
+// An earlier request's heavy frame leaves sizes with which a light one fits at one view a pass and not at eight. It is drawn
+// at its own sizes with eight, and so are the frames after it.
+TEST(TraceLoop, ASizeOfAnEarlierRequestCostsNoViews) {
+  constexpr std::uint64_t kBytes = 4 * kMiB;
+  const auto heavy = [](FoldRig& w) {
+    auto forced = std::make_shared<std::atomic<bool>>(false);
+    w.r.gpu->decide = [forced](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      d.overflow = !forced->exchange(true);
+      d.scale = 64;
+      return d;
+    };
+    w.run(1, 1);
+    w.r.gpu->decide = nullptr;
+    w.r.engine->requestEnded(true);
+    std::lock_guard l(w.m);
+    return std::exchange(w.made, {}).back().need;
+  };
+  const std::uint64_t light = needWith(8, kBytes);
+  FoldRig roomy({{8, kBytes}});
+  const std::uint64_t most = heavy(roomy);
+  ASSERT_GT(most, light + kMiB);
+  ASSERT_LT(most, light + 7 * kBytes);
+  FoldRig w({{8, kBytes}}, frameBudget((light + most) / 2));
+  heavy(w);
+  EXPECT_EQ(w.run(3, 1, Class::Master, 0, {}, 2), Failure::None);
+  std::map<std::uint32_t, std::string> drawn;
+  for (const FoldRig::Made& x : w.made) drawn[x.pos] = x.member;
+  for (const auto& [pos, member] : drawn) EXPECT_EQ(member, ".views8") << "position " << pos;
+  EXPECT_EQ(drawn.size(), 3u);
 }
 
 // Two frames at once, a frame's time not known yet: each member runs with just the room for two of it, and the next one

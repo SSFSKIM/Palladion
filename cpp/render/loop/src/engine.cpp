@@ -278,41 +278,45 @@ class Engine::Capacities final : public graph::CapacityTable {
   std::map<graph::CapacityId, Needs> t_;
 };
 
-// How large a learned size is asked for. A frame that its size would keep from being made or admitted is asked for at the
-// next: another request's frames say nothing certain about this one's.
-enum class Sized : std::uint8_t {
-  Spare,    // what the table holds, and some more (EngineOptions::capacityMargin)
-  Learned,  // what it holds
-  Own,      // what this request's own frames needed, or else a first frame's guess
+// How much of what the table holds a position asks for (FixedCapacities).
+struct Sized {
+  bool own = false;   // only what frames of its own request needed, or else a first frame's guess
+  bool bare = false;  // nothing to spare (EngineOptions::capacityMargin)
 };
 
-// The loop's table as one instantiation first read it, at one such size. The table itself keeps what frames demanded, so
-// the spare does not grow from one frame to the next.
+// The loop's table as one instantiation reads it: with `spare` percent more than it holds, and with what earlier requests'
+// frames needed beside this one's own. Neither says for certain what this frame needs, so one that its sizes would keep from
+// being made or admitted is made again with less of either. A capacity is read once, though another frame may teach the
+// table a new size meanwhile. The table keeps what frames demanded, so the spare does not grow from frame to frame.
 class Engine::FixedCapacities final : public graph::CapacityTable {
  public:
   FixedCapacities(Capacities& of, std::uint32_t spare, Sized at) : of_(of), spare_(spare), at_(at) {}
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
     if (it == read_.end()) {
-      const auto own = of_.own(id), all = at_ == Sized::Own ? own : of_.get(id);
+      const auto own = of_.own(id), all = at_.own ? own : of_.get(id);
       older_ |= all != own;
       it = read_.emplace(id, all).first;
     }
     if (!it->second) return std::nullopt;
     const std::uint64_t needed = *it->second;
-    if (at_ != Sized::Spare) return needed;
-    const std::uint64_t more = needed / 100 * spare_ + (needed % 100 * spare_ + 99) / 100;
+    const std::uint64_t more = at_.bare ? 0 : needed / 100 * spare_ + (needed % 100 * spare_ + 99) / 100;
     if (!more || needed >= graph::kUnmeetableDemand - more) return needed;  // the mark of a demand nothing meets stays it
     spared_ = true;
     return needed + more;
   }
   void learn(const graph::CapacityId& id, std::uint64_t demand) override { of_.learn(id, demand); }
   Sized at() const { return at_; }
-  bool may_shrink() const { return spared_ || older_; }  // whether the next size would have said less of anything read
+  bool older() const { return older_; }  // whether an earlier request made anything that was read larger
+  bool may_shrink() const { return spared_ || older_; }
   void shrink() {
-    at_ = spared_ ? Sized::Learned : Sized::Own;
-    if (at_ == Sized::Own) older_ = false, read_.clear();
-    spared_ = false;
+    if (spared_) at_.bare = true, spared_ = false;
+    else use_own();
+  }
+  void use_own() {
+    at_ = {.own = true, .bare = false};
+    older_ = spared_ = false;
+    read_.clear();
   }
 
  private:
@@ -447,11 +451,12 @@ struct Engine::JobRt {
   struct Picks {
     std::map<Key, bool> keep;
     bool all = false;  // publish everything that fits the store, whatever was chosen
-    Sized sized = Sized::Spare;
+    Sized sized;
     std::uint32_t views = 0;  // of its last instance (Views::views)
     std::vector<Key> wants;
   };
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
+  bool ownSizes = false;  // under eM_: an earlier request's sizes kept a frame of it from being made, or from its views
   KeptAsks keptAsks;  // under eM_
   // Under eM_, by the plan's hash: how many steps' views the composite holds at once in this shape of frame. It only
   // ever goes down.
@@ -1007,7 +1012,8 @@ bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) c
 }
 
 graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
-                                          std::uint64_t estimate) {
+                                          std::uint64_t estimate, Chosen& chosen) {
+  chosen = {};
   if (!severalSteps(ctx)) return graph::instantiate(ctx);
   ViewsChooser* chooser = nullptr;
   Resolver* resolver = nullptr;
@@ -1026,6 +1032,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
     const auto& views = jobs_.at(e.job)->views;
     if (const auto it = views.find(shape); it != views.end()) at = it->second;
   }
+  const JobRt::Views was = at;
   const auto make = [&](std::uint32_t limit) {
     chooser->restart(limit);
     resolver->restart(e.req);
@@ -1046,6 +1053,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   const bool timedBefore = at.timed;
   bool timed = false;
   graph::Instantiated made = make(before ? before : ViewsChooser::kMost);
+  const std::uint32_t most = chooser->picked;
   // A walk that failed, or was refused a product, says nothing of what a frame needs: its answer stands.
   while (made.instance && !resolver->walk.error) {
     std::uint64_t need = 0, readback = 0, ns = 0;
@@ -1080,8 +1088,14 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   at.leave = false;
   std::lock_guard l(eM_);
   JobRt& j = *jobs_.at(e.job);
-  j.picks[{e.stream, e.pos}].views = chooser->picked;
+  std::uint32_t& used = j.picks[{e.stream, e.pos}].views;
   JobRt::Views& kept = j.views[shape];
+  if (chooser->picked < most)
+    chosen.undo = [&used, &kept, was, usedBefore = used, now = at.views] {
+      used = usedBefore;
+      if (kept.views == now) kept = was;  // or another position has left these since
+    };
+  used = chooser->picked;
   // Another position of this shape may have left these views meanwhile, found that they are to be left, or timed them.
   if (at.views == kept.views) {
     kept.timed |= at.timed;
@@ -2557,11 +2571,13 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   resolver->restart(e.req);
   resolver->made.clear();
   // Every walk below reads a capacity at one value, though another frame may teach it a new one in between.
-  Sized sized = Sized::Own;
+  Sized sized;
   {
     std::lock_guard l(eM_);
-    Sized& of = jobs_.at(e.job)->picks[{e.stream, e.pos}].sized;
-    if (e.lastAsk) of = Sized::Own;  // a refusal of this one ends the job
+    JobRt& j = *jobs_.at(e.job);
+    Sized& of = j.picks[{e.stream, e.pos}].sized;
+    of.own |= j.ownSizes;
+    if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
   FixedCapacities fixed(*capacities_, options_.capacityMargin, sized);
@@ -2574,16 +2590,22 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       d.text = "a retry with no earlier instance";
       return {};
     }
-    const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate); };
+    Chosen chosen;
+    const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate, chosen); };
     make();
-    // Made again smaller where a learned size may be what kept it from being made or admitted. Not when a product was
-    // refused: that answer stands.
-    while (fixed.may_shrink() && !resolver->walk.error && !(made.instance && fitsAFrame(*made.instance, e.job))) {
+    // Made again smaller where a learned size may be what kept it from being made or admitted, or an earlier request's what
+    // cost it views a pass. Not when a product was refused: that answer stands.
+    while (!resolver->walk.error) {
+      const bool fits = made.instance && fitsAFrame(*made.instance, e.job);
+      if (fits ? !(chosen.undo && fixed.older()) : !fixed.may_shrink()) break;
       made = {};  // its handles go before the next walk asks
-      fixed.shrink();
+      fits ? fixed.use_own() : fixed.shrink();
       {
         std::lock_guard l(eM_);
-        jobs_.at(e.job)->picks[{e.stream, e.pos}].sized = fixed.at();
+        JobRt& j = *jobs_.at(e.job);
+        j.picks[{e.stream, e.pos}].sized = fixed.at();
+        j.ownSizes |= fixed.at().own;
+        if (chosen.undo) chosen.undo();
       }
       resolver->restart(e.req);
       make();
