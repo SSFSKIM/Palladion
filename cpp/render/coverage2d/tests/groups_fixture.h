@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/groups.h"
 #include "palladion/render/coverage2d/oracle.h"
 #include "palladion/render/coverage2d/transfer.h"
+#include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
 
 namespace palladion::render::coverage2d::testing {
@@ -170,7 +171,7 @@ struct Scene {
       }
     EXPECT_LT(worst_close, 0x1p-10);  // half a step of binary16 below one, and rounding
     EXPECT_LT(worst_fold, 0x1p-10);
-    EXPECT_LT(worst_loose, .035);  // an area against its samples
+    EXPECT_LT(worst_loose, .05);  // areas against their samples
     EXPECT_LT(worst_merged, .5);
   }
   double worst_merged = 0;

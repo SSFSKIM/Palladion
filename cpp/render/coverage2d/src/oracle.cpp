@@ -945,7 +945,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
         }
         const size_t pixel = size_t(py) * W + px;
         out.pixels[pixel] = pack(walk.color(), walk.keep());
-        out.entity[pixel] = walk.entity;
+        out.entity[pixel] = walk.entity();
       }
     if (kn > 0) {
       std::vector<uint32_t>& r = recs[size_t(ti)];
@@ -1010,7 +1010,7 @@ FlatValue composite_solids(Record entries, const Paints& paints, Record extensio
     if (e & kEdged || draw >= paints.size() || paints[draw].kind() != PAINT_SOLID) throw std::invalid_argument("coverage2d: not a solid");
     walk.area(walk_paint(paints[draw], {}, 0, 0, draw, handed, groups), 65536, 15);
   }
-  return {pack(walk.color(), walk.keep()), walk.entity};
+  return {pack(walk.color(), walk.keep()), walk.entity()};
 }
 
 // Walk expanded rows, not geometry. This also checks that a stored
@@ -1092,7 +1092,7 @@ Overlay replay(Coverage coverage, const Paints& paints) {
       if (x >= w || y >= h) continue;
       const size_t pixel = size_t(y) * w + x;
       out.pixels[pixel] = pack(walk.color(), walk.keep());
-      out.entity[pixel] = walk.entity;
+      out.entity[pixel] = walk.entity();
     }
   }
   return out;

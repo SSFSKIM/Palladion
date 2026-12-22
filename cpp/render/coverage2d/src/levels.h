@@ -130,8 +130,7 @@ class PixelWalk {
     levels_.clear();
     push(base.value_or(kClear));
     if (base) levels_[0].keep = {};
-    masks_ = 0;
-    entity = 0;
+    levels_[0].entity = 0;
   }
   // Coverage in 2^-16 and its four point bits, for a simple pixel; the samples
   // for a complex one.
@@ -153,7 +152,7 @@ class PixelWalk {
     points(p, bits);
   }
   void begin() { push(kClear); }
-  void mask() { push(kClear), ++masks_; }
+  void mask() { push(kClear); }
   void end(uint32_t g, uint32_t to) {
     const Group& group = groups_->groups[g];
     std::array<float, 4> let{1, 1, 1, 1};
@@ -162,7 +161,6 @@ class PixelWalk {
     Level& top = levels_[levels_.size() - 1 - masked];
     if (masked) {
       const Level& m = levels_.back();
-      --masks_;
       const auto read = [&](const C4& c) { return group.mask == MaskKind::Alpha ? c[3] : luminance(c); };
       if (complex_) {
         for (int f = 0; f < kFragments; ++f)
@@ -204,6 +202,7 @@ class PixelWalk {
       if (masked) hidden *= let[j];
       hide(below.keep[j], hidden, g, last, mode);
     }
+    if (top.entity != kNobody && let[0] != 0) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);
   }
 
@@ -212,17 +211,19 @@ class PixelWalk {
     return complex_ ? levels_[0].fr.mean() : levels_[0].simple;
   }
   const std::array<float, 4>& keep() const { return levels_[0].keep; }
-  uint32_t entity = 0;
+  uint32_t entity() const { return levels_[0].entity; }
 
  private:
+  static constexpr uint32_t kNobody = UINT32_MAX;
   struct Level {
     C4 simple;
     Frags fr;
     std::array<float, 4> keep;
+    uint32_t entity;
   };
   void push(const C4& base) {
     Level& l = levels_.emplace_back();
-    l.simple = base, l.keep = {1, 1, 1, 1};
+    l.simple = base, l.keep = {1, 1, 1, 1}, l.entity = kNobody;
     if (complex_) l.fr.reset(base);
   }
   // Through the groups from `from` out to `to`, whose blend mode it takes.
@@ -245,8 +246,8 @@ class PixelWalk {
     keep *= 1.f - hidden;
   }
   void points(const WalkPaint& p, unsigned bits) {
-    if ((bits & 1) && !masks_) entity = p.entity;
     Level& at = levels_.back();
+    if (bits & 1) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
       if (!((bits >> j) & 1)) continue;
       if (p.handed != kNoGroup) hide(at.keep[j], 1.f - p.keep, p.level, p.handed, groups_->groups[p.handed].blend);
@@ -258,7 +259,6 @@ class PixelWalk {
   std::array<uint8_t, 4> points_;
   std::vector<Level> levels_;
   bool complex_ = false;
-  int masks_ = 0;
 };
 
 }  // namespace palladion::render::coverage2d
