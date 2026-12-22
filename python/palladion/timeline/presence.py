@@ -1972,14 +1972,9 @@ def _reads_in_scene(root: Node, extra) -> list:
 def _stated_exprs(n: Node) -> list:
     """The expressions `n` holds as authored values: its properties' bases, and its
     geometry's (an expression path's points, a vector's components)."""
-    from palladion.core.nodes import Prop
     from palladion.expr import Expr
 
-    exprs = []
-    for name in dir(type(n)):
-        if isinstance(getattr(type(n), name, None), Prop):
-            v = n.base(name)
-            exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    exprs = [x for _, es in n.authored_exprs() for x in es]
     for attr in ("points", "components"):
         v = getattr(n, attr, None)
         if isinstance(v, tuple):

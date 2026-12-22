@@ -135,6 +135,11 @@ struct BudgetLimits {
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
 };
 
+// How long a device has nothing in flight before its idle memory is trimmed unasked (DeviceOptions::reclaimIdleMs, not
+// set). Long enough that work which stops and starts again finds its memory. The same for both classes: an Apple GPU's
+// memory is the machine's own, and there the system says when it is short (Budget, "Release").
+constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
+
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
@@ -157,12 +162,16 @@ struct DeviceOptions {
     // from the environment when the process starts (MTL_DEBUG_LAYER, MTL_SHADER_VALIDATION); asked for here, a device
     // opens only with both on.
     bool validation = false;
-    // The reclaim step (Budget, "Release"): the one place that frees device memory or destroys a driver object while
-    // the device has frames. With reclaimThread, it runs on a thread of the device's own: once no frame has been in
-    // flight (nor any submission outstanding) for reclaimIdleMs, and at once when an admission or an allocation waits
-    // for memory it could free. Without, only when the owner calls Device::reclaim().
+    // The reclaim step (Budget, "Release"): the one place that frees device memory or destroys a driver object, on no
+    // thread that let the memory go. With reclaimThread, it runs on a thread of the device's own: at once for what was
+    // let go (its free only; frames may be in flight), at once when an admission or an allocation waits for memory it
+    // could free, and to trim the idle memory once no frame has been in flight (nor any submission outstanding) for
+    // reclaimIdleMs. Without, only when the owner calls Device::reclaim(), which frees by the same rules: what the
+    // owner lets go of is queued and freed by no other call (the device's close apart), so an owner that never calls
+    // it grows without bound.
     bool reclaimThread = true;
-    uint32_t reclaimIdleMs = 250;
+    std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
+    uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
     // Submission timing: each Completed submission's GPU interval (Completion::gpuStartNs, gpuEndNs). Off, the interval
     // is zero and costs nothing: on Vulkan a submission then carries no timestamp write, query or command buffer of its
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
@@ -779,36 +788,72 @@ struct SurfaceAnswer {
 //
 // Release (the frame pool, the staging pool and the reclaim step; tests/core_test.cpp FramePool.*, the battery's
 // Budget.* and SteadyFrame.*). A frame holds its memory in chunks: one per kind its reservation names, and one per
-// growth that needs a new arena, never more than its reservation. A chunk is made at the part's size, rounded above
-// 1 MiB to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly take the same
-// chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for and the frame may
-// use the rest. The pool keeps a finished frame's chunks for the next frame of the same kind and size, and never holds
+// growth that needs a new arena, never more than its reservation. An admission's chunk is made at the part's size
+// rounded up, to a power of two up to 1 MiB (from 256 bytes: small parts follow a frame's content, and few sizes serve
+// them all) and above it to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly
+// take the same chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for
+// (Device::frameCharge is the figure) and the frame may use the rest. A growth charges its own bytes, and the chunk a
+// placement makes past the admission's keeps the size it asks up to 1 MiB, the eight sizes above where the reservation
+// holds them. The pool keeps a finished frame's chunks for the next frame of the same kind and size, and never holds
 // more than its root budget's limit, counting a chunk whether a frame holds it or it sits idle. A frame's textures stay
 // placed between frames: a slot's image is kept where it sits in its chunk and bound again by a later slot of the same
-// place and description, its contents dead at that first use (a clear, a discard or a write, NX4 rule 3). Staged
-// copies take their memory from a staging pool at Device::stage and return it when the copy completes.
+// place and description, its contents dead at that first use (a clear, a discard or a write, NX4 rule 3). Staged copies
+// take their memory from a staging pool at Device::stage and return it when the copy completes.
 // A frame's whole charge returns to its budget at the frame's finish (released, and its last recording done), with no
 // reclaim step; the pool's idle chunks are bounded against the root's limit and are not counted in Budget::used(), so
 // used() before a frame and after its finish are equal.
 //
-// A steady frame frees nothing and creates nothing: while a frame is in flight, no thread that records, commits,
-// submits or delivers frees device memory or destroys a driver object, and a frame of a shape and sizes the device has
-// served makes none. Everything let go on such a thread goes to a retire list. Only the reclaim step frees: on the
-// device's reclaim thread, once no frame has been in flight for DeviceOptions::reclaimIdleMs (an idle point, judged by
-// time, never by a count of submissions), it frees what is retired and trims the pools to a floor of 16 MiB of idle
-// memory each (the most recently used stays), so a burst's surplus is not released into the frames that follow it.
+// A steady frame frees nothing and creates nothing: no thread that records, commits, submits or delivers frees device
+// memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
+// thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
+// or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain resident
+// range is the exception to the list, not to the rule, unless a wait on the device stands or an owner's thread lets it
+// go at an idle point (a thread that is not admitting, recording, committing, submitting or delivering, with no frame
+// in flight): then it is retired like the rest and its memory returns to the device. Otherwise, let go with a frame in
+// flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
+// kept for the next allocation of its size and kind (reused, never freed on the thread either), and counts among the
+// kept ranges the trim below reaches; a device's refusal gives them all up at the next step (Room: a kept range is
+// memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is retired is
+// asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing reuses it, so waiting
+// gains nothing). The backend frees it then unless a submission still uses it; then it answers with that submission's
+// serial, the entry is asked again once that serial is delivered, and the backend may answer with a later serial still:
+// a delivery makes an entry due to be asked, it does not promise the release. Idle memory (every pool's idle chunks,
+// the idle staging and the kept ranges) is another matter: work that pauses and resumes finds it again, so a step frees
+// it for these reasons only, whether the reclaim thread runs the step or an owner's Device::reclaim does:
+//  - a need under its own root: the chunks a refused request's batch, or a lowered limit, sent to their free (Room),
+//    exactly those. A wait that idle memory cannot serve (a budget's credit, another root's bound) frees none.
+//  - the device: the next step after it refuses memory, and every step while a wait on the device stands, frees every
+//    root's idle chunks, all the idle staging and all the kept ranges, with no floor, so nothing idle is left beside
+//    such a wait after a step.
+//  - time: nothing in flight (no frame, no submission) for DeviceOptions::reclaimIdleMs, never a count of submissions.
+//    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
+//    together to another.
+//  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
+//    pressure, read as the device opens and followed from then; Vulkan: not heard). At its warning level the time above
+//    is at most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
+//    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
+//    lasts the time is at most 250 ms and no floor is kept.
+// Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
+// thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
 // free counted, and the room it makes wakes the waiters. A device with no reclaim thread makes progress by
-// Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight.
+// Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight, and
+// after its own drops while a room ticket is out: there nothing let go is freed until that call (or the device's
+// close), so without it the device's memory only grows, and a waiter whose room is the memory of something dropped
+// (a Device ticket's, on any root) is never served. A drop's credit calls the tickets of its own root as before;
+// the memory's return, which is what a wait on the device needs, comes only with the free. With a reclaim thread a
+// drop under such a wait is freed at once, with no idle wait.
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, or a placement's one chunk),
 // under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
-// reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit:
-// each part takes an exact idle chunk of its shape when there is one, else fresh memory, else (Reservation::noLoan
-// clear: for an admission, its own; for a placement's chunk, its frame's admission's) the smallest larger idle chunk
-// of its kind, lent. Commit when some combination fits: it makes nothing new (fresh == 0: exact matches and loans
-// only, which a pool over a lowered limit still serves) or held + fresh <= L (the fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
-// idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the
-// shortfall to their free, the least recently used first, and returns holding nothing. Else Wait.
+// reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
+// part takes an exact idle chunk of its shape when there is one (one its same request last held, whose kept images are
+// that request's, if one of the 64 most recently used of the shape is; else the most recently used of the shape), else
+// fresh memory, else (Reservation::noLoan clear: for an admission, its own; for a placement's chunk, its frame's
+// admission's) the smallest larger idle chunk of its kind, lent. Commit when some combination fits: it makes nothing
+// new (fresh == 0: exact matches and loans only, which a pool over a lowered limit still serves) or held + fresh <= L
+// (the fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
+// idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the shortfall
+// to their free, the least recently used first, and returns holding nothing. Else Wait.
 // A commit is atomic: under the hold that decided it, the call takes its exact chunks and loans, counts all its fresh
 // bytes in `held` (one reservation, for one call), charges its budget chain and holds its surfaces; only the makes
 // are left, outside the lock, no room returned between them. Only the device refusing a make, or a limit lowered
@@ -820,8 +865,8 @@ struct SurfaceAnswer {
 // found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned
 // or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
 // shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
-// next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the idle point's trim past
-// the floor.
+// next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the trim past the floor
+// once the device has been idle for its time.
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
@@ -1898,12 +1943,17 @@ public:
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
 
-    // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, and idle memory beyond the
-    // pools' floors is freed when no frame is in flight; what a batch or a lowered limit sent to its free (Release,
-    // "Room"), whatever the floor; and on a device's refusal every pool's idle chunks, and staging memory too. For an owner whose device has no reclaim thread
-    // (DeviceOptions::reclaimThread false): it calls this when an admission says "wait" and none of its frames is in
-    // flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
-    // refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.
+    // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
+    // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
+    // everything idle too (every pool's chunks, the staging memory, the kept ranges). Otherwise it leaves idle memory
+    // where it is, though nothing is in flight: the call is no reason of its own to trim, and idle memory beyond the
+    // floors goes only if DeviceOptions::reclaimIdleMs has passed with nothing in flight, or the shorter time a system
+    // short of memory sets (Release). For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
+    // false): it must call this, when an admission says "wait" and none of its frames is in flight, and after it has
+    // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
+    // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
+    // that is recording, committing, submitting or delivering (inside a hook), it is refused: not allowed, nothing
+    // done, and an error counted. What it answers is Reclaimed.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.

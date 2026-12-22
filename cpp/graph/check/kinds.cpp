@@ -1326,10 +1326,12 @@ namespace rsh = palladion::graph::rshaders;
 namespace rpush = palladion::graph::rshaders::push::recycle;
 
 struct ViewPush {
-  std::uint32_t extent[2], first, count, seed, pad;
+  std::uint32_t extent[2], first, count, seed, pad, needed_origin[2], needed_extent[2];
   std::uint64_t ow, s, edge, depth;
 };
 static_assert(sizeof(ViewPush) == rpush::gView::size && offsetof(ViewPush, ow) == rpush::gView::offset::ow &&
+              offsetof(ViewPush, needed_origin) == rpush::gView::offset::neededOrigin &&
+              offsetof(ViewPush, needed_extent) == rpush::gView::offset::neededExtent &&
               offsetof(ViewPush, depth) == rpush::gView::offset::depth);
 struct ResolvePush {
   std::uint64_t store, report;
@@ -1338,11 +1340,20 @@ struct ResolvePush {
 static_assert(sizeof(ResolvePush) == rpush::gResolve::size && offsetof(ResolvePush, demand) == rpush::gResolve::offset::demand);
 struct FoldPush {
   std::uint64_t store;
-  std::uint32_t origin[2], extent[2], width, store_words, flags, pad;
+  std::uint32_t origin[2], extent[2], width, store_words, flags, pad, read_origin[2], read_extent[2];
   std::uint64_t ow, s, edge, depth, acc, output;
 };
 static_assert(sizeof(FoldPush) == rpush::gFold::size && offsetof(FoldPush, flags) == rpush::gFold::offset::flags &&
+              offsetof(FoldPush, read_origin) == rpush::gFold::offset::readOrigin &&
+              offsetof(FoldPush, read_extent) == rpush::gFold::offset::readExtent &&
               offsetof(FoldPush, ow) == rpush::gFold::offset::ow && offsetof(FoldPush, output) == rpush::gFold::offset::output);
+struct SumPush {
+  std::uint32_t origin[2], extent[2], count, flags, pad[2];
+  std::uint64_t terms[8], acc, output;
+};
+static_assert(sizeof(SumPush) == rpush::gSum::size && offsetof(SumPush, count) == rpush::gSum::offset::count &&
+              offsetof(SumPush, terms) == rpush::gSum::offset::t0 && offsetof(SumPush, acc) == rpush::gSum::offset::acc &&
+              offsetof(SumPush, output) == rpush::gSum::offset::output);
 struct PointPush {
   std::uint32_t origin[2], extent[2];
   float gain, bias;
@@ -1361,7 +1372,19 @@ std::pair<std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>> covered(co
 
 std::uint32_t recycle_view_seed(std::uint32_t step) { return mix(step, 0x7EC7u, 0, 0); }
 
-void register_recycle(Registry& r, bool declare) {
+Region recycle_read(std::uint32_t step, std::uint32_t width, std::uint32_t height) {
+  if (step == 0) return {0, 0, width, height};
+  if (step == 1) return {};
+  return {3 * step, 2 * step, 24, 17 + step};  // inside 64 by 64 up to step 13
+}
+
+Region recycle_stated(std::uint32_t step, std::uint32_t width, std::uint32_t height) {
+  const Region r = recycle_read(step, width, height);
+  if (!r.width || !r.height) return r;
+  return {r.x + 2, r.y, r.width - 5, r.height - 4};
+}
+
+void register_recycle(Registry& r, bool declare, RecycleReads reads) {
   Reg g{r, {}};
   const auto module = rsh::recycle();
   register_engine_forms(r);
@@ -1420,7 +1443,8 @@ void register_recycle(Registry& r, bool declare) {
           const std::uint32_t n = c.width * c.height;
           const std::uint32_t first = c.chunk.count > 1 ? std::uint32_t(c.chunk.begin) : 0;
           const std::uint32_t count = c.chunk.count > 1 ? std::uint32_t(c.chunk.end - c.chunk.begin) : n;
-          ViewPush push{{c.width, c.height}, first, count, seed, 0, p.handle(0), p.handle(1), p.handle(2), p.handle(3)};
+          ViewPush push{{c.width, c.height}, first, count, seed, 0, {c.needed.x, c.needed.y},
+                        {c.needed.width, c.needed.height}, p.handle(0), p.handle(1), p.handle(2), p.handle(3)};
           dispatch(p, pl, push, groups(count, pl->groupThreads() == view[0] ? view[0] : 0));
         });
         return;
@@ -1438,9 +1462,78 @@ void register_recycle(Registry& r, bool declare) {
   }
   // g.rfold (regional): per step k a pass "fold.k" reading view k's five components and the accumulator (written at
   // step 0), the picture written at the last step. g.rfold.acc: one pass on the Step axis accumulating into the picture.
-  // Both sum in step order 0..k.
+  // Both sum in step order 0..k. g.rfold.4 and g.rfold.8: that many views a pass (the last pass, what is left), "fold.b"
+  // writing each view's term to a scratch texture of its own, "sum.b" adding them to the accumulator in step order.
   PortDecl views = port("views", display());
   views.list = true;
+  for (const std::uint32_t batch : {4u, 8u}) {
+    const std::string id = "g.rfold." + std::to_string(batch);
+    g.kind(stage6(id, {views}, {}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {{kY10}}};
+    i.exec.regional = true;
+    i.exec.plan = [batch](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.slots = {{"acc", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA32Float, kTexUsage}};
+      for (std::uint32_t k = 0; k < batch; ++k)
+        f.slots.push_back({"term." + std::to_string(k), gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA32Float, kTexUsage});
+      const std::uint32_t steps = std::max<std::uint32_t>(std::uint32_t(s[0].inputs[0].size()), 1);
+      for (std::uint32_t first = 0; first < steps; first += batch) {
+        const std::uint32_t n = std::min(batch, steps - first);
+        std::vector<UseTemplate> fold, sum;
+        for (std::uint32_t k = 0; k < n; ++k) {
+          for (std::uint32_t c = 0; c < 5; ++c) fold.push_back(use(SlotRef::input(0, std::int32_t(first + k), c), R, kC));
+          sum.push_back(use(SlotRef::own(1 + k), R, kC));
+        }
+        for (std::uint32_t k = 0; k < n; ++k) fold.push_back(use(SlotRef::own(1 + k), W, kC));
+        sum.push_back(use(SlotRef::own(0), first ? Access::ReadWrite : W, kC));
+        if (first + n == steps) sum.push_back(use(SlotRef::output(), W, kC));
+        for (auto& [name, uses] : {std::pair{"fold.", &fold}, std::pair{"sum.", &sum}}) {
+          PassTemplate p = pass(name + std::to_string(first / batch), gpu::PassKind::Compute, std::move(*uses));
+          p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(100'000'000)}}};
+          f.passes.push_back(std::move(p));
+        }
+      }
+      return f;
+    };
+    if (reads == RecycleReads::Honest || reads == RecycleReads::Lying)
+      i.exec.input_region = [reads](const SizeContext& c, std::uint32_t, std::uint32_t step) -> std::optional<Region> {
+        return reads == RecycleReads::Lying ? recycle_stated(step, c.width, c.height)
+                                            : recycle_read(step, c.width, c.height);
+      };
+    i.exec.record = [reads, batch, t = threads(module, "csFold"), st = threads(module, "csSum")](RecordContext& c) {
+      const std::uint32_t first = c.template_index / 2 * batch;
+      const std::uint32_t n = std::min(batch, std::uint32_t(c.nodes[0]->inputs[0].size()) - first);
+      const auto [origin, extent] = covered(c);
+      if (c.template_index % 2) {
+        gpu::Pipeline* pl = pipe(c, 1);
+        with_pass(c, pl, [&](Pass& p) {
+          const bool last = p.has(n + 1);
+          SumPush push{{origin[0], origin[1]}, {extent[0], extent[1]}, n, (first ? 0u : 1u) | (last ? 2u : 0u), {}, {},
+                       p.handle(n), last ? p.handle(n + 1) : p.handle(n)};
+          for (std::uint32_t k = 0; k < 8; ++k) push.terms[k] = p.handle(std::min(k, n - 1));
+          dispatch(p, pl, push, groups(extent[0], st[0]), groups(extent[1], st[1]));
+        });
+        return;
+      }
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        for (std::uint32_t k = 0; k < n; ++k) {  // each writes a term of its own
+          const Region read = reads == RecycleReads::Whole ? Region{0, 0, c.width, c.height}
+                                                           : recycle_read(first + k, c.width, c.height);
+          const std::uint32_t u = 5 * k;
+          const std::uint64_t term = p.handle(5 * n + k);
+          FoldPush push{p.address(u + 4), {origin[0], origin[1]}, {extent[0], extent[1]}, c.width,
+                        std::uint32_t(p.bytes(u + 4) / 4), 1u | 4u, 0, {read.x, read.y}, {read.width, read.height},
+                        p.handle(u), p.handle(u + 1), p.handle(u + 2), p.handle(u + 3), term, term};
+          dispatch(p, pl, push, groups(extent[0], t[0]), groups(extent[1], t[1]));
+        }
+      });
+    };
+    g.impl(std::move(i), {{module, "csFold"}, {module, "csSum"}});
+    g.line(id, id);
+  }
   for (const bool acc : {false, true}) {
     const std::string id = acc ? "g.rfold.acc" : "g.rfold";
     g.kind(stage6(id, {views}, {}));
@@ -1474,7 +1567,12 @@ void register_recycle(Registry& r, bool declare) {
       }
       return f;
     };
-    i.exec.record = [acc, t = threads(module, "csFold")](RecordContext& c) {
+    if (reads == RecycleReads::Honest || reads == RecycleReads::Lying)
+      i.exec.input_region = [reads](const SizeContext& c, std::uint32_t, std::uint32_t step) -> std::optional<Region> {
+        return reads == RecycleReads::Lying ? recycle_stated(step, c.width, c.height)
+                                            : recycle_read(step, c.width, c.height);
+      };
+    i.exec.record = [acc, reads, t = threads(module, "csFold")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto [origin, extent] = covered(c);
@@ -1482,8 +1580,11 @@ void register_recycle(Registry& r, bool declare) {
         const bool last = !acc && p.has(6);
         const std::uint32_t store_words = std::uint32_t(p.bytes(4) / 4);
         const std::uint64_t sum = p.handle(5);
+        const Region read = reads == RecycleReads::Whole
+                                ? Region{0, 0, c.width, c.height}
+                                : recycle_read(acc ? c.repetition : c.template_index, c.width, c.height);
         FoldPush push{p.address(4), {origin[0], origin[1]}, {extent[0], extent[1]}, c.width, store_words,
-                      (first ? 1u : 0u) | (last ? 2u : 0u) | 4u, 0,
+                      (first ? 1u : 0u) | (last ? 2u : 0u) | 4u, 0, {read.x, read.y}, {read.width, read.height},
                       p.handle(0), p.handle(1), p.handle(2), p.handle(3), sum, last ? p.handle(6) : sum};
         dispatch(p, pl, push, groups(extent[0], t[0]), groups(extent[1], t[1]));
       });
@@ -1516,6 +1617,46 @@ void register_recycle(Registry& r, bool declare) {
     g.impl(std::move(i), {{module, "csPoint"}});
     g.line(id, id);
   }
+}
+
+void register_fit(Registry& r) {
+  Reg g{r, {}};
+  NodeKind k;
+  k.id = "g.fit";
+  k.stage = Stage::Data;
+  k.params = {u32("seed"), u32("load")};  // the seed first, as g.field's members read it
+  k.output = fixed(data());
+  g.kind(std::move(k));
+  const auto promised = [](const Node* n) {
+    return std::vector<Count>{{"load", n->params[1].u, std::nullopt}};
+  };
+  Implementation gpu_member = *r.implementation("g.field", "g.field.gpu"), cpu_member = *r.implementation("g.field", "g.field.cpu");
+  gpu_member.kind = cpu_member.kind = "g.fit";
+  gpu_member.group = cpu_member.group = "g.fit";
+  gpu_member.id = "g.fit.gpu";
+  cpu_member.id = "g.fit.cpu";
+  gpu_member.exec.plan = [plan = gpu_member.exec.plan](std::span<const NodeShape> s, const PlanContext& c) {
+    Fragment f = plan(s, c);
+    Cost cost;
+    cost.fixed = placeholder_cost().fixed;
+    cost.counts = {{"load", Cost::Fs::fs(kFitLoadPs * 1000)}};
+    f.passes[0].cost = cost;
+    return f;
+  };
+  gpu_member.exec.sizes = [promised](const SizeContext& c) {
+    Sizes s;
+    s.counts = promised(c.nodes[0]);
+    return s;
+  };
+  gpu_member.exec.fits = [promised](const FitContext& c) {
+    const std::vector<Count> counts = promised(c.nodes[0]);
+    if (c.hard_ceiling_ps) return c.within(counts);
+    return c.within("load", c.finest(counts).passes[0].ps, kFitOwnPs);
+  };
+  cpu_member.exec.fits = [](const FitContext&) { return true; };
+  g.impl(std::move(gpu_member), {});
+  g.impl(std::move(cpu_member), {});
+  g.line("g.fit", "g.fit");
 }
 
 void register_shutter(Registry& r) {

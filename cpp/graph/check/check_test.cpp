@@ -107,6 +107,7 @@ TEST_P(Trace, OnePipelineIsDeclaredTwice) {
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
+TEST_P(Trace, FitCheck) { fit_arm(ex_); }
 TEST_P(Trace, Shutter) { shutter_arm(ex_); }
 
 // Each output does a compute write to its own target and a copy out of it. A second
@@ -1503,6 +1504,10 @@ TEST_P(Trace, JudgedCarryDiagnostic) {
 }
 
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
+
+// GraphCheck.NeededAndALyingReader's arm on the trace device: the grants of every attempt and the fills; its bytes are a
+// GPU's.
+TEST_P(Trace, TheNeededArmRuns) { needed_arm(ex_, recycle_hook(*td_)); }
 
 // The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows
 // again, as on a GPU: with the verdicts' demands dropped before each retry (the store stays 256 records for a demand of
