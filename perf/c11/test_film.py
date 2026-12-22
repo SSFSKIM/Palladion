@@ -60,6 +60,13 @@ def test_a_shot_shows_the_same_in_the_film_as_alone():
 
 
 @needs_tools
+def test_a_3d_shot_leaves_the_flat_ones_beside_it_as_they_are():
+    with film.Built(film.MIXED) as built:
+        rows = film.check(built, jobs=4)
+    assert rows["recap_native"] == rows["worked"] == []
+
+
+@needs_tools
 def test_keys_taken_in_stretches_are_the_whole_videos():
     with film.Built(("area_scale_native",), alone=False) as built:
         assert film.keys(built.film, 625, 3) == film.keys(built.film, 625, 1)

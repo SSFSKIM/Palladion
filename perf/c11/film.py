@@ -20,6 +20,7 @@ from .evidence import require
 # clock-reading ones mixed.
 SHOTS = ("recap_native", "worked", "physics", "four_shapes", "area_scale_native", "impulse", "squeeze",
          "standing_wave_native", "mvt_native", "tangent_native", "projectile_native")
+MIXED = ("recap_native", "volume", "worked")  # a 3D shot with an overlay between two flat ones
 CLOCK = ("physics", "impulse", "squeeze")  # an expression of theirs reads the scene's clock
 TAKES = dict(seams=suite.ROOT/"examples/foundation_seams/scene.lock/assets/narr/seams.json",
              area=suite.ROOT/"examples/circle_area/scene.lock/assets/narr/area.json")
@@ -296,8 +297,8 @@ if __name__ == "__main__":
     p = sub.add_parser("sitting", help="on a booked device under tools/measure: the film to a finished file, and again after edits")
     p.add_argument("directory", type=Path)
     p.add_argument("--size", choices=PRESETS, default="1920x1080")
-    p.add_argument("--shots", nargs="+", choices=SHOTS, default=list(SHOTS), help="a shorter film, for a check")
-    p.add_argument("--edits", nargs="+", choices=SHOTS, help="default: every shot's")
+    p.add_argument("--shots", nargs="+", choices=(*SHOTS, "volume"), default=list(SHOTS), help="another film")
+    p.add_argument("--edits", nargs="+", choices=(*SHOTS, "volume"), help="default: every shot's")
     for name in ("check", "cost", "hold"):
         sub.choices[name].add_argument("--clock", choices=("scene", "own"), default="scene")
     p = sub.add_parser("encoded", help="cpp/render/source/tests/encoded.py on the film: today's renderer and the new one to a closed file")

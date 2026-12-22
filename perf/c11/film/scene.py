@@ -62,6 +62,15 @@ def shown(root):
         todo += [*getattr(it, "items", ()), *getattr(it, "animations", ())]
 
 
+def pieces(mobject):
+    """What a plain group holds, since a replacement may have changed its members; anything else as it is."""
+    if type(mobject) in (P.Group, P.VGroup):
+        for m in mobject.submobjects:
+            yield from pieces(m)
+    else:
+        yield mobject
+
+
 def build():
     plan = json.loads((HERE/"film.json").read_text())
     picture, clocks, start = [], [], 0
@@ -74,7 +83,7 @@ def build():
         made = shot(name, HERE/part["script"], start, own)
         held = list(made._handles)
         made._edit([], "film", foreground=[])  # the film's scene holds them, so that they paint in one order
-        off = list({id(m): m for m in [*held, *shown(made.timeline)]}.values())
+        off = list({id(m): m for h in [*held, *shown(made.timeline)] for m in pieces(h)}.values())
         for node in {id(n): n for n in family_nodes(off, name)}.values():
             if node.key:  # two shots may give the same one
                 node.key = f"{name}.{node.key}"
