@@ -455,19 +455,20 @@ or the extra traffic estimated in the lowering ledger.
 
 ### Metal: start with one dispatch per tile class
 
-On the mini, today's 2D node (#535 at `9fb78818d`, reported by palladion-e4)
+On the mini, today's 2D node (#535 at `9fb78818d`; rows in
+[its calibration ledger](../2026-12-22-c12-n4-2d-calibration.md), which lands with it)
 was faster with its simple and complex tiles in separate dispatches than in
 one fused dispatch, except where every tile is complex:
 
-| Tiles in the frame | Separate ÷ fused time |
-|---|---|
-| Simple only | 0.62 (0.53–0.68 over three rounds) |
-| Mixed, three frames | 0.77–0.86 |
-| Complex only | 1.08 |
+| Separate ÷ fused time | Mini, 2026-12-22 | An L4, 2026-12-17 |
+|---|---|---|
+| Simple only | 0.62 (0.53–0.68 over three rounds) | 0.94 |
+| Complex only | 1.08 | 1.02 |
+| Mixed, 640×360, 41% complex | 0.86 | 1.02 |
+| Mixed, two frames 5,440 wide | 0.83, 0.77 | 0.92, 0.92 |
 
-These are five frames of another kernel, the crossover was not measured, and
-nothing here says anything about the L4. So it chooses the first arm to time
-on Metal, not the result:
+These are five frames of another kernel, and the crossover was not measured.
+So they choose the first arm to time, not the result:
 
 - **G.1** already has S and C32 apart. Keep that form on Metal.
 - **G.2's P6 is one kernel for both.** On Metal, time a split P6 first and the
@@ -475,7 +476,8 @@ on Metal, not the result:
   most one edged entry has no complex pixel, and the edged entries can be
   counted where P2 counts the rest. Any other tile goes to the full kernel,
   which still decides per pixel.
-- **On the L4** the single P6 stays the first arm, as the spike timed it.
+- **On the L4** the single P6 stays the first arm, as the spike timed it. The
+  split won 8% on that node's large frames, so it is the second arm there.
 
 ## What an empty tile costs
 
