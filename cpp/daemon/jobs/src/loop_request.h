@@ -93,8 +93,9 @@ class LoopRequest {
   Making make();
   // The daemon's engine, made at the first request that draws.
   render::loop::Engine& engine();
-  // Has the engine give the device back what nobody reads. No job may be running.
-  void let_go();
+  // Has the engine give the device back what nobody reads. No job may be running. False where no request had left anything
+  // since it last did.
+  bool let_go();
   // A stream's window in the engine: this machine's.
   static std::uint32_t window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
