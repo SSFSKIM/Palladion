@@ -19,7 +19,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.timeline import compile as C
 from palladion.timeline.order import Order
-from palladion.timeline.presence import OffScreenWarning
+from palladion.timeline.presence import NeverOnScreen, OffScreenWarning
 from palladion_materializer.blobstore.local import BlobStore
 
 TEXT = "one two three four five six seven eight nine ten"
@@ -405,6 +405,62 @@ def test_fading_an_object_nothing_showed_is_warned_of():
 
     (said,) = _warned(play)
     assert "takes away <Square key='a'>, which nothing showed before" in said and "scene.add(x)" in said, said
+
+
+def _copy_then(*plays):
+    def play(s):
+        a = P.Square(key="a")
+        c = a.copy()
+        s.add(a)
+        for make in plays:
+            s.play(*make(a, c))
+    return play
+
+
+@pytest.mark.parametrize("play, says", [
+    (_copy_then(lambda a, c: [c.animate.shift(P.UP)], lambda a, c: [P.FadeOut(c)]), "nothing has shown yet"),
+    (_copy_then(lambda a, c: [c.animate.shift(P.UP)], lambda a, c: [P.ReplacementTransform(c, P.Circle())]),
+     "nothing has shown yet"),
+    (_copy_then(lambda a, c: [c.animate.shift(P.UP)], lambda a, c: [P.FadeIn(c)]),
+     "first comes on at the FadeIn at line .*leave out `.animate`"),
+    (_copy_then(lambda a, c: [P.FadeOut(a)], lambda a, c: [a.animate.shift(P.UP)]), "the FadeOut at line .* took it off"),
+    (_copy_then(lambda a, c: [P.FadeOut(a)], lambda a, c: [a.animate.shift(P.UP)], lambda a, c: [P.FadeIn(a)]),
+     "the FadeOut at line .* took it off"),
+    (_copy_then(lambda a, c: [P.Rotate(c, 1)], lambda a, c: [P.FadeOut(c)]), "nothing has shown yet"),
+], ids=["then faded", "then rewritten", "then faded in", "after a fade", "between fades", "a turn"])
+def test_a_change_of_an_object_that_is_off_screen_is_warned_of(play, says):
+    """An animation does not put its object on screen: one that plays unseen is said, at its line."""
+    said = [w for w in _warned(play) if "plays unseen" in w]
+    assert len(said) == 1 and re.search(says, said[0]), said
+
+
+@pytest.mark.parametrize("play", [
+    _copy_then(lambda a, c: [c.animate.shift(P.UP), P.FadeIn(c)]),
+    _copy_then(lambda a, c: [c.animate(run_time=0).shift(P.UP)], lambda a, c: [P.FadeIn(c)]),
+    _copy_then(lambda a, c: [c.animate.shift(P.UP), P.Sequential(P.Wait(.5), P.FadeIn(c, run_time=.5))]),
+    _copy_then(lambda a, c: [P.Add(c), c.animate.shift(P.UP)]),
+    _copy_then(lambda a, c: [P.TransformFromCopy(a, c)], lambda a, c: [c.animate.shift(P.UP)]),
+    _copy_then(lambda a, c: [P.Transform(c, P.Circle())]),
+    _copy_then(lambda a, c: [P.Succession(P.FadeIn(c), c.animate.shift(P.UP), P.FadeOut(c))]),
+], ids=range(7))
+def test_a_change_beside_or_after_what_shows_its_object_is_not_warned_of(play):
+    assert _warned(play) == []
+
+
+def test_a_chain_of_an_object_never_shown_names_the_authors_own_form(pld_ir):
+    s = P.Scene(fps=10)
+    a = P.Square()
+    s.add(a)
+    duplicate = a.copy()
+    s.play(duplicate.animate.shift(P.UP))
+    with pytest.raises(NeverOnScreen) as e:
+        s.to_wire()
+    assert "`scene.play(Add(duplicate), duplicate.animate...)`" in str(e.value)
+    s = P.Scene(fps=10)
+    s.add(a := P.Square())
+    duplicate = a.copy()
+    s.play(P.Add(duplicate), duplicate.animate.shift(P.UP))
+    assert pld_ir.build(s).returncode == 0 and len(pld_ir.entities(5)) == 2
 
 
 # -- a word that arrived before its animation was free ------------------------------------------

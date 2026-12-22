@@ -110,6 +110,39 @@ def _warn_off(item, h, rewrite=None, here=None) -> None:
     warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
 
 
+def _chain(item) -> tuple:
+    """(how a message spells `item`, its object's name in the message): the author's own words
+    for an `.animate` chain whose line holds one, else stand-ins."""
+    if type(item).__name__ != "AnimationBuilder":
+        return _written(item), "x"
+    from .authored import animated_text
+
+    name = animated_text(getattr(item, "site", None))
+    if name is None or len(name) > 40:
+        return "x.animate...", "x"
+    return f"{name}.animate...", name
+
+
+def _warn_unseen(item, h, gone=None, comes=None) -> None:
+    """`item` changes `h`, which is off screen all the while: `gone` took it off, or nothing
+    showed it before, and `comes` is the first that does afterwards."""
+    import warnings
+
+    what, name = _chain(item)
+    if gone is not None:
+        why = f"which is not on screen then: the {type(gone).__name__} at line {gone.site[1]} took it off"
+    else:
+        why = "which nothing has shown yet"
+        if comes is not None:
+            why += f": it first comes on at the {type(comes).__name__} at line {comes.site[1]}"
+    said = (f"{what} changes {_spoken(h)}, {why}. The change plays unseen: an animation does not put its object on "
+            f"screen by itself. Put it on screen in the same play, `scene.play(Add({name}), {what})`, or show it "
+            "before with a FadeIn")
+    if comes is not None and gone is None and type(item).__name__ == "AnimationBuilder":
+        said += "; to change it before it is seen, leave out `.animate`"
+    warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
+
+
 def _on_a_copy(item, node: Node, play) -> str:
     """NeverOnScreen's remedy for `item` acting on `node`, which another scene added: a copy
     made before the timeline, put on screen at the start of `play`, the play holding `item`
@@ -672,7 +705,8 @@ class PresenceMixin:
     def _warn_off_screen(self, events: dict, of) -> None:
         """Warns of an animation whose object is not on screen when it starts: one that a
         rewrite left for another (`Transform(a, b)` keeps `a`, `ReplacementTransform(a, b)` puts
-        `b` in its place) while the other stays there, or a fade of one that was never shown."""
+        `b` in its place) while the other stays there, a fade of one that was never shown, or a
+        change of one that nothing has shown yet or that something took off (`_unseen`)."""
         from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform
         from palladion.morph.matching import TransformMatchingShapes
@@ -705,12 +739,15 @@ class PresenceMixin:
                 rewritten = isinstance(item, rewrites)
                 fades = not rewritten and any(x is h for x in of(item, "removes"))
                 if not (fades or rewritten or isinstance(item, AnimationBuilder) and item.length[1] > 0):
+                    self._unseen(events, of, item, h, now)
                     continue
                 nodes = self._nodes_at(item, h)
                 after = [r for n in nodes for r in left.get(id(n), ()) if self.before(r[0], item)]
                 if not after:
                     if fades and nodes and not any(self._ever_shown(events, n, now) for n in nodes):
                         _warn_off(item, h)
+                    elif not fades:
+                        self._unseen(events, of, item, h, now)
                     continue
                 states = {id(n): self._shown(events, n, now) for n in nodes}
                 if not fades and any(states.values()):
@@ -725,6 +762,35 @@ class PresenceMixin:
                 else:
                     if fades and not any(self._ever_shown(events, n, now) for n in nodes):
                         _warn_off(item, h)
+
+    def _unseen(self, events: dict, of, item: Animation, h, now: tuple) -> None:
+        """Warns where `item` changes `h` over some time and `h` is off screen from its start to
+        its end: an effect does not put its subject on screen. One that brings something on
+        itself, one that acts on what draws nothing, and one whose subject may come on while
+        it plays say nothing here; one of an object nothing ever shows is refused by name
+        (`never_on_screen`)."""
+        if item.length[1] <= 0 or isinstance(item, AnimationGroup) \
+                or any(of(item, name) for name in ("introduces", "introduces_at_end", "replaces", "removes")):
+            return
+        from palladion.core import Tracker
+
+        view = self.s.__dict__.get("_view")  # the camera's (`view.py`), which has no presence, as a tracker has none
+        nodes = [n for n in self._nodes_at(item, h) if n is not view and not isinstance(n, Tracker)]
+        if not nodes or any(self._shown(events, n, now) for n in nodes):
+            return
+        gone = comes = None
+        edges = [ev for i in {id(x): x for n in nodes for x in self._near(n)} for ev in
+                 (events[i].events if i in events else ())]
+        for ev in edges:
+            if ev.value:
+                if not self.before(item, ev.item):
+                    return  # it comes on while this plays, or in an order the timeline leaves open
+                if comes is None or self.before(ev.item, comes):
+                    comes = ev.item
+            elif self.before(ev.item, item) and (gone is None or self.before(gone, ev.item)):
+                gone = ev.item
+        if edges:
+            _warn_unseen(item, h, gone, comes)
 
     def _near(self, node: Node) -> list[Node]:
         """`node`, the nodes it holds and those that hold it."""
@@ -1662,6 +1728,13 @@ class PresenceMixin:
                         "whose tree holds it, so this scene cannot put it on screen. Act on a copy made for this "
                         f"scene: {_on_a_copy(item, node, self._play_holding(item))}", *_site(item))
                 held = "" if top is node else f", held by {_name(top)}, which is what to put on screen"
+                if what == "AnimationBuilder":  # an `.animate` chain: named as the author wrote it
+                    chain, name = _chain(item)
+                    raise NeverOnScreen(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"`{chain}` acts on {_name(node)}{held}, which is never on screen: an animation does not put "
+                        f"its object there by itself. Put it there in the same play, `scene.play(Add({name}), "
+                        f"{chain})`, or show it before with a FadeIn", *_site(item))
                 raise NeverOnScreen(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{what} acts on {_name(node)}{held}, which is never on screen. "
