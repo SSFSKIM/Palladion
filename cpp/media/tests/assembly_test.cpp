@@ -254,6 +254,25 @@ TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
     EXPECT_FALSE(mix({stem(a, 0)}, kS, {}, &m, &error)) << "a file with no sound";
 }
 
+// Matroska rounds a packet's time and its length to a millisecond each, so the end of a sound may read a whole one off.
+TEST_F(Assembly, ALosslessVideoOfAnyLengthHasItsSound) {
+    const std::string take = click("take.wav", 48000, 8);
+    for (const int frames : {30, 60, 90, 120, 150, 151, 157, 211, 240}) {
+        Mix m;
+        std::string error;
+        ASSERT_TRUE(mix({stem(take, 0)}, frames * kS / 30, {}, &m, &error)) << error;
+        AssemblyRequest q;
+        q.chunks = {chunk("a.mkv", 0, frames, "30", kFfv1)};
+        q.frames = uint64_t(frames);
+        q.rate = {30, 1};
+        q.sound = at("s.mka");
+        q.soundSamples = m.frames();
+        ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
+        q.output = at("out.mkv");
+        EXPECT_TRUE(assemble(q, &error)) << frames << " frames: " << error;
+    }
+}
+
 // 29.97 fps: a frame is 1601.6 samples, so neither a start nor the end falls on one.
 TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
     const int64_t frame = kS * 1001 / 30000;

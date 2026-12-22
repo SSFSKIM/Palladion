@@ -216,7 +216,7 @@ bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std
         length = -1;
     }
     const double want = double(q.soundSamples) / kMixRate;
-    if (a.status != 0 || std::fabs(start) > 0.001 || std::fabs(length - want) > 0.001)
+    if (a.status != 0 || std::fabs(start) > 0.001 || std::fabs(length - want) > (matroska ? 2 * tolerance : 0.001))
         return fail(error, "the assembled file's sound runs from " + std::to_string(start) + " to " +
                                std::to_string(length) + " s, not from 0 to " + std::to_string(want));
     return true;
