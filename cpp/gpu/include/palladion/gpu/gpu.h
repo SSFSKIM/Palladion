@@ -172,6 +172,9 @@ struct DeviceOptions {
     bool reclaimThread = true;
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
     uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
+    // Where the driver tells a budget: the system warns while the budget leaves this process less than this beyond what
+    // it holds (Room, "The system's budget"). None given: 1/16 of the heap, provisional: nothing has measured it.
+    std::optional<uint64_t> lowHeadroomBytes;
     // Submission timing: each Completed submission's GPU interval (Completion::gpuStartNs, gpuEndNs). Off, the interval
     // is zero and costs nothing: on Vulkan a submission then carries no timestamp write, query or command buffer of its
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
@@ -829,8 +832,9 @@ struct SurfaceAnswer {
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
-//    pressure, read as the device opens and followed from then; Vulkan: not heard). At its warning level the time above
-//    is at most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
+//    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
+//    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
+//    most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
 // Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
@@ -865,15 +869,32 @@ struct SurfaceAnswer {
 // found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned
 // or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
 // shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
-// next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the trim past the floor
-// once the device has been idle for its time.
+// next step, which frees every pool's idle chunks and the idle staging and kept ranges), or the system's budget passed
+// (below); and the trim past the floor once the device has been idle for its time.
+// The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
+// GPU's own memory comes from): each reclaim step reads it, and none is read between steps. It is met in two ways:
+//  - Little left: the budget is less than DeviceOptions::lowHeadroomBytes above what the process holds. That is the
+//    system's warning level (Release), so an idle device's memory goes after the shorter time and a running loop's
+//    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
+//    take, and again each time it passes until the idle time itself; a device at work takes none for it.
+//  - Passed: the process holds more than the budget (below).
+// A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
+// tells a process that it is over it: there the first way alone ever acts. The second is for a driver that asks for
+// memory back, or keeps a part of the heap out of its budget.
+// The second way counts that heap's memory alone, on a discrete GPU neither staging nor readback memory. A step frees
+// everything idle of that heap. From then new frames are held to what is left of it beside the other frames', until
+// the frame budget's limit fits again. Meanwhile the device's reclaim thread reads it once a second; on a device
+// without one, each Device::reclaim its owner calls does. The bound is an
+// estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
+// heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
 //  - its root's room (Bound: the frame pool's bound; Budget: its chain's credit; Surface: a busy surface; Growth: a
 //    waiting growth on its chain): on a marked change under its root since the refusal (a credit; a reservation
 //    released without a commit; a chunk lent, taken or being made going idle or back; device memory released and
-//    acknowledged, a refused call's own included; the limit changed; a surface freed; a growth that stops waiting), or
+//    acknowledged, a refused call's own included; the limit changed; the system's budget read higher, while new frames
+//    are held to it; a surface freed; a growth that stops waiting), or
 //    a lowered limit that makes its request impossible (its retry then answers never). What takes room is not marked
 //    (a commit, a placement's reservation, a growth granted, a free started): it returns none.
 //  - the device (Device: the device refused a make after the call's reservation): on a non-speculative return (memory
@@ -1087,8 +1108,10 @@ public:
     // Waiting or Refused, the circle rule included, exactly as grow(kWholeFrame, bytes). A wait is served at the figure
     // its dry run gives under the serving hold, which may differ from the one it began with (the frame's own placements
     // may have moved: a recording done returns its slots to the frame), and Granted with nothing charged if that is 0.
-    // Releasing the frame refuses it at once, while its recordings are still live too. What a grant guarantees is under
-    // Device::frameCharge.
+    // Releasing the frame refuses it at once, while its recordings are still live too. A graph with a frame-local
+    // texture the device's facts deny (msaaRefusal) is Refused at once like any other, whatever its shortfall, nothing
+    // charged and `done` not called; record, which refuses the same graph, names the slot and the fact. What a grant
+    // guarantees is under Device::frameCharge.
     virtual Grow grow(const PassGraph& graph, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;
@@ -1113,8 +1136,8 @@ uint64_t textureBytes(const TextureDesc&);
 //  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
 // Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
 // names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
-// The device refuses with it wherever a texture is made: a recording's frame-local texture slots, a resident texture, a
-// product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
+// The device refuses with it wherever a texture is made: a recording's frame-local texture slots (and a growth for its
+// graph, Frame::grow), a resident texture, a product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
 // plane for part of its usage). A pass states its need with it, or with the masks, when its preset is resolved.
 std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
 
