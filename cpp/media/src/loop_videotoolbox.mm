@@ -22,7 +22,7 @@
 #include "palladion/gpu/import.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/loop_encoder.h"
-#include "palladion/media/testing.h"
+#include "palladion/media/loop_encoder_testing.h"
 
 #include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>

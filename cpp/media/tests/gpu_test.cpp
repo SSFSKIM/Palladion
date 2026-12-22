@@ -9,6 +9,7 @@
 // process starts; tests/run_encode_check.sh sets them), with zero backend errors. Results, one JSON object a line, go
 // to DIR/<backend>/encode-check.jsonl; encoded files go to DIR/<backend>/. Without a device the tests skip, unless
 // PALLADION_REQUIRE_GPU=1; without a hardware encoder they fail when PALLADION_REQUIRE_HARDWARE_ENCODER=1.
+#include "palladion/media/loop_encoder_testing.h"
 #include "palladion/media/process.h"
 #ifdef PLD_LOOP_ENCODER
 #include "loop_feed.h"
