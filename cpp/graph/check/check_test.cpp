@@ -583,8 +583,9 @@ TEST_P(Trace, CalibrateFilterQueuesBothBeforeWaitingAndReportsPreflight) {
 }
 
 // A device that completes every submission cleanly but answers no timestamp: the preflight probe's first sample has a
-// hand-over bracket the shared validator refuses (take.h), so the probe fails once, by that name; no sample line holds
-// an "na" standing for it, nothing is fitted, and no submission pair runs to report an unanswered sum.
+// hand-over bracket the shared validator refuses (take.h), so the probe fails once, by that name, after the warm-up
+// before it has failed by its own; no sample line holds an "na" standing for it, nothing is fitted, and no submission
+// pair runs to report an unanswered sum.
 TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
   if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
   CalibrateFilterConfig cfg;
@@ -604,8 +605,8 @@ TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
     return out;
   }();
   td_->timestampChecks(false, false);
-  ASSERT_EQ(failures.size(), 1) << log;
-  const std::string failure = failures.GetTestPartResult(0).message();
+  ASSERT_EQ(failures.size(), 2) << log;
+  const std::string failure = failures.GetTestPartResult(1).message();
   EXPECT_NE(failure.find("preflight: calibrate-filter.preflight: the bracket of passes 0 to 1 (the hand-over): a "
                          "timestamp was not answered"),
             std::string::npos)
@@ -618,7 +619,8 @@ TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
 }
 
 // A warm-up execution that is no measurement (here its stamps are not answered; one whose frames waited for room is the
-// same to it) fails the arm once, by name, and no point is measured on a device that was not warmed.
+// same to it) fails the arm by name, and no point is measured on a device that was not warmed. On apple_tile the
+// preflight, which runs after it, fails on the same stamps.
 TEST_P(Trace, AFailedWarmupFailsTheCalibrationByName) {
   CalibrateFilterConfig cfg;
   cfg.growing = {{64, 2}};
@@ -633,7 +635,8 @@ TEST_P(Trace, AFailedWarmupFailsTheCalibrationByName) {
     r = calibrate_filter_arm(ex_, cfg);
   }
   td_->timestampChecks(false, false);
-  ASSERT_EQ(failures.size(), 1);
+  ASSERT_GE(failures.size(), 1);
+  if (GetParam() != gpu::DeviceClass::AppleTile) EXPECT_EQ(failures.size(), 1);
   const std::string failure = failures.GetTestPartResult(0).message();
   EXPECT_NE(failure.find("calibrate-filter: the warm-up failed: "), std::string::npos) << failure;
   EXPECT_NE(failure.find("a timestamp was not answered"), std::string::npos) << failure;

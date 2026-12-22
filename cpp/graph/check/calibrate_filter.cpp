@@ -267,6 +267,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     if (awake && x.error.empty()) pairs();
     return out;
   }
+  bool warmed = true;  // no warm-up execution failed
   // The warm-up (before pass 0): the sweep's heaviest run (its largest radius over its largest split raster, the
   // fewest chunks; else its largest growing run) measured again until two successive medians agree within
   // kWarmupAgreement, bounded at cfg.warmup_ms. Nothing of it is a point; its figures are printed.
@@ -312,9 +313,11 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         if (!w.median_ps) {
           note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u refusal=%s", shape.c_str(), heavy->chunks, rounds,
                         w.refusal.c_str()));
-          // A sweep after it would run on a device that was not warmed. The ceiling's refusal has failed the arm already.
-          if (ceiling.empty()) ADD_FAILURE() << "calibrate-filter: the warm-up failed: " << w.refusal << "; nothing is measured";
-          return out;
+          why = " (round " + std::to_string(rounds) + " was refused)";
+          warmed = false;
+          // The ceiling's refusal has failed the arm already.
+          if (ceiling.empty()) ADD_FAILURE() << "calibrate-filter: the warm-up failed: " << w.refusal << "; no point is measured";
+          break;
         }
         note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u median_ns=%.0f budget_used_ms=%.0f", shape.c_str(),
                       heavy->chunks, rounds, double(*w.median_ps) / 1000.0, at));
@@ -441,6 +444,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       return out;
     }
   }
+  // Only here, so that a failed preflight still leaves its refusal in the artifact.
+  if (!warmed) return out;
   const auto measure = [&](const std::string& shape, bool equal_chunks, std::uint32_t radius, const ChunkRun& c, std::uint32_t pass) {
     if (!ceiling.empty()) return;
     const ChunkKernels* k = kernels_for(radius, c.chunks);

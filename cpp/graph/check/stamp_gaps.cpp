@@ -78,7 +78,8 @@ struct Arm {
     }
   }
 
-  /// Counts an execution's stamps into the arm's sequence, once its lines are printed.
+  /// Counts an execution's stamps into the arm's sequence, once its lines are printed. A failed execution's are not
+  /// counted: it has failed the arm, whose later lines are then no evidence of a stamp's place.
   void count(const std::vector<std::uint32_t>& stamps) {
     for (std::uint32_t n : stamps) stamps_before += n;
   }

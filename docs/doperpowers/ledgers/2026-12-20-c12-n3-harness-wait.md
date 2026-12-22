@@ -58,7 +58,7 @@ The rule was to decide on data: how often a take voids, from the room-wait diagn
 | L4 | `graph-cost`, run 2 | 41 | 0 | 0 |
 | mini | `graph-cost` | PENDING | PENDING | PENDING |
 
-Two samples have no figure when they waited, and fail nothing, because both are only reported: salt's cold first run (`ColdSample`) and calibrate-filter's cold point (its line says "refused" and why). A failed warm-up round of calibrate-filter now fails the arm: with no retake, one wait there would leave the sweep on a device that was not warmed.
+Two samples have no figure when they waited, and fail nothing, because both are only reported: salt's cold first run (`ColdSample`) and calibrate-filter's cold point (its line says "refused" and why). A failed warm-up round of calibrate-filter now fails the arm, and no point is measured: with no retake, one wait there would leave the sweep on a device that was not warmed.
 
 ## Moved into takes by this branch (for the record)
 
