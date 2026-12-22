@@ -2,6 +2,7 @@
 // real kernels (shaders/graph/recycle.slang, kinds.cpp's register_recycle), recycled against staged, byte for byte,
 // through every retry an overflow asks for.
 #include "arms.h"
+#include "frame_admit.h"
 
 #include <gtest/gtest.h>
 
@@ -62,9 +63,9 @@ std::optional<ResolvedPreset> recycle_preset(const RegistrySnapshot& r, const gp
 
 }  // namespace
 
-Exec recycle_exec(const Exec& base, bool declare, std::string* error) {
+Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads) {
   Registry reg(*(base.registry ? base.registry : world()));
-  register_recycle(reg, declare);
+  register_recycle(reg, declare, reads);
   Exec ex = base;
   ex.registry = reg.freeze();
   ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
@@ -117,6 +118,15 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
         if (f && done.insert(f.get()).second) f->release();
     }
   } release{admitted};
+  // The frames the arm holds in the root besides `self` while a request of `self`'s waits: every one admitted so far,
+  // until the run is over (frame_admit.h, HeldOthers).
+  const auto others = [&](const gpu::Frame* self) {
+    HeldOthers h;
+    std::set<const gpu::Frame*> seen{self};
+    for (const auto& f : admitted)
+      if (f && seen.insert(f.get()).second) ++h.frames, h.bytes += f->reserved();
+    return h;
+  };
 
   std::deque<Instantiated> made;  // every attempt's instance, kept while a later one continues its frames
   made.push_back(instantiate(ctx));
@@ -133,17 +143,30 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
       std::shared_ptr<gpu::Frame> frame;
       if (u.continues && *u.continues < frames.size()) frame = frames[*u.continues];
       if (frame) {
-        // A retry's graph binds while the frame still holds what the previous recording kept: grow first.
-        if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
-          return fail(where + "the frame did not grow by " + std::to_string(more) + " bytes");
+        // A retry's graph binds while the frame still holds what the previous recording kept: grow first, waiting while
+        // the growth waits (frame_admit.h, growWaiting).
+        if (const std::uint64_t more = growth(u, *frame); more) {
+          const Grown g = growWaiting(dev, frame, 0, more, where + "the continued frame", others(frame.get()));
+          if (!g.granted) return fail(g.error);
+        }
       } else {
-        gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
-        if (!adm.frame) return fail(where + "not admitted: " + adm.what);
+        // Any frame may be continued by a later attempt with what its recording kept, which a readmission would lose:
+        // every one is admitted without loans from the start (Reservation::noLoan), so its record never meets its own
+        // loan (OwnEvent(LoansEnd)), and recordWaiting is given no readmission.
+        gpu::Reservation r = u.reservation;
+        r.noLoan = true;
+        Admitted adm = admitWaiting(dev, dev.frameBudget(), r, where + "the unit", others(nullptr));
+        if (!adm.frame) return fail(adm.error);
         frame = adm.frame;
         admitted.push_back(frame);
       }
       next[ui] = frame;
-      if (!prepare(I, ui, *frame, ctx, &e)) return fail(where + e);
+      // Its stream regions wait for room as its record does; with no readmission (an admission without loans), a
+      // LoansEnd is a contract violation (frame_admit.h, prepareWaiting).
+      const PrepareUnit unit{&I, ui, &ctx};
+      if (const Prepared p = prepareWaiting(dev, frame, unit, where + "the unit", nullptr, others(frame.get()));
+          !p.prepared)
+        return fail(p.error);
       // The output root's pieces, in part order, where the frame unit holds them.
       std::vector<std::uint32_t> root;
       if (u.kind == Unit::Kind::Frame)
@@ -156,8 +179,10 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
           std::sort(found.begin(), found.end());
           for (const auto& f : found) root.push_back(f.second);
         }
-      std::shared_ptr<gpu::Recording> rec = dev.record(frame, u.graph, u.bindings, u.labels);
-      if (rec->state() != gpu::RecordingState::Recording) return fail(where + "refused: " + rec->refusal());
+      Recorded recorded = recordWaiting(dev, frame, u.graph, u.bindings, u.labels, where + "the unit", nullptr,
+                                        others(frame.get()));
+      if (!recorded.rec) return fail(recorded.error);
+      std::shared_ptr<gpu::Recording> rec = std::move(recorded.rec);
       UnitOutcome& o = outcomes[ui];
       o.assign(u.graph.segments.size(), SegmentOutcome{false, gpu::Outcome::Completed, {}});
       struct Taken {
@@ -225,6 +250,10 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
         std::uint32_t joined = 0;
         for (const RunSite& x : u.runs) joined += x.works.size() > 1;
         out.joined.push_back(joined);
+        out.needed.push_back(u.needed);
+        out.fills.push_back(std::uint32_t(std::count_if(u.passes.begin(), u.passes.end(), [](const PassSite& x) {
+          return x.kind == PassSite::Kind::LifetimeFill;
+        })));
         if (!cut) {
           std::lock_guard<std::mutex> l(taken->m);
           out.picture.clear();
@@ -286,6 +315,81 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     EXPECT_TRUE(at == a.picture.end()) << where << ": the recycled picture differs from the staged one at byte "
                                        << (at - a.picture.begin()) << " (" << differing(a.picture, b.picture)
                                        << " words)";
+  }
+  EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
+}
+
+void needed_arm(const Exec& base, const RecycleHook& hook) {
+  std::string error;
+  Exec whole = recycle_exec(base, true, &error, RecycleReads::Unstated);
+  ASSERT_TRUE(whole.pipelines) << error;
+  Exec honest = recycle_exec(base, true, &error, RecycleReads::Honest);
+  ASSERT_TRUE(honest.pipelines) << error;
+  Exec lying = recycle_exec(base, true, &error, RecycleReads::Lying);
+  ASSERT_TRUE(lying.pipelines) << error;
+  whole.lifetime_fill = 0;
+  const auto inside = [](const Region& r, std::uint32_t x, std::uint32_t y) {
+    return x >= r.x && x - r.x < r.width && y >= r.y && y - r.y < r.height;
+  };
+  std::uint32_t ran = 0;
+  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+    if (g.cell.cls != base.device->deviceClass()) continue;
+    ++ran;
+    const std::string cell = g.cell.name() + " overflow " + std::to_string(g.overflow);
+    const std::size_t attempts = g.overflow < 0 ? 1 : 2;
+    const Recycled want = recycle_run(whole, g.cell, g.overflow, hook);
+    ASSERT_EQ(want.error, "") << cell << ", nothing stated";
+    ASSERT_EQ(want.picture.size(), std::size_t(kRecycleW) * kRecycleH * 16) << cell;
+    for (const std::vector<NeededInput>& n : want.needed) EXPECT_TRUE(n.empty()) << cell << ": a reader that states nothing";
+    // The pixels a lying fold reads of some step's view and does not state.
+    std::vector<std::uint8_t> lied(std::size_t(kRecycleW) * kRecycleH);
+    for (std::uint32_t k = 0; k < g.cell.steps; ++k)
+      for (std::uint32_t i = 0; i < lied.size(); ++i)
+        lied[i] |= inside(recycle_read(k, kRecycleW, kRecycleH), i % kRecycleW, i / kRecycleW) &&
+                   !inside(recycle_stated(k, kRecycleW, kRecycleH), i % kRecycleW, i / kRecycleW);
+    for (const bool lie : {false, true})
+      for (const std::uint32_t fill : {0u, 1u, 2u}) {
+        if (lie && !fill) continue;  // its bytes are undefined: nothing to ask
+        const std::string where = cell + (lie ? ", a lying reader" : ", an honest reader") + ", fill " + std::to_string(fill);
+        Exec& ex = lie ? lying : honest;
+        ex.lifetime_fill = fill;
+        const Recycled got = recycle_run(ex, g.cell, g.overflow, hook);
+        ASSERT_EQ(got.error, "") << where;
+        // Each attempt grants every view but one the fold states whole: step 0's, honestly.
+        ASSERT_EQ(got.needed.size(), attempts) << where;
+        for (std::size_t a = 0; a < attempts; ++a) {
+          ASSERT_EQ(got.needed[a].size(), g.cell.steps) << where << ", attempt " << a;
+          for (const NeededInput& n : got.needed[a]) {
+            const bool all = !lie && n.element == 0;
+            EXPECT_EQ(n.verdict, all ? NeededInput::Verdict::AnsweredWhole : NeededInput::Verdict::Granted)
+                << where << ", attempt " << a << ", step " << n.element << ": " << name(n.verdict) << ": " << n.why;
+            if (!all)
+              EXPECT_EQ(n.region, lie ? recycle_stated(n.element, kRecycleW, kRecycleH)
+                                      : recycle_read(n.element, kRecycleW, kRecycleH))
+                  << where << ", attempt " << a << ", step " << n.element;
+          }
+          // The five slots of y10.v1, once for each view.
+          if (fill) EXPECT_GE(got.fills[a], 5 * g.cell.steps) << where << ", attempt " << a;
+          else EXPECT_EQ(got.fills[a], 0u) << where << ", attempt " << a;
+        }
+        ASSERT_EQ(got.picture.size(), want.picture.size()) << where;
+        if (!base.kernels) continue;  // the trace device runs no kernel: its bytes are whatever its memory held
+        std::size_t missed = 0, stray = 0, expected = 0;
+        for (std::size_t i = 0; i < lied.size(); ++i) {
+          const bool differs = !std::equal(got.picture.begin() + std::ptrdiff_t(i * 16),
+                                           got.picture.begin() + std::ptrdiff_t(i * 16 + 16),
+                                           want.picture.begin() + std::ptrdiff_t(i * 16));
+          expected += lie && lied[i];
+          missed += lie && lied[i] && !differs;
+          stray += differs && !(lie && lied[i]);
+        }
+        if (lie) EXPECT_GT(expected, 0u) << where;
+        EXPECT_EQ(missed, 0u) << where << ": of " << expected
+                              << " pixels read outside what was stated, these show the right picture: the fill does not "
+                                 "catch the lie there";
+        EXPECT_EQ(stray, 0u) << where << ": pixels read inside what was stated differ from the picture of views written "
+                                         "whole";
+      }
   }
   EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
 }

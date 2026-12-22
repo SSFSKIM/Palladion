@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import palladion as P
-from palladion import runner
+from palladion import expr as X, runner
 from palladion.ir import container, schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
@@ -176,11 +176,9 @@ def test_cold_write_then_same_package_from_the_lock(project, runtime, pld_ir, mo
     assert build("again") == cold
 
 
-def test_a_runtime_input_cannot_be_the_source_of_a_locked_path(project):
-    scene = P.Scene(fps=30)
-    x = scene.core.runtime_input("weight")
-    with pytest.raises(DiagnosticError, match="RUNTIME_INPUT_IN_BAKED_SINK"):
-        P.MathTex(2 * x, engine="tex")
+def test_an_expression_cannot_be_the_source_of_a_locked_path(project):
+    with pytest.raises(TypeError, match="takes one or more TeX strings"):
+        P.MathTex(2 * X.time(), engine="tex")
 
 
 def test_refuse_materialization_when_scene_has_selected_a_different_lock(project, monkeypatch):

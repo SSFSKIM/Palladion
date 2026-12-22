@@ -14,6 +14,7 @@ uint32_t accessOf(uint32_t stages, bool read, bool write) {
     if (stages & kStageCopy) a |= (read ? kAccCopyRead : 0) | (write ? kAccCopyWrite : 0);
     if (stages & kStageIndirect) a |= read ? kAccIndirectRead : 0;
     if (stages & kStageHost) a |= read ? kAccHostRead : 0;
+    if (stages & kStageIndex) a |= read ? kAccIndexRead : 0;
     return a;
 }
 
@@ -331,9 +332,14 @@ void lowerSegmentEnd(std::vector<Command>& out, const Derivation& d, uint32_t se
     }
 }
 
-void lowerUploadBatch(std::vector<Command>& out, Api api, SyncMode mode, Mutation mutation) {
+void lowerUploadBatch(std::vector<Command>& out, Api api, SyncMode mode, Mutation mutation, bool index) {
     if (mutation == Mutation::Upload && mode != SyncMode::Oracle) return;
-    const Dep dep{kStageCopy, kAccCopyWrite, kStagesAll, kAccDevice & ~kAccWrites};
+    Dep dep{kStageCopy, kAccCopyWrite, kStagesAll, kAccDevice & ~kAccWrites};
+    // An index fetch is no shader stage's read: on Vulkan it runs at INDEX_INPUT, logically before the vertex shader, so
+    // a destination naming the shader stages does not reach it. Only an Index range's copy names it, so every other
+    // upload's dependency is unchanged. (The Oracle's full dependency reaches it on both APIs: ALL_COMMANDS on Vulkan,
+    // the vertex stage on Metal.)
+    if (index) dep.dstStages |= kStageIndex, dep.dstAccess |= kAccIndexRead;
     out.push_back(barrierCommand(api == Api::Vulkan ? Barrier::Pipeline : Barrier::Producer,
                                  mode == SyncMode::Oracle ? kFullDep : dep, mode == SyncMode::Oracle));
 }

@@ -19,10 +19,10 @@ PlotBreaks breaks(const std::function<E(Builder&, E)>& f, double t0, double t1) 
   const E y = f(b, x);
   std::string error;
   const std::uint32_t outputs[2] = {x.id, y.id};
-  auto p = Program::compile(b.graph, outputs, 1, 0, error);
+  auto p = Program::compile(b.graph, outputs, 1, error);
   EXPECT_TRUE(p) << error;
   const Interval params[1] = {};
-  return plot_breaks(*p, t0, t1, Box{Interval::point(0), {}, params});
+  return plot_breaks(*p, t0, t1, Box{Interval::point(0), params});
 }
 
 /// The pieces' inner ends sit within `tolerance` of the discontinuities `at`, in
@@ -106,12 +106,12 @@ TEST(PlotBreaks, FloorDivisionFromModBreaksAtEveryMultiple) {
   const E y = floor_divide_near(b, x, b.constant(3));
   std::string error;
   const std::uint32_t out[1] = {y.id};
-  auto p = Program::compile(b.graph, out, 1, 0, error);
+  auto p = Program::compile(b.graph, out, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<Dual> v(1);
   std::vector<Err> err(1);
   const double at[1] = {7};
-  p->bound(Point{0, {}, at}, v, err);
+  p->bound(Point{0, at}, v, err);
   EXPECT_EQ(v[0].v, 2);
   EXPECT_FALSE(err[0].unbounded);
 }
@@ -144,10 +144,10 @@ TEST(PlotBreaks, DenseDiscontinuitiesExhaustTheBudget) {
   const E y = floor(1.0 / x);
   std::string error;
   const std::uint32_t outputs[1] = {y.id};
-  auto p = Program::compile(b.graph, outputs, 1, 0, error);
+  auto p = Program::compile(b.graph, outputs, 1, error);
   ASSERT_TRUE(p) << error;
   const Interval params[1] = {};
-  const auto r = plot_breaks(*p, 0.001, 1, Box{Interval::point(0), {}, params}, {.budget = 4096});
+  const auto r = plot_breaks(*p, 0.001, 1, Box{Interval::point(0), params}, {.budget = 4096});
   EXPECT_TRUE(r.truncated);
   for (const PlotPiece& piece : r.pieces) EXPECT_EQ(std::floor(1 / piece.t0), std::floor(1 / piece.t1));
 }
@@ -159,11 +159,11 @@ TEST(PlotBreaks, TheBudgetIsCheckedBeforeEvaluating) {
   const E x = b.param(0);
   std::string error;
   const std::uint32_t smooth[1] = {sin(x).id}, jumpy[1] = {tan(x).id};
-  auto ps = Program::compile(b.graph, smooth, 1, 0, error);
-  auto pj = Program::compile(b.graph, jumpy, 1, 0, error);
+  auto ps = Program::compile(b.graph, smooth, 1, error);
+  auto pj = Program::compile(b.graph, jumpy, 1, error);
   ASSERT_TRUE(ps && pj) << error;
   const Interval params[1] = {};
-  const Box box{Interval::point(0), {}, params};
+  const Box box{Interval::point(0), params};
   const auto none = plot_breaks(*ps, 0, 1, box, {.budget = 0});
   EXPECT_TRUE(none.truncated);
   EXPECT_TRUE(none.pieces.empty());
@@ -182,10 +182,10 @@ TEST(PlotBreaks, ANumberFromNaNOperandsIsDrawn) {
   const E y = pow(sqrt(b.constant(-1)), b.constant(0)) * x;  // 1 * x
   std::string error;
   const std::uint32_t outputs[1] = {y.id};
-  auto p = Program::compile(b.graph, outputs, 1, 0, error);
+  auto p = Program::compile(b.graph, outputs, 1, error);
   ASSERT_TRUE(p) << error;
   const Interval params[1] = {};
-  const auto r = plot_breaks(*p, -1, 1, Box{Interval::point(0), {}, params});
+  const auto r = plot_breaks(*p, -1, 1, Box{Interval::point(0), params});
   ASSERT_EQ(r.pieces.size(), 1u);
   EXPECT_EQ(r.pieces[0].t0, -1);
   EXPECT_EQ(r.pieces[0].t1, 1);

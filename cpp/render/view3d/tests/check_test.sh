@@ -5,7 +5,7 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$(dirname "$0")/../check.sh" "$tmp/check.sh"
-mkdir -p "$tmp/cpp/gpu/testkit"
+mkdir -p "$tmp/cpp/gpu/testkit" "$tmp/tools"
 cd "$tmp"
 export TMPDIR="$tmp"
 export MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 VK_INSTANCE_LAYERS=bad VK_DRIVER_FILES=bad
@@ -36,19 +36,35 @@ if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
 if [[ $mode == other ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
 echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
-chmod +x cpp/gpu/testkit/run_battery.sh stub
+cat > tools/measure <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == --quiet-gpu ]]
+shift
+exec "$@"
+STUB
+cat > bin <<'STUB'
+#!/usr/bin/env bash
+set -eu
+if [[ $1 == --gtest_filter=ViewTiming.* ]]; then exec ./stub "$@"; fi
+[[ $PALLADION_GPU_EXECUTOR == "$expected" && $PALLADION_GPU_NO_VALIDATION == 1 && $PALLADION_VIEW_TIMING == 1 ]]
+[[ $1 == --gtest_filter=ViewCost.ParallelTail && -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-} ]]
+echo ViewCost.ParallelTail >> calls
+echo "[       OK ] ViewCost.ParallelTail (4 ms)"
+STUB
+chmod +x cpp/gpu/testkit/run_battery.sh stub tools/measure bin
 export PALLADION_GPU_NO_VALIDATION=1 PALLADION_GPU_FRAME_CHURN=1 PALLADION_GPU_PIPELINED_RATE=1 GTEST_TOTAL_SHARDS=2
 export expected mode timing PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time breakdown breakdown-time; do
+  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time breakdown breakdown-time tail; do
     timing=ViewTiming.LargeColour
     if [[ $job == breakdown-time ]]; then timing=ViewTiming.Breakdown; fi
     for mode in good fail skip other; do
       : > calls
       rc=0
-      bash check.sh ./stub "out dir" "$job" >log 2>&1 || rc=$?
+      bash check.sh ./bin "out dir" "$job" >log 2>&1 || rc=$?
       if [[ $mode == good ]]; then
         [[ $rc == 0 ]] || { cat log; exit 1; }
         if [[ $job == learn ]]; then
@@ -76,6 +92,12 @@ CASES
 ViewControl.ViewRegions
 ViewControl.LargeColour
 ViewControl.RegionPairs
+CASES
+        elif [[ $job == tail ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.ParallelTail
+ViewControl.ParallelTailLarge
+ViewCost.ParallelTail
 CASES
         elif [[ $job == colour ]]; then
           diff -u - calls <<'CASES'

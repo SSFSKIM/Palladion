@@ -42,7 +42,7 @@
 //     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     A reader that states what it may read of an input (Executable::input_region) has that rectangle granted to the
 //     input's producer (RecordContext::needed) where the input is a recycled product whose producer writes no ids. The
-//     grant is the assembly's last decision, after every check that can still decline a group, and is never changed: a
+//     grant is made after every check that can still decline a group, and is never changed: a
 //     retry's instance decides again. It moves no size, estimate, cut, order or plan, and a granted slot is never kept
 //     (Defect); every other product is needed whole, with the reason in Unit::needed.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
@@ -314,13 +314,17 @@ struct InstanceContext {
   /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
   std::function<bool(const Work&)> bracket_only;
   /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
-  /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
-  /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
-  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot); where that use's pass has a timestamp pair
-  /// opening right before it (time_each_dispatch, `timed`), before the opening stamp, so no interval holds a fill. A
-  /// read of a word its own lifetime never
-  /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
-  /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  /// hash or plan). Nonzero: with reuse_scratch, a pass of its own (PassSite::Kind::LifetimeFill) goes before the
+  /// first use of each lifetime of every Scratch slot that reuse made hold more than one, and of every slot of a
+  /// granted product (Unit::needed) however many it holds. A byte slot's is a Fill with
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole words: a last word the slot
+  /// holds part of is not filled. A texture's is a Render pass with no draw that clears it to lifetime_fill_texel,
+  /// for which the slot's usage gains a target bit while this is on. Where the first use's pass has a timestamp pair
+  /// opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp, so no interval
+  /// holds one; and a cut Write's goes before its first chunk. A read of what its own lifetime never wrote then
+  /// depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime; so does a read
+  /// outside a granted rectangle (RecordContext::needed). Not at the gpu layer: a regional band's Write stays a
+  /// Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
@@ -337,6 +341,11 @@ struct InstanceContext {
 /// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
 /// different for every lifetime and every fill.
 std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime);
+/// The value every channel of a texture is cleared to there. An integer format's is 0: a kernel may turn an integer it
+/// reads into an index or an address (y10.v1's `edge`), so a pattern could send a read out of bounds. Any other's is
+/// finite and exact in the format: 1024 to 2047 where the format holds it, else (a unorm, a depth) inside (0, 1].
+/// Different for every lifetime below 64 and every fill below 16 (a unorm's or a depth's: every fill from 1 to 3).
+float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Format format);
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
 /// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
@@ -451,7 +460,8 @@ struct PassSite {
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
   bool estimated = false;
-  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
+  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern), or, of a texture, the
+  /// bits of the binary32 value it is cleared to (lifetime_fill_texel).
   std::uint32_t pattern = 0;
   /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
   /// no axis; 0 where not `estimated`. In no key, print or plan.
@@ -566,12 +576,14 @@ struct NeededInput {
     AnsweredWhole, // the reader answered none, or the product's whole raster
     IdsDemanded,   // its producer writes its ids too
     NotRecycled,   // declared recyclable, and its group was declined: `why` is recycling's own reason
-    NotRecyclable, // no member of its producer's group declares it recyclable (Fragment::recyclable)
-    ProducedElsewhere,  // no work of this unit produces it: read from the store, published by another unit, or carried
+    NotRecyclable, // no member of its producer's group declares it recyclable (Fragment::recyclable), wherever it is made
+    ProducedElsewhere,  // declared, and no work of this unit produces it: read, published by another unit, or carried
   };
   Verdict verdict = Verdict::AnsweredWhole;
-  std::uint32_t reader = 0, port = 0, element = 0;  // the reading work (Instance::works), its port and element
-  std::uint32_t product = 0;                        // the plan's
+  std::uint32_t reader = 0;             // the reading work (Instance::works)
+  std::uint32_t node = 0;               // the reading node, canonical: the work's, or the link of a fused form's
+  std::uint32_t port = 0, element = 0;  // the node's
+  std::uint32_t product = 0;            // the plan's
   Region region;    // Granted: the rectangle; else zero
   std::string why;  // not Granted: the reason, in words
 };
@@ -682,11 +694,26 @@ std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
 /// L5.read: every product the unit reads from the store is complete or being produced: "" or "L5.read: ...".
 std::string check_reads(const Instance& instance, std::uint32_t unit);
 
+/// What a prepare that failed met at a stream region (Frame::StreamAnswer::refused): the layer's refusal, as it
+/// answered it (its state, action, ticket and lineage), and the region asked for (its slot key and bytes). The refusal
+/// is None when prepare failed for another reason (L5.read, a retry's region written at another size).
+struct PrepareRefusal {
+  gpu::Refusal refusal;
+  std::uint32_t key = 0;
+  std::uint64_t bytes = 0;
+};
+
+/// prepare's options: none changes what prepare does, only what it tells its caller.
+struct PrepareOptions {
+  PrepareRefusal* refused = nullptr;  // when set: reset at the call, filled when a stream region is refused
+};
+
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
 /// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
-/// for room); the unit's frame is admitted with its reservation.
+/// for room); the unit's frame is admitted with its reservation. A refused stream region fails it, with the refusal in
+/// options.refused (a caller that waits for room retries the whole call).
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
-             std::string* error = nullptr);
+             std::string* error = nullptr, const PrepareOptions& options = {});
 
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:
