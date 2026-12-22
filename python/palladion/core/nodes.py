@@ -608,7 +608,7 @@ class Node:
         held = self._props
         for pid in _LINEAR:
             v = held.get(pid)
-            if v is not None and (any([isinstance(c, Expr) for c in v]) or v != UNSET[pid]):
+            if v is not None and (isinstance(v, FromCurrent) or any([isinstance(c, Expr) for c in v]) or v != UNSET[pid]):
                 return False
         return True
 
