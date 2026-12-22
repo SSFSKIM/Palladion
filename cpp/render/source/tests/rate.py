@@ -112,7 +112,9 @@ def cpu_by_thread(row):
 def match(reference, sample):
     if reference["mode"] != "verify" or sample["mode"] not in ("rate", "profile"):
         raise ValueError("missing validation or measurement")
-    for key in ("arm", "hash", "package", "adapter", "slots", "workers", "count", "width", "height"):
+    # A timed run keeps its last frames and samples the others: compare those where there are any.
+    pixels = ("kept", "tail", "sampled") if "tail" in reference else ("hash",)
+    for key in ("arm", *pixels, "package", "adapter", "slots", "workers", "count", "width", "height"):
         if reference[key] != sample[key]:
             raise ValueError(f"{reference['arm']} changed {key}: {reference[key]} -> {sample[key]}")
 
@@ -139,11 +141,12 @@ def metrics(row):
     return result
 
 
-def environment(verify, out):
+def environment(verify, out, copy=True):
     env = {k: v for k, v in os.environ.items()
            if (not k.startswith(("VK_", "MTL_", "PALLADION_GPU_")) or
                k in {"VK_ADD_LAYER_PATH", "VK_LAYER_PATH"})}
-    env.update(PALLADION_RUNTIME_DIR=str(out / "runtime"), PALLADION_SELF_CHECK="0")
+    env.update(PALLADION_RUNTIME_DIR=str(out / "runtime"), PALLADION_SELF_CHECK="0",
+               PLD_CONSUME="copy" if copy else "in-place")
     if verify and sys.platform == "darwin":
         env.update(MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="1", MTL_DEBUG_LAYER_ERROR_MODE="assert")
     elif not verify and sys.platform != "darwin":
@@ -223,7 +226,8 @@ class Clocks:
     """The GPU's clocks while a timed program runs, ten times a second. A card slows down whenever it is idle, so an
     arm that leaves gaps can be slower than its work; nothing here holds the clocks. Nothing without `nvidia-smi`, or
     with more than one GPU, since nothing says which one renders."""
-    COMMAND = ["nvidia-smi", "--query-gpu=index,timestamp,pstate,clocks.sm,clocks.mem,clocks.max.sm,clocks.max.mem",
+    COMMAND = ["nvidia-smi", "--query-gpu=index,timestamp,pstate,clocks.sm,clocks.mem,clocks.max.sm,clocks.max.mem,"
+               "power.draw,clocks_throttle_reasons.active",
                "--format=csv,noheader,nounits", "-lms", "100"]
 
     def __init__(self, command=None):
@@ -248,21 +252,25 @@ class Clocks:
 
     def over(self, row):
         """The lowest and the median over the measured stream of `row`, a program's result."""
-        inside, gpus = [], set()
+        inside, gpus, watts, why = [], set(), [], Counter()
         for line in self.lines:
             try:
                 index, stamp, state, *clocks = (field.strip() for field in line.split(","))
                 at = datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S.%f").timestamp() * 1e9 - self.epoch
-                core, memory, most_core, most_memory = map(int, clocks)
+                core, memory, most_core, most_memory = map(int, clocks[:4])
+                power, reasons = [*clocks[4:], "", ""][:2]
             except ValueError:
                 continue  # a cut line, or a field this GPU does not report
             gpus.add(index)
             if row["began_ns"] <= at <= row["began_ns"] + row["elapsed_ns"]:
                 inside.append((state, core, memory, most_core, most_memory))
+                watts.append(power), why[reasons] += 1
         if len(gpus) != 1 or not inside:
             return None
         states, core, memory, most_core, most_memory = zip(*inside)
-        return dict(samples=len(inside), states=dict(Counter(states)),
+        watts = [float(w) for w in watts if w.replace(".", "", 1).isdigit()]
+        return dict(samples=len(inside), states=dict(Counter(states)), watts=median(watts) if watts else None,
+                    slowdown_reasons={k: n for k, n in why.items() if k},  # NVML's bits: 0x4 is the power cap
                     core_mhz=dict(low=min(core), median=median(core), most=max(most_core)),
                     memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)))
 
@@ -311,6 +319,8 @@ def overview(arm, reference, samples, profile):
             max(c["core_mhz"]["most"] for c in clocks))) if clocks else None,
         "memory MHz low/most": "/".join(str(v) for v in (
             min(c["memory_mhz"]["low"] for c in clocks), max(c["memory_mhz"]["most"] for c in clocks))) if clocks else None,
+        "W": median(w) if (w := [c["watts"] for c in clocks if c["watts"]]) else None,
+        "slowdown": ",".join(sorted({r[-6:] for c in clocks for r in c["slowdown_reasons"]})) if clocks else None,
         "states": ",".join(sorted({s for c in clocks for s in c["states"]})) if clocks else None}
 
 
@@ -358,6 +368,9 @@ def main():
     parser.add_argument("--steps", type=int, nargs="+", choices=(1, 8), default=[1, 8], help="shutter steps")
     parser.add_argument("--settings", type=setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS]",
                         help="what the loop runs with, in place of default_settings()")
+    parser.add_argument("--copy", action="store_true",
+                        help="copy every frame into the program's memory; else read samples where the frame lies, and "
+                             "copy only the last 16")
     parser.add_argument("--long", action="store_true", help="only the long job on the CPU executor: no GPU, no rates")
     args = parser.parse_args()
     out = args.output.resolve()
@@ -379,7 +392,7 @@ def main():
             cmd += [kind, *map(str, settings)]
         print(path.name, flush=True)
         with path.with_suffix(".log").open("x") as log:
-            subprocess.run(cmd, env=environment(mode == "verify", out), stdout=log, stderr=subprocess.STDOUT,
+            subprocess.run(cmd, env=environment(mode == "verify", out, args.copy), stdout=log, stderr=subprocess.STDOUT,
                            timeout=720, check=True)
         row = json.loads(path.read_text())
         if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"]] != settings:
@@ -393,7 +406,7 @@ def main():
             row = launch(arm, "verify", width, height, steps)
         return dict(row, device_peak_bytes=memory.bytes())
 
-    report = {"first": FIRST, "count": COUNT, "cpus": os.cpu_count(), "cases": {}}
+    report = {"first": FIRST, "count": COUNT, "cpus": os.cpu_count(), "copied": args.copy, "cases": {}}
 
     def save():  # after every case: a later one that fails leaves the earlier ones readable
         (out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")

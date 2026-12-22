@@ -39,9 +39,10 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   renderer gets a prebuilt list of measured render commands or snapshots.
 - Inside: dispatch through last ordered delivery and sink drain, including
   evaluation, snapshots or frame descriptions, preparation, scheduling,
-  actual rendering, retries and readback. Each raw callback copies tightly
-  packed RGBA8 once to a separate slot in an already allocated host buffer
-  (~3.19 GB for 96 frames at 4K). That common memory cost is deliberate.
+  actual rendering, retries and readback. Each raw callback reads 512 words of the frame
+  where it lies and copies only the last 16 frames, to check them. Copying them all takes
+  one thread 1.7 ms at 1080p and 6.5 ms at 4K on the L4, which caps any renderer near 600
+  and 150 frames a second; `--copy` does it, for a consumer that keeps the frames.
 - Legacy uses the daemon's default FrameOptions and preset tuning. Report
   slots and Tier 0 pool size (including the caller, resolving automatic
   to hardware concurrency), not a limit on all CPU threads. K7's raw sink
@@ -120,7 +121,7 @@ front of the loader's. In a warm loop they should be near zero.
 An idle card slows down, and an arm that leaves gaps lets it idle. Around every timed
 sample and profile, of today's renderer too, `nvidia-smi` is read every 100 ms, and
 `clocks` gives the P-state, core and memory clock over the measured stream alone: lowest,
-median, and the most the card allows. Nothing holds them, since nothing does for a user. If an
+median, and the most the card allows, with the power drawn and NVML's reasons for a lower clock. Nothing holds them, since nothing does for a user. If an
 arm's are below the most, its fps is not its work's alone: repeat it with the clocks held.
 
 After each case one line an arm says first whether the loop did what it should (`units` a
