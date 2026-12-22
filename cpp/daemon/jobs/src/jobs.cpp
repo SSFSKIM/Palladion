@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <random>
 #include <memory>
 #include <optional>
@@ -70,6 +71,7 @@ Gpu& present_gpu() {
 
 bool drop_present_renderers() {
   Gpu& g = present_gpu();
+  const std::lock_guard l(g.use);
   if (g.delegates.empty()) return false;
   g.delegates.clear();
   return true;
@@ -80,6 +82,8 @@ Gpu& gpu() {
     throw JobError("this daemon draws through the frame loop (PALLADION_FRAME_PATH=loop), which has no pick and no encode "
                    "of its own yet: unset the variable for this command");
   static Gpu& g = present_gpu();
+  static std::mutex making;
+  const std::lock_guard l(making);
   if (!g.device) {
 #ifdef __APPLE__
     const rhi::Backend backend = rhi::Backend::Metal;
@@ -497,8 +501,26 @@ std::string frame_name(std::int64_t f) {
   return b;
 }
 
-std::unique_ptr<PicturePath> pictures(const PictureAsk& a) {
-  return ipc::frame_path_from_env() == ipc::FramePath::Loop ? loop_pictures(a) : present_pictures(a);
+enum class Painter { Present, Loop };
+
+std::unique_ptr<PicturePath> pictures(Painter by, const PictureAsk& a) {
+  return by == Painter::Loop ? loop_pictures(a) : present_pictures(a);
+}
+
+bool loop_alone() { return ipc::frame_path_from_env() == ipc::FramePath::Loop; }
+
+// A job that draws pictures, with who draws them: the present renderer, but the loop while it makes a video
+// (loop_makes_a_video), and always in a daemon of its own. What the loop does not draw beside a video the present renderer
+// does: the job begins again, and writes over what it had written.
+template <JobReply (*Job)(const JobRequest&, Painter)>
+JobReply painted(const JobRequest& q) {
+  if (loop_alone()) return Job(q, Painter::Loop);
+  if (loop_makes_a_video()) try {
+      return Job(q, Painter::Loop);
+    } catch (const LoopRefusal& e) {
+      std::fprintf(stderr, "palladiond: the present renderer draws beside the frame loop's video: %s\n", e.what());
+    }
+  return Job(q, Painter::Present);
 }
 
 std::string source_name(dl::FrameSource source, std::int64_t repeats) {
@@ -589,7 +611,7 @@ JobReply build_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ render
 
-JobReply render_job(const JobRequest& q) {
+JobReply render_job(const JobRequest& q, Painter by) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::RenderRequest& r = request<W::RenderRequest>(q);
   const std::uint64_t calls = typeset_calls();
@@ -605,8 +627,8 @@ JobReply render_job(const JobRequest& q) {
   }
   require_frames(*pkg, "render");
   const fs::path out = resolve(q, r.out(), "output directory");
-  require_drawable(r.settings(), *pkg);
-  const std::unique_ptr<PicturePath> path = pictures({q, "render", *pkg, r.settings(), r.entity()});
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
+  const std::unique_ptr<PicturePath> path = pictures(by, {q, "render", *pkg, r.settings(), r.entity()});
   const PictureMaker& maker = path->maker();
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   path->ready(d);
@@ -702,7 +724,7 @@ JobReply render_job(const JobRequest& q) {
 constexpr std::uint32_t kSheetCells = 1024, kSheetSide = 16384;
 constexpr std::uint64_t kSheetPixels = std::uint64_t(1) << 26;  // 64 Mpx, 192 MiB of RGB
 
-JobReply sheet_job(const JobRequest& q) {
+JobReply sheet_job(const JobRequest& q, Painter by) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
   const std::uint64_t calls = typeset_calls();
@@ -737,8 +759,8 @@ JobReply sheet_job(const JobRequest& q) {
                    " of " + std::to_string(r.cell_width()));
   const std::vector<std::int64_t> frames = named ? frames_of(r.frames(), *pkg) : spread(last - first + 1, cells, first);
 
-  require_drawable(r.settings(), *pkg);
-  const std::unique_ptr<PicturePath> path = pictures({q, "sheet", *pkg, r.settings()});
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
+  const std::unique_ptr<PicturePath> path = pictures(by, {q, "sheet", *pkg, r.settings()});
   const PictureMaker& maker = path->maker();
   // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
   // aspect, which a narrow portrait size makes as large as it likes.
@@ -833,6 +855,7 @@ JobReply encode_job(const JobRequest& q) {
     throw JobError("encode: sink " + sink_kind + " is not \"hardware\", \"readback\" or \"nv12\"");
   require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
+  const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const media::VideoFormat format = video_format(*pkg, *delegate.preset().table.settings, "encode");
@@ -982,7 +1005,7 @@ JobReply encode_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ frame
 
-JobReply frame_job(const JobRequest& q) {
+JobReply frame_job(const JobRequest& q, Painter by) {
   const auto job_start = std::chrono::steady_clock::now();
   Laps laps;
   const W::FrameRequest& r = request<W::FrameRequest>(q);
@@ -1007,10 +1030,10 @@ JobReply frame_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const fs::path out = resolve(q, r.out(), "PNG");
-  require_drawable(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
   laps("package");
   const std::unique_ptr<PicturePath> path =
-      pictures({.q = q, .job = "frame", .package = *pkg, .settings = r.settings(), .laps = &laps});
+      pictures(by, {.q = q, .job = "frame", .package = *pkg, .settings = r.settings(), .laps = &laps});
   const PictureMaker& maker = path->maker();
   path->ready(d);
   ir::Hash frame_key, render_key;
@@ -1083,7 +1106,8 @@ JobReply keys_job(const JobRequest& q) {
   const std::vector<std::int64_t>& frames = *resolved;
   require_drawable(r.settings(), *pkg);
   // Keys draw nothing, so path->ready() is not asked.
-  const std::unique_ptr<PicturePath> path = pictures({q, "keys", *pkg, r.settings()});
+  const std::unique_ptr<PicturePath> path =
+      pictures(loop_alone() ? Painter::Loop : Painter::Present, {q, "keys", *pkg, r.settings()});
   const PictureMaker& maker = path->maker();
   const std::optional<std::vector<ir::Hash>> keys = path->keys(frames, d);
   if (!keys) {
@@ -1216,6 +1240,7 @@ JobReply pick_job(const JobRequest& q) {
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
   require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
+  const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const auto& settings = *delegate.preset().table.settings;
@@ -1352,8 +1377,8 @@ void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 
 void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job);
-  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job);
-  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, sheet_job);
+  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, painted<render_job>);
+  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, painted<sheet_job>);
   registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
   registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job);
   // No: a dump writes each node's provenance (file, line), which the package hash leaves out,
@@ -1365,7 +1390,7 @@ void register_jobs(JobRegistry& registry) {
   // No: a hardware encoder's bytes are not fixed by the request.
   registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job);
   detail::register_chunk_jobs(registry);
-  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, frame_job);
+  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, painted<frame_job>);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);

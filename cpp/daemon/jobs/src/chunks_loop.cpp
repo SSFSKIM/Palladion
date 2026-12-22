@@ -98,7 +98,9 @@ class LoopChunks final : public ChunkPath {
     ChunkOrder counted = order;
     counted.whole = [&](std::size_t i) { order.whole(i), ++whole; };
     for (bool again = false;; again = true) try {
-        return drawn(counted);
+        const ChunkCounts out = drawn(counted);
+        g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+        return out;
       } catch (const LoopRefusal& e) {
         ended();
         if (errors()) by_.refuse(e);  // something did fail
@@ -362,9 +364,15 @@ class LoopChunks final : public ChunkPath {
   void hardware(const ChunkOrder&, const LoopRequest::Making&, ChunkCounts&) {}  // hardware_stream() refused it
 #endif
 
+  struct Video {
+    explicit Video(LoopGpu& g) : of(g.videos) { ++of; }
+    ~Video() { --of; }
+    std::atomic<std::uint32_t>& of;
+  };
   const ChunkAsk a_;
   LoopRequest by_;
   LoopGpu& g_;
+  const Video video_{g_};
   ChunkMaker m_;
 };
 

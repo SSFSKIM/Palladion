@@ -11,12 +11,14 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <future>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/today.h"
@@ -41,19 +43,50 @@ struct Drawing {
   std::map<std::string, Pipelines> pipelines;
 };
 
+// Who is in the loop: requests, side by side, or one thread alone, which may then empty or replace what they share. Nobody
+// comes in while a thread waits to be alone.
+class Presence {
+ public:
+  void enter();
+  void leave();
+  // Alone at once, or not at all: from outside, or from a request (`inside`), which stays in.
+  bool try_alone(bool inside);
+  void over();
+  // From a request: runs `f` alone once the others have left. The request is out until then, and holds nothing of theirs.
+  template <class F>
+  void alone(F&& f) {
+    step_out();
+    f();
+    over();
+    enter();
+  }
+
+ private:
+  void step_out();
+  std::mutex m_;
+  std::condition_variable cv_;
+  std::uint32_t in_ = 0, wanted_ = 0;
+  bool alone_ = false;
+};
+
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
+  Presence presence;  // each request is in for its whole life
+  // The videos that the loop makes now, and when it last made one (loop_makes_a_video).
+  std::atomic<std::uint32_t> videos{0};
+  std::atomic<std::chrono::steady_clock::duration> last_video{};
+  std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
+
+  std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
   std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h)
-  // The daemon runs one request at a time, which holds this for its whole life; what is below is under it.
-  std::mutex requests;
   std::unique_ptr<render::loop::Engine> engine;
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
   std::chrono::steady_clock::time_point last_request = {};  // that may have left memory; 0: none since it was let go of
-  std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
+  // The videos' alone, of which the daemon makes one at a time.
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
   // Of one kind, for the last video's size, rate and depth. The second only where the card codes that faster with two.
@@ -69,7 +102,11 @@ class LoopRequest {
   const JobRequest& q;
   const char* const job;
   LoopGpu& g;
-  const std::unique_lock<std::mutex> alone;
+  struct In {
+    explicit In(Presence& p) : of(p) { of.enter(); }
+    ~In() { of.leave(); }
+    Presence& of;
+  } const in;
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
@@ -93,7 +130,8 @@ class LoopRequest {
   Making make();
   // The daemon's engine, made at the first request that draws.
   render::loop::Engine& engine();
-  // Has the engine give the device back what nobody reads. No job may be running.
+  // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
+  // asks for the engine again afterwards.
   void let_go();
   // A stream's window in the engine: this machine's.
   static std::uint32_t window();
@@ -119,24 +157,23 @@ class LoopRequest {
   std::shared_ptr<render::source::SceneWorkers> scene_;
 };
 
-// One request's jobs in the daemon's engine, one after another. However the request ends, no sink or source of it is called
-// afterwards: one that leaves a job running cancels it, and waits until the engine has let go of it.
+// One request's jobs in the daemon's engine, whatever other requests' run beside them. However the request ends, no sink or
+// source of it is called afterwards: one that leaves a job running cancels it, and waits until the engine has let go of it.
 class Running {
  public:
   explicit Running(LoopRequest& by) : engine(by.engine()), by_(by) {}
   ~Running();
   render::loop::JobId add(render::loop::EngineJob job);
   void wait();    // until the last job has ended
-  void settle();  // and until nothing of it is left: ends the daemon where that does not come
+  void settle();  // until nothing of any is left: ends the daemon where that does not come
   // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
-  // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faults).
+  // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faulted).
   void refuse_failure(render::loop::JobId = 0) const;
   render::loop::Engine& engine;
 
  private:
   LoopRequest& by_;
-  render::loop::JobId first_ = 0, last_ = 0;  // one after another; none: 0
-  std::uint64_t faults_ = 0;                  // the engine's before the first
+  std::vector<render::loop::JobId> jobs_;
 };
 
 }  // namespace palladion::daemon::jobs::detail

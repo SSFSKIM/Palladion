@@ -5,10 +5,12 @@
 // (encode_seam.h), a sink that fails mid-stream or cannot be made.
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 #include <map>
 #include <stdexcept>
+#include <thread>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -50,10 +52,10 @@ struct Scene {
     hash = write_package(pkg, package);
   }
   const W::RenderReply* render(const fs::path& out, bool cache = true, bool reuse = true,
-                               const std::vector<std::int64_t>* frames = nullptr) {
+                               const std::vector<std::int64_t>* frames = nullptr, bool entity = false) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
-                                          out.c_str(), frames, reuse, false, hash.c_str(), cache));
+                                          out.c_str(), frames, reuse, entity, hash.c_str(), cache));
     return daemon.call<W::RenderReply>("render", b);
   }
   const W::EncodeReply* encode(const fs::path& out, const char* sink, bool cache, bool cache_write = false) {
@@ -68,6 +70,23 @@ struct Scene {
     b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
                                          W::CreateRenderSettingsDirect(b, "preview", kW, kH), f, out.c_str(), cache));
     return daemon.call<W::FrameReply>("frame", b);
+  }
+  const W::ChunkPlanReply* chunk_plan(const char* renderer) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback", renderer));
+    return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  }
+  // All of a plan's chunks, under `out`.
+  const W::ChunkEncodeReply* chunk_encode(const W::ChunkPlanReply& plan, const fs::path& out, const char* renderer) {
+    fs::create_directories(out);
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::ChunkSpec>> v;
+    for (const auto* c : *plan.chunks()) v.push_back(W::CreateChunkSpecDirect(b, c->first(), c->count(), c->key()->c_str()));
+    b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
+                                               plan.render_epoch()->c_str(), &v, out.c_str(), nullptr, false, false, renderer));
+    return daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   }
   const W::KeysReply* keys(std::vector<std::int64_t> frames) {
     return keys_of([&](flatbuffers::FlatBufferBuilder& b) {
@@ -490,6 +509,59 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   EXPECT_EQ(r->frames(), 60u);
   EXPECT_EQ(count(out), 2u);
   EXPECT_EQ(count(store / epoch.substr(0, 16)), 2u);
+}
+
+// While the frame loop makes a video, it draws the pictures asked for beside it too, and neither changes the other: what a
+// picture shows, and every byte of the video.
+TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
+  if (!have_device()) GTEST_SKIP();
+  Scene film(sliding_square(1500)), edit(two_beats());
+  const auto* plan = film.chunk_plan("loop");
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  const fs::path beside = film.daemon.dir / "beside", alone = film.daemon.dir / "alone";
+  std::atomic<bool> over{false};
+  const W::ChunkEncodeReply* made = nullptr;
+  std::string failed;
+  std::thread video([&] {
+    try {
+      made = film.chunk_encode(*plan, beside, "loop");
+    } catch (const std::exception& e) {
+      failed = e.what();
+    }
+    over = true;
+  });
+  std::map<std::int64_t, std::vector<std::uint8_t>> pictures;
+  int during = 0;
+  for (std::int64_t f = 0; !over || f < 3; f = (f + 1) % 100) {
+    const fs::path out = edit.daemon.dir / "picture.png";
+    const auto* p = edit.frame(f, out);
+    EXPECT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+    if (!p->outcome()->ok()) break;
+    EXPECT_EQ(p->source()->str(), "rendered");
+    EXPECT_EQ(p->render_epoch()->str(), plan->render_epoch()->str()) << "today's renderer drew it";
+    EXPECT_EQ(p->backend_errors(), 0u);
+    if (!over) ++during;
+    if (const auto [at, fresh] = pictures.emplace(f, bytes_of(out)); !fresh) {
+      EXPECT_EQ(bytes_of(out), at->second) << "frame " << f;
+    }
+  }
+  video.join();
+  ASSERT_EQ(failed, "");
+  ASSERT_TRUE(made->outcome()->ok()) << diagnostics(made->outcome());
+  EXPECT_GT(during, 1);
+  std::printf("%d pictures beside %u frames\n", during, unsigned(made->rendered()));
+  // Entity ids are what the loop does not give: today's renderer draws those beside the video.
+  const auto* ids = edit.render(edit.daemon.dir / "ids", false, true, nullptr, true);
+  ASSERT_TRUE(ids->outcome()->ok()) << diagnostics(ids->outcome());
+  EXPECT_NE(ids->render_epoch()->str(), plan->render_epoch()->str());
+  film.chunk_encode(*plan, alone, "loop");
+  std::size_t files = 0;
+  for (const auto& e : fs::recursive_directory_iterator(alone))
+    if (e.is_regular_file() && e.path().extension() == ".mkv") {
+      ++files;
+      EXPECT_EQ(bytes_of(beside / fs::relative(e.path(), alone)), bytes_of(e.path())) << e.path();
+    }
+  EXPECT_EQ(files, plan->chunks()->size());
 }
 
 // A sink that cannot be made leaves no temporary behind (the NV12 file is created before it).

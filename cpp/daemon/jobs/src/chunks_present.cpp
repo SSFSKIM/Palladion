@@ -44,6 +44,7 @@ class PresentChunks final : public ChunkPath {
 
   ChunkCounts draw(const ChunkOrder& order, ir::Diagnostics& d) override {
     const bool hard = a_.sink == "hardware";
+    const std::lock_guard alone(g_.use);
     dl::RenderDelegate& delegate = delegate_for(g_, preset_, d);
     const std::optional<dl::FrameCache> cache = cache_of(a_.q, order.cache, m_.render_epoch);
     dl::RenderOptions opts = render_options(g_, errors_, m_.render_epoch, cache);

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,6 +34,7 @@ namespace fs = std::filesystem;
 // ------------------------------------------------------------------ the daemon's GPU
 
 struct Gpu {
+  std::mutex use;  // held while its renderers draw, or go: the frame loop's requests may run beside it
   std::atomic<std::uint32_t> errors{0};
   std::unique_ptr<rhi::Device> device;
   // Renderers by preset key, the most recently used first: each holds its compiled pipelines,
@@ -53,11 +55,14 @@ struct LoopRefusal : JobError {
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
 /// whose device is loop_request.cpp's.
 Gpu& gpu();
-/// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it. False where it
-/// keeps none.
+/// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it, once it draws
+/// nothing. False where it keeps none.
 bool drop_present_renderers();
-/// The other way round (loop_request.cpp): before the present renderer draws.
+/// The other way round (loop_request.cpp): before the present renderer draws. Not while the loop does.
 void drop_loop_memory();
+/// Whether the loop makes a video now, or did a moment ago. Then it draws the pictures too, ahead of the video's frames: the
+/// present renderer would have them wait for a part of the video, or empty the loop's memory. From any thread.
+bool loop_makes_a_video();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
@@ -70,6 +75,7 @@ void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, 
 /// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
+/// The caller holds Gpu::use, for as long as it draws.
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
 

@@ -64,6 +64,9 @@ class LoopPictures final : public PicturePath {
   const LoopRequest::Making& making() {
     if (!making_) try {
         making_ = by_.make();
+      } catch (const LoopRefusal& e) {
+        if (!errors()) refuse_elsewhere(by_.in_job(e));
+        by_.refuse(e);
       } catch (const std::runtime_error& e) {
         by_.refuse(e);
       }
