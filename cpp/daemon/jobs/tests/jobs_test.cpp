@@ -65,6 +65,23 @@ TEST(Jobs, TheFrameLoopsDaemonRefusesThePresentRenderersJobs) {
   EXPECT_FALSE(fs::exists(out / "frames.json"));
 }
 
+// Samples of 10 bits are the loop's hardware sink's alone: asked of another, refused by name before a device is opened.
+TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const auto plan = [&](const char* sink, std::uint8_t bits) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, sink, bits));
+    daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  expect_refused([&] { plan("hardware", 10); }, "the present renderer writes samples of 8 bits");
+  ::setenv("PALLADION_FRAME_PATH", "loop", 1);
+  expect_refused([&] { plan("readback", 10); }, "only the hardware sink");
+  expect_refused([&] { plan("hardware", 12); }, "8 or 10 bits, not 12");
+  ::unsetenv("PALLADION_FRAME_PATH");
+}
+
 // Nor does the present renderer draw with a 2D function that only the loop has.
 TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
   Daemon daemon;

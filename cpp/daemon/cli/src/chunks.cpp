@@ -63,7 +63,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
                                              W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, overlay.c_str()),
-                                             o.sink.c_str()));
+                                             o.sink.c_str(), std::uint8_t(o.bits)));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
@@ -148,7 +148,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
     b.Finish(W::CreateChunkEncodeRequestDirect(
         b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
         W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, overlay.c_str()), o.sink.c_str(), p.render_epoch.c_str(),
-        &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write));
+        &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write, std::uint8_t(o.bits)));
     const Reply reply = client.call("chunk_encode", bytes(b));
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);
     collect(r->outcome(), p.diagnostics);

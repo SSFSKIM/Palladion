@@ -419,6 +419,7 @@ table ChunkPlanRequest {
   package_hash: string;
   settings: RenderSettings;
   sink: string;          // "hardware" when empty (HEVC), or "readback" (FFV1, lossless)
+  bits: ubyte = 8;       // of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink)
 }
 table ChunkPlanReply {
   outcome: Outcome;
@@ -439,7 +440,7 @@ table ChunkPlanReply {
   colour_config: string;
 }
 
-// chunk_encode: makes `chunks` (of a plan of the same package, settings and sink) entries of the
+// chunk_encode: makes `chunks` (of a plan of the same package, settings, sink and bits) entries of the
 // directory `out` (media/store.h), which is there and the caller's own, and of the store at `store` too when one is given. One that
 // either already holds is not made again. A chunk is published when all its frames were delivered
 // and the backend reported no error, and stays when a later one fails, or the daemon goes.
@@ -457,6 +458,7 @@ table ChunkEncodeRequest {
   store: string;         // <cache root>/chunks, or empty: neither looked in nor written
   cache: bool = true;    // the frame cache, as in EncodeRequest
   cache_write: bool = false;
+  bits: ubyte = 8;
 }
 enum ChunkFrameSource : ubyte { Rendered, Reused, Cached }
 table ChunkDone {

@@ -3679,8 +3679,15 @@ class ChunkPlanRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkPlanRequest
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 8
+
 def ChunkPlanRequestStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def ChunkPlanRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3696,6 +3703,9 @@ def ChunkPlanRequestAddSettings(builder, settings):
 
 def ChunkPlanRequestAddSink(builder, sink):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(sink), 0)
+
+def ChunkPlanRequestAddBits(builder, bits):
+    builder.PrependUint8Slot(5, bits, 8)
 
 def ChunkPlanRequestEnd(builder):
     return builder.EndObject()
@@ -4029,8 +4039,15 @@ class ChunkEncodeRequest(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # ChunkEncodeRequest
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 8
+
 def ChunkEncodeRequestStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def ChunkEncodeRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -4067,6 +4084,9 @@ def ChunkEncodeRequestAddCache(builder, cache):
 
 def ChunkEncodeRequestAddCacheWrite(builder, cacheWrite):
     builder.PrependBoolSlot(10, cacheWrite, 0)
+
+def ChunkEncodeRequestAddBits(builder, bits):
+    builder.PrependUint8Slot(11, bits, 8)
 
 def ChunkEncodeRequestEnd(builder):
     return builder.EndObject()

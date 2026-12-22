@@ -268,6 +268,7 @@ class LoopChunks final : public ChunkPath {
       throw JobError("preset " + preset_name(a.settings) + " keeps today's 2D function: " + ipc::kOverlayVar + "=" + overlay +
                      " draws with the others");
     m_.format = video_format(a.package, *preset_->table.settings, a.job);
+    m_.format.bits = a.bits;
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     const ir::Hash build = build_id(a.q);
     m_.render_epoch = source::render_epoch(build, *by_.registry, *g_.device);

@@ -7,7 +7,7 @@ run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `r
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
-                     [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
+                     [--preset NAME] [--size WxH] [--sink hardware|readback] [--bits 8|10] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS]
 
@@ -38,7 +38,8 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
-                       listing each frame's render key and the chunks they are in
+                       listing each frame's render key and the chunks they are in. --bits 10: HEVC
+                       Main 10, whose slow gradients show no bands (the frame loop's hardware sink)
     <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one
@@ -229,6 +230,9 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
                    help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
                         "frames read back and encoded losslessly")
+    p.add_argument("--bits", type=int, choices=(8, 10), default=8,
+                   help="of the video's samples (--encode): 10 is HEVC Main 10, for slow gradients without bands and "
+                        "players that know it")
     p.add_argument("--strict", action="store_true",
                    help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
@@ -730,7 +734,7 @@ class Runner:
         return self.frame(package, out, preset, size, at, cache=cache)
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
-               sink: str = "hardware", cache: bool = True, cache_write: bool = False) -> bool:
+               sink: str = "hardware", bits: int = 8, cache: bool = True, cache_write: bool = False) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`."""
@@ -740,6 +744,7 @@ class Runner:
                "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
+        cmd += ["--bits", str(bits)] if bits != 8 else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         t0 = time.perf_counter()
@@ -1331,7 +1336,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.
             name = f"{stem}.rehearsal" if "rehearsal" in runner.report else stem
             video = out / f"{name}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
-            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, cache=cache,
+            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, bits=flags.bits, cache=cache,
                                                  cache_write=cache and flags.cache_write,
                                                  narrated=_composition(wire).NarrationsLength() > 0):
                 status = EXIT_ERROR

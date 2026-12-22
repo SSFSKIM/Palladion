@@ -66,6 +66,7 @@ struct ChunkAsk {
   std::filesystem::path package_file;
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
+  std::uint32_t bits = 8;  // of the video's samples: 10 for the loop's hardware sink alone
 };
 std::unique_ptr<ChunkPath> present_chunks(const ChunkAsk&);
 std::unique_ptr<ChunkPath> loop_chunks(const ChunkAsk&);

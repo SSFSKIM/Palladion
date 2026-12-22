@@ -339,7 +339,7 @@ bool master(Client& client, const MasterOptions& o) {
 
   PictureOptions po;
   po.package = o.package, po.package_hash = plan->package_hash;
-  po.preset = o.preset, po.sink = o.sink, po.width = o.width, po.height = o.height;
+  po.preset = o.preset, po.sink = o.sink, po.width = o.width, po.height = o.height, po.bits = o.bits;
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path();
   if (o.cache) po.store = chunks;
@@ -395,7 +395,7 @@ bool master(Client& client, const MasterOptions& o) {
          ", \"reused\": " + n(p.reused) + ", \"cached\": " + n(p.cached) + ", \"kept\": " + n(p.kept) +
          ", \"chunks\": " + n(p.chunks.size()) + ", \"chunks_made\": " + n(made) + ", \"chunks_taken\": " + n(p.taken) + ", \"jobs\": " + n(p.jobs) +
          ", \"size\": [" + n(p.width) + ", " + n(p.height) + "], \"rate\": [" + n(p.rate.num) + ", " + n(p.rate.den) +
-         "], \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
+         "], \"bits\": " + n(o.bits) + ", \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
          n(p.frame_bytes_read_on_cpu) + ", \"host_barriers\": " + n(p.host_barriers) + ", \"readbacks\": " +
          n(p.readbacks) + ", \"cache_readback_bytes\": " + n(p.cache_readback_bytes) + ", \"device\": " +
          escape(p.device) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +

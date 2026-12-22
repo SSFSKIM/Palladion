@@ -7,6 +7,7 @@ package's own.
 - a row of frames of one key is drawn once, over a cut between two chunks too where one stream holds both (hardware), also
   in a scene that reads the clock, where only the keys can tell;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
+- there too, `--bits 10` finishes a video of 10-bit samples that shows the same frames, with chunks of its own;
 - the same packages with N5's 2D function (PALLADION_2D=coverage2d), from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
@@ -207,6 +208,22 @@ def main() -> int:
             listing = json.loads(Path(f"{finished}.json").read_text())
             hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"][:1]),
                  f"{name}: {encode['rendered']} drawn for the finished video: one for each row, over the cuts too")
+
+            deep = scratch / f"{name}-ten.mp4"
+            p = run("master", package, "--size", a.size, "--out", deep, "--json", "--bits", "10")
+            if p.returncode:
+                hold(False, f"{name}: no video of 10-bit samples: {p.stderr.strip().splitlines()[-1][:200]}")
+                continue
+            ten = json.loads(p.stdout)["encode"]
+            kind = out_of([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=profile,pix_fmt",
+                           "-of", "csv=p=0", deep]).stdout.decode().strip()
+            theirs = {c["key"] for c in listing["chunks"]}
+            keys = {c["key"] for c in json.loads(Path(f"{deep}.json").read_text())["chunks"]}
+            far = float(np.sqrt(np.mean((pixels(deep).astype(np.float32) - drawn[name].astype(np.float32)) ** 2)))
+            back = json.loads(run("master", package, "--size", a.size, "--out", finished, "--json").stdout)["encode"]
+            hold(kind == "Main 10,yuv420p10le" and ten["bits"] == 10 and ten["kept"] == 0 and not theirs & keys and far < 6 and
+                 back["kept"] == len(theirs), f"{name}: with --bits 10 a {kind} video, {far:.2f} rms from the frames, beside the "
+                 "other's chunks in one store")
 
         p = run("master", packages["shapes"], "--size", "320x180", "--sink", "readback", "--cache-write", "--out",
                 scratch / "cached.mkv", "--json")

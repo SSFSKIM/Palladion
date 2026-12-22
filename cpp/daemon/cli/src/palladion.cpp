@@ -9,11 +9,11 @@
 //   palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
 //                    [--frames LIST] [--no-cache] [--cache-write]
 //   palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
-//                    [--loudness LUFS] [--no-cache] [--cache-write] [--json]
+//                    [--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //                    [--chunks DIR ...] [--accept-build HEX ...]
 //   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH]
-//                    [--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]
+//                    [--sink hardware|readback] [--bits 8|10] [--no-cache] [--cache-write] [--package-hash HEX]
 //   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
@@ -42,11 +42,13 @@
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build.
+// --bits 10: the video's samples have 10 bits (HEVC Main 10) in place of 8, so slow gradients show no bands. From the
+// frame loop's hardware sink alone, and only for players that know Main 10.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
-// made, given the same package, preset, size and sink, and encodes only what no DIR has. A chunk of
+// made, given the same package, preset, size, sink and bits, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
 // unless --accept-build names it, which says that build's shaders are this one's (nothing else tells).
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
@@ -120,10 +122,10 @@ const char* kUsageText =
     "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
-    "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
+    "[--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
     "       palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] "
-    "[--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]\n"
+    "[--sink hardware|readback] [--bits 8|10] [--no-cache] [--cache-write] [--package-hash HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
@@ -146,6 +148,7 @@ struct Args {
   bool cache = true;
   bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
   std::uint32_t width = 0, height = 0, cells = 12;
+  std::uint32_t bits = 8;  // master, chunks
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   std::int64_t frame = -1;
@@ -204,6 +207,11 @@ Args parse(int argc, char** argv) {
       a.sink = value();
       if (a.sink != "hardware" && a.sink != "readback" && a.sink != "nv12")
         throw Usage("--sink takes hardware, readback or nv12, got " + a.sink);
+    }
+    else if (s == "--bits") {
+      const std::string v = value();
+      if (v != "8" && v != "10") throw Usage("--bits takes 8 or 10, got " + v);
+      a.bits = v == "10" ? 10 : 8;
     }
     else if (s == "--size") {
       const std::string v = value();
@@ -268,6 +276,8 @@ Args parse(int argc, char** argv) {
   } else {
     throw Usage("unknown command " + a.command);
   }
+  if (a.bits != 8 && ((a.command != "master" && a.command != "chunks") || a.sink != "hardware"))
+    throw Usage("--bits 10 is for the hardware sink of palladion master and chunks");
   return a;
 }
 
@@ -446,7 +456,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   cli::PictureOptions o;
   o.package = a.package;
   o.package_hash = a.expected_hash.empty() ? package_hash(a) : a.expected_hash;
-  o.preset = a.preset, o.sink = a.sink, o.width = a.width, o.height = a.height;
+  o.preset = a.preset, o.sink = a.sink, o.width = a.width, o.height = a.height, o.bits = a.bits;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -679,7 +689,7 @@ int main(int argc, char** argv) {
       m.cache_root = o.roots.cache;
       m.package_hash = a.expected_hash;
       m.build_id = a.expected_build;
-      m.preset = a.preset, m.width = a.width, m.height = a.height;
+      m.preset = a.preset, m.width = a.width, m.height = a.height, m.bits = a.bits;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

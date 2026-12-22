@@ -19,6 +19,7 @@ struct MasterOptions {
   std::string build_id;                // refused through a daemon of another build; empty: any
   std::string preset, sink;
   std::uint32_t width = 0, height = 0;
+  std::uint32_t bits = 8;    // of the picture's samples (PictureOptions::bits)
   bool cache = true;         // false: neither the frame cache nor the chunk store is read or written
   bool cache_write = false;  // frames too, as `encode` has it
   double loudness = -14;

@@ -41,7 +41,13 @@ std::string sink_of(const flatbuffers::String* s, const char* job) {
 }
 
 std::unique_ptr<ChunkPath> path_of(const ChunkAsk& a) {
-  return ipc::frame_path_from_env() == ipc::FramePath::Loop ? loop_chunks(a) : present_chunks(a);
+  const bool loop = ipc::frame_path_from_env() == ipc::FramePath::Loop;
+  const std::string job = a.job;
+  if (a.bits != 8 && a.bits != 10) throw JobError(job + ": a video has samples of 8 or 10 bits, not " + std::to_string(a.bits));
+  if (a.bits == 10 && a.sink != "hardware") throw JobError(job + ": only the hardware sink writes samples of 10 bits");
+  if (a.bits == 10 && !loop)
+    throw JobError(job + ": the present renderer writes samples of 8 bits; " + ipc::kFramePathVar + "=loop writes them of 10");
+  return loop ? loop_chunks(a) : present_chunks(a);
 }
 
 // What every frame shows: its description's digest (scene/description.h). Frames share one when their pictures are the
@@ -154,7 +160,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   const std::string sink = sink_of(r.sink(), "chunk_plan");
   require_drawable(r.settings(), *pkg);
   const fs::path file = resolve(q, r.package(), "package");
-  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, file, r.settings(), sink});
+  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, file, r.settings(), sink, r.bits()});
   const ChunkMaker& maker = path->maker();
   const media::VideoFormat& format = maker.format;
   const FrameKeys keys = frame_keys(file, pkg->container().package_hash, maker.shutter_steps, d);
@@ -226,7 +232,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
       throw JobError("chunk_encode: chunk " + std::to_string(i) + " is not of this package's plan");
   }
   const fs::path package = resolve(q, r.package(), "package");
-  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_encode", *pkg, package, r.settings(), sink_kind});
+  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_encode", *pkg, package, r.settings(), sink_kind, r.bits()});
   const ChunkMaker& maker = path->maker();
   const std::string epoch = maker.render_epoch.hex();
   if (!r.render_epoch() || r.render_epoch()->str() != epoch)
