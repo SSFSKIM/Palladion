@@ -4297,6 +4297,10 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
     for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
+    if (r.broken) {
+      v.retry = true;
+      if (!v.broken_fit) v.broken_fit = Verdict::BrokenFit{j.work, r.broken->what.text(), r.broken->promised, r.broken->reported};
+    }
     for (std::size_t k = 0; k < r.count; ++k) {
       v.retry = true;
       if (r.overflows[k].capacity >= w.capacities.size()) {
@@ -4324,6 +4328,7 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
       }
     }
   }
+  if (v.broken_fit) v.count = 0;  // what a frame with a wrong promise demanded is not learned
   if (v.retry)
     for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
       const gpu::SlotDecl& d = u.graph.slots[s];
@@ -4484,6 +4489,20 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
     return {std::nullopt, "the retry is given " + std::to_string(outcomes.size()) + " units' outcomes for " +
                               std::to_string(prev.units.size()) + " units",
             std::nullopt};  // the caller's own wiring: untyped
+  // A wrong promise is terminal and comes before every other report, wherever each was made: what else the frame
+  // reported follows from work its executable said it would not have.
+  for (const UnitOutcome& uo : outcomes)
+    for (const SegmentOutcome& o : uo)
+      if (const std::optional<Verdict::BrokenFit>& b = o.verdict.broken_fit) {
+        const Work* w = b->work < prev.works.size() ? &prev.works[b->work] : nullptr;
+        const std::uint32_t node = w ? w->node : Refusal::kUnknown;
+        return {std::nullopt,
+                "the verdict: node " + (w ? std::to_string(node) : std::string("?")) + ", implementation '" +
+                    (w ? w->implementation : std::string("?")) + "': it promised at most " + std::to_string(b->promised) +
+                    " of '" + b->what + "' (Executable::fits), and its judge found at least " + std::to_string(b->reported) +
+                    ": the promise is wrong, so the frame fails here rather than repeat identical work",
+                Refusal{Refusal::Kind::Defect, node}};
+      }
   // A judge's report outside its capacities is terminal: no retry can size it, so none is made.
   for (const UnitOutcome& uo : outcomes)
     for (const SegmentOutcome& o : uo)

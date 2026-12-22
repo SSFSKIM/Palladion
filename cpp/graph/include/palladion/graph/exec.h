@@ -583,6 +583,18 @@ struct Overflow {
 /// (Refusal::Kind::Unsizable), after its own `sizes` (whose own error stands first), on every class and whatever its
 /// estimates.
 inline constexpr std::uint64_t kUnmeetableDemand = ~std::uint64_t(0);
+/// The name of a figure an executable promises, as a judge reports it (Judgement::exceeded): text fixed when the engine is
+/// compiled (a string literal), so a report allocates nothing and may outlive the frame.
+class FigureName {
+ public:
+  constexpr FigureName() = default;
+  consteval FigureName(const char* text) : text_(text) {}
+  constexpr const char* text() const { return text_; }
+
+ private:
+  const char* text_ = "";
+};
+
 /// A judge's answer, in fixed storage (a judge allocates nothing). Each capacity is reported once, at its largest
 /// demand; a fragment declares at most kMaxCapacitiesPerFragment (refused when it is lowered otherwise), so a judge
 /// within its capacities never fills it. A distinct index past kMax distinct ones (only a judge reporting outside its
@@ -593,7 +605,20 @@ struct Judgement {
   std::uint8_t count = 0;
   std::array<Overflow, kMax> overflows{};
   std::optional<std::uint32_t> dropped;  // the first capacity index past kMax distinct ones
-  bool fits() const { return count == 0 && !dropped; }
+  /// A figure the GPU found above what the executable promised of it (Executable::fits): the first reported.
+  struct Exceeded {
+    FigureName what;
+    std::uint64_t promised = 0, reported = 0;
+  };
+  std::optional<Exceeded> broken;
+  bool fits() const { return count == 0 && !dropped && !broken; }
+  /// Reports that `what` was found above its promise. It is no overflow: no retry can cure a wrong promise, and it ends
+  /// the frame as a Defect that names the executable, the figure and both values, over every demand of the frame
+  /// (Verdict::broken_fit). The judge compares each pair itself, and is handed only words the GPU wrote, so the kernel
+  /// writes the promised figure beside the one it found, which may be a lower bound (it may have stopped counting).
+  void exceeded(FigureName what, std::uint64_t promised, std::uint64_t reported) {
+    if (!broken) broken = Exceeded{what, promised, reported};
+  }
   void overflowed(std::uint32_t capacity, std::uint64_t demand) {
     for (std::uint8_t k = 0; k < count; ++k)
       if (overflows[k].capacity == capacity) {

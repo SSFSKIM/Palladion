@@ -90,7 +90,8 @@
 //     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
 //     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
 //     It keeps the picks and takes exactly the matches of the attempts before it over every node they lowered, and so
-//     asks nothing of the products those matches elide (retry, below).
+//     asks nothing of the products those matches elide (retry, below). There is no retry for a judge that found more
+//     than its executable promised (Judgement::exceeded): the frame ends by name, a Defect (Verdict::broken_fit).
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
 //     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
@@ -755,6 +756,17 @@ struct Verdict {
   /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
   bool stray = false;
   std::uint32_t stray_work = 0, stray_capacity = 0;
+  /// A judge found more than its executable promised (Judgement::exceeded): the first such report of the segment, by its
+  /// work (Instance::works), the figure's name and both values, `reported` a lower bound. It sets `retry`, and `reject`
+  /// as an overflow would, and leaves the verdict no demands (`count` 0). retry() refuses the frame for it by name, typed
+  /// Defect, before it reads any demand or a stray report of any unit or segment. None of the frame's demands is worth
+  /// learning then: a caller that reads verdicts itself looks for this one first, in all of them.
+  struct BrokenFit {
+    std::uint32_t work = 0;
+    const char* what = "";
+    std::uint64_t promised = 0, reported = 0;
+  };
+  std::optional<BrokenFit> broken_fit;
 };
 
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
@@ -762,7 +774,7 @@ struct Verdict {
 /// every later segment of every frame waits behind it: pure, non-blocking, no lock of its own, no throw, no allocation
 /// (the layer's readback is its one call out). A segment that is not judged is accepted. Every capacity a segment's
 /// judges can report has a place in the verdict (the lowering refuses a unit where they could not: L5.readback), so a
-/// demand is never dropped. N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
+/// demand is never dropped (but where a judge reports a wrong promise, whose segment gives none: broken_fit). N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
 /// reject, it does not give the frame's surface and retries (`retry`, whose Frame::grow is the Admitting role's, once
 /// the hook has returned: when an Owner's `wait(serial)` returns, every onSegment hook and every onDone of that serial and of earlier ones has returned;
 /// onComplete callbacks of that serial run after the waiters wake, and N3 registers none).

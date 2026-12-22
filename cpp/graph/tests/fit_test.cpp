@@ -3,11 +3,13 @@
 // a Defect, the registry's rule for fused forms, and what a retry holds to.
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "support.h"
@@ -185,6 +187,19 @@ void refused(const Instantiated& in, Refusal::Kind kind, std::uint32_t node, con
   EXPECT_EQ(in.refusal->kind, kind) << in.error;
   EXPECT_EQ(in.refusal->node, node) << in.error;
   for (const std::string& x : says) EXPECT_NE(in.error.find(x), std::string::npos) << x << "\nin: " << in.error;
+}
+
+/// Outcomes of `in` where every segment completed but segment `seg` of unit `ui`, judged to need `demand` of capacity 0.
+std::vector<UnitOutcome> overflowed(const Instance& in, std::uint32_t ui = 0, std::uint32_t seg = 0, std::uint64_t demand = 1'000) {
+  std::vector<UnitOutcome> out;
+  for (const Unit& u : in.units) out.push_back(UnitOutcome(u.graph.segments.size()));
+  Verdict& v = out[ui].at(seg).verdict;
+  v.retry = true;
+  if (!in.capacities.empty()) {
+    v.count = 1;
+    v.demands[0] = {0, demand};
+  }
+  return out;
 }
 
 // ---- Which members and matches run ---------------------------------------------------------------------------------
@@ -532,6 +547,108 @@ TEST(Fit, OneThatSaidItFitsAndIsInPartsWhereTheTimeRuleCutsIsADefect) {
   }
 }
 
+// The GPU's word against the promise. The judge's first report of a segment is kept, beside any overflow and before it.
+TEST(BrokenFit, AJudgementKeepsTheFirstFigureBesideItsOverflows) {
+  Judgement j;
+  EXPECT_TRUE(j.fits());
+  j.exceeded("list entries", 100, 140);
+  j.exceeded("pages", 1, 2);
+  EXPECT_FALSE(j.fits());
+  EXPECT_EQ(j.count, 0u) << "it is no overflow";
+  ASSERT_TRUE(j.broken);
+  EXPECT_STREQ(j.broken->what.text(), "list entries");
+  EXPECT_EQ(j.broken->promised, 100u);
+  EXPECT_EQ(j.broken->reported, 140u);
+  j.overflowed(0, 7);
+  EXPECT_EQ(j.count, 1u);
+  static_assert(!std::is_constructible_v<FigureName, std::string>);
+  static_assert(std::is_nothrow_copy_constructible_v<Verdict> && std::is_trivially_destructible_v<Verdict>,
+                "a verdict is built in a noexcept hook and holds no allocation");
+}
+
+// On the trace device: two judged works in two segments, the first overflowing its pool past any size, the second's
+// kernel reporting more than was promised, or the other way round. Either way the frame ends as the wrong promise's
+// Defect, by name, and the segment with it gives no demand.
+TEST(BrokenFit, EndsTheFrameByNameOverEveryDemandInEitherSegment) {
+  // t.pool's readback, read as {used, promised, found}: a promise of 0 is none.
+  struct Words {
+    std::uint64_t demand, promised, found;
+  };
+  ExecOptions o;
+  o.wrap = [](const std::string& id, Executable& x) {
+    if (id != "t.pool" && id != "t.pool_shared") return;
+    x.sizes = [](const SizeContext&) {
+      Sizes z;
+      z.slots = {sizeof(gpu::BumpCounterWords), 1024, sizeof(Words)};
+      return z;
+    };
+    x.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
+      Judgement j;
+      Words w{};
+      if (words[0].size() >= sizeof w) std::memcpy(&w, words[0].data(), sizeof w);
+      if (w.demand) j.overflowed(0, w.demand);
+      if (w.found > w.promised) j.exceeded("pool words", w.promised, w.found);
+      return j;
+    };
+  };
+  Fit w(DeviceClass::VulkanCore, {}, o);
+  for (const Answer a : {Answer::Keep, Answer::Publish})
+    for (const std::uint32_t broken : {0u, 1u}) {
+      if (a == Answer::Publish && broken) continue;  // the producer's overflow is rejected, and the host never judged
+      SCOPED_TRACE(std::string(name(a)) + ", the wrong promise in report " + std::to_string(broken));
+      Frame f(w, chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.tint", tint(0.2f)}, {"t.pool", seed(2)}}), a);
+      const Instantiated in = f.make();
+      ASSERT_TRUE(in.instance) << in.error;
+      Runner run(*w.td);
+      run.pipelined = true;  // every segment is judged, whatever the first says
+      std::uint32_t report = 0;
+      run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+        for (const JudgedSegment& j : in.instance->units[ui].judged) {
+          if (j.segment != seg) continue;
+          const Words x = report++ == broken ? Words{9'000, 100, 140} : Words{kUnmeetableDemand, 0, 0};
+          const std::span<std::byte> to = w.td->bytes(rec, j.readbacks[0]);
+          ASSERT_GE(to.size(), sizeof x);
+          std::memcpy(to.data(), &x, sizeof x);
+        }
+      };
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(*in.instance, f.ctx, &e);
+      ASSERT_EQ(out.size(), in.instance->units.size()) << e;
+      ASSERT_EQ(report, 2u);
+      std::size_t found = 0;
+      for (std::uint32_t ui = 0; ui < out.size(); ++ui)
+        for (const SegmentOutcome& s : out[ui]) {
+          if (!s.verdict.broken_fit) continue;
+          ++found;
+          EXPECT_TRUE(s.verdict.retry);
+          EXPECT_EQ(s.verdict.reject, a == Answer::Publish && ui == 0) << "as an overflow there would";
+          EXPECT_EQ(s.verdict.count, 0u) << "its own demand is not kept";
+          EXPECT_EQ(in.instance->works[s.verdict.broken_fit->work].implementation, broken ? "t.pool" : "t.pool_shared");
+          EXPECT_STREQ(s.verdict.broken_fit->what, "pool words");
+          EXPECT_EQ(s.verdict.broken_fit->promised, 100u);
+          EXPECT_EQ(s.verdict.broken_fit->reported, 140u);
+        }
+      EXPECT_EQ(found, 1u);
+      const std::string kind = broken ? "t.pool" : "t.pool_shared";
+      refused(retry(*in.instance, out, f.ctx), Refusal::Kind::Defect, f.node(kind),
+              {"implementation '" + kind + "'", "promised at most 100 of 'pool words'", "found at least 140", "the promise is wrong"});
+      run.release();
+    }
+}
+
+// It comes before a report outside the fragment's capacities too, and a work index out of range is named unknown.
+TEST(BrokenFit, ComesBeforeAStrayReport) {
+  Fit w(DeviceClass::VulkanCore, {});
+  Frame f(w, chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}}));
+  const Instantiated in = f.make();
+  ASSERT_TRUE(in.instance) << in.error;
+  std::vector<UnitOutcome> out = overflowed(*in.instance);
+  out[0][0].verdict.stray = true;
+  out[0][1].verdict.retry = true;
+  out[0][1].verdict.broken_fit = Verdict::BrokenFit{~0u, "figure", 1, 2};
+  refused(retry(*in.instance, out, f.ctx), Refusal::Kind::Defect, Refusal::kUnknown, {"node ?", "'figure'"});
+}
+
 // ---- Nothing moves -------------------------------------------------------------------------------------------------
 
 // Checks that always say yes leave the plan, the instance, the questions and their order as with none.
@@ -563,19 +680,6 @@ TEST(Fit, AChecksYesMovesNothing) {
 }
 
 // ---- What a retry holds to -----------------------------------------------------------------------------------------
-
-/// Outcomes of `in` where every segment completed but segment `seg` of unit `ui`, judged to need `demand` of capacity 0.
-std::vector<UnitOutcome> overflowed(const Instance& in, std::uint32_t ui = 0, std::uint32_t seg = 0, std::uint64_t demand = 1'000) {
-  std::vector<UnitOutcome> out;
-  for (const Unit& u : in.units) out.push_back(UnitOutcome(u.graph.segments.size()));
-  Verdict& v = out[ui].at(seg).verdict;
-  v.retry = true;
-  if (!in.capacities.empty()) {
-    v.count = 1;
-    v.demands[0] = {0, demand};
-  }
-  return out;
-}
 
 // A retry of a frame where nothing was refused is the first attempt again: the same plan, picks, matches and works, its
 // demands those reported. It asks neither the chooser nor a check, and nothing of the product its match elides; every
