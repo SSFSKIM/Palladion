@@ -97,7 +97,7 @@ def default_settings():
 def nodes(row, kind):
     """GPU ms of each node, for a new and for a held frame, and over all delivered frames."""
     result = {}
-    for name, spent in row["node_ns"].items():
+    for name, spent in rate.node_ns(row).items():
         result[name] = {"every frame": sum(spent) / len(spent) / 1e6}
         for which in KINDS:
             ours = [ns for ns, k in zip(spent, kind, strict=True) if k == which]
@@ -229,7 +229,7 @@ def main():
                    *map(str, (0, count, width, height, 1)), mode, row]
         if pipe is not None:
             cmd.append(f"{'compare' if row in core else 'write'}:{pipe}")
-        env = dict(rate.environment(mode == "verify", out), PLD_CONSUME="copy" if args.copy else "in-place")
+        env = rate.environment(mode == "verify", out, args.copy)
         if args.cpu:
             env.update(rate.lavapipe())
         with path.with_suffix(".log").open("x") as log:
