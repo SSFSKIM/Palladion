@@ -242,6 +242,8 @@ def main():
     rows = [*([] if args.cpu else TODAY), *core]
     if len(rows) < 2:
         parser.error("need two rows")
+    if args.cpu and "coverage2d" in args.functions and "core" not in firsts:
+        parser.error("on lavapipe N5's function is compared with today's: --functions tier0 coverage2d")
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else SIZES
     if args.blocks < 1 or (args.frames is not None and args.frames < 60):
         parser.error("need a block and at least 60 frames")
