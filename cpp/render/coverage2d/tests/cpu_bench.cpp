@@ -175,7 +175,7 @@ void profile_row(const CpuProfile& p, std::ostream& out) {
   auto [p99, at] = tasks[(tasks.size()*99 - 1)/100];
   auto [max, tile] = tasks.back();
   out << " geometry_ns=" << p.geometry_ns << " lists_ns=" << p.lists_ns << " tiles_ns=" << p.tiles_ns
-      << " pack_ns=" << p.pack_ns << " busy=" << tasks.size() << " tile_p99_ns=" << p99 << " p99_tile=" << at
+      << " pack_ns=" << p.pack_ns << " key_replay_ns=" << p.key_replay_ns << " busy=" << tasks.size() << " tile_p99_ns=" << p99 << " p99_tile=" << at
       << " tile_max_ns=" << max << " max_tile=" << tile << '\n';
 }
 
@@ -267,7 +267,11 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
             control.check();
           }
         }
-        if (!timed) continue;
+        if (!timed) {
+          CpuProfile p;
+          current(&p, false);  // checks the key replay too
+          continue;
+        }
 
         Guard block;
         block.begin();  // don't dilute a competing build across scales or workers

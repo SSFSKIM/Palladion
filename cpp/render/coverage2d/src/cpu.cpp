@@ -433,17 +433,32 @@ struct CpuExecutor::Impl {
     }
   }
 
-  void coverage(int ti, int TX, int W, int H, Scratch& s, Index& index) {
+  // A tile's entries in paint order, from its last opaque solid one.
+  std::span<const Entry> surviving(int ti, int TX) const {
+    const int tx = ti % TX;
+    const size_t ty = size_t(ti / TX), first = tile_first[size_t(ti)];
+    const size_t end = tx + 1 < TX ? tile_first[size_t(ti) + 1] : band_total[ty];
+    const std::span<const Entry> all(band_ents[ty].data() + first, end - first);
+    for (size_t i = all.size(); i-- > 0;)
+      if (!all[i].edged && all[i].opaque) return all.subspan(i);
+    return all;
+  }
+
+  static Key tile_key(const Key& seed, int tx, int ty, std::span<const Entry> entries) {
+    Key key = tile_seed(seed, uint32_t(tx), uint32_t(ty), uint32_t(entries.size()));
+    for (uint32_t rank = 0; rank < entries.size(); ++rank) {
+      const auto& e = entries[rank];
+      key_entry(key, rank, e.rule, e.K0, e.edged, !e.edged && e.opaque, e.cnt);
+      for (const auto& g : std::span(e.seg, e.cnt)) key_segment(key, rank, g.x0, g.y0, g.x1, g.y1);
+    }
+    return key;
+  }
+
+  void coverage(int ti, int TX, int W, int H, const Key& seed, Scratch& s, Index& index) {
     const int tx = ti % TX, ty = ti / TX;
     const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
-    const Entry* all = band_ents[size_t(ty)].data() + tile_first[size_t(ti)];
-    const size_t n = (tx + 1 < TX ? tile_first[size_t(ti) + 1] : band_total[size_t(ty)]) - tile_first[size_t(ti)];
-    size_t cut = 0;
-    for (size_t i = n; i-- > 0;)
-      if (!all[i].edged && all[i].opaque) {
-        cut = i;
-        break;
-      }
+    const auto entries = surviving(ti, TX);
+    index.key = tile_key(seed, tx, ty, entries);
     // the in-frame pixels of the tile, per row
     const int wcols = std::min(kTile, W - tx * kTile), hrows = std::min(kTile, H - ty * kTile);
     const uint16_t colmask = uint16_t((1u << wcols) - 1);
@@ -452,19 +467,14 @@ struct CpuExecutor::Impl {
     s.cv.clear();
     s.re.clear();
     s.ee.clear();
-    for (size_t i = cut; i < n; ++i) {
-      const auto& entry = all[i];
-      const uint32_t rank = uint32_t(i - cut);
-      key_entry(index.key, rank, entry.rule, entry.K0, entry.edged, !entry.edged && entry.opaque);
+    for (const auto& entry : entries) {
       if (!entry.edged) continue;
       EE ee{};
       ee.rule = entry.rule;
       ee.e0 = uint32_t(s.edges.size());
       ee.v0 = uint32_t(s.cv.size());
-      int64_t K = all[i].K0;
-      for (uint32_t k = 0; k < all[i].cnt; ++k) {
-        const auto& seg = entry.seg[k];
-        key_segment(index.key, rank, seg.x0, seg.y0, seg.x1, seg.y1);
+      int64_t K = entry.K0;
+      for (const auto& seg : std::span(entry.seg, entry.cnt)) {
         const Edge e = edge_of(seg);
         if (in_rows(e, top) && right_of(e, L, top)) K -= e.dir;
         if (e.sx < L && e.sy > top) s.cv.push_back({e.sy, -1});
@@ -545,12 +555,11 @@ struct CpuExecutor::Impl {
     auto& words = s.region;
     const size_t start = words.size();
     index.offset = checked(start);
-    words.push_back(uint32_t(n - cut));
+    words.push_back(uint32_t(entries.size()));
     words.push_back(s.ee.size() >= 2 ? kHasComplex : 0);
     if (s.ee.size() >= 2)
       for (int r = 0; r < 16; r += 2) words.push_back(twice[r] | (uint32_t(twice[r+1]) << 16));
-    for (size_t i = cut; i < n; ++i) {
-      const auto& e = all[i];
+    for (const auto& e : entries) {
       words.push_back(e.draw | (e.edged ? kEdged : e.opaque ? kOpaqueSolid : 0));
     }
     size_t tab = words.size();
@@ -1106,13 +1115,16 @@ struct CpuExecutor::Impl {
     out.index_.resize(NT);
     owner.resize(NT);
     for (auto& s : scratch) s.region.clear();
-    for (int t = 0; t < int(NT); ++t) out.index_[t].key = tile_seed(seed, t % TX, t / TX);
+    pool.parallel_for(TY, [&](int r, int) {  // coverage keys the busy tiles
+      for (int c = 0; c < TX; ++c)
+        if (size_t t = size_t(r) * TX + c; !tile_cost[t]) out.index_[t].key = tile_key(seed, c, r, {});
+    });
     pool.parallel_for(int(busy), [&](int k, int tid) {
       int t = order[k];
       owner[t] = tid;
       Clock::time_point tile;
       if (profile) tile = Clock::now();
-      coverage(t, TX, W, H, scratch[tid], out.index_[t]);
+      coverage(t, TX, W, H, seed, scratch[tid], out.index_[t]);
       if (profile) profile->tile_ns[t] = nanos(tile);
     });
 
@@ -1140,7 +1152,18 @@ struct CpuExecutor::Impl {
     };
     if (at >= 65536) pool.parallel_for(TY, pack);
     else for (int r = 0; r < TY; ++r) pack(r, 0);
-    if (profile) profile->pack_ns = nanos(start);
+    if (profile) {
+      profile->pack_ns = nanos(start);
+      start = Clock::now();
+      pool.parallel_for(TY, [&](int r, int) {
+        for (int c = 0; c < TX; ++c) {
+          const int t = r * TX + c;
+          if (tile_key(seed, c, r, surviving(t, TX)) != out.index_[t].key)
+            throw std::logic_error("coverage2d: key replay differs");
+        }
+      });
+      profile->key_replay_ns = nanos(start);
+    }
   }
 };
 

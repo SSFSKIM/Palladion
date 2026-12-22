@@ -64,7 +64,9 @@ without timing. The timed form runs under `tools/measure`:
    core, macOS 1.5 including §16's measured service load; 50 ms slack for tick quantization).
    No results printed on a failed hash or guard.
 4. A separate checked pass measures phases and p99/max busy-tile tasks with their row-major tile
-   ids. **The whole synchronous sizes duration is the uninterrupted wait**, not the time of a
+   ids. After the phases it computes every tile key once more over the finished lists
+   (`key_replay_ns`). That is the key work alone, over lists already in memory, not what the tile
+   work would save without it. **The whole synchronous sizes duration is the uninterrupted wait**, not the time of a
    tile. The loop's proposed edit reserve avoids repeated waits once an edit is live, but the
    first edit can arrive behind already-running masters. Decide from the whole-call maxima whether
    it needs a smaller unit of work. Do not call the loop from inside the once cell.
