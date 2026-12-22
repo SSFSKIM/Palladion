@@ -100,6 +100,9 @@ const char* name(Mutation m) {
     case Mutation::DeviceTurnUntilService: return "device-turn-until-service";
     case Mutation::LoserReturnsEarly: return "loser-returns-early";
     case Mutation::ParkedReturnsEarly: return "parked-returns-early";
+    case Mutation::DeviceRangeAsResident: return "device-range-as-resident";
+    case Mutation::DetachedRangeWaits: return "detached-range-waits";
+    case Mutation::RangeMakerKept: return "range-maker-kept";
     case Mutation::HoldNamesAttempt: return "hold-names-attempt";
     case Mutation::HoldOutlivesWinner: return "hold-outlives-winner";
     case Mutation::HeldClaimKept: return "held-claim-kept";
@@ -915,7 +918,8 @@ void Core::kill(Attempt& a, Death d) {
         r.state = Range::State::Absent;
         r.stagingHeld = 0;
         r.maker = 0;
-        r.waiting = false;  // its old request's waiter, when it runs, is stale (onRoom drops it)
+        r.waiting = r.deviceAsk = false;  // its old request's waiter, when it runs, is stale (onRoom drops it)
+        r.obstacle = Obstacle::None;
         r.roomSeen = false;
         r.req = Req{};
       }
@@ -1749,7 +1753,11 @@ void Core::onReclaimed(const Event& e) {
   pending_.erase(it);
   reclaimOut_ = false;
   for (Req q : e.detached)
-    if (pending_.erase(q)) --ticketWaiters_;
+    if (auto w = pending_.find(q); w != pending_.end()) {
+      if (w->second.range && config_.mutation != Mutation::DetachedRangeWaits) endRangeWait(w->second.range, q);
+      pending_.erase(w);
+      --ticketWaiters_;
+    }
   // Something freed is not this waiter's retry getting further: asked again (while a wait remains) until a reclaim
   // frees nothing, which then reaches the pool fallback.
   if (e.flag) reclaimDue_ = true;
@@ -1776,7 +1784,7 @@ void Core::onReclaimed(const Event& e) {
       if (e.room->makersInFlight && config_.mutation == Mutation::PostponeOnMaker) return;
       if (e.room->pendingFrees && config_.mutation != Mutation::RevokeDespiteFree &&
           config_.mutation != Mutation::PendingIsPermanent) {
-        if (attempt(winnerAttempt())->productWait == probe) return;
+        if (attempt(winnerAttempt())->productWait == probe || deviceRange()) return;
         for (Unit& unit : attempt(winnerAttempt())->rounds.back().units)
           if (unit.req == probe) {
             if (!unit.postponed) unit.postponed = probe;
@@ -1807,7 +1815,32 @@ Req Core::deviceWait() const {
       return w->productWait;
   }
   if (const Unit* u = deviceUnit()) return u->req;
+  if (const Range* r = deviceRange()) return r->req;
   return {};
+}
+
+// The range the winner's position waits for that the device refused, or whose staging copy it did, whoever asked.
+const Core::Range* Core::deviceRange() const {
+  const Attempt* w = ticketWaiters_ ? attempt(winnerAttempt()) : nullptr;
+  if (!w || w->death != Death::None) return nullptr;
+  for (const RangeNeed& n : streams_[w->stream].positions[w->pos].ranges)
+    if (!w->pinned.count(n.id))
+      if (const auto r = ranges_.find(n.id); r != ranges_.end() && r->second.waiting &&
+                                             r->second.obstacle == Obstacle::Device)
+        return &r->second;
+  return nullptr;
+}
+
+// A range's wait is over with nothing taken: whoever needs it asks again.
+void Core::endRangeWait(RangeId id, Req req) {
+  const auto it = ranges_.find(id);
+  if (it == ranges_.end() || it->second.req != req || !it->second.waiting) return;
+  Range& r = it->second;
+  r.waiting = false;
+  r.obstacle = Obstacle::None;
+  r.req = Req{};
+  if (r.state == Range::State::Allocating) r.state = Range::State::Absent;
+  if (r.state == Range::State::Staging) r.state = Range::State::Allocated;
 }
 
 const Core::Unit* Core::deviceUnit() const {
@@ -1823,6 +1856,7 @@ const Core::Unit* Core::deviceUnit() const {
 // pinning an otherwise evictable product, with no frame charged at all. A published range stays until M3.
 bool Core::revokeDeviceHolders(Attempt& w) {
   bool revoked = false;
+  const Range* asked = deviceRange();
   auto order = priority();
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     Attempt* a = attempt(*it);
@@ -1831,7 +1865,9 @@ bool Core::revokeDeviceHolders(Attempt& w) {
     holds |= needsInstance(a->id) && (!a->claims.empty() || !a->reads.empty() || !a->ownReads.empty());
     for (const auto& [rid, r] : ranges_)
       if (r.maker == a->id && (r.state == Range::State::Allocated || r.state == Range::State::Staging ||
-                               r.state == Range::State::Staged)) holds = true;
+                               r.state == Range::State::Staged ||
+                               // It holds nothing, but the winner's own refusal is what is judged: it asks itself.
+                               (&r == asked && config_.mutation != Mutation::RangeMakerKept))) holds = true;
     if (!holds) continue;
     lostToWinner(*a);
     cause(*a, Cause::Revoked);
@@ -1856,9 +1892,10 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   Attempt& w = *attempt(winnerAttempt());
   const bool creation = w.productWait == probe;
   const Unit* u = creation ? nullptr : deviceUnit();
+  const Range* range = creation || u ? nullptr : deviceRange();
   const bool admission = u && u->wait == Unit::Wait::Room;
-  const bool placement = u && !admission;  // the one of the three with a frame of its own
-  if (!creation && !u) return;
+  const bool placement = u && !admission;  // the one of the four with a frame of its own
+  if (!creation && !u && !range) return;
   if (placement && !frames_.contains(u->frame)) return;
   // S3 records the entire round before submitting any unit. Its sibling frames cannot
   // return independently. A frame outside this set (even one draining) still can.
@@ -1873,6 +1910,11 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   if (revokeDeviceHolders(w)) {
     reclaimDue_ = true;
     return;  // use a fresh snapshot after the retirements and the products they unpin
+  }
+  // Another's refused ask for it is no ask of the winner's: its request is detached, and the winner asks.
+  if (range && range->maker != w.id && config_.mutation != Mutation::RangeMakerKept) {
+    reclaimDue_ = true;
+    return;
   }
   // A grant or an allocation already made but still in the inbox is a possible return too. A queued
   // upload's staging is drained by the pump; an in-progress revocation can still own an effect lease.
@@ -1906,8 +1948,8 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   // admit even a newly required producer without loans: it gets one cold turn.
   if ((!w.cold || again) && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
     p.exactReplay = true;
-  if (creation && (!w.cold || again)) {
-    // A product refusal has no owning frame. Retire the failed walk's
+  if ((creation || range) && (!w.cold || again)) {
+    // A product's or a range's refusal has no owning frame. Retire the failed walk's
     // partial charges before the fresh cold walk, including a retry's carry.
     cause(w, Cause::BindRefused);
     selfUnwind(w);
@@ -1922,18 +1964,22 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
       : config_.reportedBudget ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
-  const std::string others = room.residentUsed > residents ? std::to_string(room.residentUsed - residents) +
+  const bool staging = range && range->state == Range::State::Staging;
+  const std::uint64_t loops = residents + (staging ? range->need.bytes : 0);
+  const std::string others = room.residentUsed > loops ? std::to_string(room.residentUsed - loops) +
       " resident bytes that are not the loop's, " : "";
-  std::string why = (creation ? "a product creation of " : admission ? "an admission of " : "a placement of ") +
-      std::to_string(creation ? w.productRequest : u->requestBytes) +
-      " bytes with " + std::to_string(siblings) + " sibling frame bytes" +
+  std::string why = (creation ? "a product creation of " : admission ? "an admission of " : placement ? "a placement of "
+                     : (staging ? "the staging copy of resident range " : "resident range ") +
+                           std::to_string(range->need.id) + ", of ") +
+      std::to_string(creation ? w.productRequest : range ? range->need.bytes : u->requestBytes) +
+      (staging ? " bytes beside the range itself, with " : " bytes with ") + std::to_string(siblings) + " sibling frame bytes" +
       (kept ? " and " + std::to_string(kept) + " bytes of its output's kept readback holds" : "") + " for position " +
       std::to_string(w.pos) +
       " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
       reported + ", residents " + std::to_string(residents) + " bytes, " + others + "pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
   if (!published.empty()) why += "; published ranges have no eviction until the store's:" + published;
-  if (creation) {
+  if (!u) {
     const auto detail = "the loop judged the instance final: " + why;
     note(w, StageNote::Stage::Instantiate, 0, false, detail);
     placementFinal(w, detail);
@@ -2682,13 +2728,18 @@ void Core::onRoom(const Event& e) {
   }
   if (pd.kind == Effect::Kind::Allocate || pd.kind == Effect::Kind::Stage) {
     auto rit = ranges_.find(pd.range);
+    const bool winners = rit != ranges_.end() && &rit->second == deviceRange();
+    if (pd.onDevice) --ticketWaiters_;
     if (rit != ranges_.end() && rit->second.req == e.req) {
       if (rit->second.waiting) {
-        rit->second.waiting = false;
-        rit->second.req = Req{};
+        // As an admission's: the turn is the winner's until its retry is answered.
+        if (winners && config_.mutation != Mutation::DeviceTurnEndsAtRoom) {
+          passLead();
+          lead_.deviceTurn = winnerAttempt();
+          rit->second.deviceAsk = true;
+        }
+        endRangeWait(pd.range, e.req);
         pending_.erase(pit);
-        if (rit->second.state == Range::State::Allocating) rit->second.state = Range::State::Absent;
-        if (rit->second.state == Range::State::Staging) rit->second.state = Range::State::Allocated;
       } else {
         rit->second.roomSeen = true;
         earlyRoom_[e.req] = true;  // by request too: a retirement before the answer clears the range's flag
@@ -3837,6 +3888,16 @@ void Core::onCancelAttempt(const Event& e) {
 
 // ---- Residency (NX9) ------------------------------------------------------------------------------------------
 
+// The device, not the resident budget, refused a range or its staging copy: nothing may ever call its ticket, which is
+// detached once its attempt is dead.
+bool Core::rangeOnDevice(Pending& p, Obstacle obstacle) {
+  if (obstacle != Obstacle::Device || config_.mutation == Mutation::DeviceRangeAsResident) return false;
+  p.onDevice = true;
+  ++ticketWaiters_;
+  reclaimDue_ = true;
+  return true;
+}
+
 void Core::onRangeAnswer(const Event& e) {
   auto pit = pending_.find(e.req);
   if (pit == pending_.end()) return;
@@ -3848,6 +3909,8 @@ void Core::onRangeAnswer(const Event& e) {
   }
   Range& r = rit->second;
   Attempt* maker = attempt(r.maker);
+  if (std::exchange(r.deviceAsk, false) && lead_.deviceTurn == r.maker)
+    lead_.deviceTurn = 0;  // the retry of what the device had refused is answered
   if (e.answer == Answer::Granted) {
     pending_.erase(pit);
     r.req = Req{};
@@ -3887,6 +3950,10 @@ void Core::onRangeAnswer(const Event& e) {
   }
   r.waiting = true;
   pit->second.roomWait = true;  // kept until its waiter runs, the range retired or not
+  if (rangeOnDevice(pit->second, e.obstacle)) {
+    r.obstacle = Obstacle::Device;  // resident room would not help it: judged as a placement the device refused
+    return;
+  }
   if (maker && isWinner(*maker)) {
     // The winner's resident wait: flush queued copies a wait would strand; revoke others' unpinned ranges.
     if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
@@ -3923,11 +3990,16 @@ void Core::onStageAnswer(const Event& e) {
   if (r.req != e.req || r.state != Range::State::Staging) {
     // An answer for a request the range no longer carries (retired and asked again). A "wait" left a room waiter with
     // the layer: kept until it runs (onRoom drops it then), as an admission's is.
-    if (e.answer == Answer::Wait && !earlyRoom_.erase(e.req)) pit->second.roomWait = true;
-    else pending_.erase(pit);
+    if (e.answer == Answer::Wait && !earlyRoom_.erase(e.req)) {
+      pit->second.roomWait = true;
+      rangeOnDevice(pit->second, e.obstacle);
+    } else {
+      pending_.erase(pit);
+    }
     return;
   }
   Attempt* maker = attempt(r.maker);
+  if (std::exchange(r.deviceAsk, false) && lead_.deviceTurn == r.maker) lead_.deviceTurn = 0;
   if (e.answer == Answer::Granted) {
     pending_.erase(pit);
     r.req = Req{};
@@ -3952,6 +4024,10 @@ void Core::onStageAnswer(const Event& e) {
   }
   r.waiting = true;
   pit->second.roomWait = true;
+  if (rangeOnDevice(pit->second, e.obstacle)) {
+    r.obstacle = Obstacle::Device;
+    return;
+  }
   if (maker && isWinner(*maker) && ledger_.uncarriedDebt() && !flushOut_ &&
       config_.mutation != Mutation::DebtBlocksCarrier) {
     // A queued copy holds staging that only its carrier returns: flush it (no grant needed).
@@ -4080,6 +4156,7 @@ bool Core::takeRanges(Attempt& a, bool winner) {
           x.kind = Effect::Kind::Stage;
           x.req = r.req;
           x.range = need.id;
+          x.att = a.id;
           Pending pd;
           pd.kind = Effect::Kind::Stage;
           pd.range = need.id;
@@ -4673,6 +4750,8 @@ void Core::startAttempts() {
     tally_.add(&CoreCounters::attempts);
     attempts_[a.id] = std::move(a);
     guard(attempts_[pos.current], false);
+    // The range it needs may wait already, asked for by another and refused. No event of its own would have that judged.
+    if (deviceRange() && pos.current == winnerAttempt()) reclaimDue_ = true;
   };
   if (config_.conservative) {
     // The baseline: one attempt at a time on the device, the winner's head, nothing ahead of it described. An edit's
@@ -5326,7 +5405,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   for (const auto& [id, r] : ranges_) {
     h(id);
     h(std::uint64_t(r.state) | std::uint64_t(r.waiting) << 8 | std::uint64_t(r.roomSeen) << 9 |
-      std::uint64_t(r.trusted) << 10 | std::uint64_t(r.need.staged) << 11);
+      std::uint64_t(r.trusted) << 10 | std::uint64_t(r.need.staged) << 11 | std::uint64_t(r.obstacle) << 12 |
+      std::uint64_t(r.deviceAsk) << 16);
     h(r.maker);
     h(r.req);
     h(r.carrier);

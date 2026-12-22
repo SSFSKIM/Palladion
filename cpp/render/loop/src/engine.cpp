@@ -157,7 +157,8 @@ struct Engine::Inbox {
       const auto& answer = q.back();
       if ((answer.kind == Event::Kind::Recorded && answer.flag) ||
           (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait) ||
-          (answer.kind == Event::Kind::Admitted && answer.obstacle == Obstacle::Device)) {
+          ((answer.kind == Event::Kind::Admitted || answer.kind == Event::Kind::RangeAnswer ||
+            answer.kind == Event::Kind::StageAnswer) && answer.obstacle == Obstacle::Device)) {
         auto& placement = placements.at(answer.req);
         placement.recorded = true;
         if (placement.due) queueRoom(answer.req);
@@ -1671,7 +1672,12 @@ void Engine::execSched(const Effect& e) {
       a.req = e.req;
       if (r->state() == gpu::RangeState::Refused) {
         const gpu::Refusal why = r->refused();
-        if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
+        if (why.waits() && obstacle(why.obstacle()) == Obstacle::Device) {
+          // As an admission's: its ticket is rechecked before a judgement and detached once its attempt is dead.
+          registerPlacement(e.req, why.ticket(), true);
+          a.answer = Answer::Wait;
+          a.obstacle = Obstacle::Device;
+        } else if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
               Event x;
               x.kind = Event::Kind::Room;
               x.req = req;
@@ -1728,7 +1734,11 @@ void Engine::execSched(const Effect& e) {
       }
       if (!s || s->bytes().empty()) {
         const gpu::Refusal why = s ? s->refused() : gpu::Refusal{};
-        if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
+        if (why.waits() && obstacle(why.obstacle()) == Obstacle::Device) {
+          registerPlacement(e.req, why.ticket(), true);
+          a.answer = Answer::Wait;
+          a.obstacle = Obstacle::Device;
+        } else if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
               Event x;
               x.kind = Event::Kind::Room;
               x.req = req;

@@ -3471,6 +3471,94 @@ TEST(DeviceAdmit, LayerSaysNever) {
 TEST(DeviceAdmit, JudgeFirstAsk) {
   expectRed(admitColdAlready(), Mutation::JudgeFirstAsk, "device finality: the position did not have exactly one fresh ask");
 }
+WorldConfig stagedDevice(bool edit);
+WorldConfig evictProduct();
+// A range, or its staging copy, that the device and not the resident budget refuses. It is judged as an admission is: what
+// others hold comes back first, the position asks once more on a cold round, and only then does its job end by name.
+// Nothing can come back: two bytes that are not the loop's, or the range itself, beside its staging copy.
+WorldConfig rangeAlone(bool staging) {
+  WorldConfig w = world(staging ? "range/staging-impossible" : "range/impossible", 8);
+  w.pooled = true;
+  w.deviceLimit = 3;
+  w.foreignBytes = staging ? 0 : 2;
+  w.impossibleAllowed = true;
+  JobPlan j = job(1, 1);
+  j.positions[0].ranges = {RangeNeed{11, 2, staging, false, 1}};
+  w.jobs = {j};
+  return w;
+}
+// A free under way returns what it lacks.
+WorldConfig rangePending(bool staging) {
+  WorldConfig w = rangeAlone(staging);
+  w.name = staging ? "range/staging-return" : "range/return";
+  w.foreignBytes = 0;
+  w.initialPending = staging ? 1 : 2;
+  w.deviceLimit = staging ? 4 : 3;
+  w.impossibleAllowed = false;
+  return w;
+}
+// The position before it leaves its product in the store and its chunks idle.
+WorldConfig rangeBesideProduct() {
+  WorldConfig w = evictProduct();
+  w.name = "range/evict-product";
+  auto& p = w.jobs.front().positions[1];
+  p.frame.bindCharge = 0;
+  p.ranges = {RangeNeed{11, 3}};
+  return w;
+}
+// The master's staged range holds what the edit's range needs, and the edit gate keeps its copy from its commit: only
+// revoking its maker returns it.
+WorldConfig rangeBesideRange() {
+  WorldConfig w = stagedDevice(true);
+  w.name = "range/revoke-unpublished";
+  w.deviceLimit = 5;
+  w.impossibleAllowed = true;  // the master's range and its staging copy do not fit beside the edit's, once published
+  w.jobs[1].positions[0].frame.bindCharge = 0;
+  w.jobs[1].positions[0].ranges = {RangeNeed{12, 2}};
+  return w;
+}
+// The master asked for the range the edit needs too, and was refused. The edit is judged on its own ask.
+WorldConfig rangeShared(bool returns) {
+  WorldConfig w = returns ? rangePending(false) : rangeAlone(false);
+  w.name = returns ? "range/shared-return" : "range/shared-impossible";
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {RangeNeed{11, 2}};
+  w.jobs.push_back(e);
+  return w;
+}
+// Its job is cancelled at any point of the wait, which nothing calls: the request is detached.
+WorldConfig rangeCancelled() {
+  WorldConfig w = rangeShared(false);
+  w.name = "range/cancelled";
+  w.jobCancels = 1;
+  w.cancelOnly = 1;
+  return w;
+}
+TEST(DeviceRange, Worlds) {
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
+           {rangeAlone(false), {"impossible;"}},
+           {rangeAlone(true), {"impossible;"}},
+           {rangePending(false), {"none;"}},
+           {rangePending(true), {"none;"}},
+           {rangeBesideProduct(), {"none;"}},
+           {rangeBesideRange(), {"impossible;none;", "none;none;"}},
+           {rangeShared(false), {"impossible;impossible;"}},
+           {rangeShared(true), {"none;none;"}},
+           {rangeCancelled(), {"cancelled;impossible;", "impossible;impossible;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(w.name.starts_with("range/staging") ? r.witness.deviceStageWaits : r.witness.deviceRangeWaits, 0u) << w.name;
+  }
+}
+TEST(DeviceRange, AsResident) {
+  expectRed(rangeAlone(false), Mutation::DeviceRangeAsResident, "return: stranded Device ticket");
+  expectRed(rangeAlone(true), Mutation::DeviceRangeAsResident, "return: stranded Device ticket");
+}
+TEST(DeviceRange, DetachedWaits) { expectRed(rangeAlone(false), Mutation::DetachedRangeWaits, "progress"); }
+TEST(DeviceRange, MakerKept) { expectRed(rangeShared(false), Mutation::RangeMakerKept, "device finality"); }
+TEST(DeviceRange, TurnEndsAtRoom) { expectRed(rangeBesideRange(), Mutation::DeviceTurnEndsAtRoom, "return: non-winner admitted"); }
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
