@@ -2437,12 +2437,7 @@ class Compiler(PresenceMixin):
         item = self.current
         if item is not None and self._is_live(node, prop, item):
             return _Write.SKIP
-        # A native tracker assignment takes over from its base driver. Releasing
-        # would restore the driver at the end (and erase an instant entirely).
-        if prop == "value" and not self._manim_clock():
-            return _Write.PERSIST
-        if item is None or prop == "z_index" or not (
-                _follows(node, prop) or (prop == "geometry" and _function_follows(node))):
+        if item is None or not resumes_binding(node, prop, historical=self._manim_clock()):
             return _Write.PERSIST
         if self._manim_clock():
             return self._historical_write(node, prop, interval)
@@ -4380,6 +4375,18 @@ def _clusters(xs: list, linked) -> list[list]:
         merged = [y for g in joined for y in g] + [x]
         groups = [g for g in groups if not any(g is j for j in joined)] + [merged]
     return [sorted(g, key=lambda y: next(i for i, z in enumerate(xs) if z is y)) for g in groups]
+
+
+def resumes_binding(node: Node, prop: str, *, historical: bool) -> bool:
+    """Whether this channel returns to its authored binding at the cut.
+
+    A live write may be skipped, overridden, or offset. None of those modes
+    persists. Native tracker assignments instead take over from their driver;
+    releasing would erase an instant assignment entirely.
+    """
+    if prop == "z_index" or (prop == "value" and not historical):
+        return False
+    return _follows(node, prop) or (prop == "geometry" and _function_follows(node))
 
 
 def _follows(node: Node, prop: str) -> bool:

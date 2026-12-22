@@ -527,7 +527,7 @@ class Node:
     def stated_properties(self) -> dict[str, object]:
         """The properties the node states (authored on it), by name, each as `stored` gives it: a new
         dict, which `replace_stated_properties` takes back. Unset properties are absent."""
-        names = self._prop_names()
+        names = self.property_names()
         return {names[pid]: v for pid, v in self._props.items()}
 
     def replace_stated_properties(self, values: Mapping[str, object]) -> None:
@@ -548,7 +548,8 @@ class Node:
         return tuple(c for c in self._clips if c.prop is p)
 
     @classmethod
-    def _prop_names(cls) -> dict[int, str]:
+    def property_names(cls) -> dict[int, str]:
+        """Property ids to their spelling on this node, including inherited properties."""
         names: dict[int, str] = {}
         for klass in reversed(cls.__mro__):
             for name, v in vars(klass).items():
