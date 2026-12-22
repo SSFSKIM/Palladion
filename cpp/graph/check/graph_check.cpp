@@ -90,6 +90,8 @@ void runs_at_sizes(const Exec& ex) {
 }
 PLD_ARM(Runs, runs_at_sizes)
 
+PLD_ARM(DefinedByAnother, defined_arm)
+
 // The recycling row's GPU cells (recycle_cells.h) on real kernels: recycled against staged at zero tolerance, the
 // overflows at the first and the last step retried, recycling applied in every attempt (recycle_arm).
 void recycle_cells(const Exec& ex) { recycle_arm(ex); }

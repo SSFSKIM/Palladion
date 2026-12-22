@@ -164,6 +164,11 @@ void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>*
 /// picture's size, dispatch_ns 25 us cutting each stage into chunks. Under reuse its two staging slots are one, each
 /// lifetime begins with a fill, and its bytes equal reuse off's under two per-lifetime fills.
 void cut_write_arm(const Exec& base);
+/// A component defined only where another says so, on real kernels: g.source, then two inks added to it, each leaving
+/// the pixels of its empty tiles unwritten. The reader that tests the tile gives the CPU's words with reuse off and on,
+/// with no per-lifetime fill and with each of two; the one that skips the test gives other bytes under one fill than
+/// under the other.
+void defined_arm(const Exec& base);
 
 /// The recycle arm (recycle_arm.cpp): the world extended by register_recycle, its views' main products declared
 /// recyclable with `declare`, its folds reading and stating `reads`, warmed on `base`'s device.
