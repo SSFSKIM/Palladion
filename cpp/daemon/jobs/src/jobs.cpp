@@ -154,6 +154,7 @@ std::string preset_name(const W::RenderSettings* s) {
 }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
+std::string look_name(const W::RenderSettings* s) { return s && s->look() ? s->look()->str() : ""; }
 
 // A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is refused from the request alone,
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
@@ -176,7 +177,7 @@ rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
-  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
+  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error, look_name(s));
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }
@@ -1105,7 +1106,7 @@ JobReply keys_job(const JobRequest& q) {
   const std::string name = preset_name(s);
   std::string error;
   std::optional<rhi::ResolvedPreset> preset =
-      dl::resolve_builtin(name, g.device->caps(), s ? s->width() : 0, s ? s->height() : 0, &error);
+      dl::resolve_builtin(name, g.device->caps(), s ? s->width() : 0, s ? s->height() : 0, &error, look_name(s));
   if (!preset) throw JobError("preset " + name + ": " + error);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
   const std::uint32_t steps = preset->table.settings ? std::max(1u, preset->table.settings->shutter_steps) : 1u;

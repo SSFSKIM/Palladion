@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "palladion/ir/look.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/frame/view_transform.h"
 #include "palladion/render/tier1/tier1.h"
@@ -88,7 +89,7 @@ std::optional<std::array<std::uint32_t, 2>> builtin_output_size(std::string_view
 }
 
 std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const rhi::Caps& device, std::uint32_t width,
-                                                   std::uint32_t height, std::string* error) {
+                                                   std::uint32_t height, std::string* error, std::string_view look) {
   std::optional<schema::PresetT> p = rhi::builtinPreset(name, registry());
   if (!p) {
     if (error) {
@@ -99,6 +100,14 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
     return std::nullopt;
   }
   replace_size(*p, width, height);
+  if (!look.empty() && p->settings) {
+    const std::string_view view = ir::look_view_transform(look);
+    if (view.empty()) {
+      if (error) *error = "no look \"" + std::string(look.substr(0, 40)) + "\" (" + std::string(ir::kLookNames) + ")";
+      return std::nullopt;
+    }
+    p->settings->view_transform = view;
+  }
   // The output is a 2D render target: a side the device cannot allocate is refused here, as
   // the preset is resolved and before any renderer is made, rather than failing the allocation.
   if (p->settings) {

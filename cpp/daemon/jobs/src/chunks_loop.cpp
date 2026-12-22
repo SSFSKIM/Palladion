@@ -22,6 +22,7 @@
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/today.h"
+#include "palladion/ir/look.h"
 #ifdef PLD_LOOP_ENCODER
 #include "palladion/media/loop_encoder.h"
 #endif
@@ -346,10 +347,13 @@ class LoopChunks final : public ChunkPath {
 
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot& registry) const {
     const std::uint32_t w = a_.settings ? a_.settings->width() : 0, h = a_.settings ? a_.settings->height() : 0;
-    const std::string name = preset_name(a_.settings);
+    const std::string name = preset_name(a_.settings), look = look_name(a_.settings);
+    const std::string_view view = ir::look_view_transform(look);
+    if (!look.empty() && view.empty()) throw JobError("no look \"" + look.substr(0, 40) + "\" (" + std::string(ir::kLookNames) + ")");
     try {
       return source::make_preset(name, registry, *g_.device, [&](schema::PresetT& p) {
         if (w && h) p.settings->output_width = w, p.settings->output_height = h;
+        if (!view.empty()) p.settings->view_transform = view;
       });
     } catch (const std::runtime_error& e) {
       throw LoopRefusal("preset " + name + ": " + e.what());

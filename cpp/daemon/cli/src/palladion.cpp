@@ -2,25 +2,25 @@
 // that starts from a .pldn, with no Python; it never renders in process (the daemon owns the
 // device, the pipelines and the caches, and one rendering executable keeps FD6's build id true).
 //
-//   palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST]
+//   palladion render <package> [--preset NAME] [--look NAME] [--size WxH] [--out DIR] [--frames LIST]
 //                    [--no-reuse] [--entity] [--no-cache]
-//   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N]
+//   palladion sheet  <package> [--preset NAME] [--look NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N]
 //                    [--no-cache]
-//   palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
+//   palladion encode <package> [--preset NAME] [--look NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
 //                    [--frames LIST] [--no-cache] [--cache-write]
-//   palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
+//   palladion master <package> [--preset NAME] [--look NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
 //                    [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //                    [--chunks DIR ...] [--accept-build HEX ...]
-//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH]
+//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--look NAME] [--size WxH]
 //                    [--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]
-//   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
-//   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
+//   palladion frame  <package> --preset NAME [--look NAME] [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
+//   palladion keys   <package> --preset NAME [--look NAME] [--size WxH] --frames FILE
 //   palladion lint   <package>
-//   palladion storyboard <package> [--preset NAME] [--size WxH] [--out DIR] [--no-cache]
+//   palladion storyboard <package> [--preset NAME] [--look NAME] [--size WxH] [--out DIR] [--no-cache]
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
-//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]
+//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--look NAME] [--size WxH]
 //   palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
@@ -56,6 +56,8 @@
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
 // whose row gives its index; no command renders by anchor).
+// --look draws 3D light by another look than the preset's: film (every preset's own), vivid or soft
+// (palladion/ir/look.h). Flat 2D colours are the same bytes in all of them.
 // --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14), nor
 // master the chunk store beside it, <cache root>/chunks, which holds at most 8 GB
 // ($PALLADION_CHUNK_STORE_GB).
@@ -102,6 +104,7 @@
 #include "preview.h"
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/ir/look.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/media/store.h"
@@ -117,23 +120,23 @@ using namespace cli::io;
 constexpr int kOk = 0, kError = 1, kUsage = 2, kDaemon = 3;
 
 const char* kUsageText =
-    "usage: palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST] [--no-reuse] "
+    "usage: palladion render <package> [--preset NAME] [--look NAME] [--size WxH] [--out DIR] [--frames LIST] [--no-reuse] "
     "[--entity] [--no-cache]\n"
-    "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
-    "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
+    "       palladion sheet  <package> [--preset NAME] [--look NAME] [--size WxH] [--out PNG] [--frames LIST] [--cells N] [--no-cache]\n"
+    "       palladion encode <package> [--preset NAME] [--look NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
-    "       palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
+    "       palladion master <package> [--preset NAME] [--look NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
     "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
-    "       palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] "
+    "       palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--look NAME] [--size WxH] "
     "[--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]\n"
-    "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
-    "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
+    "       palladion frame  <package> --preset NAME [--look NAME] [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
+    "       palladion keys   <package> --preset NAME [--look NAME] [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
-    "       palladion storyboard <package> [--preset NAME] [--size WxH] [--out DIR] [--no-cache]\n"
+    "       palladion storyboard <package> [--preset NAME] [--look NAME] [--size WxH] [--out DIR] [--no-cache]\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
-    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]\n"
+    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--look NAME] [--size WxH]\n"
     "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n";
@@ -145,7 +148,7 @@ struct Usage : std::runtime_error {
 struct Args {
   std::string command, sub;
   fs::path package, out, frames_file, blob_root, png;
-  std::string preset = "preview", frames, sink = "hardware", descriptor;
+  std::string preset = "preview", look, frames, sink = "hardware", descriptor;
   bool cache = true;
   bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
   std::uint32_t width = 0, height = 0, cells = 12;
@@ -179,6 +182,11 @@ Args parse(int argc, char** argv) {
       return argv[++i];
     };
     if (s == "--preset") a.preset = value(), a.preset_given = true;
+    else if (s == "--look") {
+      a.look = value();
+      if (palladion::ir::look_view_transform(a.look).empty())
+        throw Usage("--look takes one of " + std::string(palladion::ir::kLookNames) + ", got " + a.look);
+    }
     else if (s == "--no-cache") a.cache = false;
     else if (s == "--cache-write") a.cache_write = true;
     else if (s == "--png") a.png = value();
@@ -335,7 +343,8 @@ std::string write_json(const cli::json::Value& v) {
 }
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
-  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str());
+  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
+                                         a.look.c_str());
 }
 
 fs::path project_of(const fs::path& p) {
@@ -449,7 +458,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   cli::PictureOptions o;
   o.package = a.package;
   o.package_hash = a.expected_hash.empty() ? package_hash(a) : a.expected_hash;
-  o.preset = a.preset, o.sink = a.sink, o.width = a.width, o.height = a.height;
+  o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -683,7 +692,7 @@ int main(int argc, char** argv) {
       m.cache_root = o.roots.cache;
       m.package_hash = a.expected_hash;
       m.build_id = a.expected_build;
-      m.preset = a.preset, m.width = a.width, m.height = a.height;
+      m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

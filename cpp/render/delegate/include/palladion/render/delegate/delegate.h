@@ -59,12 +59,13 @@ std::uint32_t max_texture_dimension(const rhi::Caps& device);
 
 /// A built-in preset (K2.c's builtinPreset: "preview", "master-1080p", "master-4k") resolved
 /// for `device`, its output size replaced by `width` x `height` when both are non-zero (the
-/// size enters the preset key). Nothing, with the reason in `error`, for an unknown name, an
+/// size enters the preset key), and its view transform by `look`'s (palladion/ir/look.h) when one is
+/// named. Nothing, with the reason in `error`, for an unknown name or look, an
 /// output side of 0 or above max_texture_dimension(device), or a preset the device cannot
 /// resolve.
 std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const rhi::Caps& device,
                                                    std::uint32_t width = 0, std::uint32_t height = 0,
-                                                   std::string* error = nullptr);
+                                                   std::string* error = nullptr, std::string_view look = {});
 
 /// The output size resolve_builtin gives preset `name` (the preset's own, or `width` x `height`
 /// when both are non-zero), without a device; nothing for an unknown name. Whether a device can

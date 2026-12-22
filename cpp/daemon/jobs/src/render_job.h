@@ -60,6 +60,7 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
+std::string look_name(const W::RenderSettings* s);     // the same
 void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);

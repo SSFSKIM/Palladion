@@ -169,7 +169,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     settings.output_width = format.width;
     settings.output_height = format.height;
     settings.shutter_steps = steps;
-    require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
+    require(settings.samples_3d == 4 && settings.view_transform == "AgX film" && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (mode == "passes") source::rate::time_nodes(preset);
   }, parts);

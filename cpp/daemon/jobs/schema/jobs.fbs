@@ -34,6 +34,8 @@ table RenderSettings {
   // Which 2D function draws ($PALLADION_2D). "coverage2d", N5's, is the frame loop's alone and what it draws with when
   // this is empty; "tier0", today's, is the present renderer's only one.
   overlay: string;
+  // The look of scene light (palladion/ir/look.h: "film", "vivid", "soft"), in place of the preset's; its own when empty.
+  look: string;
 }
 
 // What every reply carries: whether the job did what it was asked, and the diagnostics (C1

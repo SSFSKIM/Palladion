@@ -7,7 +7,7 @@ run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `r
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
-                     [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
+                     [--preset NAME] [--look NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS]
 
@@ -205,6 +205,9 @@ class _Parser(argparse.ArgumentParser):
         raise FlagError(message)
 
 
+LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
+
+
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
     """The run's flags from `argv` (default `sys.argv[1:]`). A command line that does not parse
     ends the process with the usage text and status, and `--help` prints the help and ends it;
@@ -221,6 +224,9 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--strip", default=None, metavar="A-B",
                    help="a sheet of frames A to B, at most twelve even ones: how something moves")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
+    p.add_argument("--look", choices=LOOKS, default=None,
+                   help="how 3D light becomes colour: film (the presets' own: contrast), vivid (surface colours "
+                        "nearly as written) or soft (low contrast); flat 2D colours are the same in all")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write neither the frame cache nor the chunk store")
@@ -410,6 +416,7 @@ class Runner:
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
+    look: str = ""  # --look, for every picture of this run; the preset's own when empty
     label: str = ""
     forward: Runner | None = None
     peer: Runner | None = None
@@ -524,11 +531,13 @@ class Runner:
 
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int]) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
+        look = b.CreateString(self.look)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
+        J.RenderSettingsAddLook(b, look)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -740,6 +749,7 @@ class Runner:
                "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
+        cmd += ["--look", self.look] if self.look else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         t0 = time.perf_counter()
@@ -1253,7 +1263,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     store = getattr(scene, "selected_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(core.blobs))
+                    needs_blobs=bool(core.blobs), look=flags.look or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "cache": cache,
                           "builder": invocation.builder()})
     status = EXIT_OK

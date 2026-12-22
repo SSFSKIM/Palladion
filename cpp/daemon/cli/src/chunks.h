@@ -17,7 +17,7 @@ namespace palladion::daemon::cli {
 struct PictureOptions {
   std::filesystem::path package;
   std::string package_hash;
-  std::string preset, sink;  // the sink "hardware" or "readback"
+  std::string preset, look, sink;  // look: --look, empty for the preset's own; the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
   std::filesystem::path store;  // <cache root>/chunks; empty: neither looked in nor written
