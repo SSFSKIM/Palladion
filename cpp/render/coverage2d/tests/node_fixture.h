@@ -131,7 +131,7 @@ inline void register_tiled_capture(graph::Registry& r, bool stepped) {
       uint32_t width, height, step, pad = 0;
     } push{e->address(c.uses[0][regions::OverlayPixels]), e->address(c.uses[0][regions::OverlayTiles]),
            e->address(kept), e->address(kept_records), c.width, c.height, step};
-    e->dispatch(c.pipelines[0], &push, sizeof push, uint32_t((pixels + 255) / 256));  // to 65,535 groups: 4K
+    e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 15) / 16, (c.height + 15) / 16);
     e->end();
   };
   require(r.add_implementation(i, &error));

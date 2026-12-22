@@ -15,12 +15,11 @@ struct Expand {
 [[vk::push_constant]] ConstantBuffer<Expand> gExpand;
 
 [shader("compute")]
-[numthreads(256, 1, 1)]
+[numthreads(16, 16, 1)]
 void coverage_expand(uint3 id : SV_DispatchThreadID) {
-    const uint pixels = gExpand.width * gExpand.height;
-    if (id.x >= pixels) return;
-    const uint2 xy = uint2(id.x % gExpand.width, id.x / gExpand.width);
-    gExpand.kept[gExpand.step * pixels + id.x] = overlayRecord(gExpand.pixels, gExpand.tiles, xy, gExpand.width);
+    const uint2 xy = id.xy;
+    if (xy.x >= gExpand.width || xy.y >= gExpand.height) return;
+    gExpand.kept[(gExpand.step * gExpand.height + xy.y) * gExpand.width + xy.x] = overlayRecord(gExpand.pixels, gExpand.tiles, xy, gExpand.width);
     if (gExpand.tiles == nullptr || any(xy % OVERLAY_TILE != 0u)) return;
     const uint2 size = (uint2(gExpand.width, gExpand.height) + OVERLAY_TILE - 1u) / OVERLAY_TILE;
     const uint tile = xy.y / OVERLAY_TILE * size.x + xy.x / OVERLAY_TILE;
