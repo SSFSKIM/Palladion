@@ -1416,10 +1416,11 @@ TEST(Record, NoCallbackRunsWhileItsThreadHoldsALayerLock) {
 
 // The same rule with the lists on threads of their own and no device lock on their path (NX3): each list of a later
 // segment opens a pass on its own slot and texture, reads them while the pass is open, and ends, while another thread
-// delivers the failure of the first segment at a moment that varies from round to round. However the two interleave,
-// no slot's memory goes while a pass that binds it is open, and once the last list has finished everything goes back,
-// once: the slots' memory, and every texture to the kept images. ThreadSanitizer reads the count's handshake
-// (RecordingImpl::releaseHeld) here.
+// delivers the failure of the first segment: before any list starts, or once 0 to 4 of them have begun, by the round.
+// However the two interleave, no slot's memory goes while a pass that binds it is open, and once the last list has
+// finished everything goes back, once: the slots' memory, and every texture to the kept images. ThreadSanitizer reads
+// the count's handshake (RecordingImpl::releaseHeld) here. A thread that waits for another blocks: lists that read
+// until the stop came would hold the device's lock in turn, and a delivery, which needs that lock, could starve.
 TEST(Record, AStopRacingListsOnOtherThreadsReleasesOnlyAfterTheLastListFinishes) {
     constexpr uint32_t kLists = 4, kRounds = 200;
     uint32_t openedBeforeStop = 0, refusedAfterStop = 0;
@@ -1447,38 +1448,58 @@ TEST(Record, AStopRacingListsOnOtherThreadsReleasesOnlyAfterTheLastListFinishes)
         ASSERT_NE(s0, 0u);
         const auto kept = [&] { return detail::coreOf(f.d()).reclaimStats().keptImages; };
         ASSERT_EQ(kept(), 0u);
-        std::atomic<bool> go{false};
         std::atomic<uint32_t> opened{0}, lost{0};
-        std::atomic<bool> stopped{false};
+        std::mutex m;
+        std::condition_variable cv;
+        bool go = false, stopped = false;  // these and begun: under m
+        uint32_t begun = 0;                // lists whose pass has opened or been refused
+        const auto tell = [&](auto change) {
+            {
+                std::lock_guard<std::mutex> l(m);
+                change();
+            }
+            cv.notify_all();
+        };
+        const auto await = [&](auto reached) {
+            std::unique_lock<std::mutex> l(m);
+            cv.wait(l, reached);
+        };
         std::vector<std::thread> lists;
         for (uint32_t i = 0; i < kLists; ++i)
             lists.emplace_back([&, i] {
-                while (!go.load()) std::this_thread::yield();
+                await([&] { return go; });
                 List* l = r->list(i + 1);
-                if (PassEncoder* e = l->compute(i + 1)) {
-                    ++opened;
+                PassEncoder* e = l->compute(i + 1);
+                if (e) ++opened;
+                tell([&] { ++begun; });
+                if (e) {
                     const uint8_t push[16] = {};
-                    // The pass stays open across the stop, and a little past it.
-                    for (int after = 0; after < 4; after += stopped.load() ? 1 : 0) {
-                        if (f.t->bytes(*r, slots[i]).size() != 256) ++lost;  // its slot's memory, still held
-                        (void)e->address(0), (void)e->handle(1);
-                        e->dispatch(pipe.get(), push, 16, 1);
-                    }
+                    const auto use = [&](int times) {
+                        for (int n = 0; n < times; ++n) {
+                            if (f.t->bytes(*r, slots[i]).size() != 256) ++lost;  // its slot's memory, still held
+                            (void)e->address(0), (void)e->handle(1);
+                            e->dispatch(pipe.get(), push, 16, 1);
+                        }
+                    };
+                    // The pass stays open across the stop: used while the delivery may be running, and after it.
+                    use(16);
+                    await([&] { return stopped; });
+                    use(4);
                     e->end();
                 }
                 l->end();
             });
-        // One round in four delivers before any list starts (the stop first); the rest race it, later each round.
-        const bool stopFirst = round % 4 == 0;
+        // One round in six delivers before any list starts (the stop first); the rest race it, once 0 to 4 have begun.
+        const uint32_t step = round % (kLists + 2);
+        const bool stopFirst = step == 0;
         if (stopFirst) f.t->complete(s0, true, "a fault"), stopped = true;
         std::thread deliver([&] {
-            while (!go.load()) std::this_thread::yield();
             if (stopFirst) return;
-            for (uint32_t spin = 0; spin < round * 20; ++spin) std::this_thread::yield();
+            await([&] { return go && begun >= step - 1; });
             f.t->complete(s0, true, "a fault");
-            stopped = true;
+            tell([&] { stopped = true; });
         });
-        go = true;
+        tell([&] { go = true; });
         for (auto& t : lists) t.join();
         deliver.join();
         EXPECT_EQ(lost.load(), 0u) << "round " << round << ": a slot's memory went under an open pass";
