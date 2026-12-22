@@ -741,9 +741,14 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       const auto& report = reports.at(step);
       const bool suppressed = cycle.requested && (report[2] || report[3]);
       if (suppressed) {
-        gpu::BumpCounterWords nodes{};
-        std::memcpy(&nodes, report.data(), sizeof nodes);
-        result.early_nodes.at(step) = nodes.demand(gpu::BumpForm::Guarded) / 8;
+        if (cycle.cold) {
+          // All eight recycled views ran on attempt one. A second
+          // node miss would contradict its claimed complete demand.
+          ASSERT_EQ(result.attempts, 1u) << "late node miss on step " << step;
+          gpu::BumpCounterWords nodes{};
+          std::memcpy(&nodes, report.data(), sizeof nodes);
+          result.early_nodes.at(step) = nodes.demand(gpu::BumpForm::Guarded) / 8;
+        }
         const bool repeated = result.early_mask & (1u << step);
         result.early_mask |= 1u << step;
         for (U q = 0; q < 4; ++q) {
@@ -2326,9 +2331,9 @@ void cold_trial(gpu::Device& d, gpu::trace::TraceDevice* trace) {
                                         Arithmetic::Pinned, false, false, c));
       ASSERT_EQ(r.fitted, (1u << steps) - 1);
       if (!trace) ASSERT_EQ(r.width, small ? width : 3840u);
-      if (arm && !trace) {
+      if (arm) {
         for (U k = 0; k < steps; ++k) {
-          if (r.accepted[k][0] > r.initial_nodes) ASSERT_TRUE(r.early_mask & (1u << k));
+          ASSERT_EQ(bool(r.early_mask & (1u << k)), r.accepted[k][0] > r.initial_nodes);
           if (!(r.early_mask & (1u << k))) continue;
           ASSERT_EQ(r.accepted[k][0], r.early_nodes[k]);
           for (U q = 0; q < 4; ++q) ASSERT_EQ(r.early_tickets[k][q], r.accepted[k][2 + q]);
