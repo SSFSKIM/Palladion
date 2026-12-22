@@ -18,9 +18,14 @@ path = "src/bin/pld-vector.rs"
 kurbo = "=0.13.2"
 linesweeper = "=0.5.0"
 smallvec = "1"
+simplecss = "0.2.2"
+svgtypes = "0.16.2"
+usvg = { version = "=0.51.0", default-features = false, features = ["fontdb", "svgz"] }
 
 [workspace]
 
 # One wrong clamp fixed (vendor/linesweeper/PATCHES.md).
 [patch.crates-io]
 linesweeper = { path = "vendor/linesweeper" }
+# Keeps what the source names, which usvg resolves away (vendor/usvg/PATCHES.md).
+usvg = { path = "vendor/usvg" }

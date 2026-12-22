@@ -6,8 +6,8 @@ use super::paint_server;
 use super::svgtree::{AId, FromValue, SvgNode};
 use crate::tree::ContextElement;
 use crate::{
-    ApproxEqUlps, Color, Fill, FillRule, LineCap, LineJoin, Opacity, Paint, Stroke,
-    StrokeMiterlimit, Units,
+    ApproxEqUlps, Color, Fill, FillRule, LineCap, LineJoin, Opacity, Paint, ServerUse, Stroke,
+    StrokeMiterlimit, Transform, Units,
 };
 
 impl<'a, 'input: 'a> FromValue<'a, 'input> for LineCap {
@@ -56,11 +56,12 @@ pub(crate) fn resolve_fill(
             opacity: Opacity::ONE,
             rule: node.find_attribute(AId::ClipRule).unwrap_or_default(),
             context_element: None,
+            server: None,
         });
     }
 
     let mut sub_opacity = Opacity::ONE;
-    let (paint, context_element) = if node.ancestors().any(|n| n.has_attribute(AId::Fill)) {
+    let (paint, context_element, mut server) = if node.ancestors().any(|n| n.has_attribute(AId::Fill)) {
         let value: &str = node.find_attribute(AId::Fill)?;
         convert_paint(
             node,
@@ -72,18 +73,23 @@ pub(crate) fn resolve_fill(
             cache,
         )?
     } else {
-        (Paint::Color(Color::black()), None)
+        (Paint::Color(Color::black()), None, None)
     };
 
     let fill_opacity = node
         .find_attribute::<Opacity>(AId::FillOpacity)
         .unwrap_or(Opacity::ONE);
 
+    if let Some(server) = &mut server {
+        server.opacity = fill_opacity;
+    }
+
     Some(Fill {
         paint,
         opacity: sub_opacity * fill_opacity,
         rule: node.find_attribute(AId::FillRule).unwrap_or_default(),
         context_element,
+        server,
     })
 }
 
@@ -100,7 +106,7 @@ pub(crate) fn resolve_stroke(
 
     let mut sub_opacity = Opacity::ONE;
     let value: &str = node.find_attribute(AId::Stroke)?;
-    let (paint, context_element) = convert_paint(
+    let (paint, context_element, mut server) = convert_paint(
         node,
         value,
         AId::Stroke,
@@ -121,6 +127,10 @@ pub(crate) fn resolve_stroke(
         .find_attribute::<Opacity>(AId::StrokeOpacity)
         .unwrap_or(Opacity::ONE);
 
+    if let Some(server) = &mut server {
+        server.opacity = stroke_opacity;
+    }
+
     let stroke = Stroke {
         paint,
         dasharray: conv_dasharray(node, state),
@@ -131,6 +141,7 @@ pub(crate) fn resolve_stroke(
         linecap: node.find_attribute(AId::StrokeLinecap).unwrap_or_default(),
         linejoin: node.find_attribute(AId::StrokeLinejoin).unwrap_or_default(),
         context_element,
+        server,
     };
 
     Some(stroke)
@@ -183,21 +194,15 @@ fn convert_paint(
     state: &converter::State,
     opacity: &mut Opacity,
     cache: &mut converter::Cache,
-) -> Option<(Paint, Option<ContextElement>)> {
+) -> Option<(Paint, Option<ContextElement>, Option<ServerUse>)> {
     let paint = match svgtypes::Paint::from_str(value) {
         Ok(v) => v,
         Err(_) => {
             if aid == AId::Fill {
-                log::warn!(
-                    "Failed to parse fill value: '{}'. Fallback to black.",
-                    value
-                );
+                node.note_value("fill", value);
                 svgtypes::Paint::Color(svgtypes::Color::black())
             } else if aid == AId::Stroke {
-                log::warn!(
-                    "Failed to parse stroke value: '{}'. Fallback to no stroke.",
-                    value
-                );
+                node.note_value("stroke", value);
                 return None;
             } else {
                 return None;
@@ -212,30 +217,37 @@ fn convert_paint(
             .context_element
             .clone()
             .and_then(|(f, _)| f)
-            .map(|f| (f.paint, f.context_element)),
+            .map(|f| (f.paint, f.context_element, f.server)),
         svgtypes::Paint::ContextStroke => state
             .context_element
             .clone()
             .and_then(|(_, s)| s)
-            .map(|s| (s.paint, s.context_element)),
+            .map(|s| (s.paint, s.context_element, s.server)),
         svgtypes::Paint::CurrentColor => {
             let svg_color: svgtypes::Color = node
                 .find_attribute(AId::Color)
                 .unwrap_or_else(svgtypes::Color::black);
             let (color, alpha) = svg_color.split_alpha();
             *opacity = alpha;
-            Some((Paint::Color(color), None))
+            Some((Paint::Color(color), None, None))
         }
         svgtypes::Paint::Color(svg_color) => {
             let (color, alpha) = svg_color.split_alpha();
             *opacity = alpha;
-            Some((Paint::Color(color), None))
+            Some((Paint::Color(color), None, None))
         }
         svgtypes::Paint::FuncIRI(func_iri, fallback) => {
             if let Some(link) = node.document().element_by_id(func_iri) {
                 let tag_name = link.tag_name().unwrap();
                 if tag_name.is_paint_server() {
-                    match paint_server::convert(link, state, cache) {
+                    let paint = paint_server::convert(link, state, cache);
+                    let server = cache.definitions.find(link).map(|definition| ServerUse {
+                        definition,
+                        opacity: Opacity::ONE,
+                        place: Transform::default(),
+                        bbox: None,
+                    });
+                    match paint {
                         Some(paint_server::ServerOrColor::Server(paint)) => {
                             // We can use a paint server node with ObjectBoundingBox units
                             // for painting only when the shape itself has a bbox.
@@ -243,23 +255,29 @@ fn convert_paint(
                             // See SVG spec 7.11 for details.
 
                             if !has_bbox && paint.units() == Units::ObjectBoundingBox {
-                                from_fallback(node, fallback, opacity).map(|p| (p, None))
+                                node.note_skipped(format_args!(
+                                    "{aid} by #{func_iri}, which needs a size in both directions"
+                                ));
+                                from_fallback(node, fallback, opacity).map(|p| (p, None, None))
                             } else {
-                                Some((paint, None))
+                                Some((paint, None, server))
                             }
                         }
                         Some(paint_server::ServerOrColor::Color { color, opacity: so }) => {
                             *opacity = so;
-                            Some((Paint::Color(color), None))
+                            Some((Paint::Color(color), None, server))
                         }
-                        None => from_fallback(node, fallback, opacity).map(|p| (p, None)),
+                        None => {
+                            node.note_skipped(format_args!("{aid} by #{func_iri}, which paints nothing"));
+                            from_fallback(node, fallback, opacity).map(|p| (p, None, None))
+                        }
                     }
                 } else {
-                    log::warn!("'{}' cannot be used to {} a shape.", tag_name, aid);
+                    node.note_skipped(format_args!("{aid} by #{func_iri}, a {tag_name}"));
                     None
                 }
             } else {
-                from_fallback(node, fallback, opacity).map(|p| (p, None))
+                from_fallback(node, fallback, opacity).map(|p| (p, None, None))
             }
         }
     }

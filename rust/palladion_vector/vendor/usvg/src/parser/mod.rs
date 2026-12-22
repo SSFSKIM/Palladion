@@ -3,6 +3,7 @@
 
 mod clippath;
 mod converter;
+mod defs;
 mod filter;
 mod image;
 mod marker;
@@ -20,6 +21,10 @@ mod use_node;
 mod text;
 #[cfg(feature = "text")]
 pub(crate) use converter::Cache;
+pub use defs::{
+    ClipDef, Definition, DefinitionIndex, DefinitionKind, ElementIndex, FilterDef, Fit, Gradient,
+    GradientEnds, MaskDef, Note, NoteKind, PatternDef, ServerUse, SourceStop,
+};
 pub use image::{ImageHrefDataResolverFn, ImageHrefResolver, ImageHrefStringResolverFn};
 pub use options::{DEFAULT_MAX_DEPTH, Options, Resolvers};
 #[cfg(feature = "writer")]
@@ -188,11 +193,16 @@ impl crate::Tree {
 pub fn decompress_svgz(data: &[u8]) -> Result<Vec<u8>, Error> {
     use std::io::Read;
 
-    let mut decoder = flate2::read::GzDecoder::new(data);
-    let mut decoded = Vec::with_capacity(data.len() * 2);
+    // A small file can hold any amount of the same byte.
+    const LIMIT: u64 = 256 << 20;
+    let mut decoder = flate2::read::GzDecoder::new(data).take(LIMIT + 1);
+    let mut decoded = Vec::new();
     decoder
         .read_to_end(&mut decoded)
         .map_err(|_| Error::MalformedGZip)?;
+    if decoded.len() as u64 > LIMIT {
+        return Err(Error::ElementsLimitReached);
+    }
     Ok(decoded)
 }
 

@@ -7,12 +7,22 @@ use svgtypes::{Length, LengthUnit as Unit};
 
 use super::paint_server::convert_color_interpolation;
 use super::svgtree::{AId, EId, SvgNode};
+use super::defs::{DefinitionKind, MaskDef, is_boxed};
 use super::{OptionLog, converter};
 use crate::{
     ColorInterpolation, Group, Mask, MaskType, Node, NonEmptyString, NonZeroRect, Transform, Units,
 };
 
 pub(crate) fn convert(
+    node: SvgNode,
+    state: &converter::State,
+    object_bbox: &dyn Fn() -> Option<NonZeroRect>,
+    cache: &mut converter::Cache,
+) -> Option<Arc<Mask>> {
+    cache.nested(|cache| convert_inner(node, state, object_bbox, cache))
+}
+
+fn convert_inner(
     node: SvgNode,
     state: &converter::State,
     object_bbox: &dyn Fn() -> Option<NonZeroRect>,
@@ -50,7 +60,8 @@ pub(crate) fn convert(
         node.convert_length(AId::Height, units, state, Length::new(120.0, Unit::Percent)),
     );
     let mut rect =
-        rect.log_none(|| log::warn!("Mask '{}' has an invalid size. Skipped.", node.element_id()))?;
+        rect.log_none(|| node.note_skipped("a mask with an invalid size"))?;
+    let region = rect;
 
     let mut mask_all = false;
     if units == Units::ObjectBoundingBox {
@@ -79,6 +90,7 @@ pub(crate) fn convert(
             color_interpolation: ColorInterpolation::SRGB,
             mask: None,
             root: Group::empty(),
+            definition: None,
         });
         cache.masks.insert(id_copy, mask.clone());
         return Some(mask);
@@ -108,6 +120,7 @@ pub(crate) fn convert(
         color_interpolation: convert_color_interpolation(node),
         mask,
         root: Group::empty(),
+        definition: None,
     };
 
     // To emulate content `objectBoundingBox` units we have to put
@@ -117,7 +130,6 @@ pub(crate) fn convert(
         let object_bbox = match object_bbox() {
             Some(v) => v,
             None => {
-                log::warn!("Masking of zero-sized shapes is not allowed.");
                 return None;
             }
         };
@@ -153,6 +165,26 @@ pub(crate) fn convert(
         None,
         cache,
     );
+
+    mask.definition = Some(cache.definitions.find(node).unwrap_or_else(|| {
+        let content = match mask.root.children.first() {
+            Some(Node::Group(g)) if is_boxed(content_units) => Group {
+                children: g.children.clone(),
+                ..Group::empty()
+            },
+            _ => mask.root.clone(),
+        };
+        let def = MaskDef {
+            region,
+            boxed: is_boxed(units),
+            content_boxed: is_boxed(content_units),
+            kind,
+            interpolation: mask.color_interpolation,
+            mask: mask.mask.as_ref().and_then(|m| m.definition),
+            content,
+        };
+        cache.definitions.add(node, DefinitionKind::Mask(def))
+    }));
 
     let mask = Arc::new(mask);
     cache.masks.insert(id_copy, mask.clone());

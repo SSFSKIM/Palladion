@@ -27,6 +27,7 @@ fontdb = { version = "0.24", default-features = false, optional = true }
 harfrust = { version = "0.16.1", optional = true }
 imagesize = "0.15.0"
 kurbo = "0.13.0"
+libm = "0.2"
 log = "0.4"
 roxmltree = "0.21.1"
 simplecss = "0.2"

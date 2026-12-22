@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::converter;
 use super::svgtree::{AId, EId, SvgNode};
+use super::defs::{ClipDef, DefinitionKind, is_boxed};
 use crate::{ClipPath, Group, NonEmptyString, NonZeroRect, Transform, Units};
 
 pub(crate) fn convert(
@@ -14,8 +15,18 @@ pub(crate) fn convert(
     object_bbox: &dyn Fn() -> Option<NonZeroRect>,
     cache: &mut converter::Cache,
 ) -> Option<Arc<ClipPath>> {
+    cache.nested(|cache| convert_inner(node, state, object_bbox, cache))
+}
+
+fn convert_inner(
+    node: SvgNode,
+    state: &converter::State,
+    object_bbox: &dyn Fn() -> Option<NonZeroRect>,
+    cache: &mut converter::Cache,
+) -> Option<Arc<ClipPath>> {
     // The whole clip path should be ignored when a transform is invalid.
-    let mut transform = resolve_clip_path_transform(node, state)?;
+    let own_transform = resolve_clip_path_transform(node, state)?;
+    let mut transform = own_transform;
 
     let units = node
         .attribute(AId::ClipPathUnits)
@@ -37,7 +48,6 @@ pub(crate) fn convert(
         let object_bbox = match object_bbox() {
             Some(v) => v,
             None => {
-                log::warn!("Clipping of zero-sized shapes is not allowed.");
                 return None;
             }
         };
@@ -72,6 +82,7 @@ pub(crate) fn convert(
         transform,
         clip_path,
         root: Group::empty(),
+        definition: None,
     };
 
     let mut clip_state = state.clone();
@@ -79,6 +90,15 @@ pub(crate) fn convert(
     converter::convert_clip_path_elements(node, &clip_state, cache, &mut clip.root);
 
     if clip.root.has_children() {
+        clip.definition = Some(cache.definitions.find(node).unwrap_or_else(|| {
+            let def = ClipDef {
+                boxed: is_boxed(units),
+                transform: own_transform,
+                clip: clip.clip_path.as_ref().and_then(|c| c.definition),
+                content: clip.root.clone(),
+            };
+            cache.definitions.add(node, DefinitionKind::Clip(def))
+        }));
         let clip = Arc::new(clip);
         cache.clip_paths.insert(id_copy, clip.clone());
         Some(clip)
@@ -100,7 +120,7 @@ fn resolve_clip_path_transform(node: SvgNode, state: &converter::State) -> Optio
     let ts = match svgtypes::Transform::from_str(value) {
         Ok(v) => v,
         Err(_) => {
-            log::warn!("Failed to parse {} value: '{}'.", AId::Transform, value);
+            node.note_value("transform", value);
             return None;
         }
     };

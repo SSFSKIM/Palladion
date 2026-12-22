@@ -31,7 +31,7 @@ pub(crate) fn parse_svg_text_element<'input>(
         }
     };
 
-    parse_svg_text_element_impl(parent, parent_id, style_sheet, space, doc)?;
+    parse_svg_text_element_impl(parent, parent_id, style_sheet, space, 0, doc)?;
 
     trim_text_nodes(parent_id, space, doc);
     Ok(())
@@ -42,12 +42,17 @@ fn parse_svg_text_element_impl<'input>(
     parent_id: NodeId,
     style_sheet: &simplecss::StyleSheet,
     space: XmlSpace,
+    depth: u32,
     doc: &mut Document<'input>,
 ) -> Result<(), Error> {
+    if depth > crate::DEFAULT_MAX_DEPTH {
+        return Err(Error::NodesLimitReached);
+    }
+
     for node in parent.children() {
         if node.is_text() {
             let text = trim_text(node.text().unwrap(), space);
-            doc.append(parent_id, NodeKind::Text(text));
+            doc.append(parent_id, NodeKind::Text(text), parent.id().get());
             continue;
         }
 
@@ -89,11 +94,11 @@ fn parse_svg_text_element_impl<'input>(
             if let Some(href) = link_value {
                 if let Some(text) = resolve_tref_text(node.document(), href) {
                     let text = trim_text(&text, space);
-                    doc.append(node_id, NodeKind::Text(text));
+                    doc.append(node_id, NodeKind::Text(text), node.id().get());
                 }
             }
         } else {
-            parse_svg_text_element_impl(node, node_id, style_sheet, space, doc)?;
+            parse_svg_text_element_impl(node, node_id, style_sheet, space, depth + 1, doc)?;
         }
     }
 

@@ -582,6 +582,7 @@ pub enum WritingMode {
 #[derive(Clone, Debug)]
 pub struct Text {
     pub(crate) id: String,
+    pub(crate) element: crate::ElementIndex,
     pub(crate) rendering_mode: TextRendering,
     pub(crate) dx: Vec<f32>,
     pub(crate) dy: Vec<f32>,
@@ -599,6 +600,11 @@ pub struct Text {
 }
 
 impl Text {
+    /// The XML element it stands for.
+    pub fn element(&self) -> crate::ElementIndex {
+        self.element
+    }
+
     /// Element's ID.
     ///
     /// Taken from the SVG itself.

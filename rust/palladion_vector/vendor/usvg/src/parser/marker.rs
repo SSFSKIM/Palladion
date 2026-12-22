@@ -184,7 +184,7 @@ fn resolve(
         };
 
         if !angle.approx_zero_ulps(4) {
-            ts = ts.pre_rotate(angle);
+            ts = ts.pre_concat(crate::rotation(angle));
         }
 
         let (sx, sy) = view_box_ts.get_scale();
@@ -193,6 +193,7 @@ fn resolve(
 
         // TODO: do not create a group when no clipPath
         let mut g = Group {
+            element: Some(marker_node.element()),
             transform: ts,
             abs_transform: parent.abs_transform.pre_concat(ts),
             clip_path: clip_path.clone(),
@@ -378,7 +379,7 @@ fn calc_angle((a, b): (Point, Point), (c, d): (Point, Point)) -> f32 {
     }
 
     fn vector_angle(vx: f32, vy: f32) -> f32 {
-        let rad = vy.atan2(vx);
+        let rad = libm::atan2(f64::from(vy), f64::from(vx)) as f32;
         if rad.is_nan() { 0.0 } else { normalize(rad) }
     }
 

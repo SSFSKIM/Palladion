@@ -53,6 +53,19 @@ pub(crate) struct ViewBox {
     pub aspect: AspectRatio,
 }
 
+/// `Transform::from_rotate` whose bits don't depend on the host's sine.
+pub(crate) fn rotation(degrees: f32) -> Transform {
+    let (sin, cos) = libm::sincos(f64::from(degrees).to_radians());
+    let (sin, cos) = (sin as f32, cos as f32);
+    Transform::from_row(cos, sin, -sin, cos, 0.0, 0.0)
+}
+
+pub(crate) fn rotation_at(degrees: f32, x: f32, y: f32) -> Transform {
+    Transform::from_translate(x, y)
+        .pre_concat(rotation(degrees))
+        .pre_translate(-x, -y)
+}
+
 impl ViewBox {
     /// Converts `viewBox` into `Transform`.
     pub fn to_transform(&self, img_size: Size) -> Transform {

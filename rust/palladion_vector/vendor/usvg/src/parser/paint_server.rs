@@ -8,6 +8,7 @@ use svgtypes::{Length, LengthUnit as Unit};
 
 use super::OptionLog;
 use super::converter::{self, Cache, SvgColorExt};
+use super::defs::{self, DefinitionKind, GradientEnds, PatternDef, SourceStop};
 use super::svgtree::{AId, EId, FromValue, SvgNode};
 use crate::*;
 
@@ -28,9 +29,9 @@ pub(crate) fn convert(
 
     // Unwrap is safe, because we already checked for is_paint_server().
     let paint = match node.tag_name().unwrap() {
-        EId::LinearGradient => convert_linear(node, state),
-        EId::RadialGradient => convert_radial(node, state),
-        EId::Pattern => convert_pattern(node, state, cache),
+        EId::LinearGradient => convert_linear(node, state, cache),
+        EId::RadialGradient => convert_radial(node, state, cache),
+        EId::Pattern => cache.nested(|cache| convert_pattern(node, state, cache)),
         _ => unreachable!(),
     };
 
@@ -44,29 +45,45 @@ pub(crate) fn convert(
 }
 
 #[inline(never)]
-fn convert_linear(node: SvgNode, state: &converter::State) -> Option<ServerOrColor> {
+fn convert_linear(
+    node: SvgNode,
+    state: &converter::State,
+    cache: &mut converter::Cache,
+) -> Option<ServerOrColor> {
     let id = NonEmptyString::new(node.element_id().to_string())?;
 
-    let stops = convert_stops(find_gradient_with_stops(node)?);
-    if stops.len() < 2 {
-        return stops_to_color(&stops);
-    }
+    let stops_from = find_gradient_with_stops(node)?;
+    let source_stops = source_stops(stops_from);
 
     let units = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);
     let transform = resolve_attr::<Transform>(node, AId::GradientTransform)
         .resolve_transform(AId::GradientTransform, state);
+    let number = |name, percent| {
+        resolve_number(node, name, units, state, Length::new(percent, Unit::Percent))
+    };
+    let (x1, y1) = (number(AId::X1, 0.0), number(AId::Y1, 0.0));
+    let (x2, y2) = (number(AId::X2, 100.0), number(AId::Y2, 0.0));
+
+    define_gradient(
+        node,
+        GradientEnds::Linear { x1, y1, x2, y2 },
+        units,
+        transform,
+        stops_from,
+        &source_stops,
+        cache,
+    );
+
+    let stops = convert_stops(&source_stops);
+    if stops.len() < 2 {
+        return stops_to_color(&stops);
+    }
 
     let gradient = LinearGradient {
-        x1: resolve_number(node, AId::X1, units, state, Length::zero()),
-        y1: resolve_number(node, AId::Y1, units, state, Length::zero()),
-        x2: resolve_number(
-            node,
-            AId::X2,
-            units,
-            state,
-            Length::new(100.0, Unit::Percent),
-        ),
-        y2: resolve_number(node, AId::Y2, units, state, Length::zero()),
+        x1,
+        y1,
+        x2,
+        y2,
         base: BaseGradient {
             id,
             units,
@@ -83,17 +100,43 @@ fn convert_linear(node: SvgNode, state: &converter::State) -> Option<ServerOrCol
 }
 
 #[inline(never)]
-fn convert_radial(node: SvgNode, state: &converter::State) -> Option<ServerOrColor> {
+fn convert_radial(
+    node: SvgNode,
+    state: &converter::State,
+    cache: &mut converter::Cache,
+) -> Option<ServerOrColor> {
     let id = NonEmptyString::new(node.element_id().to_string())?;
 
-    let stops = convert_stops(find_gradient_with_stops(node)?);
+    let stops_from = find_gradient_with_stops(node)?;
+    let source_stops = source_stops(stops_from);
+
+    let units = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);
+    let transform = resolve_attr::<Transform>(node, AId::GradientTransform)
+        .resolve_transform(AId::GradientTransform, state);
+    let number = |name, default| resolve_number(node, name, units, state, default);
+    let half = Length::new(50.0, Unit::Percent);
+    let r = number(AId::R, half);
+    let fr = number(AId::Fr, Length::zero());
+    let cx = number(AId::Cx, half);
+    let cy = number(AId::Cy, half);
+    let fx = number(AId::Fx, Length::new_number(cx as f64));
+    let fy = number(AId::Fy, Length::new_number(cy as f64));
+    let spread_method = convert_spread_method(node);
+
+    define_gradient(
+        node,
+        GradientEnds::Radial { cx, cy, r, fx, fy, fr },
+        units,
+        transform,
+        stops_from,
+        &source_stops,
+        cache,
+    );
+
+    let stops = convert_stops(&source_stops);
     if stops.len() < 2 {
         return stops_to_color(&stops);
     }
-
-    let units = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);
-    let r = resolve_number(node, AId::R, units, state, Length::new(50.0, Unit::Percent));
-    let fr = resolve_number(node, AId::Fr, units, state, Length::zero());
 
     // 'A value of zero will cause the area to be painted as a single color
     // using the color and opacity of the last gradient stop.'
@@ -106,26 +149,6 @@ fn convert_radial(node: SvgNode, state: &converter::State) -> Option<ServerOrCol
             opacity: stop.opacity,
         });
     }
-
-    let spread_method = convert_spread_method(node);
-    let cx = resolve_number(
-        node,
-        AId::Cx,
-        units,
-        state,
-        Length::new(50.0, Unit::Percent),
-    );
-    let cy = resolve_number(
-        node,
-        AId::Cy,
-        units,
-        state,
-        Length::new(50.0, Unit::Percent),
-    );
-    let fx = resolve_number(node, AId::Fx, units, state, Length::new_number(cx as f64));
-    let fy = resolve_number(node, AId::Fy, units, state, Length::new_number(cy as f64));
-    let transform = resolve_attr::<Transform>(node, AId::GradientTransform)
-        .resolve_transform(AId::GradientTransform, state);
 
     let gradient = RadialGradient {
         cx,
@@ -181,10 +204,7 @@ fn convert_pattern(
         resolve_number(node, AId::Height, units, state, Length::zero()),
     );
     let rect = rect.log_none(|| {
-        log::warn!(
-            "Pattern '{}' has an invalid size. Skipped.",
-            node.element_id()
-        );
+        node.note_skipped("a pattern with an invalid size");
     })?;
 
     let mut patt = Pattern {
@@ -222,6 +242,28 @@ fn convert_pattern(
 
     update_paint_servers(&mut patt.root, Transform::default(), None, None, cache);
 
+    if cache.definitions.find(node).is_none() {
+        let wrapped = patt.view_box.is_some()
+            && patt.units == Units::UserSpaceOnUse
+            && patt.content_units == Units::UserSpaceOnUse;
+        let content = match patt.root.children.first() {
+            Some(Node::Group(g)) if wrapped => Group {
+                children: g.children.clone(),
+                ..Group::empty()
+            },
+            _ => patt.root.clone(),
+        };
+        let def = PatternDef {
+            tile: patt.rect,
+            boxed: defs::is_boxed(units),
+            content_boxed: defs::is_boxed(content_units),
+            transform,
+            fit: view_box.map(|vb| defs::fit(vb.rect, vb.aspect)),
+            content,
+        };
+        cache.definitions.add(node, DefinitionKind::Pattern(def));
+    }
+
     Some(ServerOrColor::Server(Paint::Pattern(Arc::new(patt))))
 }
 
@@ -247,11 +289,7 @@ fn find_gradient_with_stops<'a, 'input: 'a>(
 ) -> Option<SvgNode<'a, 'input>> {
     for link in node.href_iter() {
         if !link.tag_name().unwrap().is_gradient() {
-            log::warn!(
-                "Gradient '{}' cannot reference '{}' via 'xlink:href'.",
-                node.element_id(),
-                link.tag_name().unwrap()
-            );
+            node.note_skipped(format_args!("href to a {}", link.tag_name().unwrap()));
             return None;
         }
 
@@ -268,11 +306,7 @@ fn find_pattern_with_children<'a, 'input: 'a>(
 ) -> Option<SvgNode<'a, 'input>> {
     for link in node.href_iter() {
         if link.tag_name() != Some(EId::Pattern) {
-            log::warn!(
-                "Pattern '{}' cannot reference '{}' via 'xlink:href'.",
-                node.element_id(),
-                link.tag_name().unwrap()
-            );
+            node.note_skipped(format_args!("href to a {}", link.tag_name().unwrap()));
             return None;
         }
 
@@ -284,42 +318,75 @@ fn find_pattern_with_children<'a, 'input: 'a>(
     None
 }
 
-fn convert_stops(grad: SvgNode) -> Vec<Stop> {
-    let mut stops = Vec::new();
-
-    {
-        let mut prev_offset = Length::zero();
-        for stop in grad.children() {
-            if stop.tag_name() != Some(EId::Stop) {
-                log::warn!("Invalid gradient child: '{:?}'.", stop.tag_name().unwrap());
-                continue;
-            }
-
-            // `number` can be either a number or a percentage.
-            let offset = stop.attribute(AId::Offset).unwrap_or(prev_offset);
-            let offset = match offset.unit {
-                Unit::None => offset.number,
-                Unit::Percent => offset.number / 100.0,
-                _ => prev_offset.number,
-            };
-            prev_offset = Length::new_number(offset);
-            let offset = crate::f32_bound(0.0, offset as f32, 1.0);
-
-            let (color, opacity) = stop
-                .attribute(AId::StopColor)
-                .unwrap_or_else(svgtypes::Color::black)
-                .split_alpha();
-
-            let stop_opacity = stop
-                .attribute::<Opacity>(AId::StopOpacity)
-                .unwrap_or(Opacity::ONE);
-            stops.push(Stop {
-                offset: StopOffset::new_clamped(offset),
-                color,
-                opacity: opacity * stop_opacity,
-            });
-        }
+fn define_gradient(
+    node: SvgNode,
+    ends: GradientEnds,
+    units: Units,
+    transform: Transform,
+    stops_from: SvgNode,
+    stops: &[SourceStop],
+    cache: &mut converter::Cache,
+) {
+    if cache.definitions.find(node).is_none() && !stops.is_empty() {
+        let gradient = defs::Gradient {
+            ends,
+            boxed: defs::is_boxed(units),
+            transform,
+            spread: convert_spread_method(node),
+            interpolation: convert_color_interpolation(node),
+            stops_from: stops_from.element(),
+            stops: stops.to_vec(),
+        };
+        cache.definitions.add(node, DefinitionKind::Gradient(gradient));
     }
+}
+
+fn source_stops(grad: SvgNode) -> Vec<SourceStop> {
+    let mut stops = Vec::new();
+    let mut prev_offset = Length::zero();
+    for stop in grad.children() {
+        if stop.tag_name() != Some(EId::Stop) {
+            stop.note_skipped("only a stop can be a part of a gradient");
+            continue;
+        }
+
+        // `number` can be either a number or a percentage.
+        let offset = stop.attribute(AId::Offset).unwrap_or(prev_offset);
+        let offset = match offset.unit {
+            Unit::None => offset.number,
+            Unit::Percent => offset.number / 100.0,
+            _ => prev_offset.number,
+        };
+        prev_offset = Length::new_number(offset);
+
+        let (color, opacity) = stop
+            .attribute(AId::StopColor)
+            .unwrap_or_else(svgtypes::Color::black)
+            .split_alpha();
+
+        let stop_opacity = stop
+            .attribute::<Opacity>(AId::StopOpacity)
+            .unwrap_or(Opacity::ONE);
+        stops.push(SourceStop {
+            element: stop.element(),
+            offset: offset as f32,
+            color,
+            opacity: opacity * stop_opacity,
+        });
+    }
+
+    stops
+}
+
+fn convert_stops(stops: &[SourceStop]) -> Vec<Stop> {
+    let mut stops: Vec<Stop> = stops
+        .iter()
+        .map(|stop| Stop {
+            offset: StopOffset::new_clamped(crate::f32_bound(0.0, stop.offset, 1.0)),
+            color: stop.color,
+            opacity: stop.opacity,
+        })
+        .collect();
 
     // Remove stops with equal offset.
     //
@@ -797,6 +864,7 @@ fn process_fill(
         // so we only care about use nodes.
         ok = process_paint(
             &mut fill.paint,
+            &mut fill.server,
             matches!(fill.context_element, Some(ContextElement::UseNode)),
             context_transform,
             context_bbox,
@@ -824,6 +892,7 @@ fn process_stroke(
         // so we only care about use nodes.
         ok = process_paint(
             &mut stroke.paint,
+            &mut stroke.server,
             matches!(stroke.context_element, Some(ContextElement::UseNode)),
             context_transform,
             context_bbox,
@@ -839,6 +908,7 @@ fn process_stroke(
 
 fn process_context_paint(
     paint: &mut Paint,
+    server: &mut Option<ServerUse>,
     context_transform: Transform,
     path_transform: Transform,
     cache: &mut Cache,
@@ -856,6 +926,9 @@ fn process_context_paint(
         .invert()?
         .pre_concat(path_transform)
         .invert()?;
+    if let Some(server) = server {
+        server.place = server.place.post_concat(rev_transform);
+    }
 
     match paint {
         Paint::Color(_) => {}
@@ -914,6 +987,7 @@ fn process_context_paint(
 
 pub(crate) fn process_paint(
     paint: &mut Paint,
+    server: &mut Option<ServerUse>,
     has_context: bool,
     context_transform: Transform,
     context_bbox: Option<Rect>,
@@ -930,10 +1004,13 @@ pub(crate) fn process_paint(
         if paint.to_user_coordinates(bbox, cache).is_none() {
             return false;
         }
+        if let Some(server) = server {
+            server.bbox = Some(bbox);
+        }
     }
 
     if has_context {
-        process_context_paint(paint, context_transform, path_transform, cache);
+        process_context_paint(paint, server, context_transform, path_transform, cache);
     }
 
     true
@@ -970,14 +1047,9 @@ fn process_text_decoration(
 
 impl Paint {
     fn to_user_coordinates(&mut self, bbox: Rect, cache: &mut Cache) -> Option<()> {
-        let name = if matches!(self, Paint::Pattern(_)) {
-            "Pattern"
-        } else {
-            "Gradient"
-        };
         let bbox = bbox
             .to_non_zero_rect()
-            .log_none(|| log::warn!("{} on zero-sized shapes is not allowed.", name))?;
+?;
 
         // `Arc::get_mut()` allow us to modify some paint servers in-place.
         // This reduces the amount of cloning and preserves the original ID as well.

@@ -123,6 +123,7 @@ pub(crate) fn convert(
 
     let mut text = Text {
         id,
+        element: text_node.element(),
         rendering_mode,
         dx: pos_list.iter().map(|v| v.dx.unwrap_or(0.0)).collect(),
         dy: pos_list.iter().map(|v| v.dy.unwrap_or(0.0)).collect(),
@@ -140,6 +141,7 @@ pub(crate) fn convert(
     };
 
     if text::convert(&mut text, state.resolvers.font, cache).is_none() {
+        text_node.note_skipped("text that draws nothing, or has no font");
         return;
     }
 
@@ -400,7 +402,7 @@ fn resolve_text_flow_path(
 ) -> Option<(NonEmptyString, Arc<tiny_skia_path::Path>, Option<f32>)> {
     // `path` takes precedence over `href`, unless it yields no path data.
     if let Some(path_data) = node.attribute::<&str>(AId::Path) {
-        if let Some(path) = super::shapes::convert_path_data(path_data) {
+        if let Some(path) = super::shapes::convert_path_data(path_data, node) {
             // The writer references text paths by ID, so an inline path needs one too.
             let id = NonEmptyString::new(node.element_id().to_string())
                 .unwrap_or_else(|| cache.gen_text_path_id());
@@ -490,12 +492,7 @@ fn convert_font(node: SvgNode, state: &converter::State) -> Font {
     let mut families = parse_font_families(font_families)
         .ok()
         .log_none(|| {
-            log::warn!(
-                "Failed to parse {} value: '{}'. Falling back to {}.",
-                AId::FontFamily,
-                font_families,
-                state.opt.font_family
-            );
+            node.note_value("font-family", font_families);
         })
         .unwrap_or_default();
 
@@ -587,7 +584,7 @@ fn parse_font_variation_settings(node: SvgNode) -> Vec<FontVariation> {
         let value = match value_str.parse::<f32>() {
             Ok(v) => v,
             Err(_) => {
-                log::warn!("Invalid font-variation-settings value: '{}'", value_str);
+                node.note_value("font-variation-settings", value_str);
                 continue;
             }
         };

@@ -7,6 +7,7 @@ use roxmltree::Error;
 use simplecss::Declaration;
 use svgtypes::FontShorthand;
 
+use super::super::defs::{ElementIndex, NoteKind};
 use super::{AId, Attribute, Document, EId, NodeData, NodeId, NodeKind, ShortRange, SvgNode};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -23,13 +24,19 @@ impl<'input> Document<'input> {
         parse(xml, injected_stylesheet, max_depth)
     }
 
-    pub(crate) fn append(&mut self, parent_id: NodeId, kind: NodeKind) -> NodeId {
+    pub(crate) fn append(
+        &mut self,
+        parent_id: NodeId,
+        kind: NodeKind,
+        element: ElementIndex,
+    ) -> NodeId {
         let new_child_id = NodeId::from(self.nodes.len());
         self.nodes.push(NodeData {
             parent: Some(parent_id),
             next_sibling: None,
             children: None,
             kind,
+            element,
         });
 
         let last_child_id = self.nodes[parent_id.get_usize()].children.map(|(_, id)| id);
@@ -73,6 +80,7 @@ fn parse<'input>(
         attrs: Vec::new(),
         links: HashMap::new(),
         circular_references: HashSet::new(),
+        notes: Default::default(),
     };
 
     // build a map of id -> node for resolve_href
@@ -89,6 +97,7 @@ fn parse<'input>(
         next_sibling: None,
         children: None,
         kind: NodeKind::Root,
+        element: xml.root().id().get(),
     });
 
     let style_texts = style_texts(xml);
@@ -386,6 +395,7 @@ pub(crate) fn parse_svg_element<'input>(
             tag_name,
             attributes: ShortRange::new(attrs_start_idx as u32, doc.attrs.len() as u32),
         },
+        xml_node.id().get(),
     );
 
     Ok(node_id)
@@ -450,11 +460,7 @@ fn write_declaration<'a, 'input>(
             insert(AId::FontSize, storage(shorthand.font_size), imp);
             insert(AId::FontFamily, storage(shorthand.font_family), imp);
         } else {
-            log::warn!(
-                "Failed to parse {} value: '{}'",
-                AId::Font,
-                declaration.value
-            );
+            // Reported by the reader of the source, which sees the declaration's element.
         }
     } else if let Some(aid) = AId::from_str(declaration.name) {
         // Parse only the presentation attributes.
@@ -629,10 +635,7 @@ fn parse_svg_use_element<'input>(
     };
 
     if link == node || link == origin {
-        log::warn!(
-            "Recursive 'use' detected. '{}' will be skipped.",
-            node.attribute((SVG_NS, "id")).unwrap_or_default()
-        );
+        doc.note(node.id().get(), NoteKind::Skipped, "", "a use of itself".to_string());
         return Ok(());
     }
 
@@ -673,10 +676,7 @@ fn parse_svg_use_element<'input>(
     }
 
     if is_recursive {
-        log::warn!(
-            "Recursive 'use' detected. '{}' will be skipped.",
-            node.attribute((SVG_NS, "id")).unwrap_or_default()
-        );
+        doc.note(node.id().get(), NoteKind::Skipped, "", "a use of itself".to_string());
         return Ok(());
     }
 
@@ -798,11 +798,10 @@ impl CycleSearch {
                     let content = self.with_content(target);
                     match self.visits.get(&content.id) {
                         Some(Visit::InProgress) => {
-                            log::warn!(
-                                "Circular reference to '{}' via '{}' ignored.",
-                                target.element_id(),
-                                aid
-                            );
+                            user.note_skipped(format_args!(
+                                "{aid} refers to #{}, which uses this element",
+                                target.element_id()
+                            ));
                             self.circular_references.insert((user.id, aid));
                         }
                         Some(Visit::Done) => {}

@@ -116,14 +116,14 @@ pub(crate) fn resolve_font_size(node: SvgNode, state: &converter::State) -> f32 
                 }
             }
         } else if let Some(name) = n.attribute(AId::FontSize) {
-            font_size = convert_named_font_size(name, font_size);
+            font_size = convert_named_font_size(*n, name, font_size);
         }
     }
 
     font_size
 }
 
-fn convert_named_font_size(name: &str, parent_font_size: f32) -> f32 {
+fn convert_named_font_size(node: SvgNode, name: &str, parent_font_size: f32) -> f32 {
     let factor = match name {
         "xx-small" => -3,
         "x-small" => -2,
@@ -135,7 +135,7 @@ fn convert_named_font_size(name: &str, parent_font_size: f32) -> f32 {
         "smaller" => -1,
         "larger" => 1,
         _ => {
-            log::warn!("Invalid 'font-size' value: '{}'.", name);
+            node.note_value("font-size", name);
             0
         }
     };

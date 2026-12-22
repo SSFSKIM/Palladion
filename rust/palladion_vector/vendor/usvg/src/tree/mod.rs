@@ -17,6 +17,7 @@ pub use self::geom::*;
 pub use self::text::*;
 
 use crate::OptionLog;
+use crate::{Definition, DefinitionIndex, ElementIndex, Note, ServerUse};
 
 /// An alias to `NormalizedF32`.
 pub type Opacity = NormalizedF32;
@@ -611,9 +612,16 @@ pub struct Stroke {
     // Whether the current stroke needs to be resolved relative
     // to a context element.
     pub(crate) context_element: Option<ContextElement>,
+    /// The paint server it names, if any.
+    pub(crate) server: Option<ServerUse>,
 }
 
 impl Stroke {
+    /// The gradient or pattern the source names, whatever `paint` became.
+    pub fn server(&self) -> Option<&ServerUse> {
+        self.server.as_ref()
+    }
+
     /// Stroke paint.
     pub fn paint(&self) -> &Paint {
         &self.paint
@@ -722,9 +730,16 @@ pub struct Fill {
     // Whether the current fill needs to be resolved relative
     // to a context element.
     pub(crate) context_element: Option<ContextElement>,
+    /// The paint server it names, if any.
+    pub(crate) server: Option<ServerUse>,
 }
 
 impl Fill {
+    /// The gradient or pattern the source names, whatever `paint` became.
+    pub fn server(&self) -> Option<&ServerUse> {
+        self.server.as_ref()
+    }
+
     /// Fill paint.
     pub fn paint(&self) -> &Paint {
         &self.paint
@@ -748,6 +763,7 @@ impl Default for Fill {
             opacity: Opacity::ONE,
             rule: FillRule::default(),
             context_element: None,
+            server: None,
         }
     }
 }
@@ -815,15 +831,22 @@ pub struct ClipPath {
     pub(crate) transform: Transform,
     pub(crate) clip_path: Option<Arc<ClipPath>>,
     pub(crate) root: Group,
+    pub(crate) definition: Option<DefinitionIndex>,
 }
 
 impl ClipPath {
+    /// The definition it came from. `None` for the edges of a viewport.
+    pub fn definition(&self) -> Option<DefinitionIndex> {
+        self.definition
+    }
+
     pub(crate) fn empty(id: NonEmptyString) -> Self {
         ClipPath {
             id,
             transform: Transform::default(),
             clip_path: None,
             root: Group::empty(),
+            definition: None,
         }
     }
 
@@ -881,9 +904,15 @@ pub struct Mask {
     pub(crate) color_interpolation: ColorInterpolation,
     pub(crate) mask: Option<Arc<Mask>>,
     pub(crate) root: Group,
+    pub(crate) definition: Option<DefinitionIndex>,
 }
 
 impl Mask {
+    /// The definition it came from. `None` when the mask hides everything, for want of a bounding box.
+    pub fn definition(&self) -> Option<DefinitionIndex> {
+        self.definition
+    }
+
     /// Element's ID.
     ///
     /// Taken from the SVG itself.
@@ -1068,6 +1097,7 @@ impl Node {
 #[derive(Clone, Debug)]
 pub struct Group {
     pub(crate) id: String,
+    pub(crate) element: Option<ElementIndex>,
     pub(crate) transform: Transform,
     pub(crate) abs_transform: Transform,
     pub(crate) opacity: Opacity,
@@ -1096,9 +1126,15 @@ pub(crate) struct GroupBoundingBoxes {
 }
 
 impl Group {
+    /// The XML element it stands for.
+    pub fn element(&self) -> Option<ElementIndex> {
+        self.element
+    }
+
     pub(crate) fn empty() -> Self {
         Group {
             id: String::new(),
+            element: None,
             transform: Transform::default(),
             abs_transform: Transform::default(),
             opacity: Opacity::ONE,
@@ -1341,6 +1377,7 @@ impl Default for PaintOrder {
 #[derive(Clone, Debug)]
 pub struct Path {
     pub(crate) id: Box<str>,
+    pub(crate) element: Option<ElementIndex>,
     pub(crate) visible: bool,
     pub(crate) fill: Option<Fill>,
     pub(crate) stroke: Option<Stroke>,
@@ -1361,6 +1398,11 @@ pub(crate) struct PathBoundingBoxes {
 }
 
 impl Path {
+    /// The XML element it stands for.
+    pub fn element(&self) -> Option<ElementIndex> {
+        self.element
+    }
+
     pub(crate) fn new_simple(data: Arc<tiny_skia_path::Path>) -> Self {
         Self::new(
             Box::default(),
@@ -1386,6 +1428,7 @@ impl Path {
     ) -> Self {
         Path {
             id,
+            element: None,
             visible,
             fill,
             stroke,
@@ -1678,9 +1721,21 @@ pub struct Tree {
     pub(crate) filters: Vec<Arc<filter::Filter>>,
     #[cfg(feature = "text")]
     pub(crate) fonts: std::collections::HashMap<crate::FontKey, crate::FontData>,
+    pub(crate) definitions: Vec<Definition>,
+    pub(crate) notes: Vec<Note>,
 }
 
 impl Tree {
+    /// The definitions the drawing uses, each once, as the source has them.
+    pub fn definitions(&self) -> &[Definition] {
+        &self.definitions
+    }
+
+    /// What the source says and the tree does not.
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+
     /// Image size.
     ///
     /// Size of an image that should be created to fit the SVG.

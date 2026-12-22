@@ -1,6 +1,7 @@
 // Copyright 2021 the Resvg Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::str::FromStr;
@@ -15,6 +16,7 @@ use crate::{
     BlendMode, ImageRendering, Opacity, ShapeRendering, SpreadMethod, TextRendering, Units,
     Visibility,
 };
+use super::defs::{ElementIndex, Note, NoteKind};
 pub use names::{AId, EId};
 
 /// An SVG tree container.
@@ -28,6 +30,8 @@ pub struct Document<'input> {
     // Keyed by the element that uses a reference rather than the one that sets it, so that an
     // inherited reference stays valid outside the cycle it closes.
     circular_references: HashSet<(NodeId, AId)>,
+    /// What the source says and the tree does not.
+    pub(crate) notes: RefCell<Vec<Note>>,
 }
 
 impl<'input> Document<'input> {
@@ -64,6 +68,11 @@ impl<'input> Document<'input> {
     pub fn element_by_id<'a>(&'a self, id: &str) -> Option<SvgNode<'a, 'input>> {
         let node_id = self.links.get(id)?;
         Some(self.get(*node_id))
+    }
+
+    pub(crate) fn note(&self, element: ElementIndex, kind: NoteKind, name: &str, text: String) {
+        let note = Note { element, kind, name: name.to_string(), text };
+        self.notes.borrow_mut().push(note);
     }
 
     #[inline]
@@ -198,6 +207,8 @@ struct NodeData {
     next_sibling: Option<NodeId>,
     children: Option<(NodeId, NodeId)>,
     kind: NodeKind,
+    /// The XML element it was made from; a text node's is its parent's.
+    element: ElementIndex,
 }
 
 /// An attribute.
@@ -242,6 +253,22 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
     #[inline]
     fn id(&self) -> NodeId {
         self.id
+    }
+
+    /// Returns the XML element this node was made from.
+    #[inline]
+    pub fn element(&self) -> ElementIndex {
+        self.d.element
+    }
+
+    /// Notes that a value is not valid and its default is used.
+    pub(crate) fn note_value(&self, name: &str, value: impl std::fmt::Display) {
+        self.doc.note(self.d.element, NoteKind::Value, name, value.to_string());
+    }
+
+    /// Notes that something was not drawn or not applied.
+    pub(crate) fn note_skipped(&self, text: impl std::fmt::Display) {
+        self.doc.note(self.d.element, NoteKind::Skipped, "", text.to_string());
     }
 
     /// Checks if the current node is an element.
@@ -314,7 +341,7 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
             Some(v) => Some(v),
             None => {
                 // TODO: show position in XML
-                log::warn!("Failed to parse {} value: '{}'.", aid, value);
+                self.note_value(aid.to_str(), value);
                 None
             }
         }
@@ -683,10 +710,9 @@ impl<'a, 'input: 'a> Iterator for HrefIter<'a, 'input> {
 
         if let Some(link) = self.doc.get(self.curr).node_attribute(AId::Href) {
             if !self.visited.insert(link.id()) {
-                log::warn!(
-                    "Element '#{}' has a circular 'xlink:href' reference.",
-                    self.doc.get(self.origin).element_id()
-                );
+                self.doc
+                    .get(self.origin)
+                    .note_skipped("its href leads back to itself");
                 self.is_finished = true;
                 return None;
             }

@@ -139,9 +139,10 @@ pub(crate) fn convert(
 ) -> Option<()> {
     let href = node
         .try_attribute(AId::Href)
-        .log_none(|| log::warn!("Image lacks the 'xlink:href' attribute. Skipped."))?;
+        .log_none(|| node.note_skipped("an image without an href"))?;
 
-    let kind = get_href_data(href, state)?;
+    let kind = get_href_data(href, state)
+        .log_none(|| node.note_skipped("an image that is not in the file, or in no known format"))?;
 
     let visibility: Visibility = node.find_attribute(AId::Visibility).unwrap_or_default();
     let visible = visibility == Visibility::Visible;
@@ -157,7 +158,9 @@ pub(crate) fn convert(
         String::new()
     };
 
-    let actual_size = kind.actual_size()?;
+    let actual_size = kind
+        .actual_size()
+        .log_none(|| node.note_skipped("an image whose size can't be read"))?;
 
     let x = node.convert_user_length(AId::X, state, Length::zero());
     let y = node.convert_user_length(AId::Y, state, Length::zero());
@@ -190,8 +193,9 @@ pub(crate) fn convert(
     let aspect: AspectRatio = node.attribute(AId::PreserveAspectRatio).unwrap_or_default();
 
     let rect = NonZeroRect::from_xywh(x, y, width, height);
-    let rect = rect.log_none(|| log::warn!("Image has an invalid size. Skipped."))?;
+    let rect = rect.log_none(|| node.note_skipped("an image with an invalid size"))?;
 
+    let first = parent.children.len();
     convert_inner(
         kind,
         id,
@@ -202,7 +206,13 @@ pub(crate) fn convert(
         rect,
         cache,
         parent,
-    )
+    )?;
+    for child in &mut parent.children[first..] {
+        if let Node::Group(g) = child {
+            g.element = Some(node.element());
+        }
+    }
+    Some(())
 }
 
 pub(crate) fn convert_inner(

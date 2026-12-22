@@ -237,6 +237,7 @@ fn clip_element(
 
     Group {
         id,
+        element: Some(node.element()),
         transform,
         clip_path: Some(Arc::new(clip_path)),
         ..Group::empty()

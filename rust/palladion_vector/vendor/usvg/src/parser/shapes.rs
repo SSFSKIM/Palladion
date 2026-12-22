@@ -26,16 +26,16 @@ pub(crate) fn convert(node: SvgNode, state: &converter::State) -> Option<Arc<Pat
 
 pub(crate) fn convert_path(node: SvgNode) -> Option<Arc<Path>> {
     let value: &str = node.attribute(AId::D)?;
-    convert_path_data(value)
+    convert_path_data(value, node)
 }
 
-pub(crate) fn convert_path_data(value: &str) -> Option<Arc<Path>> {
+pub(crate) fn convert_path_data(value: &str, node: SvgNode) -> Option<Arc<Path>> {
     let mut builder = tiny_skia_path::PathBuilder::new();
     for segment in svgtypes::SimplifyingPathParser::from(value) {
         let segment = match segment {
             Ok(v) => v,
             Err(e) => {
-                log::warn!("Error during path parsing: {e}");
+                node.note_value("d", format_args!("drawn up to the error: {e}"));
                 break;
             }
         };
@@ -135,17 +135,11 @@ fn convert_rect(node: SvgNode, state: &converter::State) -> Option<Arc<Path>> {
     let width = node.convert_user_length(AId::Width, state, Length::zero());
     let height = node.convert_user_length(AId::Height, state, Length::zero());
     if !width.is_valid_length() {
-        log::warn!(
-            "Rect '{}' has an invalid 'width' value. Skipped.",
-            node.element_id()
-        );
+        node.note_skipped("not drawn: its width is not above zero");
         return None;
     }
     if !height.is_valid_length() {
-        log::warn!(
-            "Rect '{}' has an invalid 'height' value. Skipped.",
-            node.element_id()
-        );
+        node.note_skipped("not drawn: its height is not above zero");
         return None;
     }
 
@@ -264,22 +258,14 @@ fn points_to_path(node: SvgNode, eid: &str) -> Option<tiny_skia_path::PathBuilde
             }
         }
         _ => {
-            log::warn!(
-                "{} '{}' has an invalid 'points' value. Skipped.",
-                eid,
-                node.element_id()
-            );
+            node.note_skipped(format_args!("not drawn: a {eid} without points"));
             return None;
         }
     };
 
     // 'polyline' and 'polygon' elements must contain at least 2 points.
     if builder.len() < 2 {
-        log::warn!(
-            "{} '{}' has less than 2 points. Skipped.",
-            eid,
-            node.element_id()
-        );
+        node.note_skipped(format_args!("not drawn: a {eid} of fewer than two points"));
         return None;
     }
 
@@ -292,10 +278,7 @@ fn convert_circle(node: SvgNode, state: &converter::State) -> Option<Arc<Path>> 
     let r = node.convert_user_length(AId::R, state, Length::zero());
 
     if !r.is_valid_length() {
-        log::warn!(
-            "Circle '{}' has an invalid 'r' value. Skipped.",
-            node.element_id()
-        );
+        node.note_skipped("not drawn: its r is not above zero");
         return None;
     }
 
@@ -308,18 +291,12 @@ fn convert_ellipse(node: SvgNode, state: &converter::State) -> Option<Arc<Path>>
     let (rx, ry) = resolve_rx_ry(node, state);
 
     if !rx.is_valid_length() {
-        log::warn!(
-            "Ellipse '{}' has an invalid 'rx' value. Skipped.",
-            node.element_id()
-        );
+        node.note_skipped("not drawn: its rx is not above zero");
         return None;
     }
 
     if !ry.is_valid_length() {
-        log::warn!(
-            "Ellipse '{}' has an invalid 'ry' value. Skipped.",
-            node.element_id()
-        );
+        node.note_skipped("not drawn: its ry is not above zero");
         return None;
     }
 

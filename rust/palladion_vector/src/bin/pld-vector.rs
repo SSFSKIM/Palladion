@@ -4,19 +4,56 @@
 //!     pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
 //!     pld-vector fillet RADIUS [--evenodd] PATH
 //!
+//!     pld-vector svg [--fonts DIR] FILE...
+//!
 //! prints the result's path data on one line (an empty line for an empty shape). A negative distance
-//! shrinks. `fillet` says on stderr which corners got a smaller radius.
+//! shrinks. `fillet` says on stderr which corners got a smaller radius. `svg` prints a file as imported: its
+//! tree, its definitions, and what the import didn't carry.
 use std::process::ExitCode;
 
 use kurbo::BezPath;
 use palladion_vector::shape::{FillRule, Join, Op, Region, combine, corners, fillet, offset};
+use palladion_vector::svg::{Fonts, import};
 
 const USAGE: &str = "usage: pld-vector union|intersect|subtract|xor [--evenodd] PATH PATH...
        pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
-       pld-vector fillet RADIUS [--evenodd] PATH";
+       pld-vector fillet RADIUS [--evenodd] PATH
+       pld-vector svg [--fonts DIR] FILE...";
+
+/// Every font file in a directory, in the order of their names.
+fn fonts(dir: &str) -> Result<Fonts, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{dir}: {e}"))?;
+    let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    files.retain(|f| f.extension().is_some_and(|e| e == "ttf" || e == "otf"));
+    files.sort();
+    let read = files.iter().map(|f| std::fs::read(f).map_err(|e| format!("{}: {e}", f.display())));
+    Ok(Fonts::new(read.collect::<Result<Vec<_>, _>>()?))
+}
+
+fn svg(mut args: &[String]) -> Result<String, String> {
+    let mut with = Fonts::new([]);
+    if let [flag, dir, rest @ ..] = args {
+        if flag == "--fonts" {
+            with = fonts(dir)?;
+            args = rest;
+        }
+    }
+    if args.is_empty() {
+        return Err(USAGE.into());
+    }
+    let one = |file: &String| {
+        let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+        let import = import(&data, &with).map_err(|e| format!("{file}: {e}"))?;
+        Ok(format!("{file}: {}", import.listing().trim_end()))
+    };
+    Ok(args.iter().map(one).collect::<Result<Vec<_>, String>>()?.join("\n"))
+}
 
 fn run(args: &[String]) -> Result<String, String> {
     let (name, rest) = args.split_first().ok_or(USAGE)?;
+    if name == "svg" {
+        return svg(rest);
+    }
     let mut rest = rest.iter();
     let number = |rest: &mut std::slice::Iter<String>| -> Result<f64, String> {
         rest.next().and_then(|v| v.parse().ok()).ok_or_else(|| USAGE.to_string())

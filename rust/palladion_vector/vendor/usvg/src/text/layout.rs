@@ -239,7 +239,7 @@ pub(crate) fn layout_text(
         let mut text_ts = Transform::default();
         if text_node.writing_mode == WritingMode::TopToBottom {
             if let TextFlow::Linear = chunk.text_flow {
-                text_ts = text_ts.pre_rotate_at(90.0, x, y);
+                text_ts = text_ts.pre_concat(crate::rotation_at(90.0, x, y));
             }
         }
 
@@ -599,7 +599,7 @@ fn resolve_clusters_positions_horizontal(
 
         if let Some(angle) = text.rotate.get(cp).cloned() {
             if !angle.approx_zero_ulps(4) {
-                cluster.transform = cluster.transform.pre_rotate(angle);
+                cluster.transform = cluster.transform.pre_concat(crate::rotation(angle));
                 cluster.has_relative_shift = true;
             }
         }
@@ -697,7 +697,7 @@ fn resolve_clusters_positions_path(
         let half_width = cluster.width / 2.0;
         cluster.transform = Transform::default();
         cluster.transform = cluster.transform.pre_translate(x - half_width, y);
-        cluster.transform = cluster.transform.pre_rotate_at(angle, half_width, 0.0);
+        cluster.transform = cluster.transform.pre_concat(crate::rotation_at(angle, half_width, 0.0));
 
         let cp = char_offset + cluster.byte_idx.code_point_at(&chunk.text);
 
@@ -722,7 +722,7 @@ fn resolve_clusters_positions_path(
 
         if let Some(angle) = text.rotate.get(cp).cloned() {
             if !angle.approx_zero_ulps(4) {
-                cluster.transform = cluster.transform.pre_rotate(angle);
+                cluster.transform = cluster.transform.pre_concat(crate::rotation(angle));
             }
         }
 
@@ -849,7 +849,7 @@ fn collect_normals(
                 let pos = curve.eval(offset);
                 let d = curve.deriv().eval(offset);
                 let d = kurbo::Vec2::new(-d.y, d.x); // tangent
-                let angle = d.atan2().to_degrees() - 90.0;
+                let angle = libm::atan2(d.y, d.x).to_degrees() - 90.0;
 
                 normals.push(Some(PathNormal {
                     x: pos.x as f32,
@@ -1076,11 +1076,11 @@ fn apply_writing_mode(writing_mode: WritingMode, clusters: &mut [GlyphCluster]) 
             // Position glyph in the center of vertical axis.
             ts = ts.pre_translate(0.0, (cluster.ascent + cluster.descent) / 2.0);
             // Rotate by 90 degrees in the center.
-            ts = ts.pre_rotate_at(
+            ts = ts.pre_concat(crate::rotation_at(
                 -90.0,
                 cluster.width / 2.0,
                 -(cluster.ascent + cluster.descent) / 2.0,
-            );
+            ));
 
             cluster.path_transform = ts;
 

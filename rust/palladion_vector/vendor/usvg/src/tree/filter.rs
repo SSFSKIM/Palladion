@@ -13,10 +13,16 @@ use crate::{Group, NonEmptyString, NonZeroRect};
 #[derive(Debug)]
 pub struct Filter {
     pub(crate) id: NonEmptyString,
+    pub(crate) definition: crate::DefinitionIndex,
     pub(crate) filter: filtra_types::Filter<Group>,
 }
 
 impl Filter {
+    /// The definition it came from.
+    pub fn definition(&self) -> crate::DefinitionIndex {
+        self.definition
+    }
+
     /// Element's ID.
     ///
     /// Taken from the SVG itself.

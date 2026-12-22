@@ -21,6 +21,7 @@ use crate::{
 
 use super::OptionLog;
 use super::converter;
+use super::defs::{DefinitionKind, FilterDef, is_boxed};
 use super::paint_server::{convert_units, resolve_number};
 use super::svgtree::{AId, EId, FromValue, SvgNode};
 use super::units::convert_user_length;
@@ -54,7 +55,7 @@ pub(crate) fn convert(
             Ok(v) => v,
             Err(e) => {
                 // Skip the whole attribute list on error.
-                log::warn!("Failed to parse a filter value cause {}. Skipping.", e);
+                node.note_value("filter", format_args!("{value} ({e})"));
                 return Ok(Vec::new());
             }
         };
@@ -105,10 +106,7 @@ pub(crate) fn convert(
         };
 
         let Some(object_bbox) = object_bbox else {
-            log::warn!(
-                "Filter '{}' has an invalid region. Skipped.",
-                node.element_id()
-            );
+            node.note_skipped("a filter function on something without a size");
             continue;
         };
 
@@ -122,13 +120,27 @@ pub(crate) fn convert(
             }
             _ => NonZeroRect::from_xywh(-0.1, -0.1, 1.2, 1.2).unwrap(),
         };
+        let own_region = region;
         let region = convert_rect(region.bbox_transform(object_bbox));
 
         let mut filter = filtra_types::Filter::from_functions(&[function], region);
         filter.region = region;
 
+        let mut primitives = filter.clone();
+        primitives.region = convert_rect(own_region);
+        let definition = cache.definitions.add_unnamed(
+            node,
+            DefinitionKind::Filter(FilterDef {
+                region: own_region,
+                boxed: true,
+                primitives_boxed: false,
+                primitives,
+            }),
+        );
+
         filters.push(Arc::new(Filter {
             id: cache.gen_filter_id(),
+            definition,
             filter,
         }));
     }
@@ -198,18 +210,15 @@ fn convert_url(
 
     let mut rect = rect
         .log_none(|| {
-            log::warn!(
-                "Filter '{}' has an invalid region. Skipped.",
-                node.element_id()
-            );
+            node.note_skipped("a filter with an invalid region");
         })
         .ok_or(())?;
+    let own_region = rect;
 
     if units == Units::ObjectBoundingBox {
         if let Some(object_bbox) = object_bbox {
             rect = rect.bbox_transform(object_bbox);
         } else {
-            log::warn!("Filters on zero-sized shapes are not allowed.");
             return Err(());
         }
     }
@@ -237,7 +246,29 @@ fn convert_url(
     }
     let id_copy = id.get().to_string();
 
-    let filter = Arc::new(Filter { id, filter });
+    let definition = match cache.definitions.find(node) {
+        Some(definition) => definition,
+        None => {
+            // Boxed numbers stay fractions in a box of one unit.
+            let unit = NonZeroRect::from_xywh(0.0, 0.0, 1.0, 1.0);
+            let primitives = collect_children(
+                &node_with_primitives,
+                primitive_units,
+                state,
+                unit,
+                own_region,
+                cache,
+            );
+            let def = FilterDef {
+                region: own_region,
+                boxed: is_boxed(units),
+                primitives_boxed: is_boxed(primitive_units),
+                primitives,
+            };
+            cache.definitions.add(node, DefinitionKind::Filter(def))
+        }
+    };
+    let filter = Arc::new(Filter { id, definition, filter });
 
     cache.filters.insert(id_copy, filter.clone());
 
@@ -247,11 +278,7 @@ fn convert_url(
 fn find_filter_with_primitives<'a>(node: SvgNode<'a, 'a>) -> Option<SvgNode<'a, 'a>> {
     for link in node.href_iter() {
         if link.tag_name() != Some(EId::Filter) {
-            log::warn!(
-                "Filter '{}' cannot reference '{}' via 'xlink:href'.",
-                node.element_id(),
-                link.tag_name().unwrap()
-            );
+            node.note_skipped(format_args!("href to a {}", link.tag_name().unwrap()));
             return None;
         }
 
@@ -310,7 +337,7 @@ fn collect_children(
             EId::FeSpecularLighting => convert_specular_lighting(child, &results)
                 .unwrap_or_else(|| transparent_black(child, &results)),
             tag_name => {
-                log::warn!("'{}' is not a valid filter primitive. Skipped.", tag_name);
+                child.note_skipped(format_args!("{tag_name} can't be a part of a filter"));
                 continue;
             }
         };
@@ -380,7 +407,7 @@ fn resolve_input(node: SvgNode, aid: AId, results: &[Option<&str>]) -> Input {
         Some("SourceGraphic") => Input::SourceGraphic,
         Some("SourceAlpha") => Input::SourceAlpha,
         Some(s @ ("BackgroundImage" | "BackgroundAlpha" | "FillPaint" | "StrokePaint")) => {
-            log::warn!("{} filter input isn't supported and not planed.", s);
+            node.note_skipped(format_args!("the filter input {s}; the graphic itself is used"));
             Input::SourceGraphic
         }
         Some(name) => results
@@ -700,7 +727,7 @@ fn convert_image_inner(
     }
 
     let href = fe.try_attribute(AId::Href).log_none(|| {
-        log::warn!("The 'feImage' element lacks the 'xlink:href' attribute. Skipped.");
+        fe.note_skipped("an feImage without an href");
     })?;
     let img_data = super::image::get_href_data(href, state)?;
     let actual_size = img_data.actual_size()?;
