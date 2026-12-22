@@ -529,6 +529,12 @@ RGBA8, sparse 1080p, took 0.64, 1.63, 3.29, 6.57 and 13.1 ms in different
 laps. Nothing here rests on either run. The advisor repeats it with clocks
 held.
 
+One regularity to check there: where reading the picture is not the limit,
+direct stores cost about 6.3–6.5 ns per contiguous run at most sizes, for
+runs of 16 bytes (NV12) and 32 (NV12 and RGBA8) alike, or exact doublings of
+that. Runs of 128 bytes and more reach 12.8–13.1 GB/s. If that holds at
+fixed clocks, a tile's 16-byte NV12 rows cost up to 1.2 / 4.9 ms a frame.
+
 **G's first arm on the L4 still writes the fused output to device memory and
 copies it once,** for RGBA8 and NV12 alike, now as a choice and not a finding:
 a tile's NV12 rows are only 16 bytes long, and the copy leaves the shader
