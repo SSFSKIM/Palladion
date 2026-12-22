@@ -28,7 +28,7 @@ class ThreadPool {
 
  private:
   void loop(int id);
-  void run_items(int id);
+  void run_items(const std::function<void(int, int)>& f, int id);
   void stop_workers();
   std::vector<std::thread> workers_;
   std::mutex m_;

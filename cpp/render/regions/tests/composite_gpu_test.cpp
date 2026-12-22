@@ -11,6 +11,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_regions_check_shaders.h"
 
 namespace palladion::render::regions {
@@ -117,6 +118,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
 struct Output {
   std::vector<std::array<float, 4>> picture;
   std::vector<U> ids;
+  A uploaded = 0;
 };
 
 struct Runner {
@@ -179,7 +181,12 @@ struct Runner {
     }
     auto a = device.admit(device.frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+    {
+      ProducerCounts counts;
+      CounterScope scope(&counts);
+      ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+      result.uploaded = counts.composite_stream_bytes;
+    }
     auto rec = device.record(a.frame, unit.graph, unit.bindings, unit.labels);
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
     ASSERT_TRUE(record(*inst.instance, 0, *rec, device, ctx, &why)) << why;
@@ -252,12 +259,32 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   return builder.finish();
 }
 
-void setup(Runner& runner) {
+void setup(Runner& runner, bool full_table = false) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_composite(r);
+  if (full_table) {
+    Registry source = r;
+    register_composite(source);
+    for (auto form : {kPicture, kOverlay, kPicking}) ASSERT_TRUE(r.add_form(*source.form(form)));
+    auto control = *source.implementation("engine.composite", "motion.composite");
+    control.id = "check.composite.full_table";
+    // Size the colour stream as for a view. The graph, bindings, upload
+    // and shader still receive the original overlay-only frame.
+    control.exec.sizes = [size = control.exec.sizes](SizeContext c) {
+      Node node = *c.nodes.front();
+      node.inputs[0] = {Input::of({0})};
+      const Node* nodes[]{&node};
+      c.nodes = nodes;
+      return size(c);
+    };
+    std::string why;
+    ASSERT_TRUE(r.add_implementation(control, &why)) << why;
+    for (auto cls : control.classes) ASSERT_TRUE(r.prefer(control.kind, cls, {control.id}, &why)) << why;
+  } else {
+    register_composite(r);
+  }
   Component sink;
   sink.name = "pixels";
   sink.kind = gpu::SlotKind::Bytes;
@@ -399,6 +426,32 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   EXPECT_EQ(bg.picture[0], (std::array<float, 4>{65504, -65504, 0, 1}));
   EXPECT_EQ(bg.ids[0], 0u);
   ASSERT_NO_FATAL_FAILURE(sliced(*blank, 8, "unregistered", bg, 7, true, true));
+  // Overlay-only AgX, both one contribution and a change of overlay
+  // mid-shutter. Compare with the former full-table upload on this device.
+  Runner with_table{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(with_table, true));
+  for (U steps : {1u, 8u}) {
+    scene::DescriptionBuilder builder;
+    builder.view(background);
+    for (U k = 0; k < steps; ++k) {
+      scene::Draw2 draw;
+      draw.entity = 43;
+      draw.color = {0, 0, 1, 1};
+      draw.transform = {1, 0, 0, 1, 0, 0};
+      draw.opacity = k >= 4 ? 1.f : .25f;
+      builder.overlay_step({draw});
+    }
+    const auto ink = builder.finish();
+    Output before, after;
+    ASSERT_NO_FATAL_FAILURE(with_table.run(*ink, steps, "AgX", false, false, true, before));
+    ASSERT_NO_FATAL_FAILURE(runner.run(*ink, steps, "AgX", false, false, true, after));
+    EXPECT_GT(before.uploaded, after.uploaded);
+    EXPECT_EQ(after.uploaded, 20u);
+    EXPECT_EQ(after.ids[4], 43u);
+    EXPECT_EQ(after.ids[3], 0u);
+    EXPECT_EQ(before.ids, after.ids);
+    EXPECT_EQ(std::memcmp(before.picture.data(), after.picture.data(), width * height * 16), 0);
+  }
   for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
     float once = 0;
     for (auto [n, moving, split] : {std::tuple{1u, false, false}, {8u, false, false}, {8u, true, false}, {8u, true, true}}) {
