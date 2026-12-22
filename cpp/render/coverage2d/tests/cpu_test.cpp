@@ -281,6 +281,192 @@ TEST(CoverageCpu, KeptOutlinesChangeNothing) {
   EXPECT_EQ(store->built(), 2u);
 }
 
+// One frame of 128x96 pixels holding these draws.
+std::shared_ptr<const FrameDescription> picture(std::vector<Draw2> draws) {
+  DescriptionBuilder db;
+  View view;
+  view.frame_size = {128, 96};
+  db.view(view);
+  db.overlay_step(std::move(draws));
+  return db.finish();
+}
+
+Draw2 at(uint32_t id, float x, float y) {
+  auto d = shape(id);
+  d.transform[4] = x, d.transform[5] = y;
+  return d;
+}
+
+Draw2 cover(uint32_t id, float opacity) {  // four tiles and more, whole
+  auto d = at(id, 30, -20);
+  d.geometry = GeometryRef::generated(make_path32({0,1,1,1,4}, {{-30,-20}, {-30,20}, {30,20}, {30,-20}}));
+  d.color[3] = 1;
+  d.opacity = opacity;
+  return d;
+}
+
+void expect_same(const CpuStep& a, const CpuStep& b) {
+  EXPECT_TRUE(std::ranges::equal(a.view().index, b.view().index));
+  EXPECT_TRUE(std::ranges::equal(a.view().words, b.view().words));
+  const auto x = a.finish(), y = b.finish();
+  EXPECT_EQ(x.pixels, y.pixels);
+  EXPECT_EQ(x.entity, y.entity);
+}
+
+size_t busy(const CpuStep& s) {
+  return size_t(std::ranges::count_if(s.view().index, [](auto& ix) { return ix.length != 0; }));
+}
+
+struct Altered {
+  const char* name;
+  std::vector<Draw2> before, after;
+  bool all;  // every tile can be copied
+};
+
+// The frames of an edit. `a` and `b` overlap; `c` stands apart, so its tiles
+// hold still but for their draw indices.
+std::vector<Altered> altered() {
+  auto a = at(1, -30, 10), b = at(2, -22, 14);
+  const auto c = at(3, 40, 20);
+  // Its inner loop turns the same way: a hole by the even-odd rule only.
+  a.geometry = GeometryRef::generated(make_path32({0,1,1,1,4, 0,1,1,1,4},
+      {{-18,-7}, {15,-9}, {19,12}, {-16,11}, {-8,-3}, {7,-2}, {8,5}, {-9,4}}));
+  b.color = {.9f, .3f, .1f, .8f};
+  auto recoloured = a, faded = a, moved = a, odd = a;
+  recoloured.color = {.1f, .1f, .9f, 1};
+  recoloured.opacity = .5f;
+  faded.opacity = 0;
+  moved.transform[4] += 1.f / 256;
+  odd.fill_rule = schema::FillRule::EvenOdd;
+  // Of the same size as `a`, in the same tiles.
+  auto turned = a;
+  turned.transform = {-1, 0, 0, 1, a.transform[4] + 4, a.transform[5]};
+  const auto sheet = cover(9, .5f), wall = cover(9, 1);
+  return {
+      {"recoloured", {a, b, c}, {recoloured, b, c}, true},
+      {"inserted", {b, c}, {a, b, c}, false},
+      {"removed", {a, b, c}, {b, c}, false},
+      {"reordered", {a, b, c}, {b, a, c}, false},
+      {"faded to zero", {a, b, c}, {faded, b, c}, false},
+      {"back from zero", {faded, b, c}, {a, b, c}, false},
+      {"moved by 1/256 unit", {a, b, c}, {moved, b, c}, false},
+      {"another rule", {a, b, c}, {odd, b, c}, false},
+      {"mirrored", {a, b, c}, {turned, b, c}, false},
+      {"newly opaque", {c, a, at(4, 30, -20), sheet, at(5, 34, -16)}, {c, a, at(4, 30, -20), wall, at(5, 34, -16)}, false},
+      {"no longer opaque", {c, a, at(4, 30, -20), wall, at(5, 34, -16)}, {c, a, at(4, 30, -20), sheet, at(5, 34, -16)}, false},
+  };
+}
+
+TEST(CoverageCpu, ReuseCopiesOnlyWhatStayedAndChangesNothing) {
+  for (int threads : {1, 4})
+    for (const auto& edit : altered()) {
+      SCOPED_TRACE(edit.name);
+      CpuExecutor worker(threads);
+      const auto was = picture(edit.before), is = picture(edit.after);
+      auto on = std::make_shared<CpuReuse>(), checked = std::make_shared<CpuReuse>(CpuReuse::Mode::Check);
+      for (const auto& reuse : {on, checked}) {
+        CpuFrame first(was, 128, 96, {}, .05f, Keys::Write, reuse), next(is, 128, 96, {}, .05f, Keys::Write, reuse);
+        CpuFrame fresh(is, 128, 96);
+        EXPECT_EQ(first.sizes(0, worker).reused(), 0u);
+        const auto& step = next.sizes(0, worker);
+        expect_same(step, fresh.sizes(0, worker));
+        compare(step, *is, 0);
+        EXPECT_GT(step.reused(), 0u);
+        if (edit.all) EXPECT_EQ(step.reused(), busy(step));
+        else EXPECT_LT(step.reused(), busy(step));
+        const auto n = step.bytes();
+        EXPECT_EQ(reuse->bytes(), sizeof(CpuStep) + n.index + n.words + n.paint);
+      }
+    }
+}
+
+TEST(CoverageCpu, ReuseForgetsOnRequestAndIgnoresOtherExtentsAndTolerances) {
+  CpuExecutor worker(2);
+  const auto f = picture({at(1, -30, 10), at(3, 40, 20)});
+  auto reuse = std::make_shared<CpuReuse>();
+  auto build = [&](int w, int h, float tolerance) {
+    CpuFrame frame(f, w, h, {}, tolerance, Keys::Write, reuse), fresh(f, w, h, {}, tolerance);
+    const auto& step = frame.sizes(0, worker);
+    expect_same(step, fresh.sizes(0, worker));
+    return step.reused();
+  };
+  EXPECT_EQ(build(128, 96, .05f), 0u);
+  EXPECT_GT(build(128, 96, .05f), 0u);
+  reuse->clear();
+  EXPECT_EQ(reuse->bytes(), 0u);
+  EXPECT_EQ(build(128, 96, .05f), 0u);
+  EXPECT_EQ(build(128, 96, .04f), 0u);
+  EXPECT_EQ(build(96, 128, .04f), 0u);  // as many tiles
+  EXPECT_EQ(build(256, 192, .04f), 0u);
+  EXPECT_GT(build(256, 192, .04f), 0u);
+  CpuFrame keyless(f, 256, 192, {}, .04f, Keys::Skip, reuse);
+  EXPECT_EQ(keyless.sizes(0, worker).reused(), 0u);
+  EXPECT_FALSE(keyless.prepared(0).keyed());
+}
+
+// Kept by who started last, not who finished last: a frame that starts
+// first and ends after the next one does not replace it.
+TEST(CoverageCpu, ReuseLooksInTheNewestFinishedStep) {
+  schema::PathDataT path;
+  path.verbs = {0,1,1,4};
+  path.points = {-4, -3, 3.25, -2.875, 5.75, 2};
+  flatbuffers::FlatBufferBuilder buf;
+  buf.Finish(schema::PathData::Pack(buf, &path));
+  const std::span<const uint8_t> data(buf.GetBufferPointer(), buf.GetSize());
+  auto slow = at(1, -30, 10);
+  slow.geometry = GeometryRef::resource(ir::blake3(data));
+  const auto old = picture({slow}), now = picture({at(3, 40, 20)});
+  auto reuse = std::make_shared<CpuReuse>();
+  CpuExecutor worker(1), other(1);
+  CpuFrame second(now, 128, 96, {}, .05f, Keys::Write, reuse);
+  CpuFrame first(old, 128, 96, [&](const ir::Hash&) {
+    second.sizes(0, other);
+    return data;
+  }, .05f, Keys::Write, reuse);
+  first.sizes(0, worker);
+  EXPECT_EQ(second.prepared(0).reused(), 0u);  // did not wait for the first
+  CpuFrame third(now, 128, 96, {}, .05f, Keys::Write, reuse);
+  EXPECT_EQ(third.sizes(0, worker).reused(), busy(second.prepared(0)));
+}
+
+TEST(CoverageCpu, ReuseServesLaterShutterSteps) {
+  DescriptionBuilder db;
+  View view;
+  view.frame_size = {128, 96};
+  db.view(view);
+  for (int i = 0; i < 3; ++i) db.overlay_step({at(1, -30 + i * .3f, 10), at(3, 40, 20)});
+  const auto f = db.finish();
+  CpuExecutor worker(2);
+  auto reuse = std::make_shared<CpuReuse>();
+  CpuFrame frame(f, 128, 96, {}, .05f, Keys::Write, reuse), fresh(f, 128, 96);
+  for (size_t i = 0; i < 3; ++i) {
+    expect_same(frame.sizes(i, worker), fresh.sizes(i, worker));
+    EXPECT_EQ(frame.prepared(i).reused() > 0, i > 0);
+  }
+}
+
+// The standing check sees a tile taken on a wrong key: give the earlier
+// step the later one's keys, as if every match were taken on trust.
+TEST(CoverageCpu, TheCheckCatchesAWrongMatch) {
+  CpuExecutor worker(2);
+  for (const char* name : {"reordered", "moved by 1/256 unit", "another rule", "mirrored"}) {
+    SCOPED_TRACE(name);
+    const auto edits = altered();
+    const auto& edit = *std::ranges::find_if(edits, [&](auto& e) { return std::string_view(e.name) == name; });
+    const auto is = picture(edit.after);
+    CpuFrame fresh(is, 128, 96);
+    const auto& right = fresh.sizes(0, worker);
+    for (auto mode : {CpuReuse::Mode::Copy, CpuReuse::Mode::Check}) {
+      auto reuse = std::make_shared<CpuReuse>(mode);
+      CpuFrame first(picture(edit.before), 128, 96, {}, .05f, Keys::Write, reuse), next(is, 128, 96, {}, .05f, Keys::Write, reuse);
+      const auto index = first.sizes(0, worker).view().index;
+      for (size_t t = 0; t < index.size(); ++t) const_cast<Index&>(index[t]).key = right.view().index[t].key;
+      if (mode == CpuReuse::Mode::Check) EXPECT_THROW(next.sizes(0, worker), std::logic_error);
+      else EXPECT_NE(next.sizes(0, worker).finish().pixels, right.finish().pixels);
+    }
+  }
+}
+
 TEST(CoverageCpu, DeepZoomTakesTheLastMap) {
   // Seen as shape() is, but 3,000 frame units from the path's origin.
   constexpr double k = 600;
@@ -421,7 +607,7 @@ TEST(CoverageCpu, ResourceOnceAcrossConcurrentSizingAndExactCopy) {
   EXPECT_EQ(std::memcmp(w.data(), v.words.data(), w.size()), 0);
   EXPECT_EQ(std::memcmp(p.data(), step->paints().data(), p.size()), 0);
   EXPECT_THROW(step->copy_to(i, {}, p), std::invalid_argument);
-  EXPECT_GE(frame.retained_bytes(), sizes.index + sizes.words + sizes.paint);
+  EXPECT_GE(frame.retained_bytes(), sizeof(CpuFrame) + sizeof(CpuStep) + sizes.index + sizes.words + sizes.paint);
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

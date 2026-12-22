@@ -41,6 +41,21 @@ cmake --build --preset release --target pld-n5-cpu-bench
 tools/measure build/release/bin/pld-n5-cpu-bench cost "$PALLADION_GATE_BLOBS"'''
 timeout = 20
 
+# Tile reuse over the three videos and the illustration: every changed
+# frame with reuse is the bytes of the frame drawn in full, with the kept
+# frame dropped now and then, and with every reused tile drawn as well and
+# compared. No time is judged.
+[[job]]
+name = "n5-reuse"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-pairs.json"
+run = '''set -eu
+for run in "copy 1080 8" "evict 1080 1" "check 1080 8"; do
+  build/release/bin/pld-n5-reuse $run "$PALLADION_GATE_BLOBS"/*.pldn
+done'''
+timeout = 30
+
 # On demand in a booked window: P on neighbouring frames of real videos,
 # one thread, with the share of its time in tiles the frame before holds.
 [[job]]
