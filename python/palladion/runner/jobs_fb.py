@@ -3492,14 +3492,21 @@ class StoryboardReply(object):
         return o == 0
 
     # StoryboardReply
-    def JobSeconds(self):
+    def Page(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # StoryboardReply
+    def JobSeconds(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
 def StoryboardReplyStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def StoryboardReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -3513,8 +3520,11 @@ def StoryboardReplyAddFrames(builder, frames):
 def StoryboardReplyStartFramesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
 
+def StoryboardReplyAddPage(builder, page):
+    builder.PrependUint32Slot(3, page, 0)
+
 def StoryboardReplyAddJobSeconds(builder, jobSeconds):
-    builder.PrependFloat64Slot(3, jobSeconds, 0.0)
+    builder.PrependFloat64Slot(4, jobSeconds, 0.0)
 
 def StoryboardReplyEnd(builder):
     return builder.EndObject()

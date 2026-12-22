@@ -531,9 +531,10 @@ class Runner:
         self._record("storyboard", dt, oc, {"out": (r.Out() or b"").decode(), "frames": frames,
                                             "job_seconds": round(r.JobSeconds(), 6)})
         ok = bool(oc and oc.Ok())
-        for page, at in enumerate(range(0, len(frames), 12), start=1):
+        cells = max(1, r.Page())
+        for page, at in enumerate(range(0, len(frames), cells), start=1):
             ok = ok and self.sheet(package, out / f"{package.stem}.storyboard.{page}.png", preset, size, cache=cache,
-                                   frames=frames[at:at + 12], first_cell=at + 1)
+                                   frames=frames[at:at + cells], first_cell=at + 1)
         return ok
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",

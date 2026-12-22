@@ -23,6 +23,8 @@ def _reply(kind: str, frames=()) -> bytes:
     start(b)
     getattr(J, f"{kind}AddOutcome")(b, ok)
     getattr(J, f"{kind}AddFrames")(b, fv)
+    if kind == "StoryboardReply":
+        J.StoryboardReplyAddPage(b, 12)
     b.Finish(getattr(J, f"{kind}End")(b))
     return bytes(b.Output())
 

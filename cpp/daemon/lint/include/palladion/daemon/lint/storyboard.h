@@ -1,13 +1,13 @@
 // The storyboard (C8): what a scene shows and when, as Markdown, for an agent to read beside
 // contact sheets of the same frames. Three tables:
 //
-// - Pictures: a row per settled frame (moments.h), which is a cell of the sheets: the time it
-//   stands for (from the cell before), how long nothing on screen changes about it, and the texts
-//   on screen as displayed: a live number's chosen digits, the text a finished morph has become.
-//   A text partly shown is marked `(part)`, a morph under way `(changing)`.
+// - Pictures: a row per settled frame (moments.h), which is a cell of the sheets: the time since
+//   the cell before and the words spoken in it (package.fbs NarrationClip), and the texts that came
+//   on screen and went, as displayed: a live number's chosen digits, the text a finished morph has
+//   become. A text partly shown is marked `(part)`, a morph under way `(changing)`.
 // - Actions: a row per action of the timeline in time order: when, how long, what the script calls
-//   it, its source line and the elements it changes.
-// - Findings: lint's (lint.h), each with the cells that show it, or its own frames when none does.
+//   it, its source line, the elements it changes, and the spoken word the script pinned it to.
+// - Findings: lint's (lint.h), each with the cells in its time, or none when no cell falls in it.
 //
 // Read from the package and its evaluation alone; no device.
 #pragma once
@@ -19,6 +19,9 @@
 #include "palladion/ir/container.h"
 
 namespace palladion::daemon::lint {
+
+/// Cells of a sheet; the text has a table for each.
+inline constexpr std::uint32_t kStoryboardPage = 12;
 
 struct Storyboard {
   std::vector<std::int64_t> frames;  // the cells' frames, cell 1 first

@@ -42,6 +42,12 @@ std::string cell(std::string_view text, std::size_t most) {
   return out;
 }
 
+std::string listed(const std::vector<std::string>& texts) {
+  std::string out;
+  for (const std::string& t : texts) out += (out.empty() ? "" : " · ") + cell(t, 72);
+  return out;
+}
+
 std::string source_of(const S::Node& n) {
   if (const auto* t = n.kind_as_Text(); t && t->source()) return t->source()->str();
   if (const auto* e = n.kind_as_Equation(); e && e->source()) return e->source()->str();
@@ -250,22 +256,27 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
        std::to_string(out.frames.size()) +
        " cells. A cell is the last moment before something at rest leaves or changes, so together they show everything "
        "that rests a second or longer, where it rests. Motion between them is not shown.\n\n## Pictures\n\n"
-       "Texts are listed top to bottom, those new since the cell before in **bold**.\n\n"
-       "| cell | frame | time | since the last |" + std::string(spoken ? " said since the last |" : "") + " texts on screen |\n|--:|--:|--:|--:|" +
-       (spoken ? "---|" : "") + "---|\n";
+       "A page is one sheet, `<stem>.storyboard.<page>.png`. The table has the texts that came since the cell before, top to "
+       "bottom, and those that went; every other text is still on screen.\n";
   std::int64_t from = 0;
   for (std::size_t k = 0; k < out.frames.size(); ++k) {
-    std::string shown_texts;
-    std::multiset<std::string> before;
-    if (k > 0) before.insert(texts[k - 1].begin(), texts[k - 1].end());
-    for (const std::string& t : texts[k]) {
-      const auto old = before.find(t);
-      shown_texts += (shown_texts.empty() ? "" : " · ") + (old == before.end() ? "**" + cell(t, 72) + "**" : cell(t, 72));
-      if (old != before.end()) before.erase(old);
+    if (k % kStoryboardPage == 0) {
+      md += "\n### Page " + std::to_string(k / kStoryboardPage + 1) + "\n\n";
+      if (k > 0 && !texts[k - 1].empty()) md += "On screen before it: " + listed(texts[k - 1]) + "\n\n";
+      md += "| cell | frame | time | since the last |" + std::string(spoken ? " said since the last |" : "") + " new texts | gone |\n|--:|--:|--:|--:|" +
+            (spoken ? "---|" : "") + "---|---|\n";
     }
+    std::vector<std::string> came = texts[k], went = k > 0 ? texts[k - 1] : std::vector<std::string>{};
+    std::erase_if(came, [&](const std::string& t) {
+      const auto old = std::find(went.begin(), went.end(), t);
+      if (old == went.end()) return false;
+      went.erase(old);
+      return true;
+    });
     md += "| " + std::to_string(k + 1) + " | " + std::to_string(out.frames[k]) + " | " + clock(seconds(out.frames[k])) +
           " | " + fixed(seconds(out.frames[k]) - seconds(from)) + " s | " +
-          (spoken ? cell(speech.between(grid.frame_start(from), grid.frame_start(out.frames[k])), 400) + " | " : "") + shown_texts + " |\n";
+          (spoken ? cell(speech.between(grid.frame_start(from), grid.frame_start(out.frames[k])), 400) + " | " : "") + listed(came) +
+          " | " + listed(went) + " |\n";
     from = out.frames[k];
   }
 

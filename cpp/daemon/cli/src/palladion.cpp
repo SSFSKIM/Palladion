@@ -454,14 +454,14 @@ int storyboard(cli::Client& c, const Args& a) {
   const auto* r = reply_as<W::StoryboardReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
   std::printf("%s\n", text.c_str());
-  constexpr std::uint32_t kPage = 12;
-  for (std::uint32_t at = 0; r->frames() && at < r->frames()->size(); at += kPage) {
+  const std::uint32_t page_cells = std::max(1u, r->page());
+  for (std::uint32_t at = 0; r->frames() && at < r->frames()->size(); at += page_cells) {
     std::vector<std::int64_t> frames(r->frames()->begin() + at,
-                                     r->frames()->begin() + std::min(at + kPage, r->frames()->size()));
-    const fs::path page = dir / (stem + std::to_string(at / kPage + 1) + ".png");
+                                     r->frames()->begin() + std::min(at + page_cells, r->frames()->size()));
+    const fs::path page = dir / (stem + std::to_string(at / page_cells + 1) + ".png");
     flatbuffers::FlatBufferBuilder p;
     p.Finish(W::CreateSheetRequestDirect(p, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(p, a),
-                                         page.c_str(), kPage, 4, 480, package_hash(a).c_str(), a.cache, &frames, true, at + 1));
+                                         page.c_str(), page_cells, 4, 480, package_hash(a).c_str(), a.cache, &frames, true, at + 1));
     const cli::Reply sheet = c.call("sheet", bytes(p));
     const auto* s = reply_as<W::SheetReply>(sheet);
     if (!print_outcome(s->outcome()) || s->backend_errors()) return kError;

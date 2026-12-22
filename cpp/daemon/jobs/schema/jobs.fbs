@@ -395,5 +395,6 @@ table StoryboardReply {
   outcome: Outcome;        // of writing it; what lint finds is in the text, not here
   out: string;
   frames: [long];
+  page: uint;              // cells of a sheet, as the text divides them
   job_seconds: double;
 }

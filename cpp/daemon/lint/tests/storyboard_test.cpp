@@ -56,15 +56,15 @@ void narrate(et::Package& p, std::uint32_t leaf, bool measured) {
   p.pkg->composition->narrations.push_back(std::move(clip));
 }
 
-TEST(Storyboard, NamesTheTextsOfAPictureAndMarksTheNewOnes) {
+TEST(Storyboard, NamesTheTextsThatCameAndWent) {
   et::Package p;
   const et::HandEquation h = abc(p);
   const std::uint32_t rest = p.frames(2 * kSecond), out = p.frames(6, "FadeOut"), more = p.frames(2 * kSecond);
   p.t().root = p.seq({rest, out, more});
   opacity(p, h.glyphs[2], out, 1, 0);
   const std::string md = markdown(p, &h);
-  EXPECT_TRUE(has(md, "s | **abc** |\n")) << md;
-  EXPECT_TRUE(has(md, "s | **abc (part)** |\n")) << md;  // its last letter has left
+  EXPECT_TRUE(has(md, "s | abc |  |\n")) << md;
+  EXPECT_TRUE(has(md, "s | abc (part) | abc |\n")) << md;  // its last letter has left
 }
 
 TEST(Storyboard, ALiveNumberIsTheDigitsItShows) {
@@ -79,7 +79,7 @@ TEST(Storyboard, ALiveNumberIsTheDigitsItShows) {
   p.base(h.glyphs[0], P::Opacity, constant({0}));
   p.t().root = p.seq({p.frames(2 * kSecond)});
   const std::string md = markdown(p, &h);
-  EXPECT_TRUE(has(md, "s | **5** |\n")) << md;
+  EXPECT_TRUE(has(md, "s | 5 |  |\n")) << md;
 }
 
 TEST(Storyboard, AnActionIsARowAndWhatTheSdkAddsToItIsNot) {
@@ -119,8 +119,8 @@ TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
     narrate(p, voice, measured);
     const std::string md = markdown(p);
     // The square rests to 3 s, when "quarter" begins, then to the end.
-    EXPECT_TRUE(has(md, "| Half, then a |")) << md;
-    EXPECT_TRUE(has(md, "| quarter. |")) << md;
+    EXPECT_TRUE(has(md, "s | Half, then a |")) << md;
+    EXPECT_TRUE(has(md, "s | quarter. |")) << md;
     EXPECT_TRUE(has(md, "| \"quarter\" |\n")) << md;
     EXPECT_EQ(has(md, "times are estimated"), !measured) << md;
     EXPECT_TRUE(has(md, "| during quarter |\n")) << md;  // `next` follows it unpinned

@@ -1170,6 +1170,7 @@ JobReply storyboard_job(const JobRequest& q) {
   b.add_outcome(oc);
   b.add_out(o);
   b.add_frames(fv);
+  b.add_page(lint::kStoryboardPage);
   b.add_job_seconds(seconds_since(job_start));
   return reply_of(fbb, b.Finish());
 }
