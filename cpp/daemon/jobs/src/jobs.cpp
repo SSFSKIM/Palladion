@@ -688,70 +688,178 @@ JobReply render_job(const JobRequest& q) {
 constexpr std::uint32_t kSheetCells = 1024, kSheetSide = 16384;
 constexpr std::uint64_t kSheetPixels = std::uint64_t(1) << 26;  // 64 Mpx, 192 MiB of RGB
 
+// Runs `f`; a JobError of it names the part's package first. No part: the request's one package.
+template <class F>
+auto naming(const W::SheetPart* part, F&& f) {
+  if (!part) return f();
+  try {
+    return f();
+  } catch (const JobError& e) {
+    throw JobError(part->package()->str() + ": " + e.what());
+  }
+}
+
+// What a sheet of parts is refused for before a package is opened. A field of one package's request is set where it
+// differs from the schema's default.
+void require_parts(const W::SheetRequest& r) {
+  const char* set = r.package() && r.package()->size()             ? "package"
+                    : r.package_hash() && r.package_hash()->size() ? "package_hash"
+                    : r.cells() != 12                              ? "cells"
+                    : r.frames() && r.frames()->size()             ? "frames"
+                    : r.first_frame() != 0                         ? "first_frame"
+                    : r.last_frame() != -1                         ? "last_frame"
+                                                                   : nullptr;
+  if (set) throw JobError(std::string("a sheet's request with parts sets ") + set + " too, which is one package's");
+  for (std::uint32_t k = 0; k < r.parts()->size(); ++k) {
+    const W::SheetPart& p = *r.parts()->Get(k);
+    const std::string which = "part " + std::to_string(k + 1) + " of the sheet";
+    if (!p.package() || !p.package()->size()) throw JobError(which + " names no package");
+    const std::uint32_t frames = p.frames() ? p.frames()->size() : 0;
+    if (!frames) throw JobError(which + " (" + p.package()->str() + ") names no frames");
+    if (p.labels() && p.labels()->size() != frames)
+      throw JobError(which + " (" + p.package()->str() + ") has " + std::to_string(p.labels()->size()) + " labels for " +
+                     std::to_string(frames) + " frames");
+  }
+}
+
+// A part's package. Its diagnostics name it.
+std::unique_ptr<dl::PackageFrames> open_part(const JobRequest& q, const W::SheetPart& part, ir::Diagnostics& d) {
+  ir::Diagnostics said;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, part, said);
+  const std::string name = part.package()->str();
+  for (const ir::Diagnostic& i : said.items()) {
+    ir::Diagnostic& to = d.add(*i.code, {});
+    to = i;
+    if (to.message.find(name) == std::string::npos) to.message = name + ": " + to.message;
+  }
+  return pkg;
+}
+
+// Where a sheet's cells lie, in pixels.
+struct SheetGrid {
+  std::uint32_t columns = 1, cell_w = 0, cell_h = 0, strip = 0, width = 0, height = 0;
+  static constexpr std::uint32_t kGap = 4;
+
+  SheetGrid(std::uint32_t cells, std::uint32_t columns_, std::uint32_t cell_w_, std::uint32_t strip_, const PictureMaker& maker)
+      : columns(columns_), cell_w(cell_w_), strip(strip_) {
+    // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
+    // aspect, which a narrow portrait size makes as large as it likes.
+    const std::uint32_t rows = (cells + columns - 1) / columns;
+    const double tall = std::max(1.0, std::round(double(cell_w) * maker.height / std::max(1u, maker.width)));
+    const std::uint64_t w = std::uint64_t(columns) * cell_w + (columns + 1) * kGap,
+                        h = tall > kSheetSide ? ~std::uint64_t(0) : rows * (std::uint64_t(tall) + strip) + (rows + 1) * kGap;
+    if (w > kSheetSide || h > kSheetSide || w * h > kSheetPixels)
+      throw JobError("the sheet would be larger than " + std::to_string(kSheetSide) + " pixels a side or " +
+                     std::to_string(kSheetPixels) + " pixels: ask for fewer or narrower cells");
+    cell_h = std::uint32_t(tall), width = std::uint32_t(w), height = std::uint32_t(h);
+  }
+  std::uint32_t x(std::uint32_t cell) const { return kGap + cell % columns * (cell_w + kGap); }
+  std::uint32_t y(std::uint32_t cell) const { return kGap + cell / columns * (cell_h + strip + kGap); }
+};
+
 JobReply sheet_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
   const std::uint64_t calls = typeset_calls();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (!pkg) {
+  const auto* parts = r.parts() && r.parts()->size() ? r.parts() : nullptr;
+  if (parts) require_parts(r);
+  // The package open now, and what draws it: one is closed before the next is opened.
+  std::unique_ptr<dl::PackageFrames> pkg;
+  std::unique_ptr<PicturePath> path;
+  const auto open = [&](const W::SheetPart* part) {
+    path.reset();
+    pkg.reset();
+    pkg = part ? open_part(q, *part, d) : open_package(q, r, d);
+    if (pkg) naming(part, [&] { require_frames(*pkg, "sheet"); });
+    return pkg != nullptr;
+  };
+  const auto refused = [&] {
     const auto oc = outcome(fbb, false, d);
     W::SheetReplyBuilder b(fbb);
     b.add_outcome(oc);
     b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
-  }
-  require_frames(*pkg, "sheet");
-  const fs::path out = resolve(q, r.out(), "sheet");
-  const bool named = r.frames() && r.frames()->size();
-  const bool ranged = !named && (r.first_frame() != 0 || r.last_frame() != -1);
-  const std::int64_t first = ranged ? r.first_frame() : 0,
-                     last = ranged && r.last_frame() != -1 ? r.last_frame() : pkg->frame_count() - 1;
-  if (first < 0 || last < first || last >= pkg->frame_count())
-    throw JobError("frames " + std::to_string(first) + " to " + std::to_string(last) + " are not a run of the scene's " +
-                   std::to_string(pkg->frame_count()) + " frames");
-  const std::uint32_t even = std::max(1u, r.cells()),
-                      cells = named      ? r.frames()->size()
-                              : ranged ? std::uint32_t(std::min<std::int64_t>(even, last - first + 1))
-                                         : even,
-                      columns = std::max(1u, std::min(r.columns(), cells));
-  const std::uint32_t rows = (cells + columns - 1) / columns, cw = std::max(8u, r.cell_width());
-  if (cells > kSheetCells || cw > kSheetSide)
-    throw JobError("a sheet takes at most " + std::to_string(kSheetCells) + " cells of at most " +
-                   std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(cells) +
-                   " of " + std::to_string(r.cell_width()));
-  const std::vector<std::int64_t> frames = named ? frames_of(r.frames(), *pkg) : spread(last - first + 1, cells, first);
-
-  require_drawable(r.settings(), *pkg);
-  const std::unique_ptr<PicturePath> path = pictures({q, "sheet", *pkg, r.settings()});
-  const PictureMaker& maker = path->maker();
-  // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
-  // aspect, which a narrow portrait size makes as large as it likes.
-  const double cell_h = std::max(1.0, std::round(double(cw) * maker.height / std::max(1u, maker.width)));
-  const std::uint64_t gap = 4, sw64 = std::uint64_t(columns) * cw + (columns + 1) * gap,
-                      strip = r.captions() ? caption_height() : 0,
-                      sh64 = cell_h > kSheetSide ? ~std::uint64_t(0) : rows * (std::uint64_t(cell_h) + strip) + (rows + 1) * gap;
-  if (sw64 > kSheetSide || sh64 > kSheetSide || sw64 * sh64 > kSheetPixels)
-    throw JobError("the sheet would be larger than " + std::to_string(kSheetSide) + " pixels a side or " +
-                   std::to_string(kSheetPixels) + " pixels: ask for fewer or narrower cells");
-  const std::uint32_t ch = std::uint32_t(cell_h), sw = std::uint32_t(sw64), sh = std::uint32_t(sh64);
-  path->ready(d);  // only a sheet that can be made takes (or evicts) a renderer
-  std::vector<std::uint8_t> sheet(std::size_t(sw) * sh * 3, 48);
-  std::uint32_t index = 0;
-  const auto deliver = [&](const Picture& f) {
-    const std::uint32_t col = index % columns, row = index / columns;
-    const Pixels p = f.pixels();
-    box_filter(p.rgba8, p.width, p.height, cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)),
-               std::uint32_t(gap + row * (ch + strip + gap)));
-    if (strip)
-      draw_caption(caption_text(r.first_cell() + index, frames[index],
-                                eval::FrameGrid::seconds(pkg->evaluator().grid().frame_start(frames[index]))),
-                   sheet, sw, std::uint32_t(gap + col * (cw + gap)),
-                   std::uint32_t(gap + row * (ch + strip + gap) + ch), cw);
-    ++index;
   };
-  const dl::RenderStats stats = path->draw(frames, {.cache = r.cache()}, deliver, d);
+  if (!open(parts ? parts->Get(0) : nullptr)) return refused();
+  const fs::path out = resolve(q, r.out(), "sheet");
+
+  const bool named = r.frames() && r.frames()->size();
+  std::int64_t first = 0, last = pkg->frame_count() - 1;  // of the even cells
+  std::uint64_t asked = 0;
+  if (parts) {
+    for (const W::SheetPart* p : *parts) asked += p->frames()->size();
+  } else {
+    const bool ranged = !named && (r.first_frame() != 0 || r.last_frame() != -1);
+    if (ranged) first = r.first_frame();
+    if (ranged && r.last_frame() != -1) last = r.last_frame();
+    if (first < 0 || last < first || last >= pkg->frame_count())
+      throw JobError("frames " + std::to_string(first) + " to " + std::to_string(last) + " are not a run of the scene's " +
+                     std::to_string(pkg->frame_count()) + " frames");
+    const std::uint32_t even = std::max(1u, r.cells());
+    asked = named ? r.frames()->size() : ranged ? std::uint64_t(std::min<std::int64_t>(even, last - first + 1)) : even;
+  }
+  const std::uint32_t cw = std::max(8u, r.cell_width());
+  if (asked > kSheetCells || cw > kSheetSide)
+    throw JobError("a sheet takes at most " + std::to_string(kSheetCells) + " cells of at most " +
+                   std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(asked) +
+                   " of " + std::to_string(r.cell_width()));
+  const std::uint32_t cells = std::uint32_t(asked), columns = std::max(1u, std::min(r.columns(), cells));
+
+  std::optional<SheetGrid> grid;
+  std::vector<std::uint8_t> sheet;
+  std::vector<std::int64_t> frames;  // each cell's, of the packages so far
+  std::string cells_json;
+  std::uint64_t rendered = 0, cached = 0;
+  std::uint32_t errors = 0;  // of the packages closed
+  for (std::uint32_t k = 0; k < (parts ? parts->size() : 1); ++k) {
+    const W::SheetPart* part = parts ? parts->Get(k) : nullptr;
+    if (k) {
+      errors += path->errors();
+      if (!open(part)) return refused();
+    }
+    const std::vector<std::int64_t> shown = naming(part, [&] {
+      std::vector<std::int64_t> f = part    ? frames_of(part->frames(), *pkg)
+                                    : named ? frames_of(r.frames(), *pkg)
+                                            : spread(last - first + 1, cells, first);
+      require_drawable(r.settings(), *pkg);
+      return f;
+    });
+    path = pictures({q, "sheet", *pkg, r.settings()});
+    if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
+    path->ready(d);  // only a sheet that can be made takes (or evicts) a renderer
+    if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
+
+    const auto seconds = [&](std::int64_t f) {
+      return eval::FrameGrid::seconds(pkg->evaluator().grid().frame_start(f));
+    };
+    const auto* labels = part ? part->labels() : nullptr;
+    const std::uint32_t before = std::uint32_t(frames.size());
+    std::uint32_t index = 0;
+    const auto deliver = [&](const Picture& f) {
+      const std::uint32_t cell = before + index;
+      const Pixels p = f.pixels();
+      box_filter(p.rgba8, p.width, p.height, cw, grid->cell_h, sheet, grid->width, grid->x(cell), grid->y(cell));
+      if (grid->strip)
+        draw_caption(labels ? labels->Get(index)->str()
+                            : caption_text(r.first_cell() + cell, shown[index], seconds(shown[index])),
+                     sheet, grid->width, grid->x(cell), grid->y(cell) + grid->cell_h, cw);
+      ++index;
+    };
+    const dl::RenderStats stats = naming(part, [&] { return path->draw(shown, {.cache = r.cache()}, deliver, d); });
+    rendered += stats.rendered, cached += stats.cached;
+    for (std::uint32_t i = 0; i < shown.size(); ++i) {
+      char t[64];
+      std::snprintf(t, sizeof t, "%.4f", seconds(shown[i]));
+      cells_json += (before + i ? ",\n" : "") + ("    {\"cell\": " + std::to_string(before + i)) + ", \"frame\": " +
+                    std::to_string(shown[i]) + ", \"seconds\": " + t;
+      if (part) cells_json += ", \"package\": " + json_escape(part->package()->string_view());
+      if (labels) cells_json += ", \"label\": " + json_escape(labels->Get(i)->string_view());
+      cells_json += "}";
+    }
+    frames.insert(frames.end(), shown.begin(), shown.end());
+  }
   // The old sidecar names the old image's frames: it goes before the image is replaced, and the
   // new one is written after it.
   const fs::path sidecar(out.string() + ".json");
@@ -760,16 +868,7 @@ JobReply sheet_job(const JobRequest& q) {
     fs::remove(sidecar, ec);
     if (ec) throw JobError("removing the old " + sidecar.string() + ": " + ec.message());
   }
-  write(out, encode_png(sheet, sw, sh, 3, &path->threads()));
-  std::string cells_json;
-  const auto& grid = pkg->evaluator().grid();
-  for (std::uint32_t k = 0; k < cells; ++k) {
-    if (k) cells_json += ",\n";
-    char t[64];
-    std::snprintf(t, sizeof t, "%.4f", eval::FrameGrid::seconds(grid.frame_start(frames[k])));
-    cells_json += "    {\"cell\": " + std::to_string(k) + ", \"frame\": " + std::to_string(frames[k]) +
-                  ", \"seconds\": " + t + "}";
-  }
+  write(out, encode_png(sheet, grid->width, grid->height, 3, &path->threads()));
   write(sidecar, "{\n  \"format\": \"palladion.sheet/0\",\n  \"columns\": " + std::to_string(columns) +
                      ",\n  \"cells\": [\n" + cells_json + "\n  ]\n}\n");
   const auto oc = outcome(fbb, true, d);
@@ -781,9 +880,9 @@ JobReply sheet_job(const JobRequest& q) {
   b.add_out(o);
   b.add_frames(fv);
   b.add_typeset_calls(typeset_calls() - calls);
-  b.add_backend_errors(path->errors());
-  b.add_rendered(stats.rendered);
-  b.add_cached(stats.cached);
+  b.add_backend_errors(errors + path->errors());
+  b.add_rendered(rendered);
+  b.add_cached(cached);
   return reply_of(fbb, b.Finish());
 }
 
