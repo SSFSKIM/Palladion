@@ -2,6 +2,7 @@
 // tile in its list, once; flat values against the finished pixels; work
 // counted pixel by pixel on the expanded records.
 #pragma once
+#include <array>
 #include <bit>
 #include <cstring>
 #include <stdexcept>
@@ -50,7 +51,7 @@ inline PlainWork plain_work(Record record) {
 }
 
 struct Seen {
-  size_t empty = 0, flat = 0, values = 0, edged = 0, complex = 0;
+  size_t empty = 0, flat = 0, values = 0, edged = 0, complex = 0, levels = 0;
 };
 
 inline Seen check_streams(const CpuStep& step) {
@@ -107,8 +108,9 @@ inline Seen check_streams(const CpuStep& step) {
     listed[tile] = 1;
     return tile;
   };
-  const auto empty = part(lists.empty, 1), flat = part(lists.flat, 2), values = part(lists.values, 5),
-             edged = part(lists.edged, 2), complex = part(lists.complex, 2);
+  const auto empty = part(lists.empty, 1), flat = part(lists.flat, 2), values = part(lists.values, 5);
+  const std::array edged{part(lists.edged, 2), part(lists.few, 2), part(lists.many, 2)};
+  const std::array complex{part(lists.complex, 2), part(lists.few_complex, 2), part(lists.many_complex, 2)};
   hold(size_t(end) + 1 == tiles.size(), "the lists do not fill the stream");
   for (size_t i = 0; i < lists.empty.count; ++i) {
     const uint32_t t = take(empty, i, 1);
@@ -128,24 +130,41 @@ inline Seen check_streams(const CpuStep& step) {
     most(sum.worst.entries, t.entries), most(sum.worst.payload, t.payload), most(sum.worst.pixel_payload, t.pixel_payload);
     most(sum.worst.batches, t.batches), most(sum.worst.batch_entries, t.batch_entries);
   };
+  Seen seen{lists.empty.count, lists.flat.count, lists.values.count, lists.edged.count, lists.complex.count,
+            size_t(lists.few.count) + lists.many.count};
+  uint64_t level_entries = 0;
+  for (size_t kind = 0; kind < 3; ++kind) {
   size_t c = 0;
-  for (size_t i = 0; i < lists.edged.count; ++i) {
-    const uint32_t t = take(edged, i, 2);
+  for (size_t i = 0; i < edged[kind].size() / 2; ++i) {
+    const uint32_t t = take(edged[kind], i, 2);
+    const uint32_t levels = step.counts()[t].levels;
+    hold(kind == (levels == 1 ? 0 : levels == 2 ? 1 : 2), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
-    const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return draws[e & kIndexMask].kind() != PAINT_SOLID; });
-    hold((w.any_edged || graded) && edged[i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
+    const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });
+    hold((w.any_edged || graded) && edged[kind][i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
     hold(edged_work(step, t) == w.edged && complex_work(step, t) == w.complex, "a tile's work differs");
     add(simple, w.edged);
+    if (levels > 1) level_entries += levels * (w.edged.entries + w.complex.batch_entries);
     if (!w.any_complex) continue;
-    hold(c < lists.complex.count && complex[c * 2] == t && complex[c * 2 + 1] == v.index[t].offset, "a complex tile is missing");
+    hold(c * 2 < complex[kind].size() && complex[kind][c * 2] == t && complex[kind][c * 2 + 1] == v.index[t].offset, "a complex tile is missing");
     add(mask, w.complex);
     ++c;
   }
-  hold(c == lists.complex.count, "a tile listed as complex without a complex pixel");
+  hold(c * 2 == complex[kind].size(), "a tile listed as complex without a complex pixel");
+  }
+  hold(level_entries == lists.level_entries, "the work of tiles with levels differs");
   hold(std::ranges::all_of(listed, [](uint8_t x) { return x != 0; }), "a tile in no list");
   hold(simple == lists.edged_work && mask == lists.complex_work, "a list's work differs");
-  return {lists.empty.count, lists.flat.count, lists.values.count, lists.edged.count, lists.complex.count};
+  if (draws.groups)
+    for (size_t k = 0; k < draws.groups->ends.size(); ++k) {
+      const LevelEnd& e = draws.groups->ends[k];
+      const auto w = std::span(paints).subspan(lists.ends + k * kEndWords, kEndWords);
+      hold(w[0] == uint32_t(tier0::to_fixed(e.opacity)) && std::bit_cast<float>(w[1]) == e.opacity && w[2] == (e.blend | uint32_t(e.mask) << 4),
+           "a group's end differs");
+    }
+  hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0)) * 4, "the paints' size differs");
+  return seen;
 }
 
 }  // namespace palladion::render::coverage2d::testing

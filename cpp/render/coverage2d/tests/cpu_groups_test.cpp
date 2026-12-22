@@ -4,6 +4,8 @@
 #include "groups_fixture.h"
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/coverage2d/outline.h"
+#include "palladion/render/coverage2d/rows.h"
+#include "streams_check.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -46,7 +48,7 @@ Output reference(Scene& s, const scene::FrameDescription& f) {
 }
 
 struct Counted {
-  size_t borders = 0, clipped = 0, taken = 0, sampled = 0, vanished = 0;
+  size_t borders = 0, clipped = 0, taken = 0, sampled = 0, vanished = 0, levels = 0;
 };
 
 void same(const CpuStep& step, const Output& ref, Counted* n = nullptr) {
@@ -92,7 +94,9 @@ TEST(CoverageCpuGroups, RandomScenes) {
     const Output ref = reference(s, *f);
     CpuFrame frame(f, s.width, s.height);
     CpuProfile profile;  // replays every key
-    same(frame.sizes(0, seed % 2 ? one : two, &profile), ref, &n);
+    const CpuStep& step = frame.sizes(0, seed % 2 ? one : two, &profile);
+    same(step, ref, &n);
+    ASSERT_NO_THROW(n.levels += testing::check_streams(step).levels);
     if (HasFatalFailure() || HasFailure()) break;
   }
   EXPECT_GT(n.borders, 500u);
@@ -100,6 +104,7 @@ TEST(CoverageCpuGroups, RandomScenes) {
   EXPECT_GT(n.taken, 200u);
   EXPECT_GT(n.sampled, 500u);
   EXPECT_GT(n.vanished, 20u);
+  EXPECT_GT(n.levels, 500u);
 }
 
 // A scene that holds, one that changes a colour, a group's opacity, a clip or
@@ -156,6 +161,51 @@ TEST(CoverageCpuGroups, ReuseGivesTheSame) {
   }
   EXPECT_GT(grouped, 300u);
   EXPECT_GT(reused, 5000u);
+}
+
+// Both forms of a row's hash: where the picture differs, so do they.
+TEST(CoverageCpuGroups, RowsWhoseGroupsChangeHaveOtherHashes) {
+  CpuExecutor worker(1);
+  size_t changed = 0, held = 0;
+  for (uint32_t seed = 0; seed < 300; ++seed) {
+    SCOPED_TRACE(seed);
+    std::mt19937 rng(seed + 9000);
+    Scene s = testing::random_scene(seed);
+    if (s.groups.empty()) continue;
+    std::vector<std::vector<std::array<uint64_t, 2>>> drawn, told;
+    std::vector<std::vector<Y5>> pixels;
+    for (int k = 0; k < 7; ++k) {
+      Group& g = s.groups[rng() % s.groups.size()];
+      if (k == 1 || k == 2) g.opacity = float(rng() % 4) / 4;
+      if (k == 3) g.blend = 1 + rng() % 7;
+      if (k == 4 && g.mask != MaskKind::None) g.mask = MaskKind(3 - uint32_t(g.mask));
+      if (k == 5) g.isolate = !g.isolate;
+      if (k == 6 && g.last - g.first > 1u + g.clipped && g.mask == MaskKind::None) {  // its last draw leaves, if it can
+        bool alone = true;
+        for (const Group& o : s.groups) alone &= &o == &g || o.last != g.last;
+        if (alone) --g.last;
+      }
+      const auto f = frame_of(s);
+      CpuFrame frame(f, s.width, s.height);
+      const CpuStep& step = frame.sizes(0, worker);
+      drawn.push_back(row_hashes(tile_lists(step), step, {}));
+      told.push_back(row_hashes(*f, 0, s.width, s.height, {}, {}));
+      pixels.push_back(step.finish().pixels);
+    }
+    for (size_t a = 0; a < drawn.size(); ++a)
+      for (size_t b = 0; b < a; ++b)
+        for (size_t r = 0; r < drawn[a].size(); ++r) {
+          const size_t first = r * 16 * size_t(s.width), last = std::min(first + 16 * size_t(s.width), pixels[a].size());
+          const bool same = std::equal(pixels[a].begin() + ptrdiff_t(first), pixels[a].begin() + ptrdiff_t(last), pixels[b].begin() + ptrdiff_t(first));
+          if (!same) {
+            ASSERT_NE(drawn[a][r], drawn[b][r]) << a << ' ' << b << ' ' << r;
+            ASSERT_NE(told[a][r], told[b][r]) << a << ' ' << b << ' ' << r;
+          }
+          changed += !same, held += same && drawn[a][r] == drawn[b][r];
+        }
+  }
+  EXPECT_GT(changed, 1000u);
+  EXPECT_GT(held, 1000u);
 }
 
 // A tile that a clip covers under an edge, then lies beside: the same draw, not the same coverage.
