@@ -76,3 +76,23 @@ Orders below are linearity / recap / projectile / illustration.
 - **With coverage on the GPU and nothing else changed,** 1.17 / 2.10 / 1.80 / 20.6 ms a drawn frame stay on that thread.
 - **Outside the frame loop,** the encode job spends about 0.2 s creating the device, 0.22 s opening the encoder and 0.09 s closing it. Outside the job, about 0.39 s is Python starting and importing `palladion`.
 - **A bias in the sampler:** it is delayed while all threads are busy and then sees the job waiting for its last helper. Coverage's total holds, but its split into passes does not. Correcting for it predicts the thread's own CPU clock within 1.3% (5% on projectile).
+
+## Today's renderer at 4K, and the new core (L4, natural clocks)
+
+Orders are linearity / recap / projectile / illustration, in frames a second.
+
+- **Raw frames into CPU memory at 4K** (e7476cf81, medians of 4): today 306 / 253 / 250 / 31.7 with held frames reused and 266 / 202 / 229 / 26.3 with every frame drawn. The new core, drawing every frame: 230 / 232 / 228 / 72.7. Copying the picture to CPU memory is 2.5 ms of its 4 ms frame, in every row.
+- **Whole videos, first frame to closed file** (f10e48556, medians of 6, each renderer's own NVENC sink). The new core draws and encodes a held frame once:
+
+| | 1080p, today | 1080p, new | 4K, today | 4K, new |
+|---|---:|---:|---:|---:|
+| linearity | 729 | 1,508 | 404 | 596 |
+| recap | 430 | 1,294 | 297 | 617 |
+| projectile | 407 | 1,128 | 278 | 496 |
+| illustration | 44 | 132 | 32 | 75 |
+
+- **Opening and closing the encoder is outside those figures:** 374 ms at 1080p and 490 to 510 at 4K for the new core, 124 and 153 today.
+- **At 4K the maths videos run at the card's 72 W limit** in 97 to 100% of samples, with the core at 1,845 to 1,890 MHz of 2,040; today's in at most 1%. Pictures encoded a second hardly moved when held frames stopped being drawn and encoded (374 to 360 on linearity), so energy per picture is what counts there. The same engines encode 502 a second alone. Whether the encoder's clock falls was not recorded in these runs.
+- **At 1080p** linearity encodes 911 pictures a second, close to one session's 1,004.
+
+Files: `~/.local/share/palladion-gate/runs/`, `full-video-2160-e7476cf81` and `encoded-f10e48556`.
