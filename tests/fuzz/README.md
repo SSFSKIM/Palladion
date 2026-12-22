@@ -1,9 +1,9 @@
 # tests/fuzz — bad input never takes the daemon down (C9 `M1`)
 
 Coverage-guided fuzz targets under AddressSanitizer and UndefinedBehaviorSanitizer. A diagnostic
-is always a right answer. A crash, a sanitizer's report, a hang (25 s in this build, several times slower than the shipped one; roots nested
-to the depth limit take 11) or more than
-2 GB of memory is a defect, whatever the input was.
+is always a right answer. A crash, a sanitizer's report, 25 s on one input or more than 2 GB of memory is a
+defect, whatever the input was. (These builds are several times slower than the shipped one: roots nested to
+the depth limit take 11 s here, and curves that use up their sampling budget 13 s.)
 
 | Target | Input | Reaches |
 |---|---|---|
