@@ -159,7 +159,7 @@ class _Tracing:
         if until is not None:
             point, site = until
             anchor, offset = self.c.point(point, site)
-            at = self._frame_of(point)
+            at = self._frame_of(point, offset)
             if at is None or at < end[1]:
                 end = ((anchor, offset), at)
             if at is not None and at <= start[1]:
@@ -175,17 +175,17 @@ class _Tracing:
         got = self.c._interval_frames(interval, self.solved)
         return got[0 if which == "start" else 1]
 
-    def _frame_of(self, point):
+    def _frame_of(self, point, offset):
+        """The solved frame of `point`, `offset` after its anchor (`Compiler.point`)."""
         from .animation import TimePoint
 
         if self.solved is None:
             return None
         if isinstance(point, TimePoint):
-            return self.c.solved_frame(point.item, point.which)
+            return self.c.solved_frame(point.item, point.which) + int(offset) // self.c.core.frame
         if isinstance(point, (int, float)) or not hasattr(point, "narration"):
             return int(self.c.core.frame_offset(T.to_flicks(point))) // self.c.core.frame
-        return self.c.solved_frame(point.narration, "start") + int(
-            self.c.core.frame_offset(point.offset)) // self.c.core.frame
+        return self.c.solved_frame(point.narration, "start") + int(offset) // self.c.core.frame
 
     def _entrance(self):
         """Where the trail and every owner that draws it are first shown together."""
@@ -216,13 +216,20 @@ class _Tracing:
         if self.solved is None:
             return [], True
         found, sharp = {}, True
-        for clip in _reached(self.c, reads)[0]:
-            frames = self.c._interval_frames(clip.interval, self.solved)
+        clips, _, _, rows = _reached(self.c, reads)
+        jumps = [(clip.interval, not _carries_on(clip, 0.0), clip.release and not _carries_on(clip, 1.0))
+                 for clip in clips]
+        for pose in self.c.core._layout_poses:  # a row laid out anew moves its items, and those of the rows around it
+            if any(m is pose.container for row in rows for m in _tree(row)):
+                rate = pose.rate if pose.rate is not None else X.param()
+                start, end = (X._evaluate(X.replace_leaves((rate,), lambda e, p=p: X.const(p))[0]) for p in (0., 1.))
+                jumps.append((pose.during, abs(start) > 1e-7, abs(end - 1.) > 1e-7))
+        for iv, starts, ends in jumps:
+            frames = self.c._interval_frames(iv, self.solved)
             if frames is None:
                 continue
-            iv, at_once = clip.interval, clip.interval.max == 0
-            for anchor, frame, cut in ((iv.start, frames[0], at_once or not _carries_on(clip, 0.0)),
-                                       (iv.end, frames[1], clip.release and not _carries_on(clip, 1.0))):
+            at_once = frames[0] == frames[1]
+            for anchor, frame, cut in ((iv.start, frames[0], at_once or starts), (iv.end, frames[1], ends)):
                 if cut and first < frame < last:
                     found.setdefault(frame, (anchor, 0))
                     sharp = sharp and at_once
@@ -337,10 +344,11 @@ def _carries_on(clip, p: float) -> bool:
 
 
 def _reached(compiler, reads, captured: bool = False) -> tuple:
-    """`(clips, morphs, seen)`: the clips the values of `reads` come from, each once, through
+    """`(clips, morphs, seen, rows)`: the clips the values of `reads` come from, each once, through
     every value they read live (those a change captures at its start too, with `captured`), the
-    morphs whose box they take, and every read met, by its key."""
-    out, morphs, seen, stack, met = {}, {}, set(), list(reads), set()
+    morphs whose box they take, every read met, by its key, and what a layout places of those whose
+    place they take: the outermost container of each item, and each that keeps clear of others."""
+    out, morphs, rows, seen, stack, met = {}, {}, {}, set(), list(reads), set()
     lens = compiler.__dict__.get("lens") if compiler is not None else None
 
     def take(node, props) -> None:
@@ -366,10 +374,18 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
         if r.channel == "property":
             take(r.node, (r.node.property_names().get(r.property),))
             continue
-        n = r.node
+        n, row = r.node, None
         while n is not None and n is not r.frame:
             take(n, _TRANSFORM)
+            if n.avoid is not None:  # placed again by a pose of its own
+                rows[id(n)] = n
+            if isinstance(n.parent, N._Container) and n.parent is not r.frame:
+                row = n.parent
             n = n.parent
+        if row is None and r.channel in _BOXES and isinstance(r.node, N._Container):
+            row = r.node
+        if row is not None:
+            rows[id(row)] = row
         if r.channel in _BOXES:
             for d in lens.box_drawings(r) if lens is not None else [r.node]:
                 for m in _tree(d):
@@ -377,7 +393,7 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
                         morphs[id(m)] = m
                     take(m, _TRANSFORM + _SHAPE)
                     stack.extend(_reads([*_exprs_of(m, "points"), *_exprs_of(m, "components")]))
-    return list(out.values()), list(morphs.values()), met
+    return list(out.values()), list(morphs.values()), met, list(rows.values())
 
 
 def _exprs_of(node, name) -> tuple:

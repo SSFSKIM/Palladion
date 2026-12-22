@@ -557,6 +557,10 @@ class Node:
         p = self._prop(prop)
         return tuple(c for c in self._clips if c.prop is p)
 
+    def drop_clip(self, clip: Clip) -> None:
+        """Takes off `clip`, one of the node's own."""
+        self._clips = [c for c in self._clips if c is not clip]
+
     @classmethod
     def property_names(cls) -> Mapping[int, str]:
         """Property ids to their spelling on this node, including inherited properties."""

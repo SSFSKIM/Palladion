@@ -19,7 +19,7 @@ from palladion.mobject.membership import reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
-from .mapped import TRANSFORM, expression, maps
+from .mapped import TRANSFORM, Move, maps
 
 _UNKNOWN = plain_reads._NotNumbers
 
@@ -139,20 +139,25 @@ class Cut:
         """Resolve captures at this cut, but keep the map's input live."""
         from palladion.mobject.values import fold
 
-        base = _components(self.state.state(h).node.base(change.prop))
-        mark = self.state.unknown.get(id(h))
-        missing = mark.fields.get(change.prop, ()) if mark else ()
-
-        def substitute(e):
-            if e.op == X.Op.Param:
-                if e.index - 1 in missing:
-                    raise _UNKNOWN
-                return base[e.index - 1]
+        def binding(node, prop):
+            x = self.handles.get(id(node))
+            return (node if x is None else self.state.state(x).node).base(prop)
 
         def value(p, *cur):
             return change.value(p, cur)
 
-        for v in expression(change, item, value, 1.):
+        edit, inputs = Move(item, change.chain, binding).expression(change, value, 1.)
+
+        def substitute(e):
+            if e.op == X.Op.Param:
+                node, prop, i = inputs[e.index - 1]
+                x = self.handles.get(id(node))
+                mark = self.state.unknown.get(id(x)) if x is not None else None
+                if mark and i in mark.fields.get(prop, ()):
+                    raise _UNKNOWN
+                return _components(binding(node, prop))[i]
+
+        for v in edit:
             try:
                 v, = X.replace_leaves((v,), self._capture)
                 if v.has_time:
