@@ -2,6 +2,7 @@
 # The search (README.md): builds the fuzz targets in build/fuzz and runs some of them side by side.
 #   tools/env tests/fuzz/run_fuzz.sh <out dir> <seconds> <processes a target> <target>...
 #   tools/env tests/fuzz/run_fuzz.sh --build
+#   tools/env tests/fuzz/run_fuzz.sh --gate <artifacts>   seeds, build and ten minutes of every target
 # <out dir>/<target>/corpus carries from run to run; <out dir>/<target>/found holds each failing input.
 # Exit 1 when any target found something. Linux only: Apple's toolchain has no libFuzzer.
 set -euo pipefail
@@ -23,6 +24,19 @@ if [ "$1" = --build ]; then
   wait $rust
   cmake --build build/fuzz --target pld_fuzz_typeset -- $load
   exit
+fi
+if [ "$1" = --gate ]; then
+  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  python3 tests/fuzz/seeds/make_seeds.py --out "$work/seeds"
+  nice -n 10 "$root/tests/fuzz/run_fuzz.sh" --build
+  for t in package typeset; do mkdir -p "$work/$t"; mv "$work/seeds/$t" "$work/$t/corpus"; done
+  status=0
+  "$root/tests/fuzz/run_fuzz.sh" "$work" 600 8 package & a=$!
+  "$root/tests/fuzz/run_fuzz.sh" "$work" 600 4 typeset & b=$!
+  "$root/tests/fuzz/run_fuzz.sh" "$work" 600 1 pldn ipc & c=$!
+  for p in $a $b $c; do wait $p || status=1; done
+  for t in package typeset pldn ipc; do mkdir -p "$2/$t"; cp -r "$work/$t/found" "$work/$t/log/run.log" "$2/$t/"; done
+  exit $status
 fi
 mkdir -p "$1"; out=$(cd "$1" && pwd) seconds=$2 processes=$3; shift 3
 export ASAN_OPTIONS="abort_on_error=0:strict_string_checks=1:detect_stack_use_after_return=1:detect_leaks=0:handle_abort=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
