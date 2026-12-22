@@ -787,13 +787,16 @@ host lightly loaded:
 | projectile | 0.100 ms | 0.071 ms |
 | recap | 0.144 ms | 0.095 ms |
 
+An edit's first picture in illustration, with nothing kept, takes 2.2 ms; with
+the stores of the render before it, 0.5.
+
 **Could the GPU make the outlines?** On NVIDIA it could: the stroker is
 +, -, ×, ÷ and square root in doubles, which a shader matches once it corrects
 its division and root. Metal has no doubles, so there both members would need
 a stroker in floats. The host would keep the draws, the names, the store and a
 proven upper bound of each stroke's chords and tiles. What would go is the
-outlines (0.7 ms of raindrop's 1.9) and packing them (about 0.3), against 8 ms
-or more a picture for evaluating the same film's scene. Not built; it is worth
+outlines (0.7 ms of raindrop's 1.9) and packing them (about 0.3), against
+6.6 ms a picture for evaluating the same film's scene. Not built; it is worth
 another look when evaluation costs less than about 3 ms.
 
 GPU time of the node for direction only (a shared L4, medians, µs), 1080p /
