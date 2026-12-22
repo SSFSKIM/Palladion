@@ -2232,9 +2232,10 @@ TEST(TraceLoop, AHeldRunDrawsItsSharedProductsAtMostTwice) {
 }
 
 // A view that comes back past the window, with more keys kept in between than the engine's shortest memory of them: kept
-// once, published at its second sight, read from then on.
+// once, published at its second sight, read from then on. (One position past it: the frames of the window ahead of the
+// second sight may be made before it, and the memory holds two windows.)
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
-  constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 12, kPositions = 3 * kApart + 1;
+  constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
   ShotRig w;
   const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
@@ -2701,8 +2702,8 @@ TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
   EXPECT_EQ(drawn[1], drawn[0]) << "frames were drawn that had no room";
 }
 
-// Frames that each take most of T_q: with the engine's rule the GPU finds one waiting whenever one ends, and never two;
-// under T_q alone it runs dry behind every frame.
+// Frames that each take most of T_q and share nothing (a reader waits until its product is trusted): with the engine's
+// rule the GPU finds one waiting whenever one ends, and never two; under T_q alone it runs dry behind every frame.
 TEST(TraceLoop, OneFrameWaitsBehindTheRunningOne) {
   constexpr std::uint32_t kPositions = 24;
   for (const std::uint32_t ahead : {0u, 1u}) {
@@ -2725,7 +2726,7 @@ TEST(TraceLoop, OneFrameWaitsBehindTheRunningOne) {
     };
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, 8, sink);
-    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 1, kPositions, kMoving, kStill);
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 1, kPositions, kMoving, kMoving);
     j.estimateNs = 3'000'000;
     w.r.engine->add(std::move(j));
     w.delivered(1, *sink, kPositions);
