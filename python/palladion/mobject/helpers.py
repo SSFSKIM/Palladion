@@ -293,7 +293,11 @@ def interpolate(start, end, alpha):
         # array goes on the left of its product and of the sum; the same sum.
         s_term = _obj(start) * (1 - alpha) if _arraylike(start) else (1 - alpha) * start
         e_term = _obj(end) * alpha if _arraylike(end) else alpha * end
-        return s_term + e_term if _arraylike(start) else e_term + s_term
+        p = s_term + e_term if _arraylike(start) else e_term + s_term
+        if isinstance(p, Vector) and (hasattr(start, "_plot_opacity") or hasattr(end, "_plot_opacity")):
+            p._plot_opacity = ((1 - alpha) * getattr(start, "_plot_opacity", 1.)
+                               + alpha * getattr(end, "_plot_opacity", 1.))
+        return p
     return (1 - alpha) * start + alpha * end
 
 

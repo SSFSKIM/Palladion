@@ -49,8 +49,8 @@ from . import _fit
 from ._values import contains_expr, difference, expr_batch, has_expr, merge_dicts_recursively, update_dict_recursively
 from .functions import ParametricFunction
 from .graphing import GraphMethods, plot_line_graph
-from .number_line import NumberLine
 from .live_range import LiveRange
+from .number_line import NumberLine
 from .scale import LinearBase, LogBase
 
 # Manim's defaults, each an object of its own: one that arrives is a default left alone.
@@ -269,6 +269,10 @@ class Axes(Owner, CoordinateSystem):
       them: `font_size`, `label_direction`, `decimal_number_config={"color": ...}`. A label by
       value may also be an object, `{1: P.Text("1 year", color=P.BLUE)}`, drawn as it is.
 
+    Either range can be a `LiveRange` of declared (low, high) pairs. The axes
+    keep their first crossing and lengths while the values, ticks, marks and
+    numbers follow the moving window. Give a traceable function to `plot`.
+
     With `within=` or `numbers=`, a range of two numbers, or `data_range`'s, has its step
     chosen: round, and with numbers that keep apart at the size they are drawn. A step given
     as a third number is kept, and refused where it makes numbers touch each other or a name.
@@ -305,9 +309,16 @@ class Axes(Owner, CoordinateSystem):
         for config in (self.x_axis_config, self.y_axis_config):
             config["exclude_origin_tick"] = (config.get("scaling") is None
                                              or isinstance(config.get("scaling"), LinearBase))
-        if within is not None or names is not None or numbers is not None or equal_units:
+        if any(views):
+            if type(self) is not Axes:
+                raise ValueError(f"{type(self).__name__}: LiveRange is for linear Axes, not a plane; give fixed ranges")
+            if equal_units:
+                raise ValueError("Axes: equal_units cannot hold as a LiveRange changes scale. Leave out equal_units")
+            for config in (self.x_axis_config, self.y_axis_config):
+                LiveRange._check(config.get("scaling"))
+        if within is not None or names is not None or numbers is not None or equal_units or any(views):
             fit = self._settle_fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config),
-                                   equal_units)
+                                   equal_units, views)
         self.x_axis = self._create_axis(self.x_range, self.x_axis_config, self.x_length, "x_axis")
         self.y_axis = self._create_axis(self.y_range, self.y_axis_config, self.y_length, "y_axis")
         self.axes = VGroup(self.x_axis, self.y_axis)
@@ -318,15 +329,15 @@ class Axes(Owner, CoordinateSystem):
             self._finish_fit(fit, within is not None)
 
         if any(views):
-            self._live_ranges = True
-            for name, line, view in zip("xy", self.axes, views):
+            self._live_ranges = self._fitted = True
+            for name, line, view, plan in zip("xy", self.axes, views, fit.plans):
                 if view:
-                    line._follow(view)
+                    line._follow(plan, fit)
                     setattr(self, f"{name}_range", line.x_range)
 
     _live_ranges = False
 
-    def _settle_fit(self, within, names, numbers_, ranges, configs, equal: bool = False) -> _fit.AxesFit:
+    def _settle_fit(self, within, names, numbers_, ranges, configs, equal=False, views=(None, None)) -> _fit.AxesFit:
         """Has the fit (`_fit.py`) settle the ranges, lengths and labels, and gives them to
         the parts about to be made."""
         given = [r is not None and r is not default for r, default in zip(ranges, (_X_RANGE, _Y_RANGE))]
@@ -345,9 +356,9 @@ class Axes(Owner, CoordinateSystem):
                     for own in configs[1:]]
         fit = _fit.of_axes(f"{type(self).__name__}(within=...)" if within is not None else type(self).__name__,
                            ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_, self._UNITS,
-                           equal)
-        for plan, name in zip(fit.plans, "xy"):
-            if within is not None or plan.numbers is not False:
+                           equal, views)
+        for plan, name, view in zip(fit.plans, "xy", views):
+            if within is not None or plan.numbers is not False or view:
                 setattr(self, f"{name}_range", plan.terms)
                 setattr(self, f"{name}_axis_config", {**getattr(self, f"{name}_axis_config"), "_plan": plan})
             if within is not None:
@@ -475,8 +486,13 @@ class Axes(Owner, CoordinateSystem):
     def _point_expr(self, coords):
         origin = self.x_axis._crossing()
         points = self.x_axis.number_to_point(coords[0])
+        opacity = getattr(points, "_plot_opacity", 1.)
         for axis, nums in zip(self.axes.submobjects[1:], coords[1:], strict=False):
-            points = points + difference(axis.number_to_point(nums), origin)
+            q = axis.number_to_point(nums)
+            opacity *= getattr(q, "_plot_opacity", 1.)
+            points = points + difference(q, origin)
+        if isinstance(opacity, Expr):
+            points._plot_opacity = opacity
         return points
 
     def point_to_coords(self, point):

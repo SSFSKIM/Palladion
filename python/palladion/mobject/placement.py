@@ -600,6 +600,18 @@ class Placement:
     def to_edge(self, edge=C.LEFT, buff=C.DEFAULT_MOBJECT_TO_EDGE_BUFFER) -> Placement:
         return self.align_on_border(edge, buff)
 
+    def _at_plot_point(self, target):
+        """Follow a live plot's edge fade on the same nodes as the placement."""
+        opacity = getattr(target, "_plot_opacity", None)
+        if opacity is not None:
+            from .handle import is_view
+
+            if is_view(self):
+                return
+            self._plot_opacity = opacity
+            for m in self._carriers():
+                m.node.opacity = m.node.base("opacity") * opacity
+
     def next_to(self, mobject_or_point, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER,
                 aligned_edge=C.ORIGIN, submobject_to_align=None, index_of_submobject_to_align=None,
                 coor_mask=np.array([1, 1, 1])) -> Placement:
@@ -625,6 +637,7 @@ class Placement:
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
         self.shift(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
+        self._at_plot_point(mobject_or_point)
         return self
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
@@ -693,6 +706,7 @@ class Placement:
         with _own_reads_against(target):
             point_to_align = self.get_critical_point(aligned_edge)
         self.shift((target - point_to_align) * np.asarray(coor_mask))
+        self._at_plot_point(point_or_mobject)
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:

@@ -389,7 +389,9 @@ class _Plan:
         for k, (mark, label) in enumerate(zip(self.marks, self.labels)):
             label.move_to(self._point(edge, places[k]), aligned_edge=-self.side)
             reach = mark.live[1] if self.fixed else self._marks[k].read("value", 1)
-            rows.append(_Row(self, label, self._leader(k, style, child_key, reach, levels[k], edge, places[k], need)))
+            row = _Row(self, label, self._leader(k, style, child_key, reach, levels[k], edge, places[k], need))
+            row._at_plot_point(mark.mark)
+            rows.append(row)
         return rows
 
     def _point(self, out, along):

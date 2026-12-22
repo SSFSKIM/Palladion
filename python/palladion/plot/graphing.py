@@ -863,7 +863,10 @@ class GraphMethods:
     def _plot(self, function, x_range=None, use_vectorized: bool = False, colorscale=None, colorscale_axis: int = 1,
               samples: int | None = None, key: str | None = None, **kwargs) -> ParametricFunction:
         if getattr(self, "_live_ranges", False):
-            return self._window_plot(function, x_range, samples, key, **kwargs)
+            if samples is not None or kwargs.get("discontinuities") is not None or colorscale:
+                raise ValueError("Axes.plot with LiveRange traces a continuous function. Omit samples=, "
+                                 "discontinuities= and colorscale=; plot continuous pieces separately")
+            return self._window_plot(function, x_range, key, **kwargs)
         t_range = list(np.array(self.x_range, dtype=float))
         if x_range is not None:
             t_range[: len(x_range)] = list(x_range)  # an end may be an expression: the plot's reveal
@@ -882,18 +885,21 @@ class GraphMethods:
         graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
         return graph
 
-    def _window_plot(self, function, x_range, samples, key, **kwargs):
+    def _window_plot(self, function, x_range, key, **kwargs):
         a, b = self.x_range[:2]
         lo, hi = self.y_range[:2]
         if x_range is not None:
-            a, b = (X.minimum(b, X.maximum(a, x)) for x in x_range[:2])
+            a, b, _ = _common(x_range[:2], (a, b))
         formula = _GraphFormula(function)
+        _traced(formula, X.param(), "Axes.plot with LiveRange")
 
         def point(x):
+            # Nonfinite runs lift the pen. Clamping y instead would draw a
+            # horizontal stroke along the frame for the whole missing run.
             y = formula(x)
             return self.c2p(x, X.where((y >= lo) & (y <= hi), y, math.nan))
 
-        graph = ParametricFunction(point, t_range=(a, b), samples=samples, key=key, **kwargs)
+        graph = ParametricFunction(point, t_range=(a, b), key=key, **kwargs)
         graph.underlying_function = function
         graph._formula = formula.expression
         graph._windowed = True
@@ -903,18 +909,19 @@ class GraphMethods:
     def _window_area(self, graph, x_range, color, opacity, **kwargs):
         a, b = graph.t_min, graph.t_max
         if x_range is not None:
-            a, b = (X.minimum(b, X.maximum(a, x)) for x in x_range)
+            a, b, _ = _common(x_range, (a, b))
         lo, hi = self.y_range[:2]
 
         def point(x, y):
             return self.c2p(x, X.minimum(hi, X.maximum(lo, y)))
 
-        points = [point(a, 0.)]
-        for i in range(129):
-            x = a + (i / 128) * (b - a)
-            y, = X.substitute((graph._formula,), {0: X.lift(x)})
-            points.append(point(x, y))
-        points.append(point(b, 0.))
+        # Trace the clipped edge once; the samples share the transform and
+        # the plot's original formula even if the Python closure has changed.
+        u = X.param()
+        x = a + u * (b - a)
+        y, = X.substitute((graph._formula,), {0: x})
+        edge = tuple(map(X.lift, point(x, y)[:2]))
+        points = [point(a, 0.), *(X.substitute(edge, {0: X.const(i / 128)}) for i in range(129)), point(b, 0.)]
         if _colour_sequence(color):
             color = _midpoint_colour(color)
         return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
@@ -1051,6 +1058,8 @@ class GraphMethods:
         Fixed cells cannot cross gaps; moving paint is clipped to the piece
         holding the sample, on each of the two graphs.
         """
+        if getattr(self, "_live_ranges", False):
+            raise ValueError("Riemann rectangles need fixed axes, not a LiveRange. Use get_area(graph) for a moving fill")
         edges, active = _partition(graph, bounded_graph, x_range, dx, count)
         reader = _PlotReader(graph, self)
         moving = (reader.view is not None or hasattr(bounded_graph, "_vs") or isinstance(active, X.Expr)
@@ -1181,6 +1190,8 @@ class GraphMethods:
         from palladion.geometry import Polygon
 
         if getattr(self, "_live_ranges", False):
+            if bounded_graph is not None or not getattr(graph, "_windowed", False) or graph._plotted_on[0] is not self:
+                raise ValueError("LiveRange: get_area fills under one curve from these axes. Give a single ax.plot(...)")
             return self._window_area(graph, x_range, color, opacity, **kwargs)
         if x_range is None:
             a, b = _plotted_ends(graph)
