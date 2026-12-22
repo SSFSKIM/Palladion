@@ -112,7 +112,7 @@ TEST(StrokeOutline, OtherCamerasStayInTheOutline) {
   thin.stroke_scale = 1;
   for (const auto& h : {shear, squash, mirror, thin}) {
     const auto p = plan(in_view(), h);
-    EXPECT_EQ(p.to_px, (curve::Affine{1, 0, 0, 1, p.to_px.e, p.to_px.f}));
+    EXPECT_EQ(p.to_px, (LastMap{1, 0, 0, 1, {}, p.to_px.at}));
     EXPECT_EQ(p.key.shape.tolerance, .05f);
     EXPECT_EQ(p.key.shape.width, float(h.stroke_scale * .05) * 135);
   }
@@ -152,6 +152,50 @@ TEST(StrokeOutline, ThePairIsTodaysOutline) {
       const auto q = p.to_px.apply({ours.points[i][0], ours.points[i][1]});
       EXPECT_NEAR(q.x, today.points()[i].x, 1e-3) << i;
       EXPECT_NEAR(q.y, today.points()[i].y, 1e-3) << i;
+    }
+  }
+}
+
+// Far into a zoom, a fill's vertex and an outline's land where binary64 puts
+// them, though the translation alone is rounded by up to 1/64 px there.
+TEST(LastMapOfADraw, HoldsItsPlaceFarIntoAZoom) {
+  for (double k : {40., 300., 2000.}) for (double angle : {0., .7}) {
+    SCOPED_TRACE(k);
+    auto d = in_view(.4, -.7);
+    std::vector<Vec2> points;
+    for (auto q : wave()->points) points.push_back({float(4 + 3 * q[0] / k), float(-2.5 + 3 * q[1] / k)});
+    d.geometry = GeometryRef::generated(make_path32({0, 3, 2, 0, 1, 1, 1}, std::move(points)));
+    d.width_in_view = .05 / k;
+    auto h = camera(k, angle);
+    const auto away = composed_affine(h.transform, d.placement);
+    for (int i : {0, 1}) h.transform[size_t(4 + i)] = .3 - (away[size_t(i)] * 4 + away[size_t(2 + i)] * -2.5 + away[size_t(4 + i)]);
+    const auto m = composed_affine(h.transform, d.placement);
+
+    auto worst = [](const Path32& path, const LastMap& map, auto&& exact) {
+      double off = 0;
+      for (auto [x, y] : path.points) {
+        const auto [u, v] = exact(double(x), double(y));
+        const auto q = map.apply({x, y});
+        EXPECT_LT(std::fabs(u - 960), 1500);
+        off = std::max({off, std::fabs(q.x - u), std::fabs(q.y - v)});
+      }
+      return off;
+    };
+    const auto fill = [&](double x, double y) {
+      return std::pair{960 + 135 * (m[0] * x + m[2] * y + m[4]), 540 - 135 * (m[1] * x + m[3] * y + m[5])};
+    };
+    const auto stroke = [&](double x, double y) {  // the outline is in px at k = 1, y down
+      const auto& c = h.transform;
+      return std::pair{960 + c[0] * x - c[2] * y + 135 * m[4], 540 - c[1] * x + c[3] * y - 135 * m[5]};
+    };
+    const auto p = plan(d, h);
+    const auto outline = build_outline(p.key, *d.geometry.path);
+    EXPECT_LT(worst(*d.geometry.path, fill_map(d, h, 135, 1920, 1080), fill), 5e-4);
+    EXPECT_LT(worst(outline, p.to_px, stroke), 5e-4);
+    if (k == 2000) {
+      const auto t = composed_transform(d, h);
+      EXPECT_GT(worst(*d.geometry.path, plain_map(curve::Affine{135, 0, 0, -135, 960, 540} *
+                                                  curve::Affine{t[0], t[1], t[2], t[3], t[4], t[5]}), fill), 5e-3);
     }
   }
 }

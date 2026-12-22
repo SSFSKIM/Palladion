@@ -28,17 +28,19 @@ Draw2 shape(uint32_t id = 3) {
 }
 
 // Independent N1 -> snapshot -> display list -> scalar model, but for the
-// strokes' outlines, which both sides take from N5's one definition.
+// strokes' outlines and the last maps, which both sides take from N5's one
+// definition.
 void compare(const CpuStep& step, const FrameDescription& f, size_t i,
              std::span<const uint8_t> resource = {}, float tolerance = .05f) {
   auto v = step.view();
   t0::OverlayLists lists;
   const CpuResources resources = [&](const ir::Hash&) { return resource; };
   testing::tier0_lists(f, v.width, v.height, resources, tolerance, lists);
-  testing::n5_strokes(f, v.width, v.height, resources, tolerance, lists);
+  std::vector<std::vector<LastMap>> maps;
+  testing::n5_lists(f, v.width, v.height, resources, tolerance, lists, maps);
   t0::ThreadPool pool(1);
   Output expected;
-  Model(pool).render(lists.steps.at(i), expected, {}, tolerance);
+  Model(pool).render(lists.steps.at(i), expected, {}, tolerance, maps.at(i));
   ASSERT_EQ(v.index.size(), expected.index.size());
   for (size_t t = 0; t < v.index.size(); ++t) {
     SCOPED_TRACE(t);
@@ -277,6 +279,38 @@ TEST(CoverageCpu, KeptOutlinesChangeNothing) {
   }
   EXPECT_EQ(built, 2u);
   EXPECT_EQ(store->built(), 2u);
+}
+
+TEST(CoverageCpu, DeepZoomTakesTheLastMap) {
+  // Seen as shape() is, but 3,000 frame units from the path's origin.
+  constexpr double k = 600;
+  std::vector<Vec2> points;
+  for (auto p : shape().geometry.path->points) points.push_back({float(5 + p[0] / k), float(-3 + p[1] / k)});
+  auto fill = shape();
+  fill.geometry = GeometryRef::generated(make_path32({0, 1, 2, 3, 4}, std::move(points)));
+  fill.place = Place::InView;
+  fill.transform = {};
+  fill.placement = {1, 0, 0, 1, 0, 0};
+  auto stroke = fill;
+  stroke.entity = 5;
+  stroke.stroke = Stroke{0, schema::LineJoin::Round, schema::LineCap::Butt, 4};
+  stroke.width_in_view = 1.5 / k;
+  View view;
+  view.frame_size = {60, 40};
+  CpuExecutor ex(2, std::make_shared<OutlineStore>());
+  for (double a : {0., .3}) {
+    const double c = k * std::cos(a), s = k * std::sin(a);
+    const OverlayHeader camera{{c, s, -s, c, -(c * 5 + s * 3) + .21, -(s * 5 - c * 3) + .13}, k};
+    ASSERT_FALSE(fill_map(fill, camera, 2, 120, 80).about == curve::Point{});
+    DescriptionBuilder db;
+    db.view(view);
+    db.overlay_step({fill, stroke}, camera);
+    const auto f = db.finish();
+    CpuFrame frame(f, 120, 80);
+    const auto& step = frame.sizes(0, ex);
+    compare(step, *f, 0);
+    EXPECT_GT(std::ranges::count_if(step.view().index, [](auto& ix) { return ix.length != 0; }), 4);
+  }
 }
 
 TEST(CoverageCpu, ClosedTileBoundsOnBothAxesAndLastColumn) {

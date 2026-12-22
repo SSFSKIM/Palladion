@@ -3,11 +3,12 @@
 #pragma once
 
 #include "palladion/curve/flatten.h"
+#include "palladion/render/coverage2d/last_map.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::coverage2d::cpu::fl {
-curve::Affine flushed(const curve::Affine& m);
+LastMap flushed(const LastMap& m);
 curve::Point flushed(curve::Point p);
-void flatten(const scene::Path32&, const curve::Affine&, float tolerance, std::vector<curve::Segment>&,
+void flatten(const scene::Path32&, const LastMap&, float tolerance, std::vector<curve::Segment>&,
              const curve::Bounds& view, std::vector<curve::Point>& buf);
 }  // namespace palladion::render::coverage2d::cpu::fl
