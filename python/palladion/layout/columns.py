@@ -650,6 +650,8 @@ def _where(area) -> str:
 
 
 def _named(label) -> str:
+    if isinstance(label, DecimalNumber) and label.value_tracker is not None:  # its TeX is every digit it can show
+        return "the label " + (f"{label.key!r}" if label.key else "that is a number")
     words = getattr(label, "text", None) or getattr(label, "tex_string", None)
     return f"the label {words!r}" if isinstance(words, str) else f"the label {label!r}"
 

@@ -485,7 +485,9 @@ class DecimalNumber(SingleStringMathTex):
             f"value, and {container} would lay it out (as an item, or inside a group item) as one box over every "
             "character it can show, not the box of the value shown: a layout cannot place it at build. Place it "
             "by the container instead with next_to or move_to, which follow the value (`number.next_to(row, "
-            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); a number "
+            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); in an area of the "
+            "page, place a group, `area.place(VGroup(words, number).arrange(RIGHT))`, which keeps room for the widest "
+            "value of its `value_range`; a number "
             "of one value (`DecimalNumber(3.25)`) is an item like any other")
 
     def _check_layout_item(self, container) -> None:

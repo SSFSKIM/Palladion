@@ -30,6 +30,7 @@ from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import members_now, owner_of, reachable, scene_linear, to_scene
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
+from palladion.theme.constants import DL, UR
 
 from . import breaking, measure
 
@@ -75,6 +76,9 @@ class _Done(NamedTuple):
 
 
 def label(mob) -> str:
+    if _is_live(mob):  # its source is every character it can show
+        key = getattr(mob, "key", None)
+        return type(mob).__name__ + (f" {key!r}" if key is not None else " that follows a value")
     source = (getattr(mob, "text", None) or getattr(mob, "tex_string", None)) if isinstance(mob, Typeset) else None
     if source is None:
         key = getattr(mob, "key", None)
@@ -227,7 +231,8 @@ class _Type:
     def _whole(self) -> _Setting:
         """Unbroken, or as its author broke it."""
         if not self.plain:
-            return _Setting(None, float(self.mob.width), float(self.mob.height))
+            x0, y0, x1, y1 = _kept_room(self.mob)
+            return _Setting(None, x1 - x0, y1 - y0)
         x0, y0, x1, y1 = self.mob.ink_box()
         return _Setting(None, (x1 - x0) * self.scale, (y1 - y0) * self.scale)
 
@@ -324,7 +329,7 @@ class _One:
     typed, nudge = True, 0.0
 
     def __init__(self, mob, area, undo, breaks):
-        self.type, self.area, self.name = _Type(mob, undo, breaks), area, label(mob)
+        self.type, self.area, self.name = _Type(mob, undo, breaks), area, label(mob) + _at_widest(mob)
         self._chosen: dict[float, _Setting] = {}
 
     def lacks(self, scale: float) -> str | None:
@@ -343,10 +348,11 @@ class _Drawing:
     typed, nudge = True, 0.0
 
     def __init__(self, mob, area, undo):
-        self.mob, self.area, self.name = mob, area, label(mob)
+        self.mob, self.area, self.name = mob, area, label(mob) + _at_widest(mob)
         undo.append(partial(_scale_to, mob, mob.__dict__.get("_area_scale", 1.0)))
         _scale_to(mob, 1.0)
-        self.size = float(mob.width), float(mob.height)
+        x0, y0, x1, y1 = _kept_room(mob)
+        self.size = x1 - x0, y1 - y0
 
     def lacks(self, scale: float) -> str | None:
         return _over(self.size[0] * scale, self.size[1] * scale, self.area.width, self.area.height)
@@ -556,6 +562,80 @@ def _against(area, side, mob) -> np.ndarray:
                      (area.y0 + area.y1 + side[1] * area.height) / 2 - at[1], 0.0])
 
 
+# -- numbers that follow a value -------------------------------------------------------------
+def _is_live(mob) -> bool:
+    from palladion.tex.numbers import DecimalNumber
+
+    return isinstance(mob, DecimalNumber) and mob.value_tracker is not None
+
+
+def _live_numbers(mob) -> list:
+    """The numbers in `mob` that change and say how far (`value_range`)."""
+    return [h for h in mob.get_family() if _is_live(h) and h.value_range is not None]
+
+
+def _at_widest(mob) -> str:
+    return " at its widest" if _live_numbers(mob) else ""
+
+
+def _box(mob) -> np.ndarray:
+    return np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
+
+
+def _grown(number) -> np.ndarray:
+    """The box of the widest value a number can show: it grows away from the edge it keeps."""
+    from .columns import _growth
+
+    box, edge = _box(number), number.edge_to_fix
+    for k in (0, 1):
+        more = _growth(number, k)
+        before = 0.0 if edge[k] < 0 else 1.0 if edge[k] > 0 else 0.5
+        box[k] -= before * more
+        box[k + 2] += (1.0 - before) * more
+    return box
+
+
+def _kept_room(mob) -> np.ndarray:
+    """The box `mob` needs, left, bottom, right, top: as it stands, with every number in it as
+    wide as its range lets it be."""
+    grown = [_grown(n) for n in _live_numbers(mob)]
+    if not grown:
+        return _box(mob)
+    boxes = np.array([_box(mob), *grown])
+    return np.concatenate([boxes[:, :2].min(axis=0), boxes[:, 2:].max(axis=0)])
+
+
+def _check_numbers(mob, site) -> None:
+    """Refuses a number that would grow over what stands beside it in `mob`, and says of one
+    that gives no range that no room is kept for it."""
+    from .ink import pieces
+
+    if not any(_is_live(h) for h in mob.get_family()):
+        return
+    parts = pieces(mob)
+    for n in parts:
+        if not _is_live(n):
+            continue
+        if n.value_range is None:
+            _warn(site, f"{label(n)} changes, and room is kept only for the value it starts at: say how far it goes, "
+                        "P.DecimalNumber(value, value_range=(low, high))")
+            continue
+        now, most = _box(n), _grown(n)
+        for other in parts:
+            if other is n:
+                continue
+            box = _grown(other) if _is_live(other) and other.value_range is not None else _box(other)
+            if _overlap(most, box) and not _overlap(now, _box(other)):
+                raise ValueError(
+                    f"place({label(mob)}): {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
+                    f"within its value_range={n.value_range}, over {label(other)} beside it. Put the number last in the "
+                    "row, give its unit as unit=, keep its other edge (edge_to_fix=P.RIGHT), or leave more room between")
+
+
+def _overlap(a, b) -> bool:
+    return bool(np.all(np.minimum(a[2:], b[2:]) - np.maximum(a[:2], b[:2]) > _SLACK))
+
+
 # -- the placement -------------------------------------------------------------------------
 def place(area, mob, align, breaks):
     """`Area.place`."""
@@ -583,6 +663,7 @@ def place(area, mob, align, breaks):
                          "equation itself")
     _guard_edit(mob)
     site = call_site()
+    _check_numbers(mob, site)
     undo: list = []  # what puts back the placement before this one, if this one is refused
     try:
         if isinstance(mob, Typeset):
@@ -602,6 +683,12 @@ def place(area, mob, align, breaks):
         _ANY[0] = True
         mob._area_misfit = misfit
     mob.shift(_against(area, side, mob) + nudge)
+    if _live_numbers(mob):  # in from the edge its widest value would pass
+        box = _kept_room(mob)
+        edges = np.array([area.x0, area.y0, area.x1, area.y1])
+        room = edges[2:] - edges[:2] - (box[2:] - box[:2])
+        inside = np.where(box[:2] < edges[:2], edges[:2] - box[:2], np.minimum(edges[2:] - box[2:], 0.0))
+        mob.shift(np.array([*np.where(room >= -_SLACK, inside, 0.0), 0.0]))
     return mob
 
 

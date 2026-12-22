@@ -343,7 +343,7 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
         places = _places(line, half, curves[i].reach + buff)
         ok = np.ones(len(places.at), dtype=bool)
         if wish.side is not None:
-            ok &= places.out @ np.asarray(wish.side, dtype=float) > .5
+            ok &= places.out @ np.asarray(wish.side, dtype=float)[:2] > .5
         if wish.at is not None and len(places.at):
             goal = _asked(line, wish.at, half[1] * 2)
             if goal is None:
@@ -379,7 +379,7 @@ def _together(clear, apart, lines, halves, wishes) -> tuple:
                 if wish.at is not None:
                     goal = _asked(line, wish.at, half[1] * 2)
                 costs.append(.5 * np.abs(places.along - goal) + 1. * (1. - np.minimum(near, OPEN) / OPEN)
-                             + (0. if wish.side is not None else .3 * np.abs(places.above - above))
+                             + (0. if wish.side is not None else .5 * np.abs(places.above - above))
                              + 5. * places.extra + .4 * rank + (.05 if above < 0 else 0.))
             got, deepest = _least(costs, apart, None if best is None else best[0])
             if got is not None:
