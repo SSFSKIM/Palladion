@@ -144,12 +144,22 @@ private:
 struct LoopEncoderSinkOptions {
     std::string output;                         // the file the sink writes alone ...
     std::string ffmpeg = pinnedTool("ffmpeg");
-    std::shared_ptr<LoopFile> file;             // ... or the one it writes `segment` of
+    std::shared_ptr<LoopFile> file;             // ... or the one it writes `segment` of; neither: `bytes` alone
     uint32_t segment = 0;
-    // Where set: also the stream's own bytes as they are written, a picture at a time, on the collecting thread. They are
-    // good once finish() returned the job's length and failure() is empty, whatever becomes of the file.
-    std::function<void(std::span<const uint8_t>)> bytes;
+    // The job's frames in parts, by their lengths, one after another with no gap between them in the encoder: each decodes
+    // alone, from a key frame with the parameter sets, so parts of any jobs of equal streamSettings() join. A run of equal
+    // frames across a cut is encoded again after it. A part's bytes can differ a little with what came before it: NVENC's
+    // motion search remembers. Empty: one part of any length.
+    std::vector<uint32_t> parts;
+    // The stream's bytes as they are written, a picture at a time with its part, HEVC in Annex B; and each part of `parts`
+    // once its last picture was: it is then good, whatever comes after it. Both on the collecting thread. Without `parts`
+    // the bytes are good once finish() returned the job's length and failure() is empty.
+    std::function<void(uint32_t part, std::span<const uint8_t>)> bytes;
+    std::function<void(uint32_t part)> written;
 };
+// Every option that shapes the stream, the size and the rate left out, as one line: streams of equal settings join. It names
+// the encoder too, and changes when what the writer makes of the same pictures does.
+std::string streamSettings(const LoopEncoderOptions&);
 // The stream starts with a key frame and refers to nothing before it. Null, with the reason in *error, when the encoder
 // serves another sink or did not open, NVENC itself failed in an earlier stream (the encoder is then to be made anew), or ffmpeg cannot be
 // started. A job that was stopped, or a file that could not be written, leaves the encoder usable.

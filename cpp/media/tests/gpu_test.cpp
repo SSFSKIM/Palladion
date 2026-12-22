@@ -822,7 +822,7 @@ TEST_F(Encode, TheLoopsSinksWriteSegmentsOfOneFile) {
         ASSERT_TRUE(one.sink.file) << why;
         std::vector<uint8_t> kept;
         two.sink.segment = 1;
-        two.sink.bytes = [&](std::span<const uint8_t> b) { kept.insert(kept.end(), b.begin(), b.end()); };
+        two.sink.bytes = [&](uint32_t, std::span<const uint8_t> b) { kept.insert(kept.end(), b.begin(), b.end()); };
         EXPECT_EQ(two.run(second, "", loopfeed::Fault::None, &failure), kFrames - cut);  // whole before the first begins
         EXPECT_EQ(failure, "");
         EXPECT_FALSE(one.sink.file->finished());
@@ -875,6 +875,88 @@ TEST_F(Encode, TheLoopsSinksWriteSegmentsOfOneFile) {
         EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
         EXPECT_NE(failure.find("another size or rate"), std::string::npos) << failure;
     }
+}
+
+// A job's stream in parts, with no file. Each part told of is whole and decodes alone, to the pictures it has in the joined
+// file. The frames include a run over two cuts and one that ends at a cut.
+TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    const std::vector<uint32_t> counts{3, 1, 100, 1, 1, 5, 1, 2, 70, 1}, parts{4, 60, 40, 7, 74};
+    for (const bool repeats : {true, false}) {
+        SCOPED_TRACE(repeats);
+        loopfeed::Feeder feeder(kHardware, 4, g.validation, repeats);
+        ASSERT_EQ(feeder.why(), "");
+        std::string failure;
+        std::vector<std::vector<uint8_t>> got(parts.size());
+        std::vector<uint32_t> written;
+        feeder.sink.parts = parts;
+        feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+            EXPECT_EQ(part, written.size()) << "bytes of another part than the one being written";
+            got.at(part).insert(got.at(part).end(), b.begin(), b.end());
+        };
+        feeder.sink.written = [&](uint32_t part) { written.push_back(part); };
+        const auto pictures = std::span(nv12).first(counts.size() * size);
+        EXPECT_EQ(feeder.run(pictures, "", loopfeed::Fault::None, &failure, counts), 185u);
+        EXPECT_EQ(failure, "");
+        EXPECT_EQ(written, (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+        if (repeats) EXPECT_EQ(feeder.stats().coded, counts.size() + 1) << "one more for the cut inside a run";
+
+        std::string why;
+        const auto join = [&](std::span<const std::vector<uint8_t>> streams) {
+            const std::string file = g.out + "/loop-parts.mp4";
+            const auto joined = LoopFile::create(pinnedTool("ffmpeg"), kHardware, file, uint32_t(streams.size()), &why);
+            if (!joined) return std::vector<ref::YuvFrame>{};
+            for (uint32_t i = 0; i < streams.size(); ++i) joined->write(i, streams[i]), joined->end(i, "");
+            EXPECT_TRUE(joined->finished()) << joined->failure();
+            return decode(file);
+        };
+        const auto all = join(got);
+        ASSERT_EQ(all.size(), 185u) << why;
+        std::vector<ref::YuvFrame> firsts;
+        uint32_t at = 0;
+        for (uint32_t n : counts) firsts.push_back(all[at]), at += n;
+        const Judged j = judge({sources().begin(), sources().begin() + long(counts.size())}, firsts, "decode");
+        EXPECT_TRUE(j.pass) << j.summary();
+        at = 0;
+        for (uint32_t i = 0; i < parts.size(); ++i) {
+            const auto alone = join(std::span(got).subspan(i, 1));
+            ASSERT_EQ(alone.size(), parts[i]);
+            for (uint32_t k = 0; k < parts[i]; ++k) {
+                const ref::YuvFrame &x = alone[k], &y = all[at + k];
+                ASSERT_TRUE(x.y == y.y && x.u == y.u && x.v == y.v) << "part " << i << ", its frame " << k;
+            }
+            at += parts[i];
+        }
+
+        // Stopped inside the third part, and given more than the parts hold: what was told of stays good.
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(over);
+            std::vector<std::vector<uint8_t>> some(parts.size());
+            written.clear();
+            feeder.sink = {};
+            feeder.sink.parts = over ? std::vector<uint32_t>{4, 60} : parts;
+            feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+                some.at(part).insert(some.at(part).end(), b.begin(), b.end());
+            };
+            feeder.sink.written = [&](uint32_t part) { written.push_back(part); };
+            const std::vector<uint32_t> fewer{3, 1, over ? 60u : 70u, 1};
+            feeder.run(pictures.first((over ? 4 : 3) * size), "", loopfeed::Fault::None, &failure, fewer);
+            if (over) EXPECT_NE(failure.find("runs past the last part's end, 64"), std::string::npos) << failure;
+            else EXPECT_EQ(failure, "");
+            EXPECT_GE(written.size(), over ? 1u : 2u);
+            for (uint32_t i : written) EXPECT_TRUE(some[i] == got[i]) << "part " << i;
+        }
+    }
+    LoopEncoderOptions a;
+    a.format = kHardware;
+    LoopEncoderOptions b = a;
+    EXPECT_EQ(streamSettings(a), streamSettings(b));
+    b.keyframeInterval = 2 * kHardware.rate.num / kHardware.rate.den;
+    EXPECT_EQ(streamSettings(a), streamSettings(b)) << "the default, said";
+    b.qp = 21;
+    EXPECT_NE(streamSettings(a), streamSettings(b));
 }
 
 // A job stopped before its first picture has no file, and leaves the session to the next one.

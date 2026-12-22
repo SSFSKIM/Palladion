@@ -16,6 +16,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <numeric>
 #include <span>
 #include <thread>
 #include <utility>
@@ -43,6 +44,11 @@ constexpr auto kDrainBound = std::chrono::seconds(10);
 
 // The most pictures from one the encoder keeps to the next it makes, just under what the writer can number (2^15).
 constexpr uint32_t kReach = 32000;
+
+// Frames between key frames.
+uint32_t keyInterval(const LoopEncoderOptions& o) {
+    return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
+}
 
 // CUDA on the layer's card: the driver's functions and one context.
 class Cuda {
@@ -311,7 +317,7 @@ private:
                                  fl_.nvEncGetEncodePresetConfigEx(enc_, codec, preset, tuning, &config_));
             !why.empty())
             return why;
-        const uint32_t gop = interval = o_.keyframeInterval ? o_.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
+        const uint32_t gop = interval = keyInterval(o_);
         NV_ENC_CONFIG& c = config_.presetCfg;
         c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = gop;
@@ -430,9 +436,9 @@ private:
 class NvencLoopSink final : public LoopEncoderSink {
 public:
     NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::shared_ptr<LoopFile> file, const LoopEncoderSinkOptions& o)
-        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), tap_(o.bytes),
+        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts),
+          tap_(o.bytes), written_(o.written), partEnd_(parts_.empty() ? UINT32_MAX : parts_[0]),
           repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
-        repeats_.beginPart();
         collector_ = std::thread([this] { collect(); });
     }
     ~NvencLoopSink() override { finish(); }
@@ -461,6 +467,8 @@ public:
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
                            " came with a surface its frame did not write (does its graph have an engine.out.surface root?)";
+            else if (!parts_.empty() && o.count > total_ - next_)
+                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(total_);
             next_ += o.count;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
@@ -468,13 +476,16 @@ public:
         const uint32_t index = uint32_t(o.surface);
         if (why.empty() && !coded_) why = begin();
         if (!why.empty()) return release(index);  // before anything the session's opening writes is read
-        // One picture with its repeats; more only for a run past the writer's reach, or without repeats.
+        // One picture with its repeats; more only for a run over a cut or past the writer's reach, or without repeats.
         const uint32_t most = encoder_->repeats() ? kReach : 1;
-        for (uint32_t at = 0; why.empty() && at < o.count; at += most) {
-            const Queued q{index, std::min(o.count - at, most), at + most >= o.count};
-            if (at && !collected()) break;  // the slot has one bitstream buffer
+        for (uint32_t at = 0, n = 0; why.empty() && at < o.count; at += n) {
             const uint32_t first = o.position + at;
-            const bool key = !coded_ || first - key_ >= encoder_->interval || first + q.count - last_ > kReach;
+            const bool cut = first == partEnd_;
+            if (cut) partEnd_ += parts_[++part_];
+            n = std::min({o.count - at, most, partEnd_ - first});
+            const Queued q{index, n, at + n == o.count, first + n == partEnd_};
+            if (at && !collected()) break;  // the slot has one bitstream buffer
+            const bool key = !coded_ || cut || first - key_ >= encoder_->interval || first + q.count - last_ > kReach;
             const auto t = Clock::now();
             const uint64_t cpu = threadCpu();
             why = encoder_->submit(encoder_->slots[index], first, key);
@@ -513,11 +524,11 @@ public:
             work_.notify_one();
         }
         if (collector_.joinable()) collector_.join();  // everything queued is collected first
-        file_->end(segment_, failure());
+        if (file_) file_->end(segment_, failure());
         std::lock_guard l(m_);
         // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure. A shared
         // file's failure is the caller's to ask for: this stream may be good.
-        if (!shared_ && next_ && failure_.empty()) failure_ = file_->failure();
+        if (file_ && !shared_ && next_ && failure_.empty()) failure_ = file_->failure();
         finished_ = true;
         encoder_->end(encoderFailed_);
         return uint32_t(stats_.frames);
@@ -536,6 +547,7 @@ private:
     struct Queued {
         uint32_t index = 0, count = 1;  // the slot, and the frames its picture stands for
         bool last = true;               // the surface goes back once this picture's bitstream is here
+        bool ends = false;              // its part
     };
 
     // Before the first picture: the session may still be opening. Empty, or why it is none.
@@ -565,6 +577,7 @@ private:
     // collects what is queued, so that every surface comes back, and writes nothing more.
     void collect() {
         std::vector<uint8_t> bytes;
+        bool open = false;  // the writer's part
         for (;;) {
             Queued q;
             {
@@ -575,7 +588,7 @@ private:
                 else q.count = 0;
             }
             if (!q.count) {  // the last run's repeats
-                const bool ok = !encoder_->repeats() || repeats_.endPart();
+                const bool ok = !open || repeats_.endPart();
                 std::lock_guard l(m_);
                 if (!ok) fail();
                 break;
@@ -602,7 +615,18 @@ private:
             t = Clock::now();
             // Without repeats the encoder's own bytes, which the writer might refuse.
             const std::span<const uint8_t> whole = bytes;
-            const bool ok = encoder_->repeats() ? repeats_.frame(bytes, q.count - 1) : putOut({{&whole, 1}, bytes.size()});
+            bool ok = true;
+            if (encoder_->repeats()) {
+                if (!std::exchange(open, true)) ok = repeats_.beginPart();
+                ok = ok && repeats_.frame(bytes, q.count - 1);
+                if (ok && q.ends) ok = repeats_.endPart(), open = false;
+            } else {
+                ok = putOut({{&whole, 1}, bytes.size()});
+            }
+            if (ok && q.ends) {
+                if (written_) written_(writing_);
+                ++writing_;
+            }
             std::lock_guard l(m_);
             stats_.writeNs += since(t);
             if (!ok) fail();
@@ -616,8 +640,8 @@ private:
         std::vector<uint8_t> bytes;
         bytes.reserve(unit.bytes);
         unit.appendTo(bytes);
-        if (tap_) tap_(bytes);
-        const bool ok = file_->write(segment_, std::move(bytes));
+        if (tap_) tap_(writing_, bytes);
+        const bool ok = !file_ || file_->write(segment_, std::move(bytes));
         std::lock_guard l(m_);
         if (ok) ++stats_.frames, stats_.bitstreamBytes += unit.bytes;
         else if (failure_.empty()) failure_ = file_->failure();
@@ -646,13 +670,18 @@ private:
     const std::shared_ptr<LoopFile> file_;
     const bool shared_;
     const uint32_t segment_;
-    const std::function<void(std::span<const uint8_t>)> tap_;
+    const std::vector<uint32_t> parts_;
+    const uint32_t total_ = std::accumulate(parts_.begin(), parts_.end(), 0u);
+    const std::function<void(uint32_t, std::span<const uint8_t>)> tap_;
+    const std::function<void(uint32_t)> written_;
     mutable std::mutex m_;
     std::condition_variable work_, freed_;
     std::function<void(std::uint32_t)> wake_;
     std::deque<Queued> queue_;  // pictures with the encoder, oldest first
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
+    uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
+    uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     uint64_t slotsBefore_ = 0;     // the committer's own
     bool coded_ = false;           // the committer's own: a picture was submitted
     HevcRepeats repeats_;          // the collecting thread's
@@ -664,6 +693,11 @@ private:
 };
 
 }  // namespace
+
+std::string streamSettings(const LoopEncoderOptions& o) {
+    return "loop/1 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
+           (o.repeats ? " repeats" : " every");
+}
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {
     const gpu::ExportFacts facts = gpu::exportFacts(d);
@@ -688,9 +722,14 @@ std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncod
     auto e = std::static_pointer_cast<NvencLoopEncoder>(std::move(encoder));
     std::string why = e ? e->begin() : "no encoder";
     if (why.empty()) {
-        const auto file = o.file ? o.file : LoopFile::create(o.ffmpeg, e->format(), o.output, 1, &why);
-        if (file && (why = file->claim(o.segment, e->format())).empty())
-            return std::make_shared<NvencLoopSink>(std::move(e), file, o);
+        const bool none = !o.file && o.output.empty();
+        if (none && !o.bytes) why = "neither a file nor `bytes` takes the stream";
+        for (const uint32_t n : o.parts)
+            if (!n) why = "a part has no frames";
+        std::shared_ptr<LoopFile> file = o.file;
+        if (why.empty() && !file && !none) file = LoopFile::create(o.ffmpeg, e->format(), o.output, 1, &why);
+        if (why.empty() && file) why = file->claim(o.segment, e->format());
+        if (why.empty()) return std::make_shared<NvencLoopSink>(std::move(e), std::move(file), o);
         e->end(false);
     }
     if (error) *error = why;
