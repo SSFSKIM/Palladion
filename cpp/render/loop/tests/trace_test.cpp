@@ -16,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <future>
 #include <map>
 #include <mutex>
 #include <optional>
