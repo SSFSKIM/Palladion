@@ -120,3 +120,28 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/movie.py build/movi
 What limits a file: a busy encoder with a raw rate well above it is the encoder. A busy
 GPU is the GPU. Neither busy, with one daemon thread on a CPU for most of the wall time
 (`busiest_ran_ns`, not `ran_ns`, which adds up every thread of that name), is that thread.
+
+## The new core's file
+
+The new core is not in the daemon yet, so `movie.py` cannot run it. `encoded.py` compares the
+two renderers' own programs instead: a warm process, `preview` frames, and each renderer's own
+NVENC sink at the same settings. Linux only.
+
+```sh
+cmake --build --preset release --target pld-source-legacy pld-source-2d palladion palladiond pld-ir \
+  ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}
+python3 -u cpp/render/source/tests/encoded.py build/encoded-check --verify-only --size 1920x1080 --frames 120
+tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/encoded
+```
+
+- `reuse` is today's renderer as it ships: a held frame is not drawn, but it is encoded again.
+  `--draw` adds a row that draws every frame, as the new core does.
+- `fps` runs from the first frame asked for to the closed file. `fps_with_session` adds opening
+  and closing the encoder. Today's sink opens and closes a session with every file, and part of
+  its closing lies inside `fps`; the new core keeps one session open over many files. The second
+  figure is the fair one for a single video, the first for a run of them.
+- A validated file of each row comes first. It must hold every picture and carry the same stream
+  properties as today's, and no decoded picture may be further than 35 dB from today's. Every
+  timed file must equal its row's validated file byte for byte, and is then deleted.
+- `submit_ms_per_frame` and `submit_cpu_ms_per_frame` are the new core's stream thread handing
+  pictures to the encoder. `most_queued` near 16 says the encoder set the pace.

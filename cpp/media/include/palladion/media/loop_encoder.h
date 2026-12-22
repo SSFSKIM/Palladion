@@ -51,8 +51,10 @@ struct LoopEncoderStats {
     uint64_t frames = 0;          // pictures written
     uint64_t bitstreamBytes = 0;
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
+    uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
     uint64_t waitNs = 0;          // the collecting thread, waiting for the encoder
     uint64_t writeNs = 0;         // the collecting thread, writing to the muxer (its back-pressure included)
+    uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
     uint32_t mostQueued = 0;      // pictures the encoder held at once
 };
 

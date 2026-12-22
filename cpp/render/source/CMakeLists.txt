@@ -17,6 +17,9 @@ target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_loop_engine pl
 add_executable(pld-source-2d tests/video_2d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_loop_engine pld_loop_outputs
   pld_loop_sinks pld_overlay2d pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})
+# cpp/media comes later, and has an encoder for the loop on Linux only.
+target_link_libraries(pld-source-2d PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
+target_compile_definitions(pld-source-2d PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.

@@ -18,6 +18,7 @@
 #include <thread>
 #include <utility>
 
+#include <time.h>
 #include <unistd.h>
 
 namespace palladion::media {
@@ -27,6 +28,12 @@ namespace {
 using Clock = std::chrono::steady_clock;
 uint64_t since(Clock::time_point t) {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t).count());
+}
+
+uint64_t threadCpu() {
+    timespec t{};
+    ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return uint64_t(t.tv_sec) * 1'000'000'000 + uint64_t(t.tv_nsec);
 }
 
 // The drain's bound: a session that returns nothing for this long has stopped.
@@ -340,9 +347,11 @@ public:
         const uint32_t index = uint32_t(o.surface);
         if (why.empty()) {
             const auto t = Clock::now();
+            const uint64_t cpu = threadCpu();
             why = encoder_->submit(encoder_->slots[index], o.position);
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
+            stats_.submitCpuNs += threadCpu() - cpu;
             if (why.empty()) {
                 queue_.push_back(index);
                 stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
@@ -396,7 +405,10 @@ private:
             {
                 std::unique_lock l(m_);
                 work_.wait(l, [&] { return !queue_.empty() || finishing_; });
-                if (queue_.empty()) return;
+                if (queue_.empty()) {
+                    stats_.collectCpuNs = threadCpu();
+                    return;
+                }
                 index = queue_.front();
             }
             auto t = Clock::now();
