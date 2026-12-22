@@ -216,7 +216,7 @@ LoopRequest::Making LoopRequest::make() {
     lap("formulas");
   }
   out.engine.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
-  out.window = loop::defaultWindow(out.engine.poolThreads, 1);
+  out.window = window();
   out.engine.onLoadGuard = [name = std::string(job)](bool held, double load) {
     std::fprintf(stderr, held ? "palladiond: %s waits: the host's load is %.1f, above PALLADION_LOAD_CEILING=%s\n"
                               : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
@@ -224,6 +224,8 @@ LoopRequest::Making LoopRequest::make() {
   };
   return out;
 }
+
+std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::PackageSource> from,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {

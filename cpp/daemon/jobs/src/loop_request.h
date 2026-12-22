@@ -82,6 +82,8 @@ class LoopRequest {
     render::loop::EngineOptions engine;
   };
   Making make();
+  // A stream's window in the engine: this machine's.
+  static std::uint32_t window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::source::PackageSource>,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;

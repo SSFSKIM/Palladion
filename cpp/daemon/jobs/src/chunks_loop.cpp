@@ -77,6 +77,10 @@ class LoopChunks final : public ChunkPath {
     m_.device = by_.device;
     m_.shutter = by_.shutter;
     by_.warm();  // a plan's, beside the frames' keys
+#ifdef PLD_LOOP_ENCODER
+    std::string later;  // the first draw asks again, and says why there is none
+    if (a.sink == "hardware") open_encoder(&later);  // its sessions open beside the plan, too
+#endif
   }
 
   const ChunkMaker& maker() const override { return m_; }
@@ -103,14 +107,35 @@ class LoopChunks final : public ChunkPath {
     // Opens beside the plan: most of what a first session costs.
     if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, &why);
     if (!g_.host) throw JobError(std::string(a_.job) + ": no hardware sink on this device: " + why);
-    media::LoopEncoderOptions o;
-    o.format = m_.format;
-    return media::streamSettings(o);
+    return media::streamSettings(session());
 #else
     throw JobError(std::string(a_.job) + ": the frame loop has no hardware encoder on this platform yet; --sink readback "
                    "makes a lossless video");
 #endif
   }
+#ifdef PLD_LOOP_ENCODER
+  // The one the daemon keeps. Strips pay there: their sessions, opened once, serve every video that follows.
+  media::LoopEncoderOptions session() const {
+    constexpr std::uint32_t kEncoderDepth = 16;  // what the encoder may hold beside the job's window
+    constexpr std::uint32_t kStripsRing = 32;    // the least with which every host's strips are chosen alike
+    media::LoopEncoderOptions o;
+    o.format = m_.format;
+    o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
+    o.strips = true;  // of a 4K picture; a smaller one stays whole
+    o.host = g_.host;
+    return o;
+  }
+  bool open_encoder(std::string* why) {
+    const media::LoopEncoderOptions o = session();
+    const auto same = [&](const media::VideoFormat& f) {
+      return f.width == o.format.width && f.height == o.format.height && f.rate.num == o.format.rate.num &&
+             f.rate.den == o.format.rate.den;
+    };
+    if (g_.encoder && !(same(g_.encoder->format()) && g_.encoder->ring() == o.ring)) g_.encoder.reset();
+    if (!g_.encoder) g_.encoder = media::createLoopEncoder(*g_.device, o, why);
+    return g_.encoder != nullptr;
+  }
+#endif
   // The loop's command line is the present sink's (cpp/media's readback_args.h), and so is its name.
   std::string readback_stream() const {
     media::ReadbackSinkOptions o;
@@ -129,7 +154,8 @@ class LoopChunks final : public ChunkPath {
       }
   }
 
-  std::shared_ptr<source::PackageSource> source_of(const LoopRequest::Making& by, std::span<ChunkFile> files, graph::OutputKind kind) {
+  std::shared_ptr<source::PackageSource> source_of(const LoopRequest::Making& by, std::span<ChunkFile> files,
+                                                   graph::OutputKind kind, source::Rows rows = source::Rows::None) {
     std::vector<std::int64_t> frames;
     std::vector<ir::Hash> keys;
     for (const ChunkFile& f : files) {
@@ -138,7 +164,7 @@ class LoopChunks final : public ChunkPath {
     }
     auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(frames), by.registry, by.preset, by.store,
                                                      graph::TodayRoots{{kind}, false, false}, source::ViewBounds::Whole,
-                                                     source::Positions::Runs, keys);
+                                                     source::Positions::Runs, keys, rows);
     tell_sources(*s, files);
     return s;
   }
@@ -184,19 +210,8 @@ class LoopChunks final : public ChunkPath {
   // One job and one stream for the whole request, its chunks the stream's parts: a run of equal frames over a cut is drawn
   // once, and no session is opened between two chunks. How many files were made.
   std::size_t hardware(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
-    constexpr std::uint32_t kEncoderDepth = 16;  // what the encoder may hold beside the job's window
     std::string why;
-    media::LoopEncoderOptions session;
-    session.format = m_.format;
-    session.ring = by.window + kEncoderDepth;
-    session.host = g_.host;
-    const auto same = [&](const media::VideoFormat& f) {
-      return f.width == session.format.width && f.height == session.format.height && f.rate.num == session.format.rate.num &&
-             f.rate.den == session.format.rate.den;
-    };
-    if (g_.encoder && !(same(g_.encoder->format()) && g_.encoder->ring() == session.ring)) g_.encoder.reset();
-    if (!g_.encoder) g_.encoder = media::createLoopEncoder(*g_.device, session, &why);
-    if (!g_.encoder) throw JobError("no hardware sink on this device: " + why);
+    if (!open_encoder(&why)) throw JobError("no hardware sink on this device: " + why);
 
     PartFiles parts(order.files);  // before the sink, which calls it until it has finished
     media::LoopEncoderSinkOptions o;
@@ -216,7 +231,8 @@ class LoopChunks final : public ChunkPath {
       }
       if (const std::string failure = parts.failure(); !failure.empty()) throw JobError(failure);
     };
-    const loop::JobId id = run.add(by_.job_of(by, source_of(by, order.files, graph::OutputKind::Surface), sink));
+    const source::Rows rows = g_.encoder->takesRows() ? source::Rows::Hashed : source::Rows::None;
+    const loop::JobId id = run.add(by_.job_of(by, source_of(by, order.files, graph::OutputKind::Surface, rows), sink));
     bool stopped = false;
     while (!run.engine.wait(id, 10ms)) {
       const std::size_t before = made;
@@ -237,7 +253,11 @@ class LoopChunks final : public ChunkPath {
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(order.files.size()) +
                      " chunks");
     by_.refuse_on_errors();
-    out.bitstream_bytes = sink->stats().bitstreamBytes;
+    const media::LoopEncoderStats stats = sink->stats();
+    if (g_.encoder->takesRows() && !stats.stripsRefused.empty())
+      std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for strips: %s\n", a_.job,
+                   stats.stripsRefused.c_str());
+    out.bitstream_bytes = stats.bitstreamBytes;
     return made;
   }
 #else

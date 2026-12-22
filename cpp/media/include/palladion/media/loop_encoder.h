@@ -98,6 +98,8 @@ public:
     virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
     virtual uint32_t ring() const = 0;
+    // Whether it encodes strips: only then is what is in a picture's rows (Output::rows) worth a source's time.
+    virtual bool takesRows() const = 0;
 };
 // Null, with the reason in *error, where the device hands no surface to an encoder or the ring's do not fit. What the
 // host's encoder refuses is known only at opened(): ask there before choosing between this and another sink. (VideoToolbox
@@ -122,7 +124,7 @@ struct LoopEncoderStats {
     uint64_t inStrips = 0;        // of `coded`, those made of strips
     uint64_t strips = 0;          // the strips encoded for them
     std::string stripsRefused;    // why the strips' sessions could not be had: the stream is one of whole pictures
-    uint64_t stripsOpenNs = 0;    // opening those sessions, on a thread of its own
+    uint64_t stripsOpenNs = 0;    // opening those sessions, behind the first one on the encoder's opening thread
     uint64_t stripsWaitNs = 0;    // the commit that first needed them, waiting
 };
 
