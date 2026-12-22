@@ -173,7 +173,7 @@ TEST(CoverageCompose, EveryPixelAndIdIsTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   EXPECT_EQ(against_cpu(*d, "records", {}, true).all(), 0u);
-  EXPECT_EQ(against_cpu(*d, "finished", {.member = kFinished}, true).all(), 0u);
+  EXPECT_EQ(against_cpu(*d, "finished", {{}, kFinished, {}}, true).all(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
