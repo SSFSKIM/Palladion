@@ -53,11 +53,28 @@ struct Found {
 
 /// Combines `operands`. No operand, or an operation nothing satisfies, gives an empty shape.
 pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
-    let mut paths = Vec::with_capacity(operands.len());
     for r in operands {
         check_path(&r.path)?;
-        paths.push(closed(&r.path));
     }
+    arrange(operands.iter().map(|r| closed(&r.path)).collect(), |winding| {
+        let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(winding(i)));
+        match op {
+            Op::Union => within.any(|x| x),
+            Op::Intersect => within.all(|x| x),
+            Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
+            Op::Xor => within.filter(|&x| x).count() % 2 == 1,
+        }
+    })
+}
+
+/// The region `path`, of finite points, winds more than zero times the way of positive area.
+pub(super) fn positive(path: &BezPath) -> Result<Shape, ShapeError> {
+    arrange(vec![closed(path)], |winding| winding(0) > 0)
+}
+
+/// The region where `inside` holds, given how often each of `paths` winds there (once for a loop of
+/// positive area).
+fn arrange(mut paths: Vec<BezPath>, inside: impl Fn(&dyn Fn(usize) -> i32) -> bool) -> Result<Shape, ShapeError> {
     let bounds = paths.iter().filter(|p| !p.elements().is_empty()).map(|p| p.control_box()).reduce(|a, b| a.union(b));
     let Some(bounds) = bounds else { return Ok(Shape::default()) };
     let extent = bounds.width().max(bounds.height());
@@ -81,21 +98,13 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
     }
     // What the coordinates were rounded to before they came here.
     let far = reach * scale * f64::EPSILON * 64.0;
-    let inside = |winding: &dyn Fn(usize) -> i32| {
-        let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(winding(i)));
-        match op {
-            Op::Union => within.any(|x| x),
-            Op::Intersect => within.all(|x| x),
-            Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
-            Op::Xor => within.filter(|&x| x).count() % 2 == 1,
-        }
-    };
     let crossings: Vec<Crossings> = paths.iter().map(Crossings::of).collect();
     let attempt = |tolerance: f64, turned: bool| {
         guarded(|| {
             let sideways: Vec<BezPath>;
             let swept = if turned {
-                sideways = paths.iter().map(|p| TRANSPOSE * p).collect();
+                // Turned over, a path winds the other way until it is reversed.
+                sideways = paths.iter().map(|p| TRANSPOSE * p.reverse_subpaths()).collect();
                 &sideways
             } else {
                 &paths

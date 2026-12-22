@@ -9,13 +9,17 @@
 //!   back and says nothing (a circle shrunk past its radius has a parallel, and nothing left);
 //! - a join at each corner that opens to this side.
 //!
-//! Each piece winds one way, so all of them together are one non-zero fill in which nothing cancels.
+//! The pieces are not laid out one by one. Taken all the same way round, each winds its own points once
+//! and the others' not at all, and the edges two of them share cancel, so the region's boundary together
+//! with all of them is one curve, the band's far side. It winds a point as often as the region does plus,
+//! growing, or less, shrinking, as often as pieces hold it. Either way the result is what it winds more
+//! than zero times.
 use std::collections::HashMap;
 
-use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathEl, PathSeg, Point, Shape as _, Vec2};
+use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathSeg, Point, Shape as _, Vec2};
 
-use super::boolean::{Op, combine};
-use super::{FillRule, Region, Shape, ShapeError};
+use super::boolean::{Op, combine, positive};
+use super::{Region, Shape, ShapeError};
 
 /// How a corner that opens to the offset's side is filled.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,9 +33,6 @@ pub enum Join {
 
 /// The parallel's error, of the shape's extent: 0.004 px for a shape as wide as a 4K frame.
 const ERROR: f64 = 1e-6;
-/// How far a piece reaches over the boundary to its other side, where it changes nothing, of the extent: a
-/// piece that ended on the boundary would leave shreds along it.
-const LIP: f64 = 1e-5;
 /// A fan turns by no more than the angle with this cosine (0.3 rad).
 const FAN: f64 = 0.955;
 
@@ -52,12 +53,12 @@ pub fn offset(region: &Region, distance: f64, join: Join) -> Result<Shape, Shape
     let error = ERROR * size.width().max(size.height()).max(distance.abs());
     // Outer contours have positive area and holes negative, so the outside is on one hand throughout.
     let hand = -distance.signum();
-    let mut side = Side { d: distance.abs(), hand, join, error, lip: distance.abs().min(LIP / ERROR * error), tips: Tips::default(), out: BezPath::new() };
+    let mut side = Side { d: distance.abs(), hand, join, error, tips: Tips::default(), far: BezPath::new(), more: BezPath::new() };
     for contour in &solid.contours {
         side.contour(&contour.path);
     }
-    let band = Region::new(side.out, FillRule::NonZero);
-    let mut shape = combine(if distance > 0.0 { Op::Union } else { Op::Subtract }, &[solid.region(), band])?;
+    side.far.extend(side.more);
+    let mut shape = positive(&side.far)?;
     // What is as small as the error is the error's: where a circle shrinks to its centre, say.
     shape.drop_small(4.0 * error);
     Ok(shape)
@@ -69,12 +70,14 @@ struct Side {
     hand: f64,
     join: Join,
     error: f64,
-    lip: f64,
     tips: Tips,
-    out: BezPath,
+    /// The band's far side.
+    far: BezPath,
+    /// Pieces of their own.
+    more: BezPath,
 }
 
-/// The points at the pieces' far ends, those within the error of each other made one. All the normals of a
+/// The far side's points where pieces meet, those within the error of each other made one. All the normals of a
 /// circle meet at its centre, to rounding, and there the pieces would cross each other in every way.
 #[derive(Default)]
 struct Tips(HashMap<(i64, i64), Point>);
@@ -102,10 +105,16 @@ impl Side {
     fn contour(&mut self, path: &BezPath) {
         let stretches: Vec<Stretch> = path.segments().flat_map(|s| self.stretches(s)).collect();
         for (i, s) in stretches.iter().enumerate() {
-            if s.folded { self.fans(s.curve, 0) } else { self.strips(s.curve, s.line, 0) }
+            if i == 0 {
+                let m = self.normal(s.from);
+                let start = self.tip(s.curve.p0, m, if s.folded { self.radius(&s.curve, 0.0) } else { self.d });
+                self.far.move_to(start);
+            }
+            if s.folded { self.fans(s.curve, 0) } else { self.strip(s) }
             let next = &stretches[(i + 1) % stretches.len()];
             self.corner(s.curve.p3, s.to, next.from);
         }
+        self.far.close_path();
     }
 
     fn normal(&self, tangent: Vec2) -> Vec2 {
@@ -190,53 +199,38 @@ impl Side {
         out
     }
 
-    /// The side of a piece along the boundary, from a new path's start: `c`, moved over by the lip.
-    fn near_side(&self, c: &CubicBez, line: bool, from: Vec2, to: Vec2) -> BezPath {
-        let over = unit(self.normal(from + to)).unwrap_or(Vec2::ZERO) * -self.lip;
-        let mut p = BezPath::new();
-        p.move_to(c.p0);
-        p.line_to(c.p0 + over);
-        if line {
-            p.line_to(c.p3 + over);
-        } else {
-            p.curve_to(c.p1 + over, c.p2 + over, c.p3 + over);
-        }
-        p.line_to(c.p3);
-        p
+    /// How far the band reaches on the normal at `t` of a folded stretch: to the centre of curvature.
+    fn radius(&self, c: &CubicBez, t: f64) -> f64 {
+        let (v, a) = (c.deriv().eval(t).to_vec2(), c.deriv().deriv().eval(t).to_vec2());
+        let (bend, speed) = (self.hand * v.cross(a), v.hypot());
+        if bend > 0.0 { (speed * speed * speed / bend).min(self.d) } else { self.d }
     }
 
-    /// Between a stretch and its parallel, in parts that turn by less than a right angle.
-    fn strips(&mut self, c: CubicBez, line: bool, depth: u32) {
-        let Some((from, to)) = ends(&c) else { return };
-        if !line && depth < 40 && !steady(&c, from + to, 0.6) {
-            let (a, b) = c.subdivide();
-            self.strips(a, false, depth + 1);
-            self.strips(b, false, depth + 1);
-            return;
-        }
-        let (m, n) = (self.normal(from), self.normal(to));
+    /// The far side of a stretch's strip: its parallel.
+    fn strip(&mut self, s: &Stretch) {
+        let (c, m, n) = (s.curve, self.normal(s.from), self.normal(s.to));
         let (a, b) = (self.tip(c.p0, m, self.d), self.tip(c.p3, n, self.d));
-        let mut p = self.near_side(&c, line, from, to);
+        self.far.line_to(a);
+        if s.line {
+            return self.far.line_to(b);
+        }
         // A curve about as far from its centre of curvature has a parallel of almost no size.
         let still = [0.25, 0.5, 0.75].iter().all(|&t| {
             let v = c.deriv().eval(t).to_vec2();
             let q = c.eval(t) + self.normal(v) * (self.d / v.hypot());
             (q - a).hypot() < 2.0 * self.error
         });
-        p.line_to(b);
-        if !line && !still {
-            let mut parallel = BezPath::new();
-            kurbo::offset::offset_cubic(c, self.hand * self.d, self.error, &mut parallel);
-            let mut segs: Vec<PathSeg> = parallel.segments().collect();
-            if let Some(PathSeg::Cubic(c)) = segs.first_mut() { c.p0 = a }
-            if let Some(PathSeg::Cubic(c)) = segs.last_mut() { c.p3 = b }
-            for seg in segs.iter().rev() {
-                p.push(seg.reverse().as_path_el());
-            }
-        } else if a != b {
-            p.line_to(a);
+        if still {
+            return self.far.line_to(b);
         }
-        self.piece(p);
+        let mut parallel = BezPath::new();
+        kurbo::offset::offset_cubic(c, self.hand * self.d, self.error, &mut parallel);
+        let mut segs: Vec<PathSeg> = parallel.segments().collect();
+        if let Some(PathSeg::Cubic(c)) = segs.first_mut() { c.p0 = a }
+        if let Some(PathSeg::Cubic(c)) = segs.last_mut() { c.p3 = b }
+        for seg in &segs {
+            self.far.push(seg.as_path_el());
+        }
     }
 
     /// From a stretch to its centres of curvature. The normals of a short piece all touch the curve of
@@ -250,77 +244,59 @@ impl Side {
             return;
         }
         let (m, n) = (self.normal(from), self.normal(to));
-        let centre = |t: f64, p: Point, n: Vec2| {
-            let (v, a) = (c.deriv().eval(t).to_vec2(), c.deriv().deriv().eval(t).to_vec2());
-            let bend = self.hand * v.cross(a);
-            let speed = v.dot(v).sqrt();
-            let radius = if bend > 0.0 { speed * speed * speed / bend } else { self.d };
-            (p, n, radius.min(self.d))
-        };
-        let (start, end) = (centre(0.0, c.p0, m), centre(1.0, c.p3, n));
-        let reach = start.2.max(end.2) + self.error;
-        let (e, f) = (self.tip(start.0, start.1, start.2), self.tip(end.0, end.1, end.2));
-        let mut fan = self.near_side(&c, false, from, to);
-        fan.line_to(f);
-        if e != f {
-            fan.line_to(e);
-        }
-        self.piece(fan);
+        let (first, last) = (self.radius(&c, 0.0), self.radius(&c, 1.0));
+        let (e, f) = (self.tip(c.p0, m, first), self.tip(c.p3, n, last));
+        self.far.line_to(e);
+        self.far.line_to(f);
         // Where the end normals meet, which is between the centres.
         let across = m.cross(n);
         if e != f && across.abs() > 1e-9 {
             let along = (c.p3 - c.p0).cross(n) / across;
-            if along > 0.0 && along <= reach {
+            if along > 0.0 && along <= first.max(last) + self.error {
                 let x = self.tip(c.p0, m, along);
-                self.piece(polygon_path(&[c.p0, c.p3, x]));
+                self.triangle(c.p0, c.p3, x);
                 if x != e && x != f {
-                    self.piece(polygon_path(&[e, x, f]));
+                    self.triangle(e, x, f);
                 }
             }
         }
     }
 
+    /// From the end of one stretch's far side to the start of the next one's.
     fn corner(&mut self, at: Point, from: Vec2, to: Vec2) {
-        // Only a corner that opens to this side has points nearest to it there. One that turns right back
-        // opens to one side or the other by rounding alone; its join lies ahead of the tip, where it is wanted
-        // on the one side and changes nothing on the other.
+        // Only a corner that opens to this side has points nearest to it there; the far sides beside any other
+        // meet at the corner itself. One that turns right back opens to one side or the other by rounding
+        // alone; its join lies ahead of the tip, where it is wanted on the one side and changes nothing on
+        // the other.
         let (sin, cos) = (from.cross(to), from.dot(to));
         let opens = -self.hand * sin;
-        if opens <= 0.0 && (cos > 0.0 || opens < -1e-9) {
+        if cos > 0.0 && opens.abs() < 1e-7 {
             return;
+        }
+        if opens <= 0.0 && (cos > 0.0 || opens < -1e-9) {
+            return self.far.line_to(at);
         }
         let (m, n) = (self.normal(from), self.normal(to));
         let (a, b) = (self.tip(at, m, self.d), self.tip(at, n, self.d));
         let half_cos2 = 0.5 * (1.0 + cos); // of half the turn
-        // A turn too small to see closes the gap with a line, whatever the join.
-        if cos > 0.0 && opens < 1e-6 {
-            return self.piece(polygon_path(&[at, a, b]));
-        }
+        self.far.line_to(a);
         match self.join {
-            Join::Bevel => self.piece(polygon_path(&[at, a, b])),
             Join::Miter(limit) if half_cos2 > 1e-12 && 1.0 <= limit * limit * half_cos2 => {
-                let tip = at + (m + n) * (self.d / (2.0 * half_cos2));
-                self.piece(polygon_path(&[at, a, tip, b]));
+                self.far.line_to(at + (m + n) * (self.d / (2.0 * half_cos2)));
             }
-            Join::Miter(_) => self.piece(polygon_path(&[at, a, b])),
-            Join::Round => {
-                let mut p = BezPath::new();
-                p.move_to(at);
-                p.line_to(a);
-                arc(&mut p, at, m * self.d, n * self.d, -self.hand, self.d, self.error);
-                if let Some(PathEl::CurveTo(_, _, last)) = p.elements_mut().last_mut() { *last = b }
-                self.piece(p);
-            }
+            Join::Miter(_) | Join::Bevel => {}
+            Join::Round => arc(&mut self.far, at, m * self.d, n * self.d, -self.hand, self.d, self.error),
         }
+        self.far.line_to(b);
     }
 
-    /// Adds a closed piece, wound the positive way.
-    fn piece(&mut self, mut p: BezPath) {
-        p.close_path();
-        if p.area() < 0.0 {
-            p = p.reverse_subpaths();
-        }
-        self.out.extend(p);
+    /// A piece of its own, wound the band's way: with the region growing, against it shrinking.
+    fn triangle(&mut self, a: Point, b: Point, c: Point) {
+        let (b, c) = if (b - a).cross(c - a) * self.hand < 0.0 { (b, c) } else { (c, b) };
+        self.more.move_to(a);
+        self.more.line_to(b);
+        self.more.line_to(c);
+        self.more.close_path();
     }
 }
 
@@ -349,15 +325,6 @@ fn arc(p: &mut BezPath, centre: Point, a: Vec2, b: Vec2, hand: f64, radius: f64,
     let middle = middle * radius;
     arc(p, centre, a, middle, hand, radius, error);
     arc(p, centre, middle, b, hand, radius, error);
-}
-
-fn polygon_path(points: &[Point]) -> BezPath {
-    let mut p = BezPath::new();
-    p.move_to(points[0]);
-    for &q in &points[1..] {
-        p.line_to(q);
-    }
-    p
 }
 
 /// Where `f` is least between its neighbours, from samples at `at` (in order).
