@@ -43,3 +43,13 @@ run = 'python3 cpp/media/tests/worker_check.py --out "$PALLADION_ARTIFACTS"'
 blobs = "ci/blobs/k9.json"
 groups = ["premerge"]
 timeout = 15
+
+[[job]]
+# loop-check: `palladion master` drawn by the frame loop (C12, PALLADION_FRAME_PATH=loop): lossless and finished videos of
+# shapes, meshes and both against the loop's own program and the present renderer, and what it refuses by name.
+name = "loop-check"
+hosts = ["l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 15

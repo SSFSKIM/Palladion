@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from master_check import BIN, FLICKS, TAKES, out_of, tool, write_scene
+from master_check import BIN, FLICKS, LOOP, TAKES, out_of, pictures_env, tool, write_scene
 
 WINDOW = 120  # media::CutRule at 60 fps
 
@@ -181,13 +181,18 @@ def main() -> int:
         small = b.beats("small", [(2000, 130), (2001, 200), (2002, 9)])
         _, listing, _ = b.master(small, scratch / "small.mkv", "--sink", "readback", size="320x180")
         out_of([BIN / "palladion", "render", small, "--preset", a.preset, "--size", "320x180", "--no-cache", "--out",
-                scratch / "raw"], env=env)
+                scratch / "raw"], env=pictures_env(env))
         names = sorted((scratch / "raw/frames").glob("*.rgba"), key=lambda p: int(p.stem))
         raw = b"".join(p.read_bytes() for p in names)
         got = out_of([tool("ffmpeg"), "-v", "error", "-i", scratch / "small.mkv", "-map", "0:v:0", "-f", "rawvideo",
                       "-pix_fmt", "rgba", "-"]).stdout
-        hold(len(listing["chunks"]) > 1 and len(names) == 339 and got == raw,
-             f"the lossless video in {len(listing['chunks'])} chunks is the rendered frames, bit for bit")
+        if LOOP:  # its frames differ a little from the present renderer's; loop_check.py holds them to the loop's own
+            far = np.frombuffer(got, np.uint8).astype(np.int16) - np.frombuffer(raw, np.uint8) if len(got) == len(raw) else [99]
+            hold(len(listing["chunks"]) > 1 and len(names) == 339 and np.sqrt(np.mean(np.square(far, dtype=np.float32))) < 1,
+                 f"the lossless video in {len(listing['chunks'])} chunks is near the present renderer's frames")
+        else:
+            hold(len(listing["chunks"]) > 1 and len(names) == 339 and got == raw,
+                 f"the lossless video in {len(listing['chunks'])} chunks is the rendered frames, bit for bit")
         # Each frame of the hardware chunks against its source: none lost, repeated or moved.
         _, listing, _ = b.master(small, scratch / "small.mp4", size="320x180")
         lossy = out_of([tool("ffmpeg"), "-v", "error", "-i", scratch / "small.mp4", "-map", "0:v:0", "-f", "rawvideo",
@@ -237,15 +242,18 @@ def main() -> int:
         listing = json.loads(Path(f"{out}.json").read_text())
         hold(frame_md5(out) == [h for f in b.files(listing) for h in frame_md5(f)], "and the video is its chunks")
 
-        # A sheet beside a master.
+        # A sheet beside a master. On the frame loop, which has no sheets yet, another video.
         shutil.rmtree(b.store())
         p = subprocess.Popen(b.command(long, out, size="1280x720"), env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         while p.poll() is None and not (epoch.is_dir() and fresh_entries()):
             time.sleep(0.005)
         t = time.perf_counter()
-        out_of([BIN / "palladion", "sheet", small, "--preset", a.preset, "--size", "320x180", "--no-cache", "--out",
-                scratch / "sheet.png"], env=env)
+        if LOOP:
+            b.master(small, scratch / "beside.mkv", "--sink", "readback", "--no-cache", size="320x180")
+        else:
+            out_of([BIN / "palladion", "sheet", small, "--preset", a.preset, "--size", "320x180", "--no-cache", "--out",
+                    scratch / "sheet.png"], env=env)
         waited = time.perf_counter() - t
         still = p.poll() is None
         stdout, stderr = p.communicate()
@@ -254,7 +262,7 @@ def main() -> int:
         measured["sheet_beside_master_seconds"] = waited
         measured["long"] = result["encode"]
         hold(ok and still and result["encode"]["jobs"] >= 2,
-             f"a sheet during a master took {waited:.2f} s; the master went on, {result['encode']['jobs']} jobs in "
+             f"{'another video' if LOOP else 'a sheet'} during a master took {waited:.2f} s; the master went on, {result['encode']['jobs']} jobs in "
              f"{result['encode']['seconds']:.1f} s")
 
         # Two at once, and room for nothing.
@@ -273,7 +281,8 @@ def main() -> int:
         measured.update(wall_seconds=time.perf_counter() - t0, whole=whole["encode"], failed=failed)
         (a.out / "chunk-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
+        for e in (env, pictures_env(env)):
+            subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=e, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)
     print("failed: " + "; ".join(failed) if failed else "chunk-check: all held")
