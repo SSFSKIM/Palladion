@@ -291,7 +291,7 @@ def main() -> int:
             b.master(packages["shapes"], loose, "--sink", "readback", **tall)
             shown = []
             for again, bits in ((False, 8), (True, 8), (False, 10)):
-                result, listing, _ = b.master(packages["shapes"], tight, "--bits", bits, **tall)
+                result, listing, _ = b.master(packages["shapes"], tight, "--bits", str(bits), **tall)
                 files, table = b.files(listing), scratch / "tall.txt"
                 counts = [n for f in files for n in slices(f.read_bytes())]
                 out_of([tool("ffmpeg"), "-v", "error", "-i", tight, "-i", loose, "-lavfi",
