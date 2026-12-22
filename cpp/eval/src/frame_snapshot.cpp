@@ -829,9 +829,7 @@ class Realizer {
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
         for (std::uint32_t leaf : k.leaves)
-          slice.push_back(f32(leaf == kTimeLeaf          ? FrameGrid::seconds(sc.time)
-                              : (leaf & kReadLeaf) != 0 ? sc.reads[leaf & ~kReadLeaf]
-                                                        : e_.inputs[leaf]));
+          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : sc.reads[leaf & ~kReadLeaf]));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {

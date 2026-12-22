@@ -1,0 +1,16 @@
+# On demand. Uses the binary n4-view3d-regions-build makes; keep the same
+# machine for validation and timing.
+[[job]]
+name = "n4-view3d-breakdown"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-regions-build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" breakdown'
+timeout = 20
+
+[[job]]
+name = "n4-view3d-breakdown-time"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-breakdown"]
+timed = true
+run = 'tools/measure --quiet-gpu bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" breakdown-time'
+timeout = 15

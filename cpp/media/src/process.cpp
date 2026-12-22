@@ -109,7 +109,12 @@ struct ChildProcess::Impl {
     std::thread writer, reader;
     mutable std::mutex m;
     std::condition_variable cv;
-    std::deque<std::vector<uint8_t>> queue;
+    struct Write {
+        std::vector<uint8_t> own;        // write's; empty for writeThrough, whose caller keeps the bytes
+        std::span<const uint8_t> bytes;  // what to write
+    };
+    std::deque<Write> queue;
+    uint64_t queued = 0, written = 0;  // writes accepted, and those whose every byte the pipe took, in order
     bool closing = false, broken = false;
     std::string errTail, end;
     int status = -1;
@@ -123,15 +128,16 @@ struct ChildProcess::Impl {
         sigaddset(&pipe, SIGPIPE);
         pthread_sigmask(SIG_BLOCK, &pipe, nullptr);
         for (;;) {
-            std::vector<uint8_t> bytes;
+            Write next;
             {
                 std::unique_lock lock(m);
                 cv.wait(lock, [&] { return !queue.empty() || closing; });
                 if (queue.empty()) break;
-                bytes = std::move(queue.front());
+                next = std::move(queue.front());
                 queue.pop_front();
             }
             cv.notify_all();
+            const std::span<const uint8_t> bytes = next.bytes;
             size_t done = 0;
             while (done < bytes.size() && !broken) {
                 const ssize_t n = ::write(in, bytes.data() + done, bytes.size() - done);
@@ -150,6 +156,10 @@ struct ChildProcess::Impl {
 #endif
                 std::lock_guard lock(m);
                 queue.clear();
+                cv.notify_all();
+            } else {
+                std::lock_guard lock(m);
+                ++written;
                 cv.notify_all();
             }
         }
@@ -211,9 +221,25 @@ bool ChildProcess::write(std::vector<uint8_t> bytes) {
     std::unique_lock lock(I.m);
     I.cv.wait(lock, [&] { return I.queue.size() < maxQueued || I.broken; });
     if (I.broken || I.closing) return false;
-    I.queue.push_back(std::move(bytes));
+    Impl::Write w;
+    w.own = std::move(bytes);
+    w.bytes = w.own;  // a vector's move keeps its bytes where they are
+    I.queue.push_back(std::move(w));
+    ++I.queued;
     I.cv.notify_all();
     return true;
+}
+
+bool ChildProcess::writeThrough(std::span<const uint8_t> bytes) {
+    Impl& I = *impl_;
+    std::unique_lock lock(I.m);
+    I.cv.wait(lock, [&] { return I.queue.size() < maxQueued || I.broken; });
+    if (I.broken || I.closing) return false;
+    I.queue.push_back({{}, bytes});
+    const uint64_t mine = ++I.queued;
+    I.cv.notify_all();
+    I.cv.wait(lock, [&] { return I.written >= mine || I.broken; });
+    return I.written >= mine;
 }
 
 bool ChildProcess::close() {

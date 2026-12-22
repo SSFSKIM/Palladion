@@ -1,6 +1,7 @@
 #include "palladion/graph/instance.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -14,6 +15,18 @@
 #include "palladion/scene/encoder.h"
 
 namespace palladion::graph {
+
+const char* name(NeededInput::Verdict v) {
+  switch (v) {
+    case NeededInput::Verdict::Granted: return "granted";
+    case NeededInput::Verdict::AnsweredWhole: return "answered whole";
+    case NeededInput::Verdict::IdsDemanded: return "ids demanded";
+    case NeededInput::Verdict::NotRecycled: return "not recycled";
+    case NeededInput::Verdict::NotRecyclable: return "not recyclable";
+    case NeededInput::Verdict::ProducedElsewhere: return "produced elsewhere";
+  }
+  return "?";
+}
 
 const char* name(Answer a) {
   switch (a) {
@@ -359,11 +372,14 @@ std::uint32_t pattern_mix(std::uint32_t a, std::uint32_t b) {
   return x;
 }
 
-/// InstanceContext::lifetime_fill: a Fill pass before the first use of each lifetime of each Scratch byte slot reuse
-/// made hold several (`slot_of`: each slot as it was, the physical slot it became; `first_use`: each one's first use,
-/// by the uses' order, which reuse keeps). The lists keep their passes and gain the fills before them.
+/// InstanceContext::lifetime_fill: a pass before the first use of each lifetime of each Scratch slot reuse made hold
+/// several, or that `granted` marks (physical slots). `slot_of`: each slot as it was, the physical slot it became;
+/// `first_use`: each one's first use, by the uses' order, which reuse keeps. The lists keep their passes and gain the
+/// fills before them. A texture is cleared by a Render pass rather than copied into: a staging slot would be read by a
+/// copy and filled again, the write after a copy read that #343 keeps off vulkan_core. The lowering makes no texture of
+/// several levels or layers, so one clear is the whole slot.
 void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const std::vector<std::uint32_t>& first_use,
-                    std::uint32_t fill) {
+                    const std::vector<std::uint8_t>& granted, std::uint32_t fill) {
   gpu::PassGraph& g = u.graph;
   std::vector<std::vector<std::uint32_t>> lifetimes(g.slots.size());  // per physical slot: its slots' first uses
   for (std::uint32_t s = 0; s < slot_of.size(); ++s)
@@ -386,9 +402,11 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> before(g.passes.size());  // (slot, lifetime)
   bool any = false;
   for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
-    const gpu::SlotDecl& d = g.slots[s];
-    if (lifetimes[s].size() < 2 || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Scratch || d.bytes < 4)
-      continue;
+    gpu::SlotDecl& d = g.slots[s];
+    if (lifetimes[s].size() < (granted[s] ? 1u : 2u) || d.memory != gpu::Memory::Scratch) continue;
+    if (d.kind == gpu::SlotKind::Bytes && d.bytes < 4) continue;
+    if (d.kind == gpu::SlotKind::Texture)
+      d.texture.usage |= d.texture.format == gpu::Format::Depth32Float ? gpu::kTexDepthTarget : gpu::kTexColorTarget;
     std::sort(lifetimes[s].begin(), lifetimes[s].end());
     for (std::uint32_t k = 0; k < lifetimes[s].size(); ++k) before[target[pass_of[lifetimes[s][k]]]].push_back({s, k});
     any = true;
@@ -404,26 +422,32 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
     start[p] = std::uint32_t(out.passes.size());
     for (const auto& [s, k] : before[p]) {
+      const gpu::SlotDecl& d = out.slots[s];
+      const bool texture = d.kind == gpu::SlotKind::Texture;
       gpu::PassDecl f;
-      f.kind = gpu::PassKind::Fill;
+      f.kind = texture ? gpu::PassKind::Render : gpu::PassKind::Fill;
       f.firstUse = std::uint32_t(out.uses.size());
       f.useCount = 1;
       out.passes.push_back(f);
-      out.uses.push_back({s, gpu::Access::Write, gpu::kStageCopy});
+      out.uses.push_back({s, gpu::Access::Write,
+                          std::uint32_t(!texture ? gpu::kStageCopy
+                                        : d.texture.format == gpu::Format::Depth32Float ? gpu::kStageDepthTarget
+                                                                                        : gpu::kStageColorTarget)});
       parts.push_back({});
       labels.push_back("lifetime-fill " + std::to_string(k) + " of " + u.labels.slots[s]);
       PassSite site;
       site.kind = PassSite::Kind::LifetimeFill;
-      site.pattern = lifetime_fill_pattern(fill, k);
+      site.pattern = texture ? std::bit_cast<std::uint32_t>(lifetime_fill_texel(fill, k, d.texture.format))
+                             : lifetime_fill_pattern(fill, k);
       sites.push_back(std::move(site));
     }
-    gpu::PassDecl d = g.passes[p];
-    d.firstUse = std::uint32_t(out.uses.size());
+    gpu::PassDecl moved = g.passes[p];
+    moved.firstUse = std::uint32_t(out.uses.size());
     for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
       out.uses.push_back(g.uses[i]);
       parts.push_back(u.parts[i]);
     }
-    out.passes.push_back(d);
+    out.passes.push_back(moved);
     labels.push_back(std::move(u.labels.passes[p]));
     sites.push_back(std::move(u.passes[p]));
   }
@@ -1679,6 +1703,12 @@ class Build {
     std::string error;
     std::optional<Refusal> refusal;  // the type of `error`, set with it (none: untyped)
   };
+  /// A slot holding a piece of a root in Readback memory (not a shadow's): its owner reads it in its last write's
+  /// segment hook, and holds it there (L4: that segment is the unit's last, and the slot is not kept).
+  bool readback_root(const gpu::SlotDecl& d, const SlotSite& site) const {
+    return d.own == gpu::Ownership::FrameLocal && site.role == SlotSite::Role::Product && !site.shadow &&
+           d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Readback && ctx_.plan->products[site.index].root;
+  }
   /// An assembly's error, its type taken as the run's.
   std::string assembly_error(const Asm& a) {
     if (a.refusal && !refusal_) refusal_ = a.refusal;
@@ -2102,6 +2132,7 @@ class Build {
       pd.site.run = run;
       pd.site.band = band;
       pd.site.chunk = chunk;
+      pd.site.needed = {0, 0, work.width, work.height};  // all of it, until grant_needed
       if (t < work.cuts.size() && work.cuts[t].estimated) {
         const PassCut& c = work.cuts[t];
         const std::uint64_t units = c.axis == PassCut::Axis::Rows  ? region.height
@@ -2805,7 +2836,7 @@ class Build {
     }
 
     // Segments: after the last write of each judged point's readbacks; in a Producer unit, none after its product's
-    // last write.
+    // last write; in any unit, none after a Readback root's last write.
     const std::size_t m = seq.size();
     std::vector<std::int64_t> last_write(a.slots.size(), -1);
     for (std::size_t k = 0; k < m; ++k)
@@ -2816,6 +2847,18 @@ class Build {
     if (u.product)
       for (std::uint32_t s = 0; s < a.slots.size(); ++s)
         if (a.slots[s].own == gpu::Ownership::SharedDerived && a.slots[s].produced) product_last = std::max(product_last, last_write[s]);
+    // The pass no segment may start after: the earliest of the product's last write (a Producer unit) and each
+    // Readback root's last write here, so each lies in the unit's last segment. A Readback root is then never kept
+    // (below): its owner holds its bytes in that segment's hook (gpu::Recording::holdReadback, which refuses a kept
+    // slot), and a retry, whose cutoff is never after the last segment, writes it again in fresh storage.
+    std::optional<std::int64_t> seg_bound;
+    if (u.product) seg_bound = product_last;
+    std::string seg_bound_what = "the last write of the unit's product";
+    for (std::uint32_t s = 0; s < a.slots.size(); ++s)
+      if (readback_root(a.slots[s], a.sites[s]) && last_write[s] >= 0 && (!seg_bound || last_write[s] < *seg_bound)) {
+        seg_bound = last_write[s];
+        seg_bound_what = "the last write of Readback root " + a.labels[s];
+      }
     // Every readback a judged point names is written in the unit (L5.readback): a judge handed fewer words than it
     // declared, or a point with no segment, would let an overflow pass unjudged.
     for (std::uint32_t w : u.works) {
@@ -2866,7 +2909,7 @@ class Build {
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
-        if (u.product && at >= product_last) continue;
+        if (seg_bound && at >= *seg_bound) continue;
         std::size_t start = std::size_t(at + 1);
         // Keep a closing stamp with its writer, never take the next opening stamp. A node bracket
         // can end on a report copy, whereas dispatch and pass brackets never cover a copy or fill.
@@ -2876,15 +2919,15 @@ class Build {
           if ((!each && !per_pass) || (kind != gpu::PassKind::Copy && kind != gpu::PassKind::Fill)) ++start;
         }
         const std::size_t end = run_end[start];
-        // Moved to the run's end when the segment rules permit: in a producer, no segment after its product's last
-        // write.
-        if (end != start && u.product && std::int64_t(end) > product_last)
+        // Moved to the run's end when the segment rules permit: no segment after the bound (a producer's product's
+        // last write, a Readback root's).
+        if (end != start && seg_bound && std::int64_t(end) > *seg_bound)
           return refuse(Refusal::Kind::Defect, work.node,
                         who(work.node) + ", implementation '" + work.implementation + "': judged point '" + j.name +
                             "' ends its segment inside a run of render passes on the same attachments (" +
                             run_names(start) +
                             "), where a tile GPU takes no list boundary, and the segment cannot move to the run's end, "
-                            "past the last write of the unit's product");
+                            "past " + seg_bound_what);
         if (end != start) ++u.moved_judged;
         seg_starts.insert(end);
       }
@@ -2954,7 +2997,15 @@ class Build {
       const SlotSite& site = u.slots[s];
       if (d.own != gpu::Ownership::FrameLocal || site.role != SlotSite::Role::Product || site.shadow) continue;
       if (d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream) continue;
-      const bool root = P.products[site.index].root;
+      // A root is kept, but a Readback root, which lies in the last segment (above) and so is kept by nothing: a
+      // retry writes it again, and its owner holds the bytes in that segment's hook.
+      const bool held = readback_root(d, site);
+      if (held && site.last_segment >= 0 && site.last_segment < last_seg)
+        return refuse(Refusal::Kind::Defect, site.node,
+                      "Readback root " + u.labels.slots[s] + " is last written in segment " +
+                          std::to_string(site.last_segment) + ", before the unit's last (" + std::to_string(last_seg) +
+                          "), where its hold would be refused as a kept slot's");
+      const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
       d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
@@ -3096,7 +3147,15 @@ class Build {
                             " recycled group(s) was checked recyclable and reuse gave it " +
                             std::to_string(h.second.size()) + " slots");
     }
-    if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
+    if (std::string e = grant_needed(u, unit_id, rc, member, slot_of); !e.empty()) return e;
+    if (ctx_.lifetime_fill && !slot_of.empty()) {
+      std::vector<std::uint8_t> granted(g.slots.size());
+      for (const auto& [slot, at] : member)
+        for (const NeededInput& in : u.needed)
+          if (in.verdict == NeededInput::Verdict::Granted && in.product == rc.groups[at.first].products[at.second])
+            granted[slot_of[slot]] = 1;
+      fill_lifetimes(u, slot_of, first_use, granted, ctx_.lifetime_fill);
+    }
     // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
     // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.
     {
@@ -3131,6 +3190,134 @@ class Build {
     return {};
   }
 
+  /// What each reader that states what it reads (Executable::input_region) needs of its inputs, granted to their producers
+  /// (RecordContext::needed) or declined by name (Unit::needed). `member` holds the slots (before reuse, which `slot_of`
+  /// maps) of the products still recycled after every check, and nothing after this declines one or keeps a slot. Being
+  /// recycled is the whole condition on the product but its ids: a recycled product is private, read by this one unfused
+  /// work alone, and never kept.
+  std::string grant_needed(Unit& u, std::uint32_t unit_id, const Recycle& rc,
+                           const std::map<std::uint32_t, std::pair<std::size_t, std::size_t>>& member,
+                           const std::vector<std::uint32_t>& slot_of) {
+    const Plan& P = *ctx_.plan;
+    // Whether link `v` of a work is run by an implementation that states what it reads: a fused form is never asked, so
+    // for one it is what the link's own pick would have stated, to say why nothing was granted.
+    const auto states = [&](const Work& W, std::uint32_t v) {
+      if (W.chain < 0) return bool(W.exec->input_region);
+      const Implementation* x = ctx_.registry->implementation(P.nodes[v].shape.kind, P.nodes[v].members[I_.picks[v]]);
+      return x && x->exec.input_region;
+    };
+    std::map<std::uint32_t, Region> granted;  // producing work -> what is needed of its main product
+    for (std::uint32_t w : u.works) {
+      const Work& W = I_.works[w];
+      if (W.shadow) continue;
+      for (std::uint32_t v : W.links) {
+        if (!states(W, v)) continue;
+        for (std::uint32_t port = 0; port < P.nodes[v].wiring.size(); ++port)
+          for (std::uint32_t e = 0; e < P.nodes[v].wiring[port].size(); ++e) {
+            const std::optional<std::uint32_t> from = producer(P.nodes[v].wiring[port][e]);
+            if (!from || elided_[*P.nodes[*from].main]) continue;  // no product, or one inside a chain
+            NeededInput in;
+            in.reader = w;
+            in.node = v;
+            in.port = port;
+            in.element = e;
+            in.product = *P.nodes[*from].main;
+            if (std::string x = need(u, unit_id, rc, member, slot_of, in, granted); !x.empty()) return x;
+            u.needed.push_back(std::move(in));
+          }
+      }
+    }
+    if (!granted.empty())
+      for (PassSite& site : u.passes)
+        if (site.kind == PassSite::Kind::Work)
+          if (const auto it = granted.find(site.work); it != granted.end()) site.needed = it->second;
+    return {};
+  }
+
+  /// One input's verdict (NeededInput), its grant added to `granted`; or the refusal of the reader's answer.
+  std::string need(const Unit& u, std::uint32_t unit_id, const Recycle& rc,
+                   const std::map<std::uint32_t, std::pair<std::size_t, std::size_t>>& member,
+                   const std::vector<std::uint32_t>& slot_of, NeededInput& in, std::map<std::uint32_t, Region>& granted) {
+    using Verdict = NeededInput::Verdict;
+    const Plan& P = *ctx_.plan;
+    const PlanProduct& pp = P.products[in.product];
+    const auto decline = [&](Verdict verdict, std::string why) {
+      in.verdict = verdict;
+      in.why = std::move(why);
+      return std::string();
+    };
+    if (!pp.recyclable)
+      return decline(Verdict::NotRecyclable, "its producer does not declare it recyclable (Fragment::recyclable)");
+    std::uint32_t from = kNone;  // the unit's main work producing it
+    for (std::uint32_t x : u.works) {
+      const std::vector<std::uint32_t>& links = I_.works[x].links;
+      if (!I_.works[x].shadow && std::find(links.begin(), links.end(), pp.node) != links.end()) from = x;
+    }
+    if (from == kNone) {
+      const ProductAnswer& ans = I_.answers[in.product];
+      return decline(Verdict::ProducedElsewhere,
+                     carried_in(unit_id, in.product) ? std::string("a retry carries it")
+                     : ans.asked && ans.answer != Answer::Keep
+                         ? std::string("it is stored shared (") + name(ans.answer) + ")"
+                         : std::string("no work of this unit produces it"));
+    }
+    // Recycled: the group of this reader that holds it is one whose slots are in `member`.
+    const Recycle::Group* group = nullptr;
+    std::size_t place = 0;
+    for (const Recycle::Group& g : rc.groups)
+      for (std::size_t k = 0; k < g.products.size(); ++k)
+        if (g.reader == in.reader && g.port == in.port && g.elements[k] == in.element && g.products[k] == in.product)
+          group = &g, place = k;
+    std::vector<std::uint32_t> slots;
+    if (group)
+      for (const auto& [slot, at] : member)
+        if (&rc.groups[at.first] == group && at.second == place) slots.push_back(slot);
+    if (slots.empty()) {
+      // Its own reason where it has one; else that of the product of its group that has one.
+      std::string why = "nothing here holds it";
+      if (group && !group->declined.empty()) {
+        const std::string mine = "product " + std::to_string(in.product) + " of ";
+        const auto it = std::find_if(group->declined.begin(), group->declined.end(),
+                                     [&](const std::string& r) { return r.compare(0, mine.size(), mine) == 0; });
+        why = it == group->declined.end() ? group->declined.front() : *it;
+      }
+      return decline(Verdict::NotRecycled, std::move(why));
+    }
+    if (I_.works[from].ids) return decline(Verdict::IdsDemanded, "its producer writes its ids too");
+    const Work& W = I_.works[in.reader];
+    std::vector<CapacityId> caps;
+    for (std::uint32_t c : W.capacities) caps.push_back(I_.capacities[c]);
+    std::vector<std::optional<std::uint64_t>> l;
+    std::vector<std::uint8_t> dm;
+    const std::optional<Region> r = W.exec->input_region(size_context(W, l, dm, caps), in.port, in.element);
+    const std::uint32_t width = I_.works[from].width, height = I_.works[from].height;
+    if (!r || *r == Region{0, 0, width, height})
+      return decline(Verdict::AnsweredWhole, "its reader answered the whole of it");
+    const auto text = [](const Region& x) {
+      return std::to_string(x.width) + "x" + std::to_string(x.height) + " at (" + std::to_string(x.x) + ", " +
+             std::to_string(x.y) + ")";
+    };
+    const std::string what = "product " + std::to_string(in.product) + " of " + who(pp.node);
+    if (std::uint64_t(r->x) + r->width > width || std::uint64_t(r->y) + r->height > height)
+      return refuse(Refusal::Kind::Defect, W.node,
+                    "needed: " + who(W.node) + ", implementation '" + W.implementation + "', states that it reads " +
+                        text(*r) + " of element " + std::to_string(in.element) + " of its port " +
+                        std::to_string(in.port) + " (Executable::input_region), which is not inside the " +
+                        std::to_string(width) + "x" + std::to_string(height) + " raster of " + what);
+    // A retry would carry a kept slot as though it were whole.
+    for (std::uint32_t slot : slots) {
+      const gpu::SlotDecl& d = u.graph.slots[slot_of.empty() ? slot : slot_of[slot]];
+      if (d.kept || d.carried)
+        return refuse(Refusal::Kind::Defect, pp.node,
+                      "needed: " + what + " is granted " + text(*r) + " and its slot is " +
+                          (d.kept ? "kept" : "carried") + ": outside the grant its texels are not the product's");
+    }
+    in.verdict = Verdict::Granted;
+    in.region = *r;
+    granted[from] = *r;
+    return {};
+  }
+
   const InstanceContext& ctx_;
   const Carry* carry_;
   Instance I_;
@@ -3159,6 +3346,28 @@ class Build {
 }  // namespace
 
 std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime) { return pattern_mix(fill, lifetime); }
+
+float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Format format) {
+  const std::uint32_t n = fill * 64 + lifetime;
+  switch (format) {
+    case gpu::Format::R32Uint: return 0;
+    case gpu::Format::R16Float:
+    case gpu::Format::RG16Float:
+    case gpu::Format::RGBA16Float:
+    case gpu::Format::R32Float:
+    case gpu::Format::RG32Float:
+    case gpu::Format::RGBA32Float: return float(1024 + n % 1024);  // an integer a binary16 holds
+    case gpu::Format::Undefined:
+    case gpu::Format::R8Unorm:
+    case gpu::Format::RG8Unorm:
+    case gpu::Format::RGBA8Unorm:
+    case gpu::Format::BGRA8Unorm:
+    case gpu::Format::R16Unorm:
+    case gpu::Format::RG16Unorm:
+    case gpu::Format::Depth32Float: break;
+  }
+  return float(n % 255 + 1) / 255.0f;  // a code of a unorm
+}
 
 namespace {
 
@@ -3507,7 +3716,8 @@ StreamWrite stream_write(const Work& w, std::uint64_t bytes) {
 }  // namespace
 
 bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_unused]] const InstanceContext& ctx,
-             std::string* error) {
+             std::string* error, const PrepareOptions& options) {
+  if (options.refused) *options.refused = {};
   const Unit& u = inst.units[ui];
   if (std::string e = check_reads(inst, ui); !e.empty()) {
     if (error) *error = std::move(e);
@@ -3528,8 +3738,10 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     }
     if (was == u.written.end() || was->second != stream_write(inst.works[u.slots[s].index], d.bytes))
       fresh.insert(u.slots[s].index);
-    std::span<std::byte> r = frame.stream(d.key, d.bytes).bytes;
+    const gpu::Frame::StreamAnswer answer = frame.stream(d.key, d.bytes);
+    const std::span<std::byte> r = answer.bytes;
     if (r.size() < d.bytes) {
+      if (options.refused) *options.refused = {answer.refused, d.key, d.bytes};
       if (error) *error = "the frame's reservation holds no stream region of " + std::to_string(d.bytes) + " bytes for " +
                           (s < u.labels.slots.size() ? u.labels.slots[s] : std::to_string(s));
       return false;
@@ -3579,6 +3791,10 @@ class CountingEncoder final : public gpu::PassEncoder {
   void drawIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
                     std::uint64_t offset) override {
     inner->drawIndirect(pl, push, bytes, use, offset);
+  }
+  void drawIndexed(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, const gpu::IndexSource& src,
+                   std::uint32_t indices, std::uint32_t instances) override {
+    inner->drawIndexed(pl, push, bytes, src, indices, instances);
   }
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
   void* native() override { return inner->native(); }
@@ -3648,6 +3864,10 @@ class CheckedEncoder final : public gpu::PassEncoder {
   void drawIndirect(gpu::Pipeline* p, const void* push, std::uint32_t bytes, std::uint32_t use,
                     std::uint64_t offset) override {
     in_->drawIndirect(p, push, bytes, use, offset);
+  }
+  void drawIndexed(gpu::Pipeline* p, const void* push, std::uint32_t bytes, const gpu::IndexSource& src,
+                   std::uint32_t indices, std::uint32_t instances) override {
+    in_->drawIndexed(p, push, bytes, src, indices, instances);
   }
   void bump(const gpu::BumpPool& pool) override {
     const gpu::PassGraph& g = u_->graph;
@@ -3745,6 +3965,16 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
       continue;
     }
+    if (site.kind == PassSite::Kind::LifetimeFill && g.passes[p].kind == gpu::PassKind::Render) {
+      const float v = std::bit_cast<float>(site.pattern);
+      gpu::Attachment clear;
+      for (float& c : clear.clear) c = v;
+      clear.clearDepth = v;
+      gpu::PassEncoder* enc = list->render(p, {&clear, 1});
+      if (!enc) return fail(pass_name(u, p) + " was refused");
+      enc->end();
+      continue;
+    }
     if (site.kind == PassSite::Kind::LifetimeFill) {
       const std::uint64_t bytes = g.slots[g.uses[g.passes[p].firstUse].slot].bytes / 4 * 4;
       if (!list->fill(p, 0, bytes, site.pattern)) return fail(pass_name(u, p) + " was refused");
@@ -3768,6 +3998,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
                        work.height,     work.frame,     RecordingReach(rec)};
       rc.region = site.region;
       rc.chunk = site.chunk;
+      rc.needed = site.needed;
       if (checked) checked->reach = &rc.recording;
       work.exec->record(rc);
       if (!rc.refusal().empty()) {
@@ -3804,6 +4035,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
                          work.width, work.height,    work.frame, RecordingReach(rec)};
         rc.region = site.region;
         rc.chunk = site.chunk;
+        rc.needed = site.needed;
         if (checked) checked->reach = &rc.recording;
         gpu::PassEncoder* enc = rc.open();
         if (!enc) return fail(pass_name(u, p) + " was refused");
@@ -4121,6 +4353,14 @@ std::string Instance::print() const {
     if (u.recycling.views)
       o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
     if (!u.recycling.declined.empty()) o += "  recycle declined: " + u.recycling.declined + "\n";
+    for (const NeededInput& in : u.needed)
+      o += "  needed product " + std::to_string(in.product) + " by node " + std::to_string(in.node) +
+           " port " + std::to_string(in.port) + " element " + std::to_string(in.element) + ": " +
+           (in.verdict == NeededInput::Verdict::Granted
+                ? std::to_string(in.region.width) + "x" + std::to_string(in.region.height) + " at (" +
+                      std::to_string(in.region.x) + ", " + std::to_string(in.region.y) + ")"
+                : "whole, " + std::string(name(in.verdict)) + ": " + in.why) +
+           "\n";
     for (std::size_t s = 0; s < g.slots.size(); ++s) {
       const gpu::SlotDecl& d = g.slots[s];
       o += "  slot " + std::to_string(s) + " " + u.labels.slots[s] + " " + own_name(d.own) + " ";

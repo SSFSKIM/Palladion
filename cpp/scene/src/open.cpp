@@ -97,7 +97,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.stages.verify_ms = ms_since(t);
 
   t = Clock::now();
-  o.evaluator = eval::SceneEvaluator::create(o.container, diagnostics, options.inputs);
+  o.evaluator = eval::SceneEvaluator::create(o.container, diagnostics);
   if (!o.evaluator) return nullptr;
   o.stages.create_ms = ms_since(t);
   o.e = &eval::impl_of(*o.evaluator);

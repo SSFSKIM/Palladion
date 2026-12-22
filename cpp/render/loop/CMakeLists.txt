@@ -44,16 +44,19 @@ set(_pld_loop_model_shards 17)
 # number, the longest started last: 552 s of ASan wall), in the order a hosted slice's seeded cost data gives every
 # other test (tools/lib/shard.py): ctest prefers a COST property to that file, so the two must agree. A test added
 # ahead of these deals them again: remeasure when the slowest shard moves off its floor (the cover check holds
-# whatever the deal; a stale COST costs only order). The caps leave about ten times the slowest release shard and three
-# times the slowest ASan one for gate load.
+# whatever the deal; a stale COST costs only order). The deal can put two long tests in one shard, so what bounds a shard
+# is each test's own length. With the readback-hold worlds the slowest is shard 3 in both builds: 79 s in release and
+# 116 s under ASan on palladion-eng1 (8 at a time), where a hosted runner takes two to four times as long.
 # Under the sanitizers the shards are the coverage run (PLD_LOOP_MODEL_COVERAGE=1, tests/model.h): each world to a
 # budget (depth first to its state budget, then seeded walks to the end, the seeds printed), reported bounded, asserting
 # coverage in place of closure: every transition kind its release run takes (tests/model_kinds.txt), every named
 # witness, every class of end. ASan is there for memory errors in the code a world executes, not for depth; the
 # exhaustive ASan run stays a hand run (the binary without PLD_LOOP_MODEL_COVERAGE). The coverage run's bar (the
 # coordinator's, 2026-12-16): the whole model under ASan at or below 850 core-seconds and no world past 200, judged on
-# palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. The costs below
-# weights are the exhaustive run's until ci/shards.toml takes the coverage run's: a stale COST costs only order.
+# palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. With the
+# readback-hold worlds it is 739 core-seconds, the longest test Credit.EditReserveForms at 99 (cover-same-stream had
+# grown to 252 before its coverage run started from walks to its late kinds: model_test.cpp, coverLate); with the
+# worlds of memory pressure on top it is 829 (1,161 on palladion-eng3).
 # Every model test runs the model itself: no leftover bound or manifest write from a hand run, and in release no
 # coverage switch that would turn the exhaustive run into a budget.
 set(_pld_loop_unset "PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:;PLD_LOOP_MODEL_COVERAGE_STATES=unset:;PLD_LOOP_MODEL_COVERAGE_WALKS=unset:")
@@ -92,9 +95,8 @@ endforeach()
 # The coverage run in release too (the coordinator's mechanical check of the kinds manifest): a second family of the
 # same shards with PLD_LOOP_MODEL_COVERAGE=1, so a regenerated manifest that some world's coverage budget cannot reach
 # fails in the release unit job of the head that regenerates it, not first under the sanitizers. Its cost, measured on
-# palladion-eng3 at 786b545e8 (8 at a time, unloaded): 43 s wall, 128 core-seconds summed, the largest world
-# cover-same-stream at 38 s. The sanitize build's own shards are this run already. The cover check proves this family
-# as it proves the first (COVERAGE).
+# palladion-eng1 with the readback-hold worlds (8 at a time): 75 core-seconds summed, the longest test 12 s. The
+# sanitize build's own shards are this run already. The cover check proves this family as it proves the first (COVERAGE).
 if(NOT PALLADION_SANITIZE)
   string(REPLACE ";PLD_LOOP_MODEL_COVERAGE=unset:" "" _pld_loop_cov_unset "${_pld_loop_unset}")
   foreach(i RANGE ${_pld_loop_last_shard})
@@ -117,13 +119,15 @@ set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)
-pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu Threads::Threads)
+pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
+  Threads::Threads DEPS pld_loop_outputs pld_render_tier0 pld_view3d_prepare)
 target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 
 # The same core end to end on the trace device with N3's stand-in kinds (M1's trace-device runs): the concurrency tests
 # the thread-sanitize job runs.
 pld_test(pld_loop_trace_test SOURCES tests/trace_test.cpp
-  DEPS pld_loop_engine pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+  DEPS pld_loop_engine pld_motion_composite pld_render_tier0 pld_view3d_prepare pld_graph_exec_kinds pld_graph_test_kinds
+       pld_gpu_trace)
 target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_trace_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_trace_test PROPERTIES TIMEOUT 300)
@@ -158,3 +162,61 @@ endforeach()
 add_custom_target(pld_loop_product_sample
   COMMAND pld_loop_product_test --gtest_also_run_disabled_tests --gtest_filter=ProductWalk.DISABLED_ManualSample
   DEPENDS pld_loop_product_test VERBATIM)
+
+# The ported readback sinks (pld_loop_sinks, in cpp/media) through the engine and the readback hold on the trace device
+# (M1's sinks; S2, S7). Its FFV1 runs need the pinned ffmpeg and ffprobe, which tools/env puts on the path.
+pld_test(pld_loop_sinks_test SOURCES tests/sinks_test.cpp
+  DEPS pld_loop_engine pld_loop_sinks pld_loop_outputs pld_loop_output_reference pld_motion_composite pld_render_context
+       pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+target_include_directories(pld_loop_sinks_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_compile_options(pld_loop_sinks_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_sinks_test PROPERTIES TIMEOUT 300)
+
+# The output kinds (S16): engine.out.rgba8, engine.out.nv12 and engine.out.surface, their kernels in shaders/loop. They
+# read the composite's picture form by name (pld_render_context's header) and link no producer.
+pld_library(pld_loop_outputs SOURCES src/outputs.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context)
+target_compile_options(pld_loop_outputs PRIVATE ${_pld_loop_prefix_map})
+
+# The kinds' independent CPU reference (tests/output_reference.h), in no production library.
+add_library(pld_loop_output_reference STATIC tests/output_reference.cpp)
+target_compile_options(pld_loop_output_reference PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+
+# On the trace device and the CPU: the kinds' registration, their Costs against what they dispatch (the drift tests),
+# the surface binding and its HandOff, the engine's surface for a surface root, and the proof of the sRGB threshold
+# table against the reference over every binary32 in [0, 1] (in release; a stride and every threshold's neighbours under
+# the sanitizers).
+pld_test(pld_loop_output_test SOURCES tests/output_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_shaders pld_loop_engine pld_motion_composite pld_render_context
+       pld_gpu_trace pld_graph_exec_kinds pld_graph_test_kinds Threads::Threads)
+target_include_directories(pld_loop_output_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_compile_options(pld_loop_output_test PRIVATE ${_pld_loop_prefix_map})
+target_compile_definitions(pld_loop_output_test PRIVATE
+  PLD_LOOP_SRGB_THRESHOLDS="${CMAKE_SOURCE_DIR}/shaders/loop/srgb_thresholds.slang")
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  target_compile_definitions(pld_loop_output_test PRIVATE PLD_LOOP_OUTPUT_WALK_STRIDE=97)
+endif()
+set_tests_properties(pld_loop_output_test PROPERTIES TIMEOUT 300)
+
+# On a GPU (lavapipe, the mini, the L4): each kind's bytes equal the reference's exactly, at the fixture extents (1366
+# wide, odd widths and heights, the last chunk's guard), whole and cut into chunks.
+pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders pld_loop_present_shaders pld_render_context
+       pld_gpu_testkit LABELS gpu)
+target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)
+# Both GPU tests here open their device with validation, and Metal reads its switches when the process starts.
+set(_pld_loop_metal_validation "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+if(APPLE)
+  set_tests_properties(pld_loop_output_gpu_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
+endif()
+
+# The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
+# a baseline only ("Beside, not on top"): the kinds' matrix rows held to kVideoTags (gated), and the present Converter's
+# NV12 against the kinds' bytes on a GPU (reported, not gated).
+pld_test(pld_loop_output_baseline_test SOURCES tests/output_baseline_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_media LABELS gpu)
+target_include_directories(pld_loop_output_baseline_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/media/src")
+target_compile_options(pld_loop_output_baseline_test PRIVATE ${_pld_loop_prefix_map})
+if(APPLE)
+  set_tests_properties(pld_loop_output_baseline_test PROPERTIES ENVIRONMENT "${_pld_loop_metal_validation}")
+endif()

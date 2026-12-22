@@ -1,0 +1,891 @@
+// The output kinds (C12 N4, the frame loop plan, S16) on the trace device and the CPU: their registration under every
+// set of roots; each pass's declared Cost against what it dispatches (the drift tests); the real surface binding and its
+// HandOff; the engine's surface for a surface root; and the proof of engine.out.rgba8's threshold table against the
+// independent reference, at every binary32 of [0, 1]. Their bytes are output_gpu_test.cpp's, on a GPU.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <regex>
+#include <sstream>
+#include <thread>
+
+#include "exec_kinds.h"
+#include "frame_context.h"
+#include "output_reference.h"
+#include "output_world.h"
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/plan.h"
+#include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/outputs.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/shaders/pld_loop_shaders.h"
+
+namespace palladion::render::loop {
+namespace {
+
+using namespace std::chrono_literals;
+using graph::OutputKind;
+using U = std::uint32_t;
+constexpr OutputKind kKinds[] = {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface};
+constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+
+// ---- The world ----------------------------------------------------------------------------------------------------
+
+// A picture fixture in the composite's place: one pass writing the picture, recording through a module with no code.
+void fixture(graph::Registry& r) {
+  using namespace graph::test;
+  graph::Implementation i = impl("engine.composite", "check.picture", "", {regions::kPicture, "", {}},
+                                 [](std::span<const graph::NodeShape>, const graph::PlanContext&) {
+                                   graph::Fragment f;
+                                   f.passes = {pass("picture", gpu::PassKind::Compute,
+                                                    {use(graph::SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+                                   return f;
+                                 });
+  add(r, std::move(i));
+  line(r, "engine.composite", {"check.picture"});
+}
+
+struct World {
+  graph::Registry r;
+  gpu::DeviceClass cls;
+  std::unique_ptr<gpu::trace::TraceDevice> td;
+  std::shared_ptr<const graph::RegistrySnapshot> snapshot;
+  std::shared_ptr<const graph::Pipelines> pipelines;
+  explicit World(gpu::DeviceClass c) : cls(c) {
+    test::world(r, fixture);
+    td = gpu::trace::TraceDevice::create(c);
+    snapshot = r.freeze();
+    std::string e;
+    pipelines = graph::Pipelines::warm(*snapshot, td->device(), nullptr, &e);
+    EXPECT_TRUE(pipelines) << e;
+  }
+  // "preview" at the extent, with `dispatch_ns` when given (0: the class's default).
+  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0) const {
+    std::vector<std::pair<std::string, std::uint64_t>> tuning;
+    if (dispatch_ns) tuning.push_back({"dispatch_ns", dispatch_ns});
+    std::string e;
+    auto p = graph::test::preset_for(r, cls, tuning, 1, width, height, &e);
+    EXPECT_TRUE(p) << e;
+    return p;
+  }
+};
+
+struct Planned {
+  std::shared_ptr<const graph::Graph> graph;
+  graph::Canonical canonical;
+  std::shared_ptr<const graph::Plan> plan;
+  std::string error;
+};
+Planned plan_of(const World& w, const graph::ResolvedPreset& p, const std::set<OutputKind>& kinds, U width, U height,
+                bool cache = false) {
+  Planned out;
+  graph::BuildResult b = test::picture_graph(*w.snapshot, kinds, width, height, cache);
+  if (!b.graph) {
+    out.error = b.errors.empty() ? "no graph" : b.errors[0].rule + ": " + b.errors[0].message;
+    return out;
+  }
+  out.graph = std::make_shared<const graph::Graph>(std::move(*b.graph));
+  out.canonical = graph::canonical(*out.graph);
+  graph::Lowered l = graph::lower(out.canonical.shape, p, *w.snapshot);
+  out.plan = l.plan;
+  out.error = l.error;
+  return out;
+}
+
+// A two-plane surface of the even extent, as an encoder's NV12 surface (R8 luma, RG8 CbCr at half size).
+std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width, U height, U luma_width = 0) {
+  const Extent e = even_extent(width, height);
+  gpu::PlaneDesc luma, chroma;
+  luma.texture = {gpu::Format::R8Unorm, luma_width ? luma_width : e.width, e.height, 1, 1, 1, gpu::kTexStorage};
+  chroma.texture = {gpu::Format::RG8Unorm, (luma_width ? luma_width : e.width) / 2, e.height / 2, 1, 1, 1, gpu::kTexStorage};
+  auto a = td.surface({luma, chroma}, "nv12 surface");
+  EXPECT_TRUE(a.surface) << a.what;
+  return a.surface;
+}
+
+// ---- The modules and the forms ------------------------------------------------------------------------------------
+
+// The kinds' bytes equal the reference's on every device only with contraction pinned off: a later edit that drops
+// NO_CONTRACT from shaders/loop fails here by name.
+TEST(OutputKinds, ModuleIsPinned) {
+  const auto m = shaders::outputs();
+  ASSERT_TRUE(m);
+  EXPECT_TRUE(m->noContract) << "shaders/loop/outputs.slang must be built with NO_CONTRACT";
+  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPlanes"}) {
+    EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
+    EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
+  }
+}
+
+// The record callbacks size their groups from abi's constants: each kernel's own (the module's reflection) must be them,
+// or a kernel of another group size would launch other lanes than the drift test counts.
+TEST(OutputKinds, GroupSizesAreTheKernels) {
+  const auto m = shaders::outputs();
+  ASSERT_TRUE(m);
+  const std::pair<const char*, const U*> kernels[] = {
+      {"csRgba8", abi::kRgba8Group}, {"csRgba32", abi::kWideGroup}, {"csNv12", abi::kNv12Group},
+      {"csPack32", abi::kWideGroup}, {"csPlanes", abi::kPlanesGroup}};
+  for (const auto& [name, group] : kernels) {
+    const auto e = std::ranges::find_if(m->entries, [&](const gpu::ShaderEntry& x) { return x.name == name; });
+    ASSERT_NE(e, m->entries.end()) << name;
+    EXPECT_EQ(e->threads[0], group[0]) << name;
+    EXPECT_EQ(e->threads[1], group[1]) << name;
+    EXPECT_EQ(e->threads[2], 1u) << name;
+  }
+}
+
+// The fixture world's picture form is the composite's.
+TEST(OutputKinds, PictureFormIsTheComposites) {
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  graph::register_engine_forms(r);
+  regions::register_composite(r);
+  const graph::Form* f = r.form(regions::kPicture);
+  ASSERT_TRUE(f);
+  EXPECT_EQ(*f, test::picture_form());
+  // And the output kinds register beside the real composite.
+  EXPECT_NO_THROW(register_output_kinds(r));
+}
+
+TEST(OutputKinds, Layouts) {
+  EXPECT_EQ(rgba8_bytes(1366, 768), 1366ull * 768 * 4);
+  EXPECT_EQ(nv12_bytes(1366, 768), 1366ull * 768 * 3 / 2);  // the present readback sink's nv12Bytes(width)
+  EXPECT_EQ(nv12_bytes(1, 1), 8u);                          // 2x2: 6 bytes, in two words
+  EXPECT_EQ(nv12_bytes(65, 33), (66ull * 34 * 3 / 2 + 3) / 4 * 4);  // 3366 bytes, in 842 words
+  const Extent e = even_extent(65, 33);
+  EXPECT_EQ(e.width, 66u);
+  EXPECT_EQ(e.height, 34u);
+}
+
+// ---- Every set of roots plans, on both classes ----------------------------------------------------------------------
+
+TEST(OutputKinds, EverySetOfRootsPlans) {
+  for (gpu::DeviceClass cls : kClasses) {
+    World w(cls);
+    auto p = w.preset(64, 48);
+    ASSERT_TRUE(p);
+    for (U set = 0; set < 8; ++set)
+      for (bool cache : {false, true}) {
+        std::set<OutputKind> kinds;
+        for (U k = 0; k < 3; ++k)
+          if (set & (1u << k)) kinds.insert(kKinds[k]);
+        const Planned pl = plan_of(w, *p, kinds, 64, 48, cache);
+        ASSERT_TRUE(pl.plan) << gpu::className(cls) << " set " << set << " cache " << cache << ": " << pl.error;
+        // Each kind's node is its own implementation, and every one of its passes is on the provisional list.
+        std::set<std::string> listed;
+        for (const graph::ProvisionalCost& c : pl.plan->provisional_costs()) {
+          EXPECT_FALSE(c.no_cost) << c.implementation;
+          listed.insert(c.implementation);
+        }
+        for (OutputKind k : kinds)
+          if (cls == gpu::DeviceClass::AppleTile) EXPECT_TRUE(listed.count(output_implementation(k))) << output_implementation(k);
+        if (cache && cls == gpu::DeviceClass::AppleTile) EXPECT_TRUE(listed.count(output_implementation(OutputKind::Rgba8)));
+      }
+  }
+}
+
+// The graph's check of every registered Cost (M2's point 5) holds for the kinds on both classes.
+TEST(OutputKinds, DeclaredCostsLower) {
+  for (gpu::DeviceClass cls : kClasses) {
+    World w(cls);
+    std::vector<std::string> refused = graph::check_declared_costs(*w.snapshot, cls);
+    std::erase_if(refused, [](const std::string& s) { return s.find("loop.out.") == std::string::npos; });
+    EXPECT_TRUE(refused.empty()) << refused.front();
+  }
+}
+
+// ---- The drift tests: each Cost against what its pass dispatches ----------------------------------------------------
+
+// What one record call dispatched, captured by a list of the test's own around the production record callback.
+struct Dispatch {
+  gpu::Pipeline* pipeline = nullptr;
+  std::vector<std::byte> push;
+  U x = 0, y = 0, z = 0;
+};
+class CaptureEncoder final : public gpu::PassEncoder {
+ public:
+  std::vector<Dispatch> dispatches;
+  std::uint64_t address(std::uint32_t use) const override { return 0x10000 + use; }
+  std::uint64_t handle(std::uint32_t use) const override { return 0x20000 + use; }
+  gpu::Location location(std::uint32_t) const override { return {}; }
+  void dispatch(gpu::Pipeline* pipeline, const void* push, std::uint32_t bytes, U x, U y, U z) override {
+    Dispatch d;
+    d.pipeline = pipeline;
+    d.push.resize(bytes);
+    std::memcpy(d.push.data(), push, bytes);
+    d.x = x, d.y = y, d.z = z;
+    dispatches.push_back(std::move(d));
+  }
+  void dispatchIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
+  void draw(gpu::Pipeline*, const void*, std::uint32_t, U, U) override { ++indirect; }
+  void drawIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
+  void drawIndexed(gpu::Pipeline*, const void*, std::uint32_t, const gpu::IndexSource&, U, U) override { ++indirect; }
+  void bump(const gpu::BumpPool&) override {}
+  void* native() override { return nullptr; }
+  void end() override { ++ends; }
+  U indirect = 0, ends = 0;
+};
+class CaptureList final : public gpu::List {
+ public:
+  CaptureEncoder encoder;
+  gpu::PassEncoder* compute(std::uint32_t) override { return &encoder; }
+  gpu::PassEncoder* render(std::uint32_t, std::span<const gpu::Attachment>, gpu::RenderArea) override { return nullptr; }
+  gpu::PassEncoder* native(std::uint32_t, gpu::NativeSafety) override { return nullptr; }
+  bool copy(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t) override { return false; }
+  bool fill(std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t) override { return false; }
+  bool handOff(std::uint32_t) override { return false; }
+  bool timestamp(std::uint32_t) override { return false; }
+  bool end() override { return true; }
+};
+
+template <class T>
+T push_of(const Dispatch& d) {
+  T t{};
+  EXPECT_EQ(d.push.size(), sizeof t);
+  std::memcpy(&t, d.push.data(), std::min(d.push.size(), sizeof t));
+  return t;
+}
+
+struct Case {
+  OutputKind kind;
+  U width, height;
+  std::uint64_t dispatch_ns;  // 0: the class's default
+};
+
+// For one kind, class, extent and bound: the work's cut is its declared axis over the declared extent; its chunks are
+// the fewest the declared Cost allows, whole units (rows, or row pairs), covering the axis once in order; and each chunk's
+// record call makes exactly the declared dispatches (one), whose pushed range is the chunk's and whose groups cover
+// exactly its rows and the extent's columns. Then the instance is recorded by N3 under the over-count check, which counts
+// each record call.
+void drift(gpu::DeviceClass cls, const Case& c) {
+  SCOPED_TRACE(std::string(gpu::className(cls)) + " " + output_implementation(c.kind) + " " + std::to_string(c.width) +
+               "x" + std::to_string(c.height) + " dispatch_ns " + std::to_string(c.dispatch_ns));
+  World w(cls);
+  auto p = w.preset(c.width, c.height, c.dispatch_ns);
+  ASSERT_TRUE(p);
+  const Planned pl = plan_of(w, *p, {c.kind}, c.width, c.height);
+  ASSERT_TRUE(pl.plan) << pl.error;
+  graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
+  resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+  graph::InstanceContext ctx;
+  ctx.graph = pl.graph.get();
+  ctx.canonical = &pl.canonical;
+  ctx.plan = pl.plan.get();
+  ctx.registry = w.snapshot;
+  ctx.preset = &*p;
+  ctx.resolver = &resolver;
+  ctx.pipelines = w.pipelines;
+  ctx.device = &w.td->device();
+  ctx.count_dispatches = true;
+  std::mutex m;
+  std::map<U, std::vector<std::uint64_t>> counted;  // per graph pass, each record call's dispatches
+  ctx.recorded_dispatches = [&](U, U pass, std::uint64_t n) {
+    std::lock_guard l(m);
+    counted[pass].push_back(n);
+  };
+  if (c.kind == OutputKind::Surface) ctx.surfaces = {nv12_surface(*w.td, c.width, c.height)};
+  graph::Instantiated inst = graph::instantiate(ctx);
+  ASSERT_TRUE(inst.instance) << inst.error;
+  const graph::Instance& I = *inst.instance;
+  ASSERT_EQ(I.units.size(), 1u);
+  const graph::Unit& unit = I.units[0];
+
+  // Its work, and the Cost it declared on this class.
+  const graph::Work* work = nullptr;
+  for (U wi : unit.works)
+    if (I.works[wi].implementation == output_implementation(c.kind)) work = &I.works[wi];
+  ASSERT_TRUE(work);
+  ASSERT_EQ(work->fragment->passes.size(), 1u);
+  const graph::PassTemplate& tmpl = work->fragment->passes[0];
+  const graph::Cost declared = output_cost(c.kind, cls);
+  ASSERT_TRUE(tmpl.cost);
+  EXPECT_EQ(*tmpl.cost, declared);
+  ASSERT_TRUE(tmpl.cut);
+  EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
+  EXPECT_EQ(tmpl.cut->finest, 1u);
+  ASSERT_EQ(work->cuts.size(), 1u);
+  const graph::PassCut& cut = work->cuts[0];
+  const Extent even = even_extent(c.width, c.height);
+  const bool vk = cls == gpu::DeviceClass::VulkanCore;
+  const bool packed = vk && c.kind == OutputKind::Nv12 && even.width % 4 == 0;
+  const U units = c.kind == OutputKind::Rgba8 ? c.height : even.height / 2;
+  EXPECT_EQ(cut.axis, graph::PassCut::Axis::Own);
+  EXPECT_EQ(cut.extent, units);
+  EXPECT_EQ(cut.dispatches, declared.dispatches);
+
+  // The most units a chunk may hold, from the declared figures alone: the largest e whose one dispatch, the fixed term
+  // with the pixels of e units (each unit's rows: one picture row, or two even rows), stays within the bound.
+  const std::uint64_t unit_pixels = c.kind == OutputKind::Rgba8 ? c.width : 2ull * even.width;
+  // Vulkan raw NV12 prices texel conversions. The worst fallback pair owns a straddling CbCr word:
+  // the next row's first 2x2 block is charged here, not twice in the total.
+  const bool word = vk && c.kind == OutputKind::Nv12 && !packed;
+  const auto total = unit_pixels * units * (word ? 2 : 1);
+  const auto worst = word ? unit_pixels * 2 + (units > 1 ? 4 : 0) : unit_pixels;
+  ASSERT_EQ(cut.terms.size(), 1u);
+  EXPECT_EQ(cut.terms[0].total, total);
+  EXPECT_EQ(cut.terms[0].per_unit, worst);
+  const std::uint64_t bound_ps = p->tuning("dispatch_ns").value_or(0) * 1000;
+  std::uint64_t most = units;
+  if (bound_ps) {
+    const auto ps = [&](std::uint64_t e) {
+      const std::uint64_t f = declared.fixed.value() + declared.counts[0].price.value() * std::min(total, e * worst);
+      return (f + 999) / 1000;
+    };
+    most = 1;
+    while (most < units && ps(most + 1) <= bound_ps) ++most;
+  }
+  EXPECT_EQ(cut.most, most);
+
+  // Its sites: one a chunk, in order, covering the axis once.
+  std::vector<U> sites;
+  for (U i = 0; i < unit.passes.size(); ++i)
+    if (unit.passes[i].kind == graph::PassSite::Kind::Work && &I.works[unit.passes[i].work] == work) sites.push_back(i);
+  ASSERT_FALSE(sites.empty());
+  EXPECT_EQ(sites.size(), (units + most - 1) / most);
+  std::uint64_t next = 0;
+  for (U i : sites) {
+    const graph::PassSite& s = unit.passes[i];
+    EXPECT_EQ(s.chunk.begin, next);
+    EXPECT_GT(s.chunk.end, s.chunk.begin);
+    EXPECT_LE(s.chunk.end - s.chunk.begin, most);
+    next = s.chunk.end;
+    if (bound_ps && !cut.over) EXPECT_LE(s.estimate_ps, bound_ps);
+
+    // The record call of this chunk, through a list that captures its dispatches.
+    CaptureList list;
+    graph::RecordContext rc{list,     w.td->device(), work->pipelines, unit.graph,  i,          tmpl,
+                            s.tmpl,   s.repetition,   s.count,         s.uses,      work->nodes, work->sizes,
+                            work->width, work->height, work->frame,    {},          s.region,   s.chunk};
+    work->exec->record(rc);
+    ASSERT_EQ(list.encoder.dispatches.size(), declared.dispatches) << "chunk " << s.chunk.begin;
+    EXPECT_EQ(list.encoder.indirect, 0u);
+    EXPECT_EQ(list.encoder.ends, 1u);
+    const Dispatch& d = list.encoder.dispatches[0];
+    const U count = U(s.chunk.end - s.chunk.begin);
+    EXPECT_EQ(d.z, 1u);
+    const bool wide = packed || (vk && c.kind == OutputKind::Rgba8);
+    ASSERT_GT(work->pipelines.size(), U(wide));
+    EXPECT_EQ(d.pipeline, work->pipelines[U(wide)]);
+    if (c.kind == OutputKind::Rgba8) {
+      const abi::Rgba8 q = push_of<abi::Rgba8>(d);
+      EXPECT_EQ(q.row0, s.chunk.begin);
+      EXPECT_EQ(q.rows, count);
+      EXPECT_EQ(q.width, c.width);
+      EXPECT_EQ(q.height, c.height);
+      EXPECT_EQ(d.x, vk ? (c.width + 31) / 32 : (c.width + 7) / 8);
+      EXPECT_EQ(d.y, vk ? (count + 1) / 2 : (count + 7) / 8);
+    } else if (c.kind == OutputKind::Nv12) {
+      const abi::Nv12 q = push_of<abi::Nv12>(d);
+      EXPECT_EQ(q.pair0, s.chunk.begin);
+      EXPECT_EQ(q.pairs, count);
+      EXPECT_EQ(q.width, even.width);
+      EXPECT_EQ(q.height, even.height);
+      EXPECT_EQ(q.src_width, c.width);
+      EXPECT_EQ(q.src_height, c.height);
+      // A packed group covers 128 columns of two pairs. Otherwise each lane owns one word.
+      const U words = even.width / 2 + (even.width + 3) / 4;
+      EXPECT_EQ(d.x, packed ? (even.width + 127) / 128 : (words + 63) / 64);
+      EXPECT_EQ(d.y, packed ? (count + 1) / 2 : count);
+    } else {
+      const abi::Planes q = push_of<abi::Planes>(d);
+      EXPECT_EQ(q.pair0, s.chunk.begin);
+      EXPECT_EQ(q.pairs, count);
+      EXPECT_EQ(q.width, even.width);
+      EXPECT_EQ(q.height, even.height);
+      EXPECT_EQ(d.x, (even.width / 2 + abi::kPlanesGroup[0] - 1) / abi::kPlanesGroup[0]);
+      EXPECT_EQ(d.y, (count + abi::kPlanesGroup[1] - 1) / abi::kPlanesGroup[1]);
+    }
+  }
+  EXPECT_EQ(next, units);
+
+  // N3's own recording of the unit, under its over-count check: each record call of the pass made the declared count.
+  auto a = w.td->device().admit(w.td->device().frameBudget(), unit.reservation);
+  ASSERT_TRUE(a.frame) << a.what;
+  std::string why;
+  ASSERT_TRUE(graph::prepare(I, 0, *a.frame, ctx, &why)) << why;
+  auto rec = w.td->device().record(a.frame, unit.graph, unit.bindings, unit.labels);
+  ASSERT_TRUE(graph::record(I, 0, *rec, w.td->device(), ctx, &why)) << why;
+  {
+    std::lock_guard l(m);
+    for (U i : sites) {
+      ASSERT_EQ(counted[i].size(), 1u) << "pass " << i;
+      EXPECT_EQ(counted[i][0], declared.dispatches) << "pass " << i;
+    }
+  }
+  std::vector<gpu::SegmentRef> segs;
+  for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
+  ASSERT_NE(w.td->device().submit(segs), 0u) << rec->refusal();
+  w.td->completeAll();
+  a.frame->release();
+}
+
+// The fixture extents (S16): 1366 wide, an odd width and height padded, a small frame whose NV12 ends in a padded word;
+// whole (no bound, or the class's default) and under bounds of 7, 9 and 20 us, which cut them into chunks of one unit
+// (a fixed term past the bound: over-bound chunks, one unit each) and of several, the last chunk short.
+TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
+  for (gpu::DeviceClass cls : kClasses)
+    for (OutputKind k : kKinds)
+      for (const auto& [wd, ht] : std::vector<std::pair<U, U>>{{64, 48}, {1366, 11}, {1367, 13}, {1368, 11},
+                                                               {65, 33}, {1, 1}, {130, 7}})
+        for (std::uint64_t ns : {0, 7'000, 9'000, 20'000}) {
+          drift(cls, {k, wd, ht, ns});
+          if (HasFatalFailure()) return;
+        }
+}
+
+// ---- The surface binding and its HandOff ------------------------------------------------------------------------
+
+TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
+  for (gpu::DeviceClass cls : kClasses) {
+    World w(cls);
+    auto p = w.preset(65, 33);
+    ASSERT_TRUE(p);
+    const Planned pl = plan_of(w, *p, {OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
+    ASSERT_TRUE(pl.plan) << pl.error;
+    graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
+    resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+    graph::InstanceContext ctx;
+    ctx.graph = pl.graph.get();
+    ctx.canonical = &pl.canonical;
+    ctx.plan = pl.plan.get();
+    ctx.registry = w.snapshot;
+    ctx.preset = &*p;
+    ctx.resolver = &resolver;
+    ctx.pipelines = w.pipelines;
+    ctx.device = &w.td->device();
+    {
+      // No surface given: refused by name.
+      graph::Instantiated none = graph::instantiate(ctx);
+      EXPECT_FALSE(none.instance);
+      EXPECT_NE(none.error.find("has no surface to bind"), std::string::npos) << none.error;
+    }
+    auto surface = nv12_surface(*w.td, 65, 33);
+    ctx.surfaces = {surface};
+    graph::Instantiated inst = graph::instantiate(ctx);
+    ASSERT_TRUE(inst.instance) << inst.error;
+    const graph::Unit& unit = inst.instance->units.at(0);
+    // Both planes are the surface's, and one HandOff names both, after the planes' last write.
+    std::vector<U> planes;
+    for (U s = 0; s < unit.graph.slots.size(); ++s)
+      if (unit.graph.slots[s].own == gpu::Ownership::EncoderSurface) planes.push_back(s);
+    ASSERT_EQ(planes.size(), 2u);
+    EXPECT_EQ(unit.graph.slots[planes[0]].texture.format, gpu::Format::R8Unorm);
+    EXPECT_EQ(unit.graph.slots[planes[0]].texture.width, 66u);
+    EXPECT_EQ(unit.graph.slots[planes[1]].texture.format, gpu::Format::RG8Unorm);
+    EXPECT_EQ(unit.graph.slots[planes[1]].texture.height, 17u);
+    std::int64_t last_write = -1, handoff = -1;
+    for (U i = 0; i < unit.graph.passes.size(); ++i) {
+      const gpu::PassDecl& pd = unit.graph.passes[i];
+      std::set<U> named;
+      for (U u = 0; u < pd.useCount; ++u) named.insert(unit.graph.uses[pd.firstUse + u].slot);
+      const bool both = named.count(planes[0]) && named.count(planes[1]);
+      if (pd.kind == gpu::PassKind::HandOff) {
+        EXPECT_TRUE(both);
+        handoff = i;
+      } else if (both) {
+        last_write = i;
+      }
+    }
+    EXPECT_GE(last_write, 0);
+    EXPECT_GT(handoff, last_write);
+    // It records and submits on the trace device.
+    auto a = w.td->device().admit(w.td->device().frameBudget(), unit.reservation);
+    ASSERT_TRUE(a.frame) << a.what;
+    std::string why;
+    ASSERT_TRUE(graph::prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+    auto rec = w.td->device().record(a.frame, unit.graph, unit.bindings, unit.labels);
+    ASSERT_TRUE(graph::record(*inst.instance, 0, *rec, w.td->device(), ctx, &why)) << why;
+    std::vector<gpu::SegmentRef> segs;
+    for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
+    ASSERT_NE(w.td->device().submit(segs), 0u) << rec->refusal();
+    w.td->completeAll();
+    EXPECT_EQ(surface->state(), gpu::SurfaceState::Finished);
+    a.frame->release();
+  }
+}
+
+// A surface whose planes are not the picture's even extent is refused when recorded, by name, rather than written past
+// or short of.
+TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
+  World w(gpu::DeviceClass::VulkanCore);
+  auto p = w.preset(64, 32);
+  ASSERT_TRUE(p);
+  const Planned pl = plan_of(w, *p, {OutputKind::Surface}, 64, 32);
+  ASSERT_TRUE(pl.plan) << pl.error;
+  graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
+  resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+  graph::InstanceContext ctx;
+  ctx.graph = pl.graph.get();
+  ctx.canonical = &pl.canonical;
+  ctx.plan = pl.plan.get();
+  ctx.registry = w.snapshot;
+  ctx.preset = &*p;
+  ctx.resolver = &resolver;
+  ctx.pipelines = w.pipelines;
+  ctx.device = &w.td->device();
+  ctx.surfaces = {nv12_surface(*w.td, 64, 32, /*luma_width=*/128)};
+  graph::Instantiated inst = graph::instantiate(ctx);
+  ASSERT_TRUE(inst.instance) << inst.error;
+  const graph::Unit& unit = inst.instance->units.at(0);
+  auto a = w.td->device().admit(w.td->device().frameBudget(), unit.reservation);
+  ASSERT_TRUE(a.frame) << a.what;
+  std::string why;
+  ASSERT_TRUE(graph::prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+  auto rec = w.td->device().record(a.frame, unit.graph, unit.bindings, unit.labels);
+  bool recorded = false;
+  try {
+    recorded = graph::record(*inst.instance, 0, *rec, w.td->device(), ctx, &why);
+  } catch (const std::exception& e) {
+    why = e.what();
+  }
+  EXPECT_FALSE(recorded);
+  EXPECT_NE(why.find("not the picture's even extent"), std::string::npos) << why;
+  rec.reset();
+  a.frame->release();
+}
+
+// ---- The engine gives a surface root the attempt's ring surface ------------------------------------------------------
+
+// A sink of two-plane surfaces whose consumer releases each committed one at once. Giving a Finished surface to the
+// consumer (Surface::give) is the sink side's, at the commit, before the frame's release returns it (M1's sinks, M4's
+// encoders): the engine does not give one yet, so this sink tries and counts, and wakes the ring either way.
+using MakeSurface = std::function<std::shared_ptr<gpu::Surface>(gpu::trace::TraceDevice&, U width, U height)>;
+
+class SurfaceSink final : public Sink {
+ public:
+  SurfaceSink(gpu::trace::TraceDevice& td, U ring, U width, U height, bool tokens = false, const MakeSurface& make = {}) {
+    for (U i = 0; i < ring; ++i)
+      surfaces_.push_back(tokens ? nullptr : make ? make(td, width, height) : nv12_surface(td, width, height));
+  }
+  std::uint32_t ring() const override { return U(surfaces_.size()); }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t i) override { return surfaces_.at(i); }
+  void onRelease(std::function<void(std::uint32_t)> wake) override {
+    std::lock_guard l(m_);
+    wake_ = std::move(wake);
+  }
+  void commit(const Output& o) override {
+    std::function<void(std::uint32_t)> wake;
+    {
+      std::lock_guard l(m_);
+      committed_.push_back(o.position);
+      used_.push_back(o.surface);
+      if (o.surface >= 0) {
+        if (auto& s = surfaces_.at(U(o.surface))) {
+          given_ += s->give();
+          released_ += s->released();
+        }
+      }
+      wake = wake_;
+    }
+    if (wake && o.surface >= 0) wake(U(o.surface));
+  }
+  bool drain() override { return false; }
+  std::uint32_t finish() override {
+    std::lock_guard l(m_);
+    return U(committed_.size());
+  }
+  std::vector<std::uint32_t> committed() const {
+    std::lock_guard l(m_);
+    return committed_;
+  }
+  std::vector<std::int32_t> used() const {
+    std::lock_guard l(m_);
+    return used_;
+  }
+  U given() const {
+    std::lock_guard l(m_);
+    return given_;
+  }
+  U released() const {
+    std::lock_guard l(m_);
+    return released_;
+  }
+
+ private:
+  mutable std::mutex m_;
+  std::vector<std::shared_ptr<gpu::Surface>> surfaces_;
+  std::function<void(std::uint32_t)> wake_;
+  std::vector<std::uint32_t> committed_;
+  std::vector<std::int32_t> used_;
+  U given_ = 0, released_ = 0;
+};
+
+class Source final : public JobSource {
+ public:
+  Source(std::shared_ptr<const graph::Graph> g, std::shared_ptr<const graph::Canonical> c,
+         std::shared_ptr<const graph::Plan> p)
+      : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
+    auto d = std::make_shared<Described>();
+    d->context = test::frame_context(pos);
+    d->graph = g_;
+    d->canonical = c_;
+    d->plan = p_;
+    d->frameKey = 7000 + pos;
+    return d;
+  }
+
+ private:
+  std::shared_ptr<const graph::Graph> g_;
+  std::shared_ptr<const graph::Canonical> c_;
+  std::shared_ptr<const graph::Plan> p_;
+};
+
+// The test plays the GPU: every submission completes cleanly, in order.
+class Gpu {
+ public:
+  explicit Gpu(gpu::trace::TraceDevice& td) : td_(td), th_([this] {
+    while (!stop_) {
+      if (td_.pending().empty()) std::this_thread::sleep_for(50us);
+      else td_.complete();
+    }
+  }) {}
+  ~Gpu() {
+    stop_ = true;
+    th_.join();
+  }
+
+ private:
+  gpu::trace::TraceDevice& td_;
+  std::atomic<bool> stop_{false};
+  std::thread th_;
+};
+
+struct EngineRun {
+  Failure failure = Failure::None;
+  std::string text;
+  std::vector<std::uint32_t> committed;
+  std::vector<std::int32_t> used;
+  U given = 0, released = 0;
+};
+
+EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions,
+                     const MakeSurface& make = {}) {
+  World w(cls);
+  auto p = w.preset(65, 33);
+  EngineRun out;
+  if (!p) return out;
+  Planned pl = plan_of(w, *p, kinds, 65, 33);
+  EXPECT_TRUE(pl.plan) << pl.error;
+  if (!pl.plan) return out;
+  auto sink = std::make_shared<SurfaceSink>(*w.td, ring, 65, 33, tokens, make);
+  Gpu gpu(*w.td);
+  {
+    EngineOptions o;
+    o.poolThreads = 3;
+    Engine engine(w.td->device(), o);
+    EngineJob job;
+    job.spec.id = 1;
+    job.spec.streams.resize(1);
+    job.spec.streams[0].positions = positions;
+    job.source = std::make_shared<Source>(pl.graph, std::make_shared<const graph::Canonical>(std::move(pl.canonical)), pl.plan);
+    job.registry = w.snapshot;
+    job.preset = std::make_shared<const graph::ResolvedPreset>(*p);
+    job.pipelines = w.pipelines;
+    job.sinks = {sink};
+    job.estimateNs = 1000;
+    engine.add(std::move(job));
+    EXPECT_TRUE(engine.wait(1, 20s));
+    out.failure = engine.failure(1);
+    out.text = engine.failureText(1);
+    EXPECT_TRUE(engine.settle(20s));
+  }
+  out.committed = sink->committed();
+  out.used = sink->used();
+  out.given = sink->given();
+  out.released = sink->released();
+  return out;
+}
+
+TEST(OutputKinds, EngineBindsTheAttemptsSurface) {
+  for (gpu::DeviceClass cls : kClasses) {
+    SCOPED_TRACE(gpu::className(cls));
+    const EngineRun r = run_engine(cls, {OutputKind::Surface, OutputKind::Nv12}, 2, false, 6);
+    EXPECT_EQ(r.failure, Failure::None) << r.text;
+    ASSERT_EQ(r.committed.size(), 6u);
+    for (U i = 0; i < 6; ++i) EXPECT_EQ(r.committed[i], i);
+    ASSERT_EQ(r.used.size(), 6u);
+    for (std::int32_t s : r.used) EXPECT_TRUE(s == 0 || s == 1) << s;
+    std::printf("[outputs] engine on %s: %u of 6 committed surfaces could be given at the sink's commit\n",
+                gpu::className(cls), r.given);
+  }
+}
+
+// A ring of tokens (a sink that hands out no surface) under a surface root: the instance is refused by name, never run.
+TEST(OutputKinds, SurfaceRootWithoutASurfaceFailsByName) {
+  const EngineRun r = run_engine(gpu::DeviceClass::VulkanCore, {OutputKind::Surface}, 2, true, 2);
+  EXPECT_NE(r.failure, Failure::None);
+  EXPECT_NE(r.text.find("has no surface to bind"), std::string::npos) << r.text;
+  EXPECT_TRUE(r.committed.empty());
+}
+
+// A ring whose surfaces do not fit the surface form: the engine refuses each by name before N3 reads a plane of it, and
+// the job fails without a throw reaching a pool thread (this test catches nothing).
+TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
+  const auto plane = [](gpu::Format f, U width, U height, std::uint32_t usage = gpu::kTexStorage, U layers = 1) {
+    gpu::PlaneDesc p;
+    p.texture = {f, width, height, layers, 1, 1, usage};
+    return p;
+  };
+  const auto make = [](std::vector<gpu::PlaneDesc> planes) -> MakeSurface {
+    return [planes](gpu::trace::TraceDevice& td, U, U) {
+      auto a = td.surface(planes, "misfit surface");
+      EXPECT_TRUE(a.surface) << a.what;
+      return a.surface;
+    };
+  };
+  const Extent e = even_extent(65, 33);
+  const struct {
+    const char* name;
+    MakeSurface make;
+    const char* why;
+  } cases[] = {
+      {"one plane", make({plane(gpu::Format::R8Unorm, e.width, e.height)}), "has 1 planes, not the form's 2"},
+      {"a chroma plane of R8", make({plane(gpu::Format::R8Unorm, e.width, e.height),
+                                     plane(gpu::Format::R8Unorm, e.width / 2, e.height / 2)}), "is of format"},
+      {"no storage usage", make({plane(gpu::Format::R8Unorm, e.width, e.height, gpu::kTexSampled),
+                                 plane(gpu::Format::RG8Unorm, e.width / 2, e.height / 2)}), "lacks the component's usage"},
+      {"an array plane", make({plane(gpu::Format::R8Unorm, e.width, e.height, gpu::kTexStorage, 2),
+                               plane(gpu::Format::RG8Unorm, e.width / 2, e.height / 2)}), "2 layers"},
+      {"another extent", make({plane(gpu::Format::R8Unorm, 2 * e.width, e.height),
+                               plane(gpu::Format::RG8Unorm, e.width, e.height / 2)}), "not the picture's even extent"},
+  };
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.name);
+    const EngineRun r = run_engine(gpu::DeviceClass::VulkanCore, {OutputKind::Surface}, 2, false, 2, c.make);
+    EXPECT_NE(r.failure, Failure::None);
+    EXPECT_NE(r.text.find(c.why), std::string::npos) << r.text;
+    EXPECT_TRUE(r.committed.empty());
+  }
+}
+
+// ---- The NV12 rounding witnesses, on the reference ----------------------------------------------------------------
+
+// The reference keeps the normalization and the addition orders S16 states (output_world.h): the GPU kinds equal it
+// byte for byte (output_gpu_test.cpp), which checks the same witnesses on the kernels.
+TEST(OutputReference, RoundingWitnesses) {
+  const reference::Picture p = test::witness_picture();
+  for (U y = 0; y < 2; ++y)
+    for (U x = 0; x < 4; ++x)
+      for (U c = 0; c < 3; ++c) {
+        static constexpr U kRgb[2][4][3] = {{{9, 198, 149}, {9, 198, 149}, {45, 116, 103}, {166, 147, 28}},
+                                            {{9, 198, 149}, {9, 198, 149}, {165, 180, 171}, {19, 220, 122}}};
+        EXPECT_EQ(reference::srgb_code(p.at(x, y)[c]), kRgb[y][x][c]) << x << "," << y << " channel " << c;
+      }
+  const auto nv12 = reference::nv12(p);
+  ASSERT_GT(nv12.size(), test::kWitnessNv12Cb);
+  EXPECT_EQ(nv12[test::kWitnessLuma], test::kWitnessY);
+  EXPECT_EQ(nv12[test::kWitnessNv12Cb], test::kWitnessCbColumns);
+  const reference::Planes planes = reference::planes(p);
+  ASSERT_GT(planes.chroma.size(), test::kWitnessPlanesCb);
+  EXPECT_EQ(planes.luma[test::kWitnessLuma], test::kWitnessY);
+  EXPECT_EQ(planes.chroma[test::kWitnessPlanesCb], test::kWitnessCbRows);
+}
+
+// ---- engine.out.rgba8's threshold table, proved against the reference ---------------------------------------------
+
+// The table the shader compiles (shaders/loop/srgb_thresholds.slang), read from the file.
+std::vector<std::uint32_t> table() {
+  std::ifstream in(PLD_LOOP_SRGB_THRESHOLDS);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  const std::string text = ss.str();
+  std::vector<std::uint32_t> bits;
+  const std::regex word("0x([0-9a-f]{8})u");
+  for (auto it = std::sregex_iterator(text.begin(), text.end(), word); it != std::sregex_iterator(); ++it)
+    bits.push_back(std::uint32_t(std::stoul((*it)[1].str(), nullptr, 16)));
+  return bits;
+}
+
+float as_float(std::uint32_t b) { return std::bit_cast<float>(b); }
+
+// The shader's rule (outputs.slang, srgbCode), step for step.
+U rule(const std::vector<std::uint32_t>& t, float x) {
+  U c = 0;
+  for (U s = 128; s > 0; s >>= 1)
+    if (x >= as_float(t[c + s - 1])) c += s;
+  return c;
+}
+
+// Each threshold is the smallest binary32 of [0, 1] whose reference code is at least k, found by a search over the bit
+// patterns (the coordinator's definition).
+TEST(OutputReference, ThresholdsAreTheReferencesBoundaries) {
+  const std::vector<std::uint32_t> t = table();
+  ASSERT_EQ(t.size(), 255u) << PLD_LOOP_SRGB_THRESHOLDS;
+  for (U k = 1; k <= 255; ++k) {
+    std::uint32_t lo = 0, hi = 0x3F800000u;
+    ASSERT_GE(reference::srgb_code(as_float(hi)), k);
+    while (lo < hi) {
+      const std::uint32_t mid = lo + (hi - lo) / 2;
+      if (reference::srgb_code(as_float(mid)) >= k) hi = mid;
+      else lo = mid + 1;
+    }
+    EXPECT_EQ(t[k - 1], lo) << "k " << k;
+  }
+}
+
+// The rule equals the reference at every binary32 of [0, 1] (about 1.07e9 values; in release, a stride under the
+// sanitizers, with every threshold's two neighbours), and at the edges the saturate maps: below 0, -0, above 1, the
+// infinities and NaN.
+TEST(OutputReference, RuleEqualsReferenceAtEveryFloat) {
+#ifdef PLD_LOOP_OUTPUT_WALK_STRIDE
+  constexpr std::uint32_t kStride = PLD_LOOP_OUTPUT_WALK_STRIDE;
+#else
+  constexpr std::uint32_t kStride = 1;
+#endif
+  const std::vector<std::uint32_t> t = table();
+  ASSERT_EQ(t.size(), 255u);
+  for (std::uint32_t b : t)
+    for (std::uint32_t n : {b - 1, b, b + 1}) EXPECT_EQ(rule(t, as_float(n)), reference::srgb_code(as_float(n))) << n;
+  for (float x : {-0.0f, -1e-30f, -0.5f, -std::numeric_limits<float>::infinity(), 1.0f, std::nextafter(1.0f, 2.0f), 1.5f,
+                  1e30f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(),
+                  -std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::denorm_min()})
+    EXPECT_EQ(rule(t, x), reference::srgb_code(x)) << x;
+  EXPECT_EQ(reference::srgb_code(std::numeric_limits<float>::quiet_NaN()), 0u);
+  EXPECT_EQ(reference::srgb_code(2.0f), 255u);
+  EXPECT_EQ(reference::srgb_code(-2.0f), 0u);
+
+  const auto start = std::chrono::steady_clock::now();
+  constexpr std::uint32_t kLast = 0x3F800000u;  // 1.0f
+  const U threads = std::max(1u, std::thread::hardware_concurrency());
+  std::atomic<std::uint64_t> walked{0}, wrong{0};
+  std::atomic<std::uint32_t> first_wrong{~0u};
+  std::vector<std::thread> pool;
+  for (U i = 0; i < threads; ++i)
+    pool.emplace_back([&, i] {
+      std::uint64_t n = 0, bad = 0;
+      for (std::uint64_t b = std::uint64_t(i) * kStride; b <= kLast; b += std::uint64_t(threads) * kStride) {
+        const float x = as_float(std::uint32_t(b));
+        ++n;
+        if (rule(t, x) != reference::srgb_code(x)) {
+          ++bad;
+          std::uint32_t expected = ~0u;
+          first_wrong.compare_exchange_strong(expected, std::uint32_t(b));
+        }
+      }
+      walked += n;
+      wrong += bad;
+    });
+  for (auto& th : pool) th.join();
+  const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  std::printf("[outputs] sRGB rule against the reference: %llu binary32 values of [0, 1] (stride %u) in %.1f s on %u "
+              "threads, %llu differ\n",
+              (unsigned long long)walked.load(), kStride, s, threads, (unsigned long long)wrong.load());
+  EXPECT_EQ(wrong.load(), 0u) << "first at bits 0x" << std::hex << first_wrong.load();
+  EXPECT_EQ(walked.load(), (std::uint64_t(kLast) + kStride) / kStride);
+}
+
+}  // namespace
+}  // namespace palladion::render::loop

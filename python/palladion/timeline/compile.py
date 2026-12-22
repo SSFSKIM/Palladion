@@ -1834,8 +1834,13 @@ class Compiler(PresenceMixin):
         e = item.entry
         if e is None:
             raise UnboundSpeech([item])
+        speech = e["speech"]
+        # A rehearsal's estimated words place its events; they are no measurement for a check to trust.
+        measured = speech["timestamps"]["trust"] == "cue" and speech["timestamps"]["source"] != "estimate"
         return self.core.narration(e["blob"].removeprefix("sha256:"), size=e["size"],
-                                   duration_flicks=e["media"]["duration_flicks"], key=item.key,
+                                   duration_flicks=e["media"]["duration_flicks"], key=item.key, text=item.text,
+                                   words=[(w["c0"], w["c1"], w["t0"], w["t1"]) for w in speech["words"]],
+                                   cue_grade=measured,
                                    label=item.key or item.asset_id, site=item.site)
 
     def _bind_group(self, g: AnimationGroup, beat: T.Interval) -> None:
@@ -2432,12 +2437,7 @@ class Compiler(PresenceMixin):
         item = self.current
         if item is not None and self._is_live(node, prop, item):
             return _Write.SKIP
-        # A native tracker assignment takes over from its base driver. Releasing
-        # would restore the driver at the end (and erase an instant entirely).
-        if prop == "value" and not self._manim_clock():
-            return _Write.PERSIST
-        if item is None or prop == "z_index" or not (
-                _follows(node, prop) or (prop == "geometry" and _function_follows(node))):
+        if item is None or not resumes_binding(node, prop, historical=self._manim_clock()):
             return _Write.PERSIST
         if self._manim_clock():
             return self._historical_write(node, prop, interval)
@@ -3270,13 +3270,11 @@ class Compiler(PresenceMixin):
         world, a curve's linear part above the frame too). A value moves where an updater
         steps it, an animation or a presence step the tree does not order against `item` (or
         `item` itself) writes it, or what its own expressions read moves, read by read; the
-        scene's time and a runtime input always move, and so do a trail's drawn window and an
-        item of a flex or grid (its flow's lengths and poses), an avoiding node where a pose
-        re-chooses it.
-        Asked for a refusal, with `span` the suspension's interval: a runtime input is fixed
-        for the render and does not move, and a value moves where a clip of it, whoever wrote
-        it, may change it within the span (`_clip_meets`, by the clip's own interval). The
-        freeze asks without `span`: a hold where nothing moves is harmless.
+        scene's time always moves, and so do a trail's drawn window and an item of a flex or
+        grid (its flow's lengths and poses), an avoiding node where a pose re-chooses it.
+        Asked for a refusal, with `span` the suspension's interval: a value moves where a
+        clip of it, whoever wrote it, may change it within the span (`_clip_meets`, by the
+        clip's own interval). The freeze asks without `span`: a hold where nothing moves is harmless.
         Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
         nothing)."""
         from palladion.core import nodes as N
@@ -3386,7 +3384,7 @@ class Compiler(PresenceMixin):
             seen.add(id(x))
             if x.args:
                 stack.extend(x.args)
-            elif x.op == Op.Time or (x.op == Op.RuntimeInput and span is None):
+            elif x.op == Op.Time:
                 return True
             elif x.op == Op.Read:
                 t = x.owner
@@ -4379,9 +4377,21 @@ def _clusters(xs: list, linked) -> list[list]:
     return [sorted(g, key=lambda y: next(i for i, z in enumerate(xs) if z is y)) for g in groups]
 
 
+def resumes_binding(node: Node, prop: str, *, historical: bool) -> bool:
+    """Whether this channel returns to its authored binding at the cut.
+
+    A live write may be skipped, overridden, or offset. None of those modes
+    persists. Native tracker assignments instead take over from their driver;
+    releasing would erase an instant assignment entirely.
+    """
+    if prop == "z_index" or (prop == "value" and not historical):
+        return False
+    return _follows(node, prop) or (prop == "geometry" and _function_follows(node))
+
+
 def _follows(node: Node, prop: str) -> bool:
     """Whether `node.prop`'s authored value follows an expression of live state (`always`,
-    a `live` read, the scene's time) or of a runtime input: what Manim keeps by an
+    a `live` read, the scene's time): what Manim keeps by an
     updater. A path's `geometry` follows one when its control points do (an expression
     path's points)."""
     from palladion.expr import Expr
@@ -4395,12 +4405,12 @@ def _follows(node: Node, prop: str) -> bool:
         v = node.base(prop)
         v = v if isinstance(v, tuple) else (v,)
     exprs = [x for x in v if isinstance(x, Expr)]
-    return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
+    return bool(exprs) and _reads_live(exprs)
 
 
 def _function_follows(node: Node) -> bool:
     """Whether `node` is drawn from a function (a traced curve, or a surface of one) whose
-    components read live state or a runtime input: what Manim keeps by an updater that
+    components read live state: what Manim keeps by an updater that
     redraws it (`always_redraw`). Not a followed property (`_follows`): the freeze does not
     hold it, and its suspension is the following-function refusal's."""
     from palladion.core.nodes import ParametricCurve, Surface
@@ -4411,7 +4421,7 @@ def _function_follows(node: Node) -> bool:
     if not isinstance(node, (ParametricCurve, Surface)) or getattr(node, "components", None) is None:
         return False
     exprs = [x for x in node.components if isinstance(x, Expr)]
-    return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
+    return bool(exprs) and _reads_live(exprs)
 
 
 def _followed(node: Node) -> list[str]:
@@ -4420,8 +4430,15 @@ def _followed(node: Node) -> list[str]:
     freeze holds by an identity warp (`_held_point`), so a frozen object is held whole."""
     from palladion.core.nodes import Prop
 
+    from .composition import _reads_live
+
+    live = {k for k, es in node.authored_exprs() if _reads_live(es)}
+    if isinstance(getattr(type(node), "geometry", None), Prop) and _follows(node, "geometry"):
+        live.add("geometry")
+    if len(live) < 2:
+        return list(live)
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
-    return [k for k in dict.fromkeys(names) if _follows(node, k)]
+    return [k for k in dict.fromkeys(names) if k in live]
 
 
 def _function_reads(node: Node) -> list[str]:

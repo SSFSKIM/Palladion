@@ -21,13 +21,13 @@ from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
 
-import flatbuffers
 import numpy as np
 
 from palladion import ir
-from palladion.expr import Expr, Graph, call_site, lift, runtime_input, sampled_function_bytes, trace
+from palladion.expr import Expr, Graph, call_site, lift, sampled_function_bytes, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import nodes as N
@@ -56,7 +56,7 @@ SCENE_INVALID = "MANIM_FORM_UNSUPPORTED"
 
 class SceneInvalid(DiagnosticError, ValueError):
     """What the scene names or holds that its wire cannot carry (`SCENE_INVALID`): a node,
-    interval, cue or runtime input that is not this scene's or not on it, or a trail, pose or
+    interval or cue that is not this scene's or not on it, or a trail, pose or
     set of updaters the build cannot take. Raised at the line of what names it, with the form
     that builds; a ValueError, as the wire's refusals were."""
 
@@ -81,7 +81,7 @@ def scenes() -> list:
 
 
 class Scene:
-    """A scene: a root group, its timing, cues, runtime inputs and blobs."""
+    """A scene: a root group, its timing, cues and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, _register: bool = True):
@@ -101,13 +101,11 @@ class Scene:
         self._grouped: set[int] = set()
         self._constraints: list[T.Constraint] = []
         self._cues: list[T.Cue] = []
-        self._inputs: list[tuple[str, float, float, float, str]] = []
-        self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
         self._compiling = False
         self._saved = None  # the transaction's saved state while compiling() runs (`enroll`)
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
-        self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
+        self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
@@ -130,12 +128,6 @@ class Scene:
         self.root.add(*nodes)
         return self
 
-    def runtime_input(self, name: str, default: float = 0.0, *, min: float = 0.0, max: float = 1.0,
-                      label: str = "") -> Expr:
-        """Declares a run-time input (root I2: a slider the player sets) and returns its Expr."""
-        self._inputs.append((name, float(default), float(min), float(max), label))
-        return runtime_input(len(self._inputs) - 1, self._input_owner)
-
     def blob(self, sha256: str, *, size: int = 0, role: str = "") -> None:
         """Names an external blob by its SHA-256 digest (C6's blob store) in the
         package's blob table. A URL is never stored (root I2)."""
@@ -154,12 +146,16 @@ class Scene:
         nothing in the scene."""
         return tuple(Blob(d.hex(), *self._blobs[d]) for d in sorted(self._blobs))
 
-    def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
+    def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None, text: str = "",
+                  words=(), cue_grade: bool = False,
                   label: str = "", site=None) -> T.Interval:
         """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
         (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
         audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
-        rounded up to the frame grid; place it like any interval. Pin a word at
+        rounded up to the frame grid; place it like any interval. `text` is what is spoken and
+        `words` its words, each `(c0, c1, t0, t1)`: code points of `text` and Flicks into the audio
+        (the lock entry's `speech.words`); captions are made from them. `cue_grade`: the times
+        are good enough to place a visual event at. Pin a word at
         `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
         `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
         site = T.site_of(site)  # checked before anything changes
@@ -174,7 +170,7 @@ class Scene:
         length = -(-duration // f) * f
         iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f, site=site)
         self._intervals.append(iv)
-        self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
+        self._narrations.append((bytes.fromhex(sha256), iv, duration, key, text, tuple(words), cue_grade))
         return iv
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
@@ -369,8 +365,8 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_inputs", "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
-    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_saved", "_broken")
+                 "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
+    _FIXED = ("_frame", "_frame_rate", "root", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):
@@ -757,7 +753,7 @@ WRITTEN_CHECKS: list = []
 class _Emitter:
     def __init__(self, scene: Scene):
         self.s = scene
-        self.b = flatbuffers.Builder(1 << 20)
+        self.b = builder(1 << 20)
         self.b.ForceDefaults(True)
         self.graph = Graph()
         self.resources: list[bytes] = []
@@ -829,7 +825,7 @@ class _Emitter:
 
     @staticmethod
     def _flat_resource(start, fields, end) -> bytes:
-        rb = flatbuffers.Builder(1024 + sum(a.nbytes for _, a in fields if isinstance(a, np.ndarray)))
+        rb = builder(1024 + sum(a.nbytes for _, a in fields if isinstance(a, np.ndarray)))
         rb.ForceDefaults(True)
         offs = [(add, rb.CreateNumpyVector(a) if isinstance(a, np.ndarray) else a) for add, a in fields]
         start(rb)
@@ -849,14 +845,16 @@ class _Emitter:
             if n is None:
                 fb.GroupStart(b)
                 return fb.NodeKind.Group, fb.GroupEnd(b)
-        if isinstance(n, N.Path):
+        # A timeline can settle a Path to ExprPath's tuple of coordinates
+        # once clips are known. Keep the node (its key, reads and tracks).
+        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
             data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
                                                           (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
             r = self.resource(data)
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
-        if isinstance(n, N.ExprPath):
+        if isinstance(n, (N.Path, N.ExprPath)):
             data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)
@@ -1241,15 +1239,10 @@ class _Emitter:
                 f"{_named(top)}), with `node.visible = 0.0` where it should not be drawn")
 
     def _holder_site(self, leaf) -> tuple | None:
-        """The site of what holds an expression reaching `leaf` (`_holder`), else None."""
-        return self._holder(leaf)[0]
-
-    def _holder(self, leaf) -> tuple:
-        """(site, sink) of what holds an expression reaching `leaf` (a ReadTarget, or an Expr
+        """The site of what holds an expression reaching `leaf` (a ReadTarget, or an Expr
         leaf): the first node, in the wire's order, whose property or geometry does, else
-        whose layout does, else the first clip that does, else the first layout pose; (None,
-        None) where none does. `sink` names a value the build fixes (package.fbs `baked_sink`:
-        a layout's, a pose's, a spring's target, a step), None for one evaluated each frame."""
+        whose layout does, else the first clip that does, else the first layout pose; None
+        where none does."""
         from palladion.expr import Expr
 
         def reaches(values) -> bool:
@@ -1280,22 +1273,21 @@ class _Emitter:
             values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
                        for x in getattr(n, attr)]
             if reaches(values):
-                return n.site, None
+                return n.site
         for n in nodes:
             values = deep(n.layout_item or {})
             if isinstance(n, N._Container):
                 values += deep([getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE]])
             if reaches(values):
-                return n.site, f"the layout of {_named(n)}"
+                return n.site
         for n in nodes:
             for c in n._clips:
                 if reaches([*flat(c.start), *flat(c.end), c.rate, *c.expr]):
-                    sink = f"a {c.kind} clip's values" if c.kind in ("spring", "step") else None
-                    return c.site, sink
+                    return c.site
         for p in self.s._layout_poses:
             if reaches([p.rate, *deep([members for _, _, members in p.sets])]):
-                return p.site, f"the layout pose at {p.site[0]}:{p.site[1]}"
-        return None, None
+                return p.site
+        return None
 
     def vector(self, start, offsets: list[int]) -> int:
         start(self.b, len(offsets))
@@ -1385,16 +1377,27 @@ class _Emitter:
 
         digests = sorted(s._blobs)
         clip_offsets = []
-        for digest, iv, duration, key in s._narrations:
+        for digest, iv, duration, key, text, words, cue_grade in s._narrations:
             if id(iv) not in self.interval_index:
                 raise ValueError("a narration's interval is not one of this scene's")
             k_off = self.string(key) if key else None
+            t_off = self.string(text) if text else None
+            if words:
+                fb.NarrationClipStartWordsVector(b, len(words))
+                for c0, c1, t0, t1 in reversed(words):
+                    fb.CreateSpokenWord(b, c0, c1, t0, t1)
+                w_off = b.EndVector()
             fb.NarrationClipStart(b)
             fb.NarrationClipAddBlob(b, digests.index(digest))
             fb.NarrationClipAddInterval(b, self.interval_index[id(iv)])
             fb.NarrationClipAddDuration(b, duration)
             if k_off is not None:
                 fb.NarrationClipAddKey(b, k_off)
+            if t_off is not None:
+                fb.NarrationClipAddText(b, t_off)
+            if words:
+                fb.NarrationClipAddWords(b, w_off)
+            fb.NarrationClipAddCueGrade(b, cue_grade)
             clip_offsets.append(fb.NarrationClipEnd(b))
 
         generated = []
@@ -1462,17 +1465,6 @@ class _Emitter:
             fb.CompositionAddViewGroup(b, view_group)
         composition = fb.CompositionEnd(b)
 
-        inputs = []
-        for name, default, lo, hi, label in s._inputs:
-            n_off, l_off = self.string(name), self.string(label) if label else None
-            fb.RuntimeInputSlotStart(b)
-            fb.RuntimeInputSlotAddName(b, n_off)
-            fb.RuntimeInputSlotAddDefaultValue(b, default)
-            fb.RuntimeInputSlotAddMin(b, lo)
-            fb.RuntimeInputSlotAddMax(b, hi)
-            if l_off is not None:
-                fb.RuntimeInputSlotAddLabel(b, l_off)
-            inputs.append(fb.RuntimeInputSlotEnd(b))
         entries = []
         for r in self.resources:
             fb.ResourceEntryStart(b)
@@ -1496,7 +1488,6 @@ class _Emitter:
         fb.BuildInfoAddSdk(b, sdk)
         fb.BuildInfoAddScript(b, script)
         info = fb.BuildInfoEnd(b)
-        inputs_vec = self.vector(fb.ScenePackageStartRuntimeInputsVector, inputs)
         res_vec = self.vector(fb.ScenePackageStartResourcesVector, entries)
         blobs_vec = self.vector(fb.ScenePackageStartBlobsVector, blobs)
 
@@ -1504,7 +1495,6 @@ class _Emitter:
         fb.ScenePackageAddSchemaVersion(b, ir.SCHEMA_VERSION)
         fb.ScenePackageAddFrameRate(b, fb.CreateRational(b, s.frame_rate.numerator, s.frame_rate.denominator))
         fb.ScenePackageAddComposition(b, composition)
-        fb.ScenePackageAddRuntimeInputs(b, inputs_vec)
         fb.ScenePackageAddResources(b, res_vec)
         fb.ScenePackageAddBlobs(b, blobs_vec)
         fb.ScenePackageAddBuildInfo(b, info)
@@ -1634,17 +1624,7 @@ class _Emitter:
 
     def expr_graph(self) -> int:
         b = self.b
-        # Every runtime-input leaf reachable from what is emitted is this scene's.
         for e in self.graph.nodes:
-            if e.op == fb.ExprOp.RuntimeInput and (e.owner is not self.s._input_owner
-                                                    or e.index >= len(self.s._inputs)):
-                site, sink = self._holder(e)
-                if sink is not None:  # the build refuses any runtime input there (RUNTIME_INPUT_IN_BAKED_SINK)
-                    raise SceneInvalid(f"{e!r} is not a runtime input declared by this scene, and it reaches {sink}, "
-                                       "which the build fixes, so no runtime input may: write a number in place of "
-                                       "the runtime input there", site)
-                raise SceneInvalid(f"{e!r} is not a runtime input declared by this scene: declare it with "
-                                   "`scene.runtime_input(name, ...)` and use the expression it returns", site)
             if e.op in (fb.ExprOp.LoopIndex, fb.ExprOp.LoopState) and e.owner is not None:
                 raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
                                    "use `k` and the state only inside the body, and use what `loop(...)` returns "

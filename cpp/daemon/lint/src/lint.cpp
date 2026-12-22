@@ -1,151 +1,439 @@
 #include "palladion/daemon/lint/lint.h"
 
-#include <cinttypes>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <list>
+#include <map>
+#include <mutex>
 #include <optional>
-#include <vector>
+#include <string_view>
+#include <tuple>
+#include <utility>
+
+#include "elements.h"
+#include "ink.h"
+#include "palladion/daemon/lint/moments.h"
+#include "speech.h"
+#include "sweep.h"
 
 namespace palladion::daemon::lint {
 
 namespace S = palladion::schema;
+using P = S::PropertyId;
 
 namespace {
 
-struct Frame {
-  double half_w = 0, half_h = 0;
+// ---------------------------------------------------------------- thresholds
+
+constexpr double kLasts = 1.0;      // a contact on screen this long in all is one a viewer sees
+constexpr double kReadable = 0.5;   // below this opacity a text or a line is arriving or leaving
+constexpr double kOpaque = 0.8;     // a fill at least this opaque hides what is under it
+constexpr double kMargin = 0.01;    // frame units, a pixel at 1080p: ink that close is cut by the last row
+constexpr double kOverlap = 0.15;   // of the smaller letter's box, on both axes: letters that touch are not this
+constexpr double kDeadAir = 4.0;    // seconds with nothing moving and nothing said: a viewer thinks it stopped
+constexpr double kHidden = 0.25;    // of a letter's ink: with less gone it still reads
+
+// ---------------------------------------------------------------- one instant
+
+struct Hit {
+  std::uint32_t text, other;
+  double measured;
+  enum Kind : std::uint8_t { Overlap, Struck, Covered, Edge } kind;
 };
 
-Frame frame_of(const S::ScenePackage& pkg) {
-  Frame f;
-  if (const auto* c = pkg.composition(); c && c->frame_size()) {
-    f.half_w = c->frame_size()->x() / 2;
-    f.half_h = c->frame_size()->y() / 2;
+// A contact over the instants that show it, each added as one of its own.
+struct Lasting {
+  std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;  // frames
+  std::size_t samples = 0;
+  Hit hit{0, 0, -1e9, Hit::Edge};  // who met whom at the first, how much and how at the worst
+
+  void add(const Lasting& o) {
+    if (o.first < first) first = o.first, hit.text = o.hit.text, hit.other = o.hit.other;
+    // Merged in any order, so equals are settled by kind.
+    if (std::pair(o.hit.measured, hit.kind) > std::pair(hit.measured, o.hit.kind))
+      hit.measured = o.hit.measured, hit.kind = o.hit.kind;
+    last = std::max(last, o.last), samples += o.samples;
   }
-  return f;
+};
+// One for a finding's code and the two nodes, whichever is on top.
+using Contacts = std::map<std::tuple<std::string_view, std::uint32_t, std::uint32_t>, Lasting>;
+
+const char* code_of(Hit::Kind k) {
+  return k == Hit::Overlap ? "TEXT_OVERLAP" : k == Hit::Edge ? "TEXT_PAST_FRAME" : "TEXT_STRUCK";
 }
 
-bool off_frame(const eval::EvaluatedNode& n, const Frame& f) {
-  if (n.embedding != S::Embedding::Screen || !n.visible || !(n.opacity > 0)) return false;
-  if (n.geometry.kind == eval::NodeGeometry::Kind::None || n.bounds.empty()) return false;
-  return n.bounds.max[0] < -f.half_w || n.bounds.min[0] > f.half_w || n.bounds.max[1] < -f.half_h ||
-         n.bounds.min[1] > f.half_h;
-}
+struct Seen {
+  std::vector<char> painted;  // has geometry and a paint of its own, shown or not
+  std::vector<char> drawn;    // painted this frame, at any opacity
+  std::vector<char> reached;  // and with some of it inside the frame
 
-std::string json_string(std::string_view s) {
-  std::string o = "\"";
-  for (char c : s) {
-    if (c == '"' || c == '\\') o += '\\', o += c;
-    else if (static_cast<unsigned char>(c) < 0x20) {
-      char b[8];
-      std::snprintf(b, sizeof b, "\\u%04x", c);
-      o += b;
-    } else o += c;
+  explicit Seen(std::size_t nodes) : painted(nodes), drawn(nodes), reached(nodes) {}
+  void add(const Seen& o) {
+    for (std::size_t i = 0; i < painted.size(); ++i)
+      painted[i] |= o.painted[i], drawn[i] |= o.drawn[i], reached[i] |= o.reached[i];
   }
-  return o + "\"";
+};
+
+double alpha_of(const eval::EvaluatedNode& n, bool stroke) {
+  if (!n.visible || !eval::opacity_shows(n.opacity)) return 0;
+  const double o = std::clamp(n.opacity, 0.0, 1.0);
+  if (!stroke) return o * std::clamp(n[P::FillOpacity][0], 0.0, 1.0);
+  return eval::stroke_width(n) > 0 ? o * std::clamp(n[P::StrokeOpacity][0], 0.0, 1.0) : 0;
 }
 
-std::string num(double v) {
-  if (!std::isfinite(v)) return "null";
-  char b[40];
-  std::snprintf(b, sizeof b, "%.9g", v);
+// Whether some of `b` may lie in the frame, its edge included.
+bool touches(const Box& b, const Box& frame) {
+  return b.x1 >= frame.x0 && b.x0 <= frame.x1 && b.y1 >= frame.y0 && b.y0 <= frame.y1;
+}
+
+void look(const eval::EvaluatedScene& s, const Box& frame, Ink& ink, Seen& seen) {
+  using K = eval::NodeGeometry::Kind;
+  for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {
+    const eval::EvaluatedNode& n = s.nodes[i];
+    if (n.geometry.kind == K::None || n.bounds.empty()) continue;
+    if (n.geometry.kind == K::Trail && !n.geometry.last) continue;  // nothing traced yet
+    const bool on_screen = flat(n);
+    const double half = half_stroke(n);
+    if (on_screen && !half && !eval::fill_shows(n[P::FillOpacity][0])) continue;
+    seen.painted[i] = 1;
+    if (!n.visible || !eval::opacity_shows(n.opacity)) continue;
+    seen.drawn[i] = 1;
+    if (seen.reached[i]) continue;
+    // A box of NaNs or without end is not one to call outside.
+    if (!on_screen || std::isnan(n.bounds.max[0]) || touches(ink.box(s, i).grown(half), frame)) seen.reached[i] = 1;
+  }
+}
+
+// A line drawn on a text to cross it out: over the letters, straight, thin beside them, and hardly
+// longer than the text. A ring or a filled shape on some of the letters is not one.
+bool struck_out(double width, bool filled, const Box& box, const Outline& shape, const Box& text) {
+  if (filled || width > text.height() / 3 || !text.holds(box, text.height() / 4)) return false;
+  for (const Contour& c : shape) {
+    const Point &a = c.points.front(), &b = c.points.back();
+    const double dx = b[0] - a[0], dy = b[1] - a[1], length = std::hypot(dx, dy);
+    if (length == 0) return false;
+    for (const Point& p : c.points)
+      if (std::abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) > 0.02 * length * length) return false;
+  }
+  return !shape.empty();
+}
+
+// The contacts at one instant.
+std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, const Box& frame, Ink& ink) {
+  const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, s);
+
+  struct Text {
+    Outline letters;
+    Box box, drawn;      // of the letters, and with their strokes
+    std::size_t at = 0;  // its place in paint order (its last letter's)
+  };
+  struct Shape {
+    std::uint32_t node;
+    std::size_t at;
+    bool line, fill;
+    double width;  // the stroke's
+    Box box;       // the outline is made when something is near
+    std::optional<Outline> made = {};
+  };
+  std::map<std::uint32_t, Text> texts;
+  std::vector<Shape> shapes;
+  for (std::size_t at = 0; at < order.size(); ++at) {
+    const std::uint32_t i = order[at];
+    const eval::EvaluatedNode& n = s.nodes[i];
+    if (!flat(n)) continue;
+    const double fill = alpha_of(n, false), stroke = alpha_of(n, true);
+    if (std::max(fill, stroke) < kReadable) continue;
+    if (e.into_text[i] && n[P::MorphProgress][0] < 1) continue;  // on its way: letters of nothing yet
+    if (e.text[i] >= 0) {
+      Text& t = texts[std::uint32_t(e.text[i])];
+      const double half = half_stroke(n);
+      for (Contour& c : ink.outline(s, i)) {
+        t.box.add(c.box);
+        t.drawn.add(c.box.grown(half));
+        t.letters.push_back(std::move(c));
+      }
+      t.at = at;
+    } else if (!e.grid[i]) {
+      const Box b = ink.box(s, i);
+      if (!b.empty()) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
+    }
+  }
+  std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
+
+  auto outline = [&](Shape& g) -> const Outline& {
+    if (!g.made) g.made = ink.outline(s, g.node);
+    return *g.made;
+  };
+  // Whether nobody sees what two things do in `region`: it is out of the frame, or an opaque fill
+  // painted after place `at` in the order hides it.
+  auto unseen = [&](const Box& region, std::size_t at, const Shape* of) {
+    return !region.meets(frame) || std::any_of(shapes.begin(), shapes.end(), [&](Shape& p) {
+      return p.fill && p.at > at && &p != of && p.box.holds(region, 1e-6) && hides(outline(p), outline_of(region));
+    });
+  };
+
+  std::vector<Hit> hits;
+  for (auto a = texts.begin(); a != texts.end(); ++a) {
+    const Text& t = a->second;
+    if (e.axes[a->first] < 0) {  // an axis's own numerals run off with it
+      const double past = std::max({frame.x0 - t.drawn.x0, t.drawn.x1 - frame.x1, frame.y0 - t.drawn.y0, t.drawn.y1 - frame.y1});
+      if (past > -kMargin && !unseen(t.drawn.common(frame), t.at, nullptr)) hits.push_back({a->first, a->first, past, Hit::Edge});
+    }
+    for (auto b = std::next(a); b != texts.end(); ++b) {
+      const Text& u = b->second;
+      if (!t.box.meets(u.box)) continue;
+      // The same text drawn over itself reads as one (a copy about to leave).
+      const double shift = std::abs(t.box.x0 - u.box.x0) + std::abs(t.box.y0 - u.box.y0) +
+                           std::abs(t.box.x1 - u.box.x1) + std::abs(t.box.y1 - u.box.y1);
+      if (shift < 1e-3 && t.letters.size() == u.letters.size() && e.name(a->first) == e.name(b->first)) continue;
+      double deepest = 0;
+      for (const Contour& p : t.letters)
+        for (const Contour& q : u.letters) {
+          if (!p.box.meets(q.box)) continue;
+          const double w = (std::min(p.box.x1, q.box.x1) - std::max(p.box.x0, q.box.x0)) / std::min(p.box.width(), q.box.width());
+          const double h = (std::min(p.box.y1, q.box.y1) - std::max(p.box.y0, q.box.y0)) / std::min(p.box.height(), q.box.height());
+          if (std::min(w, h) > std::max(kOverlap, deepest) && ink_meets(p, t.letters, q, u.letters) &&
+              !unseen(p.box.common(q.box), std::min(t.at, u.at), nullptr))
+            deepest = std::min(w, h);
+        }
+      // Told of the one painted later: it came onto a place already taken.
+      if (deepest > 0)
+        t.at > u.at ? hits.push_back({a->first, b->first, deepest, Hit::Overlap})
+                    : hits.push_back({b->first, a->first, deepest, Hit::Overlap});
+    }
+    for (Shape& g : shapes) {
+      const double half = g.line ? g.width / 2 : 0;
+      const Box b = g.box.grown(half);
+      if (b.x1 < t.box.x0 || b.x0 > t.box.x1 || b.y1 < t.box.y0 || b.y0 > t.box.y1) continue;
+      if (e.axes[a->first] >= 0 && e.axes[a->first] == e.axes[g.node]) continue;  // an axis and its numerals
+      const bool above = g.at > t.at;
+      if (!g.line && !(above && g.fill)) continue;
+      const Outline& shape = outline(g);
+      if (above && struck_out(g.width, g.fill, g.box, shape, t.box)) continue;
+      if (g.line) {
+        std::size_t struck = 0;
+        for (const Contour& letter : t.letters)
+          struck += std::any_of(shape.begin(), shape.end(), [&](const Contour& c) { return strikes(c, half, letter, t.letters); }) &&
+                    !unseen(letter.box.common(b), std::min(t.at, g.at), &g);
+        if (struck) {
+          hits.push_back({a->first, g.node, double(struck), Hit::Struck});
+          continue;
+        }
+      }
+      // All of it hidden is a cover drawn on purpose, or a matter for the eye.
+      if (!above || !g.fill || hides(shape, t.letters)) continue;
+      std::size_t hidden = 0;
+      bool all = true;
+      for (const Contour& letter : t.letters) {
+        if (!letter.box.meets(frame)) continue;  // neither hidden nor left to see
+        if (!letter.box.meets(g.box)) {
+          all = false;
+          continue;
+        }
+        std::vector<Point> spots = ink_points(letter, t.letters);
+        std::erase_if(spots, [&](const Point& p) { return p[0] < frame.x0 || p[0] > frame.x1 || p[1] < frame.y0 || p[1] > frame.y1; });
+        if (spots.empty()) continue;
+        const auto under = std::size_t(std::count_if(spots.begin(), spots.end(), [&](const Point& p) { return inside(shape, p); }));
+        all = all && under == spots.size();
+        hidden += under && double(under) >= kHidden * double(spots.size()) && !unseen(letter.box.common(g.box), g.at, &g);
+      }
+      if (hidden && !all) hits.push_back({a->first, g.node, double(hidden), Hit::Covered});
+    }
+  }
+  return hits;
+}
+
+// ---------------------------------------------------------------- the sweep
+
+// One thread's share of the sweep, so what is kept grows with the pairs that meet and not with time.
+struct Worker {
+  Ink ink;
+  Seen seen;
+  Contacts lasting;
+};
+
+std::string seconds(double v) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.1f s", v);
   return b;
+}
+
+// In a narrated scene, where the picture stands still and nobody speaks. The hold the film closes
+// on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
+void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
+  const S::ScenePackage& pkg = *package.package();
+  const eval::FrameGrid& grid = evaluator.grid();
+  const Speech speech(pkg, [&](std::int64_t frame) { return grid.frame_start(frame); });
+  if (speech.clips.empty()) return;
+  std::vector<std::pair<std::int64_t, std::int64_t>> busy;  // Flicks
+  for (const Speech::Clip& c : speech.clips) {
+    if (c.words.empty()) busy.emplace_back(c.start, c.end);  // no telling when it speaks
+    for (const Speech::Word& w : c.words) busy.emplace_back(w.t0, w.t1);
+  }
+  const S::Composition& c = *pkg.composition();
+  const auto& solved = *pkg.baked()->solved();  // a narrated package has it: Speech read it
+  if (c.generated())  // a video plays: no node of the scene shows it
+    for (const S::GeneratedClip* g : *c.generated())
+      busy.emplace_back(grid.frame_start(solved.Get(g->interval())->start()), grid.frame_start(solved.Get(g->interval())->end()));
+  const std::int64_t end = grid.frame_start(evaluator.duration());
+  busy.emplace_back(end, end);
+  std::sort(busy.begin(), busy.end());
+
+  auto report = [&](std::int64_t from, std::int64_t to) {
+    if (eval::FrameGrid::seconds(to - from) < kDeadAir || to >= end) return;
+    const S::Clip* before = nullptr;
+    const S::Track* on = nullptr;
+    const std::int64_t first = grid.frame_at(from), last = grid.frame_at(to - 1);
+    std::int64_t latest = -1;  // before the last frame: a change that starts there shows from the next one
+    if (c.tracks())
+      for (const S::Track* t : *c.tracks())
+        if (t->clips())
+          for (const S::Clip* k : *t->clips())
+            if (const std::int64_t e = solved.Get(k->interval())->end(); e < last && e > latest) latest = e, before = k, on = t;
+    ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code("DEAD_AIR"),
+                                        "nothing on screen changes and no word is spoken for " + seconds(eval::FrameGrid::seconds(to - from)) +
+                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")");
+    d.time_start = from, d.time_end = to;
+    d.measured = eval::FrameGrid::seconds(to - from), d.threshold = kDeadAir;
+    if (!before) return;
+    d.node_id = c.nodes()->Get(on->node())->id();
+    const S::Interval* v = c.timing()->intervals()->Get(before->interval());
+    if (const S::Provenance* p = v->provenance() ? v->provenance() : before->provenance()) {
+      d.file = p->file() ? p->file()->str() : "";
+      d.line = p->line();
+    }
+  };
+  // The picture is looked at only in a silence long enough to matter.
+  std::int64_t from = 0;
+  for (const auto& [a, b] : busy) {
+    if (const std::int64_t to = std::min(a, end); eval::FrameGrid::seconds(to - from) >= kDeadAir)
+      for (const Stretch& s : stills(package, evaluator, {grid.frame_at(from), grid.frame_at(to - 1)}, kDeadAir))
+        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)));
+    from = std::max(from, b);
+  }
 }
 
 }  // namespace
 
 void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
-  const S::ScenePackage& pkg = *package.package();
-  const Frame f = frame_of(pkg);
-  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
-  if (!nodes) return;
-  const std::int64_t frames = evaluator.duration();
+  const S::Composition* c = package.package()->composition();
+  if (!c || !c->nodes() || !c->nodes()->size() || !c->frame_size() || evaluator.duration() <= 0) return;
+  const Elements e(*c);
   const eval::FrameGrid& grid = evaluator.grid();
-  std::vector<std::optional<std::int64_t>> since(nodes->size());  // the first frame of an open run
-  auto close = [&](std::uint32_t i, std::int64_t end) {
-    const S::Node* n = nodes->Get(i);
-    const std::string name = (n->type_name() ? n->type_name()->str() : "node") +
-                             (n->key() ? " \"" + n->key()->str() + "\"" : std::string());
-    ir::Diagnostic& d = diagnostics.add(
-        ir::code("OFF_FRAME"), name + " (node " + std::to_string(i) + ") is wholly outside the frame from frame " +
-                                   std::to_string(*since[i]) + " to frame " + std::to_string(end - 1));
-    d.node_id = n->id();
-    if (const S::Provenance* p = n->provenance()) {
+  const std::int64_t frames = evaluator.duration();
+  Box frame;
+  frame.add(-c->frame_size()->x() / 2, -c->frame_size()->y() / 2);
+  frame.add(c->frame_size()->x() / 2, c->frame_size()->y() / 2);
+
+  auto report = [&](const char* code, std::uint32_t node, std::string message, std::int64_t first,
+                    std::int64_t last) -> ir::Diagnostic& {
+    ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code(code), std::move(message));
+    d.node_id = e.nodes[node]->id();
+    if (const S::Provenance* p = e.nodes[node]->provenance()) {
       d.file = p->file() ? p->file()->str() : "";
       d.line = p->line();
     }
-    d.time_start = grid.frame_start(*since[i]);
-    d.time_end = grid.frame_start(end);
-    since[i].reset();
+    d.time_start = grid.frame_start(first);
+    d.time_end = grid.frame_start(last + 1);
+    return d;
   };
-  for (std::int64_t t = 0; t < frames; ++t) {
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(t));
-    for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {
-      const bool off = off_frame(s.nodes[i], f);
-      if (off && !since[i]) since[i] = t;
-      if (!off && since[i]) close(i, t);
-    }
-  }
-  for (std::uint32_t i = 0; i < since.size(); ++i)
-    if (since[i]) close(i, frames);
-}
 
-std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator& evaluator,
-                        std::span<const std::int64_t> frames) {
-  const S::ScenePackage& pkg = *package.package();
-  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
-  const Frame f = frame_of(pkg);
-  const eval::FrameGrid& grid = evaluator.grid();
-  std::string o = "{\n  \"format\": \"palladion.layout/0\",\n  \"frame_size\": [" + num(2 * f.half_w) + ", " +
-                  num(2 * f.half_h) + "],\n  \"frame_rate\": [" + std::to_string(grid.num()) + ", " +
-                  std::to_string(grid.den()) + "],\n  \"timestamps\": [";
-  for (std::size_t k = 0; k < frames.size(); ++k) {
-    const std::int64_t t = grid.frame_start(frames[k]);
-    const eval::EvaluatedScene s = evaluator.evaluate(t);
-    o += std::string(k ? "," : "") + "\n    {\"frame\": " + std::to_string(frames[k]) + ", \"seconds\": " +
-         num(eval::FrameGrid::seconds(t)) + ", \"nodes\": [";
-    for (std::uint32_t i = 0; nodes && i < s.nodes.size(); ++i) {
-      const S::Node* n = nodes->Get(i);
-      const eval::EvaluatedNode& e = s.nodes[i];
-      char id[24];
-      std::snprintf(id, sizeof id, "%016" PRIx64, n->id());
-      o += std::string(i ? "," : "") + "\n      {\"entity\": " + std::to_string(evaluator.entity(i)) + ", \"node_id\": \"" + id +
-           "\", \"type\": " + json_string(n->type_name() ? n->type_name()->string_view() : "") +
-           ", \"key\": " + (n->key() ? json_string(n->key()->string_view()) : "null") + ", \"parent\": " +
-           std::to_string(n->parent());
-      if (const S::Provenance* p = n->provenance())
-        o += ", \"file\": " + json_string(p->file() ? p->file()->string_view() : "") + ", \"line\": " +
-             std::to_string(p->line());
-      o += ", \"bounds\": ";
-      if (e.bounds.empty())
-        o += "null";
-      else
-        o += "[" + num(e.bounds.min[0]) + ", " + num(e.bounds.min[1]) + ", " + num(e.bounds.min[2]) + ", " +
-             num(e.bounds.max[0]) + ", " + num(e.bounds.max[1]) + ", " + num(e.bounds.max[2]) + "]";
-      o += ", \"embedding\": " + json_string(S::EnumNameEmbedding(e.embedding));
-      o += ", \"visible\": " + std::string(e[S::PropertyId::Visible][0] != 0 ? "true" : "false") +
-           ", \"shown\": " + (e.visible ? "true" : "false") + ", \"order\": " + std::to_string(i) +
-           ", \"z_index\": " + num(e[S::PropertyId::ZIndex][0]) +
-           ", \"paint_rank\": " + num(e[S::PropertyId::PaintRank][0]) + ", \"opacity\": " + num(e.opacity) + "}";
-    }
-    o += "\n    ]}";
+  // -- contacts, at instants a tenth of a second apart ---------------------------------------
+  const Instants instants(grid, frames);
+  std::list<Worker> workers;
+  std::mutex mutex;
+  auto worker = [&] {
+    const std::lock_guard lock(mutex);
+    return &workers.emplace_back(Ink(evaluator, *c), Seen(e.nodes.size()), Contacts());
+  };
+  in_parallel(instants.count(), worker, [&](std::size_t k, Worker* w) {
+    const std::int64_t first = instants.frame(k), last = std::min(frames, instants.frame(k + 1)) - 1;
+    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(first));
+    for (const Hit& h : contacts(e, s, frame, w->ink))
+      w->lasting[{code_of(h.kind), std::min(h.text, h.other), std::max(h.text, h.other)}].add({first, last, 1, h});
+    look(s, frame, w->ink, w->seen);
+  });
+  Contacts lasting;
+  Seen seen(e.nodes.size());
+  for (const Worker& w : workers) {
+    for (const auto& [key, l] : w.lasting) lasting[key].add(l);
+    seen.add(w.seen);
   }
-  // The build's layout poses as baked (src/layout.cpp of cpp/daemon/jobs): per item and pose,
-  // its box (minimum corner and size) and the origin written for it, in its container's local
-  // coordinates, y up.
-  o += "\n  ],\n  \"layout\": [";
-  if (const auto* boxes = pkg.baked() ? pkg.baked()->layout() : nullptr)
-    for (std::uint32_t k = 0; k < boxes->size(); ++k) {
-      const S::LayoutBox* b = boxes->Get(k);
-      const double x0 = b->min() ? b->min()->x() : 0, y0 = b->min() ? b->min()->y() : 0;
-      const double x1 = b->max() ? b->max()->x() : 0, y1 = b->max() ? b->max()->y() : 0;
-      o += std::string(k ? "," : "") + "\n    {\"node\": " + std::to_string(b->node()) + ", \"frame\": " +
-           std::to_string(b->frame()) + ", \"min\": [" + num(x0) + ", " + num(y0) + "], \"size\": [" +
-           num(x1 - x0) + ", " + num(y1 - y0) + "], \"origin\": " +
-           (b->origin() ? "[" + num(b->origin()->x()) + ", " + num(b->origin()->y()) + "]" : std::string("null")) +
-           ", \"baseline\": " + num(b->baseline()) + "}";
+
+  for (const auto& [key, l] : lasting) {
+    if (l.samples < instants.in(kLasts)) continue;
+    const auto& [text, other, measured, kind] = l.hit;
+    const double held = double(l.samples) * instants.seconds;
+    const std::string when = " for " + seconds(held) + " (frames " + std::to_string(l.first) + " to " + std::to_string(l.last) + ")";
+    const std::string what = e.name(other) + (e.where(other).empty() ? "" : " (" + e.where(other) + ")");
+    char b[96];
+    if (kind == Hit::Edge) {
+      std::snprintf(b, sizeof b, measured > 0 ? " runs %.2f units past the frame's edge" : " comes within %.2f units of the frame's edge",
+                    std::abs(measured));
+      ir::Diagnostic& d = report(code_of(kind), text, e.name(text) + b + when, l.first, l.last);
+      d.measured = measured;
+      d.threshold = -kMargin;
+    } else if (kind == Hit::Overlap) {
+      ir::Diagnostic& d = report(code_of(kind), text, e.name(text) + " is printed over " + what + when, l.first, l.last);
+      d.measured = measured;
+      d.threshold = kOverlap;
+    } else {
+      report(code_of(kind), text,
+             what + (kind == Hit::Struck ? " runs through " : " is painted over ") + std::to_string(int(measured)) +
+                 " letter outline(s) of " + e.name(text) + when,
+             l.first, l.last);
     }
-  return o + "\n  ]\n}\n";
+  }
+
+  dead_air(package, evaluator, diagnostics);
+
+  // -- never seen -------------------------------------------------------------------------------
+  // Judged by source line, a text by itself: of a grid's lines, or an illustration's parts, some
+  // may lie outside.
+  struct Line {
+    std::uint32_t first;
+    std::size_t count = 0;
+    bool painted = false, drawn = false, reached = false, helper = false;
+  };
+  auto by_line = [&] {
+    std::map<std::tuple<std::string, std::uint32_t, std::int32_t>, Line> lines;
+    for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
+      const S::Node& n = *e.nodes[i];
+      const bool has_ink = n.kind_type() == S::NodeKind::Path2D || n.kind_type() == S::NodeKind::Glyph ||
+                           n.kind_type() == S::NodeKind::Text || n.kind_type() == S::NodeKind::Equation ||
+                           n.kind_type() == S::NodeKind::Surface;
+      if (!has_ink) continue;
+      const std::uint32_t owner = e.text[i] >= 0 ? std::uint32_t(e.text[i]) : i;
+      const S::Provenance* p = e.nodes[owner]->provenance();
+      const bool alone = e.text[i] >= 0 || !p || !p->file();
+      Line& l = lines.try_emplace({p && p->file() ? p->file()->str() : "", p ? p->line() : 0,
+                                   alone ? std::int32_t(owner) : -1}, Line{owner}).first->second;
+      ++l.count;
+      l.painted |= seen.painted[i] != 0;
+      l.drawn |= seen.drawn[i] != 0;
+      l.reached |= seen.reached[i] != 0;
+      l.helper |= e.helper[i] || e.helper[owner];  // a number is read by its group
+    }
+    std::erase_if(lines, [](const auto& l) { return !l.second.painted || l.second.reached || (l.second.helper && !l.second.drawn); });
+    return lines;
+  };
+  auto unseen = by_line();
+  if (unseen.empty()) return;
+  // The frames between: something may show for less than a tenth of a second. Paint that exists only
+  // there, on an element that never reaches the frame, is not looked for: no instant had it painted.
+  workers.clear();
+  in_parallel(std::size_t(frames), worker, [&](std::size_t f, Worker* w) {
+    if (!instants.look_at(std::int64_t(f))) look(evaluator.evaluate(grid.frame_start(std::int64_t(f))), frame, w->ink, w->seen);
+  });
+  for (const Worker& w : workers) seen.add(w.seen);
+  unseen = by_line();
+  for (const auto& [key, l] : unseen) {
+    const std::string many = l.count > 1 && std::get<2>(key) < 0 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
+    report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", l.first,
+           e.name(l.first) + many + (l.drawn ? ": outside the frame whenever drawn" : ": drawn in no frame"), 0, frames - 1);
+  }
 }
 
 }  // namespace palladion::daemon::lint

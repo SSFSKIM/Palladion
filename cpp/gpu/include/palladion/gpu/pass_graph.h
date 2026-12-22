@@ -83,6 +83,12 @@ enum Stage : uint32_t {
     kStageTile = 1u << 7,      // Metal: a tile kernel of a native pass
     // Reserved for Phase 2 and unused in Phase 1: bits 8 to 10 for mesh, object and acceleration-structure build
     // stages. A graph that names them is refused (rule 8).
+    // An indexed draw's fetch of its indices (gpu.h, PassEncoder::drawIndexed), which no shader stage's declaration
+    // covers (on Vulkan it runs at INDEX_INPUT, logically before the vertex shader). Not yet a stage of a use: a graph
+    // that names it is refused by name (rule 8) until an indexed draw may read its indices from a slot
+    // (IndexSource::Kind::Slot, not built). Dependencies name it: the upload of a resident range allocated
+    // ResidentUsage::Index reaches it.
+    kStageIndex = 1u << 11,
 };
 constexpr uint32_t kStagesPhase1 = (kStageTile << 1) - 1;
 
@@ -145,6 +151,11 @@ enum class PassKind : uint8_t {
 
 enum PassFlags : uint32_t {
     kPassNoAddress = 1u << 0,  // the pass is handed no GPU address (a package kernel, B6)
+    // A Render pass whose draws fetch indices from resident ranges its recording pinned (gpu.h, drawIndexed): its
+    // declared index read, of the pinned kind. Resident memory is never a slot, so it is declared on the pass, and the
+    // range it reads is named at the draw by its pin. What orders the read is the range's upload, which reaches the
+    // index stage because the range was allocated ResidentUsage::Index (gpu.h, Device::allocate).
+    kPassIndexPinned = 1u << 1,
 };
 
 struct PassDecl {
@@ -214,7 +225,8 @@ Hash128 shapeOf(const PassGraph&);
 //     Compute pass kStageCompute and kStageIndirect; a Render pass the vertex, fragment, target and indirect stages;
 //     kStageTile appears in Native passes only. A use at a target stage is of a texture slot, and one at kStageIndirect
 //     is a Read of a byte slot. A HandOff pass's uses are encoder-surface slots, each a Read with no stage bit; every
-//     other use has a stage bit. A Timestamp pass has no use.
+//     other use has a stage bit. A Timestamp pass has no use. No use names kStageIndex (its slot source is not built),
+//     and only a Render pass is flagged kPassIndexPinned.
 //  9. A pass flagged kPassNoAddress has no use of a Bytes slot.
 // 10. A texture slot whose usage has kTexTransient is frame-local, neither kept nor carried, and used by exactly one
 //     Render or Native pass, as a Write.
