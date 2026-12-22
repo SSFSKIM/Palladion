@@ -143,7 +143,19 @@ SMOKE = (
 )
 
 
+# These also check *reuse*: a value saved at the named cut is observed
+# again after a later tracker edit. See boundary_script in pose_matrix.py.
+BOUNDARIES = (
+    *(Case("dot", verb, "boundary") for verb in
+      ("dependent", "implicit", "later", "selection", "foreign_updater", "background", "set_opacity", "fade")),
+    *(Case(kind, verb, "boundary") for kind in ("flex", "grid") for verb in ("follow", "join")),
+    Case("table", "alias", "boundary"),
+    Case("nested", "edit_selection", "boundary"),
+)
+
+
 def cases():
+    yield from BOUNDARIES
     yield from SMOKE
     for i, kind in enumerate(CARRIERS):
         bindings = ["none", "position", "opacity", "stroke"]

@@ -173,7 +173,100 @@ def tree_checks(case, pending, ev, exe, tmp):
             for cut, watched, _ in pending}
 
 
+def boundary_program(case):
+    """Program, (read, expected) pairs, and whether to test a later edit.
+    Expected values are the package's pose, except for identity and undrawn
+    paint, which have no wire representation and are pinned by the script.
+    """
+    verb = case.verb
+    setup = ["import palladion as P", "s = P.Scene(fps=4)", "t = P.ValueTracker(.25)"]
+    center = ("a.get_center()", "center")
+    if verb in ("dependent", "implicit", "later", "selection", "foreign_updater"):
+        setup.extend(["u = P.ValueTracker(2 * t.value)", "a = P.Dot((t.value, u.value, 0.), key='a')"]
+                     if verb == "dependent" else ["a = P.Dot((t.value, 0., 0.), key='a')"])
+        if verb == "foreign_updater":
+            setup += ["probe = P.Dot()", "probe.add_updater(lambda m: t.set_value(.75))",
+                      "s.add(a, t, probe)", "s.wait(1.)"]
+            return setup, [center], False
+        setup.append({"dependent": "s.add(a, t, u)", "selection": "s.add(a, t)"}.get(verb, "s.add(a)"))
+        if verb == "later":
+            setup += ["s.wait(.5)", "s.play(P.Add(t))"]
+        setup.append("s.wait(.5)" if verb == "implicit" else "s.play(t.animate.set_value(.45))")
+        return setup, [("P.VGroup(a).get_center()", "center") if verb == "selection" else center], True
+    if verb in ("join", "follow"):
+        cls = "P.Flex" if case.carrier == "flex" else "P.Grid"
+        options = "gap=1" if case.carrier == "flex" else "columns=2, column_gap=1"
+        setup += ["a = P.Dot(key='a')"]
+        if verb == "join":
+            setup += [f"row = {cls}(P.Square(2), {options})", "s.add(row)", "s.play(row.animate.add(a))"]
+        else:
+            setup += ["path = P.Line(P.LEFT, P.RIGHT)", f"row = {cls}(P.Square(2), path, {options})",
+                      "s.add(row, a)", "s.play(P.MoveAlongPath(a, path))"]
+        return setup, [center], False
+    if verb in ("alias", "edit_selection"):
+        setup += ["old = P.Dot()", "a = P.Dot(P.DOWN, key='a')",
+                  "row = P.MobjectTable([[old, P.Dot()]])" if verb == "alias" else "row = P.VGroup(old)",
+                  "s.add(row)", "s.play(P.ReplacementTransform(old, a))", "s.play(a.animate.shift(3 * P.UP))"]
+        if verb == "alias":
+            setup += ["saved = row.copy()"]
+            return setup, [("saved.get_entries()[0] is saved.get_entries_without_labels()[0]", True),
+                           ("saved.get_entries_without_labels()[0].get_center()", "center")], False
+        setup += ["outer = P.VGroup(row)", "outer.get_center()", "outer.set_fill(opacity=.45, family=False)"]
+        return setup, [("outer.get_fill_opacity()", .45), ("outer.copy().get_fill_opacity()", .45)], False
+    setup += ["a = P.Dot(key='a')", "s.add(a)", "s.play(a.animate.set_background_stroke(color=P.RED, opacity=.4))"]
+    if verb != "background":
+        setup.append("s.play(a.animate.fade(.5))" if verb == "fade" else "s.play(a.animate.set_opacity(.7))")
+    opacity = {"background": .4, "fade": .2, "set_opacity": .7}[verb]
+    return setup, [("a.get_stroke_opacity(background=True)", opacity),
+                   ("a.copy().get_stroke_color(background=True)", P.RED)], False
+
+
+def boundary_script(case, exe, tmp):
+    from palladion.animation import bake
+
+    lines, reads, move = boundary_program(case)
+    observed, cells, added, env = {}, {}, [], {}
+    try:
+        exec("\n".join(lines), env)
+        lines.append("# last")
+        for name, expected in reads:
+            try:
+                observed[name] = (*observe(eval(name, env), added, "last"), expected)
+            except (*REFUSALS, AttributeError) as e:
+                cells["last/" + name] = dict(status="refused", **diagnostic(e))
+        scene = env["s"]
+        if added:
+            scene.play(P.Add(*added))
+        scene.play(P.Wait(.5, key="last"))
+        if move:
+            scene.play(env["t"].animate.set_value(.85))
+            scene.wait(.5)
+            lines += ["s.play(t.animate.set_value(.85))", "s.wait(.5)"]
+        if case.verb == "foreign_updater":
+            with bake.forced(scene):
+                bake.provide(scene, bake.record(scene))
+                ev = evaluated(exe, scene, tmp, False)
+        else:
+            ev = evaluated(exe, scene, tmp, case.carrier in ("flex", "grid"))
+    except (*REFUSALS, AssertionError) as e:
+        return lines, {"package": dict(status="build_refused", **diagnostic(e))}
+    frame = ev.spans["last"][0]
+    for name, (get, symbolic, expected) in observed.items():
+        want = snapshot(ev, ["a"], frame)["get_center()"] if isinstance(expected, str) else expected
+        answer = compare(get(ev, -1 if move else frame), want)
+        cells["last/" + name] = dict(answer, symbolic=symbolic)
+    return lines, cells
+
+
 def script(case, exe, tmp):
+    if case.binding == "boundary":
+        if case.carrier in ("flex", "grid"):
+            from palladion.client import Client
+            from palladion.runner.measure import DaemonMeasure
+
+            with Client() as client, using_measure_provider(DaemonMeasure(client.connect)):
+                return boundary_script(case, exe, tmp)
+        return boundary_script(case, exe, tmp)
     setup, plays = case.program()
     group = case.carrier in GROUPS
     glyph = case.carrier in TYPES
@@ -318,7 +411,11 @@ def assessment(case, key, cell):
         plausible, why = False, "Inspecting raw plot control points is a specialist probe, not ordinary layout."
     if key.endswith("z_index") and case.binding != "stroke":
         plausible, why = False, "Reading the default stack index without a stacking edit is a control."
-    if key.endswith(("script", "package")):
+    if case.verb == "foreign_updater":
+        knowable, basis = False, "An unanalysed stepped updater can write the control."
+    elif case.verb == "join":
+        knowable, basis = False, "The build places a new item in its animated slot."
+    elif key.endswith(("script", "package")):
         knowable, basis = None, "No settled package cut: the script or build itself was rejected."
     else:
         knowable = True
@@ -407,7 +504,7 @@ def main():
         ap.error("no scripts selected")
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
         root = Path(folder)
-        if any(c.carrier in (*TYPES, "row") for c in programs):
+        if any(c.carrier in (*TYPES, "row", "flex", "grid") for c in programs):
             from palladion.client import Client
             from palladion.glyphs.structure import TypesetToolProvider
 
