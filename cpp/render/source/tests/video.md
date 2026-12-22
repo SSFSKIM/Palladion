@@ -34,10 +34,11 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
-- **`runs-POOLxWINDOW`** is the new core as it runs by default: frames that the scene proves
-  equal to the one before are drawn, composited and written out once, and delivered as many
-  times as there are frames (`--runs`). Compare it with `reuse`. `drawn` may be a little more
-  than `reuse` draws, because that one compares the frames' keys.
+- **`runs-POOLxWINDOW`** is the new core as the daemon runs it: a frame with the key of the
+  one before it is not drawn, composited or written out, and the earlier picture is delivered
+  again (`--runs`). Compare it with `reuse`: both draw the same number of frames. The program
+  makes the keys before any clock starts, as the daemon has them from its chunk plan. Results from
+  before 2026-12-23 joined only what the scene can prove: linearity then drew 1,446 frames, not 1,266.
 - **`coverage-POOLxWINDOW`** and **`coverage-runs-POOLxWINDOW`** are `core` and `runs` with
   N5's 2D function in place of today's: the overlay node's group `coverage2d`, which
   draws the coverage of a frame with many path points on the GPU and of the others on the CPU
@@ -177,6 +178,11 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
 - `--two` adds `...-two`: two sessions, each on a segment with half of the pictures to draw, into one file.
   Each is one encoder engine at 1080p. At 4K one session already uses both of the L4's engines.
   `--cold-two` opens both inside the clock, as `--cold` does.
+- `--strips` adds `...-strips`: at 4K the sink encodes only the strips of a picture whose rows changed, by the
+  source's lists of rows, in the parts of the film where that costs less than whole pictures
+  (`docs/doperpowers/plans/2026-12-22-c12-n4-strips.md`). `in_strips` of the `coded` pictures were made of
+  `strips` strips, and `equal` ones were not encoded, since no row of them had changed. `--cold-strips` opens those
+  sessions inside the clock too.
 - `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
   encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
   video, and `fps` for a run of videos, over which the new core keeps its session open.
