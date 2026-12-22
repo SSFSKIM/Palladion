@@ -1,8 +1,9 @@
 // The frame loop's hardware encoder sink (C12 N4, the frame loop plan's M4; palladion/render/loop/sink.h): frames go
 // from the GPU to the encoder's file with no copy through the CPU. NVENC through CUDA on Linux; VideoToolbox follows.
 //
-// Two objects, because opening an encoder session costs more than a short chunk takes to render (0.22 s to open and
-// 0.09 s to close on an L4) and because a job's sink ends with its job:
+// Three objects, because opening costs more than a short chunk takes to render and because a job's sink ends with its job:
+//   LoopEncoderHost  what every encoder on a device needs of the host first: CUDA's context, most of the time of opening.
+//                 A process that will encode makes one beside its device and keeps it; an encoder without one makes its own.
 //   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time. Only the ring is
 //                 there when createLoopEncoder returns: the session opens on a thread of its own, beside the job's first
 //                 frames, and the first commit waits for it.
@@ -38,6 +39,15 @@ class Device;
 
 namespace palladion::media {
 
+class LoopEncoderHost {
+public:
+    virtual ~LoopEncoderHost() = default;
+    virtual std::string opened() = 0;  // waits; empty, or why there is none
+};
+// Returns at once and opens on a thread of its own. Null, with the reason in *error, where the device hands no surface to
+// an encoder.
+std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device&, std::string* error = nullptr);
+
 struct LoopEncoderOptions {
     VideoFormat format;
     // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
@@ -47,14 +57,14 @@ struct LoopEncoderOptions {
     uint32_t ring = 16;             // surfaces
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
+    std::shared_ptr<LoopEncoderHost> host;  // the device's; null: one of the encoder's own
 };
 
 // Where the time of opening went. All zero until opened() returns.
 struct LoopEncoderOpening {
     uint64_t surfacesNs = 0;  // the ring's surfaces, inside createLoopEncoder
-    uint64_t cudaNs = 0;      // on the opening thread: the driver's libraries and a context
+    uint64_t hostNs = 0;      // on the opening thread: waiting for the host
     uint64_t sessionNs = 0;   // the encoder session
-    uint64_t slotsNs = 0;     // each surface imported and registered, and its bitstream buffer
     uint64_t readyNs = 0;     // from createLoopEncoder's start to the end of all of it
 };
 
@@ -80,6 +90,7 @@ struct LoopEncoderStats {
     uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
+    uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder at its first picture
     uint64_t waitNs = 0;          // the collecting thread, waiting for the encoder
     uint64_t writeNs = 0;         // the collecting thread, writing to the muxer (its back-pressure included)
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life

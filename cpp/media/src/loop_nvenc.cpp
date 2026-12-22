@@ -95,6 +95,34 @@ struct Current {
     }
 };
 
+// CUDA, opening on a thread of its own from the start.
+class NvencHost final : public LoopEncoderHost {
+public:
+    explicit NvencHost(const std::array<uint8_t, 16>& uuid)
+        : opener_([this, uuid] {
+              std::string why = cuda_.open(uuid);
+              std::lock_guard l(m_);
+              failure_ = std::move(why);
+              open_ = true;
+              opened_.notify_all();
+          }) {}
+    ~NvencHost() override { opener_.join(); }
+    std::string opened() override {
+        std::unique_lock l(m_);
+        opened_.wait(l, [&] { return open_; });
+        return failure_;
+    }
+    const Cuda& cuda() const { return cuda_; }  // after opened()
+
+private:
+    Cuda cuda_;
+    std::mutex m_;
+    std::condition_variable opened_;
+    bool open_ = false;
+    std::string failure_;
+    std::thread opener_;  // last: it uses all of the above
+};
+
 struct Slot {
     std::shared_ptr<gpu::Surface> surface;
     CUexternalMemory memory = nullptr;
@@ -109,10 +137,11 @@ struct Slot {
 
 class NvencLoopEncoder final : public LoopEncoder {
 public:
-    explicit NvencLoopEncoder(const LoopEncoderOptions& o) : o_(o) {}
+    NvencLoopEncoder(const LoopEncoderOptions& o, std::shared_ptr<NvencHost> host)
+        : o_(o), host_(std::move(host)), cuda_(host_->cuda()) {}
     ~NvencLoopEncoder() override {
         if (opener_.joinable()) opener_.join();
-        // In dependency order: the session's resources, the session, CUDA's view of the memory, then the surfaces.
+        // In dependency order: the session's resources, the session, CUDA's view of the memory, the surfaces, the host.
         if (cuda_.ctx) {
             Current c(cuda_);
             if (enc_) {
@@ -137,15 +166,12 @@ public:
     // Makes the surfaces, which the loop needs at once, and starts the rest on the opening thread.
     std::string open(gpu::Device& d) {
         const auto t = Clock::now();
-        const gpu::ExportFacts facts = gpu::exportFacts(d);
-        if (!(d.facts().encoderInterop & gpu::kInteropNvenc) || !facts.surfaces)
-            return "this device hands no surface to NVENC (DeviceFacts::encoderInterop)";
         slots.resize(std::max(o_.ring, 1u));
         for (size_t i = 0; i < slots.size(); ++i)
             if (std::string why = makeSurface(d, slots[i], i); !why.empty()) return why;
         opening_.surfacesNs = since(t);
-        opener_ = std::thread([this, t, uuid = facts.deviceUuid] {
-            std::string why = openRest(uuid);
+        opener_ = std::thread([this, t] {
+            std::string why = openRest();
             std::lock_guard l(openM_);
             opening_.readyNs = since(t);
             openFailure_ = std::move(why);
@@ -194,6 +220,11 @@ public:
     // the surface.
     std::string submit(Slot& s, uint64_t frame, bool key) {
         Current c(cuda_);
+        if (!s.bitstream) {  // its first picture
+            const auto t = Clock::now();
+            if (std::string why = openSlot(s); !why.empty()) return why;
+            slotsNs += since(t);
+        }
         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
         m.registeredResource = s.registered;
         if (std::string why = nv("nvEncMapInputResource", fl_.nvEncMapInputResource(enc_, &m)); !why.empty()) return why;
@@ -229,6 +260,7 @@ public:
         return why.empty() ? freed : why;
     }
 
+    uint64_t slotsNs = 0;     // the committer's own: opening the slots, over the encoder's life
     std::vector<Slot> slots;  // their number and surfaces are fixed from open()
     // Read only after opened():
     uint32_t interval = 0;  // frames between key frames
@@ -249,19 +281,16 @@ private:
         return std::string(what) + " failed: " + std::to_string(int(r)) + (last ? std::string(" ") + last : "");
     }
 
-    // On the opening thread: CUDA, the session, and the slots' places in both.
-    std::string openRest(const std::array<uint8_t, 16>& uuid) {
+    // On the opening thread.
+    std::string openRest() {
         auto t = Clock::now();
-        const auto lap = [&t](uint64_t& into) { into = since(t), t = Clock::now(); };
-        if (std::string why = cuda_.open(uuid); !why.empty()) return why;
-        lap(opening_.cudaNs);
+        if (std::string why = host_->opened(); !why.empty()) return why;
+        opening_.hostNs = since(t);
+        t = Clock::now();
         Current c(cuda_);
-        if (std::string why = openSession(); !why.empty()) return why;
-        lap(opening_.sessionNs);
-        for (Slot& s : slots)
-            if (std::string why = openSlot(s); !why.empty()) return why;
-        lap(opening_.slotsNs);
-        return {};
+        std::string why = openSession();
+        opening_.sessionNs = since(t);
+        return why;
     }
 
     std::string openSession() {
@@ -343,6 +372,8 @@ private:
         return {};
     }
 
+    // A surface's place in CUDA and in the session, and its bitstream buffer. 1 to 3 ms each, so it waits for the surface's
+    // first picture: the encoder works on the pictures before it meanwhile.
     std::string openSlot(Slot& s) {
         const gpu::ExportedPlane p = gpu::exportFd(*s.surface, 0);
         if (p.fd < 0) return p.what;
@@ -380,7 +411,8 @@ private:
     }
 
     const LoopEncoderOptions o_;
-    Cuda cuda_;  // destroyed after the body of the destructor above
+    const std::shared_ptr<NvencHost> host_;
+    const Cuda& cuda_;  // the host's, open once host_->opened() is
     NV_ENCODE_API_FUNCTION_LIST fl_{NV_ENCODE_API_FUNCTION_LIST_VER};
     void* enc_ = nullptr;
     NV_ENC_PRESET_CONFIG config_{};
@@ -450,6 +482,7 @@ public:
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
             stats_.submitCpuNs += threadCpu() - cpu;
+            stats_.slotsNs = encoder_->slotsNs - slotsBefore_;
             if (why.empty()) {
                 queue_.push_back(q);
                 stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
@@ -510,6 +543,7 @@ private:
         stats_.openWaitNs = since(t);
         if (why.empty()) {
             stats_.repeatsRefused = encoder_->noRepeats;
+            slotsBefore_ = encoder_->slotsNs;
         } else {
             encoderFailed_ = true;
             if (failure_.empty()) failure_ = "the encoder did not open: " + why;
@@ -612,6 +646,7 @@ private:
     std::deque<Queued> queue_;  // pictures with the encoder, oldest first
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
+    uint64_t slotsBefore_ = 0;     // the committer's own
     bool coded_ = false;           // the committer's own: a picture was submitted
     HevcRepeats repeats_;          // the collecting thread's
     uint64_t released_ = 0;
@@ -623,11 +658,20 @@ private:
 
 }  // namespace
 
+std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {
+    const gpu::ExportFacts facts = gpu::exportFacts(d);
+    if ((d.facts().encoderInterop & gpu::kInteropNvenc) && facts.surfaces) return std::make_shared<NvencHost>(facts.deviceUuid);
+    if (error) *error = "this device hands no surface to NVENC (DeviceFacts::encoderInterop)";
+    return nullptr;
+}
+
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device& d, const LoopEncoderOptions& o, std::string* error) {
     std::string why = validate(o.format);
-    auto e = std::make_shared<NvencLoopEncoder>(o);
-    if (why.empty()) why = e->open(d);
-    if (why.empty()) return e;
+    if (why.empty())
+        if (auto host = o.host ? o.host : createLoopEncoderHost(d, &why)) {
+            auto e = std::make_shared<NvencLoopEncoder>(o, std::static_pointer_cast<NvencHost>(std::move(host)));
+            if (why = e->open(d); why.empty()) return e;
+        }
     if (error) *error = why;
     return nullptr;
 }

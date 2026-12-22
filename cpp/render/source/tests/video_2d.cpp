@@ -240,6 +240,9 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   media::LoopEncoderOptions session;
   session.format = format;
   session.ring = window + kEncoderDepth;
+  // The process's own, as a daemon keeps it: a cold video opens a session and no more.
+  session.host = rate::Encoded::span(clock.open, [&] { return media::createLoopEncoderHost(device, &why); });
+  require(session.host != nullptr, why);
   std::shared_ptr<media::LoopEncoder> encoder;
   const auto open = [&] {
     encoder = media::createLoopEncoder(device, session, &why);
@@ -310,16 +313,16 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
     retries = after.retries - before.retries;
   }
   const media::LoopEncoderOpening opening = encoder->opening();
-  rate::Encoded::span(clock.close, [&] { encoder.reset(); });
+  rate::Encoded::span(clock.close, [&] { encoder.reset(), session.host.reset(); });
   clock.write(output, movie,
               {mode, "core", "core", scene->package_hash().hex(), device.facts().adapter, count, format.width,
                format.height, drawn, stats.bitstreamBytes},
               ",\"workers\":" + std::to_string(pool) + ",\"slots\":" + std::to_string(window) + ",\"ring\":" +
                   std::to_string(session.ring) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"retries\":" +
                   std::to_string(retries) + ",\"start_ns\":" + std::to_string(starts) + ",\"cold\":" + (cold ? "true" : "false") +
-                  ",\"opening\":{\"surfaces_ns\":" + std::to_string(opening.surfacesNs) + ",\"cuda_ns\":" +
-                  std::to_string(opening.cudaNs) + ",\"session_ns\":" + std::to_string(opening.sessionNs) + ",\"slots_ns\":" +
-                  std::to_string(opening.slotsNs) + ",\"ready_ns\":" + std::to_string(opening.readyNs) + ",\"wait_ns\":" +
+                  ",\"opening\":{\"surfaces_ns\":" + std::to_string(opening.surfacesNs) + ",\"host_ns\":" +
+                  std::to_string(opening.hostNs) + ",\"session_ns\":" + std::to_string(opening.sessionNs) + ",\"slots_ns\":" +
+                  std::to_string(stats.slotsNs) + ",\"ready_ns\":" + std::to_string(opening.readyNs) + ",\"wait_ns\":" +
                   std::to_string(stats.openWaitNs) + "},\"encoder\":{\"submit_ns\":" +
                   std::to_string(stats.submitNs) + ",\"submit_cpu_ns\":" + std::to_string(stats.submitCpuNs) +
                   ",\"collect_cpu_ns\":" + std::to_string(stats.collectCpuNs) + ",\"wait_ns\":" + std::to_string(stats.waitNs) + ",\"write_ns\":" +

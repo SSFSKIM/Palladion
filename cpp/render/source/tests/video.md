@@ -140,9 +140,9 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
   repeat pictures that the writer makes (`media/hevc_repeats.h`), so its file is smaller than today's and not
   equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
   today's file byte for byte wherever the two renderers' pixels agree.
-- `--cold` adds `...-cold`: the renderer is warm, but the video opens an encoder of its own inside the
-  clock, and the session opens while the first frames are made. `opening_*` says where that time went, and
-  `opening_wait_ms` is how long the first finished frame waited for it.
+- `--cold` adds `...-cold`: the renderer is warm and CUDA is open, as in a daemon, but the video opens an
+  encoder of its own inside the clock, while its first frames are made. `opening_*` says where that time
+  went, and `opening_wait_ms` is how long the first finished frame waited for it.
 - `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
   encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
   video, and `fps` for a run of videos, over which the new core keeps its session open.
