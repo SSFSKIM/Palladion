@@ -372,6 +372,19 @@ class ScriptState:
         got = self.memo.get(id(h))
         return got if got is not None and _is_handle(got) else h
 
+    def held_control(self, e):
+        """Substitute only a proved literal. Never force a live expression."""
+        from palladion import expr as X
+
+        if e.op != X.Op.Read:
+            return None
+        t = e.owner
+        h = self.controls.get(id(getattr(t, "node", None)))
+        if (h is None or t.channel != "property" or t.property != type(h.node).value.pid or
+                h.node.clips("value") or self._marked(h, whole=True, operand=True)):
+            return None
+        return self.state(h).node.base("value")[t.component]
+
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here
         (`reads`: the kinds of read refused, None for every read). A mark refusing every read

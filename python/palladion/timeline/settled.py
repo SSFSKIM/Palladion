@@ -41,13 +41,9 @@ class Cut:
     def _held(self, e):
         if e.op != X.Op.Read:
             return None
-        t = e.owner
-        h = self.state.controls.get(id(t.node))
-        if (h is None or id(t.node) in self.writing or t.channel != "property" or
-                t.property != type(h.node).value.pid or h.node.clips("value") or
-                self.state._marked(h, whole=True, operand=True)):
+        if id(e.owner.node) in self.writing:
             raise _UNKNOWN
-        return self.state.state(h).node.base("value")[t.component]
+        return self.state.held_control(e)
 
     def _capture(self, e):
         from .script_state import _contributors, _moves_whole, _placed, _placed_why

@@ -662,3 +662,25 @@ def test_a_chain_paints_glyphs_declared_between_recording_and_play():
         opacity = ev.model.value(ev.model.node("glyph"), PropertyId.FillOpacity, 10, ev.spans, unset=(1.,))[0]
         assert opacity == pytest.approx(.35)
         assert pose == pytest.approx((opacity, opacity))
+
+
+def test_plain_values_at_a_cut_are_stable_even_when_the_binding_resumes(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    a = P.Dot((t.value, 0, 0), key="a").set_fill(opacity=t.value)
+    follower = P.Dot((t.value, 1., 0.), key="follower")
+    s.add(a, follower, t)
+    s.play(a.animate.shift(P.UP).set_fill(opacity=.6))
+    first = follower.get_x()
+    pos, opacity, points = a.get_center(), a.get_fill_opacity(), a.points
+    assert isinstance(a.base.get_x(), P.expr.Expr) and isinstance(a.live.get_x(), P.expr.Expr)
+    assert not isinstance(opacity, P.expr.Expr)
+    s.play(t.animate.set_value(.85))
+    later = a.get_x()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(pos, center(ev, "a", 10), atol=1e-9)
+    np.testing.assert_allclose(points, ev.points("a", 10), atol=1e-9)
+    assert opacity == pytest.approx(ev.prop("a", "fill_opacity", 10)[0])
+    assert later == pytest.approx(center(ev, "a")[0])
+    assert first == pytest.approx(center(ev, "follower", 10)[0])

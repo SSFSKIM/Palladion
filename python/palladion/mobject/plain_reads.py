@@ -138,6 +138,8 @@ def _holds_expr(value) -> bool:
 
     if isinstance(value, Expr):
         return varies(value)
+    if isinstance(value, dict):
+        return any(_holds_expr(v) for v in value.values())
     if isinstance(value, (tuple, list)):
         return any(_holds_expr(v) for v in value)
     if isinstance(value, np.ndarray) and value.dtype == object:
@@ -199,7 +201,10 @@ def _there(handle, name: str, depth: int):
     state = HOOK[0]
     if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
         return None
-    return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
+    there = state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
+    if there is None and state.controls and "_taken_by" in vars(handle) and state._scene() is not None:
+        return handle  # the drawing didn't change, but one of its controls may have
+    return there
 
 
 def deepcopy_at_line(handle, memo):
@@ -215,12 +220,33 @@ def deepcopy_at_line(handle, memo):
     return result
 
 
+def _at_line(state, value):
+    """Return the held numbers, not aliases to the trackers that supplied
+    them. The drawing itself (including an independent copy) keeps its
+    authored relationships. Unproved bindings retain their I1 guards."""
+    from palladion import expr as X
+    from palladion.expr.containers import expressions, mapped
+
+    from .values import fold, pack
+
+    roots = expressions(value, [])
+    held = X.replace_leaves(roots, state.held_control)
+    numbers = {id(e): v for e, new in zip(roots, held, strict=True)
+               if not isinstance(v := fold(new), X.Expr)}
+    if not numbers:
+        return value
+    out = mapped(value, numbers)
+    return pack(out) if isinstance(out, np.ndarray) else out
+
+
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
         there = _there(self, name, 2)
         if there is not None:
-            return fn(there, *args, **kwargs)
+            state = HOOK[0]
+            out = fn(there, *args, **kwargs)
+            return _at_line(state, out) if state.controls and _holds_expr(out) else out
         out = fn(self, *args, **kwargs)
         if record:
             note(self, name, args, kwargs, out, 2)
