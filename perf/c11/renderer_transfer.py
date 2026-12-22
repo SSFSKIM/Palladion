@@ -1,8 +1,12 @@
 """Does the new renderer's lead on the shots it was tuned on carry over to shots nobody tuned? See renderer-transfer.md."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import shutil
 from statistics import mean, median
+import subprocess
+import sys
 
 import numpy as np
 
@@ -13,6 +17,8 @@ from .evidence import digest, require
 TUNED = ("linearity_native", "recap_native", "projectile_native", "illustration")
 RULES = ("one_ratio", "two_costs")
 RENDERERS = ("today", "core")
+# One file from a started program, or one of many from a program that keeps its encoder open. Today's opens one per file.
+CLOCKS = ("fps_with_session", "fps")
 
 
 def panel():
@@ -22,8 +28,8 @@ def panel():
     return dict(tuning={n: shots[n] for n in TUNED}, untouched={n: s for n, s in shots.items() if n not in TUNED})
 
 
-def _times(report):
-    """Seconds of every file: opening the encoder, the stream and closing it."""
+def _times(report, clock):
+    """Seconds of every file by one of encoded.py's clocks. Neither counts Python, the build or the device's start."""
     require(report["whole"], "need whole videos")
     result = {}
     for size, data in report["sizes"].items():
@@ -32,7 +38,7 @@ def _times(report):
             core = [r for r in rows if r.startswith("core-")]
             require(len(core) == 1 and "reuse" in rows, "need today's renderer and one setting of the new one")
             n = report["shots"][shot]["frames"]
-            blocks = [[n/s["fps_with_session"] for s in rows[r]["samples"]] for r in ("reuse", core[0])]
+            blocks = [[n/s[clock] for s in rows[r]["samples"]] for r in ("reuse", core[0])]
             require(len(blocks[0]) == len(blocks[1]) >= 2, "need paired blocks")
             result[size][shot] = dict(zip(RENDERERS, blocks, strict=True))
         require(result[size].keys() == report["shots"].keys(), "incomplete size")
@@ -64,14 +70,14 @@ def _two_costs(lengths, seconds):
     return best[1].tolist()
 
 
-def forecast(tuning, targets):
+def forecast(tuning, targets, clock):
     """`targets`: {shot: {frames, runs, package}}, from a CPU build. Freeze this before a target is timed anywhere."""
     lengths = _lengths(_videos(tuning))
     require(len(lengths) >= 3 and targets, "need three tuning shots and a target")
     require(not lengths.keys() & targets.keys(), "a target was tuned on")
-    result = dict(tuning=digest(tuning), targets=targets, costs={}, sizes={},
+    result = dict(clock=clock, tuning=digest(tuning), targets=targets, costs={}, sizes={},
                   tuning_speedup={})
-    for size, shots in _times(tuning).items():
+    for size, shots in _times(tuning, clock).items():
         costs = {}
         for renderer in RENDERERS:
             seconds = [median(shots[s][renderer]) for s in lengths]
@@ -97,7 +103,7 @@ def score(frozen, report, origins):
     require(digest(body) == frozen["sha256"], "the forecast changed after it was frozen")
     require(report["shots"].keys() == frozen["targets"].keys(), "need every forecast shot and no other")
     require(_videos(report) == frozen["targets"], "another timeline or package")
-    times = _times(report)
+    times = _times(report, frozen["clock"])
     require(times.keys() == frozen["sizes"].keys(), "need every forecast size")
     result = {}
     for size, shots in times.items():
@@ -125,6 +131,45 @@ def score(frozen, report, origins):
     return result
 
 
+def _build(shot, out):
+    """The package, checked as the suite does."""
+    with suite.private_build(shot) as (root, script, env):
+        info, _ = suite._build(shot, script, root/"package", env)
+        path = out/f"{shot['name']}.pldn"
+        shutil.copyfile(root/"package/scene.pldn", path)
+    return path, dict(frames=info["positions"], runs=info["runs"], package=info["package_hash"])
+
+
+def cover(shots, out, *, size=(320, 180), settings=((2, 4), (4, 16)), jobs=3):
+    """Every frame of every shot through the new renderer on lavapipe, validated. Correctness and refusals, never a rate."""
+    sys.path.insert(0, str(suite.ROOT/"cpp/render/source/tests"))
+    import rate
+    out.mkdir()
+    env = dict(rate.environment(True, out), **rate.lavapipe())
+
+    def one(shot):
+        path, video = _build(shot, out)
+        hashes, failure = set(), None
+        for pool, window in settings:
+            got = out/f"{shot['name']}-{pool}x{window}.json"
+            cmd = [suite.BIN/"pld-source-2d", path, got, *map(str, (video["frames"], *size)), "verify", "cpu",
+                   *map(str, (pool, window, rate.QUEUE_MS))]
+            done = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600)
+            got.with_suffix(".log").write_text(done.stdout)
+            if done.returncode:
+                failure = done.stdout.strip().splitlines()[-1]
+                break
+            row = json.loads(got.read_text())
+            require((row["package"], row["count"], row["drawn"]) == (video["package"], video["frames"], video["frames"]),
+                    f"{shot['name']}: not the whole video")
+            hashes.add(row["hash"])
+        print(shot["name"], failure or f"{len(hashes)} picture stream(s)", flush=True)
+        return dict(video, failure=failure, streams=len(hashes))
+
+    with ThreadPoolExecutor(jobs) as pool:
+        return dict(zip(shots, pool.map(one, shots.values()), strict=True))
+
+
 def _create(path, value):
     with path.open("x") as f:
         f.write(json.dumps(value, indent=1) + "\n")
@@ -135,9 +180,13 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("shots", help="names, for encoded.py --shots")
     listing.add_argument("part", choices=("tuning", "untouched"))
+    covering = commands.add_parser("cover", help="on a CPU, before the device run")
+    covering.add_argument("directory", type=Path, help="fresh, for packages and logs")
+    covering.add_argument("output", type=Path, help="inputs.json")
+    covering.add_argument("--jobs", type=int, default=3)
     freeze = commands.add_parser("forecast")
     freeze.add_argument("tuning", type=Path, help="encoded.py's summary.json of the tuned shots")
-    freeze.add_argument("targets", type=Path, help="inputs.json: {shot: {frames, runs, package}}")
+    freeze.add_argument("targets", type=Path, help="cover's inputs.json")
     freeze.add_argument("output", type=Path)
     judge = commands.add_parser("score")
     judge.add_argument("forecast", type=Path)
@@ -146,16 +195,29 @@ def main():
     args = parser.parse_args()
     if args.command == "shots":
         print(*panel()[args.part])
+    elif args.command == "cover":
+        parts_ = panel()
+        got = cover({k: s for part in parts_.values() for k, s in part.items()}, args.directory, jobs=args.jobs)
+        _create(args.output, {part: {k: got[k] for k in shots} for part, shots in parts_.items()})
+        bad = [k for k, v in got.items() if v["failure"] or v["streams"] != 1]
+        if bad:
+            sys.exit(f"refused or unstable: {' '.join(bad)}")
     elif args.command == "forecast":
-        result = forecast(json.loads(args.tuning.read_bytes()), json.loads(args.targets.read_bytes()))
+        tuning = json.loads(args.tuning.read_bytes())
+        targets = {k: {f: v[f] for f in ("frames", "runs", "package")}
+                   for k, v in json.loads(args.targets.read_bytes())["untouched"].items()}
+        result = {clock: forecast(tuning, targets, clock) for clock in CLOCKS}
         _create(args.output, result)
-        print(result["sha256"])
+        print(digest(result))
     else:
         origins = {k: s["project"] for k, s in panel()["untouched"].items()}
-        result = score(json.loads(args.forecast.read_bytes()), json.loads(args.untouched.read_bytes()), origins)
+        frozen, report = (json.loads(p.read_bytes()) for p in (args.forecast, args.untouched))
+        require(set(frozen) == set(CLOCKS), "need both clocks")
+        result = {clock: score(f, report, origins) for clock, f in frozen.items()}
         _create(args.output, result)
-        for size, r in result.items():
-            print(size, json.dumps({k: v for k, v in r.items() if k != "shots"}))
+        for clock, sizes in result.items():
+            for size, r in sizes.items():
+                print(clock, size, json.dumps({k: v for k, v in r.items() if k != "shots"}))
 
 
 if __name__ == "__main__":

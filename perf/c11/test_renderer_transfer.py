@@ -7,6 +7,7 @@ from . import renderer_transfer as rt
 
 SIZES = ("1080", "2160")
 CORE = "core-16x26"
+CLOCK = "fps_with_session"
 TUNING = {"a": (100, 40), "b": (200, 50), "c": (300, 280), "d": (150, 150)}
 OTHERS = {"e": (120, 60), "f": (400, 100), "g": (90, 90)}
 
@@ -39,7 +40,7 @@ class Forecast(unittest.TestCase):
     def setUp(self):
         self.today, self.core = linear(.001, .010), linear(.002, .003)
         self.tuning = summary(TUNING, self.today, self.core)
-        self.frozen = rt.forecast(self.tuning, videos(OTHERS))
+        self.frozen = rt.forecast(self.tuning, videos(OTHERS), CLOCK)
 
     def test_two_costs_recover_a_renderer_that_has_two_costs(self):
         got = self.frozen["sizes"]["1080"]["e"]["two_costs"]
@@ -48,7 +49,7 @@ class Forecast(unittest.TestCase):
 
     def test_costs_are_never_negative(self):
         odd = summary(TUNING, linear(.004, 0), lambda n, runs, size: .01*n - .002*runs)
-        for costs in rt.forecast(odd, videos(OTHERS))["costs"]["1080"].values():
+        for costs in rt.forecast(odd, videos(OTHERS), CLOCK)["costs"]["1080"].values():
             self.assertTrue(all(c >= 0 for c in costs["two_costs"]))
 
     def test_the_one_ratio_forecast_uses_total_time(self):
@@ -57,17 +58,17 @@ class Forecast(unittest.TestCase):
 
     def test_a_shot_used_for_tuning_cannot_be_forecast(self):
         with self.assertRaisesRegex(ValueError, "tuned"):
-            rt.forecast(self.tuning, videos({"a": (100, 40)}))
+            rt.forecast(self.tuning, videos({"a": (100, 40)}), CLOCK)
 
     def test_part_of_a_video_is_not_a_forecast_input(self):
         with self.assertRaisesRegex(ValueError, "whole"):
-            rt.forecast(summary(TUNING, self.today, self.core, whole=False), videos(OTHERS))
+            rt.forecast(summary(TUNING, self.today, self.core, whole=False), videos(OTHERS), CLOCK)
 
 
 class Score(unittest.TestCase):
     def setUp(self):
         self.today, self.core = linear(.001, .010), linear(.002, .003)
-        self.frozen = rt.forecast(summary(TUNING, self.today, self.core), videos(OTHERS))
+        self.frozen = rt.forecast(summary(TUNING, self.today, self.core), videos(OTHERS), CLOCK)
         self.origins = {"e": "one", "f": "one", "g": "two"}
 
     def score(self, got, frozen=None):
