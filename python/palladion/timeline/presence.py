@@ -100,7 +100,8 @@ def _warn_off(item, h, rewrite=None, here=None) -> None:
         name = type(rewrite).__name__
         if here is rewrite.mobject:
             how = f"kept its first argument, {_spoken(here)}, on screen in the form of the second"
-            then = f". A chain of rewrites is `{name}(a, b)`, then `{name}(a, c)`" if type(item) is type(rewrite) else ""
+            chain = f". A chain of rewrites is `{name}(a, b)`, then `{name}(a, c)`"
+            then = chain if type(item) is type(rewrite) else ""
         else:
             how, then = f"put its second argument, {_spoken(here)}, in the place of the first", ""
         said = (f"{what} acts on {_spoken(h)}, which is not on screen: the {name} at line {rewrite.site[1]} {how}. "

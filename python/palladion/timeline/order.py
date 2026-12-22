@@ -78,8 +78,6 @@ class Order:
             self._least(b, end, 0)
             if chain is not None:
                 last = b
-        if isinstance(item, Sequential) and members and item._until is None:
-            self._same(last, end)
 
     def _length(self, item, start: tuple, end: tuple) -> None:
         kind, lo, *hi = item.length

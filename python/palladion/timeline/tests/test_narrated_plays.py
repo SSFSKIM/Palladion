@@ -93,7 +93,8 @@ def test_two_animations_of_one_object_in_an_order_the_script_gives_answer(narrat
     s, voice = narrated()
     a = P.Square(side_length=1, key="a")
     s.add(a)
-    s.play(voice, *ORDERS[how](voice, a.animate(run_time=.5).shift(P.RIGHT), a.animate(run_time=.5).next_to((0, 2, 0), P.UP)))
+    s.play(voice, *ORDERS[how](voice, a.animate(run_time=.5).shift(P.RIGHT),
+                               a.animate(run_time=.5).next_to((0, 2, 0), P.UP)))
     got = a.get_center()
     np.testing.assert_allclose(got[0], 0)
     s.wait(.2)
@@ -177,7 +178,9 @@ def _random_play(r, voice, objects):
     def items(depth):
         out = []
         for _ in range(r.randrange(1, 4)):
-            kind = r.choice([P.Sequential, P.Parallel, P.Succession, P.LaggedStart]) if depth and r.random() < .5 else None
+            kind = None
+            if depth and r.random() < .5:
+                kind = r.choice([P.Sequential, P.Parallel, P.Succession, P.LaggedStart])
             if kind is None:
                 out.append(leaf(False))
                 continue
@@ -217,6 +220,19 @@ def test_an_order_taken_from_the_script_is_the_solves(narrated, needs_solver, mo
                     proved += 1
                     assert end <= start, (seed, x, y)
     assert proved > 100
+
+
+def test_a_sequential_may_be_held_past_its_last_member():
+    """What starts on its end can start late, and the `Sequential` then waits for it (here to
+    0.5 s): its last member's end is no proof of when anything else may start."""
+    s = P.Scene(fps=20)
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b, c)
+    short, late = P.Sequential(P.FadeOut(a, run_time=.4)), b.animate(run_time=.3).shift(P.UP)
+    other = c.animate(run_time=2).shift(P.UP)
+    s.play(short, P.Sequential(P.Wait(.5), late.at(short.end)), P.Sequential(P.Wait(.45), other))
+    order = Order(s._plays[-1], s.core)
+    assert order.before(short.items[0], other) and not order.before(short, other)
 
 
 # -- two animations of one object, one after the other, in one play ---------------------------

@@ -3863,7 +3863,8 @@ class Compiler(PresenceMixin):
             for node, a in writers:
                 others = [t for t in self.turners.get(nid, ()) if t is not a and not self.before(a, t)]
                 if others:
-                    beside = "" if self.before(others[0], a) else " Or, to stretch it first: " + self.put_in_order(a, others[0])
+                    beside = "" if self.before(others[0], a) else (
+                        " Or, to stretch it first: " + self.put_in_order(a, others[0]))
                     raise NotImplementedError(
                         f"{type(a).__name__} stretches {_name(node)} unevenly, and {type(others[0]).__name__} turns "
                         "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
