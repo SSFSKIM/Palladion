@@ -17,7 +17,7 @@ def video(text, beats=()):
 
 def test_a_changed_frame_costs_its_whole_chunk_and_no_other():
     got = ce.cost(video("abcdefghij"), video("abcdeXghij"), thirds)
-    assert got == dict(frames=10, chunks=3, encoded=4, made=1, changed=1, novel=1)
+    assert got == dict(frames=10, chunks=3, encoded=4, made=1, changed=1, novel=1, drawn=4, drawn_old=3)
 
 
 def test_a_chunk_is_reused_wherever_it_moved_to():
@@ -32,6 +32,11 @@ def test_equal_frames_cut_elsewhere_are_encoded_again():
 
 def test_a_new_chunk_that_repeats_inside_the_edit_is_encoded_once():
     assert ce.cost(video("abcdabcd"), video("wxyzwxyz"), thirds)["encoded"] == 4
+
+
+def test_a_held_frame_is_drawn_once_in_a_chunk():
+    got = ce.cost(video("aaab"), video("aacc"), thirds)
+    assert (got["encoded"], got["drawn"], got["drawn_old"]) == (4, 2, 1)
 
 
 def test_a_longer_hold_moves_every_later_beat():

@@ -37,8 +37,10 @@ def cost(before, after, plan):
     kept, cut = set(chunks(before)), chunks(after)
     fresh = {c for c in cut if c not in kept}
     a, b, old = before["keys"], after["keys"], set(before["keys"])
+    drawn = [k for c in fresh for i, k in enumerate(c) if not i or k != c[i - 1]]
     return dict(frames=len(b), chunks=len(cut), encoded=sum(map(len, fresh)), made=len(fresh),
-                changed=sum(i >= len(a) or a[i] != k for i, k in enumerate(b)), novel=sum(k not in old for k in b))
+                changed=sum(i >= len(a) or a[i] != k for i, k in enumerate(b)), novel=sum(k not in old for k in b),
+                drawn=len(drawn), drawn_old=sum(k in old for k in drawn))
 
 
 def hold(video, *, at, frames):
@@ -139,7 +141,7 @@ def study(packed):
 
 def total(rows, change, rule):
     got = [r[change][rule] for r in rows.values() if change in r]
-    return dict(videos=len(got), **{k: sum(g[k] for g in got) for k in ("frames", "encoded", "changed", "novel")})
+    return dict(videos=len(got), **{k: sum(g[k] for g in got) for k in ("frames", "encoded", "changed", "novel", "drawn", "drawn_old")})
 
 
 ARCHIVE = Path(__file__).with_name("chunk-edits.json.gz")
