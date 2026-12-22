@@ -54,17 +54,19 @@ class Area:
         **A text or an equation** keeps its size where it fits. Too wide, a text breaks
         between words, and an equation before a relation, then before a top-level + or −,
         each further line indented. Still too large, its type gets smaller, down to 85%.
-        The first one placed settles the type scale of the area, and a shrink is reported as
-        a warning. A later one that needs smaller type, and one that fits at no scale, stop
-        the build when it is made, all of them in one report, which names the scale that
-        fits everything: `page.area("math", type_scale=0.9)`.
+        The first one placed settles the area's type scale for the rest, and a shrink is
+        given as a warning. The build stops where a later one needs smaller type than that,
+        or one fits at no scale allowed: its report lists every such object of the scene and
+        names the scale that fits them all, to write as `page.area("math", type_scale=0.9)`.
 
         `breaks` states where an equation breaks, as the TeX each new line begins with, in
         order (`breaks=["= c", "+ d"]`); `breaks=False` keeps it on one line. Rows written
-        with `\\\\\\\\` stay as they are.
+        with `\\\\` stay as they are.
 
         **A `P.Flex` or `P.Grid`** takes the area's width (unless it states its own), its
-        texts and equations fit by the same rule, and one still too tall stops the build.
+        texts and equations fit by the same rule, and one still too tall stops the build. An
+        equation breaks in a column, or where the container gives it a width
+        (`row.layout(eq, width=3)`); in a row or a grid's cell it only gets smaller.
 
         **A group, table or drawing that holds type** is made smaller whole, at the area's
         type scale, by the same rule: its type stays readable. `P.Flex` sets several texts

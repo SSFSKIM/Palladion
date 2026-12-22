@@ -22,7 +22,7 @@ import numpy as np
 from palladion.expr import call_site
 from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import owner_of, reachable, scene_linear, to_scene
+from palladion.mobject.membership import members_now, owner_of, reachable, scene_linear, to_scene
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 
@@ -30,6 +30,7 @@ from . import breaking, measure
 
 SMALLEST = 0.85  # type is set no smaller than this, of the size its author gave it
 _SLACK = 1e-4  # units: the measurements' own roundoff
+_ANY = [False]  # whether this process has met a misfit: a build walks its objects for them only then
 
 
 class AreaFitWarning(UserWarning):
@@ -443,6 +444,7 @@ def _fit(area, mob, job, site) -> None:
     else:
         lacks += f" at type scale {scale:g}"
     job.set(scale)
+    _ANY[0] = True
     mob._area_misfit = Misfit(id(area), area._call(), site, f"{job.name} in {area._label()} is {lacks}", needs)
 
 
@@ -458,17 +460,26 @@ def _warn(site, message: str) -> None:
 def refuse_misfits(handles) -> None:
     """Stops the build of a scene that draws `handles` when something among them did not fit
     the area it was placed in, with every such misfit in one report."""
+    if not _ANY[0]:
+        return
     found: dict[Misfit, None] = {}
+    drawn: dict[int, Mobject] = {}
+    stack = list(handles)
+    while stack:  # as the handles stand, declaring nothing
+        h = stack.pop()
+        if id(h) not in drawn:
+            drawn[id(h)] = h
+            stack += members_now(h)
     seen: set[int] = set()
-    stack = reachable(list(handles))
+    stack = list(drawn.values())
     while stack:  # what is drawn, and what it is a part of
         h = stack.pop()
-        if id(h) in seen:
+        if h is None or id(h) in seen:
             continue
         seen.add(id(h))
         if (m := h.__dict__.get("_area_misfit")) is not None:
             found[m] = None
-        stack += [o for o in (h.__dict__.get("_equation"), *(r() for r in h._parents.values())) if o is not None]
+        stack += [h.__dict__.get("_equation"), *(r() for r in h._parents.values())]
     if not found:
         return
     from palladion.ir.diagnostics import DiagnosticError

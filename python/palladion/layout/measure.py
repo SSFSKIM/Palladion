@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import math
 import weakref
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
@@ -613,15 +613,23 @@ def _solved(container, subject):
 
 def solve_areas(grid, names) -> dict[str, LayoutBox]:
     """The box of each area of `grid` in its own coordinates, as the build's layout solves the
-    grid's whole tree with an empty item stretched over each area."""
+    tree it is in, with one empty item stretched over each area in place of its own items
+    (which would be placed around those)."""
     root = chain(grid)[-1]
     request, nodes = _describe(root)
     at = next(i for i, n in enumerate(nodes) if n is grid.node)
+    end = at + 1  # its items and theirs follow it, before anything beside it
+    while end < len(nodes) and request.nodes[end].parent >= at:
+        end += 1
+    gone = end - at - 1
+    kept = [n if n.parent is None or n.parent <= at else replace(n, parent=n.parent - gone)
+            for n in (*request.nodes[:at + 1], *request.nodes[end:])]
     probes = [LayoutNode(at, container=FlexLayout(), item=ItemLayout(area=name, align_self="stretch",
                                                                      justify_self="stretch")) for name in names]
-    provider, request = _prepared(LayoutRequest((*request.nodes, *probes)), [*nodes, *(grid.node for _ in names)])
+    provider, request = _prepared(LayoutRequest((*kept, *probes)),
+                                  [*nodes[:at + 1], *nodes[end:], *(Flex() for _ in names)])
     boxes = _ask(provider, request, root, f"the areas of {label(grid.node)}").boxes
-    return dict(zip(names, boxes[len(nodes):], strict=True))
+    return dict(zip(names, boxes[len(kept):], strict=True))
 
 
 def _prepared(request, nodes):
