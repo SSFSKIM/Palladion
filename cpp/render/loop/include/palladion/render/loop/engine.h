@@ -117,8 +117,23 @@ class JobSource {
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
 };
 
+// The pool's threads when nobody names a count: the CPUs this process may run on, less one each for the scheduler, the
+// device's completion thread and a stream's delivery, and never fewer than 3.
+std::uint32_t defaultPoolThreads(std::uint32_t cpus);
+std::uint32_t usableCpus();
+// A stream's window when its job names none: twice the pool's threads, shared by the job's streams, never below 4.
+// Delivery is in order, so a finished frame keeps its place until the slower ones before it are out, and a window of
+// one frame a thread leaves threads idle. What it holds is bounded by the frame budget: a frame with no room waits
+// holding none.
+std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams);
+
 struct EngineJob {
-  JobSpec spec;  // its streams' rings are the sinks'
+  // Its streams' rings are the sinks'. Window 0, which it is unless named: defaultWindow for the engine's pool.
+  JobSpec spec = [] {
+    JobSpec s;
+    s.window = 0;
+    return s;
+  }();
   std::shared_ptr<JobSource> source;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
@@ -140,7 +155,8 @@ struct SubmittedSegment {
 
 struct EngineOptions {
   Config core;  // frameLimit and residentLimit 0: the device's budgets' limits
-  std::uint32_t poolThreads = 3;
+  // 0: defaultPoolThreads of this machine. Each thread keeps its own strip builder and its own cache of decoded shapes.
+  std::uint32_t poolThreads = 0;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
   // S5's load guard: core.loadCeiling (hundredths of the one-minute load) when set, else PALLADION_LOAD_CEILING from the
@@ -216,6 +232,8 @@ class Engine {
     std::uint64_t live = 0, gone = 0;
   };
   KeptAsks keptAsks(JobId job) const;
+  // The pool's threads: the option's, or what the engine chose for this machine.
+  std::uint32_t poolThreads() const { return std::uint32_t(pool_.size()); }
   // How many unit shapes S6's estimates have learned from completions.
   std::size_t learnedShapes();
 
@@ -362,7 +380,10 @@ class Engine {
 
   std::mutex pM_;
   std::condition_variable pCv_;
-  std::deque<Effect> pq_;
+  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival. A submit is
+  // short, its order was settled before it was queued, and an edit can be waiting for a master's.
+  std::deque<Effect> pq_[2];
+  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty(); }  // under pM_
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
   std::uint32_t poolBusy_ = 0;  // under pM_

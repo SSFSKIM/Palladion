@@ -52,6 +52,7 @@ struct Plans {
     add(w.r, std::move(x));
     for (auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) w.r.prefer(k.id, c, {k.id});
     job.spec.id = 1;
+    job.spec.window = 4;
     job.spec.streams = {{3, 0}};
     job.registry = w.snapshot();
     job.pipelines = w.pipelines();
