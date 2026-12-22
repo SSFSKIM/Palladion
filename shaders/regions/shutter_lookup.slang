@@ -300,7 +300,7 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
     float4 ow = float4(0);
     float3 s = float3(0);
     for (uint k = 0; k < g.p->views; ++k) {
-        const ViewRef r = g.views[k];
+        const ViewRef r = g.views[k], other = g.views[1u - k];
         const float share = r.time.z - r.time.y;
         const uint n = kind == STILL ? 0u : g.kinds[tile] >> (8u * k) & 0xffu;
         if (n == 0u) {
@@ -338,12 +338,23 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
             uint from;
             const Hit hit = place<0>(k, tile, at, t, own, solid, here, near, from);
             const Bilinear p = bilinear(hit.at);
-            float4 c = read(g.views[from].ow, p);
-            float3 d = read(g.views[from].s, p).xyz;
+            float4 c;
+            float3 d;
+            // A branch for each view: a texture's handle has to be the same for every thread that uses it.
+            if (from == k) {
+                c = read(r.ow, p);
+                d = read(r.s, p).xyz;
+            } else {
+                c = read(other.ow, p);
+                d = read(other.s, p).xyz;
+            }
             if (kind == GLASS) {
                 const Hit on = place<1>(k, tile, at, t, ownGlass, glassy, hereGlass, nearGlass, from);
                 if (on.near >= hit.near) {
-                    const float4 e = read(g.views[from].glass, bilinear(on.at));
+                    const Bilinear q = bilinear(on.at);
+                    float4 e;
+                    if (from == k) e = read(r.glass, q);
+                    else e = read(other.glass, q);
                     c *= 1.0 - e.w;
                     d *= 1.0 - e.w;
                     c.w += e.w;
