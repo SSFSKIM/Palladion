@@ -157,6 +157,14 @@ inline Options sweep_costs(ResolveForm form = ResolveForm::Boundary) {
   return o;
 }
 
+/// A plan point's frame: every lowering of it, under any rows and bound, reads one FrameData, so its strips (nearly all
+/// of a lowering's time, and the same under any of them) are built once, as a frame held in the loop builds them.
+struct PointFrame {
+  std::shared_ptr<const scene::FrameDescription> d;
+  std::shared_ptr<const FrameData> data;
+  explicit PointFrame(const CalPoint& pt) : d(point_frame(pt)), data(FrameData::make(*d, pt.wide_w)) {}
+};
+
 /// A frame lowered for one template: the extents of the chunks emitted for it, in program order, and its cut.
 struct Lowered {
   std::string error;
@@ -165,10 +173,11 @@ struct Lowered {
 };
 inline Lowered lower_for(gpu::Device& dev, const std::shared_ptr<const graph::RegistrySnapshot>& reg,
                          const std::shared_ptr<const graph::Pipelines>& warmed, const CalPoint& pt,
-                         std::vector<std::pair<std::string, std::uint64_t>> tuning, const char* pass) {
+                         const PointFrame& frame, std::vector<std::pair<std::string, std::uint64_t>> tuning,
+                         const char* pass) {
   Lowered l;
-  FrameSetup f(dev, reg, point_frame(pt), [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, true,
-               graph::Answer::Keep, 1, pt.width, pt.height, std::move(tuning), warmed, pt.wide_w);
+  FrameSetup f(dev, reg, frame.d, [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, true,
+               graph::Answer::Keep, 1, pt.width, pt.height, std::move(tuning), warmed, pt.wide_w, frame.data);
   if (!f.error.empty()) return l.error = f.error, l;
   const graph::Instantiated in = graph::instantiate(f.ic);
   if (!in.instance) return l.error = "not instantiated: " + in.error, l;
@@ -208,101 +217,140 @@ inline std::vector<std::size_t> outside_swept(const graph::PassCut& cut, std::ui
   return out;
 }
 
-/// The plan's charge at each of `fit`'s tight points for `row`, the points as measured (`points`, the row's in the
-/// sitting's order) and their frames from the plan (`plan`, matched through `sits` by the point's shape and chunks).
+/// The plan's charge at each of a fit's tight points for `row`, the points as measured (`points`, the row's in the
+/// sitting's order) and their frames from the plan (`plan`, matched through `sits` by the point's shape and chunks); a
+/// result per fit of `fits`, which are charged together so that a frame tight in several is built once. A frame measured
+/// in both passes is lowered once a fit (the sweep's own lowering once in all), and is freed before the next is built:
+/// a row's frames held together take some 1.5 GB.
+inline std::vector<std::vector<PlanCharge>> plan_charges(gpu::Device& dev,
+                                                         std::span<const graph::check::CostCalibration> fits,
+                                                         std::span<const graph::check::SweepPoint> points,
+                                                         const std::vector<CalPoint>& plan,
+                                                         const std::vector<SitPoint>& sits, Row r = Row::Fused) {
+  struct Rows {
+    graph::Cost cost;  // a candidate's own row (its terms' names)
+    std::shared_ptr<const graph::RegistrySnapshot> reg;
+    std::shared_ptr<const graph::Pipelines> warmed;
+    std::string error;
+    std::map<std::size_t, Lowered> at_bound, at_loosest;  // by plan index
+    Rows(gpu::Device& dev, const Options& o, graph::Cost row = {}) : cost(std::move(row)), reg(registry(o, register_capture)) {
+      warmed = graph::Pipelines::warm(*reg, dev, nullptr, &error);
+    }
+  };
+  std::vector<std::vector<PlanCharge>> out(fits.size());
+  std::vector<std::optional<Rows>> candidates(fits.size());
+  std::size_t charges = 0;
+  for (std::size_t f = 0; f < fits.size(); ++f) {
+    if (fits[f].refused || fits[f].charges.empty()) continue;
+    const graph::Cost row = candidate_row(fits[f], dev.deviceClass(), r);
+    candidates[f].emplace(dev, candidate_options(row, r), row);
+    charges = std::max(charges, fits[f].charges.size());
+  }
+  if (!charges) return out;
+  Rows sweep(dev, sweep_costs(r == Row::Fused ? ResolveForm::Fused : ResolveForm::Boundary));
+  for (std::size_t c = 0; c < charges; ++c) {
+    std::map<std::size_t, PointFrame> frames;  // this charge's, by plan index: one, where the fits' tight points agree
+    const auto lowered = [&](Rows& rows, std::map<std::size_t, Lowered>& done, std::size_t i,
+                             std::vector<std::pair<std::string, std::uint64_t>> tuning) -> const Lowered& {
+      const auto [at, fresh] = done.try_emplace(i);
+      if (fresh)
+        at->second = lower_for(dev, rows.reg, rows.warmed, plan[i], frames.try_emplace(i, plan[i]).first->second,
+                               std::move(tuning), row_pass(r));
+      return at->second;
+    };
+    for (std::size_t f = 0; f < fits.size(); ++f) {
+      const graph::check::CostCalibration& fit = fits[f];
+      if (!candidates[f] || c >= fit.charges.size()) continue;
+      Rows& candidate = *candidates[f];
+      const graph::check::TightCharge& q = fit.charges[c];
+      PlanCharge pc;
+      pc.input = q.input;
+      pc.row_fs = q.envelope_fs;
+      pc.target_ps = q.target_ps;
+      pc.fitted_ps = q.fitted_ps;
+      pc.headroom = q.headroom;
+      pc.point = c < fit.tight.size() ? fit.tight[c] : "";
+      const auto done = [&](std::string why) {
+        pc.error = std::move(why);
+        out[f].push_back(pc);
+      };
+      if (!candidate.warmed || !sweep.warmed) {
+        done(!candidate.warmed ? "the candidate's pipelines: " + candidate.error : "the sweep's pipelines: " + sweep.error);
+        continue;
+      }
+      if (q.input >= points.size()) {
+        done("no sweep point " + std::to_string(q.input));
+        continue;
+      }
+      const graph::check::SweepPoint& p = points[q.input];
+      pc.chunks = p.chunks;
+      const auto sit = std::find_if(sits.begin(), sits.end(), [&](const SitPoint& s) {
+        return s.row == r && s.shape == p.shape && s.cpu.chunks == p.chunks;
+      });
+      if (sit == sits.end() || sit->plan >= plan.size()) {
+        done("no plan point " + p.shape + " K" + std::to_string(p.chunks) + " of row " + row_name(r));
+        continue;
+      }
+      std::size_t unit_at = 0;
+      while (unit_at < p.columns.size() && p.columns[unit_at].first != "unit") ++unit_at;
+      if (unit_at == p.columns.size() || p.chunk_columns.size() != p.chunks || p.chunk_dispatches.size() != p.chunks) {
+        done("the point carries no unit column or not one column set and count a chunk");
+        continue;
+      }
+      const CalPoint& pt = plan[sit->plan];
+      for (std::uint32_t k = 0; k < p.chunks; ++k) pc.measured.push_back(p.chunk_columns[k][unit_at]);
+      // The diagnostic first (never judged): production's own partition under the candidate at the class's bound.
+      const Lowered& production = lowered(candidate, candidate.at_bound, sit->plan, {});
+      pc.production = production.extents;
+      pc.production_error = production.error;
+      if (production.cut)
+        for (const std::uint64_t units : production.extents) {
+          const std::vector<std::size_t> outside = outside_swept(*production.cut, units);
+          if (!outside.empty()) ++pc.production_outside;
+          for (const std::size_t i : outside) ++pc.outside_by_term[swept_term_name(candidate.cost, i)];
+        }
+      // The sweep's lowering of the frame: its fixture rows, dispatch_ns = chunk_groups (1 ns a group).
+      const Lowered& swept =
+          lowered(sweep, sweep.at_bound, sit->plan, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}});
+      if (!swept.error.empty()) {
+        done("the sweep's lowering: " + swept.error);
+        continue;
+      }
+      pc.emitted = swept.extents;
+      // The candidate's cut for the frame (its coefficients and ranges), read from the frame lowered under it at the
+      // loosest bound the class holds (no bound moves a coefficient; the loosest lowers the deepest point).
+      const Lowered& priced =
+          production.cut ? production
+                         : lowered(candidate, candidate.at_loosest, sit->plan, {{"dispatch_ns", kLoosestNs}});
+      if (!priced.cut) {
+        done("the candidate's lowering: " + priced.error);
+        continue;
+      }
+      const graph::PassCut& cut = *priced.cut;
+      for (const std::uint64_t units : pc.emitted) pc.emitted_fs += cut.at_fs(units);
+      if (!pc.partition_matches()) {
+        done("the lowering emits " + extents_text(pc.emitted) + " units of " + row_pass(r) + " (" +
+             u128(pc.emitted_fs) + " fs), the point measured " + extents_text(pc.measured) +
+             " (the lowered partition differs from the measured one)");
+        continue;
+      }
+      for (std::uint32_t k = 0; k < p.chunks; ++k) {
+        graph::PassCut at_recorded = cut;
+        at_recorded.dispatches = p.chunk_dispatches[k];
+        pc.at_recorded_fs += at_recorded.at_fs(pc.emitted[k]);
+        pc.at_declared_fs += cut.at_fs(pc.emitted[k]);
+      }
+      out[f].push_back(pc);
+    }
+  }
+  return out;
+}
+/// The same for one fit.
 inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check::CostCalibration& fit,
                                             std::span<const graph::check::SweepPoint> points,
                                             const std::vector<CalPoint>& plan, const std::vector<SitPoint>& sits,
                                             Row r = Row::Fused) {
-  std::vector<PlanCharge> out;
-  if (fit.refused || fit.charges.empty()) return out;
-  const graph::Cost candidate = candidate_row(fit, dev.deviceClass(), r);
-  const auto reg = registry(candidate_options(candidate, r), register_capture);
-  const auto sweep_reg = registry(sweep_costs(r == Row::Fused ? ResolveForm::Fused : ResolveForm::Boundary), register_capture);
-  std::string error, sweep_error;
-  const auto warmed = graph::Pipelines::warm(*reg, dev, nullptr, &error);
-  const auto sweep_warmed = graph::Pipelines::warm(*sweep_reg, dev, nullptr, &sweep_error);
-  for (std::size_t c = 0; c < fit.charges.size(); ++c) {
-    const graph::check::TightCharge& q = fit.charges[c];
-    PlanCharge pc;
-    pc.input = q.input;
-    pc.row_fs = q.envelope_fs;
-    pc.target_ps = q.target_ps;
-    pc.fitted_ps = q.fitted_ps;
-    pc.headroom = q.headroom;
-    pc.point = c < fit.tight.size() ? fit.tight[c] : "";
-    const auto done = [&](std::string why) {
-      pc.error = std::move(why);
-      out.push_back(pc);
-    };
-    if (!warmed || !sweep_warmed) {
-      done(!warmed ? "the candidate's pipelines: " + error : "the sweep's pipelines: " + sweep_error);
-      continue;
-    }
-    if (q.input >= points.size()) {
-      done("no sweep point " + std::to_string(q.input));
-      continue;
-    }
-    const graph::check::SweepPoint& p = points[q.input];
-    pc.chunks = p.chunks;
-    const auto sit = std::find_if(sits.begin(), sits.end(), [&](const SitPoint& s) {
-      return s.row == r && s.shape == p.shape && s.cpu.chunks == p.chunks;
-    });
-    if (sit == sits.end() || sit->plan >= plan.size()) {
-      done("no plan point " + p.shape + " K" + std::to_string(p.chunks) + " of row " + row_name(r));
-      continue;
-    }
-    std::size_t unit_at = 0;
-    while (unit_at < p.columns.size() && p.columns[unit_at].first != "unit") ++unit_at;
-    if (unit_at == p.columns.size() || p.chunk_columns.size() != p.chunks || p.chunk_dispatches.size() != p.chunks) {
-      done("the point carries no unit column or not one column set and count a chunk");
-      continue;
-    }
-    const CalPoint& pt = plan[sit->plan];
-    for (std::uint32_t k = 0; k < p.chunks; ++k) pc.measured.push_back(p.chunk_columns[k][unit_at]);
-    // The diagnostic first (never judged): production's own partition under the candidate at the class's bound.
-    const Lowered production = lower_for(dev, reg, warmed, pt, {}, row_pass(r));
-    pc.production = production.extents;
-    pc.production_error = production.error;
-    if (production.cut)
-      for (const std::uint64_t units : production.extents) {
-        const std::vector<std::size_t> outside = outside_swept(*production.cut, units);
-        if (!outside.empty()) ++pc.production_outside;
-        for (const std::size_t i : outside) ++pc.outside_by_term[swept_term_name(candidate, i)];
-      }
-    // The sweep's lowering of the frame: its fixture rows, dispatch_ns = chunk_groups (1 ns a group).
-    const Lowered swept = lower_for(dev, sweep_reg, sweep_warmed, pt,
-                                    {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}}, row_pass(r));
-    if (!swept.error.empty()) {
-      done("the sweep's lowering: " + swept.error);
-      continue;
-    }
-    pc.emitted = swept.extents;
-    // The candidate's cut for the frame (its coefficients and ranges), read from the frame lowered under it at the
-    // loosest bound the class holds (no bound moves a coefficient; the loosest lowers the deepest point).
-    const Lowered priced = production.cut ? production
-                                          : lower_for(dev, reg, warmed, pt, {{"dispatch_ns", kLoosestNs}}, row_pass(r));
-    if (!priced.cut) {
-      done("the candidate's lowering: " + priced.error);
-      continue;
-    }
-    const graph::PassCut& cut = *priced.cut;
-    for (const std::uint64_t units : pc.emitted) pc.emitted_fs += cut.at_fs(units);
-    if (!pc.partition_matches()) {
-      done("the lowering emits " + extents_text(pc.emitted) + " units of " + row_pass(r) + " (" + u128(pc.emitted_fs) +
-           " fs), the point measured " + extents_text(pc.measured) +
-           " (the lowered partition differs from the measured one)");
-      continue;
-    }
-    for (std::uint32_t k = 0; k < p.chunks; ++k) {
-      graph::PassCut at_recorded = cut;
-      at_recorded.dispatches = p.chunk_dispatches[k];
-      pc.at_recorded_fs += at_recorded.at_fs(pc.emitted[k]);
-      pc.at_declared_fs += cut.at_fs(pc.emitted[k]);
-    }
-    out.push_back(pc);
-  }
-  return out;
+  return plan_charges(dev, std::span(&fit, 1), points, plan, sits, r).front();
 }
 
 /// The sweep failure the charges make (empty: none): the first tight point whose lowered charge at its recorded
@@ -327,14 +375,10 @@ inline std::string plan_charge_failure(const std::vector<PlanCharge>& charges, s
   return "";
 }
 
-/// Each charge's line (`prefix` "calibrate" at the sitting, `fit` the row's fit name): the figures of both checks, and
-/// the charges for plan_charge_failure.
-inline std::vector<PlanCharge> print_plan_charges(const std::string& prefix, const std::string& fit_name,
-                                                  gpu::Device& dev, const graph::check::CostCalibration& fit,
-                                                  std::span<const graph::check::SweepPoint> points,
-                                                  const std::vector<CalPoint>& plan, const std::vector<SitPoint>& sits,
-                                                  Row r = Row::Fused) {
-  const std::vector<PlanCharge> charges = plan_charges(dev, fit, points, plan, sits, r);
+/// Each charge's line (`prefix` "calibrate" at the sitting, `fit` the row's fit name): the figures of both checks.
+inline void print_plan_charges(const std::string& prefix, const std::string& fit_name,
+                               const graph::check::CostCalibration& fit, const std::vector<PlanCharge>& charges,
+                               Row r = Row::Fused) {
   for (const PlanCharge& c : charges)
     std::printf("{\"%s\": \"plan_charge\", \"fit\": \"%s\", \"template\": \"%s\", \"point\": \"%s\", \"input\": %zu, "
                 "\"chunks\": %u, \"measured\": \"%s\", \"emitted\": \"%s\", \"partition_matches\": %s, "
@@ -371,7 +415,6 @@ inline std::vector<PlanCharge> print_plan_charges(const std::string& prefix, con
               prefix.c_str(), fit_name.c_str(), row_pass(r), charges.size(), chunks, outside, unlowered, terms.c_str(),
               ranges.c_str());
   std::fflush(stdout);
-  return charges;
 }
 
 }  // namespace palladion::render::overlay2d::test

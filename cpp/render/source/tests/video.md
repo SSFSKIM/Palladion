@@ -29,11 +29,15 @@ report `"whole": false`; use it to check the program, not to quote a rate.
 - **`reuse`** applies the renderer's own rule: a frame equal to the one before it is not
   drawn, and the earlier picture is copied out again.
 - **`core-POOLxWINDOW`** is the new core: its scene, loop and 2D nodes, with that many pool
-  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). It has no rule for
-  a held frame yet. Such a frame's overlay is still in the product store, so it is
+  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). Here it is asked
+  for every frame. A held frame's overlay is still in the product store, so it is
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
+- **`runs-POOLxWINDOW`** is the new core as it runs by default: frames that the scene proves
+  equal to the one before are drawn, composited and written out once, and delivered as many
+  times as there are frames (`--runs`). Compare it with `reuse`. `drawn` may be a little more
+  than `reuse` draws, because that one compares the frames' keys.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a
@@ -87,7 +91,8 @@ must match each other's bytes, whatever their settings.
   quarter of the video, where a cost that grows with the job's length shows.
 - `nodes` is one more run of `draw` and of the new core's first row, with each renderer's own
   timestamps around its passes or nodes: GPU ms for a new, a held and a repeated frame (medians) and over every delivered
-  frame (mean). It runs in program order, so its nodes add up to more than a production frame.
+  frame (mean). `rules, new` is what the graph's rules estimate for the node in a new frame
+  ([rate.md](rate.md#which-node)). It runs in program order, so its nodes add up to more than a production frame.
   A node that publishes its product, the overlay here, is `published product`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
@@ -140,10 +145,17 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
   repeat pictures that the writer makes (`media/hevc_repeats.h`), so its file is smaller than today's and not
   equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
   today's file byte for byte wherever the two renderers' pixels agree.
-- `fps` runs from the first frame asked for to the closed file. `fps_with_session` adds opening
-  and closing the encoder. Today's sink opens and closes a session with every file, and part of
-  its closing lies inside `fps`; the new core keeps one session open over many files. The second
-  figure is the fair one for a single video, the first for a run of them.
+- `--cold` adds `...-cold`: the renderer is warm and CUDA is open, as in a daemon, but the video opens an
+  encoder of its own inside the clock, while its first frames are made. `opening_*` says where that time
+  went, and `opening_wait_ms` is how long the first finished frame waited for it.
+- `--two` adds `...-two`: two sessions, each on a segment with half of the pictures to draw, into one file.
+  Each is one encoder engine at 1080p. At 4K one session already uses both of the L4's engines.
+  `--cold-two` opens both inside the clock, as `--cold` does.
+- `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
+  encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
+  video, and `fps` for a run of videos, over which the new core keeps its session open.
+  `fps_with_session` also adds closing the encoder after the file was finished. Up to and
+  including `encoded-f10e48556`, runs counted today's closing inside its `fps`, a few percent too low.
 - A validated file of each row comes first. It must hold every picture and carry the same stream
   properties as today's, and no decoded picture may be further than 35 dB from today's. Every
   timed file must equal its row's validated file byte for byte, and is then deleted.

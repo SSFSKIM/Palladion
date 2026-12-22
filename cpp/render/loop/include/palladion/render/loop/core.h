@@ -40,6 +40,8 @@
 #include <string>
 #include <vector>
 
+#include "palladion/render/loop/counted.h"
+
 namespace palladion::render::loop {
 
 using JobId = std::uint32_t;
@@ -237,6 +239,14 @@ enum class Mutation : std::uint8_t {
   CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
   LoserReturnsEarly,         // a position that lost on the device starts again beside the winner's wait      -> hold
   ParkedReturnsEarly,        // ... one unwound because it held memory behind the winner's refused bind      -> hold
+  DeviceRangeAsResident,     // a range the device refused waits for resident room alone                      -> progress
+  DetachedRangeWaits,        // a detached request leaves its range waiting                                 -> progress
+  RangeMakerKept,            // the winner is judged on another's refused ask for its range                 -> device finality
+  RangeBesideFrames,         // no frame is revoked for a range the device refused                          -> return
+  TurnWithoutRange,          // the winner's turn begins on a range only another attempt may stage           -> progress
+  LaterRangeTakesTurn,       // ... or on a range behind the one its walk stands at                          -> progress
+  LastAskUnsaid,             // the engine is not told that a refusal of this attempt ends its job            -> progress
+  ViewsByNumber,             // the composite steps down to fewer views whatever they need (engine)          -> the trace
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
   HoldOutlivesWinner,        // a hold stands after its winner ended or was displaced                        -> hold
   HeldClaimKept,             // a held producer keeps its claim, and the winner waits on it                  -> progress
@@ -246,6 +256,11 @@ enum class Mutation : std::uint8_t {
   DerivedTicketNoTurn,       // ... walks beside the winner's queued retry at the derived budget             -> return
   SupersededLosesTurn,       // the winner's superseded walk starts again without the turn its ticket began     -> return
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
+  KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
+  GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
+  SettledRangeStaysOpen,     // a published range stays among those a step walks                               -> index
+  AttemptSearchesRecords,    // an attempt's start looks for its position in every attempt's record            -> growth
+  OrderKeepsDead,            // the attempts' order is not made again when one of them dies                    -> index
   // One item of what the winner has only by leading (Core::Lead) not let go when the lead passes (its other three are
   // HoldOutlivesWinner, DisplacedPlacementWaits and DisplacedGrowerWaits):
   DeviceTurnOutlivesWinner,  // a placement's turn                                                          -> lead
@@ -508,8 +523,8 @@ struct Event {
     DrainAnswer,     // req; flag = something was released
     Finished,        // stream
     Released,        // frame: the release effect ran
-    RangeAnswer,     // req; answer
-    StageAnswer,     // req; answer
+    RangeAnswer,     // req; answer; a Wait's obstacle (Device, or the resident budget)
+    StageAnswer,     // the same
     CopyQueued,      // req; flag = committed (false: nothing to commit); serial = its own submission when the transfer
                      // queue took it at once (0: queued for the next submission)
     Flushed,         // req; serial; copies
@@ -594,7 +609,7 @@ struct Effect {
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
     Describe,     // job, stream, pos
-    Instantiate,  // att, req; flag = cold (demands first)
+    Instantiate,  // att, req; flag = cold (demands first); lastAsk
     Retry,        // att, req
     Prepare,      // att, req, unit
     Record,       // att, req, unit
@@ -622,6 +637,9 @@ struct Effect {
   // Reservation::noLoan, #455). Set for a unit unwound because a sibling was refused, until its position records a
   // round: replayed first, a unit that borrowed the chunk its sibling's room needs would borrow it again.
   bool noLoan = false;
+  // Instantiate: memory was refused to an earlier attempt of the position with nothing left to come back, so a refusal of
+  // this one ends its job by name. The engine makes it with the implementations that need the least.
+  bool lastAsk = false;
   // Prepare and Record: Yield on first entry, Wait only on the winner's same-frame placement retry.
   bool waitOnRefusal = false;
   bool productPressure = false;  // Reclaim: evict store-only generations even before a placement can be asked
@@ -843,6 +861,12 @@ const char* name(Phase);
 
 enum class Death : std::uint8_t { None, Revoked, Cold, Cancelled, Stopped, Affected, Superseded };
 
+// The entries stepped over by walks of what the core keeps of its past, by what they are (counted.h).
+struct Visits {
+  std::uint64_t attempts = 0, records = 0, claims = 0, ranges = 0, submissions = 0, jobs = 0, streams = 0, positions = 0;
+  std::uint64_t live = 0;  // the live attempts: not the past, but walked once an attempt and more
+};
+
 class Core {
  public:
   explicit Core(Config config);
@@ -892,7 +916,7 @@ class Core {
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
   std::uint32_t committed(JobId, std::uint32_t stream) const;
-  const std::map<Key, Claim>& claims() const { return claims_; }
+  const Counted<std::map<Key, Claim>>& claims() const { return claims_; }
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
   Phase phase(AttemptId) const;
@@ -954,10 +978,16 @@ class Core {
 
   // The record.
   using PositionKey = loop::PositionKey;
-  const std::map<PositionKey, PositionRecord>& positionRecords() const { return posRecords_; }
-  const std::map<AttemptId, AttemptRecord>& attemptRecords() const { return attRecords_; }
+  const Counted<std::map<PositionKey, PositionRecord>>& positionRecords() const { return posRecords_; }
+  const Counted<std::map<AttemptId, AttemptRecord>>& attemptRecords() const { return attRecords_; }
   const std::vector<LogLine>& log() const { return log_; }
   std::vector<ReaderCount> readers() const;
+  // A product's generation that failed or was abandoned, whose claim no attempt names: none stands after a step.
+  std::vector<Key> finishedClaims() const;
+  // What a step walks in place of the whole (openJobs_, openStreams_, making_, unfinished_), against the whole: empty
+  // while they agree, else what differs.
+  std::string indexFault() const;
+  Visits visits() const;
   static PositionKey positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) { return {j, stream, pos}; }
 
   // A digest of the whole state (the model's visited set). A request token's word is its value, and its index is
@@ -1014,6 +1044,7 @@ class Core {
     Phase phase = Phase::Candidate;
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
+    bool lastAsk = false;         // Effect::lastAsk: only a refusal of such an attempt ends its job by name
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
     // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
     // pending request kept), never resolving again for nothing.
@@ -1049,6 +1080,7 @@ class Core {
   struct Position {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
+    bool tried = false;  // an attempt of it was started: the next is cold
     std::vector<RangeNeed> ranges;
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
@@ -1077,13 +1109,15 @@ class Core {
     // the position commits. Not noLoanUnits, which a recorded round clears: the hook that asks runs after that.
     std::set<std::uint64_t> holdNoLoan;
     bool exactReplay = false;  // fresh Device replay, including any newly required producer
-    bool judged = false;  // a Device refusal of it was judged once: what it asks since is the fresh ask of the verdict
+    // Memory was refused to it with nothing left to come back: its next attempt is its last ask (Effect::lastAsk). Until a
+    // round of it is recorded.
+    bool lastAsk = false;
   };
   struct Stream {
     JobId job = 0;
     std::uint32_t index = 0;
-    std::vector<Position> positions;
-    std::uint32_t head = 0;
+    Counted<std::vector<Position>> positions;
+    std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1115,6 +1149,8 @@ class Core {
     AttemptId maker = 0;
     Req req;
     bool waiting = false, roomSeen = false;
+    Obstacle obstacle = Obstacle::None;  // while it waits: the resident budget, or the device
+    bool deviceAsk = false;              // its request out now is the retry of one the device refused, in the winner's turn
     Serial carrier = 0;
     Req debt;
     std::uint64_t countBefore = 0;
@@ -1159,7 +1195,7 @@ class Core {
     std::uint32_t pos = 0;
     std::uint64_t returnsEpoch = 0;
     Req probe;  // Reclaim: only this placement or product refusal can be judged from its answer
-    bool onDevice = false;  // a Device ticket of a creation or an admission: detached when its attempt is dead
+    bool onDevice = false;  // a Device ticket of a creation, an admission or a range: detached when its attempt is dead
     bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
@@ -1285,9 +1321,13 @@ class Core {
   bool coldWithoutLoans(const Attempt&) const;
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
   void instanceFinal(Attempt&, const Unit&, const std::string&);
+  bool askOnceMore(Attempt& a);  // unwinds it, unless a refusal of it is final (Position::lastAsk); whether it did
   void placementFinal(Attempt& a, const std::string& text);
   Req deviceWait() const;
   const Unit* deviceUnit() const;  // the winner's unit whose placement or admission waits on a Device ticket
+  const Range* deviceRange() const;
+  void endRangeWait(RangeId id, Req req);
+  bool rangeOnDevice(Pending& p, Obstacle obstacle);
   void judgeDevice(Req probe, const DeviceRoom& room);
   bool revokeDeviceHolders(Attempt& winner);
   void served(AttemptId id);
@@ -1307,6 +1347,12 @@ class Core {
   void abandonClaims(Attempt& a);
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
   void wakeWaiters(Claim& c);
+  void stopWaiting(const Attempt& a);  // it waits on no claim it reads any more
+  void letNames(const Attempt& a);     // it is about to name none of its generations: their claims may be finished
+  static bool names(const Attempt& a, Key key);
+  void rangeState(Range& r, Range::State s);  // every change of a range's state, but Queued to Carried
+  void carryCopies(const Event&);
+  Submission& submission(Serial s);  // its entry, made unfinished
   void stopJob(Job& j, Failure f, const std::string& text);
   void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
   void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
@@ -1326,7 +1372,10 @@ class Core {
   std::uint64_t revocable(const Attempt& a) const;
   bool revocableAttempt(const Attempt& a) const;
   std::uint64_t residentHeld() const;
-  std::vector<AttemptId> priority() const;       // attempts in decision order: winner first, then class, head, age
+  // The live attempts in decision order: the winner first, then class, distance from the head, age. Kept between the
+  // changes it follows (an attempt starts, dies or goes; a head moves; the winner changes), and made by orderNow().
+  const std::vector<AttemptId>& priority() const;
+  std::vector<AttemptId> orderNow() const;
   void emit(Effect e);
   void guard(Attempt& a, bool cancelled);
 
@@ -1335,15 +1384,29 @@ class Core {
   std::uint64_t reqs_ = 0;  // the last token issued (next)
   AttemptId nextAttempt_ = 0;
   std::uint64_t jobOrder_ = 0;
-  std::map<JobId, Job> jobs_;
-  std::vector<Stream> streams_;
-  std::map<AttemptId, Attempt> attempts_;
+  Counted<std::map<JobId, Job>> jobs_;
+  Counted<std::vector<Stream>> streams_;
+  // The ones a step walks: every other is finished.
+  std::set<JobId> openJobs_;
+  std::set<std::uint32_t> openStreams_;
+  Counted<std::map<AttemptId, Attempt>> attempts_;
+  mutable std::vector<AttemptId> order_;  // priority(), while orderStands_ and orderOf_ is the winner; not hashed
+  mutable AttemptId orderOf_ = 0;
+  mutable bool orderStands_ = false;
   bool outsideLock_ = false;  // the mutant StopOutsideLock only
   std::uint64_t pendingGen_ = 0;  // not hashed: no decision of the core reads it
   std::vector<AttemptId> gone_;  // attempts done with, erased at the end of the step
-  std::map<Key, Claim> claims_;
-  std::map<RangeId, Range> ranges_;
-  std::map<Serial, Submission> submissions_;
+  // A claim leaves once its generation failed or was abandoned and no attempt names it (collect). Its key may come back:
+  // its next generation is above every one a claim left with, so a generation is never named twice.
+  Counted<std::map<Key, Claim>> claims_;
+  std::uint64_t genFloor_ = 0;
+  std::vector<Key> loose_;  // keys whose claim may be finished: a generation of theirs ended, or an attempt let it go
+  Counted<std::map<RangeId, Range>> ranges_;
+  std::set<RangeId> making_;           // ranges between Absent and Published (or Failed): what a step walks
+  std::uint64_t publishedBytes_ = 0;   // what the Published ones hold
+  std::set<RangeId> masterRanges_;     // ranges a described position of a master job needs
+  Counted<std::map<Serial, Submission>> submissions_;
+  std::set<Serial> unfinished_;        // ... whose final completion has not come
   std::map<FrameId, FrameRec> frames_;
   std::map<AttemptId, HoldRec> holds_;
   std::map<Req, Pending> pending_;
@@ -1356,8 +1419,8 @@ class Core {
   bool countAsked_ = false;
   std::vector<Effect>* out_ = nullptr;
   Tally tally_;
-  std::map<PositionKey, PositionRecord> posRecords_;
-  std::map<AttemptId, AttemptRecord> attRecords_;
+  Counted<std::map<PositionKey, PositionRecord>> posRecords_;
+  Counted<std::map<AttemptId, AttemptRecord>> attRecords_;
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out

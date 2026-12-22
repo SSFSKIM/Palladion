@@ -55,9 +55,12 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   window of 4 and 16, and at eight steps also 3x3 and a window of 8. At 4K,
   where a frame is charged 1.4 GB or more, the widest is 7. A third
   number is the ms of estimated GPU work the loop lets a video have on the
-  queue, 4 unless given, so that an edit never waits long. When a frame takes
-  longer than that, the next is not queued behind it; the last arm lifts the
-  limit to show what that costs. `--settings` replaces all of this. With
+  queue, 4 unless given, so that an edit never waits long. The last arm lifts
+  that limit to show what it costs. A fourth is how many frames may wait behind
+  the running one whatever their estimates, 1 unless given: with 0, a frame
+  estimated at over half the limit leaves the GPU idle until the next is
+  submitted. The first run had 0. `16x16x4x0 16x16 16x16x10000` compares the
+  three. `--settings` replaces all of this. With
   `--regions`, plain is drawn once for its pixels and not timed;
   at 4K and eight steps it is left out.
   Plain uses stored views. The
@@ -79,7 +82,7 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
 
 Every loop reference (untimed, validation on) and every profile reports the
 fewest and most `units` a frame took, the views each output unit recycled and
-why any were declined, the verdicts on `needed`, the live attempts at each
+why any were declined, the passes that added its views up (`fold_passes`), the verdicts on `needed`, the live attempts at each
 submission (peak and mean), and the most charged to the frame budget and to the
 product store as submissions were made. Those two are samples: a charge that
 came and went between submissions is not in them. The reference also renders one frame by itself first:
@@ -94,7 +97,8 @@ It needs `nvidia-smi`, a single GPU and a machine nothing else uses; without
 the first two it is null.
 
 At eight steps the regions arm is refused before any timing unless every
-frame recycles all its views. Without that it measures the fold alone.
+frame recycles all its views, or adds several up in each pass, which has to
+hold those at once. Without either it measures the fold alone.
 
 ## Which thread
 
@@ -135,8 +139,10 @@ queue, beside the median frame's measured time.
 
 At the end of a case plain runs once more with the graph's own timestamps around each
 node, and `nodes` gives the median frame's GPU ms: the views, the composite and the output
-encoding apart. At one step the last two are one node, `loop.fused.*`. It runs in program
-order, so the sum is not a production frame. A recycled view cannot be timed this way, so
+encoding apart. At one step the last two are one node, `loop.fused.*`. Beside each, `rules`
+(`node_estimates`) is what the graph's rules estimate for it: the sum over its passes of their
+declared costs, by which the graph cuts work up. A pass that declares none adds nothing. It runs in
+program order, so the sum is not a production frame. A recycled view cannot be timed this way, so
 regions is not, nor 4K at eight steps, where plain does not fit.
 The clocks of each of these runs are in `node_clocks`: compare two only if they agree. Both arms
 fold the steps with the same 32-byte record a pixel, but regions may skip tiles where nothing moves,

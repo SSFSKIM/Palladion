@@ -1,7 +1,8 @@
 // One finished file from either renderer: encoded.py's rows. The encoder is each renderer's own hardware sink, at the
 // same settings, and both write through the pinned ffmpeg. Three spans, so that neither is charged for what the other
 // hides: opening the encoder, the stream (from the first frame asked for to the closed file), and closing the encoder.
-// Today's sink opens and closes a session with every file; the loop's encoder outlives its files.
+// Today's sink opens and closes a session with every file; the loop's encoder outlives its files. A cold row opens the
+// encoder inside the stream's span, and its open_ns is zero.
 #pragma once
 
 #include <chrono>
@@ -39,7 +40,8 @@ class Encoded {
     return body();
   }
   void start() { cpu_ = cpu(), began_ = Clock::now(); }
-  void stop() { elapsed_ = since(began_), cpu_ = cpu() - cpu_; }
+  // `after`: how much of the span came after the file was closed. It counts as closing the encoder.
+  void stop(std::uint64_t after = 0) { elapsed_ = since(began_) - after, close += after, cpu_ = cpu() - cpu_; }
 
   struct Row {
     std::string_view mode, arm, row;

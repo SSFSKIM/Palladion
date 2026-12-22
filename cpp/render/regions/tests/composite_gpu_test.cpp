@@ -180,25 +180,25 @@ struct Runner {
   bool single_run = false;  // of the last run
   Drawn drawn = Drawn::Whole;
   // Every frame is folded by each member of the group from each form of the overlay, and each must give the first
-  // one's bytes. Not where the
-  // frame's own bounds are false: each member then reads another part of what is wrong.
+  // one's bytes. Not where the frame's own bounds are false: each member then reads another part of what is wrong.
   bool every_member = true;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
-    const auto first = worlds[0].registry->members("engine.composite", "motion.composite");
-    if (first.empty()) {  // a control of its own
+    const auto members = worlds[0].registry->members("engine.composite", "motion.composite");
+    if (members.empty()) {  // a control of its own
       fold({}, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink);
       return;
     }
-    ASSERT_EQ(first.size(), 2u);
-    ASSERT_NO_FATAL_FAILURE(fold(first[0]->id, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink));
+    ASSERT_EQ(members.size(), 3u);
+    ASSERT_NO_FATAL_FAILURE(fold(members[0]->id, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink));
     if (!every_member || shrink) return;
-    for (auto [member, tiles] : {std::pair{0, true}, {1, false}, {1, true}}) {
-      SCOPED_TRACE(first[member]->id + (tiles ? " from tiles" : ""));
+    for (const auto* member : members) for (bool tiles : {false, true}) {
+      if (member == members[0] && !tiles) continue;
+      SCOPED_TRACE(member->id + (tiles ? " from tiles" : ""));
       Output other;
       tiled = tiles;
-      fold(first[member]->id, d, steps, view, local, shrink, ids, other, rows, source, expect_sparse_ink);
+      fold(member->id, d, steps, view, local, shrink, ids, other, rows, source, expect_sparse_ink);
       tiled = false;
       if (::testing::Test::HasFatalFailure()) return;
       EXPECT_EQ(result.ids, other.ids);
@@ -538,7 +538,7 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
     Output whole;
     runner.drawn = Drawn::Whole;
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", true, false, true, whole));
-    for (auto [id, wanted] : {std::pair{"motion.composite", 2u}, {"motion.composite.views8", 1u}}) {
+    for (auto [id, wanted] : {std::pair{"motion.composite", 2u}, {"motion.composite.views8", 1u}, {"motion.composite.views4", 1u}}) {
       SCOPED_TRACE(::testing::Message() << id << ", " << steps << " steps");
       Output part, none;
       runner.drawn = Drawn::AsRead;

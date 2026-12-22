@@ -1762,8 +1762,8 @@ TEST(Forms, Unorm8ValueWithoutTheDivisionGivesTheSameBits) {
   }
 }
 
-// graph-cost's 4K encode: 3840 x 2160 records on 64 threads a group is 129,600 groups, past Vulkan's guaranteed 65,535
-// in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
+// 3840 x 2160 records on 64 threads a group (graph-cost's encodes take 128) are 129,600 groups, past Vulkan's guaranteed
+// 65,535 in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
 TEST(CostDispatch, RecordRangesStayWithinTheGroupLimit) {
   const std::uint32_t n = 3840u * 2160u;
   const std::vector<RecordRange> r = record_ranges(n, 64, 65535);
@@ -2302,12 +2302,12 @@ TEST(Salt, AppleCacheFilesOpenAreClassifiedByEntry) {
   EXPECT_EQ(b.first_outside, "<cache dir>/com.apple.gpuarchiver/g/PersistentState");
 }
 
-// The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules
+// The shipped modules' text hash (salt.h's kShippedText), per class: the warm set is the same twelve modules
 // on both.
 TEST_P(Trace, TheShippedTextHash) {
   const std::uint64_t h = text_hash(warm_declarations(*world(), td_->device()));
   std::printf("shipped text hash %016llx\n", (unsigned long long)h);
-  EXPECT_EQ(h, kShippedTextAtCf709b7d1);
+  EXPECT_EQ(h, kShippedText);
 }
 
 // The salted world declares what the world declares, pipeline for pipeline, each from the salted copy of its module;

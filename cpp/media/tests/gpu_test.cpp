@@ -12,6 +12,7 @@
 #include "palladion/media/process.h"
 #ifdef PLD_LOOP_ENCODER
 #include "loop_feed.h"
+#include "palladion/gpu/gpu.h"
 #endif
 #include "palladion/media/sink.h"
 #include "palladion/media/testing.h"
@@ -797,6 +798,173 @@ TEST_F(Encode, TheLoopsSinkCatchesEveryNegativeControl) {
     }
 }
 
+// Segments of one video, each through a session of its own and written in any order, make the file one session writes when
+// they are cut where it puts key frames; cut elsewhere, a file of the same pictures. A segment's bytes, kept from its sink,
+// stand in for it later.
+TEST_F(Encode, TheLoopsSinksWriteSegmentsOfOneFile) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    const uint32_t interval = 2 * kHardware.rate.num / kHardware.rate.den;
+    ASSERT_LT(interval, kFrames);
+    loopfeed::Feeder one(kHardware, 4, g.validation), two(kHardware, 4, g.validation);
+    ASSERT_EQ(one.why(), "");
+    ASSERT_EQ(two.why(), "");
+    std::string failure;
+    const std::string whole = g.out + "/loop-whole.mp4";
+    ASSERT_EQ(one.run(nv12, whole, loopfeed::Fault::None, &failure), kFrames) << failure;
+    for (const uint32_t cut : {interval, 7u}) {
+        SCOPED_TRACE(cut);
+        const auto first = std::span(nv12).first(cut * size), second = std::span(nv12).subspan(cut * size);
+        const std::string file = g.out + "/loop-cut-" + std::to_string(cut) + ".mp4";
+        std::string why;
+        one.sink = two.sink = {};
+        one.sink.file = two.sink.file = LoopFile::create(pinnedTool("ffmpeg"), kHardware, file, 2, &why);
+        ASSERT_TRUE(one.sink.file) << why;
+        std::vector<uint8_t> kept;
+        two.sink.segment = 1;
+        two.sink.bytes = [&](uint32_t, std::span<const uint8_t> b) { kept.insert(kept.end(), b.begin(), b.end()); };
+        EXPECT_EQ(two.run(second, "", loopfeed::Fault::None, &failure), kFrames - cut);  // whole before the first begins
+        EXPECT_EQ(failure, "");
+        EXPECT_FALSE(one.sink.file->finished());
+        EXPECT_EQ(one.sink.file->mostHeldBytes(), kept.size());
+        EXPECT_EQ(one.run(first, "", loopfeed::Fault::None, &failure), cut);
+        EXPECT_EQ(failure, "");
+        EXPECT_TRUE(one.sink.file->finished()) << one.sink.file->failure();
+        if (cut == interval) EXPECT_TRUE(readFile(file) == readFile(whole));
+        const Judged j = judge(sources(), decode(file), "decode");
+        EXPECT_TRUE(j.pass) << j.summary();
+        expectStream(file, kHardware, "hevc");
+
+        // The kept bytes, and the other segment encoded again.
+        const std::string again = g.out + "/loop-kept-" + std::to_string(cut) + ".mp4";
+        one.sink.file = LoopFile::create(pinnedTool("ffmpeg"), kHardware, again, 2, &why);
+        ASSERT_TRUE(one.sink.file) << why;
+        EXPECT_EQ(one.sink.file->claim(1, kHardware), "");
+        EXPECT_TRUE(one.sink.file->write(1, kept));
+        EXPECT_TRUE(one.sink.file->end(1, ""));
+        EXPECT_EQ(one.run(first, "", loopfeed::Fault::None, &failure), cut);
+        EXPECT_TRUE(one.sink.file->finished()) << one.sink.file->failure();
+        EXPECT_TRUE(readFile(again) == readFile(file));
+    }
+    {  // One segment's failure is the file's, and leaves the other stream good.
+        std::string why;
+        one.sink = two.sink = {};
+        one.sink.file = two.sink.file = LoopFile::create(pinnedTool("ffmpeg"), kHardware, g.out + "/loop-cut-failed.mp4", 2, &why);
+        ASSERT_TRUE(one.sink.file) << why;
+        two.sink.segment = 1;
+        const auto part = std::span(nv12).first(3 * size);
+        EXPECT_EQ(one.run(part, "", loopfeed::Fault::NeverWritten, &failure), 0u);
+        EXPECT_NE(failure, "");
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 3u);
+        EXPECT_EQ(failure, "");
+        EXPECT_FALSE(one.sink.file->finished());
+        EXPECT_NE(one.sink.file->failure().find("segment 0: "), std::string::npos) << one.sink.file->failure();
+        two.sink.segment = 2;
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
+        EXPECT_NE(failure.find("no segment 2"), std::string::npos) << failure;
+        // Refused, and not written where the file would never show them.
+        two.sink.segment = 1;
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
+        EXPECT_NE(failure.find("segment 1 has had its writer"), std::string::npos) << failure;
+        EXPECT_FALSE(two.sink.file->write(1, {0}));
+        VideoFormat slower = kHardware;
+        slower.rate = {24, 1};
+        two.sink.file = LoopFile::create(pinnedTool("ffmpeg"), slower, g.out + "/loop-cut-slower.mp4", 1, &why);
+        ASSERT_TRUE(two.sink.file) << why;
+        two.sink.segment = 0;
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
+        EXPECT_NE(failure.find("another size or rate"), std::string::npos) << failure;
+    }
+}
+
+// A job's stream in parts, with no file. Each part told of is whole and decodes alone, to the pictures it has in the joined
+// file. The frames include a run over two cuts and one that ends at a cut.
+TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    const std::vector<uint32_t> counts{3, 1, 100, 1, 1, 5, 1, 2, 70, 1}, parts{4, 60, 40, 7, 74};
+    for (const bool repeats : {true, false}) {
+        SCOPED_TRACE(repeats);
+        loopfeed::Feeder feeder(kHardware, 4, g.validation, repeats);
+        ASSERT_EQ(feeder.why(), "");
+        std::string failure;
+        std::vector<std::vector<uint8_t>> got(parts.size());
+        std::vector<uint32_t> written;
+        feeder.sink.parts = parts;
+        feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+            EXPECT_EQ(part, written.size()) << "bytes of another part than the one being written";
+            got.at(part).insert(got.at(part).end(), b.begin(), b.end());
+        };
+        feeder.sink.written = [&](uint32_t part) { written.push_back(part); };
+        const auto pictures = std::span(nv12).first(counts.size() * size);
+        EXPECT_EQ(feeder.run(pictures, "", loopfeed::Fault::None, &failure, counts), 185u);
+        EXPECT_EQ(failure, "");
+        EXPECT_EQ(written, (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+        if (repeats) EXPECT_EQ(feeder.stats().coded, counts.size() + 1) << "one more for the cut inside a run";
+
+        std::string why;
+        const auto join = [&](std::span<const std::vector<uint8_t>> streams) {
+            const std::string file = g.out + "/loop-parts.mp4";
+            const auto joined = LoopFile::create(pinnedTool("ffmpeg"), kHardware, file, uint32_t(streams.size()), &why);
+            if (!joined) return std::vector<ref::YuvFrame>{};
+            for (uint32_t i = 0; i < streams.size(); ++i) {
+                EXPECT_FALSE(joined->write(i, streams[i])) << "not claimed: these bytes would be there twice";
+                EXPECT_EQ(joined->claim(i, kHardware), "");
+                EXPECT_TRUE(joined->write(i, streams[i]));
+                EXPECT_TRUE(joined->end(i, ""));
+            }
+            EXPECT_TRUE(joined->finished()) << joined->failure();
+            return decode(file);
+        };
+        const auto all = join(got);
+        ASSERT_EQ(all.size(), 185u) << why;
+        std::vector<ref::YuvFrame> firsts;
+        uint32_t at = 0;
+        for (uint32_t n : counts) firsts.push_back(all[at]), at += n;
+        const Judged j = judge({sources().begin(), sources().begin() + long(counts.size())}, firsts, "decode");
+        EXPECT_TRUE(j.pass) << j.summary();
+        at = 0;
+        for (uint32_t i = 0; i < parts.size(); ++i) {
+            const auto alone = join(std::span(got).subspan(i, 1));
+            ASSERT_EQ(alone.size(), parts[i]);
+            for (uint32_t k = 0; k < parts[i]; ++k) {
+                const ref::YuvFrame &x = alone[k], &y = all[at + k];
+                ASSERT_TRUE(x.y == y.y && x.u == y.u && x.v == y.v) << "part " << i << ", its frame " << k;
+            }
+            at += parts[i];
+        }
+
+        // Stopped inside the third part, and given more than the parts hold: what was told of stays good.
+        for (const bool over : {false, true}) {
+            SCOPED_TRACE(over);
+            std::vector<std::vector<uint8_t>> some(parts.size());
+            written.clear();
+            feeder.sink = {};
+            feeder.sink.parts = over ? std::vector<uint32_t>{4, 60} : parts;
+            feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+                some.at(part).insert(some.at(part).end(), b.begin(), b.end());
+            };
+            feeder.sink.written = [&](uint32_t part) { written.push_back(part); };
+            const std::vector<uint32_t> fewer{3, 1, over ? 60u : 70u, 1};
+            feeder.run(pictures.first((over ? 4 : 3) * size), "", loopfeed::Fault::None, &failure, fewer);
+            if (over) EXPECT_NE(failure.find("runs past the last part's end, 64"), std::string::npos) << failure;
+            else EXPECT_EQ(failure, "");
+            if (!over) EXPECT_EQ(written, (std::vector<uint32_t>{0, 1}));  // else as many as were out when it failed
+            for (uint32_t i : written) EXPECT_TRUE(some[i] == got[i]) << "part " << i;
+        }
+    }
+    LoopEncoderOptions a;
+    a.format = kHardware;
+    LoopEncoderOptions b = a;
+    EXPECT_EQ(streamSettings(a), streamSettings(b));
+    b.keyframeInterval = 2 * kHardware.rate.num / kHardware.rate.den;
+    EXPECT_EQ(streamSettings(a), streamSettings(b)) << "the default, said";
+    b.qp = 21;
+    EXPECT_NE(streamSettings(a), streamSettings(b));
+}
+
 // A job stopped before its first picture has no file, and leaves the session to the next one.
 TEST_F(Encode, TheLoopsSinkWithoutAPictureLeavesTheSessionUsable) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
@@ -809,6 +977,49 @@ TEST_F(Encode, TheLoopsSinkWithoutAPictureLeavesTheSessionUsable) {
     EXPECT_EQ(feeder.run(nv12, g.out + "/loop-after-none.mp4", loopfeed::Fault::None, &failure), kFrames);
     EXPECT_EQ(failure, "");
     EXPECT_TRUE(judge(sources(), decode(g.out + "/loop-after-none.mp4"), "decode").pass);
+}
+
+// What the encoder refuses while it opens beside the frames fails the stream by name, and the surface committed comes back.
+TEST_F(Encode, TheLoopsSinkFailsByNameWhenTheEncoderDoesNotOpen) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    VideoFormat tiny = kHardware;
+    tiny.width = tiny.height = 16;  // under the hardware's smallest picture
+    loopfeed::Feeder feeder(tiny, 1, g.validation);
+    ASSERT_EQ(feeder.why(), "") << "the ring itself is fine";
+    const std::vector<uint8_t> nv12(3 * 16 * 16 * 3 / 2, 128);
+    std::string failure;
+    EXPECT_EQ(feeder.run(nv12, g.out + "/loop-not-open.mp4", loopfeed::Fault::None, &failure), 0u);
+    EXPECT_NE(failure.find("the encoder did not open: "), std::string::npos) << failure;
+    EXPECT_EQ(feeder.released(), 1u);
+    EXPECT_NE(feeder.encoder()->opened(), "");
+    EXPECT_EQ(feeder.run(nv12, g.out + "/loop-not-open.mp4", loopfeed::Fault::None, &failure), 0u);
+    EXPECT_NE(failure.find("an earlier stream of this encoder failed"), std::string::npos) << failure;
+    EXPECT_EQ(feeder.errors(), 0u);
+}
+
+// One host serves encoders side by side, and says how many are worth having.
+TEST_F(Encode, TheLoopsEncodersShareAHost) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    gpu::DeviceOptions d;
+    d.validation = g.validation;
+    std::string why;
+    const auto device = gpu::Device::create(d, &why);
+    ASSERT_TRUE(device) << why;
+    LoopEncoderOptions o;
+    o.format = kHardware;
+    o.ring = 2;
+    o.host = createLoopEncoderHost(*device, &why);
+    ASSERT_TRUE(o.host) << why;
+    auto one = createLoopEncoder(*device, o, &why), two = createLoopEncoder(*device, o, &why);
+    ASSERT_TRUE(one && two) << why;
+    EXPECT_EQ(one->opened(), "");
+    EXPECT_EQ(two->opened(), "");
+    VideoFormat uhd = kHardware;
+    uhd.width = 3840, uhd.height = 2160;
+    const uint32_t engines = o.host->sessions(kHardware);
+    EXPECT_GE(engines, 1u);
+    EXPECT_EQ(o.host->sessions(uhd), (engines + 1) / 2) << "one session splits its pictures over two engines";
+    record("{\"case\": \"loop-host\", \"sessions\": " + std::to_string(engines) + "}");
 }
 
 TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {

@@ -45,6 +45,7 @@ struct SinkStats {
     uint64_t surfaces = 0;        // encoder surfaces or buffers the sink imported or exported, each once
     uint64_t surfacesReleased = 0;  // of those, released again because the encoder's pool let go of them
     uint64_t encoderFlushes = 0;    // times the encoder held `depth` frames and was told to finish them
+    uint64_t afterFileNs = 0;       // NVENC: what finish() still did once the file was closed, ending its session
 };
 
 // Bytes of frame data every sink in this process has read on the CPU, counted where the media library maps a frame

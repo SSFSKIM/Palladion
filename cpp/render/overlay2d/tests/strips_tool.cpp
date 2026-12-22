@@ -1,7 +1,7 @@
 // pld-overlay2d-strips: the adapter's standing proof over built packages (C12 N4's 2D nodes, D4).
 //
 //   pld-overlay2d-strips [--steps 1,8] [--widths 8,16,32,64] [--size 640x360] [--mode hybrid64|analytic|mask64]
-//                        [--frames a:b] <package>...
+//                        [--frames a:b] [--every N] [--strips-every N] <package>...
 //   pld-overlay2d-strips --pdl <capture.pdl> [--scales 1,2] [--widths ...] [--mode ...] [--frames a:b]
 //
 // For every frame of every package (N1's frame program: OpenedScene and a Worker describe each frame), under each
@@ -10,14 +10,18 @@
 // steps compared against the count the descriptions say (frames x steps x widths), the differing, the frames N1 refused,
 // the PathData parses per frame (the node's cache, kept across frames, against today's, which parses per frame), and the
 // first difference. Exits 0 when every line reads 0 differing, 0 refused and full coverage.
+// --strips-every N: every logical step's display lists are compared instead, bit for bit (compare_lists), and the strips
+// of the first of each N frames alone, at one of the widths, taken in turn; the line then counts both. --every N: only
+// the first of each N frames is read at all.
 //
 // With --estimate, nothing is compared: per package and step count (or capture scale) and wide-tile width, one JSON
 // line of the resolve's estimate under apple_tile's production row (cost.cpp) against the class default, from each
 // built section's Work as N3's lowering computes it (finest.h): the frames with a section whose finest chunk (one
-// group, at its heaviest counts) is over the bound (refused there, DispatchBound), the largest finest-chunk estimate
-// with its frame, and the heaviest single group (its list, index, commands and data words, estimated alone with the
-// frame's depth: its one-dispatch figure against the bound, and its total), the most
-// chunks a frame's sections take, and the frames' total commands and data words (least and most).
+// group, at its heaviest counts) is over the class's hard ceiling (refused, DispatchBound), the largest finest-chunk
+// estimate with its frame, and the heaviest single group (its list, index, commands and data words, estimated alone
+// with the frame's depth: its one-dispatch figure against the bound, and its total), the most
+// chunks a frame's sections take and the chunks over the run, the frames' total commands and data words (least and
+// most), and the largest and mean chunk at the rates the mini measured (measured_ns), which the row's ceiling is over.
 //
 // With --sweep-depth <log>, pld-overlay2d-sweep's timed lines (Overlay2dSweep.Timed) are read back: each chunk's frame
 // is rebuilt from its pattern, n, size and width (sweep_patterns.h, the sweep's own frames) and its strips built as the
@@ -69,7 +73,8 @@ std::vector<std::uint32_t> list(const std::string& s) {
 
 [[noreturn]] void usage(const char* why) {
   std::fprintf(stderr, "pld-overlay2d-strips: %s\nusage: pld-overlay2d-strips [--steps 1,8] [--widths 8,16,32,64] "
-                       "[--size WxH] [--mode hybrid64|analytic|mask64] [--frames a:b] <package>...\n", why);
+                       "[--size WxH] [--mode hybrid64|analytic|mask64] [--frames a:b] [--every N] [--strips-every N] "
+                       "<package>...\n", why);
   std::exit(2);
 }
 
@@ -82,11 +87,26 @@ std::string escape(const std::string& s) {
   return o;
 }
 
+/// About what one fused chunk takes on the mini, from what it holds of each list: the complex list at its fitted prices
+/// (sitting 20261222-012630, docs/doperpowers/ledgers/2026-12-22-c12-n4-2d-calibration.md: volume counts, so they hold
+/// past its swept sizes), the simple list at the largest rate a large fused dispatch of simple tiles showed for each
+/// (sitting 20261216-214946: 109 ns a group, 28 ns a command, 0.25 ns a data word) with the fitted depth. Report only:
+/// it says how far a cut's chunks are from the bound, and prices nothing.
+double measured_ns(const overlay2d::ListWork& simple, const overlay2d::ListWork& complex) {
+  return 10'700 + 109.0 * double(simple.groups) + 28.0 * double(simple.commands) + 0.25 * double(simple.data_words) +
+         4'380.0 * double(simple.worst_tile_commands) + 278.0 * double(complex.groups) +
+         0.1286 * double(complex.data_words) + 0.0445 * double(complex.bound_blends) +
+         0.766 * double(complex.bound_cuts) + 207.0 * double(complex.worst_tile_commands) +
+         2'210.0 * double(complex.worst_thread_data_words);
+}
+
 /// One summary line's state for --estimate.
 struct Estimate {
   graph::Cost row;
   std::uint64_t bound_ps = graph::kAppleTileDispatchNs * 1000;
-  std::uint64_t frames = 0, sections = 0, refused_frames = 0, chunks_most = 0;
+  std::uint64_t frames = 0, sections = 0, refused_frames = 0, chunks_most = 0, chunks_total = 0;
+  double measured_most = 0, measured_total = 0;
+  std::string measured_at;
   std::uint64_t finest_max = 0;
   std::string finest_at;
   std::uint64_t group_max = 0, group_total = 0, group_commands = 0, group_words = 0;
@@ -120,8 +140,19 @@ struct Estimate {
       const overlay2d::Work w = overlay2d::work_of(strips);
       const overlay2d::test::Cut c = overlay2d::test::cut_of(row, w, bound_ps);
       if (!c.error.empty() && error.empty()) error = c.error;
-      refused |= c.over;
+      refused |= c.refused;
       chunks += c.chunks;
+      for (std::uint64_t i = 0, groups = std::uint64_t(w.simple.groups) + w.complex.groups; i < c.chunks; ++i) {
+        overlay2d::ListWork part[2];
+        for (const overlay2d::ListRange& r : overlay2d::chunk_ranges(w, i * c.most, std::min((i + 1) * c.most, groups)))
+          part[r.complex] = overlay2d::range_work(strips, r, w.tiles_per_group);
+        const double ns = measured_ns(part[0], part[1]);
+        measured_total += ns;
+        if (ns > measured_most) {
+          measured_most = ns;
+          measured_at = label + " step " + std::to_string(k) + " chunk " + std::to_string(i) + " of " + std::to_string(c.chunks);
+        }
+      }
       cmds += w.simple.commands + w.complex.commands;
       words += w.simple.data_words + w.complex.data_words;
       if (c.finest_ps > finest_max) {
@@ -157,6 +188,7 @@ struct Estimate {
     }
     refused_frames += refused;
     chunks_most = std::max(chunks_most, chunks);
+    chunks_total += chunks;
     cmd_min = std::min(cmd_min, cmds);
     cmd_max = std::max(cmd_max, cmds);
     words_min = std::min(words_min, words);
@@ -168,7 +200,9 @@ struct Estimate {
                 "\"refused_frames\": %llu, \"bound_ns\": %llu, \"finest_max_ns\": %.1f, \"finest_at\": \"%s\", "
                 "\"group_max_ns\": %.1f, \"group_total_ns\": %.1f, \"group_at\": \"%s\", \"group_commands\": %llu, "
                 "\"group_data_words\": %llu, "
-                "\"chunks_most\": %llu, \"frame_commands\": [%llu, %llu], \"frame_data_words\": [%llu, %llu], "
+                "\"chunks_most\": %llu, \"chunks_total\": %llu, \"measured_chunk_most_ns\": %.0f, "
+                "\"measured_at\": \"%s\", \"measured_chunk_mean_ns\": %.0f, "
+                "\"frame_commands\": [%llu, %llu], \"frame_data_words\": [%llu, %llu], "
                 "\"error\": \"%s\"}\n",
                 escape(what).c_str(), width, height, wide_w, (unsigned long long)frames,
                 (unsigned long long)sections, (unsigned long long)refused_frames,
@@ -176,6 +210,8 @@ struct Estimate {
                 double(group_max) / 1000.0, double(group_total) / 1000.0, escape(group_at).c_str(),
                 (unsigned long long)group_commands,
                 (unsigned long long)group_words, (unsigned long long)chunks_most,
+                (unsigned long long)chunks_total, measured_most, escape(measured_at).c_str(),
+                chunks_total ? measured_total / double(chunks_total) : 0.0,
                 (unsigned long long)(frames ? cmd_min : 0), (unsigned long long)cmd_max,
                 (unsigned long long)(frames ? words_min : 0), (unsigned long long)words_max, escape(error).c_str());
     std::fflush(stdout);
@@ -344,7 +380,7 @@ int main(int argc, char** argv) {
   std::vector<std::uint32_t> steps{1, 8}, widths{8, 16, 32, 64};
   int width = 640, height = 360;
   tier0::Mode mode = tier0::Mode::Hybrid64;
-  std::int64_t first = 0, last = -1;
+  std::int64_t first = 0, last = -1, every = 1, strips_every = 0;
   std::vector<std::string> packages;
   std::string pdl;
   std::vector<std::uint32_t> scales{1, 2};
@@ -371,6 +407,10 @@ int main(int argc, char** argv) {
     } else if (a == "--mode") {
       const std::string v = value();
       mode = v == "analytic" ? tier0::Mode::Analytic : v == "mask64" ? tier0::Mode::Mask64 : tier0::Mode::Hybrid64;
+    } else if (a == "--every" || a == "--strips-every") {
+      const std::int64_t n = std::stoll(value());
+      if (n < 1 || n > 1'000'000) usage((a + " N, N from 1 to 1000000").c_str());
+      (a == "--every" ? every : strips_every) = n;
     } else if (a == "--frames") {
       const std::string v = value();
       const std::size_t c = v.find(':');
@@ -386,6 +426,8 @@ int main(int argc, char** argv) {
     return sweep_depth(sweep_log, builder);
   }
   if (packages.empty() && pdl.empty()) usage("no package");
+  if ((every != 1 || strips_every) && (estimate || !pdl.empty()))
+    usage("--every and --strips-every are for comparing packages");
   tier0::ThreadPool pool(0);
   tier0::StripBuilder builder(pool);
   bool ok = true;
@@ -495,10 +537,11 @@ int main(int argc, char** argv) {
     for (std::uint32_t n : steps) {
       scene::Worker worker(scene);
       overlay2d::PathCache cache;  // the node's: kept across frames on a worker
-      overlay2d::test::StripsResult r;
-      std::uint64_t frames = 0, refused_frames = 0, expected = 0, today_parses = 0, with_resources = 0;
+      overlay2d::test::StripsResult r, lists;
+      std::uint64_t frames = 0, refused_frames = 0, expected = 0, lists_expected = 0, today_parses = 0, with_resources = 0;
+      const std::int64_t frames_expected = end > first ? (end - first + every - 1) / every : 0;
       const auto t0 = std::chrono::steady_clock::now();
-      for (std::int64_t f = first; f < end; ++f) {
+      for (std::int64_t f = first; f < end; f += every) {
         ir::Diagnostics fd;
         const auto d = worker.describe(f, n, fd);
         if (!d) {
@@ -507,31 +550,41 @@ int main(int argc, char** argv) {
         }
         ++frames;
         if (d->overlay.empty()) continue;
-        expected += std::uint64_t(n) * widths.size();
+        std::span<const std::uint32_t> at = widths;  // the strips' widths at this frame
+        if (strips_every) {
+          const std::int64_t i = (f - first) / every;
+          at = i % strips_every ? at.first(0) : at.subspan(std::size_t(i / strips_every) % widths.size(), 1);
+          lists_expected += n;
+          overlay2d::test::compare_lists(*d, n, width, height, resources, cache, lists, "frame " + std::to_string(f));
+        }
+        expected += std::uint64_t(n) * at.size();
         std::set<std::array<std::uint8_t, 32>> distinct;  // today parses each resource once per frame
         for (const auto& st : d->overlay)
           for (const scene::Draw2* dr : st->draws)
             if (dr->geometry.kind == scene::GeometryRef::Kind::Resource) distinct.insert(dr->geometry.hash.bytes);
         today_parses += distinct.size();
         with_resources += !distinct.empty();
-        for (std::uint32_t w : widths)
+        for (std::uint32_t w : at)
           overlay2d::test::compare_strips(*d, n, width, height, resources, int(w), mode, builder, cache, r,
                                           "frame " + std::to_string(f));
       }
       const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       const bool line_ok = r.differing == 0 && refused_frames == 0 && r.steps == expected && r.both_refused == 0 &&
-                           frames == std::uint64_t(end - first);
+                           lists.differing == 0 && lists.steps == lists_expected && lists.both_refused == 0 &&
+                           frames == std::uint64_t(frames_expected) && frames_expected > 0;
       ok &= line_ok;
       std::printf(
           "{\"package\": \"%s\", \"shutter_steps\": %u, \"size\": [%d, %d], \"widths\": %zu, \"frames\": %llu, "
           "\"frames_expected\": %lld, \"frames_refused\": %llu, \"logical_steps_compared\": %llu, "
           "\"logical_steps_expected\": %llu, \"differing\": %llu, \"refused_one_side\": %llu, \"refused_both\": %llu, "
+          "\"lists_compared\": %llu, \"lists_expected\": %llu, \"lists_differing\": %llu, \"lists_refused_both\": %llu, "
           "\"parses_per_frame\": %.4f, \"parses_per_frame_today\": %.4f, \"seconds\": %.1f, \"ok\": %s, \"first\": \"%s\"}\n",
-          escape(path).c_str(), n, width, height, widths.size(), (unsigned long long)frames, (long long)(end - first),
+          escape(path).c_str(), n, width, height, widths.size(), (unsigned long long)frames, (long long)frames_expected,
           (unsigned long long)refused_frames, (unsigned long long)r.steps, (unsigned long long)expected,
           (unsigned long long)r.differing, (unsigned long long)r.refused, (unsigned long long)r.both_refused,
-          frames ? double(cache.parses()) / double(frames) : 0.0, frames ? double(today_parses) / double(frames) : 0.0,
-          secs, line_ok ? "true" : "false", escape(r.first).c_str());
+          (unsigned long long)lists.steps, (unsigned long long)lists_expected, (unsigned long long)lists.differing,
+          (unsigned long long)lists.both_refused, frames ? double(cache.parses()) / double(frames) : 0.0, frames ? double(today_parses) / double(frames) : 0.0,
+          secs, line_ok ? "true" : "false", escape(r.first.empty() ? lists.first : r.first).c_str());
       std::fflush(stdout);
       (void)with_resources;
     }
