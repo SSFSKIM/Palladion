@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <random>
 #include <memory>
@@ -772,7 +771,7 @@ JobReply sheet_job(const JobRequest& q) {
     fs::remove(sidecar, ec);
     if (ec) throw JobError("removing the old " + sidecar.string() + ": " + ec.message());
   }
-  write(out, encode_png(sheet, sw, sh, 3));
+  write(out, encode_png(sheet, sw, sh, 3, &delegate.workers()));
   std::string cells_json;
   const auto& grid = pkg->evaluator().grid();
   for (std::uint32_t k = 0; k < cells; ++k) {
@@ -1022,7 +1021,7 @@ JobReply frame_job(const JobRequest& q) {
       const render::frame::CpuFrame& px = f.pixels();
       width = px.width;
       height = px.height;
-      png = encode_png(px.rgba8, px.width, px.height, 4);
+      png = encode_png(px.rgba8, px.width, px.height, 4, &delegate.workers());
       frame_key = f.frame_key;
       render_key = f.render_key;
       source = source_name(f);
@@ -1320,9 +1319,10 @@ JobReply blobs_job(const JobRequest& q) {
   std::vector<std::uint8_t> bytes;
   {
     const fs::path path = resolve(q, r.package(), "package");
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw JobError("cannot read the package " + path.string());
-    bytes.assign(std::istreambuf_iterator<char>(in), {});
+    std::string error;
+    std::optional<std::vector<std::uint8_t>> read = ir::read_file(path, error);
+    if (!read) throw JobError("cannot read the package " + path.string());
+    bytes = std::move(*read);
     // Full: a built container whose package hash describes its IR, as the other readers require.
     c = ir::parse_container(bytes, ir::Verify::Full, d);
     if (c && !c->built()) {
