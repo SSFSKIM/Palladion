@@ -144,6 +144,26 @@ class MovingRegion(Mobject):
             self._vertices[i] = [*r, 0.0]
         ParametricFunction._init_style(self, **style)
 
+    _edges = None  # how an area's vertices are made (`_area_edge.Edges`), where it may need others
+
+    def _settle_form(self, compiler) -> None:
+        """The vertices the edge of an area needs to be the curve drawn, at every value the clips take it
+        to. Its box for placement stays that of the vertices it was made with."""
+        from palladion.layout.ink import Unread
+
+        from ._area_edge import MITER
+
+        if self._edges is None or not isinstance(self.node, ExprPath) or len(self.node.points) != 2 * len(self._vertices):
+            return
+        try:
+            points = self._edges.settled(compiler)
+        except (Unread, NotImplementedError):  # it follows what only the engine knows
+            return
+        if points is not None:
+            self.node.verbs = np.array([PathVerb.MoveTo] + [PathVerb.LineTo] * (len(points) - 1) + [PathVerb.Close], dtype=np.uint8)
+            self.node.points = tuple(X.lift(c) for p in points for c in p[:2])
+            self.node.miter_limit = min(self.node.miter_limit, MITER)
+
     # -- the base state ------------------------------------------------------------------
     def _base_vertices(self) -> np.ndarray:
         """Every vertex in the node's coordinates, every value read at its base value (a
