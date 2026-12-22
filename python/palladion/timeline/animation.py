@@ -3,8 +3,8 @@
 An animation does nothing until it is a leaf of the scene's timeline:
 `scene.timeline = Sequential(...)`, where `Sequential` and `Parallel` nest and
 `Sequential.add(...)` appends. A leaf or group takes `.at(point)` and `.until(point)`:
-a point is a narration cue, another item's `.start` or `.end`, or seconds from the
-scene's start.
+a point is a narration cue, another item's `.start` or `.end`, either of them with
+seconds added or taken (`cue + .5`), or seconds from the scene's start.
 
 Length: `run_time=d` is fixed (whole frames when `d` is whole frames, else the window
 of the frames either side of it); `run_time=(lo, hi)` is elastic and stretches to a
@@ -103,7 +103,35 @@ class _ScoreList(list):
 
 
 class _Anchor:
-    """Reading a new anchor is harmless; editing one retained by .at/.until is not."""
+    """A point of the timeline: `cue + .5` and `fade.end - .4` are the points that many
+    seconds after and before it. Reading a new anchor is harmless; editing one retained by
+    .at/.until is not."""
+
+    later = 0  # seconds after the word or the edge it names
+
+    def __add__(self, seconds):
+        return self._moved(seconds, 1)
+
+    __radd__ = __add__
+
+    def __sub__(self, seconds):
+        return self._moved(seconds, -1)
+
+    def _moved(self, seconds, sign: int):
+        if isinstance(seconds, _Anchor):
+            raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only seconds are added to or taken from "
+                            "a point of the timeline. The time between two points is not known until the scene is "
+                            "built; to fill it, start an animation at one and end it at the other: "
+                            "`x.animate(run_time=(0, None)).shift(UP).at(one).until(other)`")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float, Fraction)) or not math.isfinite(seconds):
+            raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only a number of seconds is added to or "
+                            "taken from a point of the timeline")
+        made = _copy.copy(self)
+        made.__dict__["later"] = self.later + sign * Fraction(seconds)
+        return made
+
+    def _said(self, name: str) -> str:
+        return name if not self.later else f"{name} {'+' if self.later > 0 else '-'} {abs(float(self.later)):g}"
 
     def __setattr__(self, name, value):
         if name in self.__dict__:
@@ -122,7 +150,7 @@ class TimePoint(_Anchor):
         self.item, self.which = item, which
 
     def __repr__(self) -> str:
-        return f"{type(self.item).__name__}.{self.which}"
+        return self._said(f"{type(self.item).__name__}.{self.which}")
 
 
 def _seconds(v, what: str):
@@ -148,10 +176,29 @@ def _length(run_time, what: str):
     return ("fixed", _seconds(run_time, what))
 
 
+def _pin(point, item, what: str, late):
+    from palladion.narration.narration import NarrationCue
+
+    point = _point(point, item, what)
+    if late is not None:
+        _seconds(late, f"{what}(late=...)")
+    if not isinstance(point, NarrationCue):
+        if late:
+            raise ValueError(f"{what}: late= is for a narration cue; seconds and item edges are exact")
+        return point
+    # Each use of the same word can have its own allowance and source line.
+    pin = _copy.copy(point)
+    pin.late = .5 if late is None else late
+    pin.site = call_site()
+    return pin
+
+
 def _point(point, item, what: str):
     from palladion.narration.narration import NarrationCue
 
     if not isinstance(point, (TimePoint, NarrationCue)):
+        if isinstance(point, Item):
+            raise TypeError(f"{what}: a {type(point).__name__} is not a point in time; write its `.start` or its `.end`")
         _seconds(point, what)
     if isinstance(point, TimePoint) and point.item is item:
         raise ValueError(f"{what}: an item cannot be anchored to itself")
@@ -264,16 +311,20 @@ class Item:
         left as it is. None by default."""
         return []
 
-    def at(self, point):
+    def at(self, point, *, late=None):
         """Starts this item at `point`: a narration cue, another item's `.start` or
-        `.end`, or seconds from the scene's start. Returns the item."""
-        self._at = _point(point, self, f"{type(self).__name__}.at")
+        `.end`, either with seconds added or taken (`cue + .5`, `fade.end - .4`), or
+        seconds from the scene's start. A cue can slip up to half a second if
+        necessary, with a warning; late=0 requires the word exactly, late=1 allows
+        a second. All other points are exact. Returns the item."""
+        self._at = _pin(point, self, f"{type(self).__name__}.at", late)
         return self
 
-    def until(self, point):
+    def until(self, point, *, late=None):
         """Ends this item at `point` (as `at` takes it): elastic content stretches to it,
-        fixed content must already end there. Returns the item."""
-        self._until = _point(point, self, f"{type(self).__name__}.until")
+        fixed content must already end there. As with at(), a cue allows up to
+        half a second late unless you set late=; never early. Returns the item."""
+        self._until = _pin(point, self, f"{type(self).__name__}.until", late)
         return self
 
     def copy(self):
@@ -291,10 +342,11 @@ class Item:
             for name in ("_at", "_until"):
                 point = getattr(it, name)
                 if isinstance(point, TimePoint) and id(point.item) in made:
-                    setattr(it, name, TimePoint(made[id(point.item)], point.which))
+                    setattr(it, name, TimePoint(made[id(point.item)], point.which) + point.later)
                 elif isinstance(point, NarrationCue) and id(point.narration) in made:
-                    setattr(it, name, NarrationCue(made[id(point.narration)], point.phrase, point.occurrence,
-                                                   point.offset))
+                    pin = _copy.copy(point)
+                    pin.narration = made[id(point.narration)]
+                    setattr(it, name, pin)
         return new
 
     def _copy_tree(self, made: dict):
@@ -402,6 +454,18 @@ class Change:
     destination: tuple | None = None
 
 
+TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+
+
+def moved(changes) -> dict:
+    """The nodes that `changes` place: `id(node) -> (node, {property: change})`."""
+    out = {}
+    for c in changes:
+        if c.prop in TRANSFORM:
+            out.setdefault(id(c.node), (c.node, {}))[1][c.prop] = c
+    return out
+
+
 class Animation(Item):
     """A leaf: a length, and what it does to its subjects over its interval.
 
@@ -430,6 +494,8 @@ class Animation(Item):
     # A placement effect (e.g. the compensating translation of a scale about the
     # centre) can travel with a follower instead of replacing its trajectory.
     _translation_offset = False
+    # A native edit holds its map on these channels, not their values.
+    _mapped_props = ()
 
     def _local_translation(self, node) -> bool:
         """Whether this writer supplies a displacement from the subject's own pose."""

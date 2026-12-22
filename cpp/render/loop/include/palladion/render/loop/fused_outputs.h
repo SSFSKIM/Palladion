@@ -38,16 +38,23 @@ namespace abi {
 /// Two 16-bit halves in a word: an extent, or a chunk's first unit and count.
 constexpr std::uint32_t halves(std::uint32_t low, std::uint32_t high) { return low | high << 16; }
 inline constexpr std::uint32_t kMostHalf = 0xffff;
+/// The conversion's rows (video_rows_block) without the chroma rows' last elements, which the kernels hold to be 128:
+/// the block throws std::logic_error on a matrix with another.
+struct FusedRows {
+  float y[4], cb[3], cr[3];
+};
+FusedRows fused_rows();
 struct alignas(16) FusedBytes {
   std::uint64_t bytes, tables, samples, overlay;
-  Rows rows;
+  FusedRows rows;
+  std::uint64_t overlay_tiles;
   std::uint32_t extent, chunk, stride, flags, records, pad;
   std::uint64_t ow, s, edge;
 };
 struct alignas(16) FusedPlanes {
   std::uint64_t tables, samples;
-  Rows rows;
-  std::uint64_t overlay;
+  FusedRows rows;
+  std::uint64_t overlay, overlay_tiles;
   std::uint32_t extent, chunk, flags, records;
   std::uint64_t ow, s, edge, luma, chroma;
 };

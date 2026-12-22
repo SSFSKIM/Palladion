@@ -259,6 +259,7 @@ class TestSink final : public Sink {
       for (std::uint32_t k = 0; k < o.count; ++k) {
         committed_.push_back(o.position + k);
         keys_.push_back(o.frameKey);
+        rows_.push_back(o.rows ? o.rows->at(0)[0] : 0);
       }
       if (o.surface >= 0) {
         if (consumer_ == Consumer::Eager) wake = wake_;
@@ -293,6 +294,10 @@ class TestSink final : public Sink {
     std::lock_guard l(m_);
     return committed_;
   }
+  std::vector<std::uint64_t> rows() const {  // the first band's hash; 0 where a commit had none
+    std::lock_guard l(m_);
+    return rows_;
+  }
   std::vector<std::uint64_t> keys() const {
     std::lock_guard l(m_);
     return keys_;
@@ -313,7 +318,7 @@ class TestSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::function<void(const Output&)> during_;
   std::vector<std::uint32_t> committed_, held_;
-  std::vector<std::uint64_t> keys_;
+  std::vector<std::uint64_t> keys_, rows_;
   std::uint32_t drains_ = 0;
   bool finished_ = false;
 };
@@ -1490,6 +1495,7 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
       auto d = std::make_shared<Described>(*rest->describe(s, pos));
       d->context = test::frame_context(s * kOther + pos);
       d->frameKey = s * kOther + pos;
+      if (pos % 3) d->rows = std::make_shared<const RowHashes>(RowHashes{{d->frameKey, 0}});  // each third is not known
       return d;
     }
   };
@@ -1515,6 +1521,11 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
     };
     EXPECT_EQ(first->keys(), from(0, kShort));
     EXPECT_EQ(second->keys(), from(kOther, kLong));
+    for (const auto& sink : {first, second}) {  // the rows are the position's own
+      const auto keys = sink->keys(), rows = sink->rows();
+      ASSERT_EQ(rows.size(), keys.size());
+      for (std::size_t i = 0; i < rows.size(); ++i) EXPECT_EQ(rows[i], i % 3 ? keys[i] : 0) << i;
+    }
     for (std::uint32_t k = 0; k < kLong; ++k) {
       if (k < kShort) {
         EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "stream 0, position " << k;
@@ -2233,10 +2244,18 @@ struct ShotRig {
     std::uint32_t units = 0, recycled = 0;
     std::uint64_t charge = 0;
     std::string declined;  // why views declared recyclable were not recycled
+    std::map<std::string, std::uint64_t> demands;  // of its views' capacities, by role
+    std::vector<ir::Hash> keys;                    // of its products
+  };
+  struct Asked {  // the capacities of a view as it was sized
+    std::optional<std::uint64_t> nodes, store;
+    bool demanded = false;  // by its own frame, not learned from another
   };
   std::mutex m;
   std::vector<Made> made;
   std::map<std::string, std::uint32_t> drawn;  // works recorded, by implementation
+  std::vector<Asked> asked;
+  std::atomic<std::uint64_t> mostNodes{~std::uint64_t(0)};  // a view asked to hold more cannot be sized
   std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, once it has asked for every product
   std::function<void(const std::string& id)> onRecord;  // as an implementation's work is recorded
   Rig r;
@@ -2261,7 +2280,14 @@ struct ShotRig {
         x.sizes = [&w, inner = x.sizes](const graph::SizeContext& c) {
           if (w.onWalk && c.nodes.front()->params.back().u == 0)
             w.onWalk(test::position_of(regions::FrameContext::from(c.frame)));
-          return inner(c);
+          {
+            std::lock_guard l(w.m);
+            w.asked.push_back({c.learned[0], c.learned[1], c.demanded(0)});
+          }
+          if (c.learned[0].value_or(0) <= w.mostNodes) return inner(c);
+          graph::Sizes s;
+          s.error = "more nodes than a pool can address";
+          return s;
         };
       x.record = [&w, id, inner = x.record](graph::RecordContext& c) {
         if (c.template_index == 0 && c.repetition == 0) {
@@ -2284,7 +2310,9 @@ struct ShotRig {
       o.publishAll = false;
       o.poolThreads = kPools;
       o.onInstance = [this](JobId job, std::uint32_t pos, bool retry, const graph::Instance& i) {
-        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}};
+        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}, {}, {}};
+        for (const auto& [id, demand] : i.demands) x.demands[id.role] = demand;
+        for (const graph::ProductAnswer& a : i.answers) x.keys.push_back(a.key);
         for (const graph::Unit& u : i.units) {
           x.recycled += u.recycling.views;
           x.declined += u.recycling.declined;
@@ -2325,6 +2353,22 @@ struct ShotRig {
     std::lock_guard l(m);
     return drawn[id];
   }
+  // A job of its own whose only frame overflows once: the table learns what its retry then asked for, given back.
+  std::map<std::string, std::uint64_t> teach(std::uint32_t steps = 4) {
+    std::atomic<bool> forced{false};
+    r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      d.overflow = !forced.exchange(true);
+      d.scale = 64;
+      return d;
+    };
+    const auto first = [](std::uint32_t, auto...) { return std::string("first"); };
+    const auto sink = add(kTeach, Class::Master, steps, 1, 1, first, first);
+    delivered(kTeach, *sink, 1);
+    r.gpu->decide = nullptr;
+    return of(kTeach).back().demands;
+  }
+  static constexpr JobId kTeach = 9;
 };
 
 // Once warm, a shot of frames that all differ asks the device for nothing and gives nothing back: what a frame needs,
@@ -2509,7 +2553,7 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
       std::printf("[trace] TooLarge position %u%s: %u units, %llu bytes\n", x.pos, x.retry ? " retried" : "", x.units,
                   (unsigned long long)x.charge);
   };
-  ShotRig roomy;
+  ShotRig roomy(false, {}, [](EngineOptions& o) { o.capacityMargin = 0; });  // the least a kept frame needs
   run(roomy);
   ShotRig all(false, {}, [](EngineOptions& o) { o.publishAll = true; });
   run(all);
@@ -2574,22 +2618,10 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
 TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
   constexpr std::uint32_t kSteps = 4;
   // A job's overflow teaches the sizes a kept frame is too large at.
-  const auto learn = [&](ShotRig& w) {
-    std::atomic<bool> forced{false};
-    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
-      Decision d;
-      d.overflow = !forced.exchange(true);
-      d.scale = 64;
-      return d;
-    };
-    const auto sink = w.add(9, Class::Master, kSteps, 1, 1, named("first"), named("first"));
-    w.delivered(9, *sink, 1);
-    w.r.gpu->decide = nullptr;
-  };
   const std::uint64_t kept = [&] {
-    ShotRig w;
-    learn(w);
-    return w.of(9).back().charge;
+    ShotRig w(false, {}, [](EngineOptions& o) { o.capacityMargin = 0; });
+    w.teach(kSteps);
+    return w.of(ShotRig::kTeach).back().charge;
   }();
   std::atomic<std::uint32_t> walks{0};
   std::atomic<bool> watched{false}, taken{false}, cancelled{false}, gone{false};
@@ -2616,7 +2648,7 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
   };
   const auto sight = w.add(8, Class::Master, 1, 1, 1, named("shared"), named("sight"));
   w.delivered(8, *sight, 1);  // it keeps the view, which the next to ask for publishes
-  learn(w);
+  w.teach(kSteps);
   watched = true;
   const auto sink = w.add(1, Class::Master, kSteps, 1, 1,
                           [](std::uint32_t, std::uint32_t k) { return std::string(k ? "the master's" : "shared"); },
@@ -2633,6 +2665,114 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
   w.delivered(1, *sink, 1);
   EXPECT_EQ(w.of(2).size(), 1u);
   EXPECT_GT(w.of(1).back().units, 1u) << "the frame was not made again with everything published";
+}
+
+// ---- Room to spare on a learned size --------------------------------------------------------------------------------
+
+constexpr std::uint64_t kMiB = 1 << 20;
+const auto kNoSpare = [](EngineOptions& o) { o.capacityMargin = 0; };
+
+// What a shot's frames need moves a little from one to the next, and one that needs more than was learned is drawn twice.
+// So a learned size is asked for with 12% more. What a frame itself demanded is asked for as it is, and only that is
+// learned: the room to spare does not grow from frame to frame. It reaches no key.
+TEST(TraceLoop, ALearnedSizeIsAskedForWithRoomToSpare) {
+  const auto spared = [](std::uint64_t n) { return n + (n * 12 + 99) / 100; };
+  std::vector<std::vector<ir::Hash>> keys;
+  for (const bool spare : {false, true}) {
+    ShotRig w(false, {}, spare ? std::function<void(EngineOptions&)>{} : kNoSpare);
+    const std::map<std::string, std::uint64_t> needed = w.teach();
+    const std::uint64_t nodes = needed.at("nodes"), store = needed.at("store");
+    ASSERT_TRUE(w.asked.back().demanded);
+    EXPECT_EQ(w.asked.back().nodes, nodes);
+    EXPECT_EQ(w.asked.back().store, store);
+    for (const JobId job : {JobId(1), JobId(2)}) {
+      w.asked.clear();
+      const auto sink = w.add(job, Class::Master, 4, 2, 1, kMoving, kStill);
+      w.delivered(job, *sink, 2);
+      ASSERT_FALSE(w.asked.empty());
+      for (const ShotRig::Asked& a : w.asked) {
+        EXPECT_FALSE(a.demanded);
+        EXPECT_EQ(a.nodes, spare ? spared(nodes) : nodes) << "job " << job;
+        EXPECT_EQ(a.store, spare ? spared(store) : store) << "job " << job;
+      }
+    }
+    keys.push_back(w.of(1).back().keys);
+  }
+  EXPECT_FALSE(keys[0].empty());
+  EXPECT_EQ(keys[0], keys[1]);
+}
+
+// A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with
+// all it keeps, and so is its retry.
+TEST(TraceLoop, AFrameTooLargeForItsSpareRoomIsMadeWithout) {
+  const auto chargeOf = [](const std::function<void(EngineOptions&)>& f) {
+    ShotRig w(false, {}, f);
+    w.teach();
+    const auto sink = w.add(1, Class::Master, 4, 1, 1, kMoving, kMoving);
+    w.delivered(1, *sink, 1);
+    return w.of(1).back().charge;
+  };
+  const std::uint64_t bare = chargeOf(kNoSpare), spared = chargeOf({});
+  ASSERT_LT(bare, spared);
+  const auto run = [&](ShotRig& w) {
+    w.teach();
+    std::atomic<bool> forced{false};
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      d.overflow = segs.front().pos == 1 && !forced.exchange(true);
+      d.scale = 64;  // what was learned, so its retry needs no more than the frame holds
+      return d;
+    };
+    const auto sink = w.add(1, Class::Master, 4, 3, 1, kMoving, kMoving);
+    w.delivered(1, *sink, 3);
+    const std::vector<ShotRig::Made> made = w.of(1);
+    EXPECT_EQ(std::ranges::count(made, true, &ShotRig::Made::retry), 1);
+    for (const ShotRig::Made& x : made) {
+      EXPECT_EQ(x.units, 1u) << "position " << x.pos << " published what it could have kept";
+      EXPECT_EQ(x.charge, bare) << "position " << x.pos;
+    }
+  };
+  gpu::DeviceOptions device;
+  device.budgets.frame = bare;
+  ShotRig budget(false, device);
+  run(budget);
+  // The room to spare is past what the views' pool can address, whatever the budget.
+  ShotRig pool;
+  pool.mostNodes = pool.teach().at("nodes");
+  const auto sink = pool.add(1, Class::Master, 4, 2, 1, kMoving, kMoving);
+  pool.delivered(1, *sink, 2);
+  for (const ShotRig::Made& x : pool.of(1)) EXPECT_EQ(x.charge, bare);
+}
+
+// The frame's budget holds the room to spare, and the device, or the store of what frames publish, does not, with nothing
+// to come back: the ask that would end the job is made without it. Each holds just what the frame needs.
+TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
+  for (const bool store : {false, true}) {
+    SCOPED_TRACE(store ? "the store" : "the device");
+    const auto run = [&](std::uint64_t holds, std::uint32_t margin) {
+      auto w = std::make_unique<ShotRig>(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+        o.capacityMargin = margin;
+        o.publishAll = store;
+      });
+      w->teach();
+      if (store) w->r.w.td->device().derivedBudget().setLimit(holds);
+      else w->r.w.td->capMemory(holds);
+      w->asked.clear();
+      const auto sink = w->add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+      EXPECT_TRUE(w->r.engine->wait(1, 30s));
+      return std::pair{w->r.engine->failure(1), std::move(w)};
+    };
+    constexpr std::uint64_t kStep = 1 << 14;
+    std::uint64_t less = 0, enough = 64 * kMiB;
+    ASSERT_EQ(run(enough, 0).first, Failure::None);
+    while (enough - less > kStep) {
+      const std::uint64_t at = less + (enough - less) / 2;
+      (run(at, 0).first == Failure::None ? enough : less) = at;
+    }
+    const auto [f, w] = run(enough, EngineOptions{}.capacityMargin);
+    EXPECT_EQ(f, Failure::None) << w->r.engine->failureText(1);
+    EXPECT_GT(w->asked.front().store, w->asked.back().store) << "no room to spare was refused";
+  }
 }
 
 // ---- The composite's views per pass ----------------------------------------------------------------------------------
@@ -2729,7 +2869,6 @@ gpu::DeviceOptions frameBudget(std::uint64_t bytes) {
   return o;
 }
 using Members = std::vector<std::string>;
-constexpr std::uint64_t kMiB = 1 << 20;
 
 // What a frame needs with only this member beside today's, or with today's alone.
 std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes, Class cls = Class::Master) {
@@ -3238,8 +3377,9 @@ TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
   }
 }
 
-// At any window a job's first position goes alone until its verdict: while it is described, made and drawn, no later one
-// begins. So a scene whose sizes nobody has learned loses one frame to them, and not the window's.
+// At any window a job's first position goes alone until its clean verdict: while it is described, made and drawn, no later
+// one begins. A frame can overflow more than once, each time by a pool that the one before hid. So a scene whose sizes
+// nobody has learned loses one frame to them, and not the window's.
 TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   struct Logged final : JobSource {
     std::shared_ptr<JobSource> of;
@@ -3253,16 +3393,16 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     SCOPED_TRACE(window);
     std::mutex m;
     std::vector<std::uint32_t> began, byThen;  // the positions described, in order: all, and by the first frame's end
+    std::uint32_t draws = 0;                   // of the first frame
     ShotRig w;
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
       Decision d;
       if (segs.front().pos) return d;
       std::this_thread::sleep_for(20ms);  // an open window would be described meanwhile
       std::lock_guard l(m);
-      if (!byThen.empty()) return d;
       byThen = began;
-      d.overflow = true;
-      d.scale = 64;
+      d.overflow = draws < 2;
+      d.scale = 64 << draws++;
       return d;
     };
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -3277,6 +3417,7 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     w.r.engine->add(std::move(j));
     w.delivered(1, *sink, 40);
     std::lock_guard l(m);
+    EXPECT_EQ(draws, 3u);
     EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
     EXPECT_EQ(began.size(), 40u);
   }
@@ -3827,6 +3968,7 @@ Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation 
   EngineOptions o;
   o.core.mutation = mutation;
   o.publishAll = true;  // the first view is asked for again
+  o.capacityMargin = 0;  // the sizes are the ones taught, and an ask that LayoutEndsJob ends has nothing to give up
   o.narrowStart = false;  // the reader begins beside the frame it reads
   EngineTestPeer::Sync s(td.device(), std::move(o));
   const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);

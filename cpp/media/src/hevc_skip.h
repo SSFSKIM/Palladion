@@ -5,7 +5,7 @@
 
 namespace palladion::media::hevc {
 
-// The part of a picture a slice covers: `count` coding tree blocks in raster order from `first`.
+// The part of a picture a slice covers: `count` coding tree blocks in raster order from `first`, whole rows of them.
 struct CtbRegion {
     uint32_t first = 0, count = 0;
     static CtbRegion whole(const Sps& s) { return {0, s.ctbs()}; }
@@ -15,9 +15,9 @@ struct CtbRegion {
 // refers to it; only the header differs from one repeat to the next.
 class SkipSlice {
 public:
-    // `orderBits` is the width of the picture order field in the stream the slice goes into. Only a whole picture is
-    // built: a part needs its address in the header, its neighbours across the seam to count as unavailable, and the
-    // loop filter off there (the ledger's "What this shows for slices that cover part of a picture").
+    // `orderBits` is the width of the picture order field in the stream the slice goes into. A slice over part of the
+    // picture needs parameters that filter nothing across slices. A block has no neighbour in another slice, so its data
+    // is that of a picture of the part's height.
     bool build(const Sps&, const Pps&, CtbRegion, uint32_t orderBits, Failure&);
 
     // Appends the NAL unit up to its slice data: header byte to alignment, without a start code.
@@ -28,8 +28,8 @@ private:
     std::vector<uint8_t> data_;    // the substreams, one after another, with their emulation prevention bytes
     std::vector<uint8_t> ending_;  // the header behind the reference set, one bit to a byte's end: read by copy()
     uint64_t endingBits_ = 0;
-    uint32_t ppsId_ = 0, extraBits_ = 0, orderBits_ = 0, refSets_ = 0;
-    bool outputFlag_ = false;
+    uint32_t ppsId_ = 0, extraBits_ = 0, orderBits_ = 0, refSets_ = 0, address_ = 0, addressBits_ = 0;
+    bool outputFlag_ = false, dependentSlices_ = false;
 };
 
 }  // namespace palladion::media::hevc

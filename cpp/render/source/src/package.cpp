@@ -8,6 +8,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/view.h"
@@ -59,6 +60,11 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
+  if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
+    outlines_ = std::make_shared<coverage2d::OutlineStore>();
+    reuse_ = std::make_shared<coverage2d::CpuReuse>();
+    paths_ = std::make_shared<coverage2d::bin::PathStore>();
+  }
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
   const auto follows = [&](std::int64_t a, std::int64_t b) { return a >= 0 && b == a + 1 && b < workers_->scene->duration(); };
@@ -119,8 +125,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   regions::Producers data;
   try {
     for (const auto& node : built.graph->nodes()) {
-      // Empty until the node's own preparation: a section already published is never built.
-      if (node.kind->id == "engine.overlay2d" && !data.overlay) data.overlay = overlay2d::FrameData::make(*description);
+      // Empty until the node's own preparation: a section already published is never built
+      // (N5's may still have the input of its front passes laid out, which says which member would draw it).
+      if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
+        if (outlines_)
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_);
+        else
+          data.overlay = overlay2d::FrameData::make(*description);
+      }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
       if (node.kind->id == "engine.view3d" && !data.view)

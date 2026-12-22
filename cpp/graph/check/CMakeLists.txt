@@ -125,6 +125,8 @@ endif()
 
 # The job script's choice of executors and its condition on the cpu-vulkan extra, with stand-ins (no GPU).
 add_test(NAME pld_graph_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run_graph_check_test.sh")
+# It starts thousands of processes: 20 s on Linux, 340 to 530 s on the mini beside the rest of the unit job.
+set_tests_properties(pld_graph_check_script_test PROPERTIES TIMEOUT 1800)
 
 # Only the CPU adoption test reads the filter's guarded sweep.
 pld_graph_test(pld_graph_filter_adoption_test SOURCES filter_adoption_test.cpp DEPS pld_graph_check)

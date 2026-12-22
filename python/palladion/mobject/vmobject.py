@@ -89,9 +89,7 @@ _NONE3 = (None, None, None)
 
 def _identity(node) -> bool:
     """Whether the node's linear part is the identity: its base, the frame's in a baked call."""
-    return all(not is_expr(a) and a == b
-               for a, b in zip((*node.current("rotation"), node.current("angle"), *node.current("scale")),
-                               (0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0), strict=True))
+    return node.is_unturned()
 
 
 def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
@@ -278,16 +276,13 @@ class VMobject(VectorFamily, Mobject):
                    node.stored("rotation"), node.stored("scale"))
             if held is not None and all(x is y for x, y in zip(held[0], key)):
                 return held[1]
-        T, c = [], np.zeros(3)
-        for i, v in enumerate(node.base("translation")):
-            e, c[i] = split_constant(v)
-            T.append(e)
+        T, c = zip(*map(split_constant, node.base("translation")))
         A = self._pts
         if not _identity(node):
             A = map_rows(A, linear_of(node))
-        if c.any():
+        if any(c):
             A = map_rows(A, None, c)
-        result = A, tuple(T)
+        result = A, T
         if "_cut_view" in self.__dict__:
             self._cut_view = key, result
         return result
@@ -377,18 +372,18 @@ class VMobject(VectorFamily, Mobject):
                         f"(`{name}(..., expression_points=True)`)")
 
     def _refuse_captured(self, exprs) -> None:
-        seen: set[int] = set()
-        for e in exprs:
-            if id(e) in seen:
-                continue
-            seen.add(id(e))
-            for leaf in X.leaves(e):
-                if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
-                    raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
-                                    f"translation) would read {leaf.owner!r}, a captured read "
-                                    "(the state at a clip's start). A captured read belongs to a clip's expression "
-                                    "(`.animate`, a progress clip); a path's points are base values and take live "
-                                    "reads: read the other object through `mob.live`, or without captured=True")
+        def captured(e) -> bool:
+            return e.op == fb.ExprOp.Read and getattr(e.owner, "captured", False)
+
+        if not any(map(captured, X.nodes(exprs))):
+            return
+        for leaf in X.leaves(*exprs):
+            if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
+                raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
+                                f"translation) would read {leaf.owner!r}, a captured read "
+                                "(the state at a clip's start). A captured read belongs to a clip's expression "
+                                "(`.animate`, a progress clip); a path's points are base values and take live "
+                                "reads: read the other object through `mob.live`, or without captured=True")
 
     @property
     def _T(self) -> tuple:

@@ -79,9 +79,9 @@ def near(got: dict, want: dict) -> None:
         np.testing.assert_allclose(got[f], want[f], atol=1e-4, err_msg=f"frame {f}")
 
 
-def three_steps(second):
+def three_steps(second, frame_clock="exact"):
     a, b = pair()
-    s = TL.Scene(fps=30)
+    s = TL.Scene(fps=30, frame_clock=frame_clock)
     s.add(a, b)
     s.timeline = TL.Sequential(keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"),
                                keyed(a.animate(rate_func=linear).shift(C.LEFT), "a1"),
@@ -89,29 +89,28 @@ def three_steps(second):
     return s, a, b
 
 
-def test_the_clip_of_a_property_that_follows_an_expression_is_released() -> None:
-    s, a, _ = three_steps(lambda a, b: b.animate(rate_func=linear).shift(C.DOWN))
+def test_the_historical_clock_still_releases_a_following_translation() -> None:
+    s, a, _ = three_steps(lambda a, b: b.animate(rate_func=linear).shift(C.DOWN), "manim")
     assert releases(s, a, P.Translation) == [True]
 
 
-def test_a_released_property_follows_its_expression_again_from_the_clips_end(pld_ir) -> None:
-    s, a, b = three_steps(lambda a, b: b.animate(rate_func=linear).shift(C.DOWN))
-    got = centres(pld_ir, s, a, b, (15, 45, 60, 75), "b1", "a1", "x2")
-    # before: above b; during: from where it was, a metre left over the play; from its end,
-    # above b again (b at (4.5, 0.5) at 60, (4.5, 0) at 75)
-    near(got, {15: (4.0, 1.75), 45: (4.0, 1.75), 60: (4.5, 1.75), 75: (4.5, 1.25)})
+@pytest.mark.parametrize("move_anchor", [True, False])
+def test_a_shift_of_an_attachment_survives_the_next_play(pld_ir, move_anchor) -> None:
+    from palladion.animation.tests.golden import Evaluated
+
+    s, a, _ = three_steps(lambda a, b: (b if move_anchor else a).animate(rate_func=linear).shift(C.DOWN))
+    a.node.key = "label"
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    got = {}
+    for f in (15, 45, 60, 75, 90):
+        pts = ev.points("label", f)[:, :2]
+        got[f] = (pts.min(0) + pts.max(0)) / 2
+    near(got, {15: (4.0, 1.75), 45: (4.0, 1.75), 60: (3.5, 1.75), 75: (3.5, 1.25), 90: (3.5, .75)})
 
 
-def test_a_second_released_clip_starts_from_the_expression_not_the_first_clips_end(pld_ir) -> None:
-    s, a, b = three_steps(lambda a, b: a.animate(rate_func=linear).shift(C.DOWN))
-    assert releases(s, a, P.Translation) == [True, True]
-    got = centres(pld_ir, s, a, b, (75, 90), "b1", "a1", "x2")
-    near(got, {75: (4.5, 1.25), 90: (4.5, 1.75)})
-
-
-def test_a_chain_releases_only_the_property_that_follows_an_expression() -> None:
+def test_a_chain_releases_only_the_property_that_follows_on_the_historical_clock() -> None:
     a, b = pair()
-    s = TL.Scene(fps=30)
+    s = TL.Scene(fps=30, frame_clock="manim")
     s.add(a, b)
     s.timeline = TL.Sequential(a.animate.shift(C.LEFT).set_fill(opacity=0.5))
     assert releases(s, a, P.Translation) == [True] and releases(s, a, P.FillOpacity) == [False]
@@ -274,9 +273,9 @@ def test_a_brief_animation_that_may_take_a_frame_keeps_its_released_clip() -> No
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.Sequential(a.animate(run_time=0.025).shift(C.LEFT))
+    s.timeline = TL.Sequential(a.animate(run_time=0.025, suspend_mobject_updating=True).shift(C.LEFT))
     assert releases(s, a, P.Translation) == [True]
-    s.timeline = TL.Sequential(a.animate(run_time=0.01).shift(C.LEFT))
+    s.timeline = TL.Sequential(a.animate(run_time=0.01, suspend_mobject_updating=True).shift(C.LEFT))
     assert releases(s, a, P.Translation) == []
 
 
@@ -331,7 +330,7 @@ def test_a_property_follows_an_expression_again_after_a_suspension() -> None:
     probe = Probe(a)
     probe.suspend_mobject_updating = True
     s.timeline = TL.Sequential(probe, a.animate.shift(C.UP))
-    assert releases(s, a, P.Translation) == [True, True]  # the probe's hold, the shift: then the time again
+    assert releases(s, a, P.Translation) == [True]  # only the probe holds the clock
     assert probe.answer is True
 
 

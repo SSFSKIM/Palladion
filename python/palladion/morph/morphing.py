@@ -704,7 +704,7 @@ class Morphing(ManimAnimation):
                         raise NotImplementedError(
                             f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes its {role}'s opacity "
                             "while it plays; a morph's opacity changing during it is not supported yet. Fade before "
-                            "the morph, or fade the result after it")
+                            f"the morph, or fade the result after it: {compiler.put_in_order(item, w)}")
                     if id(node) in self._read:  # the number its changes read: is it what the timeline holds?
                         held = compiler.held(node, "opacity", at=item)
                         if held is None or float(held[0]) != self._read[id(node)]:
@@ -779,7 +779,7 @@ class Morphing(ManimAnimation):
                     f"{what} at {site[0]}:{site[1]}: {_named(w)} changes the {words} of {end.handle!r} while the "
                     f"morph plays, and across ends of different opacity (Manim's faded copy of a repeated member, "
                     f"or a fade) the morph draws Manim's opacity from each end's {words} where it samples it: play "
-                    f"{_named(w, the=True)} after the morph")
+                    f"{_named(w, the=True)} after the morph: {compiler.put_in_order(item, w)}")
             earlier.append(w)
         if not earlier and not node.clips(prop):
             return

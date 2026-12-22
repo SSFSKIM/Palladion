@@ -157,7 +157,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 - **Purpose:** the function on both GPUs, behind `engine.overlay2d`.
 - **Acceptance:** *G.1:* the GPU composites the CPU executor's records into `Y5` on both backends, equal to the oracle. *G.2:* the full GPU executor equals the oracle on both. Both hold under forced retries, the finest dispatch cuts and stepped recording. A frame with one very deep tile, run through the loop, is shown to take the CPU route, to stay within the dispatch bounds and to equal the oracle. Every pass declares a cost that `N3`'s rules accept, and its kernel writes the figure it promised beside the one it found, so a promise that was too low is seen. Vulkan has no dispatch limit today, so G measures one on the L4 and gives it to `N3` before it relies on the deep-tile route. The standing compare arm runs every member of the group.
 - **Edges:** blocked-by: F, P (G.1); external: `N4`'s overlay node (#535), in G's branch to start and on main for G's own PR. The owner allows G to be built and tested alone, on its branch, before the loop is finished. Until then no preset selects the new group and no user render reaches it. G closes only after `N2`, `N3` and `N4`'s loop, and request C, because its deep-tile check runs through the loop. Blocks: O, R, S.
-- **Contracts:** X1, X2, X3. **Required:** yes. **Status:** not-dispatched.
+- **Contracts:** X1, X2, X3. **Required:** yes. **Status:** in-flight.
 
 ### O: fused outputs — direct
 

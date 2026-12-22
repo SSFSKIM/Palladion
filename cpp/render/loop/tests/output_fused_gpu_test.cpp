@@ -33,11 +33,13 @@ struct ViewPush {
 struct OverlayPush {
   A records;
   U width, height;
+  A tiles;
 };
 static_assert(sizeof(ViewPush) == check::push::check::gView::size && sizeof(OverlayPush) == check::push::check::gOverlay::size);
 
 void producer(Registry& r, const char* kind, const char* form, const char* entry,
-              std::function<void(RecordContext&, gpu::PassEncoder*)> dispatch) {
+              std::function<void(RecordContext&, gpu::PassEncoder*)> dispatch,
+              std::function<std::vector<std::vector<A>>(const SizeContext&)> outputs = {}) {
   Implementation i;
   i.kind = kind;
   i.id = std::string("check.") + entry;
@@ -55,6 +57,7 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
     f.passes.push_back(std::move(p));
     return f;
   };
+  i.exec.outputs = std::move(outputs);
   i.exec.record = [dispatch](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
@@ -66,8 +69,8 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-// With engine.out.surface's two planes, or its linear one.
-std::shared_ptr<const RegistrySnapshot> registry(bool linear) {
+// With engine.out.surface's two planes, or its linear one; the overlay as motion.overlay.v1, or as v2.
+std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool tiled) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -96,8 +99,18 @@ std::shared_ptr<const RegistrySnapshot> registry(bool linear) {
     const ViewPush p{e->address(u[4]), c.width, c.height, c.width * c.height, 0, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), e->handle(u[3])};
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   });
+  if (tiled) {
+    producer(r, "engine.overlay2d", regions::kOverlayTiled, "csOverlayTiled", [](RecordContext& c, gpu::PassEncoder* e) {
+      const auto& u = c.uses[0];
+      const OverlayPush p{e->address(u[regions::OverlayPixels]), c.width, c.height, e->address(u[regions::OverlayTiles])};
+      e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 15) / 16, (c.height + 15) / 16);
+    }, [](const SizeContext& c) {
+      return std::vector<std::vector<A>>{{regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}};
+    });
+    return r.freeze();
+  }
   producer(r, "engine.overlay2d", regions::kOverlay, "csOverlay", [](RecordContext& c, gpu::PassEncoder* e) {
-    const OverlayPush p{e->address(c.uses[0][0]), c.width, c.height};
+    const OverlayPush p{e->address(c.uses[0][0]), c.width, c.height, 0};
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   });
   return r.freeze();
@@ -222,10 +235,10 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
   constexpr Inputs inputs[] = {{true, true, "AgX"}, {true, false, "AgX"}, {false, true, "AgX"}, {false, false, "AgX"},
                                {true, true, "test:reinhard-w4"}};
   for (FusedOutput form : kFusedOutputs) {
-    const auto reg = registry(form == FusedOutput::Linear);
+    const auto reg = registry(form == FusedOutput::Linear, false), tiled = registry(form == FusedOutput::Linear, true);
     std::string why;
-    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
-    ASSERT_TRUE(pl) << why;
+    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why), tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
+    ASSERT_TRUE(pl && tiled_pl) << why;
     for (const Inputs& in : inputs)
       for (const auto& [width, height] : extents)
         for (A ns : {0, 20'000}) {
@@ -239,6 +252,14 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
           if (form == FusedOutput::Linear) chain = tight(chain, width, height), fused = tight(fused, width, height);
           ASSERT_EQ(fused.size(), chain.size());
           EXPECT_EQ(std::memcmp(fused.data(), chain.data(), chain.size()), 0);
+          if (in.overlay) {
+            std::vector<std::uint8_t> tiles;
+            U same = 0;
+            ASSERT_NO_FATAL_FAILURE(frame(*dev, tiled, tiled_pl, form, in, width, height, ns, true, tiles, same));
+            EXPECT_EQ(same, chunks);
+            if (form == FusedOutput::Linear) tiles = tight(tiles, width, height);
+            EXPECT_TRUE(tiles == fused) << "from the overlay's tiles";
+          }
           if (ns && width >= 1366) EXPECT_GT(chunks, 1u);
           if (in.view && width > 2) {  // of many colours, so that equal bytes say something
             EXPECT_GT(std::set<std::uint8_t>(chain.begin(), chain.end()).size(), 16u);

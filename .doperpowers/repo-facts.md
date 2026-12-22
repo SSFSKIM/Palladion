@@ -246,7 +246,8 @@ requirements and never relaxes a plan.
     on the console and recorded as `foreign_wait_s` in the node's `status.json`.
   - Nobody reserves time on the mini (the owner's ruling of 2026-12-22): a job is started when it is
     ready and waits in the machine's queue (`tools/lib/machine_queue.py`). A landing's jobs go
-    first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order.
+    first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order;
+    an untimed job with a limit of 2 minutes or less takes the next gap, one to a gap.
     `tools/gate queue mac` shows what runs, what waits and how long the jobs ahead may take by
     their declared limits, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
     between two of its jobs. Only a landing starts while another project's quiet line is in force,

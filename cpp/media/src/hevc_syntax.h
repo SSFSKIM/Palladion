@@ -71,6 +71,7 @@ struct Sps {
     bool sao = false, longTerm = false, temporalMv = false, orderFollowsTime = false;
     uint32_t longTermSets = 0;
     uint64_t orderBitsAt = 0, orderBitsEnd = 0;  // where the field that sets orderBits is, in payload bits
+    uint64_t sizeAt = 0, sizeEnd = 0;            // the width to the end of the conformance window
 
     uint32_t ctbColumns() const { return (width + (1u << log2Ctb) - 1) >> log2Ctb; }
     uint32_t ctbRows() const { return (height + (1u << log2Ctb) - 1) >> log2Ctb; }
@@ -85,6 +86,7 @@ struct Pps {
     uint32_t extraBits = 0, references = 1;
     int32_t initQp = 26;
     uint32_t log2MergeLevel = 2;
+    uint64_t filterAcrossAt = 0;  // the flag's place, in payload bits
 };
 
 struct SliceHeader {
@@ -115,6 +117,14 @@ bool parse(std::span<const uint8_t> nal, const ParameterSets&, SliceHeader&, Fai
 
 // Appends the SPS NAL unit with a picture order field of `bits`, everything else as it was.
 void widenOrderBits(std::span<const uint8_t> nal, const Sps&, uint32_t bits, std::vector<uint8_t>& out);
+
+// Appends the PPS NAL unit under another number and without filtering across slices.
+void unfiltered(std::span<const uint8_t> nal, const Pps&, uint32_t id, std::vector<uint8_t>& out);
+// Whether two SPS NAL units differ in nothing but the size and the level.
+bool sameButSize(std::span<const uint8_t> a, const Sps&, std::span<const uint8_t> b, const Sps&);
+
+// The first NAL unit behind a start code at or after `from`; npos without one.
+size_t nextUnit(std::span<const uint8_t> annexB, size_t from);
 
 uint32_t ceilLog2(uint32_t);
 

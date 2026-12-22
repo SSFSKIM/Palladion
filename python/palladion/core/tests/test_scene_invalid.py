@@ -130,7 +130,7 @@ def test_a_trail_of_a_holder_not_on_the_scene_names_it_the_trails_child_which_bu
 
     s, trail = case(False)
     _refused(s, trail.site, r"the holder StepTrail traces is Tracker, which is not on this scene: make it "
-                            r"StepTrail's child, as `palladion\.plot\.trail` does")
+                            r"StepTrail's child, as `TracedPath` does")
     builds(case(True)[0])
 
 
@@ -357,7 +357,7 @@ def test_two_updaters_of_one_key_name_another_key_which_builds(builds) -> None:
 
 
 def test_a_dissipating_trail_that_keeps_no_segment_names_a_longer_time_which_builds(builds) -> None:
-    from palladion.plot.trail import trail
+    from palladion.plot.trail import dissipation_keep
 
     def case(seconds):
         s = Scene(30)
@@ -365,7 +365,9 @@ def test_a_dissipating_trail_that_keeps_no_segment_names_a_longer_time_which_bui
         s.timeline = a
         dot = Group()
         dot.tween("translation", to=(1.0, 0.0, 0.0), during=a)
-        path = trail(dot, during=a, dissipating_time=seconds)
+        held = Tracker()
+        held.step("value", lambda st: (dot.read_world(12), dot.read_world(13)), during=a)
+        path = StepTrail(held, held, resolver=lambda fps: dissipation_keep(seconds, fps))
         s.add(dot, path)
         return s, path
 

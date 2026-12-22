@@ -101,21 +101,36 @@ def test_a_hold_and_an_offset_with_partly_overlapping_windows_are_named():
 @pytest.mark.parametrize("effect, start, end", [
     (lambda d: FadeOut(d, target_position=(4, 0, 0), rate_func=linear), 0, 4),
     (lambda d: FadeIn(d, target_position=(4, 0, 0), rate_func=linear), 4, 0),
-    (lambda d: d.animate(rate_func=linear).scale(2).shift((5, 0, 0)), 0, 5),
-    (lambda d: d.animate(rate_func=linear).scale(2, about_point=(3, 0, 0)), 0, -3),
-], ids=["fade to", "fade from", "chain with shift", "fixed pivot"])
-def test_a_fixed_target_or_move_overrides_rather_than_adding_to_the_follower(effect, start, end, pld_ir, tmp_path):
+], ids=["fade to", "fade from"])
+def test_a_fixed_fade_target_overrides_rather_than_adding_to_the_follower(effect, start, end, pld_ir, tmp_path):
     ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
     for k in (0, 15, 29):
         assert ev.prop("dot", "translation", k)[0] == pytest.approx(start + (end - start) * k / 30)
     assert ev.prop("dot", "translation", 30)[0] == 2
 
 
+@pytest.mark.parametrize("local", [True, False])
+def test_a_local_pivot_travels_but_a_fixed_pivot_maps_the_live_point(pld_ir, tmp_path, local):
+    def effect(d):
+        a = d.animate(rate_func=linear)
+        return a.scale(2).shift((5, 0, 0)) if local else a.scale(2, about_point=(3, 0, 0))
+
+    ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
+    for k in range(31):
+        u = k / 30
+        expected = 2*u + 5*u if local else 3 + (1+u)*(2*u - 3)
+        assert ev.prop("dot", "translation", k)[0] == pytest.approx(expected)
+
+
 @pytest.mark.parametrize("pivot", ["scale_about_point", "rotate_about_point"])
-def test_an_explicit_wiggle_pivot_does_not_travel(pivot, pld_ir, tmp_path):
+def test_a_wiggle_with_an_explicit_pivot_returns_to_the_live_point(pivot, pld_ir, tmp_path):
     ev = Evaluated(pld_ir, moving_dot(lambda d: Wiggle(d, run_time=1, **{pivot: (0, 0, 0)})), tmp_path)
-    for k in (1, 14, 29):
-        assert ev.prop("dot", "translation", k) == pytest.approx([0, 0, 0])
+    for k in (1, 14, 29, 30):
+        x, y, _ = ev.prop("dot", "translation", k)
+        # Its own centre stays on the tracker as it grows; a fixed point does not travel with it.
+        grown = ev.prop("dot", "scale", k)[0] if pivot == "scale_about_point" else 1
+        assert (x*x + y*y)**.5 == pytest.approx(k / 15 * grown)
+    assert ev.prop("dot", "translation", 30) == pytest.approx([2, 0, 0])
 
 
 @pytest.mark.parametrize("combine", [

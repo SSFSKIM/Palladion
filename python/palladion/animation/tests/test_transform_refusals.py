@@ -104,7 +104,8 @@ def test_a_paint_opacity_changed_while_a_faded_copy_morphs_is_refused_and_after_
         return make(*((morph, edit) if after else (Parallel(edit, morph),)), adds=[a])
 
     with pytest.raises(NotImplementedError, match=r"the `\.animate` chain changes the fill opacity of .* while "
-                                                  r"the morph plays.*: play the `\.animate` chain after the morph$"):
+                                                  r"the morph plays.*: play the `\.animate` chain after the morph: "
+                                                  r".*in a Sequential.*`mob\.animate\.\.\.\.at\(first\.end\)`"):
         scene(False, _wire)
     scene(True, built)
 

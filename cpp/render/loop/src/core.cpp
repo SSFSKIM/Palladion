@@ -122,6 +122,8 @@ const char* name(Mutation m) {
     case Mutation::WaitSkipsChild: return "wait-skips-child";
     case Mutation::SupersededLosesTurn: return "superseded-loses-turn";
     case Mutation::LayoutEndsJob: return "layout-ends-job";
+    case Mutation::SpareEndsJob: return "spare-ends-job";
+    case Mutation::WaitSkipsRestart: return "wait-skips-restart";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
     case Mutation::SettledRangeStaysOpen: return "settled-range-stays-open";
@@ -179,6 +181,7 @@ const char* name(Mutation m) {
     case Mutation::CreationUnreported: return "creation-unreported";
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
     case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
+    case Mutation::WindowOpensAtRetry: return "window-opens-at-retry";
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
@@ -727,8 +730,8 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
       return s;
     }
     // A generation nobody has produced is its producer's to size. One made at another layout (an earlier walk of its
-    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. Sizes only
-    // grow, so this ends.
+    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. A position's
+    // sizes only grow, but for the spare on them, which it gives up once: so this ends.
     s.reopened = s.gen;
     s.gen = openAnew(*attempt(att), key, ClaimState::Abandoned, claims_.at(key).state);
     tally_.add(&CoreCounters::generationsResized);
@@ -1604,12 +1607,14 @@ void Core::onInstantiated(const Event& e) {
                       e.answer == Answer::Wait ? e.obstacle : Obstacle::None);
     return;
   }
+  const bool spared = e.flag && config_.mutation != Mutation::SpareEndsJob;
   if (e.answer == Answer::Wait && a->death == Death::None) {
     // M2 “An instance’s finality”: only the direct derived root is a hard
     // limit. A temporary reduction, if introduced, must wait as WhileLive does.
     if (e.obstacle == Obstacle::Root && e.value &&
         (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld ||
          (config_.mutation == Mutation::EqualProductFinal && e.value == e.productLimit - e.productHeld))) {
+      if (spared && askOnceMore(*a)) return;
       const std::string why = "the loop judged the instance final: a product of " + std::to_string(e.value) +
           " bytes beside " + std::to_string(e.productHeld) + " required product bytes for position " +
           std::to_string(a->pos) + " of job " + std::to_string(a->job) + " exceeds the derived root limit of " +
@@ -1636,6 +1641,7 @@ void Core::onInstantiated(const Event& e) {
     return;
   }
   if (!e.text.empty()) {
+    if (spared && askOnceMore(*a)) return;
     note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
     failJob(jobs_.at(a->job), Failure::Instantiation, e.text);
     return;
@@ -2388,6 +2394,9 @@ Core::WinnerWait Core::winnerWait() const {
   const Attempt* a = attempt(id);
   w.products = config_.mutation != Mutation::WaitSkipsProducts &&
                (lead_.deviceTurn || lead_.productTurn ||
+                // superseded, it has still to ask again, and may be held up before it can
+                (a && a->death == Death::None && a->askAgain != Obstacle::None &&
+                 config_.mutation != Mutation::WaitSkipsRestart) ||
                 (a && a->productWait && a->productObstacle == Obstacle::Root &&
                  config_.mutation != Mutation::WalkBesideDerivedWait));
   return w;
@@ -4929,17 +4938,18 @@ Core::Head Core::head(std::uint32_t stream) const {
   const Stream& st = streams_.at(stream);
   const Attempt* a = st.head < st.positions.size() ? attempt(st.positions[st.head].current) : nullptr;
   if (!a || a->death != Death::None) return {st.head};
-  return {st.head, a->phase, std::uint32_t(a->rounds.size())};
+  return {st.head, a->phase};
 }
 
-// Read from what is there: the first position is judged (its round is clean, or its retry's instance stands, whose sizes
-// are learned) or committed, or a later one has begun (so the window was open).
+// Read from what is there: the first position's last round is clean (each retry before it may have met one more size
+// nobody had learned) or committed, or a later one has begun (so the window was open).
 bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   if (!config_.firstAlone || config_.mutation == Mutation::WindowOpensAtOnce) return true;
   if (st.head) return true;
   const Attempt* a = attempt(st.positions[0].current);
   const Phase opens = config_.mutation == Mutation::WindowOpensAtSubmit ? Phase::Submitted : Phase::Final;
-  if (a && a->death == Death::None && (a->phase >= opens || a->rounds.size() > 1)) return true;
+  if (a && a->death == Death::None &&
+      (a->phase >= opens || (config_.mutation == Mutation::WindowOpensAtRetry && a->rounds.size() > 1))) return true;
   for (std::uint32_t p = 1; p < end; ++p)
     if (const Position& later = st.positions[p]; later.describing || later.described) return true;
   return false;

@@ -23,7 +23,7 @@ counts the items in the flow; `reorder`, `sort`, `invert` and `shuffle` permute 
 in the flow and leave one out of it at its index among the members, where `in_flow=True`
 finds it again; `add`, `add_to_back` and `insert` put their items in the flow. A named
 limit: while the container holds a member whose members are items one by one (one with no
-node of its own, a `VGroup`, or a path holding parts, which does not own its members),
+node of its own, a `VGroup`),
 `insert`, `reorder`, `sort`, `invert` and `shuffle` are refused, on the base and on
 `.animate`, since an index or an order over the members is not one over the items; so is
 `add`, `add_to_back` or `remove` naming an item held through such a member, since naming it
@@ -37,17 +37,19 @@ centre from the finished layout), on the base and on `.animate` alike.
 
 **One object, one item** (C3 AD11). A collection with no node of its own is a list of
 items; one that is one object (its class sets `ONE_OBJECT`: a table, a matrix, a brace
-label) is laid out as one item. The container makes a grouping owner over it (`_ItemGroup`:
-a plain `Group` node at the identity, named after the object's class and keyed by its key),
-and the build lays that node out as one item over its subtree. The author's view stays the
-object's: `submobjects`, indexing, iteration, `len`, `remove` and the family name the
-object, never the group; `layout(obj, ...)`, a pose naming it, `insert`, `reorder` and
+label) is laid out as one item, and so is a path with its parts (an arrow and its tip).
+The container makes a grouping owner over it (`_ItemGroup`: a plain `Group` node at the
+identity, named after the object's class and keyed by its key), and the build lays that
+node out as one item over its subtree. The author's view stays the object's:
+`submobjects`, indexing, iteration, `len`, `remove` and the family name the object, never
+the group; `layout(obj, ...)`, a pose naming it, `insert`, `reorder` and
 `sort` count it once, as one item. Its members are the group's: one added to the object
 later is laid out with it, one removed leaves it. What settlement places
-(`_placed_members`) lists the group in the object's place. The object is grouped only when
-it is the container's own member: inside a plain collection given to the container (or a
-path holding parts) it is refused, since an edit of that collection does not pass through
-the container, which could then neither make the group nor let it go; give it to the
+(`_placed_members`) lists the group in the object's place. A shift of the object, once it
+is an item, moves the group: an offset from its slot, as any item's. A collection is
+grouped only when it is the container's own member: inside a plain collection given to the
+container it is refused, since an edit of that collection does not pass through the
+container, which could then neither make the group nor let it go; give it to the
 container itself; an object added later to such a member is refused at that add. A member
 that is also a piece of an object the container holds is refused (a handle has one place).
 An object another container holds is refused, naming it; one another
@@ -106,13 +108,14 @@ from palladion.core import Grid as _CoreGrid
 from palladion.core import Group as _CoreGroup
 from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import held, members_now, owner_of, register_owner
-from palladion.mobject.owner import LayoutOwner, Owner
+from palladion.mobject.owner import LayoutOwner, Owner, take_place_off
 from palladion.rate import linear
 
 from . import measure
+from .areas import Area, page_area
 from . import members as _members
 from . import reach as _reach
 from . import relayout as _relayout
@@ -136,6 +139,7 @@ class _ItemGroup(Owner):
     (`_Container._placed_members`) names this in its place."""
 
     RIGID = False
+    LAYS_OUT = True
 
     def __init__(self, obj: Mobject, container: _Container):
         # No settlement here: the container's, which reaches this through `_placed_members`,
@@ -146,6 +150,18 @@ class _ItemGroup(Owner):
         self._submobjects = [obj]
         obj._parents[id(self)] = weakref.ref(self)
         self._parents[id(container)] = weakref.ref(container)
+
+    def _offset_member(self, member, v) -> bool:
+        """The object moved whole, by `v` in the scene: its offset from the slot, which its
+        pieces' own places are not (the slot boxes them wherever they are)."""
+        if not any(member is m for m in self._submobjects):
+            return False
+        v = self._shift_in(v)
+        self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(authored(self.node, "translation")))
+        return True
+
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        return groups if authored(self.node, "translation") == (0.0, 0.0, 0.0) else frame_of(self).map_groups(groups)
 
     def __repr__(self) -> str:
         return f"<item group of {self._submobjects[0]!r}>" if self._submobjects else "<item group>"
@@ -166,6 +182,17 @@ class _Container(LayoutOwner):
         if not groups:
             return self._submobjects
         return [next((g for o, g in groups if o is m), m) for m in self._submobjects]
+
+    def _members_moving(self, entering: list, leaving: list):
+        """The place an area gave an item, or its being a copy did, is not an offset from the
+        slot it gets now: it is taken off (`owner.take_place_off`)."""
+        undos = [undo for h, _ in entering if (undo := take_place_off(h)) is not None]
+
+        def undo() -> None:
+            for one in undos:
+                one()
+
+        return undo
 
     def _check_placement(self) -> None:
         groups = self.__dict__.get("_item_groups") or ()
@@ -219,13 +246,13 @@ class _Container(LayoutOwner):
         keep: list = []
         joining: list = []
         for m in members:
-            if not _relayout.is_one_object(m) or any(m is o for o, _ in keep) or any(m is o for o in joining):
+            if any(m is o for o, _ in keep) or any(m is o for o in joining):
                 continue
             g = next((g for o, g in before if o is m), None)
-            if g is None:
-                joining.append(m)
-            else:
+            if g is not None:  # a member that stays keeps its group, even with one piece left of it
                 keep.append((m, g))
+            elif _relayout.is_one_object(m):
+                joining.append(m)
         for m in joining:  # the whole batch, before anything is made
             self._check_one_owner(m)
         stale = [(o, g) for o, g in before if not any(o is k for k, _ in keep)]
@@ -388,7 +415,12 @@ class _Container(LayoutOwner):
         for member in held(self):  # V3's hook is the one way in to a member, the extent's included
             if measure.flowing(member.node):  # one out of the flow is not measured
                 self._member_read(member)
-        b = self._box(self.node, subject)
+        x0, y0, x1, y1 = self._own_box(self._box(self.node, subject))
+        corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
+        return frame_of(self).map_groups([(corners, (None, None, None))])
+
+    def _own_box(self, b: measure.LayoutBox) -> tuple[float, float, float, float]:
+        """Its solved box `b` in its own coordinates, where its items' boxes are."""
         x0, y0 = b.x0 - b.origin_x, b.y0 - b.origin_y
         x1, y1 = b.x1 - b.origin_x, b.y1 - b.origin_y
         if measure.is_container(owner_of(self)):
@@ -398,8 +430,7 @@ class _Container(LayoutOwner):
             k = measure.uniform_scale(measure.measured_linear(self.node))
             if k is not None:
                 x0, y0, x1, y1 = x0 / k, y0 / k, x1 / k, y1 / k
-        corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
-        return frame_of(self).map_groups([(corners, (None, None, None))])
+        return x0, y0, x1, y1
 
     # -- the author's members (M2) ---------------------------------------------------------
     def layout(self, item=_relayout.OMITTED, /, **members) -> _Container:
@@ -561,6 +592,10 @@ class Flex(_Container):
     `sort`'s key runs once in Python on base values; and a read is the base layout's,
     whatever poses the timeline declares (the timed place is `item.live`'s).
 
+    An item is animated as any object is (`item.animate.scale(1.2)`, `Indicate(item)`), about
+    its own centre. The other items keep their slots: give the room it needs in `gap`, or in
+    a pose played with it (`self.animate.layout(gap=...)`).
+
     A named limit, CSS's own: a text stretched (`align="stretch"`) in a wrapping column
     keeps the height of the lines it was measured on at the column's width when another
     item of its flex line is wider than the column, which leaves a gap below it; give it
@@ -596,5 +631,16 @@ class Grid(_Container):
         given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
         members = _members.container_members("GridContainer", given, "Grid(...)", key or "grid")
         super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
+
+    def area(self, name: str, *, type_scale: float | None = None) -> Area:
+        """The rectangle of one of its `areas`, to place content in (`Area.place`) or to give
+        axes (`within=`), before anything is in the grid or in the scene. It is where the
+        grid stands now, so move the grid first. Its columns and rows are lengths or `fr`
+        shares of a stated `width` and `height`.
+
+        `type_scale` sets how large type is in the area, of the size its author gave it;
+        left out, the first text or equation placed there settles it. Asking again for a name
+        gives the same area while the grid stands where it did."""
+        return page_area(self, name, type_scale)
 
 
