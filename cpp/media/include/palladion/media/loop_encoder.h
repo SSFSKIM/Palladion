@@ -77,7 +77,8 @@ struct LoopEncoderSinkOptions {
     std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
 };
 // The stream starts with a key frame and refers to nothing before it. Null, with the reason in *error, when the encoder
-// serves another sink, an earlier stream of it failed, or ffmpeg cannot be started.
+// serves another sink, NVENC itself failed in an earlier stream (the encoder is then to be made anew), or ffmpeg cannot be
+// started. A job that was stopped, or a file that could not be written, leaves the encoder usable.
 std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncoder>, const LoopEncoderSinkOptions&,
                                                        std::string* error = nullptr);
 
