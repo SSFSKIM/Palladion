@@ -4,7 +4,8 @@
 //   EntriesCostPages   a page made and dropped each frame, a steady loop on a device: the call, the drop, the free the
 //                      reclaim step makes, what a frame that writes the page takes beyond one that writes the frame's
 //                      own memory, and the same for memory the layer keeps for reuse
-// Every figure is host time in microseconds, the median of a row's samples, then its 90th percentile and its largest.
+// Every figure is host time in microseconds, the median of a row's samples, then its 90th and 99th percentiles and its
+// largest.
 #include <gtest/gtest.h>
 #ifdef __linux__
 #include <sched.h>
@@ -38,9 +39,9 @@ struct Row {
   std::string text() {
     if (ns.empty()) return "none";
     std::sort(ns.begin(), ns.end());
-    char b[96];
-    std::snprintf(b, sizeof b, "%.1f (p90 %.1f, max %.1f)", double(ns[ns.size() / 2]) / 1e3,
-                  double(ns[ns.size() * 9 / 10]) / 1e3, double(ns.back()) / 1e3);
+    const auto at = [&](std::size_t percent) { return double(ns[std::min(ns.size() - 1, ns.size() * percent / 100)]) / 1e3; };
+    char b[128];
+    std::snprintf(b, sizeof b, "%.1f (p90 %.1f, p99 %.1f, max %.1f)", at(50), at(90), at(99), double(ns.back()) / 1e3);
     return b;
   }
 };
@@ -218,11 +219,10 @@ void batch_row(const Batch& b) {
 template <class Index>
 void batch_rows() {
   for (const std::uint32_t keys : {350u, 1000u}) {
-    for (const std::uint32_t population : {10'000u, 100'000u}) batch_row<Index>({keys, population, 16, 1});
+    for (const std::uint32_t population : {10'000u, 100'000u})
+      for (const double found : {1.0, 0.5, 0.0}) batch_row<Index>({keys, population, 16, found});
     batch_row<Index>({keys, 100'000, 1, 1});
     batch_row<Index>({keys, 100'000, 40, 1});  // too many pages: one attempt gathers
-    batch_row<Index>({keys, 100'000, 16, 0.5});
-    batch_row<Index>({keys, 100'000, 16, 0});
   }
 }
 TEST(EntriesCostBatch, Map) { batch_rows<entries::MapIndex>(); }
@@ -236,6 +236,7 @@ struct Pages {
   std::uint64_t bytes = 0;  // the largest size; a varying row takes sizes above half of it
   bool varying = false, classes = false;
   std::uint32_t reads = 0;  // pages a frame binds to read (Made::Nothing)
+  std::uint32_t alive = 0;  // pages of 64 KB the device holds beside the frames, made before the first
 };
 
 /// Four sizes a doubling: 1, 1.25, 1.5 and 1.75 times a power of two, so a page wastes at most a fifth.
@@ -352,6 +353,16 @@ void pages_row(gpu::Device& d, const Pages& p, bool reclaims) {
     else frame(p.bytes, read.back(), {}, false);
     if (error.empty()) land(false);
   }
+  std::vector<std::shared_ptr<gpu::Product>> alive;
+  Row filling;
+  for (std::uint32_t i = 0; i < p.alive && error.empty(); ++i) {
+    const auto t0 = Clock::now();
+    alive.push_back(product(65536));
+    const std::uint64_t ns = entries::ns_since(t0);
+    if (i + 1000 >= p.alive) filling.add(ns);
+    if (!alive.back()->refusal().empty())
+      error = "page " + std::to_string(i + 1) + " kept alive: " + alive.back()->refusal();
+  }
   auto due = Clock::now();
   for (std::uint32_t i = 0; i < kFrames && error.empty(); ++i) {
     while (Clock::now() < due) {}
@@ -396,6 +407,8 @@ void pages_row(gpu::Device& d, const Pages& p, bool reclaims) {
   std::printf("entries-cost pages, %s, %llu KB%s, %s: ", testkit::executor().c_str(),
               (unsigned long long)(p.bytes >> 10), !p.varying ? "" : p.classes ? " varying, in classes" : " varying",
               what);
+  if (p.alive)
+    std::printf("%u more pages alive, each an allocation, the last thousand made %s; ", p.alive, filling.text().c_str());
   if (p.made != Made::Nothing)
     std::printf("made %s, dropped %s, %llu device allocations for %zu made (%zu sizes); ", make.text().c_str(),
                 drop.text().c_str(), (unsigned long long)memory, make.ns.size(), sizes.size());
@@ -455,6 +468,20 @@ TEST(EntriesCostPages, SixteenRead) {
   for (int pass = 0; pass < 2; ++pass) {
     pages_row(*d, {Made::Nothing, 65536}, false);
     pages_row(*d, {Made::Nothing, 1 << 20, false, false, 16}, false);
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// How many pages may exist: each is a device allocation of its own, so a store of small pages holds many.
+TEST(EntriesCostPages, ManyAlive) {
+  gpu::DeviceOptions o = page_options(true);
+  o.budgets.derived = std::uint64_t(2) << 30;
+  PLD_GRAPH_OPEN(d, o);
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  for (const std::uint32_t n : {0u, 1000u, 4000u, 8000u, 16000u}) {
+    pages_row(*d, {Made::Page, 1 << 20, false, false, 0, n}, false);
+    if (HasFatalFailure()) break;
+    while (d->outstanding().pendingFrees) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
