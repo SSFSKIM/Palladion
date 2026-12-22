@@ -594,11 +594,12 @@ class Scene:
             setattr(self, name, v)
 
     # -- output ------------------------------------------------------------------
-    def to_wire(self) -> bytes:
-        """The wire container for `pld-ir`."""
+    def to_wire(self, *, at=None) -> bytes:
+        """The wire container for `pld-ir`. `at`: seconds (a `Fraction`), for the wire of the frame on
+        screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self).emit()
+        return _Emitter(self).emit(at)
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
@@ -793,6 +794,7 @@ WRITTEN_CHECKS: list = []
 class _Emitter:
     def __init__(self, scene: Scene):
         self.s = scene
+        self.only = None  # what one frame needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
         self.b.ForceDefaults(True)
         # The compiled writer's own way with a property of numbers, None for any other: what `property` does
@@ -1350,23 +1352,30 @@ class _Emitter:
         return table[id(p.target)]
 
     # -- the package ---------------------------------------------------------------
-    def emit(self) -> bytes:
+    def emit(self, at=None) -> bytes:
         """The wire: the one place one is written. Every check of `WIRE_CHECKS` passes over
         the scene first, and every check of `WRITTEN_CHECKS` over the bytes written before
         they are returned. What a `WIRE_CHECKS` check returns only disarms what it armed: it
-        is called once the wire is written or not, each one whatever another raises."""
+        is called once the wire is written or not, each one whatever another raises. The wire
+        of the frame `at` alone leaves the checks of its bytes, which only refuse, to the whole
+        scene's."""
         with contextlib.ExitStack() as stack:
             for check in WIRE_CHECKS:
                 done = check(self.s)
                 if done is not None:
                     stack.callback(done)
+            if at is not None:
+                from .reach import of_frame
+
+                self.only = of_frame(self.s, at)
+                return self._emit()
             wire = self._emit()
             for check in WRITTEN_CHECKS:
                 check(self.s, wire, self.node_index)
             return wire
 
     def _emit(self) -> bytes:
-        s, b = self.s, self.b
+        s, b, only = self.s, self.b, self.only
         stack = [(s.root, -1)]
         order: list[tuple[N.Node, int]] = []
         while stack:  # preorder: parents before children, children in order
@@ -1374,13 +1383,13 @@ class _Emitter:
             self.node_index[id(n)] = len(order)
             idx = len(order)
             order.append((n, parent))
-            stack.extend((c, idx) for c in reversed(n.children))
+            stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
         self.nodes = [n for n, _ in order]
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
         for n, _ in order:
-            for c in n._clips:
+            for c in n._clips if only is None else only.written(n):
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         self.tracks = tracks
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
@@ -1408,7 +1417,7 @@ class _Emitter:
         self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
                            if c.kind == "step"}
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
-        pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
+        pose_offsets = [self.layout_pose(p) for p in (s._layout_poses if only is None else only.poses())]
 
         timing = self.timing()
         cue_offsets = []

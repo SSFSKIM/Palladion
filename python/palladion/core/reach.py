@@ -1,5 +1,6 @@
-"""What one frame of a scene needs of it: a walk over the core's nodes and clips, for a compile
-that writes no more than that (`timeline/oneframe.py`).
+"""What one frame of a scene needs of it: a walk over the core's nodes and clips, for a wire of no
+more than that: `Scene.to_wire(at=...)` of a core scene (`of_frame`), and the timeline's compile
+(`timeline/oneframe.py`).
 
 It follows the evaluator's own rule for what gives a value at an instant (`ClipIndex`,
 cpp/eval/include/palladion/eval/captures.h), backwards from what shows at the frame: of a
@@ -14,7 +15,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Callable
 
-from palladion.expr import Expr, Op
+from palladion.expr import Expr, Graph, Op
 
 from . import nodes as N
 from . import timing as T
@@ -50,6 +51,19 @@ def interval_frames(core, solved: Callable) -> tuple[dict, int]:
     return {id(iv): x for iv, x in zip(core._intervals, got.intervals, strict=True)}, got.frames
 
 
+def of_frame(core, at) -> Reached:
+    """What the frame on screen at `at` seconds (a `Fraction`) needs of a scene as it stands."""
+    from palladion.timeline.solve import solved_frames  # the build's own: only where the sums do not say
+
+    frames, end = interval_frames(core, solved_frames)
+    reached = Reached(core, frames, min(int(at * core.frame_rate), end - 1))
+    reached.shown()
+    if core._view_group is not None:  # the camera's group: whether it moves is read from its clips
+        reached.need(core._view_group, ALL)
+    reached.run()
+    return reached
+
+
 def _exprs(*values) -> list:
     out, stack = [], list(values)
     while stack:
@@ -77,7 +91,7 @@ class Reached:
         self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
-        self._held: list = []  # expressions asked, kept alive for their ids
+        self._walked: dict[tuple, Graph] = {}  # (an instant, a capture's) -> the expressions followed there
         self._todo: list = []
         self._starts: list = []  # clips that start from what their property was, still to follow
         self._poses: dict[int, list] = {}
@@ -127,10 +141,21 @@ class Reached:
         stack = list(roots)
         while stack:
             n = stack.pop()
-            n.children = [c for c in n.children if id(c) in self.nodes]
-            n._clips = [self._written(c) for c in n._clips if id(c) in self.clips]
+            n.children, n._clips = self.children(n), self.written(n)
             stack.extend(n.children)
-        self.core._layout_poses = [p for p in self.core._layout_poses if id(p.container) in self.nodes]
+        self.core._layout_poses = self.poses()
+
+    def children(self, n: N.Node) -> list:
+        """The children of `n` that are needed."""
+        return [c for c in n.children if id(c) in self.nodes]
+
+    def written(self, n: N.Node) -> list:
+        """The clips of `n` that are needed, as the wire writes them."""
+        return [self._written(c) for c in n._clips if id(c) in self.clips]
+
+    def poses(self) -> list:
+        """The layout poses of the containers that are needed."""
+        return [p for p in self.core._layout_poses if id(p.container) in self.nodes]
 
     def _written(self, clip: N.Clip) -> N.Clip:
         """What the wire writes of a needed clip."""
@@ -188,18 +213,18 @@ class Reached:
 
     def _read(self, exprs, t: int, captured: int) -> None:
         """What `exprs` read at frame `t`, and at `captured` what they capture."""
-        self._held.extend(exprs)
-        stack = list(exprs)
-        while stack:
-            e = stack.pop()
-            key = id(e), t, captured, None
-            if key in self._done:
-                continue
-            self._done.add(key)
-            stack.extend(e.args)
-            if e.op != Op.Read:
-                continue
-            r = e.owner
+        varying = [e for e in exprs if e.has_time]  # as a read does
+        if not varying:
+            return
+        walked = self._walked.get((t, captured))
+        if walked is None:
+            walked = self._walked[t, captured] = Graph()
+        met = len(walked.reads)
+        for e in varying:
+            walked.index(e)
+        if len(walked.reads) == met:
+            return
+        for r in walked.reads[met:]:
             at = captured if r.captured else t
             self.targets.append(r)
             box = r.channel.endswith("_box")

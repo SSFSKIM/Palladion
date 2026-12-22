@@ -1,0 +1,188 @@
+"""`Scene.to_wire(at=...)`: one frame's own wire draws what the whole scene's does then, by
+`frame_key`, a hash of the values drawn, over scenes made at random of what a core scene can hold."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import subprocess
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from palladion.core import nodes as N
+from palladion.core import Scene
+from palladion.expr import sin, time
+
+ROOT = Path(__file__).resolve().parents[4]
+PLD_IR = Path(os.environ.get("PALLADION_PLD_IR") or ROOT / "build/release/cpp/ir/pld-ir")
+SIZES = {"translation": 3, "scale": 3, "opacity": 1, "fill_color": 3, "stroke_width": 1, "trim_end": 1, "visible": 1}
+
+
+def scene(seed: int) -> Scene:
+    r = random.Random(seed)
+    s = Scene(fps=10)
+    beats = [s.beat(r.randrange(1, 9) / 10) for _ in range(r.randrange(2, 7))]
+    if r.random() < .3:  # its lengths are the solver's
+        beats.append(s.beat(.5, min=.2, max=.9))
+    inner = s.par(*beats[:2]) if r.random() < .3 else None
+    s.timeline = s.seq(*([inner] if inner else beats[:2]), *beats[2:])
+    nodes: list[N.Node] = []  # each reads the ones before it alone, and a box that was read gets no more children
+    boxed: list[N.Node] = []
+    world = [False]  # whether one reads world coordinates, which a view group would change
+
+    def number(reads: str = "now"):  # or "captured" too, or "none"
+        x, k = r.randrange(1, 9) / 10, r.random()
+        if k < .4:
+            return x
+        if k < .5:
+            return x + sin(time() * x) / 9
+        n = r.choice(nodes) if nodes and reads != "none" else None
+        captured = reads == "captured" and r.random() < .5
+        if n is None:
+            return x
+        if k < .9:
+            prop = r.choice([c.prop for c in n._clips if c.prop.components] or [N.Node.opacity])
+            return x + n.read(prop.name, r.randrange(prop.components), captured=captured) / 7
+        world[0] = True
+        if k < .95 or n in above:
+            return x + n.read_world(12, captured=captured) / 5
+        boxed.append(n)
+        return x + n.read_box("points", r.randrange(2), captured=captured) / 5
+
+    def values(prop: str, reads: str = "now") -> tuple:
+        if prop == "visible":
+            return (float(r.random() < .5),)
+        return tuple(number(reads) for _ in range(SIZES[prop]))
+
+    def animate(n: N.Node) -> None:
+        shape = isinstance(n, N._Path2D)
+        for prop in r.sample([p for p in SIZES if shape or p in ("translation", "scale", "opacity", "visible")], r.randrange(4)):
+            of = r.choice(["mixed", "mixed", "mixed", "step", "spring"])
+            for beat in sorted(r.sample(range(len(beats)), r.randrange(1, len(beats)))):
+                during, release = beats[beat], r.random() < .2
+                if prop == "visible" or of == "mixed":
+                    kind = "tween" if prop == "visible" else r.choice(["tween", "from", "progress", "follow", "additive"])
+                    start = values(prop) if kind == "tween" else None
+                    if kind in ("tween", "from", "additive"):
+                        n.tween(prop, start=start, to=values(prop), during=during, release=release, additive=kind == "additive",
+                                rate=r.choice([None, lambda p: p * p]))
+                    elif kind == "progress":
+                        to = values(prop, "captured")
+                        n.progress(prop, lambda p, *now: tuple(a + p * (b - a) for a, b in zip(now, to)), during=during, release=release)
+                    else:
+                        to = values(prop)
+                        n.follow(prop, lambda t: tuple(x + t / 9 for x in to), during=during, release=release)
+                elif of == "step":
+                    to = values(prop, "captured")
+                    n.step(prop, lambda st: tuple(v + (x - v) * st.dt for v, x in zip(st.value, to)), during=during, release=release)
+                else:
+                    n.spring(prop, target=values(prop, "none"), during=during, stiffness=40., damping=6., release=release)
+        if isinstance(n, N.Path) and r.random() < .3:
+            n.warp(lambda p, x, y: (x * (1 + p), y + p * x), during=r.choice(beats))
+
+    for i in range(r.randrange(2, 9)):
+        parent = r.choice([None, None, *(n for n in nodes if isinstance(n, N.Group) and n not in boxed)])
+        above = [parent] if parent is None or parent.parent is None else [parent, parent.parent, parent.parent.parent]
+        kind, square = r.choice(["path", "path", "path", "drawn", "group", "curve", "morph", "trail"]), [0, 1, 1, 4]
+        paths = [n for n in nodes if isinstance(n, N.Path)]
+        key = {"key": f"n{i}"} if r.random() < .5 else {}
+        if kind == "drawn":
+            n = N.ExprPath(square, [(number(), number()) for _ in range(3)], **key)
+        elif kind == "group":
+            n = N.Group(**key)
+        elif kind == "curve":
+            a = number()
+            n = N.ParametricCurve(lambda t: (t, a * sin(3 * t)), (-1., 1.), **key)
+        elif kind == "morph" and len(paths) > 1:
+            n = N.Morph(*r.sample(paths, 2), during=r.choice(beats), **key)
+            n.tween("morph_progress", start=0., to=1., during=n.during)
+        elif kind == "trail":
+            holder = N.Tracker()
+            n = N.StepTrail(holder, holder, keep=r.choice([0, 5]))
+            holder.step("value", lambda st: (st.value[0] + st.dt, sin(3 * st.elapsed)), during=r.choice(beats))
+        else:
+            n = N.Path(square, [(r.random() - .5, r.random() - .5) for _ in range(3)], **key)
+        if not isinstance(n, N.Group):
+            n.fill_opacity, n.stroke_width = (r.random(), .05) if kind != "trail" else (0., .05)
+        for prop in r.sample(["translation", "opacity", "scale", "visible"], r.randrange(4)):
+            setattr(n, prop, values(prop))
+        (s if parent is None else parent).add(n)
+        if kind != "trail":
+            animate(n)
+        nodes.append(n)
+    view = next((n for n in nodes if isinstance(n, N.Group) and n.parent is s.root), None)
+    if view is not None and not world[0]:
+        s.view_group = view
+        view.add(plane := N.LatticeLines(step=(.5, .5), first=(-4, -4), last=(4, 4), domain_min=(-4, -4), domain_max=(4, 4),
+                                         follows_view=r.random() < .5, ratios=(2, 5)))
+        plane.stroke_width = .02
+    return s
+
+
+def keys(wire: bytes, folder: Path, *frames: str) -> list[str] | str:
+    """The frame keys of `wire`'s package, or why it was refused."""
+    (folder / "s.wire").write_bytes(wire)
+    p = subprocess.run([str(PLD_IR), "build", str(folder / "s.wire"), "-o", str(folder / "s.pldn")], capture_output=True, text=True)
+    if p.returncode:
+        return p.stdout + p.stderr
+    p = subprocess.run([str(PLD_IR), "keys", str(folder / "s.pldn"), *frames], capture_output=True, text=True)
+    return [json.loads(line)["frame_key"] for line in p.stdout.splitlines()] if p.returncode == 0 else p.stderr
+
+
+def wrong(s: Scene, folder: Path, some: int | None = None) -> list | str:
+    """The frames of `s` whose own wire has another key, all or six chosen by `some`, or why the scene is refused."""
+    whole = s.to_wire()
+    want = keys(whole, folder)
+    if isinstance(want, str):
+        return want
+    frames = range(len(want)) if some is None else random.Random(some).sample(range(len(want)), min(6, len(want)))
+    out = []
+    for f in frames:
+        got = keys(s.to_wire(at=Fraction(f, 10)), folder, "--frames", f"{f}:{f + 1}")
+        if got != [want[f]]:
+            out.append((f, got))
+    assert s.to_wire() == whole
+    return out
+
+
+pytestmark = pytest.mark.skipif(not PLD_IR.exists(), reason="no pld-ir built")
+
+
+# Among the later ones are scenes that a walk without a morph's two ends, or without what a change starts from, gets wrong.
+@pytest.mark.parametrize("seed", [*range(30), 47, 100, 127, 611])
+def test_a_frame_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
+    got = wrong(scene(seed), tmp_path, seed)
+    assert isinstance(got, str) or got == []
+
+
+def _captured(s, first, second, third, a, b) -> None:
+    """What a clip took at its start, from a change that another has since replaced."""
+    a.tween("opacity", start=1., to=.3, during=first)
+    b.progress("translation", lambda p, x, y, z: (x + p * a.read("opacity", captured=True), y, z),
+               during=s.timeline.children[1])
+    a.tween("opacity", start=.9, to=1., during=third)
+
+
+def _hidden(s, first, second, third, a, b) -> None:
+    """What is off the screen is read all the same, from its own place in the tree."""
+    group = N.Group()
+    s.add(group)
+    group.add(dot := N.Path([0, 1], [(0., 0.), (1., 0.)]))
+    group.visible = False
+    group.tween("translation", start=(0., 0., 0.), to=(1., 2., 0.), during=first)
+    dot.tween("scale", to=(3., 3., 1.), during=second)
+    b.translation = (group.read_box("points", 3), 0., 0.)
+
+
+@pytest.mark.parametrize("made", [_captured, _hidden])
+def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
+    s = Scene(fps=10)
+    beats = [s.beat(.4) for _ in range(3)]
+    s.timeline = s.seq(beats[0], s.seq(*beats[1:]))
+    pair = [N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]) for _ in range(2)]
+    s.add(*pair)
+    made(s, *beats, *pair)
+    assert wrong(s, tmp_path) == []
