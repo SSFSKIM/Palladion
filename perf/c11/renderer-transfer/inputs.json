@@ -1,0 +1,153 @@
+{
+ "tuning": {
+  "linearity_native": {
+   "frames": 2394,
+   "runs": 1266,
+   "package": "7a4f3aa49f05d18e9ab2fad77246b3c19d486cc8a12746360fd42ef682e164fe",
+   "failure": null,
+   "streams": 1
+  },
+  "recap_native": {
+   "frames": 1439,
+   "runs": 776,
+   "package": "bb3f16fdbd0a96a870a1d427f2b1c8ed0ec0fa361f5693548cc77af6b9dcdc3e",
+   "failure": null,
+   "streams": 1
+  },
+  "projectile_native": {
+   "frames": 3025,
+   "runs": 2151,
+   "package": "05d49515548cbae036c71a8fca0e3733a60f7871a545d5ab54fdfcc283025bea",
+   "failure": null,
+   "streams": 1
+  },
+  "illustration": {
+   "frames": 360,
+   "runs": 286,
+   "package": "0ef06f0c24746a556cbb550254a83ace6da5d3e0339e28c3c9482ccd9752c9c4",
+   "failure": null,
+   "streams": 1
+  }
+ },
+ "untouched": {
+  "vertex_form": {
+   "frames": 522,
+   "runs": 487,
+   "package": "54b1074d8ef1d0f432e85c96aa330ea59c6ec578eb44a0796220d8cfa7a9ab10",
+   "failure": null,
+   "streams": 1
+  },
+  "camera_pixels": {
+   "frames": 180,
+   "runs": 151,
+   "package": "5863c35c82ab5acd3e53bd15bb262278c5b49545d974b16865af0db71faca356",
+   "failure": null,
+   "streams": 1
+  },
+  "circle_area": {
+   "frames": 331,
+   "runs": 91,
+   "package": "1c9cb34ea18f6f8d94b3c0be3eba22dbab136966a873ef9cb3f9fed6f776fde6",
+   "failure": null,
+   "streams": 1
+  },
+  "physics": {
+   "frames": 1110,
+   "runs": 1103,
+   "package": "4b9968b876a39546eb726136e64098c15c31ef7c66b1519723e62a54d870d33e",
+   "failure": null,
+   "streams": 1
+  },
+  "gears": {
+   "frames": 1606,
+   "runs": 1389,
+   "package": "8acdc497e9f471ad33ed0afc91b4f181cc933c07c12482f3569f1d06b495c047",
+   "failure": null,
+   "streams": 1
+  },
+  "worked": {
+   "frames": 1800,
+   "runs": 925,
+   "package": "38869ddddb9b32d5f19308d82736df966d0efa92d0467c3a55a122f4e1d92cfa",
+   "failure": null,
+   "streams": 1
+  },
+  "four_shapes": {
+   "frames": 1584,
+   "runs": 833,
+   "package": "ac946d0138e5527c0116ee8d864511806bfa979a71fbc811227c39c728f7c9c1",
+   "failure": null,
+   "streams": 1
+  },
+  "flask": {
+   "frames": 1520,
+   "runs": 1517,
+   "package": "5dcee7fb5824d399d323e3fa3492c451ace0f7108d650442cdbe947e8ff32fd5",
+   "failure": null,
+   "streams": 1
+  },
+  "impulse": {
+   "frames": 2722,
+   "runs": 939,
+   "package": "84c686cfa4f5e58ea3beb13be9b711720ca53b74b839586a86df306c3fd4b693",
+   "failure": null,
+   "streams": 1
+  },
+  "squeeze": {
+   "frames": 1933,
+   "runs": 1880,
+   "package": "aeb13adbcb108c61a247c649b6e6ee1fe1ea8b9a02fdc52802196c00e054a706",
+   "failure": null,
+   "streams": 1
+  },
+  "thin_film": {
+   "frames": 1207,
+   "runs": 695,
+   "package": "feee2f619c517271072f07d1159be3d610719fb8c0c62a62fa9cc2d258d8520c",
+   "failure": null,
+   "streams": 1
+  },
+  "area_scale_native": {
+   "frames": 625,
+   "runs": 352,
+   "package": "3b2c71a4fc9a14a3bbcee490601d2d22328092d97e93ce1e370209592c0622ce",
+   "failure": null,
+   "streams": 1
+  },
+  "row_swap_native": {
+   "frames": 1412,
+   "runs": 685,
+   "package": "42f3677c91b89edf6be1673245f2ae14921ca10ba1a5da065bde29352da68e58",
+   "failure": null,
+   "streams": 1
+  },
+  "standing_wave_native": {
+   "frames": 1518,
+   "runs": 1414,
+   "package": "5a3114c472236061cb8029a7ef6a4d139ec25f1397e472f784a06e86f8da2193",
+   "failure": null,
+   "streams": 1
+  },
+  "mvt_native": {
+   "frames": 2115,
+   "runs": 1766,
+   "package": "c65f42b82e76545177743b5f30d4b986d83e634279270cd90c229d4cb7c878a7",
+   "failure": null,
+   "streams": 1
+  },
+  "tangent_native": {
+   "frames": 2400,
+   "runs": 788,
+   "package": "ed3cc8fe1ba1ca14db10eeec742778c1663722a49262fe31b66b4a879353c5e9",
+   "failure": null,
+   "streams": 1
+  },
+  "tetrahedron_native": {
+   "frames": 872,
+   "runs": 819,
+   "package": "981b42ac761cfa9202c763155530276e7d8984e0abcc24e9be22d75337830506",
+   "failure": null,
+   "streams": 1
+  }
+ }
+}
