@@ -84,15 +84,21 @@ struct Elements {
     return t ? t->string_view() : std::string_view("element");
   }
 
+  // What a text says, as its source has it. Empty for a live number, whose source holds every digit
+  // it may show, and for what is no text.
+  std::string words(std::uint32_t i) const {
+    for (std::uint32_t g : children[i])
+      if (const auto* glyph = nodes[g]->kind_as_Glyph(); glyph && glyph->alternates() && glyph->alternates()->size()) return "";
+    if (const auto* t = nodes[i]->kind_as_Text(); t && t->source()) return t->source()->str();
+    if (const auto* e = nodes[i]->kind_as_Equation(); e && e->source()) return e->source()->str();
+    return "";
+  }
+
   // `MathTex "x^2 + 1" (key equation)`: a script makes its labels in a helper, so the line alone
   // does not say which one.
   std::string name(std::uint32_t i) const {
     std::string out(type_of(std::int32_t(i)));
-    std::string words;
-    if (const auto* t = nodes[i]->kind_as_Text(); t && t->source()) words = t->source()->str();
-    if (const auto* e = nodes[i]->kind_as_Equation(); e && e->source()) words = e->source()->str();
-    for (std::uint32_t g : children[i])  // a live number's source holds every digit it may show
-      if (const auto* glyph = nodes[g]->kind_as_Glyph(); glyph && glyph->alternates() && glyph->alternates()->size()) words.clear();
+    std::string words = this->words(i);
     std::replace(words.begin(), words.end(), '\n', ' ');
     constexpr std::size_t kWords = 48;
     if (words.size() > kWords) {

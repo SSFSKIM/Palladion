@@ -10,7 +10,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
+#include <span>
+#include <string_view>
 #include <thread>
 
 namespace palladion::media {
@@ -88,6 +91,20 @@ struct Temporary {
     Temporary& operator=(const Temporary&) = delete;
 };
 
+// Runs ffmpeg with `bytes` on its standard input.
+bool feed(const std::string& ffmpeg, const std::vector<std::string>& args, std::span<const uint8_t> bytes,
+          std::string* error) {
+    std::string why;
+    std::unique_ptr<ChildProcess> child = ChildProcess::start(ffmpeg, args, &why);
+    if (!child) return fail(error, "ffmpeg cannot be started: " + why);
+    constexpr size_t kStep = size_t(1) << 20;
+    for (size_t i = 0; i < bytes.size(); i += kStep) {
+        const auto part = bytes.subspan(i, std::min(kStep, bytes.size() - i));
+        if (!child->write({part.begin(), part.end()})) break;  // close() says why
+    }
+    return child->close() || fail(error, "encoding the sound failed: " + child->diagnostics());
+}
+
 // The codec, the picture size and the codec parameters of a chunk's video, as one line: a joined file states them once,
 // so chunks that differ in any would decode wrongly with no error.
 RunResult parametersOf(const std::string& ffprobe, const std::string& file) {
@@ -95,7 +112,44 @@ RunResult parametersOf(const std::string& ffprobe, const std::string& file) {
                          "stream=codec_name,width,height,pix_fmt,extradata_hash", "-of", "csv=p=0", "file:" + file});
 }
 
+// The same of an elementary stream, whose parameter sets come before its first picture: no process per chunk. Only the
+// parameter sets: what an encoder puts beside them (VideoToolbox a supplemental message) may differ from chunk to chunk.
+// Empty when the file does not open with them.
+std::string parameterSetsOf(const std::string& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::string b(4096, '\0');
+    in.read(b.data(), std::streamsize(b.size()));
+    b.resize(size_t(in.gcount()));
+    static constexpr char kStart[] = "\0\0\1";
+    std::string sets;
+    int seen = 0;
+    for (size_t at = b.find(kStart, 0, 3); at != std::string::npos && at + 3 < b.size();) {
+        const int type = (static_cast<unsigned char>(b[at + 3]) >> 1) & 63;
+        if (type < 32) return seen == 7 ? sets : std::string();  // a picture
+        const size_t next = b.find(kStart, at + 3, 3);
+        if (type <= 34 && next != std::string::npos) {  // a VPS, SPS or PPS
+            seen |= 1 << (type - 32);
+            // A start code may be one zero byte longer: it is the next unit's, not this one's.
+            sets.append(b, at, (b[next - 1] == 0 ? next - 1 : next) - at);
+        }
+        at = next;
+    }
+    return {};
+}
+
 bool sameParameters(const AssemblyRequest& q, bool* hevc, std::string* error) {
+    if (fs::path(q.chunks[0]).extension() == ".hevc") {
+        const std::string first = parameterSetsOf(q.chunks[0]);
+        for (const std::string& c : q.chunks) {
+            const std::string p = parameterSetsOf(c);
+            if (p.empty()) return fail(error, "chunk " + c + " cannot be read: it does not open with HEVC parameter sets");
+            if (p != first)
+                return fail(error, "chunk " + c + " was encoded with other parameters than " + q.chunks[0] +
+                                       ", so they cannot be joined without encoding again");
+        }
+        *hevc = true;
+        return true;
+    }
     std::vector<RunResult> r(q.chunks.size());
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
@@ -115,7 +169,7 @@ bool sameParameters(const AssemblyRequest& q, bool* hevc, std::string* error) {
     return true;
 }
 
-// Reads back what was written: every frame at n / rate, and the sound as long as the mix.
+// Reads back what was written: every frame at n / rate, and the sound as long as it was mixed.
 bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std::string* error) {
     const RunResult v = run(q.ffprobe, {"-v", "error", "-select_streams", "v:0", "-show_entries",
                                         "packet=pts_time,duration_time", "-of", "csv=p=0", "file:" + file});
@@ -140,7 +194,7 @@ bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std
     if (std::fabs(last - double(n) * q.rate.den / q.rate.num) > 2 * tolerance)
         return fail(error, "the assembled file's picture ends at " + std::to_string(last) + " s, not at " +
                                std::to_string(double(n) * q.rate.den / q.rate.num));
-    if (!q.audio) return true;
+    if (q.sound.empty()) return true;
     const RunResult a = run(q.ffprobe, {"-v", "error", "-select_streams", "a:0", "-show_entries",
                                         matroska ? "packet=pts_time,duration_time" : "stream=start_time,duration", "-of",
                                         "csv=p=0", "file:" + file});
@@ -160,7 +214,7 @@ bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std
     } else if (std::sscanf(a.out.c_str(), "%lf,%lf", &start, &length) != 2) {
         length = -1;
     }
-    const double want = double(q.audio->frames()) / kMixRate;
+    const double want = double(q.soundSamples) / kMixRate;
     if (a.status != 0 || std::fabs(start) > 0.001 || std::fabs(length - want) > 0.001)
         return fail(error, "the assembled file's sound runs from " + std::to_string(start) + " to " +
                                std::to_string(length) + " s, not from 0 to " + std::to_string(want));
@@ -221,7 +275,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         const std::vector<float> dry = out->samples;
         for (int round = 0;; ++round) {
             out->limitedDb = 20 * std::log10(limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling));
-            out->loudness = measure(out->samples, channels).integrated;
+            out->loudness = measure(out->samples, channels, false).integrated;
             const double short_by = o.loudness - out->loudness;
             if (round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
             gainDb = std::min(gainDb + short_by, o.mostGainDb);
@@ -230,6 +284,139 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     }
     out->gainDb = gainDb;
     return true;
+}
+
+namespace {
+
+// Encodes interleaved `samples` into `output` with the arguments `codec`.
+bool encodeSamples(std::span<const float> samples, uint32_t channels, std::vector<std::string> codec,
+                   const std::string& output, std::string* error, const std::string& ffmpeg) {
+    std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror",
+                                     "-f", "f32le", "-ar", std::to_string(kMixRate), "-ch_layout",
+                                     channels == 1 ? "mono" : "stereo", "-i", "pipe:0"};
+    // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
+    // ffmpeg's own up-mix would take 3 dB off it.
+    if (channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
+    args.insert(args.end(), codec.begin(), codec.end());
+    args.push_back("file:" + output);
+    return feed(ffmpeg, args, {reinterpret_cast<const uint8_t*>(samples.data()), samples.size_bytes()}, error);
+}
+
+// AAC in ADTS, a frame at a time.
+struct Adts {
+    std::string bytes;
+    std::vector<size_t> at;  // where each frame starts, and the end
+
+    size_t frames() const { return at.size() - 1; }
+    std::string_view frame(size_t i) const { return std::string_view(bytes).substr(at[i], at[i + 1] - at[i]); }
+    bool read(const std::string& file) {
+        std::ifstream in(file, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+        at = {0};
+        while (at.back() < bytes.size()) {
+            const size_t p = at.back();
+            if (bytes.size() - p < 9) return false;
+            const auto b = [&](size_t i) { return size_t(static_cast<unsigned char>(bytes[p + i])); };
+            const size_t length = (b(3) & 3) << 11 | b(4) << 3 | b(5) >> 5;
+            if (b(0) != 0xff || (b(1) & 0xf7) != 0xf1 || length < 9 || p + length > bytes.size()) return false;
+            at.push_back(p + length);
+        }
+        return frames() > 0;
+    }
+    // The transform windows of frame i, or -1 when it does not open with a pair of channels sharing one (two channels
+    // with windows of their own state the second's deep inside the frame).
+    int windows(size_t i) const {
+        const unsigned a = static_cast<unsigned char>(bytes[at[i] + 7]), b = static_cast<unsigned char>(bytes[at[i] + 8]);
+        if (a >> 5 != 1 || !(a & 1)) return -1;  // channel_pair_element, common_window
+        return int(b >> 4 & 7);                  // window_sequence and window_shape
+    }
+};
+
+// ffmpeg's AAC encoder runs at some forty times real time on one core, so a long mix is encoded as pieces side by side
+// and their packets joined. Packet k holds the transform of samples (k-1) x 1024 to (k+1) x 1024 and nothing of other
+// packets, so on one grid of 1024 samples the packets of two encodes are interchangeable, given that the windows of the
+// two that meet are those each encode had beside it: the aliasing of their shared half cancels as inside one encode.
+// Neighbouring pieces therefore overlap, and the join is where both chose the same windows. The pieces depend on the
+// length alone, never on the machine. False with no error when some pair has no such place.
+constexpr int64_t kPacket = 1024, kPiece = 20 * int64_t(kMixRate) / kPacket, kOverlap = 32;
+
+bool encodePieces(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
+    const int64_t n = int64_t(m.frames());
+    const size_t pieces = size_t(std::max<int64_t>(1, n / kPacket / kPiece));  // the last is up to twice as long
+    if (pieces < 2) return false;
+    const auto from = [&](size_t i) { return i == 0 ? 0 : int64_t(i) * kPiece - kOverlap; };  // in packets
+    std::vector<Adts> aac(pieces);
+    std::vector<std::string> errors(pieces);
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t i; (i = next++) < pieces;) {
+            const int64_t a = from(i) * kPacket;
+            const int64_t b = i + 1 == pieces ? n : (int64_t(i + 1) * kPiece + kOverlap) * kPacket;
+            const Temporary file(output, ".aac");
+            if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(std::min(b, n) - a) * m.channels),
+                               m.channels, {"-c:a", "aac", "-b:a", "192k", "-f", "adts"}, file.path.string(), &errors[i],
+                               ffmpeg))
+                continue;
+            // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
+            const int64_t packets = (std::min(b, n) - a + kPacket - 1) / kPacket + 1;
+            if (!aac[i].read(file.path.string()) || int64_t(aac[i].frames()) != packets)
+                errors[i] = "ffmpeg wrote " + std::to_string(aac[i].at.empty() ? 0 : aac[i].frames()) +
+                            " packets of a piece of the sound in place of " + std::to_string(packets);
+        }
+    };
+    std::vector<std::thread> threads;
+    for (size_t t = std::min<size_t>({16, pieces, std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
+        threads.emplace_back(work);
+    work();
+    for (std::thread& t : threads) t.join();
+    for (const std::string& e : errors)
+        if (!e.empty()) return fail(error, e);
+
+    std::string joined;
+    int64_t begin = 0;  // of piece i, in the track's packets
+    for (size_t i = 0; i < pieces; ++i) {
+        const Adts& a = aac[i];
+        int64_t end = from(i) + int64_t(a.frames());
+        if (i + 1 < pieces) {
+            // A few packets in from both ends of the overlap: an encoder's choices settle after its start, and look
+            // ahead of its end.
+            const Adts& b = aac[i + 1];
+            const int64_t middle = int64_t(i + 1) * kPiece;
+            const auto same = [&](int64_t k) {
+                const int w = a.windows(size_t(k - from(i)));
+                return w >= 0 && w == b.windows(size_t(k - from(i + 1)));
+            };
+            end = 0;
+            for (int64_t d = 0; d < kOverlap - 8 && !end; ++d)
+                for (const int64_t k : {middle + d, middle - d})
+                    if (same(k - 1) && same(k)) end = k;
+            if (!end) return false;
+        }
+        for (int64_t k = begin; k < end; ++k) joined += a.frame(size_t(k - from(i)));
+        begin = end;
+    }
+    // The first packet's first half is before the track, and the last ends with it: what one encode's file states.
+    const auto clock = [](const std::string& samples) { return "round((" + samples + ")/48000/TB)"; };
+    const std::string at = clock("N*1024-1024"), rest = std::to_string(n + kPacket - (begin - 1) * kPacket);
+    return feed(ffmpeg,
+                {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror", "-f", "aac", "-i", "pipe:0", "-c:a",
+                 "copy", "-bsf:a",
+                 "setts=pts='" + at + "':dts='" + at + "':duration='" +
+                     clock("if(eq(N," + std::to_string(begin - 1) + ")," + rest + ",1024)") + "'",
+                 "-f", "mp4", "file:" + output},
+                {reinterpret_cast<const uint8_t*>(joined.data()), joined.size()}, error);
+}
+
+}  // namespace
+
+bool encodeSound(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
+    if (fs::path(output).extension() == ".mka")
+        return encodeSamples(m.samples, m.channels, {"-c:a", "flac", "-sample_fmt", "s32", "-f", "matroska"}, output,
+                             error, ffmpeg);
+    std::string why;
+    if (encodePieces(m, output, &why, ffmpeg)) return true;
+    if (!why.empty()) return fail(error, why);
+    return encodeSamples(m.samples, m.channels, {"-c:a", "aac", "-b:a", "192k", "-f", "mp4"}, output, error, ffmpeg);
 }
 
 bool assemble(const AssemblyRequest& q, std::string* error) {
@@ -255,28 +442,22 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
     }
     std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror",
                                      "-f", "concat", "-safe", "0", "-i", list.path.string()};
-    if (q.audio)
-        args.insert(args.end(), {"-f", "f32le", "-ar", std::to_string(kMixRate), "-ch_layout",
-                                 q.audio->channels == 1 ? "mono" : "stereo", "-i", "pipe:0"});
+    if (!q.sound.empty()) args.insert(args.end(), {"-i", "file:" + q.sound});
     // Packet n's time from its index alone, in whatever clock the chunks' container gave the stream: the chunks' own
     // lengths, rounded in Matroska, never add up. It holds because no chunk reorders frames.
     const auto at = [&](const std::string& n) {
         return "round(" + n + "*" + std::to_string(q.rate.den) + "/" + std::to_string(q.rate.num) + "/TB)";
     };
     args.insert(args.end(), {"-map", "0:v:0", "-c:v", "copy", "-bsf:v", "setts=pts='" + at("N") + "':dts='" + at("N") +
-                                                                            "':duration='" + at("(N+1)") + "-" + at("N") + "'"});
-    if (q.audio) {
-        args.insert(args.end(), {"-map", "1:a:0"});
-        // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
-        // ffmpeg's own up-mix would take 3 dB off it.
-        if (q.audio->channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
-        if (matroska) args.insert(args.end(), {"-c:a", "flac", "-sample_fmt", "s32"});
-        else args.insert(args.end(), {"-c:a", "aac", "-b:a", "192k"});
-    }
+                                                                            "':duration='" + at("(N+1)") + "-" + at("N") + "'" +
+                                                                            (hevc ? "," + hevcMetadataFilter() : "")});
+    if (hevc)
+        for (const std::string& a : ffmpegTagArgs()) args.push_back(a);
+    if (!q.sound.empty()) args.insert(args.end(), {"-map", "1:a:0", "-c:a", "copy"});
     if (matroska) {
         args.insert(args.end(), {"-f", "matroska"});
     } else {
-        // 'hvc1': the parameter sets once, in the header, the form Apple's players take. The colour tags are the chunks'.
+        // 'hvc1': the parameter sets once, in the header, the form Apple's players take.
         if (hevc) args.insert(args.end(), {"-tag:v:0", "hvc1"});
         args.insert(args.end(), {"-video_track_timescale", std::to_string(q.rate.num), "-movflags", "+faststart", "-f",
                                  "mp4"});
@@ -286,12 +467,6 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
     std::string why;
     std::unique_ptr<ChildProcess> child = ChildProcess::start(q.ffmpeg, args, &why);
     if (!child) return fail(error, "ffmpeg cannot be started: " + why);
-    if (q.audio) {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(q.audio->samples.data());
-        const size_t size = q.audio->samples.size() * sizeof(float), step = size_t(1) << 20;
-        for (size_t i = 0; i < size; i += step)
-            if (!child->write({bytes + i, bytes + std::min(size, i + step)})) break;  // close() says why
-    }
     if (!child->close()) return fail(error, "joining the video failed: " + child->diagnostics());
     if (!check(q, file.path.string(), matroska, error)) return false;
     std::error_code ec;
