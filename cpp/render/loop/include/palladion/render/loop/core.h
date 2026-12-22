@@ -257,7 +257,7 @@ enum class Mutation : std::uint8_t {
   SupersededLosesTurn,       // the winner's superseded walk starts again without the turn its ticket began     -> return
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
   SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
-  RestartWaitsAPass,         // a superseded walk that was parked asks again after the attempts behind it      -> return
+  WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
   SettledRangeStaysOpen,     // a published range stays among those a step walks                               -> index
@@ -1254,7 +1254,8 @@ class Core {
     bool device = false;       // a creation or placement the device refused waits on its ticket
     bool deviceRetry = false;  // ... its ticket was called and the retry is not answered
     bool products = false;     // what a walk makes would take the winner's room: a retry at either budget (the device,
-                               // the derived root) is not answered, or its creation waits at the derived root
+                               // the derived root) is not answered, its creation waits at the derived root, or its
+                               // superseded walk has still to ask again
   };
   WinnerWait winnerWait() const;
   enum class Take : std::uint8_t { Walk, Product, Range, Admit, Grow };

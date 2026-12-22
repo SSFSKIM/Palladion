@@ -4435,10 +4435,10 @@ TEST(Layout, SpareEndsJob) {
 }
 // With both products read by both jobs (a world too large to close), the job behind can hold what the winner waits for;
 // the winner takes it over, and its walk starts again.
-TEST(Layout, RestartWaitsAPass) {
+TEST(Layout, WaitSkipsRestart) {
   WorldConfig w = spared(true);
   w.jobs[1].positions[0].reads = w.jobs[0].positions[0].reads;
-  expectRed(w, Mutation::RestartWaitsAPass, "return: non-winner's product walk started");
+  expectRed(w, Mutation::WaitSkipsRestart, "return: non-winner's product walk started");
 }
 TEST(Layout, EndsJob) {
   expectRed(resized(false), Mutation::LayoutEndsJob, "progress: a job failed");
