@@ -34,10 +34,11 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
-- **`runs-POOLxWINDOW`** is the new core as it runs by default: frames that the scene proves
-  equal to the one before are drawn, composited and written out once, and delivered as many
-  times as there are frames (`--runs`). Compare it with `reuse`. `drawn` may be a little more
-  than `reuse` draws, because that one compares the frames' keys.
+- **`runs-POOLxWINDOW`** is the new core as it runs by default: a frame equal to the one before
+  is not drawn, composited or written out, and the earlier picture is delivered again
+  (`--runs`). Compare it with `reuse`, which must draw as many. Which frames are equal is
+  found before the clock starts: the scene proves most of it, and where it can't, frames are
+  described and compared. `list_ns` is what that took.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a

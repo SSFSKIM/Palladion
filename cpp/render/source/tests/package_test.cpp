@@ -186,6 +186,53 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
   EXPECT_GE(lengths.back(), 3u);
 }
 
+TEST_F(PackageTest, NeighboursTheSceneCannotProveEqualJoinByTheirKeys) {
+  using namespace schema;
+  {  // reads the clock, so the scene takes every frame as another; in truth it moves once, inside frame 6
+    using eval::test::constant;
+    eval::test::Package p;
+    p.t().root = p.frames(12);
+    p.camera();
+    const auto mesh = p.mesh(0), other = p.mesh(0);
+    p.base(other, PropertyId::Translation, constant({0, 2, 0}));
+    const auto at = p.b.constant(6.25 / 30);
+    p.base(mesh, PropertyId::Translation,
+           eval::test::expr({ir::select(ir::lt(p.b.time(), at), p.b.constant(0), p.b.constant(1)).id, p.b.constant(0).id,
+                             p.b.constant(0).id}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(opened) << eval::test::messages(diag);
+    workers = std::make_shared<SceneWorkers>(opened);
+  }
+  ASSERT_EQ(opened->duration(), 12);
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  const graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
+  const auto lengths = [&](std::vector<std::int64_t> frames, std::span<const ir::Hash> keys = {}) {
+    PackageSource source(workers, std::move(frames), registry, preset, store, roots, ViewBounds::Whole, Positions::Runs, keys);
+    std::vector<std::uint32_t> out;
+    for (std::uint32_t p = 0; p < source.positions(); ++p) out.push_back(source.frames(0, p));
+    return out;
+  };
+  using Lengths = std::vector<std::uint32_t>;
+  std::vector<std::int64_t> all(12);
+  std::iota(all.begin(), all.end(), 0);
+  EXPECT_EQ(opened->runs(0, 12, 2).size(), 12u);
+  EXPECT_EQ(lengths(all), (Lengths{6, 1, 5})) << "its two shutter steps make frame 6 one of its own";
+  // Only frames that follow one another meet: neither equal ones apart, nor one outside the scene.
+  EXPECT_EQ(lengths({3}), (Lengths{1}));
+  EXPECT_EQ(lengths({3, 1, 2, 2, 8, 10, 11, 12}), (Lengths{1, 2, 1, 1, 2, 1}));
+  // The caller's keys stand in for the scene's: here they say that only frames 2 and 3 are equal.
+  std::vector<ir::Hash> keys;
+  for (std::uint8_t k : {0, 1, 2, 2, 4, 5}) keys.push_back(ir::blake3({&k, 1}));
+  EXPECT_EQ(lengths({0, 1, 2, 3, 4, 5}, keys), (Lengths{1, 1, 2, 1, 1}));
+  keys.assign(4, keys[0]);
+  EXPECT_EQ(lengths({2, 3, 7, 8}, keys), (Lengths{2, 2}));
+  EXPECT_THROW(lengths({2, 3}, keys), std::invalid_argument);
+}
+
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
   std::weak_ptr<const scene::OpenedScene> lifetime = opened;
   auto device = gpu::trace::TraceDevice::running(cls);

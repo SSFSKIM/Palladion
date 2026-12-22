@@ -1,8 +1,10 @@
 #include "palladion/render/source/package.h"
 
-#include <optional>
+#include <algorithm>
+#include <atomic>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "palladion/eval/scene.h"
@@ -36,26 +38,80 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   return description;
 }
 
+std::vector<std::optional<ir::Hash>> SceneWorkers::digests(std::span<const std::int64_t> frames, std::uint32_t steps) {
+  // Neighbouring frames together: a worker's next frame costs what changed since its last. A block is a few ms.
+  constexpr std::size_t kBlock = 32;
+  std::vector<std::optional<ir::Hash>> out(frames.size());
+  std::atomic<std::size_t> next{0};
+  const auto work = [&] {
+    for (std::size_t at; (at = next.fetch_add(kBlock)) < frames.size();)
+      for (std::size_t k = at; k < std::min(at + kBlock, frames.size()); ++k) try {
+          ir::Diagnostics diagnostics;
+          const auto description = describe(frames[k], steps, diagnostics);
+          if (description && !diagnostics.has_errors()) out[k] = description->digest;
+        } catch (const std::exception&) {  // the loop's own request for the frame reports it
+        }
+  };
+  const std::size_t threads = std::min<std::size_t>(std::max(1u, std::thread::hardware_concurrency()),
+                                                    (frames.size() + kBlock - 1) / kBlock);
+  {
+    std::vector<std::jthread> others;
+    for (std::size_t t = 1; t < threads; ++t) others.emplace_back(work);
+    work();
+  }
+  return out;
+}
+
 PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
-                             Positions positions)
+                             Positions positions, std::span<const ir::Hash> keys)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
-  if (positions == Positions::Frames)
-    for (const std::int64_t f : frames) runs_.push_back({f, 1});
-  for (std::size_t at = positions == Positions::Frames ? frames.size() : 0; at < frames.size();) {
+  if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
+  if (positions == Positions::Runs) return join(frames, keys);
+  for (const std::int64_t f : frames) runs_.push_back({f, 1});
+}
+
+void PackageSource::join(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys) {
+  // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
+  const auto follows = [&](std::int64_t a, std::int64_t b) { return b == a + 1 && b != 0 && b != workers_->scene->duration(); };
+  const auto add = [&](const scene::OpenedScene::Run& run, bool equal) {
+    if (equal)
+      runs_.back().length += run.length;
+    else
+      runs_.push_back(run);
+  };
+  if (!keys.empty()) {
+    for (std::size_t k = 0; k < frames.size(); ++k)
+      add({frames[k], 1}, k && follows(frames[k - 1], frames[k]) && keys[k] == keys[k - 1]);
+    return;
+  }
+  const auto steps = preset_->table.settings->shutter_steps;
+  std::vector<scene::OpenedScene::Run> proved;
+  for (std::size_t at = 0; at < frames.size();) {
     std::size_t end = at + 1;
-    // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
-    while (end < frames.size() && frames[end] == frames[end - 1] + 1 && frames[end] != 0 &&
-           frames[end] != workers_->scene->duration())
-      ++end;
-    const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
-    runs_.insert(runs_.end(), runs.begin(), runs.end());
+    while (end < frames.size() && follows(frames[end - 1], frames[end])) ++end;
+    const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, steps);
+    proved.insert(proved.end(), runs.begin(), runs.end());
     at = end;
+  }
+  // Every frame of a proved run has its first frame's description, so comparing the first frames of two neighbouring
+  // runs compares the two frames that meet.
+  const auto meets = [&](std::size_t k) {
+    return k && k < proved.size() && follows(proved[k - 1].first + proved[k - 1].length - 1, proved[k].first);
+  };
+  std::vector<std::int64_t> firsts;
+  for (std::size_t k = 0; k < proved.size(); ++k)
+    if (meets(k) || meets(k + 1)) firsts.push_back(proved[k].first);
+  const auto digests = workers_->digests(firsts, steps);
+  for (std::size_t k = 0, at = 0; k < proved.size(); ++k) {
+    const bool described = meets(k) || meets(k + 1);
+    add(proved[k], meets(k) && digests[at] && digests[at] == digests[at - 1]);
+    at += described;
   }
 }
 
