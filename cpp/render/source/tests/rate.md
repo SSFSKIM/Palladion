@@ -135,6 +135,8 @@ At the end of a case plain runs once more with the graph's own timestamps around
 node, and `nodes` gives the median frame's GPU ms: the views, the composite and the output
 encoding apart. It runs in program order, so the sum is not a production frame. A recycled
 view cannot be timed this way, so regions is not, nor 4K at eight steps, where plain does not fit.
+The clocks of each of these runs are in `node_clocks`: compare two only if they agree. Plain folds
+the steps in another way than regions, so its composite at eight steps is not the timed arm's.
 Today's renderer gives its own passes: `step3d` contains the ones listed after it but `composite`.
 Its copy out is not among them.
 
@@ -153,7 +155,8 @@ the milliseconds, across machines.
 
 Whole-job fps includes fill and drain. First delivery is time to CPU
 RGBA8, not time to submit. Steady fps is the slope between delivery
-timestamps after trimming eight frames at each end. Wall and process CPU
+timestamps without the first third of the frames and the last sixth: a wide window delivers its
+first frames in a burst. A long video runs at the steady rate; a short one gains from an early first frame. Wall and process CPU
 are reported separately: process time sums all threads and can exceed
 elapsed time. Pair ratios by block, never the two best runs. The
 order of the arms is balanced: over the blocks each takes every place, and follows

@@ -127,9 +127,9 @@ def metrics(row):
     if (len(t) != n or n < 60 or not 0 < t[0] < t[-1] <= wall or
             any(x >= y for x, y in zip(t, t[1:])) or row["cpu_ns"] <= 0):
         raise ValueError("missing or unordered delivery times")
-    trim = 8
-    steady = t[-trim-1] - t[trim]
-    result = dict(fps=1e9*n/wall, first_ms=t[0]/1e6, steady_fps=1e9*(n-2*trim-1)/steady,
+    fill, drain = n // 3, n // 6  # each longer than any window: a wide one delivers its first frames in a burst
+    steady = t[-drain-1] - t[fill]
+    result = dict(fps=1e9*n/wall, first_ms=t[0]/1e6, steady_fps=1e9*(n-fill-drain-1)/steady,
                   cpu_ms_per_frame=row["cpu_ns"]/n/1e6)
     gpu = row["gpu_ns"]
     if row["mode"] == "profile":
@@ -319,7 +319,8 @@ def overview(arm, reference, samples, profile):
         "budget MB": mb(profile, "frame_budget_bytes"), "retries": max(s["retries"] for s in samples),
         "allocs/frame": max(s["driver_allocations_per_frame"] for s in samples),
         "frames in flight": f"{live['mean']:.1f}/{live['peak']}" if live else None,
-        "fps": median(s["fps"] for s in samples), "profile fps": profile["fps"], "GPU ms": profile["gpu_ms_per_frame"],
+        "fps": median(s["fps"] for s in samples),
+        "steady fps": median(s["steady_fps"] for s in samples), "profile fps": profile["fps"], "GPU ms": profile["gpu_ms_per_frame"],
         "estimated/one frame ms": f"{profile['estimated_unit_ns'] / 1e6:.3g}/{profile['frame_gpu_ns'] / 1e6:.3g}"
                                   if "frame_gpu_ns" in profile else None,
         "GPU busy %": 100 * profile["bracket_fraction"], "gap ms": gap["median"] / 1e6 if gap else None,
@@ -466,10 +467,13 @@ def main():
         save()
         # Once more with the graph's timestamps around each node: in program order, which a recycled view refuses.
         # Today's renderer names its own passes; `step3d` there contains the ones after it.
-        data["nodes"] = {arm: nodes(launch(arm, "passes", width, height, steps))
-                         for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]}
-        for arm, by_node in data["nodes"].items():
-            print(f"{arm}, GPU ms by node (median frame): " +
+        data["nodes"], data["node_clocks"] = {}, {}
+        for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]:
+            with Clocks() as clocks:
+                row = launch(arm, "passes", width, height, steps)
+            by_node = data["nodes"][arm] = nodes(row)
+            data["node_clocks"][arm] = clock = clocks.over(row)
+            print(f"{arm}, GPU ms by node (median frame), clocks {json.dumps(clock)}: " +
                   ", ".join(f"{name} {ms:.3f}" for name, ms in by_node.items()), flush=True)
         print(f"{height}p, {steps} step{'s' * (steps > 1)}\n{table(data['overview'])}", flush=True)
         save()
