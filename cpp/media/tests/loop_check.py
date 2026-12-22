@@ -345,6 +345,13 @@ def main() -> int:
                 hold(len(theirs) == lengths[name] and rms < 1, f"{name}: the present renderer's frames are {rms:.3f} rms away, "
                      f"{int(by.max())} at most, {100 * float(np.mean(by.any(axis=3))):.2f}% of the pixels")
                 measured[f"{name} against the present renderer"] = {"rms": rms, "most": int(by.max())}
+            for flags, (_, _, shown, _) in shots.items():
+                video = scratch / "blurred-present.mkv"
+                b.master(packages["both"], video, "--sink", "readback", *flags.split(), size=small, env=present)
+                by = np.abs(pixels(video, *small_at).astype(np.int16) - shown)
+                rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
+                hold(rms < 1, f"{flags}: the present renderer's frames are {rms:.3f} rms away, {int(by.max())} at most")
+                measured[f"{flags} against the present renderer"] = {"rms": rms, "most": int(by.max())}
             hold(pid(present) != loops and pid(env) == loops and len(epochs) == 2 and made,
                  "one build, two daemons side by side, and neither takes a chunk of the other's")
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
