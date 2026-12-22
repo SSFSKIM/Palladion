@@ -26,11 +26,11 @@ static const uint kNoRegion = 0xFFFFFFFFu;
 static const uint kFlagNormalFallback = 1, kFlagDerivative = 2, kFlagPosition = 4, kFlagNormalUndetermined = 8;
 
 // lowering.h TapeOp and ExprOp ids
-static const uint OpConst = 0, OpLeaf = 1, OpParam = 3, OpAdd = 4, OpSub = 5, OpMul = 6, OpDiv = 7, OpNeg = 8,
-                  OpPow = 9, OpSin = 10, OpCos = 11, OpTan = 12, OpAsin = 13, OpAcos = 14, OpAtan = 15, OpAtan2 = 16,
-                  OpSinh = 17, OpCosh = 18, OpTanh = 19, OpExp = 20, OpLog = 21, OpSqrt = 22, OpAbs = 23,
-                  OpFloor = 24, OpCeil = 25, OpMin = 26, OpMax = 27, OpLt = 28, OpLe = 29, OpEq = 30, OpNot = 31,
-                  OpAnd = 32, OpOr = 33, OpSelect = 34, OpLoopIndex = 35, OpLoopBegin = 37, OpMod = 40, OpMov = 60,
+static const uint OpConst = 0, OpLeaf = 1, OpParam = 2, OpAdd = 3, OpSub = 4, OpMul = 5, OpDiv = 6, OpNeg = 7,
+                  OpPow = 8, OpSin = 9, OpCos = 10, OpTan = 11, OpAsin = 12, OpAcos = 13, OpAtan = 14, OpAtan2 = 15,
+                  OpSinh = 16, OpCosh = 17, OpTanh = 18, OpExp = 19, OpLog = 20, OpSqrt = 21, OpAbs = 22,
+                  OpFloor = 23, OpCeil = 24, OpMin = 25, OpMax = 26, OpLt = 27, OpLe = 28, OpEq = 29, OpNot = 30,
+                  OpAnd = 31, OpOr = 32, OpSelect = 33, OpLoopIndex = 34, OpLoopBegin = 36, OpMod = 39, OpMov = 60,
                   OpLoopEnd = 61, OpOut = 62;
 
 float jobf(uint w) { return asfloat(gExpr.job[w]); }

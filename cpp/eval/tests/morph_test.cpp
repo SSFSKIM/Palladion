@@ -20,6 +20,7 @@
 #include "palladion/eval/morph_bake.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
+#include "../src/scene_impl.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
 
@@ -203,6 +204,35 @@ struct SquareToRing {
     s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
   }
 };
+
+// A morph's bake evaluates what its endpoints wait for, not the scene: the steps run per morph are the
+// same in a video of 4 beats and of 32, each beat a morph of its own under a group that moves, one
+// endpoint following a node of the beat (the whole scene per morph is the square of the length). The
+// samples themselves are checked against the whole scene's by the self-check, on in every ctest run.
+TEST(Morph, ABakeCostsWhatItsEndpointsReachNotTheScene) {
+  const auto steps = [](int beats) {
+    Package s;
+    std::vector<std::uint32_t> spans;
+    for (int k = 0; k < beats; ++k) {
+      const std::uint32_t iv = s.frames(10);
+      spans.push_back(iv);
+      const std::uint32_t g = s.group(), lead = tracker(s);
+      s.tween(g, P::Translation, iv, constant({0, 0, 0}), constant({double(k), 1, 0}));
+      s.tween(lead, P::Translation, iv, constant({0, 0, 0}), constant({1, double(k), 0}));
+      const std::uint32_t a = s.path(g, data_of(kSquare)), z = s.path(g, data_of(kRing));
+      s.base(z, P::Translation, expr({read(s, lead, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+      const std::uint32_t m = morph(s, g, a, z, iv);
+      s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    }
+    s.t().root = s.seq(spans);
+    const std::uint64_t before = node_steps_run();
+    EXPECT_TRUE(build(s));
+    return node_steps_run() - before;
+  };
+  const std::uint64_t few = steps(4), many = steps(32);
+  EXPECT_GT(few, 0u);
+  EXPECT_EQ(many, 8 * few);
+}
 
 // The aligned arrays the build bakes are curve::align's on the same endpoints, bit for bit,
 // under both rules, with each endpoint's nine style values.
@@ -544,12 +574,12 @@ TEST(Morph, AnEndpointOnAnotherCardIsTakenOntoTheMorphsPlane) {
 // A Morph that sets its own embedding is a card of its own, placed in the world by its own
 // transform. Nothing of the morph's own is baked: its endpoints, on a sibling card, are baked
 // in the plane of its parent's frame, and its own transform applies when it is drawn. Here
-// that transform follows a runtime input: the bake is the same whatever the input's default,
-// and with the input at 5 the morph draws the source moved by 5.
+// that transform follows time: the bake is the same whatever it adds to the time, and at time
+// 0 the morph draws the source moved by that much.
 TEST(Morph, AMorphThatIsItsOwnCardBakesNothingOfItsOwnTransform) {
   const curve::Aligned want = aligned(kSquare, kTriangle);
-  for (const double by_default : {4.0, 9.0}) {
-    SCOPED_TRACE(by_default);
+  for (const double by : {4.0, 9.0}) {
+    SCOPED_TRACE(by);
     Package s;
     s.camera();
     const auto iv = s.frames(10);
@@ -558,10 +588,7 @@ TEST(Morph, AMorphThatIsItsOwnCardBakesNothingOfItsOwnTransform) {
     const auto a = s.path(card, data_of(kSquare)), z = s.path(card, data_of(kTriangle));
     const auto m = morph(s, 0, a, z, iv);
     s.pkg->composition->nodes[m]->embedding = S::Embedding::PlanarInWorld;
-    const E k = s.slider("k");
-    s.pkg->runtime_inputs.back()->max = 10;
-    s.pkg->runtime_inputs.back()->default_value = by_default;
-    s.base(m, P::Translation, expr({k.id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.base(m, P::Translation, expr({(s.b.time() + by).id, s.b.constant(0).id, s.b.constant(0).id}));
     ir::Diagnostics d;
     auto built = build_staged(s, Stages{}, d);
     ASSERT_TRUE(built) << messages(d);
@@ -569,12 +596,11 @@ TEST(Morph, AMorphThatIsItsOwnCardBakesNothingOfItsOwnTransform) {
     ASSERT_TRUE(bake);
     EXPECT_LE(max_diff(bake->source, want.source), 1e-12);
     EXPECT_LE(max_diff(bake->target, want.target), 1e-12);
-    const double input[1] = {5};
-    auto e = evaluator(*built, input);
+    auto e = evaluator(*built);
     ASSERT_TRUE(e);
     const EvaluatedScene at0 = e->evaluate(0);
     // The card's plane is the morph's world transform, and its content the baked points.
-    EXPECT_EQ(at0.nodes[m].world[12], 5);
+    EXPECT_EQ(at0.nodes[m].world[12], by);
     EXPECT_LE(max_diff(geometry(at0, m).points, want.source), 1e-12);
   }
 }
@@ -1260,149 +1286,6 @@ TEST(Morph, EndpointsAndTheIntervalAreChecked) {
   }
 }
 
-// A runtime input anywhere in what is baked: an endpoint's points, style or transform, an
-// ancestor's, the morph's parent's, or a node any of them reads (root I1).
-TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
-  struct Case {
-    const char* what;
-    bool refused;
-    // Builds the endpoints (source, target) and what they hang under; returns the morph's parent.
-    std::function<std::uint32_t(Package&, std::uint32_t& a, std::uint32_t& z)> make;
-  };
-  auto shapes = [](Package& s, std::uint32_t& a, std::uint32_t& z, std::uint32_t under = 0) {
-    a = s.path(under, data_of(kSquare));
-    z = s.path(0, data_of(kTriangle));
-  };
-  const std::vector<Case> cases = {
-      {"no runtime input reaches it", false,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto lone = s.group();  // the slider drives something else, and the morph's own progress
-         s.base(lone, P::Opacity, expr({s.slider("k").id}));
-         return 0u;
-       }},
-      {"the source's transform", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         s.base(a, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
-         return 0u;
-       }},
-      {"the target's style", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         s.base(z, P::FillColor, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
-         return 0u;
-       }},
-      {"a clip on the target", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         s.tween(z, P::StrokeWidth, 0, constant({0.1}), expr({s.slider("k").id}));
-         return 0u;
-       }},
-      {"the source's points", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         a = s.curve(0, s.b.param(0), s.slider("k") * s.b.param(0), 0, 1);
-         return 0u;
-       }},
-      {"an ancestor of the source", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         const auto g = s.group();
-         s.base(g, P::Scale, expr({s.slider("k").id, s.b.constant(1).id, s.b.constant(1).id}));
-         shapes(s, a, z, s.group(g));
-         return 0u;
-       }},
-      {"the morph's parent", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto g = s.group();
-         s.base(g, P::Angle, expr({s.slider("k").id}));
-         return g;
-       }},
-      // What the bake does not hold may follow a runtime input: opacity and visibility, on the
-      // endpoints, on the morph's parent and above them, and a tracker nothing baked reads.
-      {"the opacity of the morph's parent", false,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto g = s.group();
-         s.base(g, P::Opacity, expr({s.slider("k").id}));
-         return g;
-       }},
-      {"the translation of the morph's parent", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto g = s.group();
-         s.base(g, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
-         return g;
-       }},
-      {"the endpoints' opacity and visibility, and an ancestor's", false,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         const auto g = s.group();
-         s.base(g, P::Opacity, expr({s.slider("k").id}));
-         shapes(s, a, z, g);
-         s.base(a, P::Visible, expr({s.slider("k").id}));
-         s.tween(z, P::Opacity, 0, constant({0}), expr({s.slider("k").id}));
-         return 0u;
-       }},
-      {"a tracker the target's opacity reads", false,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto t = tracker(s);
-         s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
-         s.base(z, P::Opacity, expr({read(s, t, C::Property, 0, P::Value).id}));
-         return 0u;
-       }},
-      {"a node read for its place, whose opacity is driven", false,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto g = s.group();
-         s.base(g, P::Opacity, expr({s.slider("k").id}));
-         s.base(z, P::Translation, expr({read(s, g, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
-         return 0u;
-       }},
-      {"a node read for its place, whose place is driven", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto g = s.group();
-         s.base(g, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
-         s.base(z, P::Translation, expr({read(s, g, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
-         return 0u;
-       }},
-      {"the source's trim", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         s.base(a, P::TrimEnd, expr({s.slider("k").id}));
-         return 0u;
-       }},
-      {"a node the target reads", true,
-       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
-         shapes(s, a, z);
-         const auto t = tracker(s);
-         s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
-         s.base(z, P::Translation,
-                expr({read(s, t, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
-         return 0u;
-       }},
-  };
-  for (const Case& c : cases) {
-    SCOPED_TRACE(c.what);
-    Package s;
-    s.t().root = s.frames(10);
-    std::uint32_t a = 0, z = 0;
-    const std::uint32_t parent = c.make(s, a, z);
-    const auto m = morph(s, parent, a, z, 0);
-    s.base(m, P::MorphProgress, expr({s.b.runtime_input(0).id}));  // the progress itself may follow one
-    ir::Diagnostics d;
-    const bool built = ir::build_package(s.wire(), d).has_value();
-    EXPECT_EQ(built, !c.refused) << messages(d);
-    EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), c.refused) << messages(d);
-  }
-}
-
-// A held morph read as an endpoint (C3 AD15) is its points and style at its progress, so a
-// runtime input in that progress (its base value, a clip, or a node it reads) would be baked into
-// the morph that names it: refused. The same morph with no morph naming it is accepted, as a
-// morph's own progress may follow a slider.
 // C3 AD4: a morph and its endpoints outside the camera's view group are baked through their world
 // transforms, as in a package without a view group: the same bytes, whatever the camera does.
 /// The MorphData resource of Morph `node`, its bytes as the package holds them.
@@ -1432,7 +1315,7 @@ TEST(Morph, AMorphOutsideTheViewGroupBakesAsWithoutOne) {
       const std::uint32_t view = s.group();
       s.pkg->composition->view_group = view;
       s.base(view, P::Scale, constant({1e-3, 1e-3, 1}));
-      s.base(view, P::Translation, expr({s.slider("pan").id, s.b.constant(0).id, s.b.constant(0).id}));
+      s.base(view, P::Translation, expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id}));
       s.path(view, data_of(kTriangle));
     }
     return build(s);
@@ -1463,18 +1346,18 @@ void set_camera(Package& s, std::uint32_t view, const ViewCamera& c) {
 
 // An endpoint whose points are its own (a path resource here) bakes the same bytes under any
 // invertible camera: two that differ in scale by more than an octave, in angle and in
-// translation; and a camera on a runtime input refuses nothing.
+// translation; and a camera that follows time.
 TEST(Morph, UnderTheViewGroupAPathEndpointBakesTheSameUnderAnyCamera) {
   const ViewCamera cameras[] = {{"zoomed in, turned, panned", {3.7, 3.7}, 0.6, {5, -2}},
                                 {"zoomed out, stretched, turned back", {0.3, 0.45}, -1.1, {-3, 4}}};
-  auto build_one = [](const ViewCamera* c, bool slider, std::uint32_t* m) {
+  auto build_one = [](const ViewCamera* c, bool timed, std::uint32_t* m) {
     Package s;
     const auto iv = s.frames(10);
     s.t().root = s.seq({iv, s.frames(2)});
     const std::uint32_t view = s.group();
     s.pkg->composition->view_group = view;
     if (c) set_camera(s, view, *c);
-    if (slider) s.base(view, P::Scale, expr({(s.slider("zoom") + 0.5).id, s.b.constant(2).id, s.b.constant(1).id}));
+    if (timed) s.base(view, P::Scale, expr({(s.b.time() + 0.5).id, s.b.constant(2).id, s.b.constant(1).id}));
     const std::uint32_t inner = s.group(view);
     s.base(inner, P::Scale, constant({1.5, 0.75, 1}));
     s.base(inner, P::Angle, constant({0.25}));
@@ -1491,7 +1374,7 @@ TEST(Morph, UnderTheViewGroupAPathEndpointBakesTheSameUnderAnyCamera) {
   ASSERT_FALSE(bytes.empty());
   EXPECT_EQ(bytes, morph_bytes(*two, m1));
   const auto driven = build_one(nullptr, true, &m2);
-  ASSERT_TRUE(driven) << "a camera on a runtime input refuses no path endpoint under it";
+  ASSERT_TRUE(driven);
   EXPECT_EQ(bytes, morph_bytes(*driven, m2));
 }
 
@@ -1501,9 +1384,9 @@ TEST(Morph, UnderTheViewGroupAPathEndpointBakesTheSameUnderAnyCamera) {
 // renderer draws it then. The affine the bake takes it through is still the camera's-free one,
 // so under two cameras an octave apart its points differ by no more than the sampling: each
 // lies within the frame tolerance of the curve, in the group's coordinates. It builds under a
-// camera that moves with time, and is refused under one on a runtime input, as on trunk.
+// camera that moves with time.
 TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
-  enum class Drive { Static, Time, Runtime };
+  enum class Drive { Static, Time };
   auto fill = [](Package& s, double zoom, Drive drive, std::uint32_t* m, double angle = 0.7) {
     const auto iv = s.frames(10);
     s.t().root = s.seq({iv, s.frames(2)});
@@ -1511,9 +1394,7 @@ TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
     s.pkg->composition->view_group = view;
     s.base(view, P::Angle, constant({angle}));
     s.base(view, P::Translation, constant({1.5 * angle, -0.5, 0}));
-    if (drive == Drive::Runtime)
-      s.base(view, P::Scale, expr({s.slider("zoom").id, s.b.constant(1).id, s.b.constant(1).id}));
-    else if (drive == Drive::Time)
+    if (drive == Drive::Time)
       s.tween(view, P::Scale, iv, constant({zoom, zoom, 1}), constant({2 * zoom, 2 * zoom, 1}));
     else
       s.base(view, P::Scale, constant({zoom, zoom, 1}));
@@ -1568,132 +1449,38 @@ TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
     fill(s, 1.0, Drive::Time, &m);
     EXPECT_TRUE(build(s));
   }
-  {
-    SCOPED_TRACE("a camera on a runtime input");
-    std::uint32_t m = 0;
-    Package s;
-    fill(s, 1.0, Drive::Runtime, &m);
-    ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
-    EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-    // A constant curve: the message names the input and the remedy
-    // (AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy).
-    EXPECT_NE(messages(d).find("runtime input 'zoom'"), std::string::npos) << messages(d);
-  }
 }
 
-// A constant ParametricCurve endpoint under a camera on a runtime input is refused with what
-// causes it and the one remedy that holds there: the same function as a curve sampled at build
-// (a SampledCurve), whose points are its own, builds under that camera and bakes the bytes a
-// static camera bakes. A curve whose function varies in time keeps the general message: a
-// sampled curve cannot stand for it.
-TEST(Morph, AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy) {
-  enum class Source { Constant, Varying, Sampled };
-  auto fill = [](Package& s, Source source, bool slider, std::uint32_t* m, std::uint32_t* view_out, bool pan = false) {
+// A curve sampled at build (a SampledCurve) has points of its own, so as a path endpoint does
+// it bakes under a camera that moves with time the bytes a still camera bakes.
+TEST(Morph, ASampledCurveUnderACameraThatFollowsTimeBakesTheSame) {
+  std::vector<std::uint8_t> bytes[2];
+  for (const bool timed : {false, true}) {
+    Package s;
     const auto iv = s.frames(10);
     s.t().root = s.seq({iv, s.frames(2)});
     const std::uint32_t view = s.group();
-    *view_out = view;
     s.pkg->composition->view_group = view;
     s.base(view, P::Angle, constant({0.4}));
-    if (slider && !pan)
-      s.base(view, P::Scale, expr({(s.slider("zoom") + 1).id, s.b.constant(1).id, s.b.constant(1).id}));
+    if (timed)
+      s.base(view, P::Scale, expr({(s.b.time() + 1).id, s.b.constant(1).id, s.b.constant(1).id}));
     else
       s.base(view, P::Scale, constant({1.5, 1, 1}));
-    if (pan) s.base(view, P::Translation, expr({s.slider("pan").id, s.b.constant(0).id, s.b.constant(0).id}));
     const std::uint32_t inner = s.group(view);
     s.base(inner, P::Scale, constant({2, 2, 1}));
-    std::uint32_t a = 0;
-    const E t = s.b.param(0);
-    if (source == Source::Constant) {
-      a = s.curve(inner, t, t * t, -1, 1);
-    } else if (source == Source::Varying) {
-      a = s.curve(inner, t, t * t * s.b.time(), -1, 1);
-    } else {
-      std::vector<double> xy;
-      for (int k = 0; k <= 64; ++k) {
-        const double x = -1 + k / 32.0;
-        xy.insert(xy.end(), {x, x * x});
-      }
-      a = s.sampled(inner, 0, 64, 2, xy);
+    std::vector<double> xy;
+    for (int k = 0; k <= 64; ++k) {
+      const double x = -1 + k / 32.0;
+      xy.insert(xy.end(), {x, x * x});
     }
-    const auto z = s.path(view, data_of(kTriangle));
-    *m = morph(s, view, a, z, iv);
-  };
-  {
-    SCOPED_TRACE("a constant curve");
-    Package s;
-    std::uint32_t m = 0, view = 0;
-    fill(s, Source::Constant, true, &m, &view);
-    ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
-    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-    const std::string text = messages(d);
-    EXPECT_NE(text.find("runtime input 'zoom'"), std::string::npos) << text;
-    EXPECT_NE(text.find("Group (node " + std::to_string(view) + ")"), std::string::npos) << text;
-    EXPECT_NE(text.find("SampledCurve"), std::string::npos) << text;
-    EXPECT_EQ(text.find(" or "), std::string::npos) << "one remedy: " << text;
-    EXPECT_EQ(text.find("independent of the runtime input"), std::string::npos) << text;
+    const auto a = s.sampled(inner, 0, 64, 2, xy);
+    const auto m = morph(s, view, a, s.path(view, data_of(kTriangle)), iv);
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    bytes[timed] = morph_bytes(*built, m);
   }
-  {
-    SCOPED_TRACE("the remedy: the function sampled at build");
-    std::vector<std::uint8_t> bytes[2];
-    for (const bool slider : {false, true}) {
-      Package s;
-      std::uint32_t m = 0, view = 0;
-      fill(s, Source::Sampled, slider, &m, &view);
-      const auto built = build(s);
-      ASSERT_TRUE(built);
-      bytes[slider] = morph_bytes(*built, m);
-    }
-    ASSERT_FALSE(bytes[0].empty());
-    EXPECT_EQ(bytes[0], bytes[1]);
-  }
-  {
-    // A camera that only pans on the input leaves the curve's stretch unchanged: still refused
-    // (closed, as on trunk), with the general message, which claims no scale.
-    SCOPED_TRACE("a constant curve under a camera that pans on the input");
-    Package s;
-    std::uint32_t m = 0, view = 0;
-    fill(s, Source::Constant, true, &m, &view, true);
-    ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
-    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-    EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
-    EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
-  }
-  {
-    SCOPED_TRACE("a curve that varies in time");
-    Package s;
-    std::uint32_t m = 0, view = 0;
-    fill(s, Source::Varying, true, &m, &view);
-    ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
-    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-    EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
-    EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
-  }
-}
-
-// A constant curve whose x and y come through a read of another node is not one the SDK can
-// sample at construction: the general message, not the sampled-curve remedy.
-TEST(Morph, ACurveConstantThroughAReadUnderACameraOnARuntimeInputKeepsTheGeneralMessage) {
-  Package s;
-  const auto iv = s.frames(10);
-  s.t().root = s.seq({iv, s.frames(2)});
-  const std::uint32_t view = s.group();
-  s.pkg->composition->view_group = view;
-  s.base(view, P::Scale, expr({(s.slider("zoom") + 1).id, s.b.constant(1).id, s.b.constant(1).id}));
-  const std::uint32_t anchor = s.path(0, data_of(kSquare));  // static, outside the camera
-  const E t = s.b.param(0);
-  const auto a = s.curve(view, t, t * t * read(s, anchor, C::PointsBox, 3), -1, 1);
-  const auto z = s.path(view, data_of(kTriangle));
-  morph(s, view, a, z, iv);
-  ir::Diagnostics d;
-  EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
-  ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-  EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
-  EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
+  ASSERT_FALSE(bytes[0].empty());
+  EXPECT_EQ(bytes[0], bytes[1]);
 }
 
 // The bake does not read the camera's transform, so a camera that follows a morph's box in
@@ -1774,48 +1561,6 @@ TEST(Morph, UnderAPlanarCameraAnEndpointOffItsPlaneBakesWhereItIsDrawn) {
   }
   ASSERT_FALSE(bytes[0].empty());
   EXPECT_EQ(bytes[0], bytes[1]);
-}
-
-TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
-  for (const char* how : {"base", "clip", "read"})
-    for (const bool named : {true, false}) {
-      SCOPED_TRACE(std::string(how) + (named ? ", named" : ", not named"));
-      Package s;
-      const auto iv1 = s.frames(10), iv2 = s.frames(10);
-      s.t().root = s.seq({iv1, iv2, s.frames(2)});
-      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
-      const auto one = morph(s, 0, a, z, iv1);
-      const std::string h = how;
-      if (h == "base") {
-        s.base(one, P::MorphProgress, expr({s.slider("k").id}));
-      } else if (h == "clip") {
-        s.tween(one, P::MorphProgress, iv1, constant({0}), expr({s.slider("k").id}));
-      } else {
-        const auto t = tracker(s);
-        s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
-        s.base(one, P::MorphProgress, expr({read(s, t, C::Property, 0, P::Value).id}));
-      }
-      const auto two = morph(s, 0, named ? one : z, tri, iv2);
-      ir::Diagnostics d;
-      const bool built = ir::build_package(s.wire(), d).has_value();
-      EXPECT_EQ(built, !named) << messages(d);
-      EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), named) << messages(d);
-      if (named)
-        EXPECT_NE(messages(d).find("node " + std::to_string(two) + "): a Morph is baked at build, but its source Morph (node " +
-                                   std::to_string(one) + ")'s progress"),
-                  std::string::npos)
-            << messages(d);
-    }
-  // A plain path may carry a progress (it does nothing there): on a slider it is no refusal of
-  // the morph that names the path, whose bake does not read it.
-  Package s;
-  const auto iv = s.frames(10);
-  s.t().root = s.seq({iv, s.frames(2)});
-  const auto a = s.path(0, data_of(kSquare)), tri = s.path(0, data_of(kTriangle));
-  s.base(a, P::MorphProgress, expr({s.slider("k").id}));
-  morph(s, 0, a, tri, iv);
-  ir::Diagnostics d;
-  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
 }
 
 // ---------------------------------------------------------------- a Glyph's Choice (C3 AD9)
@@ -1977,34 +1722,6 @@ TEST(Morph, AGlyphEndpointsChoiceIsBakedAsAConstant) {
   EXPECT_TRUE(bake_of(*built, m));
 }
 
-TEST(Morph, AGlyphEndpointsChoiceOnARuntimeInputIsRefused) {
-  // A runtime input in a Choice an endpoint takes is RUNTIME_INPUT_IN_BAKED_SINK (C3 AD9), on
-  // the source or the target, or through a node the Choice reads.
-  enum Where { Source, Target, ThroughARead };
-  for (const Where where : {Source, Target, ThroughARead}) {
-    SCOPED_TRACE(int(where));
-    std::uint32_t m = 0;
-    ir::Diagnostics d;
-    auto built = glyph_morph(
-        [&](Package& s, std::uint32_t a, std::uint32_t z) {
-          switch (where) {
-            case Source: s.base(a, P::Choice, expr({s.slider("k").id})); break;
-            case Target: s.base(z, P::Choice, expr({s.slider("k").id})); break;
-            case ThroughARead: {
-              const auto t = tracker(s);
-              s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
-              s.base(z, P::Choice, expr({read(s, t, C::Property, 0, P::Value).id}));
-              break;
-            }
-          }
-        },
-        m, d);
-    EXPECT_FALSE(built);
-    EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-    EXPECT_NE(messages(d).find(where == Source ? "its source" : "its target"), std::string::npos) << messages(d);
-  }
-}
-
 // An ExprPath endpoint (C3 AD6): the bake takes its points as they are evaluated at the sample,
 // the source's at the interval's start with the steps there applied, the target's in the left
 // limit of its end. Points that follow time are the ones of that instant, constant ones the
@@ -2061,30 +1778,6 @@ TEST(Morph, AnExprPathEndpointIsBakedAsEvaluatedAtItsSample) {
     const std::vector<double> later = geometry(e->evaluate(30 * s.frame), x).points;
     EXPECT_EQ(later[5], c.points == Points::Timed ? 4.0 : 2.0);
   }
-}
-
-// An ExprPath endpoint carries runtime inputs itself (nothing of an ExprPath is baked, but a
-// morph of one is): refused by the same code, and by nothing else.
-TEST(Morph, ARuntimeInputInAnExprPathEndpointIsRefused) {
-  Package s;
-  s.t().root = s.frames(10);
-  const auto z = s.path(0, data_of(kTriangle));
-  S::ExprPathT ep;
-  flatbuffers::FlatBufferBuilder fbb;
-  fbb.ForceDefaults(true);
-  const std::vector<std::uint8_t> verbs{0, 1};
-  ep.verbs = std::make_unique<S::ResourceRef>(s.ref(finish(fbb, S::CreatePathVerbsDirect(fbb, &verbs))));
-  ep.points = std::make_unique<S::ExprRefT>();
-  ep.points->outputs = {s.b.constant(0).id, s.b.constant(0).id, s.slider("k").id, s.b.constant(1).id};
-  S::Path2DT p;
-  p.source.Set(std::move(ep));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  const auto a = s.add(std::move(k), 0, "ExprPath");
-  morph(s, 0, a, z, 0);
-  const ir::Diagnostics d = refused(s);
-  ASSERT_EQ(d.items().size(), 1u) << messages(d);
-  EXPECT_EQ(d.items()[0].code->code, "RUNTIME_INPUT_IN_BAKED_SINK") << messages(d);
 }
 
 /// A shape that follows `of`'s box: its x is the box's largest x over every control point.
@@ -2789,7 +2482,7 @@ struct MorphInAGroup {
 
 std::optional<SceneEvaluator> deferred(const Built& b) {
   ir::Diagnostics d;
-  auto e = SceneEvaluator::create(*b.container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  auto e = SceneEvaluator::create(*b.container, d, EvaluatorOptions{.defer_missing_bakes = true});
   EXPECT_TRUE(e) << messages(d);
   EXPECT_TRUE(d.items().empty()) << messages(d);
   return e;
@@ -3406,39 +3099,6 @@ TEST(MorphPaint, APaintClipsStartDependsOnTheProgressThen) {
   EXPECT_NE(messages(d).find("node " + std::to_string(two) + ")"), std::string::npos) << messages(d);
 }
 
-// A runtime input in a held morph's progress reaches the paint a clip starting from its style
-// holds, and a later morph that samples it is refused, though the progress clip is released by
-// then: the paint clip starts while the slider drives the progress and holds the colour it
-// captured there (a ProgressClip that returns its start), and the second morph samples the node
-// after the drive is released. A morph driven by a slider, with such a paint clip, that no
-// morph names, builds.
-TEST(MorphPaint, ARuntimeInputInTheProgressAPaintClipStartsFromIsRefusedWhereBaked) {
-  for (const bool named : {true, false}) {
-    SCOPED_TRACE(named ? "named by a later morph" : "standalone");
-    Package s;
-    const auto first = s.frames(10), drive = s.frames(6), paint = s.frames(2), second = s.frames(10);
-    s.t().root = s.seq({s.frames(2), first, s.par({drive, s.seq({s.frames(2), paint})}), s.frames(2), second,
-                        s.frames(2)});
-    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)),
-               tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
-    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
-    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
-    const auto one = morph(s, 0, a, z, first);
-    s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
-    s.tween(one, P::MorphProgress, drive, from_current(), expr({s.slider("k").id}));
-    s.track(one, P::MorphProgress).clips.back()->release = true;
-    progress(s, one, P::FillColor, paint, {s.b.param(1), s.b.param(2), s.b.param(3)});
-    if (named) {
-      const auto two = morph(s, 0, one, tri, second);
-      s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
-      const ir::Diagnostics d = refused(s);
-      EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-    } else {
-      EXPECT_TRUE(build(s));
-    }
-  }
-}
-
 // The daemon's check of a built package refuses a Spring on a morph's paint as the build does:
 // here one baked on another path's fill opacity, moved onto the held morph's after its end.
 TEST(MorphPaint, ABuiltPackagesSpringOnAMorphsPaintIsRefused) {
@@ -3473,8 +3133,6 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
     Package s;
     const auto iv = s.frames(20);
     s.t().root = s.seq({iv});
-    const auto t = tracker(s);
-    s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));  // a runtime input, so binding times are checked
     for (std::uint32_t k = 0; k < n; ++k) {
       const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing));
       s.base(a, P::Translation, constant({double(k), 0, 0}));

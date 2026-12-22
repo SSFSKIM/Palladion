@@ -12,7 +12,7 @@ inline uint64_t shapeMix(uint64_t h, uint64_t v) {
     h = (h ^ v) * 0x100000001b3ull;
     return h ^ (h >> 31);
 }
-enum class LineageOp : uint8_t { Admit = 3, Allocate, Texture, Stage, Product, Surface, Resize };
+enum class LineageOp : uint8_t { Admit = 3, Allocate, Texture, Stage, Product, Surface, Resize, AllocateIndex };
 // A full round for the tag before the first word: XORing them directly made (allocate, 256) and (stage, 258)
 // indistinguishable. The digest is only a filter on fixed shapes; LineageShape equality checks every field after it.
 template <size_t N>

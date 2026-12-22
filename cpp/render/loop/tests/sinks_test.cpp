@@ -3,11 +3,9 @@
 // What each position's output root would hold is written by the test into the slot the hook holds; the sink's bytes
 // must equal it, through the readback hold, in position order.
 //
-// The output root's own Readback slot is kept by N3's lowering today (instance.cpp's `|| root`), and the layer refuses
-// a hold on a kept slot for good, so until N3's readback-root row (branch c12/n3-readback-root) lands, the hold is shown
-// on a slot no frame keeps: the stand-in output kind is wrapped here (test-only) to copy its product into an own
-// Readback slot, and EngineOptions::outputSlots names that slot. The same run through the root itself is
-// DISABLED_ThroughTheOutputRoot below, to be enabled when that row lands.
+// Most runs hold a slot of the test's own, so that a run can have several slots, of sizes it chooses: the stand-in output
+// kind is wrapped here (test-only) to copy its product into an own Readback slot, and EngineOptions::outputSlots names
+// that slot. ThroughTheOutputRoot below holds the output root's own slot, by the production rule.
 #include <gtest/gtest.h>
 
 #include <stdlib.h>
@@ -177,9 +175,9 @@ TEST(LoopSinks, AChildThatNeverReadsFailsItsOwnPosition) {
 
 // ---- The engine on the trace device -------------------------------------------------------------------------------
 
-// The output kind's implementation (the stand-in's, t.encode's or, outside graph's test kinds, the loop's own) wrapped, test-only, to copy its product into `slots`
-// own Readback slots, `held_frame`, which no frame keeps: the slots the hook holds until N3's readback-root row makes the
-// root's own slot holdable.
+// The output kind's implementation (the stand-in's, t.encode's or, outside graph's test kinds, the loop's own) wrapped,
+// test-only, to copy its product into `slots` own Readback slots, `held_frame`, which no frame keeps: the slots the hook
+// holds in place of the root's own.
 void heldFrameSlot(const std::string& id, graph::Executable& x, std::uint32_t slots) {
   const bool nv12 = id == output_implementation(graph::OutputKind::Nv12);
   if (id != "standin.encode" && id != "t.encode" && !nv12 && id != output_implementation(graph::OutputKind::Rgba8)) return;
@@ -1240,10 +1238,9 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
   expectDelivered(r, 4);
 }
 
-// The same raw and FFV1 runs with the production rule: the hook holds the output root's own Readback slot. Disabled
-// until N3's readback-root row (branch c12/n3-readback-root) lands: today N3 keeps every root's slot, the layer refuses a
-// hold on a kept slot for good, and so every loop-path output job ends by name (HoldRefused) at its first frame.
-TEST(SinkLoop, DISABLED_ThroughTheOutputRoot) {
+// The same raw and FFV1 runs with the production rule: the hook holds the output root's own Readback slot, which lies in
+// its unit's last segment and is kept by nothing.
+TEST(SinkLoop, ThroughTheOutputRoot) {
   Rig r(false, 300, 11, {}, {}, false, 1, {graph::OutputKind::Rgba8});
   Collected c;
   r.start(12, 4, c.sink());

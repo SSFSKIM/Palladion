@@ -50,20 +50,6 @@ pld_test(pld_eval_view_group_build_test SOURCES tests/view_group_build_test.cpp 
 # C3 V8's range evaluator: conservative enclosures over a time range, for the layout stage's avoidance.
 pld_test(pld_eval_range_test SOURCES tests/range_test.cpp DEPS pld_ir_build)
 
-# The closed-package slider test (K1.b): the SDK writes the package in a fixture
-# step, and the test reads it in a process with no Python (none on its PATH).
-add_executable(pld_eval_slider_test tests/slider_test.cpp)
-target_compile_options(pld_eval_slider_test PRIVATE -Wall -Wextra)
-target_link_libraries(pld_eval_slider_test PRIVATE pld_eval GTest::gtest)
-set(_slider "${CMAKE_CURRENT_BINARY_DIR}/slider.pldn")
-add_test(NAME pld_eval_slider_package
-  COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/py/slider_scene.py"
-          --pld-ir $<TARGET_FILE:pld-ir> --out "${_slider}")
-set_tests_properties(pld_eval_slider_package PROPERTIES
-  FIXTURES_SETUP slider_package ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
-add_test(NAME pld_eval_slider COMMAND pld_eval_slider_test "${_slider}")
-set_tests_properties(pld_eval_slider PROPERTIES FIXTURES_REQUIRED slider_package ENVIRONMENT "PATH=")
-
 # From the package alone (K1.d): a build-time-sampled function and a traced curve,
 # written by the SDK in a fixture step, evaluated in a process with no Python.
 add_executable(pld_eval_sampled_test tests/sampled_test.cpp)

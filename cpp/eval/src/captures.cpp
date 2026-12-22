@@ -14,6 +14,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
 #include "equal_steps.h"
+#include "node_marks.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -509,8 +510,7 @@ bool check_captures(const S::ScenePackage& pkg, std::span<const S::SolvedInterva
   // The reads as the validation stage checks them (a direct caller may not have run it).
   const Graph graph = from_schema(comp->expr());
   std::string error;
-  const std::vector<NodeFacts> facts =
-      validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  const std::vector<NodeFacts> facts = validate(graph, error);
   if (facts.empty() && !graph.nodes.empty()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
@@ -617,7 +617,7 @@ std::shared_ptr<const EvaluatedPath> warp(const SceneEvaluator::Impl& e, const T
   const WarpMap map = [&](double x, double y) -> std::array<double, 2> {
     const double params[3] = {progress, x, y};
     double xy[2];
-    c.expr->evaluate(Point{seconds, e.inputs, params, reads}, std::span<double>(xy, 2));
+    c.expr->evaluate(Point{seconds, params, reads}, std::span<double>(xy, 2));
     return {xy[0], xy[1]};
   };
   return std::make_shared<const EvaluatedPath>(apply_warp(*memo.warp_start, memo.warp_frame, map, c.smooth_handles));
@@ -695,6 +695,10 @@ void SceneEvaluator::Impl::make(const Memo& m) const {
   ClipMemo& memo = *c.memo;
   auto once = [&](std::once_flag& flag, auto&& body) {
     std::call_once(flag, [&] {
+      {
+        std::lock_guard lock(taken.mutex);
+        taken.memos.push_back(m);
+      }
       body();
       memo.made[std::size_t(m.kind)].store(true, std::memory_order_release);
     });
@@ -731,7 +735,8 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   const ClipGraph::Walk* walk = plan.walk.get();
   if (walk && !walk->ensured.load(std::memory_order_acquire)) {  // a shared walk's needs, made once
     for (const Memo& n : walk->needs) ensure(n);
-    walk->ensured.store(true, std::memory_order_release);
+    std::lock_guard lock(taken.mutex);
+    if (!walk->ensured.exchange(true, std::memory_order_acq_rel)) taken.walks.push_back(plan.walk);
   }
   const std::int64_t t = plan.leave.at == clip_graph->clip(m.track, m.clip).start ? c.start : c.end;
   const Activation activation{t, plan.leave.self ? &c : nullptr, plan.leave.steps};
@@ -794,6 +799,50 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   if (kind == Memo::Kind::Capture && c.kind == S::ClipContent::WarpClip) lease.touch(tr.node);
 }
 
+namespace {
+thread_local std::uint64_t t_node_steps = 0, t_instants_dropped = 0;
+}  // namespace
+std::uint64_t node_steps_run() { return t_node_steps; }
+std::uint64_t instants_dropped() { return t_instants_dropped; }
+
+std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::nodes_at(std::int64_t t, InstantState state,
+                                                                     std::span<const std::uint32_t> whole,
+                                                                     std::span<const std::uint32_t> placed) const {
+  // Every step the nodes' own wait for with every clip in force, as a walk's closure (ClipGraph::walk):
+  // more than this state reads, never less. What a clip takes once is computed apart (ensure).
+  const ReadGraph& graph = clip_graph->steps();
+  std::vector<std::uint32_t> steps, stack;
+  auto seed = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId p = S::PropertyId::Translation) {
+    stack.push_back(graph.position[step_index(node, kind, p)]);
+  };
+  for (std::uint32_t n : whole) {
+    for (std::size_t k = 0; k < kPropertyCount; ++k) seed(n, EvalStep::Kind::Property, S::PropertyId(k));
+    seed(n, EvalStep::Kind::Transform);
+    seed(n, EvalStep::Kind::Geometry);
+  }
+  for (std::uint32_t n : placed) seed(n, EvalStep::Kind::Transform);
+  {
+    NodeMarks seen(graph.order.size());
+    while (!stack.empty()) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (!seen.mark(s)) continue;
+      if (order_of[s] >= 0) steps.push_back(std::uint32_t(order_of[s]));
+      stack.insert(stack.end(), graph.waits[s].begin(), graph.waits[s].end());
+    }
+  }
+  std::sort(steps.begin(), steps.end());
+  t_node_steps += steps.size();
+  const Activation activation{t, nullptr, state == InstantState::LeftLimit};
+  const auto lease = std::make_shared<Lease>(*this, t);
+  const StepScene view(lease->scene());
+  for (std::uint32_t s : steps) {
+    lease->touch(order[s].node);
+    run_step(view, s, t, activation);
+  }
+  return {lease, &lease->scene()};
+}
+
 void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   // A state no longer kept, once no computation holds it: its scene back to the
   // free list.
@@ -810,6 +859,19 @@ void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   Lease::give(*this, std::move(st->scene), touched);
   std::lock_guard pool(scratch.mutex);
   scratch.free_done.push_back(std::move(st->done));
+}
+
+void SceneEvaluator::Impl::forget_instants() {
+  t_instants_dropped += taken.memos.size() + taken.walks.size();
+  for (const Memo& m : taken.memos) tracks[m.track].clips[m.clip].memo = std::make_shared<ClipMemo>();
+  for (const auto& walk : taken.walks) walk->ensured.store(false, std::memory_order_release);
+  taken.memos.clear();
+  taken.walks.clear();
+  for (auto& kept = states.kept; !kept.empty();) {
+    std::shared_ptr<SharedState> st = std::move(kept.back().second);
+    kept.pop_back();
+    recycle(std::move(st));
+  }
 }
 
 const Vec4& SceneEvaluator::Impl::start_of(const TrackEval& tr, const ClipEval& c) const {
@@ -954,7 +1016,7 @@ void SceneEvaluator::Impl::make_end(const TrackEval& tr, const ClipEval& c) cons
   in_state(tr, c, Memo::Kind::End, true, [&](EvaluatedScene& sc, const Activation& activation) {
     take_in_force(tr, &c, sc, activation);
     const CapturesIn in(*this, tr, c, sc.reads);
-    end_value_of(tr, c, start, inputs, sc.reads, c.memo->end);
+    end_value_of(tr, c, start, sc.reads, c.memo->end);
   });
 }
 
@@ -982,10 +1044,9 @@ std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::fixed_warp(const Trac
   // (ClipEval::warp_fixed) is realized once, not at every shutter step. It is exact, not
   // an approximation: a step's points are the map applied to the start points and frame
   // the clip captured once, and such a map reads nothing that differs between steps (not
-  // its progress, time or a live read; a captured read is taken once at the clip's start,
-  // a runtime input is one value for this evaluator), so every step computes the same
-  // operations on the same numbers, bit for bit. The memo is this evaluator's, which has
-  // one set of runtime inputs.
+  // its progress, time or a live read; a captured read is taken once at the clip's start), so
+  // every step computes the same operations on the same numbers, bit for bit. The memo is
+  // this evaluator's.
   //
   // From the captures alone: no state of the scene at the clip's end is evaluated, since
   // the map reads nothing live there. A computation that already holds an instant's

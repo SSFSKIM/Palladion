@@ -4,7 +4,9 @@ Python lays out no container (AD11): a read of a bound a finished container plac
 the measure provider (`palladion.mobject.measure_provider()`) for the layout of the
 item's whole layout tree, `layout_boxes(request)`, beside the `ink_box(request)` a
 typeset handle asks. The daemon provider projects the static tree
-onto the build's own wire for the layout_boxes job. A provider of recorded
+onto the build's own wire for the layout_boxes job. The wire also carries
+declared glyphs' placements, which can change a typeset box without changing
+its source (and so are part of the daemon cache key). A provider of recorded
 answers (`RecordedLayout`) can stand in for unit tests.
 
 **The question** (`LayoutRequest`) is a tree in the build's terms, so the answer is the
@@ -155,8 +157,9 @@ class GroupExtent:
     no path has any); `typeset` is each text and equation beneath it as `(request, em,
     affine)`, its 3x4 affine into the frame (rows x, y, z), since its box is the
     provider's to typeset: the corners `(0, -depth)` to `(width, height)` of its typeset
-    box go under that affine. A glyph, a tracker, an audio stem or a group beneath it adds
-    nothing of its own. `extent` is the box the stage computes from them."""
+    box go under that affine. This summary is for recorded providers; like a
+    turned path's rest box it cannot describe every subtree. For placed glyphs
+    the daemon measures the individual ink boxes from the projected wire instead."""
 
     bounds: tuple[float, float, float, float] | None
     typeset: tuple[tuple[TypesetRequest, float, tuple], ...] = ()
@@ -318,13 +321,12 @@ _IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 def _reads_and_varies(v) -> tuple[bool, bool]:
     """Whether expression `v` reads the scene (a node's value), and whether it varies of
-    itself: time, a runtime input, a parameter, or a loop variable free outside its loop
+    itself: time, a parameter, or a loop variable free outside its loop
     (`has_loop` is scoped: a loop binds its own index and state). The stage's facts
-    (layout_items.cpp, `base`: `has_read`; `has_time`, `has_runtime_input`, `free`,
-    `params`)."""
+    (layout_items.cpp, `base`: `has_read`; `has_time`, `free`, `params`)."""
     from palladion.expr import leaves
 
-    varies = v.has_runtime_input or v.has_param or v.has_loop
+    varies = v.has_param or v.has_loop
     reads = False
     for x in leaves(v):
         if x.op == fb.ExprOp.Read:
