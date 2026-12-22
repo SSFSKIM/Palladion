@@ -3270,13 +3270,11 @@ class Compiler(PresenceMixin):
         world, a curve's linear part above the frame too). A value moves where an updater
         steps it, an animation or a presence step the tree does not order against `item` (or
         `item` itself) writes it, or what its own expressions read moves, read by read; the
-        scene's time and a runtime input always move, and so do a trail's drawn window and an
-        item of a flex or grid (its flow's lengths and poses), an avoiding node where a pose
-        re-chooses it.
-        Asked for a refusal, with `span` the suspension's interval: a runtime input is fixed
-        for the render and does not move, and a value moves where a clip of it, whoever wrote
-        it, may change it within the span (`_clip_meets`, by the clip's own interval). The
-        freeze asks without `span`: a hold where nothing moves is harmless.
+        scene's time always moves, and so do a trail's drawn window and an item of a flex or
+        grid (its flow's lengths and poses), an avoiding node where a pose re-chooses it.
+        Asked for a refusal, with `span` the suspension's interval: a value moves where a
+        clip of it, whoever wrote it, may change it within the span (`_clip_meets`, by the
+        clip's own interval). The freeze asks without `span`: a hold where nothing moves is harmless.
         Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
         nothing)."""
         from palladion.core import nodes as N
@@ -3386,7 +3384,7 @@ class Compiler(PresenceMixin):
             seen.add(id(x))
             if x.args:
                 stack.extend(x.args)
-            elif x.op == Op.Time or (x.op == Op.RuntimeInput and span is None):
+            elif x.op == Op.Time:
                 return True
             elif x.op == Op.Read:
                 t = x.owner
@@ -4381,7 +4379,7 @@ def _clusters(xs: list, linked) -> list[list]:
 
 def _follows(node: Node, prop: str) -> bool:
     """Whether `node.prop`'s authored value follows an expression of live state (`always`,
-    a `live` read, the scene's time) or of a runtime input: what Manim keeps by an
+    a `live` read, the scene's time): what Manim keeps by an
     updater. A path's `geometry` follows one when its control points do (an expression
     path's points)."""
     from palladion.expr import Expr
@@ -4395,12 +4393,12 @@ def _follows(node: Node, prop: str) -> bool:
         v = node.base(prop)
         v = v if isinstance(v, tuple) else (v,)
     exprs = [x for x in v if isinstance(x, Expr)]
-    return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
+    return bool(exprs) and _reads_live(exprs)
 
 
 def _function_follows(node: Node) -> bool:
     """Whether `node` is drawn from a function (a traced curve, or a surface of one) whose
-    components read live state or a runtime input: what Manim keeps by an updater that
+    components read live state: what Manim keeps by an updater that
     redraws it (`always_redraw`). Not a followed property (`_follows`): the freeze does not
     hold it, and its suspension is the following-function refusal's."""
     from palladion.core.nodes import ParametricCurve, Surface
@@ -4411,7 +4409,7 @@ def _function_follows(node: Node) -> bool:
     if not isinstance(node, (ParametricCurve, Surface)) or getattr(node, "components", None) is None:
         return False
     exprs = [x for x in node.components if isinstance(x, Expr)]
-    return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
+    return bool(exprs) and _reads_live(exprs)
 
 
 def _followed(node: Node) -> list[str]:

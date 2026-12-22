@@ -38,7 +38,7 @@ One program(const std::shared_ptr<SampledTable>& t, std::uint32_t c = 0) {
   const E y = b.sampled(t, 0, b.param(0), c);
   std::string error;
   const std::uint32_t out[1] = {y.id};
-  auto p = Program::compile(b.graph, out, 1, 0, error);
+  auto p = Program::compile(b.graph, out, 1, error);
   EXPECT_TRUE(p) << error;
   return {std::move(b), std::move(*p)};
 }
@@ -46,13 +46,13 @@ One program(const std::shared_ptr<SampledTable>& t, std::uint32_t c = 0) {
 double at(const Program& p, double x) {
   double v[1];
   const double params[1] = {x};
-  p.evaluate(Point{0, {}, params}, v);
+  p.evaluate(Point{0, params}, v);
   return v[0];
 }
 Dual dual_at(const Program& p, double x) {
   std::vector<Dual> v(1);
   const double params[1] = {x};
-  p.evaluate(Point{0, {}, params}, v);
+  p.evaluate(Point{0, params}, v);
   return v[0];
 }
 
@@ -151,13 +151,13 @@ TEST(SampledExpr, EnclosuresHoldWhatTheEvaluatorComputes) {
     const E y = b.sampled(t, 3, 2.0 * x + 0.25);
     std::string error;
     const std::uint32_t out[1] = {y.id};
-    auto p = Program::compile(b.graph, out, 1, 0, error);
+    auto p = Program::compile(b.graph, out, 1, error);
     ASSERT_TRUE(p) << error;
     for (int box_trial = 0; box_trial < 20; ++box_trial) {
       const double c = u(rng) * 1.5, w = std::fabs(u(rng)) * std::pow(10.0, -double(rng() % 5));
       const Interval box[1] = {Interval::of(c - w, c + w)};
       std::vector<IntervalDual> iv(1);
-      p->evaluate(Box{Interval::point(0), {}, box}, iv);
+      p->evaluate(Box{Interval::point(0), box}, iv);
       for (int i = 0; i <= 50; ++i) {
         const double xi = i == 50 ? c + w : c - w + 2 * w * i / 50;
         const Dual d = dual_at(*p, xi);
@@ -182,16 +182,16 @@ TEST(SampledExpr, NonFiniteArgumentsGiveNaN) {
   // A box reaching an infinity may give NaN, and holds the end sample beside it.
   std::vector<Interval> iv(1);
   const Interval below[1] = {Interval::of(-INFINITY, 0.5)};
-  o.p.evaluate(Box{Interval::point(0), {}, below}, iv);
+  o.p.evaluate(Box{Interval::point(0), below}, iv);
   EXPECT_TRUE(iv[0].may_be_nan);
   EXPECT_TRUE(iv[0].contains(3) && iv[0].contains(at(o.p, 0.5))) << iv[0].lo << " " << iv[0].hi;
   const Interval above[1] = {Interval::of(1.5, INFINITY)};
-  o.p.evaluate(Box{Interval::point(0), {}, above}, iv);
+  o.p.evaluate(Box{Interval::point(0), above}, iv);
   EXPECT_TRUE(iv[0].may_be_nan);
   EXPECT_TRUE(iv[0].contains(4) && iv[0].contains(at(o.p, 1.5))) << iv[0].lo << " " << iv[0].hi;
   for (double inf : {INFINITY, -INFINITY}) {  // one infinity: NaN only
     const Interval one[1] = {Interval::point(inf)};
-    o.p.evaluate(Box{Interval::point(0), {}, one}, iv);
+    o.p.evaluate(Box{Interval::point(0), one}, iv);
     EXPECT_TRUE(iv[0].may_be_nan && iv[0].empty()) << inf;
   }
   // A knot strictly inside a box whose ends' rounded positions take one segment.
@@ -199,13 +199,13 @@ TEST(SampledExpr, NonFiniteArgumentsGiveNaN) {
   v[15] = 0;
   const One q = program(table(-15, 7, 1, v));
   const Interval around[1] = {Interval::of(-1, 1e-16)};
-  q.p.evaluate(Box{Interval::point(0), {}, around}, iv);
+  q.p.evaluate(Box{Interval::point(0), around}, iv);
   EXPECT_TRUE(iv[0].contains(0)) << iv[0].lo << " " << iv[0].hi;
   const Interval all[1] = {Interval::of(-INFINITY, INFINITY)};
-  o.p.evaluate(Box{Interval::point(0), {}, all}, iv);
+  o.p.evaluate(Box{Interval::point(0), all}, iv);
   EXPECT_TRUE(iv[0].may_be_nan && iv[0].contains(1) && iv[0].contains(3) && iv[0].contains(4));
   const Interval inside[1] = {Interval::of(-1e300, 1e300)};
-  o.p.evaluate(Box{Interval::point(0), {}, inside}, iv);
+  o.p.evaluate(Box{Interval::point(0), inside}, iv);
   EXPECT_FALSE(iv[0].may_be_nan);
 }
 
@@ -214,14 +214,14 @@ TEST(SampledExpr, ACornerWhoseKnotTheRoundedPositionReachesHoldsBothSides) {
   const One o = program(table(-1, 1, 1, {0, 1, 0}));
   const Interval box[1] = {Interval::point(0)};
   std::vector<IntervalDual> iv(1);
-  o.p.evaluate(Box{Interval::point(0), {}, box}, iv);
+  o.p.evaluate(Box{Interval::point(0), box}, iv);
   EXPECT_TRUE(iv[0].d.contains(1) && iv[0].d.contains(-1)) << iv[0].d.lo << " " << iv[0].d.hi;
   // On [0, 22] with 23 samples, 15's position rounds just below it: the segment past it too.
   std::vector<double> v(23, 0.0);
   v[14] = 1;
   const One q = program(table(0, 22, 1, v));
   const Interval at15[1] = {Interval::point(15)};
-  q.p.evaluate(Box{Interval::point(0), {}, at15}, iv);
+  q.p.evaluate(Box{Interval::point(0), at15}, iv);
   EXPECT_TRUE(iv[0].d.contains(-1) && iv[0].d.contains(0)) << iv[0].d.lo << " " << iv[0].d.hi;
 }
 
@@ -230,7 +230,7 @@ TEST(SampledExpr, AFiniteSlopeDoesNotOverflow) {
   EXPECT_EQ(dual_at(o.p, 2e307).d[0], 2);
   const Interval box[1] = {Interval::of(1e307, 3e307)};
   std::vector<IntervalDual> iv(1);
-  o.p.evaluate(Box{Interval::point(0), {}, box}, iv);
+  o.p.evaluate(Box{Interval::point(0), box}, iv);
   EXPECT_TRUE(iv[0].d.contains(2) && iv[0].d.hi < 3) << iv[0].d.lo << " " << iv[0].d.hi;
 }
 
@@ -239,7 +239,7 @@ TEST(SampledExpr, AnIntervalDerivativeHoldsBothSidesOfACorner) {
   auto slopes = [&](double x) {
     const Interval box[1] = {Interval::point(x)};
     std::vector<IntervalDual> iv(1);
-    o.p.evaluate(Box{Interval::point(0), {}, box}, iv);
+    o.p.evaluate(Box{Interval::point(0), box}, iv);
     return iv[0].d;
   };
   for (auto [x, left, right] : {std::tuple{1.0, 1.0, -1.0}, {0.0, 0.0, 1.0}, {2.0, -1.0, 0.0}}) {
@@ -257,12 +257,12 @@ TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   bare.nodes = b.graph.nodes;  // no tables: a bare graph
   std::string error;
   const std::uint32_t out[1] = {y.id};
-  EXPECT_FALSE(Program::compile(bare, out, 1, 0, error));
+  EXPECT_FALSE(Program::compile(bare, out, 1, error));
   EXPECT_NE(error.find("not bound"), std::string::npos) << error;
-  EXPECT_TRUE(Program::compile(b.graph, out, 1, 0, error)) << error;
+  EXPECT_TRUE(Program::compile(b.graph, out, 1, error)) << error;
   const E z = b.sampled(table(0, 1, 2, {0, 1, 2, 3}), 0, x, 2);  // component 2 of 2
   const std::uint32_t out2[1] = {z.id};
-  EXPECT_FALSE(Program::compile(b.graph, out2, 1, 0, error));
+  EXPECT_FALSE(Program::compile(b.graph, out2, 1, error));
   EXPECT_NE(error.find("component 2"), std::string::npos) << error;
   // A resource index names one table, the first bound.
   Builder c;
@@ -273,7 +273,7 @@ TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   // No table given: unbound, refused (not a null dereference).
   const E w = b.sampled(nullptr, 7, x);
   const std::uint32_t out3[1] = {w.id};
-  EXPECT_FALSE(Program::compile(b.graph, out3, 1, 0, error));
+  EXPECT_FALSE(Program::compile(b.graph, out3, 1, error));
   EXPECT_NE(error.find("not bound"), std::string::npos) << error;
 }
 
@@ -289,14 +289,14 @@ TEST(SampledExpr, CostBesideAdd) {
   std::string error;
   for (const auto& [name, e] : {std::pair{"Add", a}, std::pair{"Sampled", s}}) {
     const std::uint32_t out[1] = {e.id};
-    auto p = Program::compile(b.graph, out, 1, 0, error);
+    auto p = Program::compile(b.graph, out, 1, error);
     ASSERT_TRUE(p) << error;
     double sink = 0, value[1];
     const int n = 1000000;
     const auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; i < n; ++i) {
       const double params[1] = {double(i % 1000) / 999.0};
-      p->evaluate(Point{0, {}, params}, value);
+      p->evaluate(Point{0, params}, value);
       sink += value[0];
     }
     const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / n;

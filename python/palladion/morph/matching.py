@@ -59,8 +59,7 @@ library's providers report one, the daemon's measure and `TypesetToolProvider` (
 `pld-measure`), so neither reaches this refusal: only a provider set by hand does, a
 `RecordedStructure` whose items carry no `shape` (the tests' stand-in) or one of the
 author's own. A frame or owner transform that varies in time, on the plane, is
-refused with its own message (a scale in depth is not read: the outline has none); one
-that follows a runtime input names making it independent of the input, or a fade.
+refused with its own message (a scale in depth is not read: the outline has none).
 A `key_map` entry resolves each key on its own side, and one that names no key of its
 side is refused by name (a named difference, below).
 Refused because the keys may differ: rules of one box as drawn (up to its size) under
@@ -217,13 +216,10 @@ def _plane_linear(glyph) -> np.ndarray:
         try:
             return f()
         except (TypeError, ValueError, DiagnosticError) as e:
-            remedy = ("give it a number before the play, or morph the two objects with ReplacementTransform"
-                      if getattr(e, "code", None) != "RUNTIME_INPUT_READ" else  # no morph bakes one either
-                      "make it independent of the runtime input (a number, as a morph's bake needs it too), or "
-                      "fade the two objects (FadeOut of one, FadeIn of the other)")
             raise NotImplementedError(
                 f"TransformMatchingShapes: the key of {glyph!r} is Manim's key of its outline as it is drawn, and "
-                f"{what} is not a number Python holds ({e}): {remedy}") from e
+                f"{what} is not a number Python holds ({e}): give it a number before the play, or morph the two "
+                "objects with ReplacementTransform") from e
 
     R = read("its node's rotation", lambda: quaternion_matrix(node.base("rotation")))
     a = read("its node's angle", lambda: float(node.base("angle")))

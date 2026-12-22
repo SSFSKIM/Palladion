@@ -43,7 +43,7 @@ def _number(v, what: str):
     if isinstance(v, Expr):
         if v.type != Type.F64:
             raise TypeError(f"{what} gave a boolean expression ({v!r}), not a number: give where(condition, a, b)")
-        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+        if v.has_time or v.has_param or v.has_loop:
             return v
         v = float(v)
     elif isinstance(v, (numbers.Real, np.floating, np.integer)) and not isinstance(v, (bool, np.bool_)):
@@ -93,7 +93,7 @@ class _ValueChange(ManimAnimation):
             raise NotImplementedError(f"{where} writes {self.tracker!r}, and the number follows {tracker!r} now: make "
                                       "the animation after the number takes its value tracker")
         base = tracker.node.base("value")[0]
-        if isinstance(base, Expr) and (_reads_live([base]) or base.has_runtime_input):
+        if isinstance(base, Expr) and _reads_live([base]):
             raise NotImplementedError(
                 f"{where}: its value was set to follow {base!r} after the animation was made, and a value that "
                 "follows an expression at every frame holds over the change: animate the tracker the expression "
