@@ -690,8 +690,9 @@ public:
         m_.unlock(taken_);
     }
     void runTaken() { runAll(taken_); }  // unlocked
-    // The two waits the threading model allows on the device's lock (wait(serial) and the reclaim thread's) go through
-    // here: a hold that waits has nothing deferred, run already or never made (asserted in builds with assertions).
+    // The waits the threading model allows on the device's lock (wait(serial), the reclaim thread's, an owner's reclaim
+    // for another thread's frees and a close for the delivering thread) go through here: a hold that waits has nothing
+    // deferred, run already or never made (asserted in builds with assertions).
     template <class Cv, class... A>
     auto waitOn(Cv& cv, A&&... a) {
         assert(owns_ && taken_.empty() && m_.nothingDeferred() && "a hold waited with callbacks deferred");
@@ -2842,7 +2843,8 @@ public:
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
-             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven || p == ParkPoint::Exiting) &&
+             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Freed || p == ParkPoint::Driven ||
+             p == ParkPoint::Exiting) &&
             k.parked)
             return;
         k.parked = true;
@@ -2930,6 +2932,7 @@ public:
     // Frees taken off the lists and not yet published (a reclaim step's, an owner's at an idle point): memory that can
     // come back (E6: nothingBack) while their lock is let go.
     uint64_t freesInProgress_ = 0;
+    std::condition_variable_any freesEnded_;  // none is in progress any more: an owner's reclaim waits for it
     std::multimap<std::pair<int, uint64_t>, Allocation> spare_;  // idle staging and kept resident ranges, by (kind, bytes)
     uint64_t stagingHeld_ = 0, stagingIdle_ = 0, stagingMade_ = 0, stagingReused_ = 0;
     std::unordered_map<uint64_t, std::vector<KeptImage>> keptImages_;
@@ -6159,7 +6162,10 @@ Reclaimed DeviceImpl::reclaimStep() {
     parkAt(ParkPoint::Freed);  // testing: its frees made, the lock not yet taken again
     {
         DeviceLock l(m_);
-        if (!todo.empty()) --freesInProgress_, m_.changed();
+        if (!todo.empty()) {
+            m_.changed();
+            if (!--freesInProgress_) freesEnded_.notify_all();
+        }
         // Only what was freed counts and makes room: what the backend still holds goes back on the retire list, and a
         // pool's chunk (an idle staging buffer) stays counted in its pool until it is freed. What this call counts is
         // what this step released on this thread, whoever started its free (gpu.h, Reclaimed::freed): an entry asked
@@ -6279,7 +6285,25 @@ Reclaimed DeviceImpl::reclaim() {
                             "Device::reclaim called on a thread that is recording, committing, submitting or delivering"));
         return {};
     }
-    return reclaimStep();
+    const bool within = role() == Role::Reclaiming;  // a ticket called by a step of this thread's, whose free it is
+    Reclaimed out = reclaimStep();
+    // Another thread's step may be freeing what a refused call made: no return, so its end calls no ticket for the
+    // device (gpu.h, Reclaimed), and an owner that reads outstanding() meanwhile would wait for a call that never comes.
+    // Nor does the end of what that step hands back as held by a submission delivered by now: that is asked again here.
+    while (!within) {
+        {
+            DeviceUniqueLock l(m_);
+            l.waitOn(freesEnded_, [&] { return !freesInProgress_; });
+            if (std::ranges::none_of(retired_, [&](const Retired& r) { return takeable(r); })) break;
+        }
+        const Reclaimed more = reclaimStep();
+        out.pressure |= more.pressure;
+        for (size_t k = 0; k < kFrameKinds; ++k)
+            out.frameBytes[k] += more.frameBytes[k], out.deferredBytes[k] += more.deferredBytes[k];
+        out.frameChunks += more.frameChunks, out.stagingBytes += more.stagingBytes, out.keptBytes += more.keptBytes;
+        out.retiredBytes += more.retiredBytes, out.speculativeBytes += more.speculativeBytes;
+    }
+    return out;
 }
 
 FramePoolStats DeviceImpl::framePool() const {

@@ -495,6 +495,8 @@ struct IncidentNote {
 // Only Bound/Budget admissions and placements are compared with the joint frame limit.
 enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate, Other };
 struct DeviceRoom {
+  // pendingFrees: read after Device::reclaim, which waits for the frees other threads make. A free that calls no ticket
+  // (of what a refused call had made) is over by then.
   std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
   std::uint64_t pinnedProducts = 0;
   std::uint64_t residentUsed = 0;  // for the failure's text alone: no verdict reads it
