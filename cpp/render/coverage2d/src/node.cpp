@@ -22,11 +22,13 @@ namespace layout = shaders::push::coverage2d_compose;
 static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found == offsetof(ComposePush, found) &&
               layout::g::offset::width == offsetof(ComposePush, width) &&
               layout::g::offset::values == offsetof(ComposePush, values) &&
+              layout::g::offset::records == offsetof(ComposePush, records) &&
+              layout::g::offset::edged == offsetof(ComposePush, edged) &&
               layout::g::offset::columns == offsetof(ComposePush, columns) &&
               layout::g::offset::ids == offsetof(ComposePush, ids));
 
 constexpr char kPrefillPass[] = "coverage2d.prefill";
-constexpr uint64_t kY5Bytes = sizeof(Y5);
+static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
 // The pass's uses, in order. The ids and `found` come when asked.
 enum Use : uint32_t { kUseTiles, kUseWords, kUsePaints, kUseMain, kUseRest };
@@ -56,7 +58,10 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
   PassTemplate p;
   p.name = kComposePass;
   p.cut = CutAxis{kTiles, 1, std::nullopt};
-  if (const CostRow* costs = row(o, pc.device_class)) p.cost = costs->compose;
+  if (const CostRow* costs = row(o, pc.device_class)) {
+    p.cost = costs->compose;
+    if (shapes.front().ids) p.cost->unit = Cost::Fs::fs(p.cost->unit.value() + costs->ids.value());
+  }
   for (uint32_t k = 0; k < 3; ++k) p.uses.push_back({SlotRef::own(k), Read, gpu::kStageCompute});
   p.uses.push_back({SlotRef::output(Port::Main), Write, gpu::kStageCompute});
   if (shapes.front().ids) {
@@ -106,7 +111,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
     else fill(*step, s);
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
-    uint64_t largest = uint64_t(c.width) * c.height * kY5Bytes;
+    uint64_t largest = regions::overlay_pixel_bytes(c.width, c.height);
     for (const uint64_t n : s.slots) largest = std::max(largest, n);
     if (largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -131,7 +136,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     const ListWork &e = l.edged_work, &x = l.complex_work;
-    s.counts = {{kTiles, tiles + l.complex.count, 1},
+    s.counts = {{kTiles, tiles + l.edged.count + l.complex.count, 1},
                 {kEdgedTiles, l.edged.count, std::min(l.edged.count, 1u)},
                 {kEdgedEntries, e.entries, e.worst.entries},
                 {kEdgedPayload, e.payload, e.worst.payload},
@@ -180,37 +185,38 @@ void record_records(RecordContext& c, const Options& o) {
   p.tiles = e->address(c.uses[kUseTiles][0]);
   p.words = e->address(c.uses[kUseWords][0]);
   p.paints = e->address(c.uses[kUsePaints][0]);
-  p.overlay = e->address(c.uses[kUseMain][0]);
+  p.pixels = e->address(c.uses[kUseMain][regions::OverlayPixels]);
+  p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]);
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
   p.width = c.width, p.height = c.height;
   p.values = l.values.first;
+  p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
   p.points = point_samples();
-  // The chunk's part of each list. They write no pixel twice, so nothing
-  // waits between the dispatches.
-  uint64_t start = 0;
-  const auto dispatch = [&](uint32_t k, const char* name, const TileList& list, uint32_t empties) {
-    const uint64_t all = uint64_t(empties) + list.count, at = start;
-    start += all;
-    const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, start);
+  // The chunk's part of [at, at + all): tiles `first` on of a list. No place
+  // is written twice, so nothing waits between the dispatches.
+  const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1) {
+    const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, at + all);
     if (begin >= end) return;
-    p.begin = uint32_t(begin - at), p.count = uint32_t(end - begin);
-    p.list = list.first, p.empties = empties;
-    const uint32_t rows = (p.count - 1) / 65535 + 1;  // as few, and as full, as they can be
-    p.columns = (p.count - 1) / rows + 1;
-    if (o.observe) o.observe({name, c.pass, c.chunk, p, p.columns, rows});
-    e->dispatch(c.pipelines[2 * k + (ids ? 1 : 0)], &p, sizeof p, p.columns, rows);
+    p.begin = uint32_t(begin - at), p.count = uint32_t(end - begin), p.list = list;
+    const uint32_t groups = (p.count - 1) / each + 1;
+    const uint32_t rows = (groups - 1) / 65535 + 1;  // as few, and as full, as they can be
+    p.columns = (groups - 1) / rows + 1;
+    if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows});
+    e->dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows);
   };
-  dispatch(0, "flat", l.flat, l.empty.count);
-  dispatch(1, "edged", l.edged, 0);
-  dispatch(2, "complex", l.complex, 0);
+  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, tiles = flat + l.edged.count;
+  dispatch("records", 0, l.flat.first, 0, tiles, 64);
+  if (ids) dispatch("flat ids", 1, l.flat.first, 0, flat);
+  dispatch("edged", ids ? 3 : 2, l.edged.first, tiles, l.edged.count);
+  dispatch("complex", ids ? 5 : 4, l.complex.first, tiles + l.edged.count, l.complex.count);
   e->end();
 }
 
 }  // namespace
 
 void register_coverage2d(Registry& r, const Options& o) {
-  if (!r.form(regions::kOverlay)) throw std::logic_error("coverage2d: register the composite first, with its overlay form");
+  if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
   Implementation i;
@@ -218,9 +224,9 @@ void register_coverage2d(Registry& r, const Options& o) {
   i.id = kRecords;
   i.group = kGroup;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kOverlay, graph::kIds, {}};
+  i.forms = {regions::kOverlayTiled, graph::kIds, {}};
   i.exec.modules = {module};
-  for (const char* e : {"coverage_flat", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
+  for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
                         "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   if (o.prefill) {
@@ -229,6 +235,10 @@ void register_coverage2d(Registry& r, const Options& o) {
   }
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
+  i.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<uint64_t>>{
+        {regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {}};
+  };
   i.exec.cpu = cpu_records;
   i.exec.record = [o](RecordContext& c) { record_records(c, o); };
   std::string error;

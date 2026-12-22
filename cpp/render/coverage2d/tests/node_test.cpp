@@ -43,7 +43,7 @@ TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {
   ASSERT_EQ(members.size(), 1u);
   EXPECT_EQ(members[0]->id, kRecords);
   for (const auto* m : members) {
-    EXPECT_EQ(m->forms.main, regions::kOverlay);
+    EXPECT_EQ(m->forms.main, regions::kOverlayTiled);
     EXPECT_EQ(m->forms.ids, graph::kIds);
     for (const auto& module : m->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
   }
@@ -68,7 +68,7 @@ TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {
 }
 
 TEST(CoverageNode, ThePushedBlockIsTheKernels) {
-  for (const auto& [entry, threads] : {std::pair{"coverage_flat", 256u}, {"coverage_edged_ids", 256u},
+  for (const auto& [entry, threads] : {std::pair{"coverage_records", 64u}, {"coverage_flat_ids", 256u}, {"coverage_edged_ids", 256u},
                                        {"coverage_complex", 32u}, {"coverage_complex_ids", 32u}}) {
     EXPECT_EQ(gpu::pushBytesOf(*controls::coverage2d_compose_found(), entry), sizeof(ComposePush)) << entry;
     EXPECT_EQ(gpu::groupThreadsOf(*controls::coverage2d_compose_found(), entry), threads) << entry;
@@ -85,8 +85,9 @@ Options watched(Options o, Seen& seen) {
     seen.calls.push_back(d);
     auto& t = seen.tiles[std::string(d.list)];
     for (uint32_t i = 0; i < d.push.count; ++i) t.push_back(d.push.begin + i);
-    EXPECT_GE(uint64_t(d.x) * d.y, d.push.count) << d.list;
-    EXPECT_LT(uint64_t(d.x) * d.y - d.push.count, d.y) << d.list << ": groups with nothing to do";
+    const uint64_t groups = (d.push.count + d.each - 1) / d.each;
+    EXPECT_GE(uint64_t(d.x) * d.y, groups) << d.list;
+    EXPECT_LT(uint64_t(d.x) * d.y - groups, d.y) << d.list << ": groups with nothing to do";
     EXPECT_EQ(d.push.columns, d.x) << d.list;
     EXPECT_LE(d.x, 65535u) << d.list;
   };
@@ -117,7 +118,8 @@ TEST(CoverageNode, EveryChunkOfEveryListIsDispatchedOnce) {
         ASSERT_GT(l.edged.count, 1u);
         ASSERT_GT(l.complex.count, 1u);
         const std::map<std::string, uint32_t> want{
-            {"flat", l.empty.count + l.flat.count}, {"edged", l.edged.count}, {"complex", l.complex.count}};
+            {"records", l.empty.count + l.flat.count + l.edged.count}, {"edged", l.edged.count}, {"complex", l.complex.count},
+            {"flat ids", ids ? l.empty.count + l.flat.count : 0}};
         Recorded r = record_unit(f, *in.instance, 0);
         ASSERT_TRUE(r.error.empty()) << r.error;
         r.frame->release();
@@ -126,14 +128,14 @@ TEST(CoverageNode, EveryChunkOfEveryListIsDispatchedOnce) {
           std::vector<uint32_t> all(n);
           for (uint32_t i = 0; i < n; ++i) all[i] = i;
           EXPECT_EQ(seen.tiles[list], all) << list;
-          tiles += n;
+          if (list != "flat ids") tiles += n;
         }
         const auto passes = node_passes(u);
         EXPECT_EQ(passes.size(), cut ? tiles : 1u);
         // The first chunk writes; the rest keep what it wrote.
         for (size_t q = 0; q < passes.size(); ++q) {
           const gpu::PassDecl& p = u.graph.passes[passes[q]];
-          ASSERT_EQ(p.useCount, ids ? 5u : 4u);
+          ASSERT_EQ(p.useCount, ids ? 6u : 5u);  // the overlay is two slots
           for (uint32_t k = 0; k < p.useCount; ++k)
             EXPECT_EQ(u.graph.uses[p.firstUse + k].access, k < 3    ? gpu::Access::Read
                                                            : q == 0 ? gpu::Access::Write
@@ -160,9 +162,10 @@ TEST(CoverageNode, AChunkMayRunFromOneListIntoTheNext) {
   const TileLists& l = f.data->find(d->overlay[0]->hash)->lists;
   std::map<uint32_t, std::set<std::string_view>> of;
   for (const auto& c : seen.calls) of[c.index].insert(c.list);
-  EXPECT_LT(of.size(), size_t(l.empty.count) + l.flat.count + l.edged.count + l.complex.count);
+  EXPECT_LT(of.size(), size_t(l.empty.count) + l.flat.count + 2 * l.edged.count + l.complex.count);
   EXPECT_TRUE(std::ranges::any_of(of, [](const auto& p) { return p.second.size() > 1; }));
-  for (const auto& [list, n] : {std::pair{"flat", l.empty.count + l.flat.count}, {"edged", l.edged.count}, {"complex", l.complex.count}}) {
+  for (const auto& [list, n] : {std::pair{"records", l.empty.count + l.flat.count + l.edged.count}, {"flat ids", l.empty.count + l.flat.count},
+                               {"edged", l.edged.count}, {"complex", l.complex.count}}) {
     std::vector<uint32_t> all(n);
     for (uint32_t i = 0; i < n; ++i) all[i] = i;
     EXPECT_EQ(seen.tiles[list], all) << list;
@@ -229,7 +232,7 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
       std::string error;
       run(f, error);
       EXPECT_TRUE(error.empty() || error == "not captured") << error;
-      EXPECT_EQ(seen.tiles.count("flat") != 0, c.flat);
+      EXPECT_EQ(seen.tiles.count("flat ids") != 0, c.flat);
       EXPECT_EQ(seen.tiles.count("edged") != 0, c.edged);
       EXPECT_EQ(seen.tiles.count("complex") != 0, c.complex);
     }
@@ -241,7 +244,7 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
   std::string error;
   run(f, error);
   EXPECT_TRUE(error.empty() || error == "not captured") << error;
-  EXPECT_EQ(seen.tiles.count("flat"), 0u);
+  EXPECT_EQ(seen.tiles.count("flat ids"), 0u);
   EXPECT_EQ(seen.tiles["edged"].size(), 1u);
 }
 
@@ -253,9 +256,10 @@ TEST(CoverageNode, MoreTilesThanAGridRowTakeTwoFullRows) {
   std::string error;
   run(f, error);
   EXPECT_TRUE(error.empty() || error == "not captured") << error;
-  ASSERT_FALSE(seen.calls.empty());
-  EXPECT_GT(seen.calls[0].push.count, 65535u);
-  EXPECT_EQ(seen.calls[0].y, 2u);
+  bool seen_long = false;
+  for (const auto& c : seen.calls)
+    if (c.list == "flat ids") seen_long = c.push.count > 65535 && c.y == 2;
+  EXPECT_TRUE(seen_long);
 }
 
 // With stream_steps a step's fold comes before a later step's drawing.
@@ -384,7 +388,8 @@ TEST(CoverageNode, EveryLoopHasAPrice) {
     EXPECT_GT(r.compose.fixed.value(), 0u);
     EXPECT_GT(r.compose.unit.value(), 0u);
     EXPECT_EQ(r.compose.provenance, graph::Cost::Provenance::Provisional);
-    EXPECT_EQ(r.compose.dispatches, 3u);
+    EXPECT_EQ(r.compose.dispatches, 4u);
+    EXPECT_GT(r.ids.value(), 0u);
   }
   EXPECT_EQ(cost_rows().size(), std::size(kClasses));
 }

@@ -119,9 +119,9 @@ void each_real(F&& f) {
 }
 
 struct Differences {
-  uint64_t frames = 0, colour = 0, points = 0, ids = 0;
+  uint64_t frames = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
-  uint64_t all() const { return colour + points + ids; }
+  uint64_t all() const { return colour + points + records + ids; }
 };
 void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
   ++d.frames;
@@ -137,6 +137,14 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
   };
   for (uint64_t i = 0; i < got.y5.size(); ++i)
     if (got.y5[i] != want.y5[i]) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
+  ASSERT_EQ(got.records.size(), want.records.size()) << name;
+  for (uint64_t i = 0; i < got.records.size(); ++i)
+    if (got.records[i] != want.records[i]) {
+      ++d.records;
+      if (d.first.empty())
+        d.first = name + ": word " + std::to_string(i % 4) + " of record " + std::to_string(i / 4) + " is " +
+                  std::to_string(got.records[i]) + " for " + std::to_string(want.records[i]);
+    }
   for (uint64_t i = 0; i < got.ids.size(); ++i)
     if (got.ids[i] != want.ids[i]) ++d.ids, miss("id", i, got.ids[i], want.ids[i]);
 }
@@ -175,8 +183,9 @@ struct Bench {
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
               arm, (unsigned long long)d.frames, (unsigned long long)d.colour, (unsigned long long)d.points,
+              (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
   std::fflush(stdout);
@@ -367,13 +376,13 @@ TEST(CoverageCompose, EveryByteIsWritten) {
         arm.options.prefill = overlay2d::controls::overlay2d_prefill_ids();
         arm.options.prefill_pattern = call++ == 0 ? 0xA5A5A5A5u : 0x5A5A5A5Au;
         Bench bench(device, arm);
-        tk::Captures out(2);
+        tk::Captures out(3);
         bench.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& got) {
           const auto put = [](auto& to, const std::vector<uint32_t>& from) {
             to.resize(from.size() * 4);
             std::memcpy(to.data(), from.data(), to.size());
           };
-          put(out[0], got.y5), put(out[1], got.ids);
+          put(out[0], got.y5), put(out[1], got.ids), put(out[2], got.records);
         });
         return out;
       };

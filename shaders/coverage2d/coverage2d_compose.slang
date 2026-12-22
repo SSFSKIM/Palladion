@@ -1,31 +1,35 @@
-// N5 G.1: P's records to motion.overlay.v1 and ids.v1. A group is a tile of
-// 16 x 16; every tile is in `flat` or in `edged`, and a tile with complex
-// pixels also in `complex`, so the three entries write disjoint pixels that
-// together are all of them (the lists: coverage2d/streams.h; the records:
-// record.h). No subgroup operation, no group memory, no barrier.
+// N5 G.1: P's records to motion.overlay.v2 and ids.v1. A tile is 16 x 16.
+// Every tile gets a record of the overlay's: its one value if it is empty or
+// flat, else where its pixels are. Only an edged tile's pixels are stored, 256
+// together: the simple ones by a group a tile, the complex ones by another. So
+// no two entries write one place (the lists: coverage2d/streams.h; P's
+// records: record.h). No subgroup operation, no group memory, no barrier.
 //
 // With COVERAGE2D_FOUND (the check build, coverage2d_compose_found.slang)
 // each tile also writes what its loops did, which a test compares with the
 // counts the passes were priced by. COVERAGE2D_FAULT_* are the harness's
 // controls (CMakeLists.txt): one bounded fault each, that has to be seen.
 #include "coverage2d_arith.slang"
+#include "overlay_record.slang"
 
 struct Compose {
     uint* tiles;
     uint* words;
     uint* paints;    // six words each: colour (4), keep = 1 - alpha, entity
-    uint4* overlay;  // a pixel each
+    uint4* pixels;   // the overlay's: a stored tile's 256 places are together
+    uint4* records;  // the overlay's: one a tile
     uint* found;     // the check build: eight words a tile
     uint width;
     uint height;
     uint begin;      // the chunk's first tile, in its list
     uint count;      // and how many
     uint list;       // the list's first word in `tiles` (flat: of the flat pairs)
-    uint empties;    // flat: tiles of the empty list, which come first
-    uint values;     // flat: first word of the values
+    uint values;     // first word of the flat tiles' values
+    uint empties;    // tiles of the empty list, the first of the records' and the flat ids'
+    uint flats;      // tiles of the flat list, which come next
+    uint edged;      // the edged list's first word: its tiles are the records' last
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
-    uint pad;
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -58,13 +62,19 @@ uint2 pixelOf(uint tile, uint q) {
     return uint2(tile % columns() * 16u + (q & 15u), tile / columns() * 16u + (q >> 4));
 }
 bool inside(uint2 p) { return p.x < g.width && p.y < g.height; }
-void store<let IDS : bool>(uint2 at, uint4 y5, uint entity) {
+void storeId(uint2 at, uint entity) {
     uint2 p = at;
-    g.overlay[p.y * g.width + p.x] = y5;
 #ifdef COVERAGE2D_FAULT_ID_SHIFTED
     p.x = (p.x + 1u) % g.width;
 #endif
-    if (IDS) g.ids.Store(p, entity);
+    g.ids.Store(p, entity);
+}
+// A producer may put a stored tile's pixels anywhere; these are where all
+// tiles in order would put them.
+uint placeOf(uint tile) { return 256u * tile; }
+void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity) {
+    g.pixels[placeOf(tile) + q] = y5;
+    if (IDS) storeId(p, entity);
 }
 
 struct Paint {
@@ -138,33 +148,53 @@ struct Walk {
 
 uint slotOf(uint3 group) { return group.y * g.columns + group.x; }
 
-void flatTile<let IDS : bool>(uint3 group, uint q) {
-    const uint slot = slotOf(group);
+struct Flat {
+    uint tile;
+    uint4 y5;
+    uint entity;
+};
+// Of the empty list and the flat one after it.
+Flat flatAt(uint i) {
+    if (i < g.empties) return Flat(g.tiles[i], uint4(0u, 0u, 0u, 0u), 0u);
+    let pair = g.tiles + g.list + 2u * (i - g.empties);
+    let value = g.tiles + g.values + 5u * pair[1];
+    return Flat(pair[0], uint4(value[0], value[1], value[2], value[3]), value[4]);
+}
+
+// A lane a tile.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void coverage_records(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint slot = 64u * slotOf(group) + lane;
     if (slot >= g.count) return;
     const uint i = g.begin + slot;
 #ifdef COVERAGE2D_FAULT_EMPTY_SKIPPED
     if (i == 0u) return;
 #endif
-    uint tile;
-    uint4 y5 = uint4(0u, 0u, 0u, 0u);
-    uint entity = 0u;
-    if (i < g.empties) {
-        tile = g.tiles[i];
-    } else {
-        let pair = g.tiles + g.list + 2u * (i - g.empties);
-        tile = pair[0];
-        let value = g.tiles + g.values + 5u * pair[1];
-        y5 = uint4(value[0], value[1], value[2], value[3]);
-        entity = value[4];
+    if (i >= g.empties + g.flats) {
+        const uint tile = g.tiles[g.edged + 2u * (i - g.empties - g.flats)];
+        g.records[tile] = uint4(OVERLAY_STORED, placeOf(tile), 0u, 0u);
+        return;
     }
-#ifdef COVERAGE2D_FOUND
-    if (q < 8u) g.found[8u * tile + q] = 0u;
-#endif
+    Flat f = flatAt(i);
 #ifdef COVERAGE2D_FAULT_COLOUR_STEP
-    if (i == 0u && q == 0u) y5.x ^= 1u;
+    if (i == 0u) f.y5.x ^= 1u;
 #endif
-    const uint2 p = pixelOf(tile, q);
-    if (inside(p)) store<IDS>(p, y5, entity);
+    g.records[f.tile] = f.y5;
+#ifdef COVERAGE2D_FOUND
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) g.found[8u * f.tile + k] = 0u;
+#endif
+}
+
+// The ids of the empty and the flat tiles, where they are asked for.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_flat_ids(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    const Flat f = flatAt(g.begin + slot);
+    const uint2 p = pixelOf(f.tile, q);
+    if (inside(p)) storeId(p, f.entity);
 }
 
 void edgedTile<let IDS : bool>(uint3 group, uint q) {
@@ -203,7 +233,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
 #endif
             }
         }
-        if (inside(p)) store<IDS>(p, packY5(c, at.keep), at.entity);
+        if (inside(p)) store<IDS>(tile, q, p, packY5(c, at.keep), at.entity);
     }
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);
@@ -293,7 +323,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #endif
             }
         }
-        if (inside(p)) store<IDS>(p, packY5(f.mean(), at.keep), at.entity);
+        if (inside(p)) store<IDS>(tile, q, p, packY5(f.mean(), at.keep), at.entity);
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);
@@ -311,6 +341,5 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
     [shader("compute")] [numthreads(THREADS, 1, 1)]                                     \
     void NAME##_ids(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<true>(group, lane); }
 
-COVERAGE2D_ENTRY(coverage_flat, 256, flatTile)
 COVERAGE2D_ENTRY(coverage_edged, 256, edgedTile)
 COVERAGE2D_ENTRY(coverage_complex, 32, complexTile)
