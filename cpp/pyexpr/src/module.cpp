@@ -94,9 +94,10 @@ class Table {
 };
 
 /// One import of the module: a process that imports `palladion.expr` a second time (a script that puts another checkout
-/// first on its path) has a second one, with a class and a table of its own. Kept for the process: nodes may outlive the
-/// module.
+/// first on its path) has a second one, with a class and a table of its own. The module holds it, and every node does: a
+/// collection may free them in any order.
 struct State {
+  std::size_t held = 1;
   Table table;
   PyTypeObject* node_type = nullptr;
   PyObject* no_args = nullptr;
@@ -108,6 +109,9 @@ struct State {
 };
 extern PyModuleDef module;
 State& state_of(PyObject* m) { return **static_cast<State**>(PyModule_GetState(m)); }
+void release(State* s) {
+  if (--s->held == 0) delete s;
+}
 
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
   h = (h ^ v) * 0x9E3779B97F4A7C15ull;
@@ -126,9 +130,12 @@ struct Unequal {
 PyObject* flag(bool v) { return Py_NewRef(v ? Py_True : Py_False); }
 
 /// The node of this key: the one there is, or a new one of `cls`. Takes the reference to `args`, a tuple of nodes.
-/// `op_object`, `type_object` and `index_object` are the numbers as the caller has them, or null.
-PyObject* intern(State& s, PyTypeObject* cls, int code, int kind, PyObject* args, double value, long long index, PyObject* owner,
-                 PyObject* op_object = nullptr, PyObject* type_object = nullptr) {
+PyObject* intern(State& s, PyTypeObject* cls, int code, int kind, PyObject* args, double value, long long index, PyObject* owner) {
+  if (!s.expr_class) {  // before setup(), or once a collection has taken the module apart
+    Py_DECREF(args);
+    PyErr_SetString(PyExc_RuntimeError, "these expression nodes have no class Expr: setup() was not called");
+    return nullptr;
+  }
   const std::uint64_t bits = std::bit_cast<std::uint64_t>(value);
   const Py_ssize_t n = PyTuple_GET_SIZE(args);
   // Arguments are keyed by identity, and so is the owner of a loop's leaves, the loop; a read's target and a sampled
@@ -186,10 +193,11 @@ search:
   }
   Node* e = node(made);
   e->state = &s;
+  ++s.held;
   e->args = args;
   e->code = code, e->kind = kind, e->number = index, e->bits = bits;
-  e->op = op_object ? Py_NewRef(op_object) : PyLong_FromLong(code);
-  e->type = type_object ? Py_NewRef(type_object) : PyLong_FromLong(kind);
+  e->op = PyLong_FromLong(code);
+  e->type = PyLong_FromLong(kind);
   e->value = PyFloat_FromDouble(value);
   e->index = PyLong_FromLongLong(index);
   e->owner = Py_NewRef(owner);
@@ -220,21 +228,47 @@ search:
 
 // ------------------------------------------------------------------ the module's functions
 
-PyObject* make_const(State& s, double v, int kind) { return intern(s, s.expr_class, s.op.Const, kind, Py_NewRef(s.no_args), v, 0, Py_None); }
+PyObject* make_const(State& s, double v, int kind) {
+  if (!s.no_args) return PyErr_Format(PyExc_RuntimeError, "these expression nodes are being taken apart");
+  return intern(s, s.expr_class, s.op.Const, kind, Py_NewRef(s.no_args), v, 0, Py_None);
+}
 
-bool is_node(const State& s, PyObject* o) { return PyObject_TypeCheck(o, s.node_type); }
+bool is_node(const State& s, PyObject* o) { return s.node_type && PyObject_TypeCheck(o, s.node_type); }
+
+/// What Python's own code gave, which must be a node of this module (a reload may have given that code another).
+PyObject* checked_node(const State& s, PyObject* e) {
+  if (!e || is_node(s, e)) return e;
+  PyErr_Format(PyExc_TypeError, "%.200s is not an expression of this palladion.expr", Py_TYPE(e)->tp_name);
+  Py_DECREF(e);
+  return nullptr;
+}
+
+/// float(v), for a float: a subclass says itself what it is.
+bool real(PyObject* v, double& out) {
+  if (PyFloat_CheckExact(v)) {
+    out = PyFloat_AS_DOUBLE(v);
+    return true;
+  }
+  PyObject* f = PyNumber_Float(v);
+  if (!f) return false;
+  out = PyFloat_AS_DOUBLE(f);
+  Py_DECREF(f);
+  return true;
+}
 
 /// lift(): Python's own numbers here, everything else (numpy's, arrays, refusals) in Python.
 PyObject* lifted(State& s, PyObject* v) {
   if (is_node(s, v)) return Py_NewRef(v);
-  if (PyFloat_Check(v)) return make_const(s, PyFloat_AS_DOUBLE(v), s.type_of.F64);
+  double d = 0;
+  if (PyFloat_Check(v)) return real(v, d) ? make_const(s, d, s.type_of.F64) : nullptr;
   if (PyBool_Check(v)) return make_const(s, v == Py_True ? 1.0 : 0.0, s.type_of.Bool);
   if (PyLong_CheckExact(v)) {
-    const double d = PyLong_AsDouble(v);
+    d = PyLong_AsDouble(v);
     if (d == -1.0 && PyErr_Occurred()) return nullptr;
     return make_const(s, d, s.type_of.F64);
   }
-  return PyObject_CallOneArg(s.slow_lift, v);
+  if (!s.slow_lift) return make_const(s, 0, 0);  // refuses
+  return checked_node(s, PyObject_CallOneArg(s.slow_lift, v));
 }
 
 PyObject* of_kind(State& s, PyObject* v, int kind, const char* refusal) {
@@ -281,16 +315,25 @@ bool code_of(PyObject* o, int& out) {
   return true;
 }
 
-PyObject* py_const(PyObject* m, PyObject* v) {
-  State& s = state_of(m);
-  if (PyBool_Check(v)) return make_const(s, v == Py_True ? 1.0 : 0.0, s.type_of.Bool);
-  PyObject* f = PyNumber_Float(v);
-  if (!f) return nullptr;
-  const double d = PyFloat_AS_DOUBLE(f);
-  Py_DECREF(f);
-  return make_const(s, d, s.type_of.F64);
+/// The one argument of const(v) and lift(v), by position or by name.
+PyObject* only_v(PyObject* const* a, Py_ssize_t n, PyObject* names) {
+  const Py_ssize_t named = names ? PyTuple_GET_SIZE(names) : 0;
+  if (n + named == 1 && (!named || PyUnicode_CompareWithASCIIString(PyTuple_GET_ITEM(names, 0), "v") == 0)) return a[0];
+  PyErr_SetString(PyExc_TypeError, "expected one argument, v");
+  return nullptr;
 }
-PyObject* py_lift(PyObject* m, PyObject* v) { return lifted(state_of(m), v); }
+PyObject* py_const(PyObject* m, PyObject* const* a, Py_ssize_t n, PyObject* names) {
+  State& s = state_of(m);
+  PyObject* v = only_v(a, n, names);
+  if (!v) return nullptr;
+  if (PyBool_Check(v)) return make_const(s, v == Py_True ? 1.0 : 0.0, s.type_of.Bool);
+  double d = 0;
+  return real(v, d) ? make_const(s, d, s.type_of.F64) : nullptr;
+}
+PyObject* py_lift(PyObject* m, PyObject* const* a, Py_ssize_t n, PyObject* names) {
+  PyObject* v = only_v(a, n, names);
+  return v ? lifted(state_of(m), v) : nullptr;
+}
 PyObject* py_f64(PyObject* m, PyObject* v) { return as_f64(state_of(m), v); }
 PyObject* py_bool(PyObject* m, PyObject* v) { return as_bool(state_of(m), v); }
 
@@ -336,7 +379,7 @@ PyObject* node_new(PyTypeObject* cls, PyObject* args, PyObject* kw) {
       Py_DECREF(operands);
       return nullptr;
     }
-  return intern(s, cls, code, kind, operands, v, i, owner, op_, type_);
+  return intern(s, cls, code, kind, operands, v, i, owner);
 }
 
 int node_traverse(PyObject* self, visitproc visit, void* arg) {
@@ -362,16 +405,30 @@ void node_dealloc(PyObject* self) {
   leave_table(self);
   Node* e = node(self);
   if (e->weakrefs) PyObject_ClearWeakRefs(self);
+  State* s = e->state;
   for (PyObject** p : {&e->op, &e->type, &e->args, &e->value, &e->index, &e->owner, &e->has_time, &e->has_param, &e->has_loop})
     Py_CLEAR(*p);
   PyTypeObject* type = Py_TYPE(self);
   type->tp_free(self);
   Py_DECREF(type);
+  if (s) release(s);  // none where making the node failed at once
 }
 
-PyObject* compare(PyObject* self, PyObject* o, int which);
-/// The module's copy whose operator was called: its node is one of the two operands.
-State& state_of(PyObject* a, PyObject* b) { return *node(Py_TYPE(a)->tp_richcompare == compare ? a : b)->state; }
+/// Whether `o` is a node of any import of this module: its class is laid out on Node's, whatever it overrides.
+bool native(PyObject* o) {
+  for (PyTypeObject* t = Py_TYPE(o); t; t = t->tp_base)
+    if (t->tp_dealloc == node_dealloc) return true;
+  return false;
+}
+/// The import whose operator was called: its node is one of the two operands.
+State& state_of(PyObject* a, PyObject* b) { return *node(native(a) ? a : b)->state; }
+
+/// What Python says of `a <op> b`: a node of this module, or NotImplemented.
+PyObject* asked(State& s, int code, PyObject* a, PyObject* b) {
+  if (!s.slow_operator) return make_const(s, 0, 0);  // refuses
+  PyObject* r = PyObject_CallFunction(s.slow_operator, "iOO", code, a, b);
+  return r == Py_NotImplemented ? r : checked_node(s, r);
+}
 
 /// One operand is a node, the other anything. A Python number is lifted here; for the rest (numpy's arrays broadcast,
 /// its scalars are lifted, a list is refused) Python decides.
@@ -381,7 +438,7 @@ template <int Ops::* Code>
 PyObject* arithmetic(PyObject* a, PyObject* b) {
   State& s = state_of(a, b);
   if (plain(s, a) && plain(s, b)) return binary(s, s.op.*Code, s.type_of.F64, a, b);
-  return PyObject_CallFunction(s.slow_operator, "iOO", s.op.*Code, a, b);
+  return asked(s, s.op.*Code, a, b);
 }
 PyObject* power(PyObject* a, PyObject* b, PyObject* modulus) {
   if (modulus != Py_None) Py_RETURN_NOTIMPLEMENTED;
@@ -410,7 +467,7 @@ PyObject* compare(PyObject* self, PyObject* o, int which) {
   const bool swapped = which == Py_GT || which == Py_GE;
   const int code = which == Py_EQ || which == Py_NE ? s.op.Eq : which == Py_LT || which == Py_GT ? s.op.Lt : s.op.Le;
   PyObject *a = swapped ? o : self, *b = swapped ? self : o;
-  PyObject* r = plain(s, o) ? binary(s, code, s.type_of.Bool, a, b) : PyObject_CallFunction(s.slow_operator, "iOO", code, a, b);
+  PyObject* r = plain(s, o) ? binary(s, code, s.type_of.Bool, a, b) : asked(s, code, a, b);
   return which == Py_NE ? negated(s, r) : r;
 }
 
@@ -440,10 +497,12 @@ PyObject* node_class(PyObject* m) {
 
 PyObject* setup(PyObject* m, PyObject* args) {
   State& s = state_of(m);
-  PyObject *cls = nullptr, *ops = nullptr, *types = nullptr;
-  if (!PyArg_ParseTuple(args, "O!OOOO", &PyType_Type, &cls, &ops, &types, &s.slow_lift, &s.slow_operator)) return nullptr;
-  Py_INCREF(cls), Py_INCREF(s.slow_lift), Py_INCREF(s.slow_operator);
-  s.expr_class = reinterpret_cast<PyTypeObject*>(cls);
+  PyObject *cls = nullptr, *ops = nullptr, *types = nullptr, *lift = nullptr, *operator_ = nullptr;
+  if (!PyArg_ParseTuple(args, "O!OOOO", &PyType_Type, &cls, &ops, &types, &lift, &operator_)) return nullptr;
+  if (!PyType_IsSubtype(reinterpret_cast<PyTypeObject*>(cls), s.node_type)) {
+    PyErr_SetString(PyExc_TypeError, "setup() takes a class derived from this module's Node");
+    return nullptr;
+  }
   const auto number = [](PyObject* from, const char* name, int& out) {
     PyObject* v = PyObject_GetAttrString(from, name);
     const bool ok = v && code_of(v, out);
@@ -456,15 +515,19 @@ PyObject* setup(PyObject* m, PyObject* args) {
         PLD_OP(Le) && PLD_OP(Eq) && PLD_OP(Not) && number(types, "F64", s.type_of.F64) && number(types, "Bool", s.type_of.Bool)))
     return nullptr;
 #undef PLD_OP
+  Py_XSETREF(s.slow_lift, Py_NewRef(lift));
+  Py_XSETREF(s.slow_operator, Py_NewRef(operator_));
+  Py_XSETREF(s.expr_class, reinterpret_cast<PyTypeObject*>(Py_NewRef(cls)));
   Py_RETURN_NONE;
 }
 
-PyCFunction fast(PyObject* (*f)(PyObject*, PyObject* const*, Py_ssize_t)) {
+template <class F>
+PyCFunction fast(F* f) {
   return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f));
 }
 PyMethodDef functions[] = {{"setup", setup, METH_VARARGS, nullptr},
-                           {"const", py_const, METH_O, "A constant (its exact bits: -0.0 and NaN payloads are kept)."},
-                           {"lift", py_lift, METH_O, "An Expr for a number, or the Expr itself."},
+                           {"const", fast(py_const), METH_FASTCALL | METH_KEYWORDS, "A constant (its exact bits: -0.0 and NaN payloads are kept)."},
+                           {"lift", fast(py_lift), METH_FASTCALL | METH_KEYWORDS, "An Expr for a number, or the Expr itself."},
                            {"f64", py_f64, METH_O, nullptr},
                            {"boolean", py_bool, METH_O, nullptr},
                            {"unary", fast(py_unary), METH_FASTCALL, nullptr},
@@ -474,7 +537,10 @@ PyMethodDef functions[] = {{"setup", setup, METH_VARARGS, nullptr},
 
 int executed(PyObject* m) {
   State* s = new (std::nothrow) State;
-  if (!s) return -1;
+  if (!s) {
+    PyErr_NoMemory();
+    return -1;
+  }
   *static_cast<State**>(PyModule_GetState(m)) = s;
   PyObject* cls = node_class(m);
   s->node_type = reinterpret_cast<PyTypeObject*>(cls);
@@ -482,9 +548,36 @@ int executed(PyObject* m) {
   if (!cls || !s->no_args) return -1;
   return PyModule_AddObjectRef(m, "Node", cls) < 0 || PyModule_AddStringConstant(m, "made_beside", PALLADION_MADE_BESIDE) < 0 ? -1 : 0;
 }
+State* held_by(PyObject* m) {  // null before it is executed
+  State** at = static_cast<State**>(PyModule_GetState(m));
+  return at ? *at : nullptr;
+}
+int traverse_module(PyObject* m, visitproc visit, void* arg) {
+  if (State* s = held_by(m)) {
+    Py_VISIT(s->node_type);
+    Py_VISIT(s->expr_class);
+    Py_VISIT(s->slow_lift);
+    Py_VISIT(s->slow_operator);
+  }
+  return 0;
+}
+int clear_module(PyObject* m) {
+  if (State* s = held_by(m)) {
+    Py_CLEAR(s->node_type);
+    Py_CLEAR(s->expr_class);
+    Py_CLEAR(s->slow_lift);
+    Py_CLEAR(s->slow_operator);
+    Py_CLEAR(s->no_args);
+  }
+  return 0;
+}
+void free_module(void* m) {
+  clear_module(static_cast<PyObject*>(m));
+  if (State* s = held_by(static_cast<PyObject*>(m))) release(s);
+}
 PyModuleDef_Slot module_slots[] = {{Py_mod_exec, reinterpret_cast<void*>(executed)}, {0, nullptr}};
 PyModuleDef module = {PyModuleDef_HEAD_INIT, "_palladion_expr", "Expression nodes in C++ (cpp/pyexpr).", sizeof(State*), functions, module_slots,
-                      nullptr, nullptr, nullptr};
+                      traverse_module, clear_module, free_module};
 
 }  // namespace
 

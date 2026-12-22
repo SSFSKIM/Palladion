@@ -141,7 +141,8 @@ def _operate(op: int, a, b):
 
 
 def setup(expr, ops, types, lift_, operator_) -> None:
-    global Expr, Op, Type, slow_lift, slow_operator
+    global Expr, Op, Type, slow_lift, slow_operator, _INTERN
+    _INTERN = weakref.WeakValueDictionary()  # a class's own: no node of an Expr reloaded since
     Expr, Op, Type, slow_lift, slow_operator = expr, ops, types, lift_, operator_
 
 

@@ -6,12 +6,14 @@ import json
 import os
 import subprocess
 import sys
+import types
 import weakref
 
+import numpy as np
 import pytest
 
 from palladion import expr as X
-from palladion.expr import Expr, Op, Type, _nodes, const, param, read, time
+from palladion.expr import Expr, Op, Type, _nodes, const, lift, param, read, time
 
 # Every operator on every kind of operand, then a thousand random nodes over what came out: printed as the graph's bytes,
 # the reprs, and what was refused with which words.
@@ -180,3 +182,69 @@ for f in (lambda: a + b, lambda: b * a, lambda: a < b):
     else: raise SystemExit('two SDKs in one expression')
 """
     subprocess.run([sys.executable, "-c", program], check=True)
+
+
+def test_a_float_that_says_what_it_is():
+    class Odd(float):
+        def __float__(self):
+            return 42.0
+
+    x = Odd(11.0)
+    assert {const(x).value, lift(x).value, (time() + x).args[1].value, (x * time()).args[0].value} == {42.0}
+    assert const(v=2.0) is const(2.0) is lift(v=2.0)
+
+
+def test_a_subclass_that_overrides_an_operator():
+    class Mine(Expr):
+        __slots__ = ()
+
+        def __eq__(self, other):
+            return "mine"
+
+        def __mul__(self, other):
+            return ("mul", super().__mul__(other))
+
+        __hash__ = Expr.__hash__
+
+    e = Mine(Op.Sin, Type.F64, (param(41),))
+    assert (e == 3) == "mine" and (e + 1).args == (e, const(1)) and (1 - e).args == (const(1), e)
+    assert (e * 3)[1].args == (e, const(3)) and (3 * e).args == (const(3), e)
+
+
+def test_the_compiled_module_by_itself_refuses():
+    module, why = _nodes.compiled()
+    if module is None:
+        pytest.skip(why)
+    assert isinstance(module, types.ModuleType)
+    for call in (lambda: module.const(1.0), lambda: module.lift(np.float32(1)), lambda: module.Node(0, 0)):
+        with pytest.raises(RuntimeError):
+            call()
+    with pytest.raises(TypeError, match="derived from this module's Node"):
+        module.setup(int, Op, Type, None, None)
+    gone = weakref.ref(module.Node)
+    del module, call
+    gc.collect()
+    assert gone() is None
+
+
+@pytest.mark.parametrize("nodes", ["python", "compiled"])
+def test_a_reload_keeps_the_two_apart(nodes):
+    """importlib.reload(palladion.expr): what was made before stays a node of the class before."""
+    compiled()
+    program = """
+import gc, importlib, os, numpy as np
+from palladion import expr as X
+t, lift, before = X.time(), X.lift, X.Expr
+importlib.reload(X)
+assert X.time() is not t and type(X.time()) is X.Expr and X.Expr is not before and type(t) is before
+os.environ['PALLADION_EXPR_NODES'] = 'python'
+importlib.reload(X)
+try: r = lift(np.float32(1.25))
+except TypeError: pass
+try: t + np.float32(1.25)
+except TypeError: pass
+del t, lift, before
+for _ in range(3): gc.collect()
+assert (X.time() + np.float32(1.25)).args[1].value == 1.25
+"""
+    subprocess.run([sys.executable, "-c", program], check=True, env={**os.environ, "PALLADION_EXPR_NODES": nodes})
