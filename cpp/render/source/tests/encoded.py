@@ -89,8 +89,8 @@ def main():
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="validated files and their comparison, no timing")
     parser.add_argument("--draw", action="store_true", help="also today's renderer drawing every frame")
-    parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS]",
-                        default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS)])
+    parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
+                        default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS, rate.AHEAD)])
     parser.add_argument("--frames-too", action="store_true",
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
     args = parser.parse_args()
