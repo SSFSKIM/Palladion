@@ -163,8 +163,11 @@ def test_a_fade_transform_of_a_subject_whose_box_python_cannot_read_is_refused_a
         name, kind, pld_ir, tmp_path) -> None:
     """A surface's box is the build's, and a laid-out row's is the layout's, which no measure
     of this run answers: Python raised a bare TypeError reading it. Refused at the author's
-    line, naming the form that builds: the two faded by a shift given as numbers."""
+    line, naming the form that builds: the two faded by a shift given as numbers. The pieces
+    of a row are its items, each read where the animation starts, so they need no measure."""
     cls = getattr(palladion, name)
+    if name == "FadeTransformPieces" and kind != "surface":
+        return _builds(_played(kind, lambda a, b: cls(a, b)), pld_ir, tmp_path)
     line = _here() + 1
     message = _refused(_played(kind, lambda a, b: cls(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
     assert ("fade out the source and in the target by a shift given as numbers instead: "
