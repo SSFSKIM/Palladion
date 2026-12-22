@@ -39,6 +39,10 @@ landed.
   `squeeze`) and the other eight pay for them.
 - **The rest grows with the number of objects:** in the film of eight a
   frame still costs 3.6 times its shot's.
+- **The new renderer joins none of the film's repeats:** it draws 20,271
+  frames where 12,861 would do. A clock reader anywhere counts the whole
+  film as changing. Every frame it draws is right (`pld-source-runs` on
+  software Vulkan at `f4602ae1d`, 320×180).
 
 The film's build is linear: 12.4 s, as long as its shots built one by
 one. But an edit anywhere repeats all of it.
