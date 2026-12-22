@@ -1184,9 +1184,9 @@ void Engine::dispatch(Effect e) {
   }
 }
 
-bool Engine::otherMayRun() const {
+bool Engine::masterMayRun() const {
   const bool keep = poolSize_ > 1 && (edits_ || std::chrono::steady_clock::now() < keptUntil_);
-  return others_ + keep < poolSize_;
+  return masters_ + keep < poolSize_;
 }
 
 void Engine::editEnded() {
@@ -1202,22 +1202,22 @@ void Engine::poolLoop() {
   for (;;) {
     Effect e;
     Over over;
-    bool other = false;
+    bool master = false;
     {
       std::unique_lock l(pM_);
       requireNonWorker("pool queue");
-      while (!poolStop_ && pq_[0].empty() && (poolEmpty() || !otherMayRun())) {
-        if (poolEmpty() || edits_) pCv_.wait(l);
+      while (!poolStop_ && pq_[0].empty() && over_.empty() && (pq_[1].empty() || !masterMayRun())) {
+        if (pq_[1].empty() || edits_) pCv_.wait(l);
         else pCv_.wait_until(l, keptUntil_);  // no event marks the linger's end
       }
       if (poolStop_) return;
-      other = pq_[0].empty() || (over_.size() > poolSize_ && otherMayRun());
-      others_ += other;
-      if (other && !over_.empty()) {
+      if (over_.size() > (pq_[0].empty() ? 0 : poolSize_)) {
         over = std::move(over_.front());
         over_.pop_front();
       } else {
-        std::deque<Effect>& q = pq_[other];
+        master = pq_[0].empty();
+        masters_ += master;
+        std::deque<Effect>& q = pq_[master];
         std::size_t i = 0;
         if (options_.shuffleSeed) {
           rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
@@ -1236,7 +1236,7 @@ void Engine::poolLoop() {
     }
     std::lock_guard l(pM_);
     --poolBusy_;
-    others_ -= other;
+    masters_ -= master;
   }
 }
 

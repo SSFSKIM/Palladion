@@ -3083,7 +3083,7 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
 }
 
 // While an edit job is live, and for the reserve's linger after it, the pool keeps one thread from the masters' tasks:
-// whatever holds the others, an edit's whole job runs on it. With no edit around the masters have every thread.
+// whatever holds the others, an edit's whole job runs on it, and finished frames are destroyed on it. With no edit around the masters have every thread.
 struct KeptThread : ::testing::Test {
   std::atomic<std::uint32_t> held{0};  // master descriptions begun, each of which holds its thread
   std::atomic<bool> letMasters{false}, letEdit{false}, editAtSink{false};
@@ -3145,6 +3145,9 @@ TEST_F(KeptThread, AnEditRunsBesideMastersThatHoldTheOthers) {
   const auto edit = w->add(3, Class::Edit, 2, 3, 3, kMoving, kMoving);
   ASSERT_TRUE(w->r.engine->wait(3, 10s)) << "the edit waited for a master's task to end";
   EXPECT_EQ(edit->committed().size(), 3u);
+  std::atomic<bool> destroyed{false};
+  EngineTestPeer::queueOver(*w->r.engine, [&] { destroyed = true; });
+  EXPECT_TRUE(within(10s, [&] { return destroyed.load(); })) << "what is over waited for a master's task to end";
   EXPECT_EQ(held, 2u) << "a master's task took the thread kept for the edits";
   // The last edit ends. Its thread goes to the masters once the linger is over, though nothing else happens.
   const auto from = std::chrono::steady_clock::now();
