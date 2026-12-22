@@ -175,3 +175,18 @@ def test_headroom_leaves_a_share_of_the_data_free_above_it() -> None:
     assert P.data_range([1, 5]) == P.data_range([1, 5], headroom=0)
     with pytest.raises(ValueError, match="share of the data"):
         P.data_range([1], headroom=-1)
+
+
+def test_a_margin_leaves_a_share_free_above_and_below() -> None:
+    assert P.data_range(P.expr.sin, over=(0, 6), headroom=.1) == (-1, 1.5, .5)
+    assert P.data_range(P.expr.sin, over=(0, 6), margin=.1) == (-1.5, 1.5, .5)
+    for values in ([1, 2], [-3, 8], [0, 40], [-9, -2], [5]):
+        low, high, _ = P.data_range(values, margin=.25)
+        room = .25 * (max(values) - min(values))
+        assert low <= min(values) - room and high >= max(values) + room, values
+        assert P.data_range(values, zero=True, margin=.25) == P.data_range(values, zero=True, headroom=.25)
+        assert P.data_range(values, margin=0) == P.data_range(values)
+    with pytest.raises(ValueError, match=r"headroom= leaves room over the data and margin= over and under"):
+        P.data_range([1, 2], headroom=.1, margin=.1)
+    with pytest.raises(ValueError, match="margin=True"):
+        P.data_range([1, 2], margin=True)
