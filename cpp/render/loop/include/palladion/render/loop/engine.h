@@ -88,6 +88,10 @@
 
 namespace palladion::render::loop {
 
+// A position whose number divides by this is never a repeat (Described::repeats). A picture is committed once the
+// position after its last repeat has been described, so this is the most descriptions a commit waits for.
+inline constexpr std::uint32_t kDrawnEvery = 64;
+
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
   std::shared_ptr<const regions::FrameContext> context;
@@ -101,8 +105,8 @@ struct Described {
   // dropped with it.
   std::string refusal;
   // The picture of the position before it in this stream, which the job also has: nothing else here is set. It is put
-  // out as one more of that picture, frames() times. Never the stream's first position. The same position always gets
-  // the same answer. (A source compares the two positions' keys, so each of a row of these repeats the one before it.)
+  // out as one more of that picture, frames() times. Never where kDrawnEvery divides the position, 0 included. The same
+  // position always gets the same answer. (A source compares the two positions' keys, so each of a row of these repeats the one before it.)
   bool repeats = false;
 };
 

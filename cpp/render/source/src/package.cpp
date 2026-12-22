@@ -74,7 +74,8 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
   // runs compares the two frames that meet.
   evaluations_.resize(runs_.size());
   for (std::size_t k = 1; k < runs_.size(); ++k)
-    evaluations_[k].follows = follows(runs_[k - 1].first + runs_[k - 1].length - 1, runs_[k].first);
+    evaluations_[k].compared =
+        k % loop::kDrawnEvery && follows(runs_[k - 1].first + runs_[k - 1].length - 1, runs_[k].first);
 }
 
 PackageSource::Described PackageSource::evaluate(std::uint32_t pos, bool own) {
@@ -114,7 +115,7 @@ PackageSource::Described PackageSource::evaluate(std::uint32_t pos, bool own) {
 }
 
 bool PackageSource::repeats(std::uint32_t pos) {
-  if (evaluations_.empty() || !evaluations_[pos].follows) return false;
+  if (evaluations_.empty() || !evaluations_[pos].compared) return false;
   evaluate(pos - 1, false);
   std::lock_guard lock(mutex_);
   Evaluation& e = evaluations_[pos];

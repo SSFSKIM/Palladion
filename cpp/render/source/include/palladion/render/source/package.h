@@ -72,7 +72,7 @@ class PackageSource final : public loop::JobSource {
   // One position's description, made by the first call that needs it: its own, or the next position's to compare with.
   struct Evaluation {
     enum class State : std::uint8_t { None, Running, Done } state = State::None;
-    bool follows = false;  // its first frame comes right after the last of the position before it
+    bool compared = false;  // with the position before it, whose last frame comes right before its first
     bool repeats = false;
     std::optional<ir::Hash> digest;  // none if refused
     std::optional<Described> kept;   // made for the next position, until its own call takes it

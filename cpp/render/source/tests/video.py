@@ -76,7 +76,7 @@ def check_references(refs, package, distinct_runs):
 def check_core(refs, package, distinct_runs):
     """The new core against today's renderer: the same video and device. Its pixels are its own, reported in
     `difference` and never required to match; but its own rows must agree with each other. A `runs` row draws a held
-    frame once: as many frames as the keys have runs."""
+    frame once, or a little more often: the loop draws one position in 64 whatever it equals."""
     core = [row for row in refs.values() if row["arm"] == "core"]
     today, first = refs.get("draw", core[0]), core[0]
     for row in core:
@@ -90,7 +90,7 @@ def check_core(refs, package, distinct_runs):
     if any(row["drawn"] != row["count"] for row in every):
         raise ValueError("the new core left out frames")
     held = [row["drawn"] for name, row in refs.items() if name.startswith("runs")]
-    if any(drawn != distinct_runs for drawn in held):
+    if any(not distinct_runs <= drawn <= distinct_runs + first["count"] // 64 for drawn in held):
         raise ValueError(f"the new core drew {held} runs of equal frames; the package has {distinct_runs}")
 
 

@@ -68,6 +68,7 @@ class VideoTest(unittest.TestCase):
         refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8),
                 "runs-16x8": dict(core(workers=16, slots=8), drawn=40, reused=60)}
         video.check_core(refs, "p", 40)
+        video.check_core(refs, "p", 39)  # one still redrawn at the loop's 64th position
         video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p", 40)  # on lavapipe there is no other renderer
         for change, why in ((dict(hash="late"), "settings"), (dict(count=99), "video"), (dict(package="old"), "video"),
                             (dict(adapter="cpu"), "video"), (dict(drawn=99, reused=1), "left out"), (dict(drawn=99), "add up")):
