@@ -1186,7 +1186,7 @@ TEST(SceneCorpus, AnInWorldCardWhoseContentHoldsWhileItMoves) {
   expect_same("card", *built);
 }
 
-/// A mesh, a kernel surface reading time, a tracker and a runtime input, lights and an
+/// A mesh, a kernel surface reading time and a tracker, lights and an
 /// environment, and a camera of `projection` that moves.
 std::unique_ptr<Built> three_d(Package& s, S::Projection projection) {
   Spans span{s, {}};
@@ -1203,7 +1203,7 @@ std::unique_ptr<Built> three_d(Package& s, S::Projection projection) {
   const auto mesh = s.mesh(0);
   s.tween(mesh, P::Opacity, span(6, 6), constant({1}), constant({0.5}));
   const E u = s.b.param(0), v = s.b.param(1);
-  const E k = read(s, t, C::Property, 0, P::Value) + s.slider("lift");
+  const E k = read(s, t, C::Property, 0, P::Value) + 0.5;
   s.surface(0, u, v, (u * u + v * v) * k * sin(s.b.time()));
   const auto unlit = s.mesh(0);
   s.pkg->composition->nodes[unlit]->domain = S::RadiometricDomain::DisplayReferred;
@@ -1216,7 +1216,6 @@ TEST(SceneCorpus, MeshKernelLightsAndAPerspectiveCamera) {
   auto built = three_d(s, S::Projection::Perspective);
   ASSERT_TRUE(built);
   expect_same("3d-perspective", *built);
-  expect_same("3d-perspective-input", *built, {0.7});
 }
 
 TEST(SceneCorpus, AnOrthographicCamera) {
@@ -1512,39 +1511,37 @@ TEST(SceneCorpus, ManyMoversUnderOneParent) {
   }
 }
 
-/// A rank constant for an opened scene (a runtime input's) is a constant sibling's key, not a
-/// mover: each opened scene, one per input set (the scene cache keys by effective inputs), has its
-/// own skeleton, a static order, and the order its inputs give.
-TEST(SceneCorpus, ARankFromARuntimeInputIsConstantPerOpenedScene) {
-  Package s;
-  const auto a = s.path(0, unit_square());
-  styled(s, a);
-  const E z = s.slider("z");
-  s.base(a, P::ZIndex, expr({(z * 2.0 - 1.0).id}));
-  const auto b = s.path(0, unit_square());
-  styled(s, b);
-  s.base(b, P::Translation, constant({0.5, 0, 0}));
-  s.t().root = s.frames(6);
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  expect_same("rank-input-low", *built, {0.0});
-  expect_same("rank-input-high", *built, {1.0});
+/// A rank whose expression is constant is a constant sibling's key, not a mover: each of two
+/// packages that differ in that constant has a static order, and the order its constant gives.
+TEST(SceneCorpus, ARankFromAConstantExpressionIsAStaticOrder) {
+  const auto of = [](double z) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    styled(s, a);
+    s.base(a, P::ZIndex, expr({(s.b.constant(z) * 2.0 - 1.0).id}));
+    const auto b = s.path(0, unit_square());
+    styled(s, b);
+    s.base(b, P::Translation, constant({0.5, 0, 0}));
+    s.t().root = s.frames(6);
+    return build(s);
+  };
   SceneCache cache;
   std::vector<std::uint32_t> first;
-  for (double v : {0.0, 1.0}) {
+  for (double z : {0.0, 1.0}) {
+    const auto built = of(z);
+    ASSERT_TRUE(built);
+    expect_same(z == 0 ? "rank-constant-low" : "rank-constant-high", *built);
     ir::Diagnostics d;
-    OpenOptions options;
-    options.inputs = {v};
-    const auto o = cache.open(built->file, d, options);
+    const auto o = cache.open(built->file, d);
     ASSERT_TRUE(o) << messages(d);
-    EXPECT_TRUE(o->counts().paint_order_static) << v;
+    EXPECT_TRUE(o->counts().paint_order_static) << z;
     Worker w(o);
     const auto desc = w.describe(0, 1, d);
     ASSERT_TRUE(desc) << messages(d);
     ASSERT_EQ(desc->overlay[0]->draws.size(), 4u);  // a fill and a stroke each
     first.push_back(desc->overlay[0]->draws[0]->entity);
   }
-  EXPECT_NE(first[0], first[1]);  // a under b at z = 0, above it at z = 1
+  EXPECT_NE(first[0], first[1]);  // a under b at z = -1, above it at z = 1
   EXPECT_EQ(cache.counts().opened, 2u);
 }
 
@@ -1588,19 +1585,6 @@ TEST(SceneCorpus, ASpringZeroLengthStepsAndAReleasedClip) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("spring-steps-release", *built);
-}
-
-TEST(SceneCorpus, RuntimeInputs) {
-  Package s;
-  const auto a = s.path(0, unit_square());
-  styled(s, a);
-  const E lift = s.slider("lift");
-  s.base(a, P::Translation, expr({(lift * 2.0).id, sin(s.b.time()).id, s.b.constant(0).id}));
-  s.t().root = s.frames(12);
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  expect_same("inputs-default", *built);
-  expect_same("inputs-set", *built, {0.35});
 }
 
 TEST(SceneCorpus, RefusedFrames) {

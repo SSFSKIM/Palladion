@@ -23,7 +23,10 @@
 //
 // What the engine holds for an attempt (its instances, recordings, context and resolver) goes once the core reports the
 // attempt gone; a product generation goes once the store has moved past it (its readers hold it through their
-// instances); a position's description goes once the position is committed.
+// instances); a position's description goes once the position is committed. What a job was added with (its source,
+// sinks, registry, preset and pipelines) and its streams' threads go once the job has ended, however it ended, and no
+// attempt or output hold of it is left. A thread of the engine's own (the reaper) joins and destroys them, outside
+// every lock, since a source or a sink can be slow to destroy. The job's failure and text stay the core's to answer.
 //
 // The output (S2, S7): the hook of the segment holding an output root's last write takes the readback hold of that
 // root's Readback slot (Recording::holdReadback) and keeps it with the attempt's unit; the commit hands it to the
@@ -163,7 +166,8 @@ class Engine {
   void sampleLoad(double oneMinute);
   // Blocks until the job finished or failed, at most `bound`; false when the bound passed.
   bool wait(JobId job, std::chrono::milliseconds bound);
-  // Blocks until every job added has ended, the core is quiescent (every attempt drained), every counted layer callback
+  // Blocks until every job added has ended and been let go of (its source and sinks destroyed, its streams' threads
+  // joined: wait() does not wait for that), the core is quiescent (every attempt drained), every counted layer callback
   // has run and the engine's queues are idle, at most `bound`.
   bool settle(std::chrono::milliseconds bound);
   // How a job ended: the core's, or a refusal at add() (a device the engine cannot run jobs on yet: then
@@ -177,6 +181,7 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
     std::size_t holds = 0;      // readback holds kept for outputs not yet committed or discarded
     std::size_t discarded = 0;  // readback holds dropped by DiscardHold so far (outputs never committed)
+    std::size_t jobs = 0, streamThreads = 0;  // jobs not yet let go of; threads of streams not yet joined
   };
   Holding holding();
   // Where a unit's record step goes: the placement call (gpu::Device::record) against the encoding (graph::record), and
@@ -229,6 +234,9 @@ class Engine {
   void post(Event e);
   std::uint64_t now() const;
   void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
+  void reapLoop();
+  void reapDue();           // something an ended job may have waited for is gone: the reaper looks again
+  void reapJob(JobId job);  // on the reaper's thread: lets go of an ended job, unless something of it is left
 
   void schedulerLoop();
   void readCharge(Event& e);
@@ -271,6 +279,7 @@ class Engine {
   // What an attempt keeps for its output of one frame, out of its units' tracks: from the frame's release, or from a
   // take (below), until the holds are dropped. `holds` is the taker's alone once taken; the rest is under eM_.
   struct Kept {
+    JobId job = 0;
     FrameId frame = 0;
     std::vector<Held> holds;
     std::size_t count = 0;     // the holds it was made with
@@ -329,7 +338,8 @@ class Engine {
   std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
   std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
-  std::vector<JobId> accepted_;  // every job add() took
+  std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
+  bool dropping_ = false;        // the reclaim is destroying what it took out: attempts of a job may be among it
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;
@@ -338,6 +348,10 @@ class Engine {
 
   std::thread scheduler_;
   std::vector<std::thread> pool_;
+  std::thread reaper_;
+  std::mutex rM_;  // a leaf: the reaper's two flags
+  std::condition_variable rCv_;
+  bool reapDue_ = false, reapStop_ = false;
   // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
   struct Timing {
     std::uint64_t submitNs = 0;

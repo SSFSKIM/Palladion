@@ -551,7 +551,7 @@ bool bake_travels(const Poses& declared, std::uint32_t count,
           ok = false;
         } else {
           std::string error;
-          it->second = eval::Program::compile(graph(), out, 1, 0, error);
+          it->second = eval::Program::compile(graph(), out, 1, error);
           if (!it->second) {
             at_pose(s.pose, ir::code("LAYOUT_UNSUPPORTED"), poses[s.pose].node,
                     pose_name(s.pose) + ": its rate does not compile: " + error);
@@ -562,7 +562,7 @@ bool bake_travels(const Poses& declared, std::uint32_t count,
       if (!it->second) return progress;
       double r = 0;
       const double param[1] = {progress};
-      it->second->evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, param, {}}, std::span<double>(&r, 1));
+      it->second->evaluate(eval::Point{eval::FrameGrid::seconds(t), param, {}}, std::span<double>(&r, 1));
       return r;
     };
     std::vector<std::size_t> absorbed_count(poses.size(), 0);

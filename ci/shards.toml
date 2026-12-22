@@ -37,6 +37,7 @@ pld_typeset_rust_tests = 18
 pld_ir_python = 18
 pld_tier0_fixtures = 13
 pld_gpu_battery_graphs_test = 13
+pld_loop_output_test = 12
 pld_eval_python = 11
 pld_render_tier1_test = 10
 pld_daemon_gpu_test_guard_test = 10

@@ -105,7 +105,7 @@ table DirectionalLight {
 table MeshGeometry { mesh:Hash256 (id: 0); }
 
 /// An ExprIR surface evaluated on the GPU (FD11): an ExprGraph resource, its output
-/// nodes (x, y, z), the values of its Time and RuntimeInput leaves, and the grid.
+/// nodes (x, y, z), the values of its Time and Read leaves, and the grid.
 /// u_samples and v_samples are each at least 2: K8's pre-pass evaluates the grid
 /// including both ends of the domain and draws (u-1) x (v-1) cells, so a single
 /// sample along an axis has no cell and divides by zero in the spacing.
@@ -115,13 +115,13 @@ table KernelGeometry {
   kernel:Hash256 (id: 0);
   outputs:[uint] (id: 1);
   /// The leaf values per shutter step, step-major: step s's value of leaf i (the
-  /// graph's Time, RuntimeInput and Read nodes in node order) at s * leaf_count + i. The
+  /// graph's Time and Read nodes in node order) at s * leaf_count + i. The
   /// steps collapse as every per-step vector does (header): leaf_count values when
   /// every step's values are bit-identical, leaf_count * n otherwise, so an animated
   /// surface moves within the shutter as Tier1Draw.model does. How K8's pre-pass
   /// packs leaves for the GPU is open.
   params:[float] (id: 2);
-  /// The number of leaves: Time and RuntimeInput nodes of `kernel`. A function of
+  /// The number of leaves: Time and Read nodes of `kernel`. A function of
   /// the kernel, stored so the steps in `params` read without the resource.
   leaf_count:uint (id: 6);
   u_samples:uint (id: 3);
