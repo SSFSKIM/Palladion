@@ -602,6 +602,30 @@ def placed_ink(text):
 def _solved(container, subject):
     root = chain(container)[-1]
     request, nodes = _describe(root)
+    provider, request = _prepared(request, nodes)
+    cached = _SOLVED.get(root)
+    if cached is not None and cached[0] is provider and cached[1] == request:
+        return nodes, cached[2]
+    result = _ask(provider, request, root, subject)
+    _SOLVED[root] = (provider, request, result)
+    return nodes, result
+
+
+def solve_areas(grid, names) -> dict[str, LayoutBox]:
+    """The box of each area of `grid` in its own coordinates, as the build's layout solves the
+    grid's whole tree with an empty item stretched over each area."""
+    root = chain(grid)[-1]
+    request, nodes = _describe(root)
+    at = next(i for i, n in enumerate(nodes) if n is grid.node)
+    probes = [LayoutNode(at, container=FlexLayout(), item=ItemLayout(area=name, align_self="stretch",
+                                                                     justify_self="stretch")) for name in names]
+    provider, request = _prepared(LayoutRequest((*request.nodes, *probes)), [*nodes, *(grid.node for _ in names)])
+    boxes = _ask(provider, request, root, f"the areas of {label(grid.node)}").boxes
+    return dict(zip(names, boxes[len(nodes):], strict=True))
+
+
+def _prepared(request, nodes):
+    """The provider that answers `request`, and the request as that provider takes it."""
     try:
         provider = measure_provider()
     except MeasureProviderUnset:  # neither set nor registered: the refusal names the layout question
@@ -611,12 +635,7 @@ def _solved(container, subject):
     prepare = getattr(provider, "_prepare_layout", None)
     if prepare is not None:
         request = prepare(request, nodes)
-    cached = _SOLVED.get(root)
-    if cached is not None and cached[0] is provider and cached[1] == request:
-        return nodes, cached[2]
-    result = _ask(provider, request, root, subject)
-    _SOLVED[root] = (provider, request, result)
-    return nodes, result
+    return provider, request
 
 
 def _ask(provider, request, root, subject: str) -> LayoutResult:

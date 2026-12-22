@@ -113,6 +113,7 @@ from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.rate import linear
 
 from . import measure
+from .areas import Area, page_area
 from . import members as _members
 from . import reach as _reach
 from . import relayout as _relayout
@@ -388,7 +389,12 @@ class _Container(LayoutOwner):
         for member in held(self):  # V3's hook is the one way in to a member, the extent's included
             if measure.flowing(member.node):  # one out of the flow is not measured
                 self._member_read(member)
-        b = self._box(self.node, subject)
+        x0, y0, x1, y1 = self._own_box(self._box(self.node, subject))
+        corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
+        return frame_of(self).map_groups([(corners, (None, None, None))])
+
+    def _own_box(self, b: measure.LayoutBox) -> tuple[float, float, float, float]:
+        """Its solved box `b` in its own coordinates, where its items' boxes are."""
         x0, y0 = b.x0 - b.origin_x, b.y0 - b.origin_y
         x1, y1 = b.x1 - b.origin_x, b.y1 - b.origin_y
         if measure.is_container(owner_of(self)):
@@ -398,8 +404,7 @@ class _Container(LayoutOwner):
             k = measure.uniform_scale(measure.measured_linear(self.node))
             if k is not None:
                 x0, y0, x1, y1 = x0 / k, y0 / k, x1 / k, y1 / k
-        corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
-        return frame_of(self).map_groups([(corners, (None, None, None))])
+        return x0, y0, x1, y1
 
     # -- the author's members (M2) ---------------------------------------------------------
     def layout(self, item=_relayout.OMITTED, /, **members) -> _Container:
@@ -596,5 +601,16 @@ class Grid(_Container):
         given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
         members = _members.container_members("GridContainer", given, "Grid(...)", key or "grid")
         super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
+
+    def area(self, name: str, *, type_scale: float | None = None) -> Area:
+        """The rectangle of one of its `areas`, to place content in (`Area.place`) or to give
+        axes (`within=`), before anything is in the grid or in the scene. It is where the
+        grid stands now, so move the grid first. Its columns and rows are lengths or `fr`
+        shares of a stated `width` and `height`.
+
+        `type_scale` sets how large type is in the area, of the size its author gave it;
+        left out, the first text or equation placed there settles it. Asking again for a name
+        gives the same area while the grid stands where it did."""
+        return page_area(self, name, type_scale)
 
 

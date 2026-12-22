@@ -784,7 +784,10 @@ class Scene:
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         self._refuse_incomplete()
         self._run_construct()
+        from palladion.layout.fitting import refuse_misfits
         from palladion.mobject import plain_reads
+
+        refuse_misfits([*self._handles, *self._timeline_handles()])
 
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
