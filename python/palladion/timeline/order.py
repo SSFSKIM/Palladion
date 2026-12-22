@@ -13,7 +13,7 @@ from __future__ import annotations
 from palladion.core import timing as T
 from palladion.narration.narration import Narration, NarrationCue
 
-from .animation import Animation, Item, Parallel, Sequential, TimePoint
+from .animation import Animation, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession
 
 
@@ -24,6 +24,26 @@ def _chain(item) -> list | None:
     if isinstance(item, AnimationGroup) and (isinstance(item, Succession) or item.lag_ratio >= 1):
         return item.animations
     return None
+
+
+def compiled(item, clock="exact"):
+    """`item` as the compile plays it: a wrapper's stand-in, and a group whose members need
+    intervals of their own as the sequence that gives them."""
+    item = played(item)
+    return item._native_intervals() if isinstance(item, AnimationGroup) and clock != "manim" else item
+
+
+def _one_interval(item) -> bool:
+    """Whether the compile gives `item` one interval of its own length. A group with members on
+    intervals of their own only lasts at least as long as they do: what waits for its end can
+    hold it open."""
+    try:
+        shown = compiled(item)
+        if getattr(shown, "_native_beat", False):
+            return True
+        return not isinstance(shown, AnimationGroup) or not (isinstance(shown, Succession) or shown._branches())
+    except NotImplementedError:  # the build refuses it
+        return False
 
 
 def _parts(item) -> int:
@@ -104,7 +124,7 @@ class Order:
         parts = _parts(item)
         if not parts:
             self._least(start, end, lo)
-        if hi is not None:  # a group's members are each put on whole frames
+        if hi is not None and _one_interval(item):  # a group's members are each put on whole frames
             self._least(end, start, -(hi + parts * self.core.frame))
 
     def _anchor(self, point) -> tuple[tuple, int]:
@@ -121,12 +141,36 @@ class Order:
     def before(self, a, b) -> bool:
         """Whether `a` ends no later than `b` starts. Two instants that must fall together are
         in no order unless a chain lists them."""
-        listed = self._listed(a, b)
+        listed = self.listed(a, b)
         if listed is not None:
             return listed
         return self._no_later(a, b) and not self._no_later(b, a)
 
-    def _listed(self, a, b) -> bool | None:
+    def apart(self, a, b) -> bool:
+        """Whether `a` starts at least one frame before `b` does."""
+        return self._from((id(a), "start")).get((id(b), "start"), -1) >= self.core.frame
+
+    def lasts(self, item) -> bool:
+        """Whether `item` is on for a frame or more, however its length is rounded."""
+        kind, lo, *_ = item.length
+        frame = self.core.frame
+        flicks = T.make_interval(lo, frame=frame).min if kind == "fixed" else T.to_flicks(lo)
+        group = self.places.get(id(item), (None,))[0]
+        if not isinstance(group, AnimationGroup):
+            return flicks >= frame
+        while isinstance(group, AnimationGroup):  # a member's bounds are rounded on the group's own clock
+            if not group._linear() or group.run_time != group.max_end_time:
+                return False
+            group = self.places.get(id(group), (None,))[0]
+        return flicks >= 2 * frame
+
+    def together(self, a, b) -> bool:
+        """Whether `a` and `b` start on one frame."""
+        a, b = (id(a), "start"), (id(b), "start")
+        return self._from(a).get(b, -1) >= 0 and self._from(b).get(a, -1) >= 0
+
+    def listed(self, a, b) -> bool | None:
+        """Whether a chain lists `a` before `b`; None where no chain holds them both."""
         def path(item):
             out = [(item, None)]
             while id(item) in self.places:
@@ -164,4 +208,4 @@ class Order:
         return got
 
 
-__all__ = ["Order"]
+__all__ = ["Order", "compiled"]
