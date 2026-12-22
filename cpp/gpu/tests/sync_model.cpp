@@ -59,7 +59,8 @@ constexpr uint32_t kVkWrites = vk::ShaderStorageWrite | vk::ColorAttachmentWrite
 // sync, "synchronization-pipeline-stages-order": the graphics primitive pipeline's stages "with the logical ordering of
 // the stages matching the order specified here" (those the layer records). DRAW_INDIRECT precedes them in the list,
 // and precedes COMPUTE_SHADER in the compute pipeline; it is left out of both orders here (stricter: a dependency must
-// name it). Copies and clears belong to no ordered pipeline.
+// name it), and so is INDEX_INPUT, which follows DRAW_INDIRECT and precedes VERTEX_SHADER there. Copies and clears
+// belong to no ordered pipeline.
 constexpr uint32_t kGraphicsOrder[] = {vk::VertexShader, vk::EarlyFragmentTests, vk::FragmentShader,
                                        vk::LateFragmentTests, vk::ColorAttachmentOutput};
 constexpr int kOrderLength = 5;
@@ -88,12 +89,13 @@ uint32_t andLater(Api api, uint32_t mask) {
 // "all write accesses"; sync, VkAccessFlagBits2). The masks are widened so when read.
 constexpr uint32_t kAllStages = vk::DrawIndirect | vk::VertexShader | vk::FragmentShader | vk::EarlyFragmentTests |
                                 vk::LateFragmentTests | vk::ColorAttachmentOutput | vk::ComputeShader | vk::Copy |
-                                vk::Clear | vk::AllCommands;
+                                vk::Clear | vk::IndexInput | vk::AllCommands;
 uint32_t stagesOf(Api api, uint32_t mask) { return api == Api::Vulkan && (mask & vk::AllCommands) ? kAllStages : mask; }
 uint32_t accessOf(Api api, uint32_t mask) {
     if (api != Api::Vulkan) return mask;
     constexpr uint32_t reads = vk::IndirectCommandRead | vk::ShaderSampledRead | vk::ShaderStorageRead |
-                               vk::ColorAttachmentRead | vk::DepthStencilRead | vk::TransferRead | vk::HostRead;
+                               vk::ColorAttachmentRead | vk::DepthStencilRead | vk::TransferRead | vk::HostRead |
+                               vk::IndexRead;
     if (mask & vk::MemoryRead) mask |= reads;
     if (mask & vk::MemoryWrite) mask |= kVkWrites;
     return mask;

@@ -253,9 +253,8 @@ void Writer::sections_at(const Scene& sc) {
     const eval::KernelInfo& kn = prep(kd.node).kernel;
     std::vector<float> slice;
     for (std::uint32_t leaf : kn.leaves)
-      slice.push_back(f32(leaf == eval::kTimeLeaf            ? eval::FrameGrid::seconds(sc.time)
-                          : (leaf & eval::kReadLeaf) != 0 ? sc.reads[leaf & ~eval::kReadLeaf]
-                                                          : e_.inputs[leaf]));
+      slice.push_back(
+          f32(leaf == eval::kTimeLeaf ? eval::FrameGrid::seconds(sc.time) : sc.reads[leaf & ~eval::kReadLeaf]));
     kd.slices.push_back(std::move(slice));
   }
   if (scene3_ && (!scene3_->draws.empty() || !scene3_->cards.empty())) {

@@ -1,5 +1,6 @@
-// Opened scenes kept by package hash and runtime-input values (C12 N1, the plan's D8): a second
-// open of the same package with the same inputs returns the same OpenedScene and creates nothing.
+// Opened scenes kept by package hash (C12 N1, the plan's D8): a second open of the same package
+// returns the same OpenedScene and creates nothing. The oracle's mode (OpenOptions::every_step_varies)
+// is in the key: it is another scene of the package.
 //
 // Only a built package is kept (a wire container's package hash is zero: it is opened uncached),
 // and the lookup comes after the bytes offered are known to hash to its key: a container already
@@ -55,10 +56,9 @@ class SceneCache {
   SceneCache(const SceneCache&) = delete;
   SceneCache& operator=(const SceneCache&) = delete;
 
-  /// The opened scene of `bytes` with `options`: the one already open for the same package hash,
-  /// runtime-input values (empty: the defaults) and options, or a new one. A built package's bytes
-  /// are verified in full before the lookup. Nothing, with the diagnostics, when they or the
-  /// evaluator refuse them (D15).
+  /// The opened scene of `bytes` with `options`: the one already open for the same package hash
+  /// and options, or a new one. A built package's bytes are verified in full before the lookup.
+  /// Nothing, with the diagnostics, when they or the evaluator refuse them (D15).
   std::shared_ptr<const OpenedScene> open(std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                           const OpenOptions& options = {});
   /// The same from a container its caller already verified in full (Verify::Full): looked up with
@@ -71,9 +71,8 @@ class SceneCache {
   SceneCacheCounts counts() const;
 
  private:
-  std::shared_ptr<const OpenedScene> lookup_or_open(const ir::Hash& package, const std::vector<double>& inputs,
-                                                    std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
-                                                    const OpenOptions& options);
+  std::shared_ptr<const OpenedScene> lookup_or_open(const ir::Hash& package, std::span<const std::uint8_t> bytes,
+                                                    ir::Diagnostics& diagnostics, const OpenOptions& options);
   mutable std::mutex mutex_;
   std::size_t bound_;
   std::list<ir::Hash> lru_;  // most recent first

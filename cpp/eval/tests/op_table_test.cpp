@@ -36,15 +36,15 @@ TEST(OpTable, EveryOpHasEveryRule) {
 }
 
 TEST(OpTable, IdsAreStable) {
-  // K8's lowering table keys on these ids; they are append-only (schema comment).
+  // K8's lowering table and tape key on these ids (schema comment).
   EXPECT_EQ(int(ExprOp::Const), 0);
-  EXPECT_EQ(int(ExprOp::Add), 4);
-  EXPECT_EQ(int(ExprOp::Sqrt), 22);
-  EXPECT_EQ(int(ExprOp::Select), 34);
-  EXPECT_EQ(int(ExprOp::LoopIndex), 35);
-  EXPECT_EQ(int(ExprOp::LoopResult), 38);
-  EXPECT_EQ(int(ExprOp::Read), 39);
-  EXPECT_EQ(int(ExprOp::Mod), 40);
+  EXPECT_EQ(int(ExprOp::Add), 3);
+  EXPECT_EQ(int(ExprOp::Sqrt), 21);
+  EXPECT_EQ(int(ExprOp::Select), 33);
+  EXPECT_EQ(int(ExprOp::LoopIndex), 34);
+  EXPECT_EQ(int(ExprOp::LoopResult), 37);
+  EXPECT_EQ(int(ExprOp::Read), 38);
+  EXPECT_EQ(int(ExprOp::Mod), 39);
 }
 
 bool same(double a, double b) { return (std::isnan(a) && std::isnan(b)) || std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }

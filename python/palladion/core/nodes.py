@@ -117,8 +117,8 @@ class Components(tuple):
 
     def _guard(self, what: str) -> None:
         for c in self:
-            if isinstance(c, Expr) and (c.has_time or c.has_runtime_input):
-                c._concrete(what)  # raises TIME_VARYING_READ or RUNTIME_INPUT_READ
+            if isinstance(c, Expr) and c.has_time:
+                c._concrete(what)  # raises TIME_VARYING_READ
 
     def __bool__(self) -> bool:
         self._guard("bool()")
@@ -609,7 +609,7 @@ class Node:
         iterates it and bakes one sample per frame; playback is that sample at a frame,
         held for the whole frame on a discrete property (visible, choice), and between
         frames on any other mixed as a tween mixes (a rotation by the shorter arc). Reads in it (`node.read(...)`) are the scene's; marked
-        captured, taken at the clip's start. No runtime input may reach it.
+        captured, taken at the clip's start.
 
         `fn` may be a sequence of such functions: they run in order on one state (each
         one's `s.value` the one before's result) and trace to one step, which is how two
@@ -659,7 +659,7 @@ class Node:
     def spring(self, prop: str, *, target, during, stiffness: float, damping: float, mass: float = 1.0,
                release: bool = False, site=None) -> Clip:
         """Follows `target` with spring dynamics over `during`: a stateful domain,
-        baked at build. `target` may vary with time, never with a runtime input."""
+        baked at build. `target` may vary with time."""
         p = self._prop(prop)
         clip = Clip(p, during, "spring", end=coerce(target, p.components, f"{type(self).__name__}.{prop}"),
                     spring=(float(stiffness), float(damping), float(mass)), release=bool(release),
@@ -1130,7 +1130,7 @@ def _integer(lo: int, hi: int):
     def to(v, what):
         if isinstance(v, Expr) and v.type != fb.ExprType.Bool:
             # A number expression's guarded conversion: a whole constant reads, a varying one raises
-            # TIME_VARYING_READ (or RUNTIME_INPUT_READ) at the author's line.
+            # TIME_VARYING_READ at the author's line.
             try:
                 v = operator.index(v)
             except TypeError as e:

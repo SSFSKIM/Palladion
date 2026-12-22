@@ -1330,18 +1330,13 @@ def _value(c, s, fn_of, node, frame: int) -> tuple:
     out = []
     for k, x in enumerate(vals):
         fn = fn_of(k)
-        if running.varies(x) and x.has_time:
+        if running.varies(x):
             site = _site(fn)
             raise _diagnostic("BAKE_ANIMATED_READ",
                               f"{_who_at(lambda: _updater_name(fn), site)} writes {c.prop} of "
                               f"{_node_text(node)} from {x._shown()}, which reads {_reads_text(x)}, a value another "
                               "clip animates before or within the bake's window; the bake records numbers each "
                               "frame.", site)
-        if running.varies(x):  # a runtime input, which no build gives as a number
-            site = _site(fn)
-            raise _diagnostic("RUNTIME_INPUT_READ",
-                              f"{_updater_name(fn)} writes {c.prop} of {_node_text(node)} from a value that depends "
-                              f"on a runtime input ({x._shown()}); a baked table holds numbers.", site)
         out.append(float(x))
     return tuple(out)
 
@@ -1776,7 +1771,7 @@ class _Working:
         out = []
         for c in comps:
             if isinstance(c, running.Expr):
-                if c.has_time or c.has_runtime_input:
+                if c.has_time:
                     return None
                 c = float(c)
             out.append(float(c))

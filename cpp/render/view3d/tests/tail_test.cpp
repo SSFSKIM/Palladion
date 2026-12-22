@@ -40,6 +40,13 @@ uint tailKeys[5 * 4096 * 2];
 #define TAIL_ACC Acc&
 #include "tail_order.slang"
 #include "tail_route.slang"
+namespace parallel {
+uint groupWords[4 * 32];
+uint tailKeys[8 * 32];
+#define TAIL_PARALLEL32
+#include "tail_order.slang"
+#undef TAIL_PARALLEL32
+}
 #undef TAIL_ACC
 
 template<class T> struct Atomic {
@@ -67,7 +74,7 @@ TEST(ViewTail, RequestCountSaturatesAtTruncationEvenWhenAllNodesFail) {
   EXPECT_EQ(requestedGroups(2, 2, 1, 0, 0, 1), 0u);  // node demand crossed 2^32 words
 }
 
-void check(uint n, uint limit, uint seed, bool coincident) {
+void check(uint n, uint limit, uint seed, bool coincident, bool concurrent = false) {
   std::mt19937 rng(seed);
   std::vector<uint> order(n);
   std::iota(order.begin(), order.end(), 1u);
@@ -88,6 +95,33 @@ void check(uint n, uint limit, uint seed, bool coincident) {
       if (mask & (1u << s)) ref[s].push_back({sampleDepthAt(z, {dx, dy}, s), id, rg, ba});
   }
   const auto before = gRes.nodes;
+  if (concurrent) {
+    // Shuffle insertion order, keeping every logical key and payload fixed.
+    for (uint pass = 0; pass < 3; ++pass) {
+      if (pass) {
+        std::shuffle(order.begin(), order.end(), rng);
+        for (uint i = 0; i < n; ++i) gRes.nodes[(order[i] - 1) * 8] = i + 1 == n ? 0 : order[i + 1];
+      }
+      const auto pool = gRes.nodes;
+      ASSERT_EQ(parallel::tailGather(order.front(), 32), n);
+      const auto extent = parallel::tailExtent(n);
+      for (uint i = 0; i < extent; ++i) parallel::tailPrepare32(i, n);
+      for (uint span = 2; span <= extent; span *= 2)
+        for (uint step = span / 2; step; step /= 2)
+          for (uint lane = 0; lane < 32; ++lane)
+            parallel::tailStage32(lane, extent, span, step);
+      for (uint s = 0; s < 4; ++s) {
+        auto& want = ref[s];
+        std::sort(want.begin(), want.end(), inFront);
+        want.erase(std::unique(want.begin(), want.end(), sameKey), want.end());
+        Acc acc;
+        ASSERT_EQ(parallel::tailFold(s, extent, acc), want.size());
+        ASSERT_EQ(acc.seen, want) << "sample " << s;
+      }
+      ASSERT_EQ(gRes.nodes, pool);
+    }
+    return;
+  }
   std::fill_n(groupWords, limit, UINT32_MAX);
   const uint count = tailGather(order.front(), limit);
   ASSERT_EQ(count, n <= limit ? n : 0u);
@@ -113,6 +147,14 @@ void check(uint n, uint limit, uint seed, bool coincident) {
     ASSERT_EQ(layers, want.size()) << "sample " << s;
     ASSERT_EQ(acc.seen, want) << "sample " << s;
     ASSERT_EQ(gRes.nodes, before) << "node pool is read-only during resolve";
+  }
+}
+
+TEST(ViewTail, FourConcurrentOrdersMatchCoveredStacksAfterResubmission) {
+  for (uint n = 9; n <= 32; ++n) {
+    SCOPED_TRACE(n);
+    ASSERT_NO_FATAL_FAILURE(check(n, 32, n, false, true));
+    ASSERT_NO_FATAL_FAILURE(check(n, 32, n + 100, true, true));
   }
 }
 

@@ -130,8 +130,7 @@ ct::CheckResult run_check(rhi::Device& dev, Prepass& pp, const pe::testing::Refe
   std::vector<float> leaves;
   // The reference expressions' leaves are their Time nodes.
   std::uint32_t times = 0;
-  for (const auto& n : e.graph.nodes) times += n.op == pe::ExprOp::Time || n.op == pe::ExprOp::RuntimeInput ||
-                                  n.op == pe::ExprOp::Read;
+  for (const auto& n : e.graph.nodes) times += n.op == pe::ExprOp::Time || n.op == pe::ExprOp::Read;
   leaves.assign(times, static_cast<float>(e.time));
   rhi::CommandEncoder* enc = dev.beginCommands();
   const Outputs o = pp.record_points(*enc, *s, uv, leaves, e.kind == pe::testing::Kind::Surface);
@@ -255,12 +254,12 @@ pe::testing::ReferenceExpr op_expr(const OpCase& c) {
   e.graph = std::move(b.graph);
   // The window: the function's range over the samples.
   std::string err;
-  const auto prog = pe::Program::compile(e.graph, e.outputs, 1, 0, err);
+  const auto prog = pe::Program::compile(e.graph, e.outputs, 1, err);
   double lo = INFINITY, hi = -INFINITY;
   for (const auto& p : pe::testing::grid_points(e)) {
     double out[3];
     const double reads[2] = {e.time, e.time};
-    prog->evaluate(pe::Point{e.time, {}, std::span<const double>(&p[0], 1), reads}, out);
+    prog->evaluate(pe::Point{e.time, std::span<const double>(&p[0], 1), reads}, out);
     if (std::isfinite(out[1])) lo = std::min(lo, out[1]), hi = std::max(hi, out[1]);
   }
   const double pad = std::max(1e-3, 0.05 * (hi - lo));
@@ -283,7 +282,7 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }
   for (const pe::OpRow& row : pe::op_table())
-    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput && !(row.flags & pe::kResource))
+    if (row.op != pe::ExprOp::Time && !(row.flags & pe::kResource))
       EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
 }
 
@@ -652,14 +651,14 @@ TEST_F(Gpu, ConstantOnlyEditCompilesNothing) {
 }
 
 /// A KernelGeometry as a snapshot carries it: the graph checked against leaf_count, the
-/// leaves per shutter step (Time, then RuntimeInput in node order), one set of streams per step.
+/// leaves per shutter step (Time, then Read in node order), one set of streams per step.
 TEST_P(Streams, KernelGeometryWithTwoShutterSteps) {
   std::string err;
   auto pp = Prepass::create(dev(), options(GetParam()), err);
   ASSERT_TRUE(pp) << err;
   pe::Builder b;
   const auto u = b.param(0), v = b.param(1);
-  const auto z = b.time() + 2.0 * b.runtime_input(0) + u * v;
+  const auto z = b.time() + 2.0 * b.read(0) + u * v;
   pe::Graph g = b.graph;
   palladion::schema::KernelGeometryT kg;
   kg.outputs = {u.id, v.id, z.id};
@@ -744,12 +743,12 @@ TEST_P(Streams, SpecialValuesMatchK1) {
   const Outputs o = pp->record_points(*enc, *s, uv, {}, true);
   ASSERT_TRUE(o.buffer) << o.error;
   const auto w = read_back(dev(), enc, o);
-  const auto prog = pe::Program::compile(b.graph, outs, 2, 0, err);
+  const auto prog = pe::Program::compile(b.graph, outs, 2, err);
   ASSERT_TRUE(prog) << err;
   for (std::size_t i = 0; i < pts.size(); ++i) {
     const double par[2] = {pts[i][0], pts[i][1]};
     double cpu[3];
-    prog->evaluate(pe::Point{0, {}, par}, cpu);
+    prog->evaluate(pe::Point{0, par}, cpu);
     const std::uint32_t flags = w[o.flags_offset(0) / 4 + i];
     for (int k = 0; k < 3; ++k) {
       const float g = f(w[o.draw_offset(0) / 4 + 6 * i + k]);
@@ -789,12 +788,12 @@ TEST_P(Streams, DerivativeStreamMatchesK1) {
   ASSERT_TRUE(o.buffer) << o.error;
   ASSERT_TRUE(o.derivatives);
   const auto w = read_back(dev(), enc, o);
-  const auto prog = pe::Program::compile(b.graph, outs, 2, 0, err);
+  const auto prog = pe::Program::compile(b.graph, outs, 2, err);
   ASSERT_TRUE(prog) << err;
   for (std::size_t i = 0; i < uv.size() / 2; ++i) {
     const double par[2] = {uv[2 * i], uv[2 * i + 1]};
     pe::Dual cpu[3];
-    prog->evaluate(pe::Point{0, {}, par}, std::span<pe::Dual>(cpu, 3));
+    prog->evaluate(pe::Point{0, par}, std::span<pe::Dual>(cpu, 3));
     const std::uint32_t flags = w[o.flags_offset(0) / 4 + i];
     for (int t = 0; t < 2; ++t)
       for (int k = 0; k < 3; ++k) {
@@ -873,13 +872,13 @@ struct Fixture {
   std::vector<float> leaves;  // leaf count x steps
 };
 
-using Fn = std::function<std::array<pe::E, 3>(pe::E u, pe::E v, pe::E t, pe::E input)>;
+using Fn = std::function<std::array<pe::E, 3>(pe::E u, pe::E v, pe::E t, pe::E read)>;
 
-/// A surface of (u, v), time and, with `input`, a runtime input (the second leaf; else `input` is time again).
-Fixture fixture(const std::string& name, Grid g, std::vector<float> leaves, const Fn& fn, bool input = false) {
+/// A surface of (u, v), time and, with `reads`, a read (the second leaf; else it is time again).
+Fixture fixture(const std::string& name, Grid g, std::vector<float> leaves, const Fn& fn, bool reads = false) {
   pe::Builder b;
   const auto u = b.param(0), v = b.param(1), t = b.time();
-  const auto o = fn(u, v, t, input ? b.runtime_input(0) : t);
+  const auto o = fn(u, v, t, reads ? b.read(0) : t);
   Fixture f{name, {}, {o[0].id, o[1].id, o[2].id}, g, std::move(leaves)};
   f.graph = std::move(b.graph);
   return f;
@@ -1073,7 +1072,7 @@ void log_ratios(Evaluator e, const Recorded& off, const Fixture& f, const Closur
 /// v, in both (the three corners), at a pole, with a reversed range, at 3 samples (a grid under one workgroup) and
 /// across many workgroups, with pairs outside the domain on both sides, with ends apart by less than the bound on every
 /// backend, from 1000 rad, closing only for part of the scene, collapsed to a point then growing, and driven by a
-/// runtime input.
+/// read.
 TEST_P(Streams, ClosedRangesAreWatertight) {
   using namespace seam;
   Prepasses pp = prepasses(dev(), GetParam());
@@ -1106,7 +1105,7 @@ TEST_P(Streams, ClosedRangesAreWatertight) {
                              return std::array{r * pe::sin(v) * pe::cos(u), r * pe::sin(v) * pe::sin(u), r * pe::cos(v)};
                            }),
                    always(true, false)});
-  cases.push_back({fixture("torus driven by a runtime input", {40, 20, 0, 1, 0, 1}, {0.0f, 0.0f, 0.5f, 0.7f, 1.0f, -0.4f, 2.0f, 3.5f},
+  cases.push_back({fixture("torus driven by a read", {40, 20, 0, 1, 0, 1}, {0.0f, 0.0f, 0.5f, 0.7f, 1.0f, -0.4f, 2.0f, 3.5f},
                            [](auto u, auto v, auto t, auto in) {
                              const auto uu = u * kTau, w = v * kTau, ring = 2.0 + in + 0.1 * t + 0.5 * pe::cos(w);
                              return std::array{ring * pe::cos(uu), ring * pe::sin(uu), 0.5 * pe::sin(w)};
