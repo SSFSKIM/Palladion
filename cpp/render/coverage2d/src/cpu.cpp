@@ -145,9 +145,14 @@ inline uint32_t cov_of(int64_t a, int rule) {
 }
 
 void check_verbs(const scene::Path32& path) {
+  static constexpr uint8_t points[] = {1, 1, 2, 3, 0};  // curve::verb_points, inline
   size_t count = 0;
-  for (auto v : path.verbs) count += curve::verb_points(curve::Verb(v));  // throws on an unknown verb
-  if (count != path.points.size() || (!path.verbs.empty() && path.verbs.front() != uint8_t(curve::Verb::Move)))
+  uint32_t unknown = 0;
+  for (uint32_t v : path.verbs) {
+    unknown |= uint32_t(v > 4);
+    count += points[v > 4 ? 4 : v];
+  }
+  if (unknown || count != path.points.size() || (!path.verbs.empty() && path.verbs.front() != uint8_t(curve::Verb::Move)))
     throw std::invalid_argument("coverage2d: invalid path");
 }
 
@@ -164,7 +169,8 @@ void check_path(const scene::Path32& path) {
 
 // Generated Path32 fills are borrowed, not decoded per draw, and checked by
 // the worker that builds them. PathData resources are decoded and checked
-// once per distinct hash, before parallel work.
+// once per distinct hash, before parallel work. A clear draw's path is never
+// read: most of an animated scene can be objects not yet shown.
 scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash) {
   const auto bytes = resources ? resources(hash) : std::span<const uint8_t>{};
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
@@ -276,6 +282,7 @@ struct Scratch {
   std::vector<EE> ee;
   // Per-worker staging of complete X2 records, no per-tile payload vectors.
   std::vector<uint32_t> region;
+  size_t entries = 0;  // of the draws this worker binned
   std::vector<curve::Point> fb;
   std::vector<curve::Segment> raw;
   std::vector<Seg> segs;
@@ -296,6 +303,10 @@ struct CpuExecutor::Impl {
   std::vector<std::vector<uint32_t>> band_busy, band_at;
   std::vector<int> order, owner;
   std::vector<uint32_t> targets;
+  // An empty tile's key less the frame's seed, which depends on its position
+  // alone: X2's terms add. Kept for the last frame size.
+  std::vector<Key> empty_keys;
+  int empty_tx = 0;
   int32_t sxq[64], syq[64];
   int pos[4];
   int8_t lane_ge[kGrid + 2];
@@ -442,6 +453,15 @@ struct CpuExecutor::Impl {
     for (size_t i = all.size(); i-- > 0;)
       if (!all[i].edged && all[i].opaque) return all.subspan(i);
     return all;
+  }
+
+  void size_empty_keys(int TX, int TY) {
+    if (empty_tx == TX && empty_keys.size() == size_t(TX) * size_t(TY)) return;
+    empty_keys.clear();
+    empty_keys.reserve(size_t(TX) * size_t(TY));
+    for (int ty = 0; ty < TY; ++ty)
+      for (int tx = 0; tx < TX; ++tx) empty_keys.push_back(tile_seed(Key{}, uint32_t(tx), uint32_t(ty), 0));
+    empty_tx = TX;
   }
 
   static Key tile_key(const Key& seed, int tx, int ty, std::span<const Entry> entries) {
@@ -964,12 +984,14 @@ struct CpuExecutor::Impl {
       if (!scene::composed_shows(*d, step.header)) continue;  // N1's composed draw indices
       const auto& ref = d->geometry;
       const scene::Path32* path = ref.path.get();
-      if (ref.kind == scene::GeometryRef::Kind::Resource) {
+      const bool clear = d->color[3] * d->opacity == 0;  // values are checked below
+      if (clear) path = nullptr;
+      else if (ref.kind == scene::GeometryRef::Kind::Resource) {
         auto [it, inserted] = decoded.try_emplace(ref.hash);
         if (inserted) it->second = resource_path(resources, ref.hash);
         path = &it->second;
       }
-      if (!path) throw std::invalid_argument("coverage2d: missing Path32");
+      if (!path && !clear) throw std::invalid_argument("coverage2d: missing Path32");
       inputs.push_back({d, path});
     }
     const size_t ND = inputs.size();
@@ -977,30 +999,32 @@ struct CpuExecutor::Impl {
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
+    for (auto& s : scratch) s.entries = 0;
     pool.parallel_for(int((ND + grain - 1) / grain), [&](int ch, int tid) {
       const size_t begin = size_t(ch) * grain;
       for (size_t i = begin; i < std::min(ND, begin + grain); ++i) {
         auto& w = draws[i];
         const auto& d = *inputs[i].draw;
-        const auto& p = *inputs[i].path;
+        const auto* p = inputs[i].path;
         const auto& c = d.color;
         for (float v : {c[0], c[1], c[2], c[3], d.opacity})  // false for NaN; replay's to_fixed needs the range
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
-        // Path::from checks a stroke's path in outline().
         const float a = c[3] * d.opacity;
-        if ((!d.stroke || a == 0 || p.verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated)
-          check_path(p);
         out.paints_[i] = {{c[0]*a, c[1]*a, c[2]*a, a}, d.entity};
         w.visible = false;
-        if (a == 0 || p.verbs.empty()) continue;
+        if (!p) continue;
+        // Path::from checks a stroke's path in outline().
+        if ((!d.stroke || p->verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated) check_path(*p);
+        if (p->verbs.empty()) continue;
         w.rule = !d.stroke && d.fill_rule == schema::FillRule::EvenOdd;
         w.opaque = a == 1;
         const auto transform = view * affine(scene::composed_transform(d, step.header));
         if (d.stroke) {
-          auto stroke = outline(d, p, transform, scene::composed_width(d, step.header) * scale, tolerance);
+          auto stroke = outline(d, *p, transform, scene::composed_width(d, step.header) * scale, tolerance);
           geometry(stroke, {}, w, grid, TX, TY, tolerance, scratch[tid]);
-        } else geometry(p, transform, w, grid, TX, TY, tolerance, scratch[tid]);
+        } else geometry(*p, transform, w, grid, TX, TY, tolerance, scratch[tid]);
         heads[i] = {w.ents.data(), w.ent_row.data(), w.pseg.data(), w.ty0, uint8_t(w.rule), w.opaque};
+        scratch[tid].entries += w.visible ? w.ents.size() : 0;
       }
     });
     if (profile) {
@@ -1009,9 +1033,17 @@ struct CpuExecutor::Impl {
     }
     // per tile row the draws reaching it, in paint order (chunks of draws counted and scattered in parallel); per
     // tile its entries in paint order and its cost (in-list segments), built in parallel by tile row
-    const int nch = std::max(1, std::min(int((ND + 255) / 256), pool.size() * 4));
+    size_t entries = 0;
+    for (const auto& s : scratch) entries += s.entries;
+    // Waking the team four times costs more than listing a small frame.
+    const bool wide = entries >= 4096;
+    const auto spread = [&](int n, auto&& f) {
+      if (wide) return pool.parallel_for(n, f);
+      for (int i = 0; i < n; ++i) f(i, 0);
+    };
+    const int nch = wide ? std::max(1, std::min(int((ND + 255) / 256), pool.size() * 4)) : 1;
     band_cnt.assign(size_t(nch) * size_t(TY), 0);
-    pool.parallel_for(nch, [&](int ch, int) {
+    spread(nch, [&](int ch, int) {
       const size_t b = ND * size_t(ch) / size_t(nch), e = ND * size_t(ch + 1) / size_t(nch);
       uint32_t* cnt = band_cnt.data() + size_t(ch) * size_t(TY);
       for (size_t i = b; i < e; ++i)
@@ -1033,7 +1065,7 @@ struct CpuExecutor::Impl {
       band_first[size_t(TY)] = a;
       band_draws.resize(a);
     }
-    pool.parallel_for(nch, [&](int ch, int) {
+    spread(nch, [&](int ch, int) {
       const size_t b = ND * size_t(ch) / size_t(nch), e = ND * size_t(ch + 1) / size_t(nch);
       uint32_t* at = band_cnt.data() + size_t(ch) * size_t(TY);
       for (size_t i = b; i < e; ++i)
@@ -1043,13 +1075,16 @@ struct CpuExecutor::Impl {
     const size_t NT = size_t(TX) * size_t(TY);
     // per tile row, in one pass of its own: its tiles' entries counted, placed (band-local offsets) and costed
     tile_first.resize(NT + 1);
-    tile_cost.assign(NT, 0);
+    tile_cost.resize(NT);
     band_total.assign(size_t(TY), 0);
     if (band_ents.size() < size_t(TY)) band_ents.resize(size_t(TY));
     if (band_busy.size() < size_t(TY)) band_busy.resize(size_t(TY));
     if (band_at.size() < size_t(TY)) band_at.resize(size_t(TY));
     band_hist.resize(size_t(TY) * 34);
-    pool.parallel_for(TY, [&](int r, int) {
+    spread(TY, [&](int r, int) {
+      band_busy[size_t(r)].clear();
+      std::fill_n(band_hist.data() + size_t(r) * 34, 34, 0u);
+      if (band_first[size_t(r)] == band_first[size_t(r) + 1]) return;  // nothing reads its tiles
       uint32_t* first = tile_first.data() + size_t(r) * size_t(TX);
       std::fill(first, first + TX, 0u);
       for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
@@ -1068,6 +1103,7 @@ struct CpuExecutor::Impl {
       std::vector<uint32_t>& at = band_at[size_t(r)];
       at.assign(first, first + TX);
       uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
+      std::fill(cost, cost + TX, 0u);
       for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
         const uint32_t di = band_draws[k];
         const DrawHead& h = heads[di];
@@ -1080,9 +1116,7 @@ struct CpuExecutor::Impl {
       }
       band_total[size_t(r)] = a;
       std::vector<uint32_t>& bb = band_busy[size_t(r)];
-      bb.clear();
       uint32_t* hist = band_hist.data() + size_t(r) * 34;
-      std::fill(hist, hist + 34, 0u);
       for (int cc = 0; cc < TX; ++cc)
         if (cost[cc]) bb.push_back(uint32_t(cc)), ++hist[33 - std::bit_width(cost[cc])];
     });
@@ -1097,7 +1131,7 @@ struct CpuExecutor::Impl {
         busy += v;
       }
     order.resize(busy);
-    pool.parallel_for(TY, [&](int r, int) {
+    spread(TY, [&](int r, int) {
       uint32_t* hist = band_hist.data() + size_t(r) * 34;
       const uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
       for (uint32_t cc : band_busy[size_t(r)]) {
@@ -1115,10 +1149,9 @@ struct CpuExecutor::Impl {
     out.index_.resize(NT);
     owner.resize(NT);
     for (auto& s : scratch) s.region.clear();
-    pool.parallel_for(TY, [&](int r, int) {  // coverage keys the busy tiles
-      for (int c = 0; c < TX; ++c)
-        if (size_t t = size_t(r) * TX + c; !tile_cost[t]) out.index_[t].key = tile_key(seed, c, r, {});
-    });
+    size_empty_keys(TX, TY);
+    for (size_t t = 0; t < NT; ++t)  // coverage writes the busy tiles' own
+      for (size_t l = 0; l < seed.size(); ++l) out.index_[t].key[l] = seed[l] + empty_keys[t][l];
     pool.parallel_for(int(busy), [&](int k, int tid) {
       int t = order[k];
       owner[t] = tid;
@@ -1136,17 +1169,19 @@ struct CpuExecutor::Impl {
     // worker's staging, paths and team are not part of the frame.
     targets.resize(NT);
     uint32_t at = 0;
-    for (size_t t = 0; t < NT; ++t) {
-      targets[t] = at;
-      at = checked(size_t(at) + out.index_[t].length);
-    }
+    for (int r = 0; r < TY; ++r)
+      for (uint32_t c : band_busy[size_t(r)]) {
+        const size_t t = size_t(r) * size_t(TX) + c;
+        targets[t] = at;
+        at = checked(size_t(at) + out.index_[t].length);
+      }
     out.word_count_ = at;
     out.words_ = std::make_unique_for_overwrite<uint32_t[]>(at);
     auto pack = [&](int r, int) {
-      for (int t = r * TX; t < (r + 1) * TX; ++t) {
+      for (uint32_t c : band_busy[size_t(r)]) {  // an empty tile's offset stays zero
+        const size_t t = size_t(r) * size_t(TX) + c;
         auto& ix = out.index_[t];
-        if (ix.length)
-          std::memcpy(out.words_.get() + targets[t], scratch[owner[t]].region.data() + ix.offset, size_t(ix.length) * 4);
+        std::memcpy(out.words_.get() + targets[t], scratch[owner[t]].region.data() + ix.offset, size_t(ix.length) * 4);
         ix.offset = targets[t];
       }
     };

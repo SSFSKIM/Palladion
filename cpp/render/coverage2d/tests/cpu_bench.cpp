@@ -302,8 +302,45 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
 }
 }  // namespace
 
+// Where the time goes: alternating laps in one process, no guard and no
+// hash. For finding work to remove, not for a result to report.
+void loop(const std::string& file, uint32_t fr, int scale, int threads, int laps) {
+  Corpus input(file);
+  const auto bg = pdl::background(input.source);
+  auto [list, desc] = input.picture(fr, float(scale));
+  corrected::Executor prototype(threads);
+  corrected::Kept kept;
+  CpuExecutor exec(threads);
+  std::vector<uint64_t> closed, sizes, phase[4];
+  for (int i = 0; i < laps; ++i) {
+    auto start = Clock::now();
+    prototype.render(list, bg, nullptr);
+    prototype.emit(kept);
+    closed.push_back(elapsed(start));
+    if (threads > 1) std::this_thread::sleep_for(milliseconds(3));  // its team spins
+    for (bool phases : {false, true}) {
+      CpuFrame frame(desc, list.width, list.height);
+      CpuProfile p;
+      start = Clock::now();
+      frame.sizes(0, exec, phases ? &p : nullptr);
+      if (!phases) { sizes.push_back(elapsed(start)); continue; }
+      const uint64_t ns[] = {p.geometry_ns, p.lists_ns, p.tiles_ns, p.pack_ns};
+      for (int k = 0; k < 4; ++k) phase[k].push_back(ns[k]);
+    }
+  }
+  auto mid = [](std::vector<uint64_t>& v) { std::sort(v.begin(), v.end()); return double(v[v.size()/2]) / 1000; };
+  const double a = mid(closed), b = mid(sizes);
+  std::cout << "scale=" << scale << " workers=" << threads << " closed_us=" << a << " sizes_us=" << b << " ratio=" << b/a
+            << " geometry=" << mid(phase[0]) << " lists=" << mid(phase[1]) << " tiles=" << mid(phase[2])
+            << " pack=" << mid(phase[3]) << '\n';
+}
+
 int main(int argc, char** argv) try {
-  require(argc == 3, "usage: check|cost DATA");
+  if (argc == 7 && std::string(argv[1]) == "loop") {
+    loop(argv[2], uint32_t(std::stoi(argv[3])), std::stoi(argv[4]), std::stoi(argv[5]), std::stoi(argv[6]));
+    return 0;
+  }
+  require(argc == 3, "usage: check|cost DATA, or loop FILE FRAME SCALE WORKERS LAPS");
   const bool timed = std::string(argv[1]) == "cost";
   require(timed || std::string(argv[1]) == "check", "unknown mode");
   for (auto key : {"CPUX_LEFT", "CPUX_ROWS", "CPUX_LISTS", "CPUX_LANES"}) unsetenv(key);

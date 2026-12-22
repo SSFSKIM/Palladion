@@ -18,7 +18,6 @@ void ThreadPool::stop_workers() {
   {
     std::lock_guard<std::mutex> l(m_);
     stop_ = true;
-    ++generation_;
   }
   cv_.notify_all();
   for (auto& t : workers_) t.join();
@@ -26,10 +25,10 @@ void ThreadPool::stop_workers() {
 }
 
 // Takes indices until none is left; the first exception stops the handing out of more.
-void ThreadPool::run_items(int id) {
+void ThreadPool::run_items(const std::function<void(int, int)>& f, int id) {
   for (int i; (i = next_.fetch_add(1)) < n_;) {
     try {
-      (*job_)(i, id);
+      f(i, id);
     } catch (...) {
       std::lock_guard<std::mutex> l(m_);
       if (!error_) error_ = std::current_exception();
@@ -41,13 +40,16 @@ void ThreadPool::run_items(int id) {
 void ThreadPool::loop(int id) {
   int seen = 0;
   for (;;) {
+    const std::function<void(int, int)>* job;
     {
       std::unique_lock<std::mutex> l(m_);
-      cv_.wait(l, [&] { return generation_ != seen; });
-      seen = generation_;
+      cv_.wait(l, [&] { return stop_ || (job_ && generation_ != seen); });
       if (stop_) return;
+      seen = generation_;
+      job = job_;  // the caller clears its own while joined workers finish
+      ++active_;
     }
-    run_items(id);
+    run_items(*job, id);
     std::lock_guard<std::mutex> l(m_);
     if (--active_ == 0) done_cv_.notify_all();
   }
@@ -58,22 +60,24 @@ void ThreadPool::parallel_for(int n, const std::function<void(int, int)>& f) {
     for (int i = 0; i < n; ++i) f(i, 0);
     return;
   }
-  // Every worker takes part in every generation and checks out before this returns, so `f`
-  // outlives every call of it.
+  // A worker joins under the lock while the job is open. It closes once every index is handed
+  // out, and this returns when those that joined are done, so `f` outlives every call of it and
+  // a small job never waits for a sleeper that had nothing to do.
   {
     std::lock_guard<std::mutex> l(m_);
     job_ = &f;
     n_ = n;
     next_ = 0;
-    active_ = int(workers_.size());
     error_ = nullptr;
     ++generation_;
   }
-  cv_.notify_all();
-  run_items(0);
+  if (n - 1 < int(workers_.size())) for (int i = 1; i < n; ++i) cv_.notify_one();
+  else cv_.notify_all();
+  run_items(f, 0);
   std::exception_ptr e;
   {
     std::unique_lock<std::mutex> l(m_);
+    job_ = nullptr;
     done_cv_.wait(l, [&] { return active_ == 0; });
     e = error_;
     error_ = nullptr;

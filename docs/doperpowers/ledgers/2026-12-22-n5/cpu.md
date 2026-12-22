@@ -72,3 +72,28 @@ without timing. The timed form runs under `tools/measure`:
    tile. The loop's proposed edit reserve avoids repeated waits once an edit is live, but the
    first edit can arrive behind already-running masters. Decide from the whole-call maxima whether
    it needs a smaller unit of work. Do not call the loop from inside the once cell.
+
+## Small frames
+
+**Measured, L4 host CPU, `c92665a63`** (run `20261222-012130-advisor-635-gate-c92665a-40551`,
+medians against the closed-bin prototype): W-illus-flat +0.3 to +0.8% on one thread and −7 to −9%
+on 16; S-60k −1 to +2% and −2 to −5%; **W-math +24 to +30% and +25 to +80%**. Key replay is 2 to 9%
+of the whole. The longest one-thread `sizes` is 756 ms (S-60k, 4K).
+
+**Cause.** At frame 0, 2,254 of W-math's 2,337 draws are clear (objects not yet shown) and hold
+99% of its path points. P validated every one of those paths. The rest was per-tile and per-phase
+work that does not shrink with the picture. Now:
+
+* a clear draw's path is not read, decoded or checked; its paint slot stays;
+* an empty tile's key is the frame seed plus a term of its position alone (X2's terms add), so an
+  executor keeps those terms for its last frame size;
+* lists run on the calling thread below 4,096 entries, and packing visits busy tiles only;
+* `tier0::ThreadPool` returns when the workers that joined are done. It used to wait for every
+  sleeper to wake and check out of each call.
+
+**Rough, a shared engineering host** (`pld-n5-cpu-bench loop`: alternating laps in one pinned
+process, no guard; for direction, not a result): W-math on one thread is 1.00 to 1.01 of the
+prototype at both frames and scales. On 16 threads it is 1.22 to 1.43, 0.06 to 0.13 ms a frame.
+That remainder is mostly wake-up: the prototype's team spins for 2 ms after each call, which P does
+not copy because it takes cores from other loop workers. Eight workers are within about 0.03 to
+0.07 ms of 16 there, so a small frame gains little from a wide team.

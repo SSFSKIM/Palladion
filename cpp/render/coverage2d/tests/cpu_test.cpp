@@ -148,6 +148,55 @@ TEST(CoverageCpu, RejectInvalidPremultiplicationAndMalformedInlinePaths) {
   reject(d);
 }
 
+// Most of an animated scene can be objects not yet shown. Their paths are
+// not read, looked up or checked; their paint slots stay.
+TEST(CoverageCpu, ClearDrawsKeepTheirSlotsWithoutReadingPaths) {
+  auto clear = shape(), missing = shape();
+  clear.opacity = 0;
+  clear.geometry = GeometryRef::generated(make_path32({1}, {{INFINITY, 0}}));
+  missing.color[3] = 0;
+  missing.geometry = GeometryRef::resource(ir::Hash{});
+  DescriptionBuilder db, only;
+  View view;
+  view.frame_size = {32, 32};
+  db.view(view);
+  only.view(view);
+  db.overlay_step({clear, shape(4), missing, shape(5)});
+  only.overlay_step({shape(4), shape(5)});
+  auto f = only.finish();
+  CpuFrame with(db.finish(), 32, 32), without(f, 32, 32);
+  CpuExecutor worker(2);
+  const auto& step = with.sizes(0, worker);
+  ASSERT_EQ(step.paints().size(), 4u);
+  EXPECT_EQ(step.paints()[0].color[3], 0);
+  EXPECT_EQ(step.paints()[1].entity, 4u);
+  EXPECT_EQ(step.paints()[3].entity, 5u);
+  const auto& plain = without.sizes(0, worker);
+  compare(plain, *f, 0);
+  EXPECT_EQ(step.finish().pixels, plain.finish().pixels);
+  EXPECT_EQ(step.finish().entity, plain.finish().entity);
+  for (size_t t = 0; t < step.view().index.size(); ++t) EXPECT_EQ(step.view().index[t].key, plain.view().index[t].key);
+}
+
+// Same tile count in another shape, then back: positions, not counts,
+// name the empty tiles, and no list of an earlier frame survives.
+TEST(CoverageCpu, OneWorkerAcrossFrameSizes) {
+  auto d = shape();
+  d.transform[4] = -20;
+  CpuExecutor worker(2);
+  for (auto [w, h] : {std::pair{128, 32}, {32, 128}, {64, 64}, {128, 32}, {300, 200}, {32, 128}}) {
+    SCOPED_TRACE(w);
+    DescriptionBuilder db;
+    View view;
+    view.frame_size = {float(w), float(h)};
+    db.view(view);
+    db.overlay_step({d});
+    auto f = db.finish();
+    CpuFrame frame(f, w, h);
+    compare(frame.sizes(0, worker), *f, 0);
+  }
+}
+
 TEST(CoverageCpu, ClosedTileBoundsOnBothAxesAndLastColumn) {
   // The shape begins at (16,16). All four closed tiles see a segment;
   // a single visible column must not skip its right-hand boundary either.
