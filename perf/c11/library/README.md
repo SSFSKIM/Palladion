@@ -14,11 +14,11 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 30 timelines cover **42,339 positions**, and the edits
+The 31 timelines cover **44,139 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The 22 origin groups and nine asset labels
+used by W-illus) visible. The 23 origin groups and ten asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
@@ -33,9 +33,51 @@ row swap restores the white arc and the standing wave keeps arrowheads
 attached through the fades.
 
 The [opaque classroom](classroom/README.md) adds one artist-built set
-and a moving camera. The development subset now covers 26 timelines
-and 1,126.1 seconds. Keep earlier coverage fractions with the inventories
-they measured.
+and a moving camera. With it and
+[One raindrop](#a-film-that-never-holds-still) the development subset
+covers 27 timelines and 1,156.1 seconds. Keep earlier coverage
+fractions with the inventories they measured.
+
+## A film that never holds still
+
+[One raindrop](raindrop/scene.py) is a thirty-second illustrated film at
+60 frames per second: six scenes with a cut between each, 1,800 frames and
+1,800 different pictures. [Cross-pollination](illustration/scene.py) was
+the library's only illustration that isn't a lesson. It lasts six seconds,
+holds about a fifth of them, and moves its paths without ever reshaping
+one, so it could not tell what a renderer does with an illustrated film.
+The art is original and all in the script. Colours are flat: the engine
+has no gradient fill yet, so a sky is a stack of bands.
+
+What each asks of a renderer, one frame in thirty, by
+`python3 -m perf.c11.load raindrop illustration` (it counts evaluated
+frames, draws nothing and times nothing):
+
+| Median in view | Paths | Points | Ink, in frames | Reshaped | Only moved |
+|---|---:|---:|---:|---:|---:|
+| Cross-pollination | 1,034 | 22,520 | 1.07 | 0% | 67% |
+| **One raindrop** | **1,655** | **23,217** | **12.1** | **43%** | **55%** |
+| the sea at dawn | 1,538 | 23,309 | 12.4 | 45% | 50% |
+| inside the cloud | 1,478 | 23,189 | 13.8 | 32% | 67% |
+| storm over a forest | 1,728 | 22,552 | 12.4 | 57% | 42% |
+| a town on the river | 1,764 | 23,139 | 9.1 | 28% | 71% |
+| under the sea | 1,826 | 24,145 | 8.7 | 59% | 34% |
+| the planet | 1,634 | 22,974 | 8.4 | 39% | 60% |
+
+Ink is the summed area of the fills inside the frame, so 12 means that a
+pixel is painted twelve times on average. Reshaped paths have other points
+than one frame earlier; the share is the mean over the sampled frames. Two
+openings are lighter than their scene: the storm's first second, before
+the camera has come down to the trees (1,320 paths and 16,700 points at
+the least), and the planet's, seen from close by (830 and 13,600).
+
+- The new core draws all 1,800 frames on a software Vulkan device with
+  validation on, at 320 × 180: none refused, none reused.
+- Its registered edit slows the mill wheel, 52 of the 1,760 paths in view in
+  the town. It changes 359 positions, all in that scene.
+- The film is 11,531 paths. On `palladion-eng2` Python takes about 14 s to build
+  it and write its 20 MB wire file before the engine starts, and an author
+  waits for that after every edit.
 
 ## What the edits exercise
 
@@ -57,6 +99,7 @@ the original *at the same position*. A new key can cover many positions.
 | expr_surface | 540 | ripple frequency | 540 | 0 | 540 |
 | foundation_seams | 1,696 | key-light intensity | 468 | 268 | 75 |
 | illustration | 360 | butterfly approach | 89 | 197 | 89 |
+| raindrop | 1,800 | mill wheel speed | 359 | 1,441 | 359 |
 | physics | 1,110 | listener speed | 931 | 116 | 925 |
 | cube_shell | 180 | light intensity | 149 | 1 | 120 |
 | recap | 1,439 | fourth gloss | 762 | 450 | 306 |
