@@ -70,6 +70,9 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
   return exponent;
 }
 
+}  // namespace
+
+namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
 /// constants: the curve's or ExprPath's program, the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
@@ -77,9 +80,6 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
 /// a glyph's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
-}  // namespace
-
-namespace detail {
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step,
                       std::int64_t t) {
   const std::uint32_t i = step.node;
@@ -621,7 +621,9 @@ Worker::StateParts Worker::state_parts() const {
   }
   const detail::Clock& c = s_->clock;
   out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +
-               c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed);
+               c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed) +
+               c.unkeyed_step.capacity() * sizeof(std::uint32_t) + c.unkeyed_at.capacity() * sizeof(std::uint64_t) +
+               s_->gates.capacity() * sizeof(State::Gate);
   for (const detail::Kept& k : s_->kept) {
     // A step with no varying draw slot can still keep a list (a moving group over resident draws).
     if (!k.nodes.empty() || k.has_list) ++out.kept_steps;
