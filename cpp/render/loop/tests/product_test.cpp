@@ -117,6 +117,7 @@ struct EngineTestPeer {
       ++refusals;
     };
     EngineOptions options;
+    options.publishAll = true;  // the walks here are over published products
     options.core.mutation = mutation;
     std::unique_ptr<Engine> owner(new Engine(dev, options, &hooks));
     Engine& e = *owner;
@@ -265,6 +266,7 @@ struct EngineTestPeer {
     budget.setLimit(1 << 16);
     td.refuseAllocationsAfter(~0ull);
     EngineOptions options;
+    options.publishAll = true;  // the walks here are over published products
     options.core.mutation = mutation;
     Engine::ProductProbe hooks;
     Engine e(dev, options, &hooks);
@@ -299,6 +301,7 @@ struct EngineTestPeer {
     for (const auto& [hash, i] : plan.ids) {
       const Key key = id(i);
       e.keys_.emplace(hash, key);
+      e.wants_.emplace(key, Engine::Where{1, 0, pos});  // as the demand pass leaves it: the frame evicts none of its own
       if (s.state[i] == Availability::Absent) continue;
       auto& claim = c.claims_[key];
       claim.gen = 1;
@@ -310,7 +313,7 @@ struct EngineTestPeer {
       auto p = dev.product(budget, {component}, "prior");
       if (p->state() == gpu::ProductState::Refused) throw std::runtime_error(p->refusal());
       handles[i] = p;
-      e.products_[{key, 1}] = {std::move(p), {1}};
+      e.products_[{key, 1}] = {std::move(p), {1}, s.charge(i), 0};
     }
     budget.setLimit(s.limit);  // a lowered limit leaves previous holdings charged
     Path path;
@@ -359,7 +362,7 @@ struct EngineTestPeer {
       if (p.request != walk.request || bool(t) != walk.waiting) throw std::runtime_error("ticket changed");
       std::size_t pins = 0;
       for (const auto& [kg, entry] : e.products_) {
-        if (entry.first.use_count() == 1) continue;
+        if (entry.product.use_count() == 1) continue;
         p.pins[index(kg.first)] = kg.second;
         ++pins;
       }
@@ -464,7 +467,7 @@ struct EngineTestPeer {
         const bool stored = it != e.products_.end();
         if (s.state[i] == Availability::Hit && !stored) path.evictable |= bit(i);
         const auto& h = handles[i];
-        if (stored && (h.owner_before(it->second.first) || it->second.first.owner_before(h)))
+        if (stored && (h.owner_before(it->second.product) || it->second.product.owner_before(h)))
           throw std::runtime_error("store replaced the observed generation");
         if (h.use_count() != (stored ? 1 : 0) || (stored && s.state[i] == Availability::Absent)) {
           if (s.state[i] == Availability::Claimed) path.claimedStillHeld |= bit(i);
