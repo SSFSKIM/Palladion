@@ -29,7 +29,7 @@ struct Defs<'a> {
 pub(super) fn document(tree: &usvg::Tree, names: &Names) -> Document {
     let mut b = Builder { nodes: Vec::new(), definitions: Vec::new(), names };
     let root = b.tree(tree, true);
-    let size = [f64::from(tree.size().width()), f64::from(tree.size().height())];
+    let size = [wide(tree.size().width()), wide(tree.size().height())];
     Document { size, nodes: b.nodes, root, definitions: b.definitions }
 }
 
@@ -82,18 +82,38 @@ impl Builder<'_> {
 
     fn group(&mut self, g: &usvg::Group, defs: &mut Defs) -> Node {
         let children = self.children(g, g.element(), defs);
-        let node = Node {
+        let mut node = Node {
             place: affine(g.transform()),
             filters: g.filters().iter().map(|f| self.filter_use(f, defs)).collect(),
             clip: g.clip_path().map(|c| self.clip_use(c, defs)),
             mask: g.mask().map(|m| self.mask_use(m, defs)),
-            opacity: f64::from(g.opacity().get()),
+            opacity: wide(g.opacity().get()),
             blend: g.blend_mode(),
             isolate: g.isolate(),
             children,
             ..Node::new(Kind::Group)
         };
+        self.frame(&mut node, g);
         self.merge(node, g, defs)
+    }
+
+    /// The box of a cut picture is what it was cut to, not all of its content: the uses that go by a box
+    /// say so.
+    fn frame(&self, node: &mut Node, g: &usvg::Group) {
+        let uses = node.filters.iter_mut().chain(&mut node.clip).chain(&mut node.mask);
+        let mut boxed = uses.filter(|u| u.unit == Unit::Box || u.content == Unit::Box).peekable();
+        if boxed.peek().is_none() {
+            return;
+        }
+        let Some(theirs) = g.bounding_box().map(rect) else { return };
+        let ours = node.children.iter().filter_map(|&c| bounds_in_parent(&self.nodes, c)).reduce(|a, b| a.union(b));
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-3 * (theirs.width() + theirs.height());
+        let same = ours.is_some_and(|o| {
+            near(o.x0, theirs.x0) && near(o.y0, theirs.y0) && near(o.x1, theirs.x1) && near(o.y1, theirs.y1)
+        });
+        if !same {
+            boxed.for_each(|u| u.frame = Some(theirs));
+        }
     }
 
     /// usvg wraps an element that has a transform or an effect in a group; here both are one node, wherever
@@ -139,17 +159,17 @@ impl Builder<'_> {
         };
         let fill = p.fill().map(|f| Fill {
             paint: paint(f.paint(), f.server()),
-            opacity: f64::from(f.server().map_or(f.opacity(), |s| s.opacity).get()),
+            opacity: wide(f.server().map_or(f.opacity(), |s| s.opacity).get()),
             even_odd: f.rule() == usvg::FillRule::EvenOdd,
         });
         let stroke = p.stroke().map(|s| Stroke {
             paint: paint(s.paint(), s.server()),
-            opacity: f64::from(s.server().map_or(s.opacity(), |s| s.opacity).get()),
-            width: f64::from(s.width().get()),
-            dash: s.dasharray().unwrap_or_default().iter().map(|&d| f64::from(d)).collect(),
-            dash_offset: f64::from(s.dashoffset()),
+            opacity: wide(s.server().map_or(s.opacity(), |s| s.opacity).get()),
+            width: wide(s.width().get()),
+            dash: s.dasharray().unwrap_or_default().iter().map(|&d| wide(d)).collect(),
+            dash_offset: wide(s.dashoffset()),
             cap: s.linecap(),
-            join: match (s.linejoin(), f64::from(s.miterlimit().get())) {
+            join: match (s.linejoin(), wide(s.miterlimit().get())) {
                 (usvg::LineJoin::Miter, limit) => Join::Miter(limit),
                 (usvg::LineJoin::MiterClip, limit) => Join::MiterClip(limit),
                 (usvg::LineJoin::Round, _) => Join::Round,
@@ -202,7 +222,7 @@ impl Builder<'_> {
             }
         };
         Node::new(Kind::Image(Image {
-            size: [f64::from(i.size().width()), f64::from(i.size().height())],
+            size: [wide(i.size().width()), wide(i.size().height())],
             media_type,
             data: Arc::clone(data),
             pixelated: matches!(
@@ -232,9 +252,9 @@ impl Builder<'_> {
             }
         };
         let stops = base.stops().iter().map(|s| Stop {
-            offset: f64::from(s.offset().get()),
+            offset: wide(s.offset().get()),
             color: color(s.color()),
-            opacity: f64::from(s.opacity().get()),
+            opacity: wide(s.opacity().get()),
         });
         let stops: Vec<NodeId> = stops.map(|s| self.add(Node::new(Kind::Stop(s)))).collect();
         let stops = self.define(Node { children: stops, ..Node::new(Kind::Stops) });
@@ -310,11 +330,7 @@ impl Builder<'_> {
                 ..Node::new(Kind::Pattern(Pattern {
                     tile: rect(p.tile.to_rect()),
                     transform: affine(p.transform),
-                    fit: p.fit.map(|f| Fit {
-                        rect: rect(f.rect.to_rect()),
-                        align: f.align.map(|[x, y]| [f64::from(x), f64::from(y)]),
-                        cover: f.slice,
-                    }),
+                    fit: p.fit.as_ref().map(fit),
                 }))
             },
             DefinitionKind::Clip(c) => Node {
@@ -355,9 +371,9 @@ impl Builder<'_> {
         let mut children = Vec::new();
         for s in &g.stops {
             let stop = Stop {
-                offset: f64::from(s.offset),
+                offset: wide(s.offset),
                 color: color(s.color),
-                opacity: f64::from(s.opacity.get()),
+                opacity: wide(s.opacity.get()),
             };
             let source = self.source(Some(s.element), defs);
             children.push(self.add(Node { source, ..Node::new(Kind::Stop(stop)) }));
@@ -368,12 +384,13 @@ impl Builder<'_> {
         id
     }
 
-    fn primitive(&mut self, p: &filter::Node<usvg::Group>, defs: &mut Defs) -> filter::Node<NodeId> {
+    fn primitive(&mut self, p: &filter::Node<usvg::FilterImage>, defs: &mut Defs) -> filter::Node<Picture> {
         use filter::Primitive as P;
         let primitive = match &p.primitive {
-            P::Image(group) => {
-                let children = self.children(group, None, defs);
-                P::Image(self.add(Node { children, ..Node::new(Kind::Group) }))
+            P::Image(i) => {
+                let children = self.children(&i.content, None, defs);
+                let group = self.add(Node { children, ..Node::new(Kind::Group) });
+                P::Image(Picture { group, fit: i.fit.as_ref().map(fit) })
             }
             P::Blend(v) => P::Blend(v.clone()),
             P::ColorMatrix(v) => P::ColorMatrix(v.clone()),
@@ -405,12 +422,25 @@ fn plain_use(node: NodeId) -> Use {
     Use { node, place: Affine::IDENTITY, unit: Unit::Own, content: Unit::Own, frame: None }
 }
 
+/// The shortest decimal that reads as this number, which is what the file says: usvg keeps `0.1` as
+/// 0.100000001, and in f64 that would no longer be a tenth.
+fn wide(v: f32) -> f64 {
+    let exact = f64::from(v);
+    if exact.fract() == 0.0 || !exact.is_finite() { exact } else { v.to_string().parse().unwrap_or(exact) }
+}
+
 fn affine(t: Transform) -> Affine {
-    Affine::new([t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].map(f64::from))
+    Affine::new([t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].map(wide))
 }
 
 fn rect(r: usvg::Rect) -> Rect {
-    Rect::new(r.left().into(), r.top().into(), r.right().into(), r.bottom().into())
+    let [x0, y0, x1, y1] = [r.left(), r.top(), r.right(), r.bottom()].map(wide);
+    Rect::new(x0, y0, x1, y1)
+}
+
+fn fit(f: &usvg::Fit) -> Fit {
+    let align = f.align.map(|[x, y]| [wide(x), wide(y)]);
+    Fit { rect: rect(f.rect.to_rect()), align, cover: f.slice }
 }
 
 fn color(c: usvg::Color) -> Color {
@@ -418,7 +448,7 @@ fn color(c: usvg::Color) -> Color {
 }
 
 fn point(x: f32, y: f32) -> Point {
-    Point::new(x.into(), y.into())
+    Point::new(wide(x), wide(y))
 }
 
 fn linear(x1: f32, y1: f32, x2: f32, y2: f32) -> Ends {
@@ -428,9 +458,9 @@ fn linear(x1: f32, y1: f32, x2: f32, y2: f32) -> Ends {
 fn radial([cx, cy, r, fx, fy, fr]: [f32; 6]) -> Ends {
     Ends::Radial {
         center: point(cx, cy),
-        radius: r.max(0.0).into(),
+        radius: wide(r.max(0.0)),
         focus: point(fx, fy),
-        focus_radius: fr.max(0.0).into(),
+        focus_radius: wide(fr.max(0.0)),
     }
 }
 

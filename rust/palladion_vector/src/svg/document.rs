@@ -71,10 +71,10 @@ pub enum Kind {
     Stop(Stop),
     /// Its children are the tile's content, whose origin is the tile's top left corner.
     Pattern(Pattern),
-    /// Keeps what lies in the union of its children's fills, each by its own rule. Its own `clip` cuts that
-    /// union; a box in it is the box of what both clip.
+    /// Keeps what lies in the union of its children's fills, each by its own rule. Its own `clip` applies
+    /// too, to the same user: its place and its box are the user's, not this clip's.
     Clip,
-    /// Keeps its children's picture, read as coverage. Its own `mask` applies too, by the same rule.
+    /// Keeps its children's picture, read as coverage. Its own `mask` applies too, to the same user.
     Mask(Mask),
     Filter(Filter),
 }
@@ -91,8 +91,8 @@ pub struct Use {
     pub place: Affine,
     pub unit: Unit,
     pub content: Unit,
-    /// The box [`Unit::Box`] means, where it is not the user's own: text's, or that of the element whose
-    /// paint `context-fill` repeats.
+    /// The box [`Unit::Box`] means, where it is not the user's own ([`Document::bounds`]): that of the text an
+    /// outline belongs to, of the element whose paint `context-fill` repeats, or a picture's after a cut.
     pub frame: Option<Rect>,
 }
 
@@ -240,8 +240,15 @@ pub struct Mask {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Filter {
     pub region: Rect,
-    /// An `Image` holds the group it draws.
-    pub primitives: Vec<filter::Node<NodeId>>,
+    pub primitives: Vec<filter::Node<Picture>>,
+}
+
+/// What an `Image` primitive draws, from the top left corner of its region.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Picture {
+    pub group: NodeId,
+    /// Fits a raster image or an embedded picture into the region; an element of the file keeps its size.
+    pub fit: Option<Fit>,
 }
 
 /// The stops of a gradient as they apply: offsets in 0 to 1 and never falling.
@@ -251,17 +258,7 @@ impl Document {
     /// The box of a node's content in the node's own space, as SVG defines it: of outlines without their
     /// strokes, whatever is hidden, clipped or filtered.
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
-        let node = &self.nodes[id];
-        match &node.kind {
-            Kind::Path(p) => (!p.outline.is_empty()).then(|| p.outline.bounding_box()),
-            Kind::Text(t) => Some(t.bounds),
-            Kind::Image(i) => Some(Rect::new(0.0, 0.0, i.size[0], i.size[1])),
-            _ => node
-                .children
-                .iter()
-                .filter_map(|&c| Some(self.nodes[c].place.transform_rect_bbox(self.bounds(c)?)))
-                .reduce(|a, b| a.union(b)),
-        }
+        bounds(&self.nodes, id)
     }
 
     /// What a use's boxed numbers mean for its user. `None` where the user has no extent in some
@@ -282,6 +279,80 @@ impl Document {
     pub fn gradient_map(&self, u: &Use, user: NodeId) -> Option<Affine> {
         let Kind::Gradient(g) = &self.nodes[u.node].kind else { return None };
         Some(u.place * self.box_map(u.unit, u.frame, user)? * g.transform)
+    }
+
+    /// A pattern's tile, the map from the tile's space to its user's, and the map of its content into the
+    /// tile, whose top left corner is the content's origin.
+    pub fn pattern_in(&self, u: &Use, user: NodeId) -> Option<(Rect, Affine, Affine)> {
+        let Kind::Pattern(p) = &self.nodes[u.node].kind else { return None };
+        let tile = self.box_map(u.unit, u.frame, user)?.transform_rect_bbox(p.tile);
+        let content = match &p.fit {
+            Some(fit) => fit.map(tile.width(), tile.height()),
+            None => without_move(self.box_map(u.content, u.frame, user)?),
+        };
+        Some((tile, u.place * p.transform, content))
+    }
+
+    /// The clips a use brings, all of which apply: the one it names, that one's own, and so on, each with
+    /// the map from its space to the user's. Empty where a box has no extent: nothing is left to clip.
+    pub fn clip_chain(&self, u: &Use, user: NodeId) -> Vec<(NodeId, Affine)> {
+        let mut chain = Vec::new();
+        let mut next = Some(u);
+        while let Some(u) = next {
+            chain.extend(self.box_map(u.unit, u.frame, user).map(|b| (u.node, u.place * b)));
+            next = self.nodes[u.node].clip.as_ref();
+        }
+        chain
+    }
+
+    /// The masks a use brings, as [`Document::clip_chain`]: each with its region in the user's space and the
+    /// map of its content. `None` where one lets nothing through.
+    pub fn mask_chain(&self, u: &Use, user: NodeId) -> Option<Vec<(NodeId, Rect, Affine)>> {
+        let mut chain = Vec::new();
+        let mut next = Some(u);
+        while let Some(u) = next {
+            let node = &self.nodes[u.node];
+            let Kind::Mask(m) = &node.kind else { return None };
+            let region = self.box_map(u.unit, u.frame, user)?.transform_rect_bbox(m.region);
+            if region.width() <= 0.0 || region.height() <= 0.0 {
+                return None;
+            }
+            chain.push((u.node, region, self.box_map(u.content, u.frame, user)?));
+            next = node.mask.as_ref();
+        }
+        Some(chain)
+    }
+
+    /// A filter with every length in its user's own coordinates.
+    pub fn filter_in(&self, u: &Use, user: NodeId) -> Option<Filter> {
+        use filter::Primitive as P;
+        let Kind::Filter(f) = &self.nodes[u.node].kind else { return None };
+        let region = self.box_map(u.unit, u.frame, user)?.transform_rect_bbox(f.region);
+        let mut primitives = f.primitives.clone();
+        if u.content == Unit::Box {
+            let [w, _, _, h, x, y] = self.box_map(Unit::Box, u.frame, user)?.as_coeffs().map(|c| c as f32);
+            for p in &mut primitives {
+                let s = &mut p.subregion;
+                *s = filter::Subregion {
+                    x: s.x.map(|v| x + v * w),
+                    y: s.y.map(|v| y + v * h),
+                    width: s.width.map(|v| v * w),
+                    height: s.height.map(|v| v * h),
+                };
+                match &mut p.primitive {
+                    P::GaussianBlur(b) => (b.std_dev_x, b.std_dev_y) = (b.std_dev_x * w, b.std_dev_y * h),
+                    P::DropShadow(d) => {
+                        (d.std_dev_x, d.std_dev_y) = (d.std_dev_x * w, d.std_dev_y * h);
+                        (d.dx, d.dy) = (d.dx * w, d.dy * h);
+                    }
+                    P::Offset(o) => (o.dx, o.dy) = (o.dx * w, o.dy * h),
+                    P::Morphology(m) => (m.radius_x, m.radius_y) = (m.radius_x * w, m.radius_y * h),
+                    P::DisplacementMap(d) => d.scale *= (w + h) / 2.0,
+                    _ => {}
+                }
+            }
+        }
+        Some(Filter { region, primitives })
     }
 
     /// The stops a gradient uses.
@@ -332,6 +403,23 @@ impl Document {
     }
 }
 
+fn bounds(nodes: &[Node], id: NodeId) -> Option<Rect> {
+    match &nodes[id].kind {
+        Kind::Path(p) => (!p.outline.is_empty()).then(|| p.outline.bounding_box()),
+        Kind::Text(t) => Some(t.bounds),
+        Kind::Image(i) => Some(Rect::new(0.0, 0.0, i.size[0], i.size[1])),
+        _ => nodes[id].children.iter().filter_map(|&c| bounds_in_parent(nodes, c)).reduce(|a, b| a.union(b)),
+    }
+}
+
+pub(super) fn bounds_in_parent(nodes: &[Node], id: NodeId) -> Option<Rect> {
+    Some(nodes[id].place.transform_rect_bbox(bounds(nodes, id)?))
+}
+
+fn without_move(m: Affine) -> Affine {
+    m.with_translation(Vec2::ZERO)
+}
+
 impl Node {
     pub fn new(kind: Kind) -> Self {
         Node {
@@ -356,6 +444,22 @@ impl Node {
             || self.clip.is_some()
             || self.mask.is_some()
             || !self.filters.is_empty()
+    }
+}
+
+impl Filter {
+    /// Maps what the primitive at `at` draws into its region's corner. Only for lengths in a user's own
+    /// coordinates ([`Document::filter_in`]).
+    pub fn picture_map(&self, at: usize) -> Affine {
+        let filter::Primitive::Image(Picture { fit: Some(fit), .. }) = &self.primitives[at].primitive else {
+            return Affine::IDENTITY;
+        };
+        let r = self.region;
+        let [x, y, w, h] = [r.x0, r.y0, r.width(), r.height()].map(|v| v as f32);
+        let mut all = filter::Filter::new(filter::Rect::new(x, y, w, h));
+        self.primitives[..=at].iter().for_each(|p| { all.push(p.clone()); });
+        let region = all.subregions()[at];
+        fit.map(region.width.into(), region.height.into())
     }
 }
 

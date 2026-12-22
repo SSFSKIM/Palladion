@@ -134,7 +134,16 @@ pub struct FilterDef {
     pub boxed: bool,
     pub primitives_boxed: bool,
     /// The primitives with their own numbers. Its `region` repeats `region`.
-    pub primitives: filtra_types::Filter<Group>,
+    pub primitives: filtra_types::Filter<FilterImage>,
+}
+
+/// What an `feImage` draws, from its subregion's top left corner.
+#[derive(Clone, Debug)]
+pub struct FilterImage {
+    #[allow(missing_docs)]
+    pub content: Group,
+    /// How a picture fits the subregion; `None` for an element of the document, which keeps its size.
+    pub fit: Option<Fit>,
 }
 
 /// The paint server a fill or a stroke names.

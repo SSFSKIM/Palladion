@@ -22,7 +22,7 @@ mod text;
 #[cfg(feature = "text")]
 pub(crate) use converter::Cache;
 pub use defs::{
-    ClipDef, Definition, DefinitionIndex, DefinitionKind, ElementIndex, FilterDef, Fit, Gradient,
+    ClipDef, Definition, DefinitionIndex, DefinitionKind, ElementIndex, FilterDef, FilterImage, Fit, Gradient,
     GradientEnds, MaskDef, Note, NoteKind, PatternDef, ServerUse, SourceStop,
 };
 pub use image::{ImageHrefDataResolverFn, ImageHrefResolver, ImageHrefStringResolverFn};

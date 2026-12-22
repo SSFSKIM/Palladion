@@ -4,11 +4,12 @@
 //!     pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
 //!     pld-vector fillet RADIUS [--evenodd] PATH
 //!
-//!     pld-vector svg [--fonts DIR] FILE...
+//!     pld-vector svg [--fonts DIR] [--write DIR] FILE...
 //!
 //! prints the result's path data on one line (an empty line for an empty shape). A negative distance
 //! shrinks. `fillet` says on stderr which corners got a smaller radius. `svg` prints a file as imported: its
-//! tree, its definitions, and what the import didn't carry.
+//! tree, its definitions, and what the import didn't carry; `--write` puts it into DIR under its own name
+//! too, as the plain SVG the import stands for.
 use std::process::ExitCode;
 
 use kurbo::BezPath;
@@ -18,7 +19,7 @@ use palladion_vector::svg::{Fonts, import};
 const USAGE: &str = "usage: pld-vector union|intersect|subtract|xor [--evenodd] PATH PATH...
        pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
        pld-vector fillet RADIUS [--evenodd] PATH
-       pld-vector svg [--fonts DIR] FILE...";
+       pld-vector svg [--fonts DIR] [--write DIR] FILE...";
 
 /// Every font file in a directory, in the order of their names.
 fn fonts(dir: &str) -> Result<Fonts, String> {
@@ -31,12 +32,14 @@ fn fonts(dir: &str) -> Result<Fonts, String> {
 }
 
 fn svg(mut args: &[String]) -> Result<String, String> {
-    let mut with = Fonts::new([]);
-    if let [flag, dir, rest @ ..] = args {
-        if flag == "--fonts" {
-            with = fonts(dir)?;
-            args = rest;
+    let (mut with, mut write) = (Fonts::new([]), None);
+    while let [flag, dir, rest @ ..] = args {
+        match flag.as_str() {
+            "--fonts" => with = fonts(dir)?,
+            "--write" => write = Some(std::path::Path::new(dir)),
+            _ => break,
         }
+        args = rest;
     }
     if args.is_empty() {
         return Err(USAGE.into());
@@ -44,6 +47,10 @@ fn svg(mut args: &[String]) -> Result<String, String> {
     let one = |file: &String| {
         let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
         let import = import(&data, &with).map_err(|e| format!("{file}: {e}"))?;
+        if let (Some(dir), Some(name)) = (write, std::path::Path::new(file).file_name()) {
+            let to = dir.join(name);
+            std::fs::write(&to, import.document.to_svg()).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
         Ok(format!("{file}: {}", import.listing().trim_end()))
     };
     Ok(args.iter().map(one).collect::<Result<Vec<_>, String>>()?.join("\n"))

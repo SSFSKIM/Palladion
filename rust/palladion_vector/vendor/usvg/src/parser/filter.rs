@@ -21,7 +21,7 @@ use crate::{
 
 use super::OptionLog;
 use super::converter;
-use super::defs::{DefinitionKind, FilterDef, is_boxed};
+use super::defs::{DefinitionKind, FilterDef, FilterImage, Fit, is_boxed};
 use super::paint_server::{convert_units, resolve_number};
 use super::svgtree::{AId, EId, FromValue, SvgNode};
 use super::units::convert_user_length;
@@ -134,7 +134,7 @@ pub(crate) fn convert(
                 region: own_region,
                 boxed: true,
                 primitives_boxed: false,
-                primitives,
+                primitives: with_fits(primitives, || None),
             }),
         );
 
@@ -233,6 +233,7 @@ fn convert_url(
         state,
         object_bbox,
         rect,
+        &mut Vec::new(),
         cache,
     );
     if filter.nodes().is_empty() {
@@ -251,14 +252,18 @@ fn convert_url(
         None => {
             // Boxed numbers stay fractions in a box of one unit.
             let unit = NonZeroRect::from_xywh(0.0, 0.0, 1.0, 1.0);
+            let mut fits = Vec::new();
             let primitives = collect_children(
                 &node_with_primitives,
                 primitive_units,
                 state,
                 unit,
                 own_region,
+                &mut fits,
                 cache,
             );
+            let mut fits = fits.into_iter();
+            let primitives = with_fits(primitives, || fits.next().flatten());
             let def = FilterDef {
                 region: own_region,
                 boxed: is_boxed(units),
@@ -296,6 +301,8 @@ fn collect_children(
     state: &converter::State,
     object_bbox: Option<NonZeroRect>,
     filter_region: NonZeroRect,
+    // How the picture of each `Image` fits, in order.
+    fits: &mut Vec<Option<Fit>>,
     cache: &mut converter::Cache,
 ) -> filtra_types::Filter<Group> {
     let mut converted = filtra_types::Filter::new(convert_rect(filter_region));
@@ -325,7 +332,7 @@ fn collect_children(
             EId::FeComposite => convert_composite(child, &results),
             EId::FeMerge => convert_merge(child, &results),
             EId::FeTile => convert_tile(child, &results),
-            EId::FeImage => convert_image(child, subregion, filter_region, state, cache),
+            EId::FeImage => convert_image(child, subregion, filter_region, state, fits, cache),
             EId::FeComponentTransfer => convert_component_transfer(child, &results),
             EId::FeColorMatrix => convert_color_matrix(child, &results),
             EId::FeConvolveMatrix => convert_convolve_matrix(child, &results),
@@ -669,10 +676,14 @@ fn convert_image(
     subregion: Subregion,
     filter_region: NonZeroRect,
     state: &converter::State,
+    fits: &mut Vec<Option<Fit>>,
     cache: &mut converter::Cache,
 ) -> Node<Group> {
     match convert_image_inner(fe, subregion, filter_region, state, cache) {
-        Some(root) => Node::new(Primitive::Image(root), []),
+        Some((root, fit)) => {
+            fits.push(fit);
+            Node::new(Primitive::Image(root), [])
+        }
         None => {
             let flood = Flood {
                 color: filtra_types::Color::TRANSPARENT,
@@ -689,7 +700,7 @@ fn convert_image_inner(
     filter_region: NonZeroRect,
     state: &converter::State,
     cache: &mut converter::Cache,
-) -> Option<Group> {
+) -> Option<(Group, Option<Fit>)> {
     let rendering_mode = fe
         .find_attribute(AId::ImageRendering)
         .unwrap_or(state.opt.image_rendering);
@@ -720,7 +731,7 @@ fn convert_image_inner(
                 }
             }
 
-            Some(root)
+            Some((root, None))
         } else {
             None
         };
@@ -752,7 +763,35 @@ fn convert_image_inner(
         &mut root,
     );
 
-    Some(root)
+    Some((root, Some(super::defs::fit(actual_size.to_non_zero_rect(0.0, 0.0), aspect))))
+}
+
+/// A definition's primitives. A picture that fits its subregion is held by itself, not as it fitted the
+/// subregion of one user.
+fn with_fits(
+    filter: filtra_types::Filter<Group>,
+    mut next: impl FnMut() -> Option<Fit>,
+) -> filtra_types::Filter<FilterImage> {
+    let mapped = filter.try_map_images(|root| {
+        let fit = next();
+        let mut content = root;
+        while fit.is_some() {
+            match content.children.pop() {
+                Some(crate::Node::Group(g)) => content = *g,
+                Some(image) => {
+                    content = Group::empty();
+                    content.children.push(image);
+                    break;
+                }
+                None => break,
+            }
+        }
+        Ok::<_, std::convert::Infallible>(FilterImage { content, fit })
+    });
+    match mapped {
+        Ok(filter) => filter,
+        Err(e) => match e {},
+    }
 }
 
 fn convert_diffuse_lighting(fe: SvgNode, results: &[Option<&str>]) -> Option<Node<Group>> {

@@ -20,8 +20,8 @@ fn references(node: &mut Node, f: &mut impl FnMut(&mut NodeId)) {
         Kind::Gradient(g) => f(&mut g.stops),
         Kind::Filter(filter) => {
             for p in &mut filter.primitives {
-                if let filter::Primitive::Image(group) = &mut p.primitive {
-                    f(group);
+                if let filter::Primitive::Image(i) = &mut p.primitive {
+                    f(&mut i.group);
                 }
             }
         }

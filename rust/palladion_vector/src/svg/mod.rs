@@ -9,6 +9,7 @@ mod import;
 mod print;
 mod source;
 mod sweep;
+mod write;
 
 use std::collections::HashSet;
 use std::sync::Arc;
