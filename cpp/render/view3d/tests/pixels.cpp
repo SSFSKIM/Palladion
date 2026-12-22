@@ -951,7 +951,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.tail == tail_control::Trial::Parallel) ctx.chooser = &pick;
   if (cycle.meter) {
     ctx.time_each_pass = true;
-    ctx.bracket_only = [](const Work& w) { return w.nodes.front()->kind->id == "engine.view3d"; };
+    ctx.bracket_only = [first = cycle.meter->first_step](const Work& w) {
+      const auto& n = *w.nodes.front();
+      if (n.kind->id != "engine.view3d") return false;
+      const auto step = n.params[2].u;
+      return first <= step && step < first + tail_control::Meter::views;
+    };
   }
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
@@ -1771,16 +1776,19 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, 317 + pos), diag);
     ASSERT_TRUE(desc);
     std::array<LocalCapacityTable, 2> history;
-    constexpr U warm = 2, whole = 6, bracketed = 4;
+    // Each half gets four order-balanced pairs; never scale one half to the frame.
+    constexpr U warm = 2, whole = 6, per_half = 4, bracketed = 2 * per_half;
+    static_assert(steps == 2 * tail_control::Meter::views);
     for (U lap = 0; lap < warm + whole + bracketed; ++lap) {
       const bool split = lap >= warm + whole;
-      if (trace && lap > 0 && lap != warm && lap != warm + whole) continue;
+      if (trace && lap > 0 && lap != warm && lap != warm + whole && lap != warm + whole + per_half) continue;
       const U first = (lap + (pos != 0)) % 2;
       std::array<Result, 2> runs;
       std::array<tail_control::Meter, 2> meters;
       for (U arm : {first, 1u - first}) {
         auto& r = runs[arm];
         auto& meter = meters[arm];
+        if (lap >= warm + whole + per_half) meter.first_step = meter.views;
         Cycle cycle{.enabled = true, .history = &history[arm], .position = pos, .capacity_only = true,
                     .compare_policy = true, .candidate = true, .early_test = true,
                     .tail = arm ? tail_control::Trial::Parallel : tail_control::Trial::Serial,
@@ -1790,7 +1798,8 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_EQ(r.fitted, (1u << steps) - 1);
         ASSERT_GT(r.demand[2], 0u);
         if (split) {
-          ASSERT_EQ(meter.stamps, 10 * r.views);
+          ASSERT_EQ(r.attempts, 1u);
+          ASSERT_EQ(meter.stamps, 10 * meter.views);
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
             ASSERT_TRUE(meter.ns.contains(name)) << name;
         }
@@ -1819,6 +1828,7 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       if (split) for (U arm : {0u, 1u}) {
         const auto& m = meters[arm];
         std::cout << "tailSplit frame=" << 317 + pos << " lap=" << lap << " parallel=" << arm
+                  << " first_step=" << m.first_step << " steps=" << m.views
                   << " stamps=" << m.stamps << " build_ns=" << m.ns.at("build")
                   << " shallow_ns=" << m.ns.at("resolve") << " args_ns=" << m.ns.at("tail args")
                   << " all_tails_ns=" << m.ns.at("tail") << "\n";
