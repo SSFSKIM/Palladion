@@ -53,9 +53,10 @@ std::array<uint64_t, 2> digest(const scene::Draw2& draw, const std::optional<sce
   Words w{scratch};
   // Every field by name: one added to scene::Draw2 stops the build here. The entity is no pixel's.
   [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, rule, stroke, width_in_view, paint, color,
-                                opacity, entity] = draw;
+                                opacity, gradient, blend, entity] = draw;
   w.add(uint32_t(geometry.kind) | uint32_t(place) << 4 | uint32_t(rule) << 8 | uint32_t(paint) << 12 |
-        uint32_t(scene_map.has_value()) << 16 | uint32_t(stroke.has_value()) << 17 | uint32_t(header.has_value()) << 18);
+        uint32_t(scene_map.has_value()) << 16 | uint32_t(stroke.has_value()) << 17 | uint32_t(header.has_value()) << 18 |
+        uint32_t(blend) << 20);
   w.add(geometry.hash);
   if (place == scene::Place::InView) {
     w.all(placement), w.add(width_in_view);
@@ -68,6 +69,11 @@ std::array<uint64_t, 2> digest(const scene::Draw2& draw, const std::optional<sce
     w.add(width), w.add(uint32_t(join)), w.add(uint32_t(cap)), w.add(miter);
   }
   w.all(color), w.add(opacity);
+  if (gradient) {
+    const auto& [stops, spread, own, from, to, from_radius, to_radius] = *gradient;
+    w.add(stops->hash), w.add(uint32_t(spread));
+    w.all(own), w.all(from), w.all(to), w.add(from_radius), w.add(to_radius);
+  }
   return hash(scratch);
 }
 
@@ -119,6 +125,7 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const scene::FrameDescription& f
   const auto& s = *frame.overlay.at(step);
   const float px = float(width) / frame.view->frame_size[0];
   std::vector<uint32_t> scratch(rest.begin(), rest.end());
+  if (s.base) Words{scratch}.all(base_colour(*s.base));
   scratch.push_back(2);  // the tiles' words end in 1
   std::vector<std::array<uint64_t, 2>> rows(size_t((height + kTile - 1) / kTile), hash(scratch));
   for (const auto* d : s.draws) {
@@ -145,11 +152,13 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
   const auto list = [&](const TileList& l) { return std::span(lists.tiles).subspan(l.first, 2 * size_t(l.count)); };
   const auto flat = list(lists.flat), edged = list(lists.edged);
   std::vector<std::array<uint64_t, 2>> out(v.index.size() / lists.tiles_x);
+  const Paints paints = step.paints();
   std::vector<uint32_t> words;
   size_t f = 0, e = 0;
   for (size_t row = 0; row < out.size(); ++row) {
     const size_t end = (row + 1) * lists.tiles_x;
     words.assign(rest.begin(), rest.end());
+    if (paints.base) words.insert(words.end(), paints.base->begin(), paints.base->end());
     // An empty tile is one that neither list names. A flat one is its value: which draws made it is nobody's concern.
     const size_t flats = words.size();
     words.push_back(0);
@@ -165,8 +174,15 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
       const auto entries = r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]);
       words.insert(words.end(), v.index[t].key.begin(), v.index[t].key.end());
       words.push_back(r[0]);
-      for (const uint32_t entry : entries)
-        for (const float c : step.paints()[entry & kIndexMask].color) words.push_back(std::bit_cast<uint32_t>(c));
+      for (const uint32_t entry : entries) {
+        const Paint& p = paints[entry & kIndexMask];
+        for (const float c : p.color) words.push_back(std::bit_cast<uint32_t>(c));
+        words.push_back(p.what);
+        if (p.kind() == PAINT_SOLID) continue;
+        const PlacedGradient& g = paints.gradients[p.gradient];
+        words.insert(words.end(), g.place.begin(), g.place.end());
+        Words{words}.add(g.list->stops);
+      }
     }
     words.push_back(1);
     out[row] = hash(words);
