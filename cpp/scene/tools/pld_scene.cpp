@@ -56,7 +56,7 @@
 //       Frames a second as threads rise, production beside N1, everything made before the clock;
 //       each worker's memo counts (threads_cmd, below).
 //   pld-scene describe <package> [--steps n] [--threads n] [--block k] [--frames a:b] [--laps n]
-//                      [--no-memo] [--digests <file>]
+//                      [--no-memo] [--no-gate] [--digests <file>]
 //       Describing alone, for a profiler: the frames dealt to the threads in blocks of k (1) as each comes
 //       free, as the frame loop deals them; what a frame cost by part, and with --digests a line per frame,
 //       its digest and the hash of its snapshot's bytes (untimed). (describe_cmd, below)
@@ -113,7 +113,7 @@ Args parse(int argc, char** argv) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
-                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only";
+                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-gate";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -2087,6 +2087,7 @@ int describe_cmd(const Args& a) {
     std::vector<scene::Worker> workers;
     scene::WorkerOptions options;
     if (a.has("--no-memo")) options.memo_entries = 0;
+    options.memo_gate = !a.has("--no-gate");
     for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(opened, options);
     std::atomic<std::int64_t> next{first};
     std::atomic<std::uint64_t> refused{0};
@@ -2112,17 +2113,23 @@ int describe_cmd(const Args& a) {
       c.advance_ns += x.advance_ns, c.varies_ns += x.varies_ns, c.overlay_ns += x.overlay_ns;
       c.overlay_hash_ns += x.overlay_hash_ns, c.steps_run += x.steps_run, c.records_made += x.records_made;
       c.records_kept += x.records_kept;
+      c.memo_gated += x.memo_gated;
+      c.geometry.hits += x.geometry.hits, c.geometry.misses += x.geometry.misses;
+      c.narrow.hits += x.narrow.hits, c.narrow.misses += x.narrow.misses;
     }
     const double total = std::accumulate(busy.begin(), busy.end(), 0.0);
     const auto ms = [&](std::uint64_t ns) { return double(ns) / 1e6 / double(n); };
     std::printf("{\"threads\": %u, \"block\": %lld, \"steps\": %u, \"frames\": %lld, \"wall_ms\": %.1f, "
                 "\"frames_per_s\": %.1f, \"thread_ms_per_frame\": %.4f, \"advance_ms\": %.4f, \"varies_ms\": %.4f, "
                 "\"overlay_ms\": %.4f, \"overlay_hash_ms\": %.4f, \"steps_run\": %.1f, \"records_made\": %.1f, "
-                "\"records_kept\": %.1f, \"refused\": %llu}\n",
+                "\"records_kept\": %.1f, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
+                "\"refused\": %llu}\n",
                 lanes, (long long)block, steps, (long long)n, wall, double(n) * 1e3 / wall, total / double(n),
                 ms(c.advance_ns), ms(c.varies_ns), ms(c.overlay_ns), ms(c.overlay_hash_ns),
                 double(c.steps_run) / double(n), double(c.records_made) / double(n), double(c.records_kept) / double(n),
-                static_cast<unsigned long long>(refused.load()));
+                static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
+                static_cast<unsigned long long>(c.memo_gated), static_cast<unsigned long long>(c.narrow.hits),
+                static_cast<unsigned long long>(c.narrow.misses), static_cast<unsigned long long>(refused.load()));
     std::fflush(stdout);
   }
   if (!digests.empty()) {
