@@ -38,11 +38,16 @@ static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(Capt
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
+  bool stale = false;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
-         OverlaySource source)
-      : CompositeFrame(d, s, [&](size_t i, U k) {
-          const U x = U(d.scene3->draws[i].model[k][12]);
-          return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
+         OverlaySource source, bool bounded = true)
+      : CompositeFrame(d, s, [&, bounded](size_t i, Region& out) {
+          if (!bounded) return false;
+          for (const auto& model : d.scene3->draws[i].model) {
+            const U x = U(model[12]);
+            out.push_back(shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19});
+          }
+          return true;
         }, local, source), desc(d) {}
 };
 
@@ -89,7 +94,8 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
-      const U x = U(draw.model[c.nodes[0]->params[2].u][12]);
+      const bool stale = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).stale;
+      const U x = U(draw.model[c.nodes[0]->params[2].u][12]) | U(stale) << 31;
       emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
                     e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
@@ -117,6 +123,9 @@ struct Runner {
   gpu::Device& device;
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
+  bool stale = false;
+  bool bounded = true;      // false: nothing says where the view changes, as from a source that gives no bounds
+  bool single_run = false;  // of the last run
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
@@ -131,8 +140,10 @@ struct Runner {
     s.output_width = width;
     s.output_height = height;
     s.view_transform = std::move(view);
-    Inputs data(d, s, local, shrink, source);
-    EXPECT_EQ(data.local(), local && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
+    Inputs data(d, s, local, shrink, source, bounded);
+    single_run = data.single_run();
+    data.stale = stale;
+    EXPECT_EQ(data.local(), local && bounded && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -293,6 +304,62 @@ TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
                                        OverlaySource::Tier0, true));
     EXPECT_NE(oracle.picture.back(), wrong.picture.back());
   }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// What a package under a moving camera asks for: every tile folds, and a still or absent overlay keeps the smaller
+// record. It must give the general fold's picture; an overlay that changes must keep the general fold.
+TEST(RegionsGpu, AStillOverlayFoldsWholeFramesWithTheSmallerRecord) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  runner.bounded = false;
+  for (U overlays : {0u, 1u, 8u}) {
+    SCOPED_TRACE(overlays);
+    const auto source = scene_for(8, true, overlays == 8, 42);
+    scene::DescriptionBuilder builder;
+    scene::View camera = *source->view;
+    for (U k = 1; k < 8; ++k) {
+      camera.steps.push_back(camera.steps.front());
+      camera.steps.back().view_from_world[12] = -.1f * k;
+    }
+    builder.view(camera);
+    builder.draw3(source->scene3->draws[0]);
+    for (U k = 0; k < overlays; ++k) {
+      std::vector<scene::Draw2> draws;
+      for (const auto* draw : source->overlay[k]->draws) draws.push_back(*draw);
+      builder.overlay_step(std::move(draws));
+    }
+    const auto scene = builder.finish();
+    Output general, whole;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, general));
+    EXPECT_FALSE(runner.single_run);
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", true, false, true, whole));
+    EXPECT_EQ(runner.single_run, overlays < 2);
+    EXPECT_EQ(general.ids, whole.ids);
+    EXPECT_EQ(std::memcmp(general.picture.data(), whole.picture.data(), width * height * 16), 0);
+    EXPECT_NE(general.picture[10 * width + 3], general.picture[10 * width + 40]) << "nothing moved through the shutter";
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A granted view may leave `edge` unwritten outside what the fold reads. If the fold ever read there, the
+// word must cost a wrong pixel at worst, never an address: an index past the store reads as no edge.
+TEST(RegionsGpu, AStaleEdgeIndexNeverBecomesAnAddress) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  const auto scene = scene_for(8, true, true, 42);
+  Output clean, stale;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, clean));
+  runner.stale = true;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, stale));
+  EXPECT_EQ(clean.ids, stale.ids);
+  EXPECT_EQ(std::memcmp(clean.picture.data(), stale.picture.data(), width * height * 16), 0);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

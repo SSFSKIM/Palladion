@@ -16,9 +16,14 @@ MeshSchedule::MeshSchedule(const scene::FrameDescription& d, const schema::Prese
     meshes.push_back(draw.kind == scene::Draw3::Kind::Mesh && lookup && clip ? lookup(draw.mesh) : nullptr);
 
   if (preserve && steps_ > 1) {
-    const auto coverage = changes(d, s, [&](std::size_t i, U k) -> std::optional<Rect> {
-      if (!meshes[i]) return std::nullopt;
-      return project(meshes[i]->bounds(), clip(i, k), extent_.x1, extent_.y1);
+    const auto coverage = changes(d, s, [&](std::size_t i, Region& out) {
+      if (i >= meshes.size() || !meshes[i]) return false;  // no bounds for a card here
+      for (U k = 0; k < steps_; ++k) {
+        const auto r = project(meshes[i]->bounds(), clip(i, k), extent_.x1, extent_.y1);
+        if (!r) return false;
+        if (!r->empty()) out.push_back(*r);
+      }
+      return true;
     });
     // Single-scissor raster variant: include static surfaces in the gaps between
     // disconnected footprints. Only the composite can skip those gaps independently.
