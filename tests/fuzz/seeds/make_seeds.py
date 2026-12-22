@@ -33,9 +33,11 @@ def main() -> int:
     # A daemon of its own, stopped at the end: the default one may be another checkout's too.
     with tempfile.TemporaryDirectory(prefix="pld-seeds-") as runtime:
         os.environ["PALLADION_RUNTIME_DIR"] = runtime
-        with ThreadPoolExecutor(4) as pool:
-            missing = [m for m in pool.map(wire, sorted((ROOT / "examples").glob("*/scene.py"))) if m]
-        subprocess.run([str(ROOT / "build/release/bin/palladion"), "daemon", "stop"], capture_output=True)
+        try:
+            with ThreadPoolExecutor(4) as pool:
+                missing = [m for m in pool.map(wire, sorted((ROOT / "examples").glob("*/scene.py"))) if m]
+        finally:
+            subprocess.run([str(ROOT / "build/release/bin/palladion"), "daemon", "stop"], check=True)
 
     from palladion.ir.container import ir_span
     from palladion.ir import schema_fb as fb  # noqa: F401

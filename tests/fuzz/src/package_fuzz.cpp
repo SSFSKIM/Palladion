@@ -15,6 +15,8 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/verifier.h"
 
+#include "mapped.h"
+
 namespace {
 
 using namespace palladion;
@@ -49,6 +51,7 @@ void run(std::span<const std::uint8_t> wire) {
   ir::Diagnostics d;
   daemon::jobs::BuildOptions options;
   options.threads = 1;
+  if (const char* blobs = std::getenv("PALLADION_BLOB_ROOT")) options.blob_root = blobs;
   const std::optional<ir::BuiltPackage> built = daemon::jobs::build_package(wire, d, options);
   if (!built) {
     if (!d.has_errors()) defect("a build that failed said nothing", d);
@@ -73,9 +76,7 @@ void run(std::span<const std::uint8_t> wire) {
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-  // The container is read as mapped: at a 64-byte boundary, and with nothing readable past its end.
-  auto* const wire = static_cast<std::uint8_t*>(std::aligned_alloc(64, (size + 63) / 64 * 64 + 64));
-  std::memcpy(wire, data, size);
+  std::uint8_t* const wire = fuzz::copy_as_mapped(data, size);
   renumber({wire, size});
   try {
     run({wire, size});

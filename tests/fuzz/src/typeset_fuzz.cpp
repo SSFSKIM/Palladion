@@ -20,10 +20,14 @@ PldTsStr str(std::string_view s) { return {s.data(), s.size()}; }
 
 void set(const PldTsRequest& r) {
   PldTsResults* out = nullptr;
-  const std::int32_t status = pld_typeset_batch(&r, 1, &out);
-  if (status == PLD_TS_OK && (!out || out->result_count != 1)) std::abort();
+  // Bad input is the request's error; the whole call fails only by a panic outside the requests, or a
+  // library other than the header's, with which nothing here would be tested.
+  if (const std::int32_t status = pld_typeset_batch(&r, 1, &out); status != PLD_TS_OK || !out || out->result_count != 1) {
+    std::fprintf(stderr, "defect: the call returned %d\n", status);
+    std::abort();
+  }
   // A caught panic is a bug in the library, and it is what the author would be told.
-  if (out && out->result_count == 1 && out->results[0].status == PLD_TS_ERR_INTERNAL) {
+  if (out->results[0].status == PLD_TS_ERR_INTERNAL) {
     const PldTsStr m = out->results[0].message;
     std::fprintf(stderr, "defect: PLD_TS_ERR_INTERNAL: %.*s\n", int(m.len), m.ptr);
     std::abort();

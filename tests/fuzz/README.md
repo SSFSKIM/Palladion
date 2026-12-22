@@ -25,7 +25,8 @@ packages of `examples/`:
 Copy the seeds into `~/c9/fuzz/<target>/corpus` first; the corpus grows there from run to run. The gate
 job `c9-fuzz` does all of it for ten minutes. Run one input with `build/fuzz/tests/fuzz/pld_fuzz_<target> FILE`;
 `PLD_FUZZ_SHOW=1` makes the package target say what became of it, which over a whole corpus shows how many
-inputs still reach the evaluator and which refusals stop the rest.
+inputs still reach the evaluator and which refusals stop the rest. Scenes that name files need them in the
+blob store (`$PALLADION_BLOB_ROOT`); without, they are refused before their frames are evaluated.
 
 A new parser of outside files gets a target here when it lands: a `src/<name>_fuzz.cpp`, a line in
 `CMakeLists.txt`, its seeds.

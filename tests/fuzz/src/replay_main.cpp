@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <system_error>
 #include <vector>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size);
@@ -20,6 +21,11 @@ int main(int argc, char** argv) {
   for (const auto& f : files) {
     std::ifstream in(f, std::ios::binary);
     const std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
+    std::error_code gone;
+    if (const auto size = std::filesystem::file_size(f, gone); gone || size != bytes.size()) {
+      std::fprintf(stderr, "replay: cannot read %s\n", f.c_str());
+      return 1;
+    }
     std::fprintf(stderr, "replay: %s (%zu bytes)\n", f.filename().c_str(), bytes.size());  // before it runs: a crash names it
     LLVMFuzzerTestOneInput(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
   }

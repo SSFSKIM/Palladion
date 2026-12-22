@@ -16,12 +16,13 @@ if [ "$1" = --build ]; then
   # --target keeps the counters out of build scripts and procedural macros, which link no libFuzzer.
   RUSTC_BOOTSTRAP=1 RUSTFLAGS="$flags -Ccodegen-units=16" cargo build --quiet --locked --release --lib --target x86_64-unknown-linux-gnu \
     --manifest-path rust/palladion_typeset/Cargo.toml --target-dir "$crate" & rust=$!
+  trap 'wait $rust || true' EXIT  # a failed step below leaves no build behind
   # Release, as the daemon ships, with the sanitizers and libFuzzer's counters.
   cmake --preset sanitize -B build/fuzz -DCMAKE_BUILD_TYPE=Release -DPALLADION_FUZZ=ON \
     -DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link -DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link \
     -DPALLADION_FUZZ_TYPESET="$crate/x86_64-unknown-linux-gnu/release/libpalladion_typeset.a" > /dev/null
   cmake --build build/fuzz --target pld_fuzz_package pld_fuzz_pldn pld_fuzz_ipc -- -j16 $load
-  wait $rust
+  wait $rust; trap - EXIT
   cmake --build build/fuzz --target pld_fuzz_typeset -- $load
   exit
 fi
@@ -30,6 +31,7 @@ if [ "$1" = --gate ]; then
   python3 tests/fuzz/seeds/make_seeds.py --out "$work/seeds"
   nice -n 10 "$root/tests/fuzz/run_fuzz.sh" --build
   for t in package typeset; do mkdir -p "$work/$t"; mv "$work/seeds/$t" "$work/$t/corpus"; done
+  mkdir -p "$work/pldn"; cp -r "$work/package/corpus" "$work/pldn/corpus"
   status=0
   "$root/tests/fuzz/run_fuzz.sh" "$work" 600 8 package & a=$!
   "$root/tests/fuzz/run_fuzz.sh" "$work" 600 4 typeset & b=$!
@@ -41,6 +43,7 @@ fi
 mkdir -p "$1"; out=$(cd "$1" && pwd) seconds=$2 processes=$3; shift 3
 export ASAN_OPTIONS="abort_on_error=0:strict_string_checks=1:detect_stack_use_after_return=1:detect_leaks=0:handle_abort=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 PALLADION_SELF_CHECK=1
+export PALLADION_BLOB_ROOT=${PALLADION_BLOB_ROOT:-${PALLADION_HOME:-$HOME/.local/share/palladion}/blobs}
 bin=$PWD/build/fuzz/tests/fuzz
 pids=()
 for t in "$@"; do
@@ -51,8 +54,8 @@ for t in "$@"; do
   args+=(-fork="$processes" -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1)
   (cd "$d/log" && nice -n 10 "$bin/pld_fuzz_$t" "${args[@]}" "$d/corpus" "$root/tests/fuzz/regressions/$t" > run.log 2>&1) & pids+=($!)
 done
-for p in "${pids[@]}"; do wait "$p" || true; done
 status=0
+for p in "${pids[@]}"; do wait "$p" || { echo "a target exited $?: see its log/run.log"; status=1; }; done
 for t in "$@"; do
   n=$(find "$out/$t/found" -type f | wc -l)
   echo "$t: $(grep -E '^#[0-9]+: cov' "$out/$t/log/run.log" | tail -1) found: $n"
