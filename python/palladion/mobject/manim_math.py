@@ -146,6 +146,21 @@ def bezier(points):
     raise NotImplementedError("Bezier curves of degree above 3")
 
 
+def length_pieces(curves: np.ndarray, samples: int = 10) -> np.ndarray:
+    """The lengths of the chords between `samples` even samples of each cubic of `curves` (their control
+    points, n x 4 x 3 numbers), n x (samples - 1): Manim's `get_nth_curve_length_pieces` for all of them,
+    by `bezier`'s own arithmetic, so to the bit."""
+    t = np.linspace(0, 1, samples)[:, None]
+    P = np.asarray(curves)[:, :, None, :]
+    t2 = t * t
+    t3 = t2 * t
+    mt = 1 - t
+    mt2 = mt * mt
+    mt3 = mt2 * mt
+    p = mt3 * P[:, 0] + 3 * t * mt2 * P[:, 1] + 3 * t2 * mt * P[:, 2] + t3 * P[:, 3]
+    return np.linalg.norm(p[:, 1:] - p[:, :-1], axis=2)
+
+
 def partial_bezier_points(points, a: float, b: float) -> np.ndarray:
     # a constant expression is its number here, as it was when `==` folded it; a varying
     # bound takes the general path (its `==` is a condition)

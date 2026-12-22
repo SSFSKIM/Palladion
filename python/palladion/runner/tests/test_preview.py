@@ -266,7 +266,8 @@ def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
     for kill, status in ((signal.SIGTERM, -signal.SIGTERM), (signal.SIGINT, -signal.SIGINT), (signal.SIGKILL, -signal.SIGKILL)):
         def killed():
             p = subprocess.Popen([str(PALLADION), "preview", str(script)], env=bench.env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True)
+                                 stderr=subprocess.PIPE, text=True,  # a shell's background job, as this may be, ignores SIGINT
+                                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
             pid = int(p.stdout.readline())
             p.send_signal(kill)
             return pid != p.pid, pid, p.communicate(timeout=20)[1], p.returncode

@@ -161,6 +161,7 @@ struct EvalStep {
   schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only
   /// The live reads its expressions read: their values are taken before it runs.
   std::vector<std::uint32_t> reads;
+  bool operator==(const EvalStep&) const = default;
 };
 
 struct ReadGraph {
@@ -192,6 +193,7 @@ struct ReadGraph {
   /// so it waits for its geometry step's waits but its transform step (whose world holds the
   /// camera), and for warp_waits. Empty when no node is.
   std::vector<char> capture_in_view;
+  bool operator==(const ReadGraph&) const = default;
 };
 
 /// A node a read reaches, and the frame its ancestors stop at: those strictly below
