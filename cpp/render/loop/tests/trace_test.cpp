@@ -2195,6 +2195,31 @@ TEST(TraceLoop, AFrameTooLargeForWhatItKeepsIsPublished) {
   }
 }
 
+// A long job over a small store: what the engine's reclaim looks at follows the products held, though the core remembers
+// a claim for each of the job's hundreds.
+TEST(TraceLoop, ReclaimLooksAtWhatIsHeld) {
+  constexpr std::uint32_t kPositions = 300;
+  gpu::DeviceOptions device;
+  device.budgets.derived = 1 << 20;
+  std::size_t held = 0, looked = 0;
+  Engine* engine = nullptr;
+  ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true; });
+  engine = w.r.engine.get();
+  const auto sink = w.add(1, Class::Master, 1, kPositions, 3, kMoving, kStill, 64, [&](const Output&) {
+    const Engine::Holding h = engine->holding();
+    held = std::max(held, h.products);
+    looked = std::max(looked, h.claimsLooked);
+  });
+  w.delivered(1, *sink, kPositions);
+  std::size_t claims = 0;
+  engine->read([&](const Core& c) { claims = c.claims().size(); });
+  std::printf("[trace] LongJob of %u positions: %zu claims, at most %zu products held, %zu claims looked at\n", kPositions,
+              claims, held, looked);
+  EXPECT_GT(claims, kPositions);
+  EXPECT_LT(held, 32u);
+  EXPECT_LT(looked, 32u);
+}
+
 // A view that overflows in a frame of one unit: the frame is drawn again in its own frame, and delivered.
 TEST(TraceLoop, AKeptViewThatOverflowsRetriesItsFrame) {
   for (const bool recycle : {false, true}) {

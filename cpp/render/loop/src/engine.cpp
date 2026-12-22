@@ -792,6 +792,7 @@ Engine::Holding Engine::holding() {
   Holding h;
   h.attempts = atts_.size();
   h.products = products_.size();
+  h.claimsLooked = claimsLooked_;
   h.frames = frames_.size();
   for (const auto& [id, j] : jobs_) h.described += j->described.size();
   for (const auto& [id, a] : atts_)
@@ -1188,56 +1189,34 @@ std::vector<ir::Hash> sharedKeys(const Described& d, const graph::ResolvedPreset
 // Drop an instance after its final trust check (commit reads the job's description, not the instance)
 // or when its attempt is gone, a passed product generation (a reader holds it through its instance),
 // and the description of a committed position (its attempts hold their own).
+// Its cost follows what the engine holds, never what the core remembers: the claims looked at are the held products'.
 void Engine::reclaim() {
-  std::vector<AttemptId> ids;
-  struct Head {
-    JobId job = 0;
-    std::uint32_t stream = 0, local = 0, committed = 0;  // the core's index, the job's own, its committed prefix
-  };
-  std::vector<Head> heads;
-  {
-    std::lock_guard l(eM_);
-    for (const auto& [id, a] : atts_) ids.push_back(id);
-    for (const JobId id : accepted_) {
-      const JobRt& j = *jobs_.at(id);
-      for (std::uint32_t s = 0; s < j.job.spec.streams.size(); ++s) heads.push_back({id, j.firstStream + s, s});
-    }
-  }
-  std::vector<AttemptId> gone;
-  std::map<Key, std::pair<std::uint64_t, ClaimState>> claims;
-  std::set<JobId> finished;
-  {
-    std::lock_guard l(coreM_);
-    for (AttemptId id : ids)
-      if (!core_.needsInstance(id)) gone.push_back(id);
-    for (const auto& [k, c] : core_.claims()) claims[k] = {c.gen, c.state};
-    for (Head& h : heads) {
-      h.committed = core_.committed(h.job, h.local);
-      if (core_.jobDone(h.job)) finished.insert(h.job);
-    }
-  }
   bool ended = false;  // a job the reaper has not let go of
   std::vector<std::unique_ptr<AttRt>> drop;
   std::vector<std::shared_ptr<gpu::Product>> dropProducts;
   std::vector<std::shared_ptr<const Described>> dropDescribed;
   {
+    // Both locks, in the resolver's order: a product enters the store under them, so none here is newer than its claim.
+    std::lock_guard cl(coreM_);
     std::lock_guard l(eM_);
-    for (AttemptId id : gone) {
-      if (auto it = atts_.find(id); it != atts_.end()) {
-        keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
-        drop.push_back(std::move(it->second));
-        atts_.erase(it);
+    for (auto it = atts_.begin(); it != atts_.end();) {
+      const AttemptId id = it->first;
+      if (core_.needsInstance(id)) {
+        ++it;
+        continue;
       }
+      keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
+      drop.push_back(std::move(it->second));
+      it = atts_.erase(it);
       admitLineage_.erase(admitLineage_.lower_bound({id, 0, 0}), admitLineage_.lower_bound({id + 1, 0, 0}));
     }
+    claimsLooked_ = products_.size();
     for (auto it = products_.begin(); it != products_.end();) {
-      // Passed: older than the generation the store held when read, or that generation failed or was abandoned. A
-      // generation newer than that read (published since) is kept.
-      auto c = claims.find(it->first.first);
-      const bool passed = c != claims.end() &&
-                          (it->first.second < c->second.first ||
-                           (it->first.second == c->second.first &&
-                            (c->second.second == ClaimState::Failed || c->second.second == ClaimState::Abandoned)));
+      const auto& [key, gen] = it->first;
+      const auto c = core_.claims().find(key);
+      const bool passed = c != core_.claims().end() &&
+                          (gen != c->second.gen || c->second.state == ClaimState::Failed ||
+                           c->second.state == ClaimState::Abandoned);
       if (!passed) {
         ++it;
       } else {
@@ -1245,23 +1224,22 @@ void Engine::reclaim() {
         it = products_.erase(it);
       }
     }
-    for (const Head& h : heads) {
-      // The reaper empties a job only after this marked it ended: one it let go of since holds no description.
-      JobRt& j = *jobs_.at(h.job);
-      if (finished.count(h.job)) j.ended = true;
-      auto& d = j.described;
-      for (auto it = d.lower_bound({h.stream, 0}); it != d.end() && it->first.first == h.stream;) {
-        if (!j.ended && it->first.second < h.committed) {  // what an ended job has left is the reaper's
-          dropWants(j, {h.job, h.stream, it->first.second});
+    for (const JobId id : accepted_) {
+      JobRt& j = *jobs_.at(id);
+      if (core_.jobDone(id)) j.ended = true;
+      ended |= j.ended;
+      if (j.ended) continue;  // what it has left is the reaper's
+      for (std::uint32_t local = 0; local < j.job.spec.streams.size(); ++local) {
+        const std::uint32_t stream = j.firstStream + local, committed = core_.committed(id, local);
+        const auto first = j.described.lower_bound({stream, 0}), last = j.described.lower_bound({stream, committed});
+        for (auto it = first; it != last; ++it) {
+          dropWants(j, {id, stream, it->first.second});
           dropDescribed.push_back(std::move(it->second));
-          it = d.erase(it);
-        } else {
-          ++it;
         }
+        j.described.erase(first, last);
       }
     }
     dropping_ = true;
-    for (JobId id : accepted_) ended |= jobs_.at(id)->ended;
   }
   // Destroyed here, outside the engine's lock, and before the reaper may let go of a job: what an attempt shares with
   // its job is then destroyed on the reaper's thread, not on this one.

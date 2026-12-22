@@ -196,6 +196,7 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
     std::size_t holds = 0;      // readback holds kept for outputs not yet committed or discarded
     std::size_t discarded = 0;  // readback holds dropped by DiscardHold so far (outputs never committed)
+    std::size_t claimsLooked = 0;  // claims the last reclaim looked up
     std::size_t jobs = 0, streamThreads = 0;  // jobs not yet let go of; threads of streams not yet joined
   };
   Holding holding();
@@ -360,6 +361,7 @@ class Engine {
   std::map<ir::Hash, Key> keys_;
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
   std::multimap<Key, Where> wants_;  // the products each described position not yet committed can ask for
+  std::size_t claimsLooked_ = 0;
   // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
   // shot: a second render of it would then publish every view.
