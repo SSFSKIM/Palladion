@@ -50,7 +50,7 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
     JobReply reply;
     reply.shutdown = true;
     return reply;
-  }, Calls::No, Lane::Alone);
+  }, Calls::No, Patient::No, Lane::Alone);
 
   if (!test_jobs) return;
 
@@ -62,7 +62,7 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
     return reply;
   };
   registry.add("test.echo", Replay::Yes, any_payload, echo);
-  registry.add("test.processor.echo", Replay::Yes, any_payload, echo, Calls::No, Lane::Processor);
+  registry.add("test.processor.echo", Replay::Yes, any_payload, echo, Calls::No, Patient::No, Lane::Processor);
 
   // Creates "<path>.started", then runs until the file its payload names exists: a long
   // job a test ends when it chooses. test.hold_once is the same job, not replayable.
@@ -75,7 +75,7 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   };
   registry.add("test.hold", Replay::Yes, any_payload, hold);
   registry.add("test.hold_once", Replay::No, any_payload, hold);
-  registry.add("test.processor.hold", Replay::Yes, any_payload, hold, Calls::No, Lane::Processor);
+  registry.add("test.processor.hold", Replay::Yes, any_payload, hold, Calls::No, Patient::No, Lane::Processor);
   // Answers at once and holds the worker afterwards.
   registry.add("test.hold_after", Replay::No, any_payload, [hold](const JobRequest& q) {
     JobReply reply;
@@ -85,6 +85,16 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
     };
     return reply;
   });
+
+  // A piece of a long work that gives way, as a master's chunk: adds a line to the file its payload names, then runs
+  // until another job waits or "<path>.release" exists.
+  registry.add("test.patient", Replay::Yes, any_payload, [](const JobRequest& q) {
+    const std::filesystem::path log(std::string(q.payload.begin(), q.payload.end()));
+    std::ofstream(log, std::ios::app).put('\n');
+    while ((*q.waiting)() == Waiting::Nobody && !std::filesystem::exists(log.native() + ".release"))
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return JobReply{};
+  }, Calls::No, Patient::Yes);
 
 #if defined(__APPLE__)
   // Reaches Metal's shader compiler service over XPC, as building a renderer does. A
@@ -140,12 +150,12 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
     for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
   };
   registry.add("test.hang", Replay::Yes, any_payload, hang);
-  registry.add("test.processor.hang", Replay::Yes, any_payload, hang, Calls::No, Lane::Processor);
+  registry.add("test.processor.hang", Replay::Yes, any_payload, hang, Calls::No, Patient::No, Lane::Processor);
   // Says so itself (JobRequest::hung), as a build does whose typesetting does not end.
   registry.add("test.processor.hung", Replay::Yes, any_payload, [hang](const JobRequest& q) -> JobReply {
     (*q.hung)("test.processor.hung does not end");
     return hang(q);
-  }, Calls::No, Lane::Processor);
+  }, Calls::No, Patient::No, Lane::Processor);
 }
 
 }  // namespace palladion::daemon

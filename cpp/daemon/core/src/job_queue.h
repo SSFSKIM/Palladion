@@ -5,9 +5,9 @@
 // The lanes (Lane, in jobs.h). Each worker belongs to one lane and runs one job at a time: the
 // device's lane has one worker, the processor's several, so what needs no GPU never waits for
 // what does. One queue holds every job in arrival order. A worker takes the first job that
-// waits in its lane, so jobs of a lane start in the order they arrived; a job of Lane::Alone
-// starts when it is the first of all and no worker has work, and holds back whatever is behind it.
-// Each worker has its own passage through the states below:
+// waits in its lane, so jobs of a lane start in the order they arrived (but for the patient ones,
+// below); a job of Lane::Alone starts when it is the first of all and no worker has work, and
+// holds back whatever is behind it. Each worker has its own passage through the states below:
 //
 //   queued --admit--> announcing --announced(true)--> running --finish--> handing off
 //      |                   \--announced(false)--> dropped    --handed_off()--> (next admit)
@@ -36,12 +36,24 @@
 // for it), keeps the daemon from being idle until it returns, and is ended by a stop
 // without anyone waiting on its client. Other clients' jobs run on a parked job's time, so
 // its client's deadline runs only while the daemon holds the turn (Y8).
+//
+// Whose turn it is (Turns). A job registered Patient::Yes, a master's, gives way: it starts when
+// no other waits in its lane and no client is in the middle of an edit. An edit is several
+// requests (each measurement of a text, the build, the picture) with its client's own work between
+// them, and only the picture needs the device; a master that took the device meanwhile would keep it
+// for seconds just when the picture is asked for. So a client that is no master is in the middle of
+// an edit
+//   - while a job of its own waits or runs in another lane, for `work` from its start at most (a
+//     long lint is no edit);
+//   - from the end of its job until it hangs up or has asked for nothing for `quiet`.
+// A master that runs hears of both (JobRequest::waiting) and makes room at its next cut.
 #pragma once
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -146,6 +158,14 @@ class SessionChannel final : public Session {
   SteadyClock::time_point progress_at_{};              // the last write progress while it was not
 };
 
+// How long a patient job is held up for the clients of the others.
+struct Turns {
+  std::chrono::milliseconds quiet{2000};   // since the last job of a client that is still there
+  std::chrono::milliseconds grace{150};    // since such a client hung up: one preview is several processes, one after another
+  std::chrono::milliseconds bound{10000};  // in all, whatever waits: then it is admitted, and may make room again
+  std::chrono::milliseconds work{5000};    // since a job began, or came, that needs another lane
+};
+
 struct QueuedJob {
   std::uint64_t conn = 0;
   std::uint64_t request = 0;
@@ -155,7 +175,8 @@ struct QueuedJob {
   Bytes payload;
   std::vector<Bytes> resources;
   std::shared_ptr<SessionChannel> session;  // Calls::Yes jobs only
-  std::uint64_t arrival = 0;                // set by push()
+  std::uint64_t arrival = 0;                // set by push(), as is
+  SteadyClock::time_point since{};          // when it came
 };
 
 struct JobEvent {
@@ -173,13 +194,13 @@ class JobQueue {
  public:
   // `wake` tells the loop that events are waiting; it is called from the workers and from
   // session threads. `processors`: how many jobs of Lane::Processor run at once.
-  JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors);
+  JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors, Turns turns = {});
   ~JobQueue();
 
   // Loop thread.
   std::uint32_t push(QueuedJob job);  // returns the number of jobs running or queued ahead of it in its lane
   bool withdraw(std::uint64_t conn, std::uint64_t request);  // true: it was queued and never runs
-  void drop(std::uint64_t conn);      // a closed connection's queued jobs never run
+  void drop(std::uint64_t conn);      // a closed connection: its queued jobs never run, and it asks for nothing more
   void announced(std::size_t worker, bool run);  // the admitted job's Started is on its socket (run), or never will be
   void handed_off(std::size_t worker);           // the worker job's Result is on its socket, or its client is gone
   std::deque<JobEvent> take_events();
@@ -209,13 +230,25 @@ class JobQueue {
     bool finishing = false;  // does what its last job left for after its reply
     bool session_parked = false;  // its current session job has parked
     bool session_done = false;    // ... or has returned without parking
+    std::uint64_t conn = 0;       // whose job it has, unless it is free,
+    bool patient = false;         // whether that is a patient one,
+    SteadyClock::time_point since{};  // and when it took it
     bool free() const { return state == State::Idle && !finishing; }
   };
-  // The admission rule, whole. The lane a queued job waits in now: asked again whenever a
-  // worker is free, so an answer may depend on what runs.
+  // The admission rule, whole, in three questions. Which lane a queued job waits in now: asked again
+  // whenever a worker is free, so an answer may depend on what runs.
   Lane lane_locked(const QueuedJob& job) const;
-  // The job that a free worker takes, or the end of the queue.
-  std::deque<QueuedJob>::iterator next_locked(const Worker& worker);
+  // Until when a patient job gives way to clients in the middle of an edit, if nothing changes.
+  SteadyClock::time_point edits_until_locked() const;
+  // Which job a free worker takes at `now`, or the end of the queue; then `again` is when time alone
+  // may give it one.
+  std::deque<QueuedJob>::iterator next_locked(const Worker& worker, SteadyClock::time_point now,
+                                              std::optional<SteadyClock::time_point>& again);
+  Waiting waiting(const Worker& worker);
+  // Whether the client is there and is no master.
+  bool may_edit_locked(std::uint64_t conn) const;
+  // A job no longer has its worker: from now its client is in the middle of an edit, unless it is a master's.
+  void left_locked(std::uint64_t conn);
   JobEvent run_job(QueuedJob& job, std::size_t worker);
   static void run_after(const std::string& job, const std::function<void()>& after);
   // The running job will not return in time (JobRequest::hung): answered for it, once, and the
@@ -226,9 +259,17 @@ class JobQueue {
 
   const std::string build_id_;
   const std::function<void()> wake_;
+  const Turns turns_;
   std::mutex m_;
   std::condition_variable cv_;
   std::deque<QueuedJob> queue_;
+  // The connections that have asked for a job and are still there.
+  struct Client {
+    bool patient = false;                   // it has asked for a patient job: a master
+    SteadyClock::time_point holds_until{};  // it is in the middle of an edit until then, unless it asks again
+  };
+  std::map<std::uint64_t, Client> clients_;
+  SteadyClock::time_point grace_until_{};
   std::deque<JobEvent> events_;
   std::vector<Worker> workers_;  // as many as there ever are
   std::uint64_t arrivals_ = 0;

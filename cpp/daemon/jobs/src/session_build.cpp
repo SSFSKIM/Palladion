@@ -367,7 +367,7 @@ void register_session_build_job(JobRegistry& registry) {
   // and the bytes may depend on the builder's answers, which a replay could not fix.
   registry.add_flatbuffer<W::SessionBuildRequest>(
       "session.build", Replay::No, [](const JobRequest& q) { return detail::session_build(q, nullptr); }, Calls::Yes,
-      Lane::Processor);
+      Patient::No, Lane::Processor);
 }
 
 }  // namespace

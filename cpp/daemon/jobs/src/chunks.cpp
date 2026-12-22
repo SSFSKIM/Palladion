@@ -28,8 +28,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// While others wait, a job works this long before it makes room: opening an encoder takes a third of a second on the L4,
-// so two masters taking turns at every chunk would spend their time on that.
+// While another master waits, a job works this long before it makes room: opening an encoder takes a third of a second on
+// the L4, so two masters taking turns at every chunk would spend their time on that. An author's edit does not wait for it.
 constexpr double kBeforeYielding = 1.5;
 
 std::string sink_of(const flatbuffers::String* s, const char* job) {
@@ -205,7 +205,10 @@ JobReply chunk_encode_job(const JobRequest& q) {
                          .cache = r.cache(),
                          .cache_write = r.cache_write(),
                          .whole = [&](std::size_t i) { publish(*todo[i]); },
-                         .make_room = [&] { return q.waiting && (*q.waiting)() && seconds_since(start) > kBeforeYielding; }},
+                         .make_room = [&] {
+                           const Waiting who = q.waiting ? (*q.waiting)() : Waiting::Nobody;
+                           return who == Waiting::Edit || (who == Waiting::PatientJob && seconds_since(start) > kBeforeYielding);
+                         }},
                         d);
     for (std::size_t i = 0; i < files.size(); ++i) todo[i]->sources = std::move(files[i].sources);
   }
@@ -242,8 +245,9 @@ JobReply chunk_encode_job(const JobRequest& q) {
 namespace detail {
 
 void register_chunk_jobs(JobRegistry& registry) {
-  registry.add_flatbuffer<W::ChunkPlanRequest>("chunk_plan", Replay::Yes, chunk_plan_job);
-  registry.add_flatbuffer<W::ChunkEncodeRequest>("chunk_encode", Replay::Yes, chunk_encode_job);
+  // An author who edits while a master is made goes first.
+  registry.add_flatbuffer<W::ChunkPlanRequest>("chunk_plan", Replay::Yes, chunk_plan_job, Calls::No, Patient::Yes);
+  registry.add_flatbuffer<W::ChunkEncodeRequest>("chunk_encode", Replay::Yes, chunk_encode_job, Calls::No, Patient::Yes);
 }
 
 }  // namespace detail
