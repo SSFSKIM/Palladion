@@ -86,7 +86,8 @@ tools/measure --quiet-gpu python3 -u -B -m perf.c11.renderer_transfer sitting pe
 Each video is a part of its own, so the two renderers are compared
 within minutes of each other, not across the whole sitting. Run the
 same command again after a dropped connection: finished parts stay,
-an unfinished one starts over, and another boot is refused.
+an unfinished one starts over, and another boot, size or number of
+blocks is refused.
 `forecast.json` is written after the four tuned parts and before the
 first untouched one, and must come out the same on every restart.
 

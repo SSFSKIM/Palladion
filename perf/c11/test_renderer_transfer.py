@@ -137,7 +137,7 @@ class Sitting(unittest.TestCase):
         self.today, self.core = linear(.001, .010), linear(.002, .003)
         self.calls, self.broken = [], set()
         self.shots = dict(tuning={k: dict(project=k) for k in TUNING}, untouched={k: dict(project=k) for k in OTHERS})
-        self.targets = videos(OTHERS)
+        self.inputs = dict(tuning=videos(TUNING), untouched=videos(OTHERS))
 
     def run_part(self, shot, folder):
         self.calls.append(shot)
@@ -148,8 +148,8 @@ class Sitting(unittest.TestCase):
         report = summary({shot: {**TUNING, **OTHERS}[shot]}, self.today, self.core)
         (folder/"summary.json").write_text(json.dumps(report))
 
-    def sit(self, boot="one"):
-        return rt.sitting(self.out, self.shots, self.targets, self.run_part, boot)
+    def sit(self, **conditions):
+        return rt.sitting(self.out, self.shots, self.inputs, self.run_part, dict(dict(boot="one", blocks=4, sizes=[]), **conditions))
 
     def test_forecast_is_written_before_any_other_shot_runs(self):
         seen = []
@@ -164,15 +164,33 @@ class Sitting(unittest.TestCase):
         whole = self.sit()
         self.calls.clear()
         (self.out/"untouched/f/part.json").unlink()
-        (self.out/"score.json").unlink()
         self.assertEqual(self.sit(), whole)
         self.assertEqual(self.calls, ["f"])
+        self.assertEqual(self.sit(), whole)  # the answer was written but never seen
 
-    def test_another_boot_cannot_continue_it(self):
+    def test_other_conditions_cannot_continue_it(self):
         self.sit()
-        (self.out/"untouched/f/part.json").unlink()
-        with self.assertRaisesRegex(ValueError, "boot"):
-            self.sit("two")
+        for other in (dict(boot="two"), dict(blocks=2), dict(sizes=["1080x1080"])):
+            with self.assertRaisesRegex(ValueError, "another boot, size or number of blocks"):
+                self.sit(**other)
+
+    def test_an_interrupted_part_is_not_a_failure(self):
+        inner, self.run_part = self.run_part, lambda shot, folder: (_ for _ in ()).throw(RuntimeError("killed"))
+        with self.assertRaisesRegex(RuntimeError, "killed"):
+            self.sit()
+        self.run_part = inner
+        self.assertGreater(self.sit()[CLOCK]["1080"]["speedup"], 1)
+
+    def test_tuned_packages_must_be_the_checked_ones(self):
+        self.inputs["tuning"]["b"]["package"] = "other"
+        with self.assertRaisesRegex(ValueError, "tuned packages"):
+            self.sit()
+        self.assertFalse((self.out/"forecast.json").exists())
+
+    def test_nothing_to_score(self):
+        self.broken = set(OTHERS)
+        with self.assertRaisesRegex(ValueError, "every shot failed: e, f, g"):
+            self.sit()
 
     def test_failures(self):
         self.broken = {"g"}
@@ -184,6 +202,19 @@ class Sitting(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tuned shot failed: b"):
             self.sit()
         self.assertFalse(set(self.calls) & OTHERS.keys())
+
+
+class Outcome(unittest.TestCase):
+    """What a finished encoded.py means."""
+    def test_rejection_and_interruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.assertIsNone(rt.outcome(0, "complete", folder))
+            self.assertEqual(rt.outcome(1, "Traceback\nValueError: 34 dB\n", folder), "ValueError: 34 dB")
+            self.assertEqual(rt.outcome(1, "", folder), "exit 1")
+            for code, where in ((-9, folder), (1, folder/"never made")):
+                with self.assertRaisesRegex(RuntimeError, "did not run"):
+                    rt.outcome(code, "2160 block 1 done", where)
 
 
 class Panel(unittest.TestCase):

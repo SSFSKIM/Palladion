@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import shutil
 from statistics import mean, median
@@ -141,9 +142,23 @@ def _merge(reports):
                 sizes={size: dict(rows={k: r["sizes"][size]["rows"][k] for k, r in reports.items()}) for size in first["sizes"]})
 
 
-def sitting(out, shots, targets, run, boot):
-    """The tuned shots, the forecast, then the others, one part a shot. A dropped run goes on where it stopped, on the
-    same boot alone. `run(shot, folder)` fills the folder, or says why it could not."""
+def outcome(code, log, folder):
+    """Why encoded.py rejected a shot, or None. Raises when it was stopped or never began, so that the part is run again."""
+    if code < 0 or (code and not folder.exists()):
+        raise RuntimeError(f"encoded.py did not run to its end: exit {code}: {log[-500:]}")
+    return (log.strip().splitlines() or [f"exit {code}"])[-1] if code else None
+
+
+def _settle(path, value):
+    """Write it once. A restart must come to the same."""
+    if not path.exists():
+        _create(path, value)
+    return json.loads(path.read_bytes()) == json.loads(json.dumps(value))
+
+
+def sitting(out, shots, inputs, run, conditions):
+    """The tuned shots, the forecast, then the others, one part a shot. A dropped run goes on where it stopped, under the
+    same conditions alone. `run(shot, folder)` fills the folder, or says why the shot was rejected."""
     def group(name):
         reports, failed = {}, []
         for shot in shots[name]:
@@ -160,21 +175,19 @@ def sitting(out, shots, targets, run, boot):
                 failed.append(shot)
             else:
                 reports[shot] = json.loads((folder/"summary.json").read_bytes())
+        require(reports, f"every shot failed: {', '.join(failed)}")
         return _merge(reports), failed
 
-    if not (out/"boot.json").exists():
-        _create(out/"boot.json", boot)
-    require(json.loads((out/"boot.json").read_bytes()) == boot, "the machine has another boot than the parts so far")
+    require(_settle(out/"conditions.json", conditions), "the parts so far have another boot, size or number of blocks")
     tuning, _ = group("tuning")
-    frozen = {clock: forecast(tuning, targets, clock) for clock in CLOCKS}
-    if not (out/"forecast.json").exists():
-        _create(out/"forecast.json", frozen)
-    require(json.loads((out/"forecast.json").read_bytes()) == json.loads(json.dumps(frozen)), "another forecast")
+    require(_videos(tuning) == inputs["tuning"], "not the tuned packages that were checked")
+    frozen = {clock: forecast(tuning, inputs["untouched"], clock) for clock in CLOCKS}
+    require(_settle(out/"forecast.json", frozen), "another forecast")
     print("forecast", digest(frozen), flush=True)
     report, failed = group("untouched")
     origins = {k: s["project"] for k, s in shots["untouched"].items()}
     result = {clock: score(f, report, origins, failed) for clock, f in frozen.items()}
-    _create(out/"score.json", result)
+    require(_settle(out/"score.json", result), "another score")
     return result
 
 
@@ -204,7 +217,7 @@ def cover(shots, out, *, size=(320, 180), settings=((2, 4), (4, 16)), jobs=3):
             done = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600)
             got.with_suffix(".log").write_text(done.stdout)
             if done.returncode:
-                failure = done.stdout.strip().splitlines()[-1]
+                failure = (done.stdout.strip().splitlines() or [f"exit {done.returncode}"])[-1]
                 break
             row = json.loads(got.read_text())
             require((row["package"], row["count"], row["drawn"]) == (video["package"], video["frames"], video["frames"]),
@@ -218,8 +231,11 @@ def cover(shots, out, *, size=(320, 180), settings=((2, 4), (4, 16)), jobs=3):
 
 
 def _create(path, value):
-    with path.open("x") as f:
-        f.write(json.dumps(value, indent=1) + "\n")
+    """Whole or not at all, and never over another."""
+    whole = path.with_suffix(".tmp")
+    whole.write_text(json.dumps(value, indent=1) + "\n")
+    os.link(whole, path)
+    whole.unlink()
 
 
 def main():
@@ -247,8 +263,8 @@ def main():
         if bad:
             sys.exit(f"refused or unstable: {' '.join(bad)}")
     else:
-        targets = {k: {f: v[f] for f in ("frames", "runs", "package")}
-                   for k, v in json.loads(args.inputs.read_bytes())["untouched"].items()}
+        inputs = {part: {k: {f: v[f] for f in ("frames", "runs", "package")} for k, v in videos.items()}
+                  for part, videos in json.loads(args.inputs.read_bytes()).items()}
 
         def run(shot, folder):
             log = folder.with_suffix(".log")
@@ -257,10 +273,11 @@ def main():
             with log.open("w") as f:
                 code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=suite.ROOT).returncode
             print(shot, "exit", code, flush=True)
-            return log.read_text().strip().splitlines()[-1] if code else None
+            return outcome(code, log.read_text(), folder)
 
         args.directory.mkdir(exist_ok=True)
-        result = sitting(args.directory, panel(), targets, run, Path("/proc/sys/kernel/random/boot_id").read_text().strip())
+        conditions = dict(boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), blocks=args.blocks, sizes=args.size or [])
+        result = sitting(args.directory, panel(), inputs, run, conditions)
         for clock, sizes in result.items():
             for size, r in sizes.items():
                 print(clock, size, json.dumps({k: v for k, v in r.items() if k != "shots"}))
