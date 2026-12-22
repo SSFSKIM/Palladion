@@ -65,23 +65,28 @@ class VideoTest(unittest.TestCase):
     def test_the_new_core_may_differ_from_today_but_not_from_itself(self):
         def core(**changes):
             return verified("core", arm="core", drawn=100, reused=0, **{"hash": "other", "overlay": "tier0", **changes})
-        refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8)}
-        video.check_core(refs, "p")
-        video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p")  # on lavapipe there is no other renderer
+        refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8),
+                "runs-16x8": dict(core(workers=16, slots=8), drawn=42, reused=58)}
+        video.check_core(refs, "p", 40)  # the scene proves two runs fewer than the keys show
+        video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p", 40)  # on lavapipe there is no other renderer
         for change, why in ((dict(hash="late"), "settings"), (dict(count=99), "video"), (dict(package="old"), "video"),
                             (dict(adapter="cpu"), "video"), (dict(drawn=99), "left out")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, why):
-                video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p")
+                video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p", 40)
+        for change, why in ((dict(hash="late"), "settings"), (dict(drawn=39), "runs of equal frames")):
+            with self.subTest(runs=change), self.assertRaisesRegex(ValueError, why):
+                video.check_core(dict(refs, **{"runs-16x8": dict(refs["runs-16x8"], **change)}), "p", 40)
 
     def test_each_function_keeps_its_own_pixels(self):
         def core(overlay, hash):
             return verified("core", arm="core", drawn=100, reused=0, hash=hash, overlay=overlay)
         refs = {"core-3x3": core("tier0", "a"), "core-3x8": core("tier0", "a"),
-                "coverage-3x3": core("coverage2d", "b"), "coverage-3x8": core("coverage2d", "b")}
-        video.check_core(refs, "p")
-        for row in ("core-3x8", "coverage-3x8"):
+                "coverage-3x3": core("coverage2d", "b"), "coverage-3x8": core("coverage2d", "b"),
+                "coverage-runs-3x8": dict(core("coverage2d", "b"), drawn=42, reused=58)}
+        video.check_core(refs, "p", 40)
+        for row in ("core-3x8", "coverage-3x8", "coverage-runs-3x8"):
             with self.subTest(row=row), self.assertRaisesRegex(ValueError, "settings"):
-                video.check_core(dict(refs, **{row: dict(refs[row], hash="c")}), "p")
+                video.check_core(dict(refs, **{row: dict(refs[row], hash="c")}), "p", 40)
 
     def test_n5_stays_within_the_registered_bound_on_every_frame(self):
         def row(**changes):

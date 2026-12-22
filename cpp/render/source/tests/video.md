@@ -29,15 +29,19 @@ report `"whole": false`; use it to check the program, not to quote a rate.
 - **`reuse`** applies the renderer's own rule: a frame equal to the one before it is not
   drawn, and the earlier picture is copied out again.
 - **`core-POOLxWINDOW`** is the new core: its scene, loop and 2D nodes, with that many pool
-  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). It has no rule for
-  a held frame yet. Such a frame's overlay is still in the product store, so it is
+  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). Here it is asked
+  for every frame. A held frame's overlay is still in the product store, so it is
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
-- **`coverage-POOLxWINDOW`** is the same with N5's 2D function in place of today's:
-  the overlay node's group `coverage2d`, whose CPU half draws the frame's coverage and
-  whose kernels composite it. `--functions core coverage` runs both, each with the
-  settings above; without the option only `core` runs.
+- **`runs-POOLxWINDOW`** is the new core as it runs by default: frames that the scene proves
+  equal to the one before are drawn, composited and written out once, and delivered as many
+  times as there are frames (`--runs`). Compare it with `reuse`. `drawn` may be a little more
+  than `reuse` draws, because that one compares the frames' keys.
+- **`coverage-POOLxWINDOW`** and **`coverage-runs-POOLxWINDOW`** are `core` and `runs` with
+  N5's 2D function in place of today's: the overlay node's group `coverage2d`, whose CPU
+  half draws the frame's coverage and whose kernels composite it. `--functions tier0
+  coverage2d` runs both functions with the same settings; without the option only today's runs.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a
