@@ -21,7 +21,7 @@ def run(tmp_path):
         # `wc -l` runs before the command; the sampler's lines from `$HOME/later` are what the command saw.
         "nvidia-smi": """case "$*" in
  *clocks.max*) test -z "$NOSMI" || exit 9; echo "${MAX:-2040, 6251}";;
- *-lms*) while ! test -e "$HOME/ran"; do /bin/sleep 0.02; done; cat "$HOME/seen"; touch "$HOME/sampled"; exec /bin/sleep 60;;
+ *-lms*) echo $$ > "$HOME/sampler"; while ! test -e "$HOME/ran"; do /bin/sleep 0.02; done; cat "$HOME/seen"; touch "$HOME/sampled"; exec /bin/sleep 60;;
  *) echo "$3 $4" >> "$HOME/calls"; test "$3$SLOW" != -rgc1 || { touch "$HOME/resetting"; /bin/sleep 0.5; };;
 esac""",
     }.items():
@@ -85,6 +85,10 @@ def test_a_signal_releases_at_once(run, tmp_path, when, sig):
     p.wait(timeout=10)
     while "-rmc" not in (tmp_path/"calls").read_text():
         assert time.monotonic() < end
+        time.sleep(0.02)
+    sampler = int((tmp_path/"sampler").read_text())
+    while subprocess.run(["ps", "-p", str(sampler)], stdout=subprocess.DEVNULL).returncode == 0:
+        assert time.monotonic() < end, "the sampler outlived the script"
         time.sleep(0.02)
 
 
