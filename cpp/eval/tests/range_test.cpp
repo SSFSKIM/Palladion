@@ -1462,22 +1462,6 @@ TEST(RangeRefusals, AMorphIsALaterStagesOutput) {
   EXPECT_TRUE(d.items().empty()) << messages(d);
 }
 
-TEST(RangeRefusals, ARuntimeInputIsNeverADefaultValue) {
-  Package s;
-  const E slider = s.slider("k");
-  const auto a = s.path(0, unit_square());
-  s.base(a, P::Translation, expr({(slider * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  const auto b = s.group();
-  s.base(b, P::Opacity, expr({(read(s, a, C::World, 12) * 0.1).id}));
-  s.t().root = s.frames(10);
-  Subject t(s);
-  ASSERT_TRUE(t.ok());
-  auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(a, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Path (node 1)", "translation"})) << messages(d);
-  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(b, P::Opacity, 0, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Group (node 2).opacity"})) << messages(d);
-}
-
 TEST(RangeExprPath, ATrackerShearsAFillBetweenFramesAndItsBoxDrivesOtherPoints) {
   using V = S::PathVerb;
   Package s;
@@ -1598,7 +1582,7 @@ TEST(RangeExprPath, AWorldReadInThePointsSeesTrialsAndInvalidatesCachedFootprint
   EXPECT_LT(after->front().max[0], 9.13);
 }
 
-TEST(RangeExprPath, APointCannotBorrowASliderDefaultAnUnbakedSpringOrSkipAPossiblePole) {
+TEST(RangeExprPath, APointCannotBorrowAnUnbakedSpringOrSkipAPossiblePole) {
   using V = S::PathVerb;
   Package s;
   const auto spring = s.path(0, unit_square()), bounce = s.frames(4), after = s.frames(2);
@@ -1611,7 +1595,6 @@ TEST(RangeExprPath, APointCannotBorrowASliderDefaultAnUnbakedSpringOrSkipAPossib
     return n;
   };
   const auto bounced = line(read(s, spring, C::Property, 0));
-  const auto slider = line(s.slider("k"));
   const auto pole = line(1.0 / (s.b.time() * 60.0 - 0.5));
   const auto follow = s.group();
   progress(s, follow, P::Translation, after, {captured(s, bounced, C::PointsBox, 3), s.b.param(2), s.b.param(3)});
@@ -1622,8 +1605,6 @@ TEST(RangeExprPath, APointCannotBorrowASliderDefaultAnUnbakedSpringOrSkipAPossib
   EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Spring", "ExprPath", "read 0"})) << messages(d);
   d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(follow, P::Translation, 0, 4 * f, 5 * f, d)); });
   EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Spring", "ExprPath", "the captures of"})) << messages(d);
-  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(slider, 0, f, d)); });
-  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"ExprPath"})) << messages(d);
   d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(pole, 0, f, d)); });
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ExprPath", "finite"})) << messages(d);
   d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(pole, 0, f, d)); });
@@ -2311,22 +2292,18 @@ TEST(RangeEvaluator, AValueTakenOnceThatReadsATrialIsRefused) {
 // ------------------------------------------------------------------ what a clip takes once
 
 TEST(RangeRefusals, AValueTakenOnceIsRefusedWhereARangeIs) {
-  // b captures a function curve's box, c a spring's held end, e a runtime input: each
-  // value the scene evaluator would give is refused as the range over it is.
+  // b captures a function curve's box, c a spring's held end: each value
+  // the scene evaluator would give is refused as the range over it is.
   Package s;
   const E u = s.b.param(0);
   const auto curve = s.curve(0, u, u * u, -1, 1);
   const auto spring = s.path(0, unit_square());
-  const E slider = s.slider("k");
-  const auto input = s.group();
-  s.base(input, P::Translation, expr({(slider * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  const auto b = s.path(0, unit_square()), c = s.path(0, unit_square()), e = s.path(0, unit_square());
+  const auto b = s.path(0, unit_square()), c = s.path(0, unit_square());
   const auto bounce = s.frames(5), iv = s.frames(10);
   s.t().root = s.seq({bounce, iv, s.frames(5)});
   s.spring(spring, P::Translation, bounce, constant({3, 0, 0}), 40, 6);
   progress(s, b, P::Translation, iv, {captured(s, curve, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
   progress(s, c, P::Translation, iv, {captured(s, spring, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
-  progress(s, e, P::Translation, iv, {captured(s, input, C::World, 12) + s.b.param(0), s.b.param(2), s.b.param(3)});
   Subject x(s);
   ASSERT_TRUE(x.ok());
   const std::int64_t f = s.frame;
@@ -2335,9 +2312,6 @@ TEST(RangeRefusals, AValueTakenOnceIsRefusedWhereARangeIs) {
       << messages(d);
   d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(c, P::Translation, 0, 6 * f, 7 * f, d)); });
   EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring", "the captures of"})) << messages(d);
-  d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(e, P::Translation, 0, 6 * f, 7 * f, d)); });
-  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Group (node 3).translation", "the captures of"}))
-      << messages(d);
 }
 
 TEST(RangeEvaluator, AReadInAFrameComposesBelowItsFrame) {
@@ -2533,36 +2507,6 @@ TEST(RangeRefusals, AFramedCaptureUnderATrialOriginMeetsTheTrialsRefusal) {
   // Without a trial the capture is the evaluator's: k's x in p's frame, 0.
   ir::Diagnostics plain;
   EXPECT_TRUE(x.r->box(t.p, 6 * f, 7 * f, plain)) << messages(plain);
-}
-
-// ------------------------------------------------------------------ runtime inputs
-
-TEST(RangeRefusals, ARuntimeInputIsRefusedWhereItEntersWithTheChain) {
-  // a's x is a slider's; b's opacity reads a's world, c's reads b's opacity: each is
-  // refused naming a's translation, with the reads that reached it. A rotation of a
-  // slider alone (evaluated once, as a constant would be) is refused, not its default.
-  Package s;
-  const E slider = s.slider("k");
-  const auto a = s.path(0, unit_square());
-  s.base(a, P::Translation, expr({(slider * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  const auto b = s.group();
-  s.base(b, P::Opacity, expr({(read(s, a, C::World, 12) * 0.1).id}));
-  const auto c = s.group();
-  s.base(c, P::Opacity, expr({(read(s, b, C::Property, 0, P::Opacity) * 0.5).id}));
-  const auto turned = s.path(0, unit_square());
-  s.base(turned, P::Rotation,
-         expr({s.b.constant(0).id, s.b.constant(0).id, (slider * 0.5).id, s.b.constant(1).id}));
-  s.t().root = s.frames(10);
-  Subject t(s);
-  ASSERT_TRUE(t.ok());
-  auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(c, P::Opacity, 0, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK",
-                   {"Path (node 1): Path (node 1).translation depends on a runtime input", "Group (node 3).opacity",
-                    "read 1 (the property of Group (node 2))", "Group (node 2).opacity",
-                    "read 0 (the world transform of Path (node 1))"}))
-      << messages(d);
-  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(turned, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Path (node 4).rotation"})) << messages(d);
 }
 
 // ------------------------------------------------------------------ progress at a clip's ends
@@ -2973,13 +2917,12 @@ TEST(RangeEvaluator, CurveCutsExcludeThePoleFromBothChordsAndTheZeroScaleBound) 
 }
 
 TEST(RangeRefusals, AFunctionCurveWhosePointsMoveIsRefused) {
-  // Time, a tracker or a runtime input in x or y: refused by name, at the curve.
+  // Time or a tracker in x or y: refused by name, at the curve.
   Package s;
   const E u = s.b.param(0);
   const auto y = tracker(s);
   const auto timed = s.curve(0, u, u + s.b.time(), -1, 1);
   const auto tracked = s.curve(0, u, u * read(s, y, C::Property, 0, P::Value), -1, 1);
-  const auto input = s.curve(0, u * s.slider("k"), u, -1, 1);
   s.t().root = s.frames(10);
   Subject t(s);
   ASSERT_TRUE(t.ok());
@@ -2988,8 +2931,6 @@ TEST(RangeRefusals, AFunctionCurveWhosePointsMoveIsRefused) {
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 2)", "reads time"})) << messages(d);
   d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(tracked, 0, f, d)); });
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 3)", "a tracker"})) << messages(d);
-  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(input, 0, f, d)); });
-  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"ParametricCurve (node 4)", "runtime input"})) << messages(d);
 }
 
 TEST(RangeRefusals, ACurveWherePlaybacksToleranceFallsBackIsRefused) {
@@ -3927,9 +3868,9 @@ TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
          sdk(s, g);
        },
        "rotation is not a turn about z alone", true},
-      {"a plain live read, a slider fanned to x and y",
+      {"a plain live read, an expression of time fanned to x and y",
        [](Package& s, std::uint32_t g, std::uint32_t) {
-         const E z = s.slider("zoom") + 0.5;
+         const E z = s.b.time() + 0.5;
          s.base(g, P::Scale, expr({z.id, z.id, s.b.constant(1).id}));
          s.base(g, P::StrokeScale, expr({self_scale_x(s, g).id}));
        },
@@ -4214,9 +4155,9 @@ TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
          s.tween(g, P::Scale, 1, constant({-1, -1, 1}), constant({-30, -30, 1}));
          sdk(s, g);
        }},
-      {"a slider's zoom",
+      {"a zoom that follows time",
        [=](Package& s, std::uint32_t g) {
-         const E z = s.slider("zoom") * 4.0 + 0.5;
+         const E z = s.b.time() * 4.0 + 0.5;
          s.base(g, P::Scale, expr({z.id, z.id, s.b.constant(1).id}));
          sdk(s, g);
        }},
@@ -4328,7 +4269,7 @@ void framed_contained(bool view) {
   // finds none: no Spring or Morph of any node waits for one.
   {
     ir::Diagnostics d;
-    auto deferred = SceneEvaluator::create(*t.built->container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+    auto deferred = SceneEvaluator::create(*t.built->container, d, EvaluatorOptions{.defer_missing_bakes = true});
     ASSERT_TRUE(deferred) << messages(d);
     std::vector<std::uint32_t> all(t.built->container->package()->composition()->nodes()->size());
     for (std::uint32_t k = 0; k < all.size(); ++k) all[k] = k;
@@ -4449,7 +4390,7 @@ TEST(RangeFramedReads, ExactWhereConstantAndTighteningWithTheRange) {
 /// values compared.
 std::size_t deferred_contained(const Built& b, const std::string& label) {
   ir::Diagnostics d;
-  auto e = SceneEvaluator::create(*b.container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  auto e = SceneEvaluator::create(*b.container, d, EvaluatorOptions{.defer_missing_bakes = true});
   EXPECT_TRUE(e) << messages(d);
   auto r = ranges(b);
   if (!e || !r) return 0;
@@ -4628,7 +4569,7 @@ TEST(RangeFramedReads, WhatTheDeferredEvaluatorMasksRangeAnswersAsBaked) {
       {  // the deferred evaluator masks every reader
         ir::Diagnostics d;
         auto deferred =
-            SceneEvaluator::create(*unbaked->container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+            SceneEvaluator::create(*unbaked->container, d, EvaluatorOptions{.defer_missing_bakes = true});
         ASSERT_TRUE(deferred) << messages(d);
         EXPECT_FALSE(deferred->bakes_available(readers, d));
         for (const std::uint32_t n : readers) EXPECT_TRUE(std::isnan(deferred->evaluate(0).nodes[n][P::Translation][0]));

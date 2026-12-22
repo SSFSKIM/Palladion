@@ -522,7 +522,7 @@ def _takes_dt(fn) -> bool:
 
 # The read refusals a call at the line can meet where its reads need values only the scene's
 # run gives (a box, a world transform): such a call is left pending for the bake (`_call_now`).
-_PENDING_CODES = frozenset({"TIME_VARYING_READ", "RUNTIME_INPUT_READ"})
+_PENDING_CODES = frozenset({"TIME_VARYING_READ"})
 _PENDING = "_pending_calls"  # on a handle: its calls at the line left for the bake (`Pending`)
 _MADE = "_calls_made_at_the_line"  # on a handle: `(n, fn)` of its calls at the line made there
 _UNSET = object()

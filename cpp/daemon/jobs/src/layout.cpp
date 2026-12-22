@@ -6,8 +6,7 @@
 // its measured linear part, R * Rz(angle) * S in PropertyId's composition order, each of
 // Rotation, Angle and Scale at its base value where that value's binding time is Constant
 // (the validator's analysis of the expression graph, for an expression) and the identity
-// otherwise: a scale or turn that is an expression of time or of a runtime input acts on top of
-// the layout and takes no room. A Constant reached through a scene read cannot be evaluated
+// otherwise: a scale or turn that is an expression of time acts on top of the layout and takes no room. A Constant reached through a scene read cannot be evaluated
 // before layout and is refused, naming the node and the property. The extent is projected onto the container's plane (x and y).
 // Translation is never measured: a base translation offsets the item from its slot. `min` and
 // `max` are that box and `origin` is where the item's local origin falls in it, so the
@@ -183,9 +182,9 @@
 //
 // Key poses: frame 0, every frame at which a length of the layout (a container's gap, padding,
 // column_gap, row_gap, width or height; an item's basis, width or height) takes a new value, and
-// every declared pose's solved end. The lengths are Values that may depend on time (a runtime input
-// cannot reach them: the validator refuses it at a baked sink), so the stage evaluates them at the
-// start of every frame. Items' extents do not change over time: only constant base values are
+// every declared pose's solved end. The lengths are Values that may depend on time (a read of
+// another node cannot reach them: the validator refuses it at a baked sink), so the stage
+// evaluates them at the start of every frame. Items' extents do not change over time: only constant base values are
 // measured. Each root container is solved at frame 0 and at each key pose where its request changes
 // (a length of its own subtree, its containers' and their items', or a declared pose whose node its
 // tree holds), all in one counted call to the library, so a root whose inputs hold still is solved
@@ -662,7 +661,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d, LayoutMeasurement
       }
     if (!ok) return false;
     std::string error;
-    std::optional<eval::Program> program = eval::Program::compile(graph(), outputs, 0, 0, error);
+    std::optional<eval::Program> program = eval::Program::compile(graph(), outputs, 0, error);
     if (!program) {
       at_node(d, pkg, container_nodes.front(), "a length of the layout does not compile: " + error);
       return false;
@@ -674,7 +673,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d, LayoutMeasurement
     if (!ends.empty()) frames = std::max(frames, ends.back() + 1);
     std::vector<double> v(outputs.size());
     for (std::int64_t f = 0; f < frames; ++f) {
-      program->evaluate(eval::Point{eval::FrameGrid::seconds(grid.frame_start(f)), {}, {}, {}}, v);
+      program->evaluate(eval::Point{eval::FrameGrid::seconds(grid.frame_start(f)), {}, {}}, v);
       if (f == 0) {
         values[0] = v;
       } else if (v != values.back() || is_end(f)) {

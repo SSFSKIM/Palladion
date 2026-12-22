@@ -215,6 +215,9 @@ class Runner {
   std::vector<UnitOutcome> run(const Instance& inst, const InstanceContext& ctx, std::string* error = nullptr);
   std::function<void(std::uint32_t unit, std::uint32_t segment, gpu::Recording&)> before;
   std::function<bool(std::uint32_t unit, std::uint32_t segment)> fail;
+  /// Called in each completed segment's onSegment hook, before its judgement, on the hook's thread: where an owner
+  /// reads or holds a readback (Recording::holdReadback).
+  std::function<void(std::uint32_t unit, std::uint32_t segment, gpu::Recording&)> hook;
   /// Writes a pool's header into record `k` of a judged point's readback, in the layer's bump layout, where the GPU
   /// would have.
   void words(gpu::Recording& rec, std::uint32_t slot, gpu::BumpCounterWords w, std::size_t k = 0);

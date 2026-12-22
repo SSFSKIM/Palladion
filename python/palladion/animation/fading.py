@@ -190,7 +190,7 @@ def shown(v) -> str:
 def known_number(v) -> float | None:
     """`v` as a number where it is one known when the timeline is built: a Python or
     NumPy real (`np.float32(0)` included), or an expression of no free variable (no time,
-    input, parameter or loop leaf: a constant); else None. Judged the same whether `==` of
+    parameter or loop leaf: a constant); else None. Judged the same whether `==` of
     an expression is identity or a traced condition (C1's K1.j)."""
     import numbers
 
@@ -198,7 +198,7 @@ def known_number(v) -> float | None:
 
     v = unwrapped(v)
     if isinstance(v, X.Expr):
-        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+        if v.has_time or v.has_param or v.has_loop:
             return None
         return float(v)
     if isinstance(v, numbers.Real):

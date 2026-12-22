@@ -268,6 +268,16 @@ GenGraph generate(uint32_t seed, const GenOptions& o) {
             }
         }
     }
+    // Indexed draws, from a generator of their own: the rest of the graph is drawn as before.
+    if (o.indexedPercent) {
+        std::mt19937 irng(seed * 2246822519u + 101u);
+        for (Op& op : G.ops)
+            if (op.kind == Op::Render && op.args == ~0u && irng() % 100 < o.indexedPercent) {
+                op.indexed = true;
+                op.indexTriple = irng() % kIndexTriples;
+                b.g.passes[op.pass].flags |= kPassIndexPinned;
+            }
+    }
     // Cuts: lists at random, then segments at random.
     const uint32_t nPasses = uint32_t(b.g.passes.size());
     std::vector<uint32_t> listStarts{0};
@@ -313,6 +323,30 @@ GenGraph generate(uint32_t seed, const GenOptions& o) {
     for (size_t i = 0; i < ps.slots.size(); ++i)
         if (remap[ps.slots[i]] != ~0u) G.productOf[remap[ps.slots[i]]] = ps.of[i];
     return G;
+}
+
+bool hasIndexed(const GenGraph& G) {
+    return std::any_of(G.ops.begin(), G.ops.end(), [](const Op& op) { return op.indexed; });
+}
+
+std::shared_ptr<ResidentRange> uploadIndexRange(Device& d, uint32_t salt) {
+    constexpr uint32_t triples = kIndexTriples * kIndexSalts;
+    auto range = d.allocate(d.residentBudget(), triples * 12, "differential indices", {}, ResidentUsage::Index);
+    auto st = d.stage(range);
+    if (st->bytes().size() != triples * 12) {
+        ADD_FAILURE() << "the index range's staging was refused: " << range->refusal();
+        return nullptr;
+    }
+    for (uint32_t t = 0; t < triples; ++t) {
+        const bool valid = t % kIndexSalts == salt % kIndexSalts;
+        const uint32_t w[3] = {valid ? 0u : 0x7FFFFFF0u, valid ? 1u : 0x7FFFFFF1u, valid ? 2u : 0x7FFFFFF2u};
+        std::memcpy(st->bytes().data() + t * 12, w, 12);
+    }
+    if (!st->commit()) {
+        ADD_FAILURE() << "the index range's copy was not committed";
+        return nullptr;
+    }
+    return range;
 }
 
 GenGraph generateProducer(const std::vector<GenProduct>& products, uint32_t width) {
@@ -440,7 +474,8 @@ bool recordOp(const GenGraph& G, const GenPipelines& P, List& l, uint32_t pass) 
     return recordOpIn(G, nullptr, P, l, pass);
 }
 
-bool recordOpIn(const GenGraph& G, const GenPart* part, const GenPipelines& P, List& l, uint32_t pass) {
+bool recordOpIn(const GenGraph& G, const GenPart* part, const GenPipelines& P, List& l, uint32_t pass,
+                const GenIndex* index) {
     const uint32_t whole = part ? part->firstPass + pass : pass;
     const Op* found = nullptr;
     for (const Op& op : G.ops)
@@ -505,8 +540,14 @@ bool recordOpIn(const GenGraph& G, const GenPart* part, const GenPipelines& P, L
             }
             if (op.degenerate) p.flags |= kDegenerate;
             const Pipeline* pipe = op.depth == ~0u ? P.draw.get() : op.loadDepth ? P.drawDepthTest.get() : P.drawDepthWrite.get();
-            if (op.args != ~0u) e->drawIndirect(const_cast<Pipeline*>(pipe), &p, sizeof p, use(op.args), 16);
-            else e->draw(const_cast<Pipeline*>(pipe), &p, sizeof p, 3);
+            if (op.args != ~0u) {
+                e->drawIndirect(const_cast<Pipeline*>(pipe), &p, sizeof p, use(op.args), 16);
+            } else if (op.indexed && index) {
+                const uint64_t offset = uint64_t(op.indexTriple * kIndexSalts + index->salt % kIndexSalts) * 12;
+                e->drawIndexed(const_cast<Pipeline*>(pipe), &p, sizeof p, IndexSource::pinned(index->pin, offset), 3);
+            } else {
+                e->draw(const_cast<Pipeline*>(pipe), &p, sizeof p, 3);
+            }
             e->end();
             return true;
         }
@@ -547,6 +588,9 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
         std::vector<std::vector<uint32_t>> capSlots;        // per part: the whole graph's capture slots in it
         std::vector<std::pair<uint32_t, uint32_t>> segs;    // (part, segment of the part), in submission order
         size_t next = 0;
+        std::shared_ptr<ResidentRange> indexRange;  // its pack's, when its graph draws indexed
+        uint32_t indexSalt = 0;
+        std::vector<GenIndex> index;  // per part: the range as that part's recording pinned it
     };
     std::vector<Live> live(units.size());
     // Records part k of unit i on its frame, with its products bound and its captures copied in its hooks.
@@ -575,8 +619,18 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
         for (uint32_t c : live[i].capSlots[k]) local.push_back(part ? part->slotOf[c] : c);
         live[i].caps[k] = Captured::on(r, local);
         live[i].recs[k] = r;
+        if (live[i].indexRange) {
+            const Pin pin = r->pin(live[i].indexRange);
+            if (!pin.ok()) {
+                ADD_FAILURE() << "unit " << i << ", graph " << k << ": the index range's pin: " << r->refusal();
+                return false;
+            }
+            live[i].index[k] = {pin, live[i].indexSalt};
+        }
         return true;
     };
+    std::vector<std::shared_ptr<ResidentRange>> indexRanges;  // every pack's, held to the end
+    uint32_t packs = 0;
     std::deque<Serial> inFlight;
     Serial lastSerial = 0;
     size_t next = 0;
@@ -585,6 +639,14 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
         std::vector<size_t> pack;
         for (size_t i = 0; i < packSize; ++i) pack.push_back(next + i);
         next += packSize;
+        // A pack whose graphs draw indexed uploads its index range now: the copy rides its first submission's head.
+        const uint32_t salt = packs++ % kIndexSalts;
+        std::shared_ptr<ResidentRange> packIndex;
+        if (std::any_of(pack.begin(), pack.end(), [&](size_t i) { return hasIndexed(*units[i].G); })) {
+            packIndex = uploadIndexRange(d, salt);
+            if (!packIndex) return {};
+            indexRanges.push_back(packIndex);
+        }
         size_t steps = 0;
         for (size_t i : pack) {
             const GenGraph& G = *units[i].G;
@@ -604,7 +666,8 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
             }
             L.frame = a.frame;
             writeStreamArgs(G, *L.frame);
-            L.recs.resize(nParts), L.caps.resize(nParts), L.capSlots.resize(nParts);
+            L.recs.resize(nParts), L.caps.resize(nParts), L.capSlots.resize(nParts), L.index.resize(nParts);
+            if (hasIndexed(G)) L.indexRange = packIndex, L.indexSalt = salt;
             for (uint32_t c : G.captures)
                 for (size_t k = 0; k < nParts; ++k)
                     if (!partPtr(G, k) || partPtr(G, k)->slotOf[c] != ~0u) {
@@ -636,12 +699,13 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
                 const GenPart* part = partPtr(G, k);
                 const SegmentDecl& sd = g.segments[sg];
                 Recording* rec = L.recs[k].get();
+                const GenIndex* index = L.indexRange ? &L.index[k] : nullptr;
                 for (uint32_t l = sd.firstList; l < sd.firstList + sd.listCount; ++l)
-                    jobs.push_back([&, i, rec, part, l] {
+                    jobs.push_back([&, i, rec, part, l, index] {
                         const PassGraph& gg = part ? part->g : units[i].G->g;
                         List* list = rec->list(l);
                         for (uint32_t p = gg.lists[l].firstPass; p < gg.lists[l].firstPass + gg.lists[l].passCount; ++p)
-                            if (!recordOpIn(*units[i].G, part, P, *list, p)) return false;
+                            if (!recordOpIn(*units[i].G, part, P, *list, p, index)) return false;
                         return list->end();
                     });
                 refs.push_back({L.recs[k], sg});
