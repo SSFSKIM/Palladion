@@ -253,7 +253,7 @@ struct Pools {
       rendered[k] = true;
       ASSERT_EQ(j.readbacks.size(), 1u);
       auto b = trace.bytes(rec, j.readbacks.front());
-      std::array<U, 26> report{};
+      std::array<U, 30> report{};
       ASSERT_GE(b.size(), sizeof report);
       // A correct dependency on view k is insufficient if the upload always
       // uses the first pose. Check the actual bytes the draw will consume.

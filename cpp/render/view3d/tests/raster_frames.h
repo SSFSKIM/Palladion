@@ -114,7 +114,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster
     two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
     form(std::move(two), 1, 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2, 2);
+      if (raster) form(raster_output(o, cls), 2, 2), form(list_output(o, cls), 2, 9);
   }
   auto snapshot = r.freeze(&why);
   EXPECT_TRUE(snapshot) << why;
@@ -186,6 +186,7 @@ struct Meshes {
 
 struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
+  U layers = 0;  // translucent cubes behind one another, beside the one of `translucent`
   bool formula = false;  // three rings, two of them the same surface in two places
   float camera = 0;  // where the camera is on its way
   U steps = 1;
@@ -240,6 +241,11 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
+  for (U k = 0; k < scene.layers; ++k) {
+    const float at = .001f * float(k % 7), size = k < 40 ? 1 : .15f;  // past forty, a few pixels
+    put(k % 3 ? meshes.cube : meshes.fan, .9f + at, -.5f + at, 2.4f - .002f * float(k), size * (k % 3 ? .7f : 1.6f),
+        .3f + .02f * float(k % 40), k % 2 == 0, {.6f, .1f + .012f * float(k % 60), .4f, .2f}, 1, true);
+  }
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -250,6 +256,7 @@ struct Ask {
   FusedOutput form = FusedOutput::Rgba8;
   U width = 128, height = 72, steps = 1;
   A dispatch_ns = 0;
+  U links = 0;  // a pixel, that the pools of the lists have room for; none: their first sizes
   bool fused = true;  // off: every link by itself
   bool ids = false;
   const char* transform = "AgX";
@@ -315,8 +322,16 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   f.resolver->policy = ask.store;
   // Every pixel may be an edge: the stored view needs no second attempt.
   const std::string view = view_implementation(d.deviceClass(), CountLinks::Granted);
+  const A pixels = A(ask.width) * ask.height;
   for (const std::string& member : {view, view + ".opaque"})
-    f.capacities.learn({"engine.view3d", member, "edges", f.preset->key}, A(ask.width) * ask.height);
+    f.capacities.learn({"engine.view3d", member, "edges", f.preset->key}, pixels);
+  if (ask.links) {
+    const std::string form = std::string("engine.view3d+engine.composite+") + output_kind_id(kind_of(ask.form));
+    for (const auto& [kind, id] : {std::pair{std::string("engine.view3d"), view}, {form, list_output_id(ask.form, d.deviceClass())}})
+      for (const auto& [pool, room] : {std::pair{"nodes", ask.links * pixels}, {"edges", pixels}, {"lists", pixels}, {"tail32", pixels},
+                                       {"tail128", pixels}, {"tail512", std::min<A>(pixels, 512)}, {"tail4096", std::min<A>(pixels, 512)}})
+        f.capacities.learn({kind, id, pool, f.preset->key}, room);
+  }
   f.ctx.graph = &*f.built.graph;
   f.ctx.canonical = &f.canon;
   f.ctx.plan = f.lowered.plan.get();

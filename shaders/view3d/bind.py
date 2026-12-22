@@ -110,18 +110,25 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
-    for name in ("tail_order", "tail_route", "tail_enqueue", "resolve_store", "shallow"):
+    for name in ("tail_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
+                 "pixels", "lists", "samples"):
         emit(name, (here / f"{name}.slang").read_text())
-    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "shallow.slang"\n'
+    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
-    emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
-    emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
-    emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
+    lists = shallow + '#include "lists.slang"\n'
+    emit("view_shallow", "#define VIEW_RESOLVE\n" + lists)
+    emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
+    # The same up to a pixel's four composed samples, for a form that stores no view (view3d/raster_outputs.h).
+    emit("view_lists", "#define VIEW_RESOLVE\n#define VIEW_COMPOSED\n" + lists)
+    emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_tail_parallel32", "#define TAIL_LIMIT 32u\n#define TAIL_PARALLEL32\n" + tail)
+        emit(f"view_lists_tail_{limit}", f"#define VIEW_COMPOSED\n#define TAIL_LIMIT {limit}u\n" + tail)
+    parallel = "#define TAIL_LIMIT 32u\n#define TAIL_PARALLEL32\n" + tail
+    emit("view_tail_parallel32", parallel)
+    emit("view_lists_tail_parallel32", "#define VIEW_COMPOSED\n" + parallel)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ groupshared uint tailKeys[5 * TAIL_LIMIT];
 #endif
 #endif
 #include "tail_order.slang"
+#include "resolve_pixel.slang"
 #include "resolve_store.slang"
 
 [shader("compute")]
@@ -34,6 +35,9 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint start = 0;
 #if TAIL_LIMIT > 512
     start = 5 * TAIL_LIMIT * gid.x;
+#ifdef VIEW_COMPOSED
+    start += gScene.step[0].size.x * gScene.step[0].size.y;  // the heads name the records now
+#endif
 #endif
 #endif
     // Coordinate the whole workgroup even if it spans partial subgroups.

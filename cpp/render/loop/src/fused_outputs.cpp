@@ -62,6 +62,13 @@ static_assert(offsetof(abi::FusedPlanes, overlay) == shaders::push::raster_plane
 static_assert(offsetof(abi::FusedPlanes, flags) == shaders::push::raster_planes::g::offset::flags);
 static_assert(offsetof(abi::FusedPlanes, ow) == shaders::push::raster_planes::g::offset::ow);
 static_assert(offsetof(abi::FusedPlanes, chroma) == shaders::push::raster_planes::g::offset::chroma);
+static_assert(sizeof(abi::FusedBytes) == shaders::push::lists_bytes::g::size);
+static_assert(offsetof(abi::FusedBytes, ow) == shaders::push::lists_bytes::g::offset::heads);
+static_assert(offsetof(abi::FusedBytes, s) == shaders::push::lists_bytes::g::offset::ow);
+static_assert(sizeof(abi::FusedPlanes) == shaders::push::lists_planes::g::size);
+static_assert(offsetof(abi::FusedPlanes, ow) == shaders::push::lists_planes::g::offset::heads);
+static_assert(offsetof(abi::FusedPlanes, s) == shaders::push::lists_planes::g::offset::ow);
+static_assert(offsetof(abi::FusedPlanes, chroma) == shaders::push::lists_planes::g::offset::chroma);
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 // Rows of whole words: a 4x2 block then composes each of its texels once.
@@ -101,6 +108,10 @@ namespace fused_pass {
 
 std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o) {
   return o == FusedOutput::Planes ? shaders::raster_planes() : shaders::raster_bytes();
+}
+
+std::shared_ptr<const gpu::ShaderModule> list_module(FusedOutput o) {
+  return o == FusedOutput::Planes ? shaders::lists_planes() : shaders::lists_bytes();
 }
 
 std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared_ptr<const gpu::ShaderModule>& module,

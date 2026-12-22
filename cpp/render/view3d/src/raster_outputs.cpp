@@ -1,5 +1,6 @@
 #include "palladion/render/view3d/raster_outputs.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "palladion/render/loop/fused_pass.h"
@@ -33,9 +34,74 @@ std::vector<Count> counts(FusedOutput o, const void* frame, std::uint32_t width,
 
 }  // namespace
 
-std::string raster_output_id(FusedOutput o, gpu::DeviceClass c) {
+static std::string id_of(const char* what, FusedOutput o, gpu::DeviceClass c) {
   const std::string kind = o == FusedOutput::Rgba8 ? "rgba8" : o == FusedOutput::Nv12 ? "nv12" : o == FusedOutput::Planes ? "planes" : "linear";
-  return "view3d.raster." + kind + (c == gpu::DeviceClass::AppleTile ? ".metal" : "");
+  return std::string("view3d.") + what + "." + kind + (c == gpu::DeviceClass::AppleTile ? ".metal" : "");
+}
+
+std::string raster_output_id(FusedOutput o, gpu::DeviceClass c) { return id_of("raster", o, c); }
+std::string list_output_id(FusedOutput o, gpu::DeviceClass c) { return id_of("lists", o, c); }
+
+FusedForm list_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
+  // The composed output before the pools' report, so that nothing waits for a judged point within the frame: a frame
+  // whose pools overflowed is made again whole, its output with it.
+  constexpr std::uint32_t kCompose = list_step::kReport, kTable = list_step::kSlots;
+  FusedForm f;
+  f.id = list_output_id(o, cls);
+  f.chain = loop::fused_output(o).chain;
+  const std::string view = view_implementation(cls, links);
+  f.chain.insert(f.chain.begin(), ChainLink{"engine.view3d", view, 0, 0, {}, view});
+  f.classes = {cls};
+  f.without_ids = true;
+  list_step::kernels(f.exec, cls, links);
+  const std::size_t first = f.exec.pipelines.size();
+  const auto kernel = fused::list_module(o);
+  f.exec.modules.push_back(kernel);
+  for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
+  f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    Fragment g = list_step::plan(nodes.front(), pc);
+    g.slots.push_back(step::tables());
+    auto uses = step::raster_uses(kTable, SlotRef::own(list_step::kColor), nodes[kComposite], kComposite);
+    for (const std::uint32_t slot : {list_step::kSamples, list_step::kHeads})
+      uses.push_back({SlotRef::own(slot), gpu::Access::Read, gpu::kStageCompute});
+    PassTemplate compose = fused::pass(o, pc.device_class, std::move(uses), kOutput);
+    compose.name = id;
+    g.passes.insert(g.passes.begin() + kCompose, std::move(compose));
+    return g;
+  };
+  f.exec.sizes = [o, cls](const SizeContext& c) {
+    Sizes s = list_step::sizes(c, cls);
+    if (!s.error.empty()) return s;
+    const Sizes composite = step::sizes(without_view(c));
+    s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
+    if (!s.error.empty()) return s;
+    s.slots.push_back(composite.slots.at(0));
+    for (auto& n : fused::counts(o, c.width, c.height))  // both may cut on rows, the same ones
+      if (std::ranges::find(s.counts, n.name, &Count::name) == s.counts.end()) s.counts.push_back(std::move(n));
+    return s;
+  };
+  f.exec.cpu = [](const CpuContext& c) {
+    list_step::upload(c);
+    step::upload(without_view(c), kTable);
+  };
+  f.exec.judge = [cls, links](std::uint32_t, std::span<const std::span<const std::byte>> words) {
+    return list_step::judge(cls, links, words);
+  };
+  f.exec.record = [o, links, first](RecordContext& c) {
+    if (c.template_index != kCompose)
+      return list_step::record(c, c.template_index > kCompose ? c.template_index - 1 : c.template_index, links);
+    // Between the overlay's uses and the output's own, the samples and then the heads.
+    const std::size_t samples = c.uses.size() - (o == FusedOutput::Planes ? 2 : 1) - 2;
+    fused::record(o, c, first, [samples](const RecordContext& c, const gpu::PassEncoder& e) {
+      auto in = step::raster_inputs(c, e);
+      in.samples = e.address(c.uses[samples][0]);
+      in.records = std::uint32_t(c.sizes.slots[list_step::kSamples] / 64);
+      in.s = in.ow;
+      in.ow = e.address(c.uses[samples + 1][0]);  // the heads (loop::fused_pass::list_module)
+      return in;
+    });
+  };
+  return f;
 }
 
 FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
@@ -89,8 +155,9 @@ void register_raster_outputs(Registry& r, CountLinks links) {
   for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
     for (const FusedOutput o : loop::kFusedOutputs) {
       const auto over = loop::fused_output(o);  // the linear plane is Vulkan's alone
-      if (over.runs_on(cls) && !r.add_fused(raster_output(o, cls, links), &error))
-        throw std::logic_error("register_raster_outputs: " + error);
+      if (!over.runs_on(cls)) continue;
+      for (auto form : {raster_output, list_output})
+        if (!r.add_fused(form(o, cls, links), &error)) throw std::logic_error("register_raster_outputs: " + error);
     }
 }
 

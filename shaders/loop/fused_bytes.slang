@@ -19,8 +19,13 @@ struct FusedBytesPush {
     uint flags;
     uint records;
     uint pad;
+#ifdef FUSED_LISTS
+    uint* heads;  // an address comes before the handles, so this one has `ow`'s place and `ow` that of `s`
+    DescriptorHandle<Backdrop> ow;
+#else
     DescriptorHandle<Backdrop> ow;
     DescriptorHandle<Texture2D<float4>> s;
+#endif
     DescriptorHandle<Texture2D<uint>> edge;
 };
 [[vk::push_constant]] ConstantBuffer<FusedBytesPush> g;

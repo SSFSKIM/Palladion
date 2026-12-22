@@ -9,18 +9,19 @@ struct TailArgs {
     uint count;
     BumpCounter* nodes;
     uint stride;
-    uint pad0, pad1, pad2;
+    uint listQuantum;
+    uint pad0, pad1;
 };
 [[vk::push_constant]] ConstantBuffer<TailArgs> gArgs;
 
-// Flatten the four classes in order. Each group-count triple is written
+// Flatten the four classes in order, then the short lists. Each group-count triple is written
 // once, including every page past the live end of its queue.
 void writePage(uint i) {
     uint page = i;
     uint groups = 0;
-    for (uint k = 0; k < 4; ++k) {
+    for (uint k = 0; k <= kListQueue; ++k) {
         uint capacity = gArgs.queues[k].capacity;
-        uint q = gArgs.quantum[k];
+        uint q = k < kListQueue ? gArgs.quantum[k] : gArgs.listQuantum;
         uint pages = tailPages(capacity, q);
         if (page < pages) {
             uint used = gArgs.queues[k].used.load(MemoryOrder.Relaxed);
@@ -28,6 +29,7 @@ void writePage(uint i) {
                 groups = requestedGroups(used, capacity, q, page, gArgs.nodes->restLo, gArgs.nodes->restHi);
             else
                 groups = tailGroups(used, capacity, q, page);
+            if (k == kListQueue) groups = (groups + 7) / 8;  // lists.slang's eight pixels
             break;
         }
         page -= pages;

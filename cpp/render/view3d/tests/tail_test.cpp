@@ -209,6 +209,10 @@ uint bumpTakeGuarded(BumpCounter* q, uint words) {
 }
 bool bumpRefused(uint n) { return n == UINT32_MAX; }
 #include "tail_enqueue.slang"
+void tailEnqueue(BumpCounter* queues, uint* tickets, uint bucket, uint pixel, uint head) {
+  const uint ticket = tailTicket(queues, bucket);
+  if (!bumpRefused(ticket)) putTicket(tickets, ticket, pixel, head);
+}
 
 TEST(ViewTail, ParallelQueuesDoNotOverlapAndOverflowDoesNotWrite) {
   BumpCounter queues[4] = {{0, 4, 0}, {0, 2, 0}, {0, 0, 0}, {0, 4, 0}};
