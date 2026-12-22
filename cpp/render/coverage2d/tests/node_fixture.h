@@ -71,7 +71,8 @@ inline void register_tiled_capture(graph::Registry& r, bool stepped) {
     if (stepped) {
       p.name = "capture.fold";
       p.repeat = Axis::Step;
-      p.uses.push_back({SlotRef::input(1, SlotRef::kStep), Read, gpu::kStageCompute});
+      for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles})
+        p.uses.push_back({SlotRef::input(1, SlotRef::kStep, part), Read, gpu::kStageCompute});
       UseTemplate sum{SlotRef::output(Port::Main), Write, gpu::kStageCompute};
       sum.accumulate = true;
       p.uses.push_back(sum);
@@ -84,7 +85,9 @@ inline void register_tiled_capture(graph::Registry& r, bool stepped) {
       q.name = "capture.step" + std::to_string(k);
       const uint32_t stage = absent(e) ? gpu::kStageCopy : gpu::kStageCompute;
       if (absent(e)) q.kind = gpu::PassKind::Fill, q.cost.reset();
-      else q.uses.push_back({SlotRef::input(1, int32_t(e)), Read, stage});
+      else
+        for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles})
+          q.uses.push_back({SlotRef::input(1, int32_t(e), part), Read, stage});
       q.uses.push_back({SlotRef::output(Port::Main, 0), Write, stage, uint16_t(k), uint16_t(pc.shutter_steps)});
       if (absent(e)) {  // a Fill writes one slot
         f.passes.push_back(q);
@@ -124,12 +127,11 @@ inline void register_tiled_capture(graph::Registry& r, bool stepped) {
     }
     gpu::PassEncoder* e = c.open();
     if (!e) return;
-    const uint32_t kept = c.uses[1][0];
-    const uint32_t kept_records = c.uses.size() == 2 ? c.uses[1][1] : c.uses[2][0];
+    const uint32_t kept = c.uses[2][0], kept_records = stepped ? c.uses[2][1] : c.uses[3][0];
     const struct {
       uint64_t pixels, tiles, kept, records;
       uint32_t width, height, step, pad = 0;
-    } push{e->address(c.uses[0][regions::OverlayPixels]), e->address(c.uses[0][regions::OverlayTiles]),
+    } push{e->address(c.uses[0][0]), e->address(c.uses[1][0]),
            e->address(kept), e->address(kept_records), c.width, c.height, step};
     e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 15) / 16, (c.height + 15) / 16);
     e->end();
