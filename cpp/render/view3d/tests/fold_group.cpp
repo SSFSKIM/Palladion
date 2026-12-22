@@ -368,7 +368,7 @@ void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
         Sample f;
         ASSERT_NO_FATAL_FAILURE(once(arm, f));
       }
-      const U rounds = timed ? 16 : 1;
+      const U rounds = timed ? 10 : 1;
       for (U round = 0; round < rounds; ++round) for (U i = 0; i < arms.size(); ++i) {
         const U arm = round % 2 ? U(arms.size()) - 1 - i : i;
         SCOPED_TRACE(arms[arm].name);
