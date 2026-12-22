@@ -71,10 +71,15 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
     if extent == 0.0 || !(reach * scale).is_finite() {
         return Ok(Shape::default());
     }
+    // Shapes far from the origin are worked on beside it. Every coordinate is then within a factor of two
+    // of the one nearest zero, so taking that away is exact too.
+    let aside = |lo: f64, hi: f64| if lo >= extent { lo } else if -hi >= extent { hi } else { 0.0 };
+    let origin = Vec2::new(aside(bounds.x0, bounds.x1), aside(bounds.y0, bounds.y1));
     for p in &mut paths {
+        p.apply_affine(Affine::translate(-origin));
         p.apply_affine(Affine::scale(scale));
     }
-    // Far from the origin float64 itself is coarser than SWEEP.
+    // What the coordinates were rounded to before they came here.
     let far = reach * scale * f64::EPSILON * 64.0;
     let inside = |winding: &dyn Fn(usize) -> i32| {
         let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(winding(i)));
@@ -96,7 +101,7 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
                 &paths
             };
             let tagged = swept.iter().enumerate().map(|(i, p)| (p, i as u32));
-            let topology = Topology::<Windings>::from_paths(tagged, tolerance.max(far)).map_err(|e| format!("{e:?}"))?;
+            let topology = Topology::<Windings>::from_paths(tagged, tolerance).map_err(|e| format!("{e:?}"))?;
             let contours = topology.contours(|w| inside(&|i| w.of(i)));
             let found = contours.contours().map(|c| {
                 let path = if turned { TRANSPOSE * c.path.reverse_subpaths() } else { c.path.clone() };
@@ -104,8 +109,8 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
             });
             let mut shape = clean(found.collect(), WIDTH.max(far * 16.0), EDGE.max(far * 16.0));
             order(&mut shape, &paths);
-            // Far from the origin the points beside an edge are lost in rounding, and nothing is checked.
-            if far < 1e-9 && !holds(&crossings, &paths, &shape.path(), |w| inside(&|i| w[i])) {
+            // Millions of extents from the origin the rounding is as wide as the points stand from an edge.
+            if far < 1e-7 && !holds(&crossings, &paths, &shape.path(), |w| inside(&|i| w[i])) {
                 return Err(WRONG.into());
             }
             Ok(shape)
@@ -122,6 +127,7 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
     let mut shape = result?;
     for c in &mut shape.contours {
         c.path.apply_affine(Affine::scale(1.0 / scale));
+        c.path.apply_affine(Affine::translate(origin));
     }
     Ok(shape)
 }
@@ -168,30 +174,23 @@ fn closed(path: &BezPath) -> BezPath {
     out
 }
 
-/// Drops slivers and edges without length. A sliver encloses nothing with width, so no contour that is
-/// kept can have lain inside one, and the nesting stays as the sweep found it.
+/// Drops slivers and edges without length. A contour around one that stays is not a sliver, whatever its
+/// width: a hole must keep what it is a hole in.
 fn clean(swept: Vec<Found>, width: f64, edge: f64) -> Shape {
-    let mut index = Vec::with_capacity(swept.len());
-    let mut contours: Vec<Contour> = Vec::with_capacity(swept.len());
-    for f in &swept {
-        let path = collapse(&f.path, edge);
-        if path.elements().is_empty() || sliver(&path, width) {
-            index.push(None);
-            continue;
+    let paths: Vec<BezPath> = swept.iter().map(|f| collapse(&f.path, edge)).collect();
+    let mut keep: Vec<bool> = paths.iter().map(|p| !p.elements().is_empty() && !sliver(p, width)).collect();
+    for i in 0..swept.len() {
+        let mut around = if keep[i] { swept[i].parent } else { None };
+        while let Some(p) = around {
+            keep[p] = !paths[p].elements().is_empty();
+            around = swept[p].parent;
         }
-        index.push(Some(contours.len()));
-        contours.push(Contour { path, parent: f.parent, hole: !f.outer });
     }
-    for c in &mut contours {
-        while let Some(p) = c.parent {
-            if index[p].is_some() {
-                break;
-            }
-            c.parent = swept[p].parent;
-        }
-        c.parent = c.parent.and_then(|p| index[p]);
-    }
-    Shape { contours }
+    let mut places = 0..;
+    let index: Vec<Option<usize>> = keep.iter().map(|&k| if k { places.next() } else { None }).collect();
+    let contours = swept.iter().zip(paths).zip(&keep).filter(|(_, k)| **k);
+    let contours = contours.map(|((f, path), _)| Contour { path, parent: f.parent.and_then(|p| index[p]), hole: !f.outer });
+    Shape { contours: contours.collect() }
 }
 
 /// Whether a contour is nowhere as wide as `width`, nor as a ten-thousandth of its own size: what two

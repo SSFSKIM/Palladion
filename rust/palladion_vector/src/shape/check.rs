@@ -2,10 +2,11 @@
 //!
 //! The sweep decides everything from an order it keeps as it goes, and on shapes with cusps, doubled
 //! edges and tangencies it can lose that order and still finish. So a result is checked against the
-//! operands' winding numbers just beside the middle of its edges and of the operands' edges: a lobe too
-//! many or too few has edges of its own, and one side of them is wrong. The points follow from the
+//! operands' winding numbers at points just beside its edges and the operands' edges: a lobe too many or
+//! too few is bounded by pieces of those, and one side of them is wrong. The points follow from the
 //! input alone and the arithmetic is products, sums and square roots, so every host checks alike.
 use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathSeg, Point, Vec2};
+use smallvec::SmallVec;
 
 /// The points taken, at most: of the result's edges and of the operands' each.
 const POINTS: usize = 128;
@@ -54,7 +55,7 @@ impl Crossings {
     /// The winding number at `q`, however near an edge is.
     pub fn count(&self, q: Point) -> i32 {
         let crossed = |p: &&Piece| p.curve.p0.y <= q.y && q.y < p.curve.p3.y && p.x.0 < q.x;
-        self.0.iter().filter(crossed).filter(|p| p.x.1 < q.x || p.x_at(q.y) < q.x).map(|p| p.up).sum()
+        self.0.iter().filter(crossed).filter(|p| p.x.1 < q.x || p.left_of(q)).map(|p| p.up).sum()
     }
 
     /// The winding number at `q`, or nothing when an edge is too near to say.
@@ -73,7 +74,7 @@ impl Crossings {
             if p.near(q) {
                 return None;
             }
-            if crosses && p.x_at(q.y) < q.x {
+            if crosses && p.left_of(q) {
                 winding += p.up;
             }
         }
@@ -82,30 +83,57 @@ impl Crossings {
 }
 
 impl Piece {
-    fn x_at(&self, y: f64) -> f64 {
-        let c = &self.curve;
+    /// Whether the curve passes left of `q` at `q`'s height, which it crosses.
+    fn left_of(&self, q: Point) -> bool {
+        let mut c = self.curve;
         if self.line {
-            return c.p0.x + (c.p3.x - c.p0.x) * ((y - c.p0.y) / (c.p3.y - c.p0.y));
+            return c.p0.x + (c.p3.x - c.p0.x) * ((q.y - c.p0.y) / (c.p3.y - c.p0.y)) < q.x;
         }
-        let (mut lo, mut hi) = (0.0, 1.0);
+        // Halved toward that height until `q` is beside the whole of what is left.
         for _ in 0..44 {
-            let mid = 0.5 * (lo + hi);
-            if c.eval(mid).y <= y { lo = mid } else { hi = mid }
+            let xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x];
+            if xs.iter().all(|&x| x < q.x) {
+                return true;
+            }
+            if xs.iter().all(|&x| x >= q.x) {
+                return false;
+            }
+            let (a, b) = c.subdivide();
+            c = if a.p3.y <= q.y { b } else { a };
         }
-        c.eval(lo).x
+        c.p0.x < q.x
     }
 
+    /// Whether the curve comes within `CLEAR` of `q`.
     fn near(&self, q: Point) -> bool {
-        let steps = if self.line { 1 } else { 24 };
-        let mut a = self.curve.p0;
-        (1..=steps).any(|i| {
-            let b = if i == steps { self.curve.p3 } else { self.curve.eval(i as f64 / steps as f64) };
-            let (d, e) = (b - a, q - a);
-            let t = (e.dot(d) / d.dot(d).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-            a = b;
-            (e - d * t).hypot2() < CLEAR * CLEAR
-        })
+        let mut rest = SmallVec::<[(CubicBez, u32); 24]>::from_slice(&[(self.curve, 0)]);
+        while let Some((c, depth)) = rest.pop() {
+            let points = [c.p0, c.p1, c.p2, c.p3];
+            let beyond = |v: fn(Point) -> f64| {
+                let (least, most) = points.iter().fold((f64::MAX, f64::MIN), |(l, m), &p| (l.min(v(p)), m.max(v(p))));
+                v(q) < least - CLEAR || v(q) > most + CLEAR
+            };
+            if beyond(|p| p.x) || beyond(|p| p.y) {
+                continue;
+            }
+            // A chord stands for the curve once the control points are as good as on it.
+            let flat = self.line || depth == 20 || [c.p1, c.p2].iter().all(|&p| apart(p, c.p0, c.p3) < 0.1 * CLEAR);
+            if !flat {
+                let (a, b) = c.subdivide();
+                rest.extend([(a, depth + 1), (b, depth + 1)]);
+            } else if apart(q, c.p0, c.p3) < CLEAR {
+                return true;
+            }
+        }
+        false
     }
+}
+
+/// How far `q` is from the line from `a` to `b`, between its ends.
+fn apart(q: Point, a: Point, b: Point) -> f64 {
+    let (d, e) = (b - a, q - a);
+    let t = (e.dot(d) / d.dot(d).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+    (e - d * t).hypot2().sqrt()
 }
 
 /// Where a cubic runs level, in order: the roots of y' in (0, 1).
@@ -122,18 +150,23 @@ fn level(c: &CubicBez) -> Vec<f64> {
     roots
 }
 
-/// The points beside the middles of up to `POINTS` of the edges of `paths`, spread evenly over them.
+/// Up to about `POINTS` points beside the edges of `paths`, spread evenly: a few edges get several each, as
+/// the piece of an edge that bounds a lobe may be anywhere on it.
 fn beside<'a>(paths: impl Iterator<Item = &'a BezPath>) -> Vec<Point> {
     let edges: Vec<PathSeg> = paths.flat_map(|p| p.segments()).collect();
     let take = edges.len().min(POINTS / 2);
-    let mut out = Vec::with_capacity(2 * take);
+    let each = (POINTS / 2).div_ceil(take.max(1));
+    let mut out = Vec::with_capacity(2 * take * each);
     for i in 0..take {
         let c = edges[i * edges.len() / take].to_cubic();
-        let v: Vec2 = c.deriv().eval(0.5).to_vec2();
-        let speed = v.dot(v).sqrt();
-        if speed > 0.0 {
-            let aside = Vec2::new(-v.y, v.x) * (BESIDE / speed);
-            out.extend([c.eval(0.5) + aside, c.eval(0.5) - aside]);
+        for j in 0..each {
+            let t = (j as f64 + 0.5) / each as f64;
+            let v: Vec2 = c.deriv().eval(t).to_vec2();
+            let speed = v.dot(v).sqrt();
+            if speed > 0.0 {
+                let aside = Vec2::new(-v.y, v.x) * (BESIDE / speed);
+                out.extend([c.eval(t) + aside, c.eval(t) - aside]);
+            }
         }
     }
     out
@@ -154,4 +187,37 @@ pub fn holds(operands: &[Crossings], paths: &[BezPath], result: &BezPath, inside
         }
         crossings.winding(q).is_none_or(|w| (w != 0) == inside(&windings))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kurbo::{Affine, Rect, Shape as _};
+
+    #[test]
+    fn a_lost_part_is_seen() {
+        let square = |x: f64, y: f64| Rect::new(x, y, x + 1.0, y + 1.0).to_path(1.0);
+        let paths = [square(0.0, 0.0), square(0.6, 0.6)];
+        let crossings = paths.each_ref().map(Crossings::of);
+        let both = |w: &[i32]| w.iter().all(|&w| w != 0);
+        let common = Rect::new(0.6, 0.6, 1.0, 1.0).to_path(1.0);
+        assert!(holds(&crossings, &paths, &common, both));
+        assert!(!holds(&crossings, &paths, &BezPath::new(), both));
+        assert!(!holds(&crossings, &paths, &square(0.0, 0.0), both));
+    }
+
+    #[test]
+    fn nearness_is_the_curves_own() {
+        let p = BezPath::from_svg("M0,0 Q0.5,0 1,1 Z").unwrap();
+        for turn in [Affine::IDENTITY, Affine::new([0.0, 1.0, 1.0, 0.0, 0.0, 0.0])] {
+            let around = Crossings::of(&(turn * p.clone()));
+            for i in 1..200 {
+                let x = i as f64 / 200.0;
+                let normal = Vec2::new(-2.0 * x, 1.0) / (1.0 + 4.0 * x * x).sqrt();
+                let off = |d: f64| turn * (Point::new(x, x * x) + normal * (d * CLEAR));
+                assert!([-0.8, 0.0, 0.8].iter().all(|&d| around.winding(off(d)).is_none()), "{x}");
+                assert!(!(0.01..0.99).contains(&x) || [-1.2, 1.2].iter().all(|&d| around.winding(off(d)).is_some()), "{x}");
+            }
+        }
+    }
 }

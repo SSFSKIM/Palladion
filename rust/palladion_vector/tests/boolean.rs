@@ -147,6 +147,14 @@ fn small_shapes_and_thin_tails_stay() {
 }
 
 #[test]
+fn a_hole_keeps_the_thin_shape_around_it() {
+    let diamond = nz(BezPath::from_svg("M0,0 L0.5,-6e-6 L1,0 L0.5,6e-6 Z").unwrap());
+    let cut = combine(Op::Subtract, &[diamond.clone(), rect(0.499999, -1e-6, 0.500001, 1e-6)]).unwrap();
+    check(&cut);
+    assert_eq!(cut.contours.iter().map(|c| (c.parent, c.hole)).collect::<Vec<_>>(), [(None, false), (Some(0), true)]);
+}
+
+#[test]
 fn a_hole_near_the_edge_keeps_its_place() {
     for gap in [2e-5, 1.2e-5, 8e-6, 5e-6, 1e-6] {
         let s = combine(Op::Subtract, &[rect(0., 0., 1., 1.), rect(0.1, gap, 0.3, 0.5)]).unwrap();
@@ -253,11 +261,13 @@ fn empty_and_degenerate_input() {
 
 #[test]
 fn far_from_the_origin_and_at_any_size() {
-    for (offset, size) in [(1e4, 1.), (-300., 1e-2), (0., 1e-9), (0., 1e12)] {
+    for (offset, size) in [(1e4, 1.), (1e6, 1.), (-1e6, 1.), (-300., 1e-2), (0., 1e-9), (0., 1e12)] {
         let a = nz(Affine::translate((offset, offset)) * drawn(0., 0., size).path);
         let b = nz(Affine::translate((offset, offset)) * drawn(size, 0., size).path);
-        let area = a.path.area();
-        let [u, i, d, x] = ops(&[a, b]).map(|s| s.path().area());
+        // Measured beside the origin: far from it the area's own sum rounds.
+        let measure = |p: BezPath| (Affine::translate((-offset, -offset)) * p).area();
+        let area = measure(a.path.clone());
+        let [u, i, d, x] = ops(&[a, b]).map(|s| measure(s.path()));
         assert!((u + i - 2. * area).abs() < 1e-5 * area && (d + i - area).abs() < 1e-5 * area, "{offset} {size}");
         assert!((x - 2. * d).abs() < 1e-5 * area, "{offset} {size}");
     }
