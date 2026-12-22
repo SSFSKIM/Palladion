@@ -427,7 +427,9 @@ table ChunkPlanRequest {
   // choice (ipc/frame_path.h), which takes the present one where the loop refuses, or for cache_write.
   renderer: string;
   cache_write: bool = false;  // the encode request's
-  bits: ubyte = 8;       // of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink)
+  // Of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink). 0: the daemon's choice, 10 for
+  // a finished preset where the loop's hardware sink makes the video, else 8.
+  bits: ubyte = 0;
 }
 table ChunkPlanReply {
   outcome: Outcome;
@@ -448,6 +450,7 @@ table ChunkPlanReply {
   colour_config: string;
   renderer: string;      // who draws: "loop" or "present"
   refused: string;       // why the frame loop does not, where the daemon's choice fell on it first; else empty
+  bits: ubyte;           // of the video's samples: 8 or 10
 }
 
 // chunk_encode: makes `chunks` (of a plan of the same package, settings, sink and bits) entries of the
@@ -469,7 +472,7 @@ table ChunkEncodeRequest {
   cache: bool = true;    // the frame cache, as in EncodeRequest
   cache_write: bool = false;
   renderer: string;      // as in the plan's request
-  bits: ubyte = 8;
+  bits: ubyte = 0;       // as in the plan's request; 8 where the plan has 8
 }
 enum ChunkFrameSource : ubyte { Rendered, Reused, Cached }
 table ChunkDone {
@@ -496,4 +499,6 @@ table ChunkEncodeReply {
   // Not empty: the frame loop, the daemon's choice, refuses these frames and says why. The video is the present
   // renderer's then, all of it: the client asks for that one's plan.
   refused: string;
+  // It refuses only the 10 bits, which were the daemon's choice: the client asks for the plan of 8.
+  refused_bits: bool;
 }

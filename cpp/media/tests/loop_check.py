@@ -9,7 +9,8 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - `render`, `frame` and `sheet` show the video's frames, at any size, each row drawn once and an equal frame anywhere in
   `render` a name of its first file; `keys` gives the keys the video's listing has;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
-- there too, `--bits 10` finishes a video of 10-bit samples that shows the same frames, with chunks of its own;
+- there too, `--bits 10` finishes a video of 10-bit samples that shows the same frames, with chunks of its own; a finished
+  preset has them unasked, and of 8 bits where the encoder's surfaces have no room for 10;
 - the same packages with N5's 2D function, the loop's own choice, from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
 - requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
@@ -476,6 +477,36 @@ def main() -> int:
                     env={**its, "PALLADION_FRAME_PATH": "loop"})
             hold(p.returncode == 1 and "budget" in p.stderr and not (scratch / "no.mkv").exists(),
                  "asked for the loop by name: the same frames are refused")
+            if encoder and sys.platform != "darwin":
+                video, seen = scratch / "depth.mp4", {}
+                def of_depth(its: dict[str, str], *flags: str, preset: str = "master-1080p") -> tuple[int, str, str | None, str]:
+                    e = Bench(scratch, its, preset, a.size).master(packages["both"], video, "--no-cache", *flags)[0]["encode"]
+                    kind = out_of([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt",
+                                   "-of", "csv=p=0", video]).stdout.decode().strip()
+                    hold(kind == ("yuv420p10le" if e["bits"] == 10 else "yuv420p"), f"{e['bits']} bits said, {kind} made")
+                    return e["bits"], e["renderer"], e["bits_refused"], e["loop_refused"] or ""
+                chosen = of_depth(unset), of_depth(unset, "--bits", "8"), of_depth(unset, "--cache-write"), of_depth(unset, preset="preview")
+                hold([c[:2] for c in chosen] == [(10, "loop"), (8, "loop"), (8, "present"), (8, "loop")] and
+                     not any(c[2] or c[3] for c in chosen),
+                     f"a finished preset has 10 bits by default, and none that is a quick look or asks for 8: {chosen}")
+                small_loop = of_depth({**unset, "PALLADION_RUNTIME_DIR": its["PALLADION_RUNTIME_DIR"], "PALLADION_LOOP_FRAMES_MB": "8"})
+                hold(small_loop[:3] == (8, "present", None) and "budget" in small_loop[3],
+                     "a scene that the loop refuses is the present renderer's, of 8 bits")
+                for mb in (2, 4, 8, 16, 32, 64, 128, 256, 512):  # one of them has room for the rings of 8 bits and not of 10
+                    own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
+                    its_own.append(own)
+                    seen[mb] = of_depth(own)
+                    if seen[mb][0] == 10:
+                        break
+                    if seen[mb][1] == "loop":
+                        p = run("master", packages["both"], "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
+                                "--out", scratch / "no.mp4", env=own)
+                        hold(p.returncode == 1 and "ring" in p.stderr and not (scratch / "no.mp4").exists(),
+                             f"--bits 10 with no room for it: refused, {p.stderr.strip()[-200:]}")
+                kinds = [s[:2] for s in seen.values()]
+                hold(kinds == sorted(kinds, key=[(8, "present"), (8, "loop"), (10, "loop")].index) and (8, "loop") in kinds and
+                     kinds[-1] == (10, "loop") and all(bool(s[2]) == (s[0] == 8) for s in seen.values()),
+                     f"no room for the surfaces of 10 bits: a video of 8, and why: {seen}")
         its, p, _ = daemon("tight", PALLADION_RESIDENT_LIMIT="256")
         full = run("render", packages["both"], "--preset", "preview", "--size", small, "--out", scratch / "full", env=its)
         after = run("render", packages["shapes"], "--preset", "preview", "--size", small, "--out", scratch / "after", env=its)

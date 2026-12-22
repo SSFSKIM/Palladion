@@ -47,14 +47,16 @@
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build.
-// --bits 10: the video's samples have 10 bits (HEVC Main 10) in place of 8, so slow gradients show no bands. From the
-// frame loop's hardware sink alone, and only for players that know Main 10.
+// --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
+// the frame loop's hardware sink's alone. Without the option a video of preset master-1080p or master-4k has 10 where that
+// sink makes it, and every other one 8; TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it
+// has. --bits 10 is never made with 8: what refuses it fails.
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
-// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer"}. It keeps no
+// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
 // made, given the same package, preset, size, shutter, sink and bits, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
@@ -158,7 +160,7 @@ struct Args {
   bool cache = true;
   bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
   std::uint32_t width = 0, height = 0, cells = 12;
-  std::uint32_t bits = 8;  // master, chunks
+  std::uint32_t bits = 0;  // master, chunks; 0: the preset's
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
@@ -295,8 +297,8 @@ Args parse(int argc, char** argv) {
   } else {
     throw Usage("unknown command " + a.command);
   }
-  if (a.bits != 8 && ((a.command != "master" && a.command != "chunks") || a.sink != "hardware"))
-    throw Usage("--bits 10 is for the hardware sink of palladion master and chunks");
+  if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
+  if (a.bits == 10 && a.sink != "hardware") throw Usage("--bits 10 is for the hardware sink");
   return a;
 }
 
@@ -499,10 +501,10 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   if (!p) return kError;
   std::uint64_t made = 0, frames = 0;
   for (const cli::Picture::Chunk& k : p->chunks) made += k.made, frames += std::uint64_t(k.count);
-  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, \"package_hash\": %s, \"renderer\": %s}\n",
+  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, \"package_hash\": %s, \"renderer\": %s, \"bits\": %u}\n",
               p->chunks.size(), (unsigned long long)made, (unsigned long long)frames, (unsigned long long)p->rendered,
               std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), escape(o.package_hash).c_str(),
-              escape(p->renderer).c_str());
+              escape(p->renderer).c_str(), p->bits);
   return kOk;
 }
 

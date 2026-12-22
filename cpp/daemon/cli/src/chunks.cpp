@@ -58,16 +58,23 @@ flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& 
                                        o.shutter_angle, o.shutter_steps);
 }
 
-// make_picture by one renderer, or by the daemon's choice for an empty `renderer`. `refused`: why the frame loop, that
-// choice, does not draw it after all; then there is no picture, and nothing is wrong.
-std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::string renderer, std::string& refused) {
+// Why the frame loop, the daemon's choice, does not draw a video after all; `bits`: not with 10 bits, that choice too.
+struct Refused {
+  std::string why;
+  bool bits = false;
+};
+
+// make_picture by one renderer, or by the daemon's choice for an empty `renderer`, with `bits` a sample. Where there is a
+// refusal there is no picture, and nothing is wrong.
+std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::string renderer, std::uint32_t bits,
+                                  Refused& refused) {
   Picture p;
   media::Facts maker;  // what a chunk made here says of its maker, the build left out
   {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
                                              settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write,
-                                             std::uint8_t(o.bits)));
+                                             std::uint8_t(bits)));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
@@ -76,6 +83,8 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
     p.render_epoch = text(r->render_epoch()), p.preset_key = text(r->preset_key()), p.device = text(r->device());
     p.renderer = text(r->renderer()), p.loop_refused = text(r->refused());
     if (p.renderer == "present") renderer = p.renderer;
+    p.bits = r->bits();
+    if (p.bits == 8) bits = 8;
     p.width = r->width(), p.height = r->height(), p.rate = {r->rate_num(), r->rate_den()};
     p.frame_keys.assign(r->frame_keys()->begin(), r->frame_keys()->end());
     p.plan_seconds = p.job_seconds = r->job_seconds();
@@ -161,11 +170,11 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
     b.Finish(W::CreateChunkEncodeRequestDirect(
         b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
         settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write,
-        renderer.c_str(), std::uint8_t(o.bits)));
+        renderer.c_str(), std::uint8_t(bits)));
     const Reply reply = client.call("chunk_encode", bytes(b));
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);
     collect(r->outcome(), p.diagnostics);
-    refused = text(r->refused());
+    refused = {text(r->refused()), r->refused_bits()};
     if (!print_outcome(r->outcome()) || r->backend_errors()) return std::nullopt;
     if (!r->done() || r->done()->size() == 0) throw DaemonError("the daemon encoded none of the chunks it was asked for");
     ++p.jobs;
@@ -208,24 +217,34 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
 }  // namespace
 
 std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
-  std::string refused;
   std::string renderer;
   try {
     renderer = ipc::renderer_from_env();
   } catch (const std::invalid_argument& e) {
     throw DaemonError(e.what());
   }
-  std::optional<Picture> p = picture_by(client, o, renderer, refused);
-  if (p || refused.empty()) return p;
-  // The present renderer's from the first frame to the last: the loop's chunks have another epoch, and stay in the store.
-  std::string none;
-  try {
-    p = picture_by(client, o, "present", none);
-  } catch (const DaemonError& e) {
-    throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + refused);
+  // A video is of one renderer and one depth from the first frame to the last: what was made until a refusal has other
+  // keys, and stays in the store.
+  std::uint32_t bits = o.bits;
+  Refused loop, ten;
+  for (;;) {
+    Refused refused;
+    std::optional<Picture> p;
+    try {
+      p = picture_by(client, o, renderer, bits, refused);
+    } catch (const DaemonError& e) {
+      if (loop.why.empty()) throw;
+      throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + loop.why);
+    }
+    if (refused.why.empty()) {
+      if (p && !loop.why.empty()) p->loop_refused = loop.why;
+      if (p) p->bits_refused = ten.why;
+      return p;
+    }
+    if (refused.bits && bits != 8) ten = refused, bits = 8;
+    else if (renderer != "present") loop = refused, renderer = "present", bits = 8;
+    else throw DaemonError("the daemon refuses the renderer that it chose: " + refused.why);
   }
-  if (p) p->loop_refused = refused;
-  return p;
 }
 
 }  // namespace palladion::daemon::cli

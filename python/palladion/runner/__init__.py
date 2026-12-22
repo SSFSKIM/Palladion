@@ -44,8 +44,10 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
-                       listing each frame's render key and the chunks they are in. --bits 10: HEVC
-                       Main 10, whose slow gradients show no bands (the frame loop's hardware sink)
+                       listing each frame's render key and the chunks they are in. Presets
+                       master-1080p and master-4k write HEVC Main 10, whose slow gradients show no
+                       bands, where the frame loop's hardware sink makes it, and others 8 bits;
+                       --bits says which
     <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one
@@ -241,9 +243,9 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
                    help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
                         "frames read back and encoded losslessly")
-    p.add_argument("--bits", type=int, choices=(8, 10), default=8,
+    p.add_argument("--bits", type=int, choices=(8, 10), default=None,
                    help="of the video's samples (--encode): 10 is HEVC Main 10, for slow gradients without bands and "
-                        "players that know it")
+                        "players that know it (default: 10 for a master preset, 8 for the others)")
     p.add_argument("--strict", action="store_true",
                    help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
@@ -757,7 +759,7 @@ class Runner:
         return self.frame(package, out, preset, size, at, cache=cache)
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
-               sink: str = "hardware", bits: int = 8, cache: bool = True, cache_write: bool = False) -> bool:
+               sink: str = "hardware", bits: int | None = None, cache: bool = True, cache_write: bool = False) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`."""
@@ -767,7 +769,7 @@ class Runner:
                "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
-        cmd += ["--bits", str(bits)] if bits != 8 else []
+        cmd += ["--bits", str(bits)] if bits else []
         for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
             cmd += [flag, str(value)] if value else []
         cmd += [] if cache else ["--no-cache"]

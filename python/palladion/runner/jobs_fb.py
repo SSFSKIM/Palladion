@@ -3718,7 +3718,7 @@ class ChunkPlanRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 8
+        return 0
 
 def ChunkPlanRequestStart(builder):
     builder.StartObject(8)
@@ -3745,7 +3745,7 @@ def ChunkPlanRequestAddCacheWrite(builder, cacheWrite):
     builder.PrependBoolSlot(6, cacheWrite, 0)
 
 def ChunkPlanRequestAddBits(builder, bits):
-    builder.PrependUint8Slot(7, bits, 8)
+    builder.PrependUint8Slot(7, bits, 0)
 
 def ChunkPlanRequestEnd(builder):
     return builder.EndObject()
@@ -3922,8 +3922,15 @@ class ChunkPlanReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkPlanReply
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkPlanReplyStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(17)
 
 def ChunkPlanReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -3978,6 +3985,9 @@ def ChunkPlanReplyAddRenderer(builder, renderer):
 
 def ChunkPlanReplyAddRefused(builder, refused):
     builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(refused), 0)
+
+def ChunkPlanReplyAddBits(builder, bits):
+    builder.PrependUint8Slot(16, bits, 0)
 
 def ChunkPlanReplyEnd(builder):
     return builder.EndObject()
@@ -4111,7 +4121,7 @@ class ChunkEncodeRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 8
+        return 0
 
 def ChunkEncodeRequestStart(builder):
     builder.StartObject(13)
@@ -4156,7 +4166,7 @@ def ChunkEncodeRequestAddRenderer(builder, renderer):
     builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def ChunkEncodeRequestAddBits(builder, bits):
-    builder.PrependUint8Slot(12, bits, 8)
+    builder.PrependUint8Slot(12, bits, 0)
 
 def ChunkEncodeRequestEnd(builder):
     return builder.EndObject()
@@ -4392,8 +4402,15 @@ class ChunkEncodeReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkEncodeReply
+    def RefusedBits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ChunkEncodeReplyStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(17)
 
 def ChunkEncodeReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -4445,6 +4462,9 @@ def ChunkEncodeReplyAddJobSeconds(builder, jobSeconds):
 
 def ChunkEncodeReplyAddRefused(builder, refused):
     builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(refused), 0)
+
+def ChunkEncodeReplyAddRefusedBits(builder, refusedBits):
+    builder.PrependBoolSlot(16, refusedBits, 0)
 
 def ChunkEncodeReplyEnd(builder):
     return builder.EndObject()

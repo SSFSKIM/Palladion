@@ -105,7 +105,7 @@ class LoopChunks final : public ChunkPath {
         ended();
         if (errors()) by_.refuse(e);  // something did fail
         // It may be the daemon's own other renderer that holds the memory.
-        if (again || whole || !drop_present_renderers()) throw LoopRefusal(by_.in_job(e));
+        if (again || whole || !drop_present_renderers()) throw LoopRefusal(by_.in_job(e), e.of_bits);
         std::fprintf(stderr, "palladiond: the frame loop tries again without what the present renderer kept: %s\n", e.what());
         for (ChunkFile& f : order.files) f.sources.clear();
       } catch (const std::runtime_error& e) {
@@ -165,7 +165,8 @@ class LoopChunks final : public ChunkPath {
     // other processes left of the device's memory when the daemon started.
     const std::uint64_t surface = loop::linear_surface_bytes(o.format.width, o.format.height, o.format.bits) + (1u << 20);
     gpu::Budget& surfaces = g_.device->surfaceBudget();
-    surfaces.setLimit(std::max(surfaces.limit(), 2 * o.ring * surface));
+    const std::uint64_t most = std::strtoull(setting("PALLADION_LOOP_RINGS_MB").c_str(), nullptr, 10) << 20;
+    surfaces.setLimit(most ? most : std::max(surfaces.limit(), 2 * o.ring * surface));
     for (auto& e : g_.encoders)
       if (e && !same(*e, o)) e.reset();
     if (!g_.encoders[0]) g_.encoders[0] = media::createLoopEncoder(*g_.device, o, why);
@@ -291,7 +292,7 @@ class LoopChunks final : public ChunkPath {
     by_.engine();
     if (!open_encoder(&why)) {  // where the engine's idle memory has the room it needs
       by_.let_go();
-      if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why);
+      if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why, a_.bits == 10);
     }
     std::deque<Share> shares;  // at one place, for the sinks' callbacks
     const std::size_t cut = two(order.files) ? middle(order.files) : order.files.size();
@@ -349,7 +350,8 @@ class LoopChunks final : public ChunkPath {
     take();                                          // collected from here on
     for (const Share& s : shares) {
       const loop::Failure failure = run.engine.failure(s.id);
-      if (failure == loop::Failure::Sink && !s.encoder.opened().empty()) throw LoopRefusal(run.engine.failureText(s.id));
+      if (failure == loop::Failure::Sink && !s.encoder.opened().empty())
+        throw LoopRefusal(run.engine.failureText(s.id), a_.bits == 10);
       if (!stopped || failure != loop::Failure::Cancelled) run.refuse_failure(s.id);
     }
     for (const Share& s : shares) {

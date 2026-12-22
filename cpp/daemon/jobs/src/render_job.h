@@ -47,7 +47,8 @@ struct Gpu {
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct LoopRefusal : JobError {
-  using JobError::JobError;
+  explicit LoopRefusal(const std::string& why, bool bits = false) : JobError(why), of_bits(bits) {}
+  bool of_bits;  // no encoder for samples of 10 bits: it may draw them of 8
 };
 
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,

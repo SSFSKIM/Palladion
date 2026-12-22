@@ -42,12 +42,18 @@ std::string sink_of(const flatbuffers::String* s, const char* job) {
 constexpr const char* kLoop = "loop";
 constexpr const char* kPresent = "present";
 
-// Who draws a request's chunks, by jobs.fbs's `renderer`.
+// The presets of a finished video, whose samples have 10 bits unless the request says 8 (owner's ruling, 2026-12-22). A
+// quick look's have 8.
+bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
+
+// Who draws a request's chunks, by jobs.fbs's `renderer`, and with how many bits a sample, by its `bits`.
 struct Drawn {
   std::unique_ptr<ChunkPath> path;
   const char* by = kPresent;
   bool may_refuse = false;  // it is the loop by the daemon's choice, so what it refuses is the present renderer's
-  std::string refused;      // why the loop does not draw it, where it was asked first
+  bool may_shorten = false;  // its 10 bits are the daemon's choice: where no encoder takes them, the loop makes it of 8
+  std::uint32_t bits = 8;
+  std::string refused;  // why the loop does not draw it, where it was asked first
 };
 
 // Into the log, one line for each video: a run over many scenes counts them.
@@ -55,13 +61,13 @@ void tell_refusal(const std::string& why) {
   std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this video: %s\n", why.c_str());
 }
 
-Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_write) {
+Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write) {
   const std::string by = asked ? asked->str() : "";
   if (!by.empty() && by != kLoop && by != kPresent)
     throw JobError(std::string(a.job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
-  if (a.bits != 8 && a.bits != 10)
+  if (a.bits != 0 && a.bits != 8 && a.bits != 10)
     throw JobError(std::string(a.job) + ": a video has samples of 8 or 10 bits, not " + std::to_string(a.bits));
-  const bool deep = a.bits == 10;  // which only the loop's hardware sink writes
+  const bool deep = a.bits == 10, chosen_here = a.bits == 0;
   if (deep && a.sink != "hardware") throw JobError(std::string(a.job) + ": only the hardware sink writes samples of 10 bits");
   if (deep && by == kPresent)
     throw JobError(std::string(a.job) + ": the present renderer writes samples of 8 bits; the frame loop writes them of 10");
@@ -69,12 +75,14 @@ Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_wr
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   // The frame cache is the present renderer's.
-  if (by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kVideosByLoop && !cache_write)))) {
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kVideosByLoop && !cache_write)));
+  if (chosen_here) a.bits = by_loop && a.sink == "hardware" && finished(a.settings) ? 10 : 8;
+  if (by_loop) {
     require_drawable(a.settings, a.package, true);
-    out.by = kLoop;
+    out.by = kLoop, out.bits = a.bits;
+    out.may_shorten = chosen_here && a.bits == 10;
     // A 2D function that was asked for by name is the loop's or nobody's, and so are samples of 10 bits.
-    out.may_refuse = by.empty() && !loop_alone && !deep &&
-                     (overlay.empty() || overlay == ipc::kTodaysOverlay);
+    out.may_refuse = by.empty() && !loop_alone && !deep && (overlay.empty() || overlay == ipc::kTodaysOverlay);
     try {
       out.path = loop_chunks(a);
       return out;
@@ -82,8 +90,9 @@ Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_wr
       if (!out.may_refuse) throw;
       tell_refusal(out.refused = e.what());
     }
+    a.bits = 8;
   }
-  out.by = kPresent, out.may_refuse = false;
+  out.by = kPresent, out.bits = 8, out.may_refuse = out.may_shorten = false;
   require_drawable(a.settings, a.package);
   try {
     out.path = present_chunks(a);
@@ -201,13 +210,14 @@ JobReply chunk_encode_job(const JobRequest& q) {
   }
   const Drawn drawn = path_of({q, "chunk_encode", *pkg, r.settings(), sink_kind, r.bits()}, r.renderer(), r.cache_write());
   // The loop, a plan's choice, refuses: the client asks for the present renderer's plan.
-  const auto refused = [&](const std::string& why) {
-    d.add(ir::code("FRAME_LOOP_REFUSED"), why);
+  const auto refused = [&](const std::string& why, bool bits = false) {
+    d.add(ir::code(bits ? "TEN_BITS_REFUSED" : "FRAME_LOOP_REFUSED"), why);
     const auto oc = outcome(fbb, false, d);
     const auto text = fbb.CreateString(why);
     W::ChunkEncodeReplyBuilder b(fbb);
     b.add_outcome(oc);
     b.add_refused(text);
+    b.add_refused_bits(bits);
     return reply_of(fbb, b.Finish());
   };
   if (!drawn.refused.empty()) return refused(drawn.refused);
@@ -275,6 +285,10 @@ JobReply chunk_encode_job(const JobRequest& q) {
                            .make_room = [&] { return q.waiting && (*q.waiting)() && seconds_since(start) > kBeforeYielding; }},
                           d);
     } catch (const LoopRefusal& e) {
+      if (e.of_bits && drawn.may_shorten) {
+        std::fprintf(stderr, "palladiond: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", e.what());
+        return refused(e.what(), true);
+      }
       if (!drawn.may_refuse) throw;
       tell_refusal(e.what());
       return refused(e.what());
