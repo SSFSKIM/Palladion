@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -36,7 +37,9 @@
 #include <mutex>
 #include <numeric>
 #include <set>
+#include <span>
 #include <sstream>
+#include <utility>
 
 namespace {
 
@@ -1028,6 +1031,29 @@ TEST_F(Encode, TheLoopsEncodersShareAHost) {
     EXPECT_GE(engines, 1u);
     EXPECT_EQ(o.host->sessions(uhd), (engines + 1) / 2) << "one session splits its pictures over two engines";
     record("{\"case\": \"loop-host\", \"sessions\": " + std::to_string(engines) + "}");
+    // What a video's thread spends on opening: each call as it returns, and the session's end wherever it is made.
+    one.reset(), two.reset();
+    VideoFormat hd = kHardware;
+    hd.width = 1920, hd.height = 1080;
+    for (const VideoFormat& format : {hd, uhd}) {
+        o.format = format;
+        o.ring = LoopEncoderOptions{}.ring;
+        auto ms = [t = std::chrono::steady_clock::now()]() mutable {
+            const auto from = std::exchange(t, std::chrono::steady_clock::now());
+            return std::to_string(std::chrono::duration<double, std::milli>(t - from).count());
+        };
+        const auto encoder = createLoopEncoder(*device, o, &why);
+        const std::string made = ms();
+        ASSERT_TRUE(encoder) << why;
+        EXPECT_EQ(encoder->opened(), "");
+        const std::string opened = ms();
+        LoopEncoderSinkOptions s;
+        s.bytes = [](uint32_t, std::span<const uint8_t>) {};
+        const auto sink = createLoopEncoderSink(encoder, s, &why);
+        EXPECT_TRUE(sink) << why;
+        record("{\"case\": \"loop-open\", \"width\": " + std::to_string(format.width) + ", \"create_encoder_ms\": " + made +
+               ", \"then_opened_ms\": " + opened + ", \"create_sink_ms\": " + ms() + "}");
+    }
 }
 
 TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {

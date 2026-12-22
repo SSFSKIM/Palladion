@@ -501,9 +501,9 @@ public:
             count = std::min({o.count - at, most, partEnd_ - first});
             if (at && !roomToQueue()) break;
             const bool key = !submitted_ || cut || first - key_ >= encoder_->interval || first + count - last_ > kReach;
-            // The session places a key frame itself after `interval` pictures; one is asked for only where the frames
-            // shown say so before that.
-            const bool force = key && submitted_ && sinceKey_ != encoder_->interval;
+            // Every one after the first is asked for. The session counts to its interval from its own last key frame, and
+            // it may place one early (VTCompressionProperties.h, MaxKeyFrameInterval), at a scene's cut say.
+            const bool force = key && submitted_;
             const Queued q{index, count, at + count == o.count, first + count == partEnd_, key};
             {
                 std::lock_guard l(m_);  // before its output can come
@@ -515,8 +515,8 @@ public:
             @autoreleasepool {
                 why = encoder_->session->encode(encoder_->slots[index].memory.get(), submitted_, first, force);
             }
-            if (key) key_ = first, sinceKey_ = 0;
-            ++sinceKey_, submitted_ += why.empty(), taken += why.empty();
+            if (key) key_ = first;
+            submitted_ += why.empty(), taken += why.empty();
             last_ = first;
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
@@ -771,10 +771,9 @@ private:
     std::deque<Queued> queue_;  // pictures with the encoder, oldest first
     std::deque<Coded> coded_;   // their outputs, not yet taken by the collecting thread
     uint32_t next_ = 0;
-    // The committer's own: the pictures queued, those since the last key picture, and the first frames of the last key
-    // picture and of the last picture.
+    // The committer's own: the pictures queued, and the first frames of the last key picture and of the last picture.
     uint64_t submitted_ = 0;
-    uint32_t sinceKey_ = 0, key_ = 0, last_ = 0;
+    uint32_t key_ = 0, last_ = 0;
     uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     HevcRepeats repeats_;  // the collecting thread's
