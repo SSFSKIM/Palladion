@@ -1,0 +1,122 @@
+"""`palladion master` on both frame paths, timed in pairs from one build (C12): the present renderer's and the frame
+loop's (PALLADION_FRAME_PATH=loop), into a finished video through the hardware encoder.
+
+Three packages: a 2D film (perf/c11/library/linearity), a 3D shot (its classroom), and the classroom under a title. For
+each, at each size, in blocks that alternate which path goes first: a daemon started for it makes the video (`first`), and
+then the same video again (`again`). No frame or chunk is kept between the two (--no-cache), and only one daemon is alive.
+
+    tools/env python3 cpp/media/tests/loop_time.py --out DIR [--blocks 3] [--presets master-1080p,master-4k]
+        [--packages film,shot,titled] [--cold-driver]
+
+--cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. Under a host hold: it
+takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
+command's wall time, the plan's and the jobs' own seconds, and the frames drawn beside the frames of the video.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from master_check import BIN, ROOT, out_of
+
+PRESETS = ("master-1080p", "master-4k")
+
+
+def packages(names: list[str], at: Path) -> dict[str, Path]:
+    sys.path[:0] = [str(ROOT / "python"), str(ROOT / "cpp/render/source/tests"), str(ROOT / "perf/c11/library/classroom")]
+    found = {}
+    if "film" in names:
+        from video import build_packages
+        found["film"] = build_packages(["linearity"], at)["linearity"]["path"]
+    if {"shot", "titled"} & set(names):
+        from palladion import UP, Text
+        from scene import classroom
+        for name in ("shot", "titled"):
+            if name not in names:
+                continue
+            scene = classroom(revised=False)
+            if name == "titled":
+                title = Text("The classroom", font_size=48, key="title")
+                title.shift(UP * 3)
+                scene.add(title)
+            wire, found[name] = at / f"{name}.wire", at / f"{name}.pldn"
+            scene.write_wire(wire)
+            out_of([ROOT / "build/release/cpp/ir/pld-ir", "build", wire, "-o", found[name]])
+    return found
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--blocks", type=int, default=3)
+    ap.add_argument("--presets", default=",".join(PRESETS))
+    ap.add_argument("--packages", default="film,shot,titled")
+    ap.add_argument("--cold-driver", action="store_true")
+    a = ap.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="pld-loop-time-"))
+    base = {k: v for k, v in os.environ.items() if k != "PALLADION_FRAME_PATH"}
+    rows: list[dict] = []
+    try:
+        made = packages(a.packages.split(","), scratch)
+        for preset in a.presets.split(","):
+            for name, package in made.items():
+                for block in range(a.blocks):
+                    for path in ("present", "loop") if block % 2 == 0 else ("loop", "present"):
+                        runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
+                        env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
+                               "PALLADION_CACHE_DIR": str(runtime / "cache")}
+                        if path == "loop":
+                            env["PALLADION_FRAME_PATH"] = "loop"
+                        if a.cold_driver:
+                            (runtime / "driver").mkdir()
+                            env["__GL_SHADER_DISK_CACHE_PATH"] = str(runtime / "driver")
+                        try:
+                            for turn in ("first", "again"):
+                                t = time.perf_counter()
+                                p = subprocess.run([str(BIN / "palladion"), "master", str(package), "--preset", preset,
+                                                    "--no-cache", "--out", str(scratch / "video.mp4"), "--json"], env=env,
+                                                   check=False, capture_output=True, text=True)
+                                wall = time.perf_counter() - t
+                                if p.returncode:
+                                    sys.exit(f"{path} {name} {preset}: {p.stderr[-3000:]}")
+                                e = json.loads(p.stdout)["encode"]
+                                log = "".join(f.read_text(errors="replace") for f in runtime.glob("*.log"))
+                                ready = re.search(r"(\d+) pipelines were ready in ([\d.]+) s", log)
+                                rows.append({"package": name, "preset": preset, "path": path, "block": block, "turn": turn,
+                                             "wall": wall, "encode": e["seconds"], "plan": e["plan_seconds"],
+                                             "jobs": e["job_seconds"], "frames": e["frames"], "drawn": e["rendered"],
+                                             "reused": e["reused"], "chunks": e["chunks"], "device": e["device"],
+                                             "pipelines": [int(ready[1]), float(ready[2])] if ready else None})
+                                print(" ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}"
+                                               for k, v in rows[-1].items() if k != "device"), flush=True)
+                        finally:
+                            subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, check=False,
+                                           capture_output=True)
+                            shutil.rmtree(runtime, ignore_errors=True)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+        (a.out / "loop-time.json").write_text(json.dumps({"cold_driver": a.cold_driver, "rows": rows}, indent=1) + "\n")
+    print("\nmedian wall seconds (jobs' own), frames drawn of the video's")
+    for key in dict.fromkeys((r["preset"], r["package"], r["turn"]) for r in rows):
+        line = []
+        for path in ("present", "loop"):
+            of = [r for r in rows if (r["preset"], r["package"], r["turn"]) == key and r["path"] == path]
+            line.append(f"{path} {statistics.median(r['wall'] for r in of):.2f} ({statistics.median(r['jobs'] for r in of):.2f}), "
+                        f"{of[0]['drawn']} of {of[0]['frames']}")
+        print(f"{' '.join(key)}: {'; '.join(line)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
