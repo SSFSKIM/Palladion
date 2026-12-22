@@ -664,13 +664,14 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
 
 namespace raster_step {
 
-std::vector<SlotTemplate> slots(gpu::DeviceClass c) {
+std::vector<SlotTemplate> slots() {
   using enum gpu::SlotKind;
   using enum gpu::Memory;
-  const U depth = gpu::kTexDepthTarget | (c == gpu::DeviceClass::AppleTile ? U(gpu::kTexTransient) : 0u);
+  // Ordinary memory for the depth on Apple too, though nothing stores it: a tile GPU whose geometry outgrows its
+  // buffer ends the pass part-way and loads the targets again, which a memoryless one cannot do (the command fails).
   return {{"step", Bytes, Stream}, {"draws", Bytes, Stream},
           {"color", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
-          {"depth", Texture, Scratch, gpu::Format::Depth32Float, depth, 4}};
+          {"depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}};
 }
 
 PassTemplate pass(gpu::DeviceClass c) {

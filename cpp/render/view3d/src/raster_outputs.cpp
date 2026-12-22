@@ -53,7 +53,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   f.exec.plan = [o, id = f.id](std::span<const NodeShape>, const PlanContext& pc) {
     Fragment g;
     g.cpu = true;
-    g.slots = raster_step::slots(pc.device_class);
+    g.slots = raster_step::slots();
     g.slots.push_back(step::tables());
     g.passes = {raster_step::pass(pc.device_class),
                 fused::pass(o, pc.device_class, step::raster_uses(kTables, SlotRef::own(raster_step::kColor), kComposite), kOutput)};

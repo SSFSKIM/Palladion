@@ -13,7 +13,7 @@ namespace palladion::render::view3d::raster_step {
 
 /// The form's own first slots, and the index of the raster among them: RGBA16Float at 4x, RGB the colour as halves,
 /// alpha 1 where it is radiance and 0 where it is display-linear, the background included.
-std::vector<graph::SlotTemplate> slots(gpu::DeviceClass);
+std::vector<graph::SlotTemplate> slots();
 inline constexpr std::uint32_t kSlots = 4, kColor = 2;
 /// The pass that draws it, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass);

@@ -59,6 +59,17 @@ TEST_P(RasterOutputs, ItHoldsLessAndDrawsTheSameTriangles) {
   EXPECT_EQ(form.view_resolve_pixels, 0u);
 }
 
+// A tile GPU may have to end the raster part-way and load its targets again, however little of them is stored.
+TEST(RasterOutputsRegistry, EveryTargetHasMemory) {
+  for (auto cls : kClasses)
+    for (FusedOutput o : loop::kFusedOutputs) {
+      const FusedForm f = raster_output(o, cls);
+      PlanContext pc;
+      pc.device_class = cls;
+      for (const SlotTemplate& s : f.exec.plan({}, pc).slots) EXPECT_EQ(s.usage & gpu::kTexTransient, 0u) << f.id << " " << s.role;
+    }
+}
+
 // Everything the form is not made for goes the way it went without it.
 TEST_P(RasterOutputs, OtherFramesGoAsBefore) {
   const auto publish = [](const ProductRequest& r) {
