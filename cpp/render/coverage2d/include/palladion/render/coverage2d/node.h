@@ -62,8 +62,8 @@ struct ComposePush {
   uint32_t begin = 0, count = 0;
   uint32_t list = 0, values = 0, empties = 0, flats = 0, edged = 0;
   uint32_t points = 0, columns = 0, base = 0;
-  uint64_t ids = 0;
   uint32_t ends = 0, pad = 0;
+  uint64_t ids = 0;
 };
 static_assert(sizeof(ComposePush) == 112);
 

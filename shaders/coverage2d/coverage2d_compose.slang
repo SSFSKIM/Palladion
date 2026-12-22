@@ -31,8 +31,8 @@ struct Compose {
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing
-    DescriptorHandle<WTexture2D<uint>> ids;
     uint ends;       // the groups' ends' first word in `paints`; the top bit: write ids (coverage2d_levels.slang)
+    DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
 
