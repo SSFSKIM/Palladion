@@ -1549,6 +1549,8 @@ void World::execPool(Core& core, const Effect& e) {
         post(d);
         break;
       }
+      if (e.lastAsk) ++witness_.lastAsks;
+      else notLastAsks.insert(e.att);
       const PositionPlan& pp = positionPlan(e.job, e.pos);
       Inst inst;
       ProductWalk state;
@@ -1655,7 +1657,7 @@ void World::execPool(Core& core, const Effect& e) {
           post(d);
           break;
         }
-        UnitPlan fp = pp.frame;
+        UnitPlan fp = e.lastAsk && pp.least ? *pp.least : pp.frame;
         if (e.flag || e.value >= fp.demand) {
           if (fp.overflow) fp.bytes = std::max(fp.bytes, fp.demand);
           fp.overflow = fp.overflow && !(e.flag || e.value >= fp.demand);
@@ -3972,6 +3974,10 @@ std::string World::deviceFinality(const Core& core, const JobPlan& jp) const {
     if (r.published && core.jobOf(r.maker) != j &&
         why.find("range " + std::to_string(id) + " of job " + std::to_string(core.jobOf(r.maker))) == std::string::npos)
       return "device finality: missing owner of published ranges: " + why;
+  AttemptId last = 0;
+  for (const auto& [id, a] : core.attemptRecords())
+    if (a.job == j && a.pos == failed) last = std::max(last, id);
+  if (notLastAsks.contains(last)) return "device finality: the engine was not told that its refusal ends the job";
   return {};
 }
 

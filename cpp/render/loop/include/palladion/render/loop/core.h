@@ -245,6 +245,8 @@ enum class Mutation : std::uint8_t {
   RangeBesideFrames,         // no frame is revoked for a range the device refused                          -> return
   TurnWithoutRange,          // the winner's turn begins on a range only another attempt may stage           -> progress
   LaterRangeTakesTurn,       // ... or on a range behind the one its walk stands at                          -> progress
+  LastAskUnsaid,             // the engine is not told that a refusal of this attempt ends its job            -> progress
+  ViewsByNumber,             // the composite steps down to fewer views whatever they need (engine)          -> the trace
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
   HoldOutlivesWinner,        // a hold stands after its winner ended or was displaced                        -> hold
   HeldClaimKept,             // a held producer keeps its claim, and the winner waits on it                  -> progress
@@ -607,7 +609,7 @@ struct Effect {
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
     Describe,     // job, stream, pos
-    Instantiate,  // att, req; flag = cold (demands first)
+    Instantiate,  // att, req; flag = cold (demands first); lastAsk
     Retry,        // att, req
     Prepare,      // att, req, unit
     Record,       // att, req, unit
@@ -635,6 +637,9 @@ struct Effect {
   // Reservation::noLoan, #455). Set for a unit unwound because a sibling was refused, until its position records a
   // round: replayed first, a unit that borrowed the chunk its sibling's room needs would borrow it again.
   bool noLoan = false;
+  // Instantiate: memory was refused to an earlier attempt of the position with nothing left to come back, so a refusal of
+  // this one ends its job by name. The engine makes it with the implementations that need the least.
+  bool lastAsk = false;
   // Prepare and Record: Yield on first entry, Wait only on the winner's same-frame placement retry.
   bool waitOnRefusal = false;
   bool productPressure = false;  // Reclaim: evict store-only generations even before a placement can be asked
@@ -1039,6 +1044,7 @@ class Core {
     Phase phase = Phase::Candidate;
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
+    bool lastAsk = false;         // Effect::lastAsk: only a refusal of such an attempt ends its job by name
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
     // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
     // pending request kept), never resolving again for nothing.
@@ -1103,7 +1109,9 @@ class Core {
     // the position commits. Not noLoanUnits, which a recorded round clears: the hook that asks runs after that.
     std::set<std::uint64_t> holdNoLoan;
     bool exactReplay = false;  // fresh Device replay, including any newly required producer
-    bool judged = false;  // a Device refusal of it was judged once: what it asks since is the fresh ask of the verdict
+    // Memory was refused to it with nothing left to come back: its next attempt is its last ask (Effect::lastAsk). Until a
+    // round of it is recorded.
+    bool lastAsk = false;
   };
   struct Stream {
     JobId job = 0;
@@ -1313,6 +1321,7 @@ class Core {
   bool coldWithoutLoans(const Attempt&) const;
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
   void instanceFinal(Attempt&, const Unit&, const std::string&);
+  bool askOnceMore(Attempt& a);  // unwinds it, unless a refusal of it is final (Position::lastAsk); whether it did
   void placementFinal(Attempt& a, const std::string& text);
   Req deviceWait() const;
   const Unit* deviceUnit() const;  // the winner's unit whose placement or admission waits on a Device ticket
