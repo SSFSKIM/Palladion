@@ -6,7 +6,7 @@
 - a shot that stands twice is drawn once; shots in another order, and one that is cut elsewhere, encode nothing that the
   store has; an edited shot leaves the others alone;
 - two workers' chunks join to the same video;
-- one shot that the frame loop does not draw goes to the present renderer, and the video still joins (where the loop is
+- one shot that the frame loop refuses goes to the present renderer alone, and the video still joins (where the loop is
   the default);
 - what a film cannot be is refused by the shot's name, and no file is left.
 
@@ -107,7 +107,7 @@ def main() -> int:
         whole = film("whole", shots, [tune])
         video = scratch / "whole.mkv"
         result, listing, _ = b.master(whole, video, "--sink", "readback")
-        measured["whole"] = result
+        measured["whole"], whole_by = result, result["encode"]["renderer"]
         own = {}
         for name in packages:
             b.master(packages[name], scratch / f"{name}.mkv", "--sink", "readback")
@@ -181,13 +181,31 @@ def main() -> int:
              sum(x["frames"] for x in told) == total,
              f"two workers, cut inside a shot, made {[x['chunks'] for x in told]} chunks; their film draws nothing")
 
-        # A shot the loop refuses.
-        out_of([sys.executable, ROOT / "examples/expr_surface/scene.py", "--build", "--out", scratch / "curved"], env=env)
-        curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)
-        mixed = scratch / "mixed.mp4"
-        p = subprocess.run(b.command(film("mixed", [quiet, curved, dense]), mixed), env=env, capture_output=True, text=True)
-        drawn = [s["renderer"] for s in json.loads(Path(f"{mixed}.json").read_text())["shots"]] if p.returncode == 0 else p.stderr[-600:]
-        hold(p.returncode == 0 and len(frame_md5(mixed)) == 390 + 60 + 450, f"a shot of formulas between two others: drawn by {drawn}")
+        # A daemon whose loop has room for a frame of shapes and not for one of a lit surface: that shot alone goes to the
+        # present renderer, and its chunks join with the loop's.
+        if whole_by == "loop" and "PALLADION_FRAME_PATH" not in os.environ:
+            out_of([sys.executable, ROOT / "examples/expr_surface/scene.py", "--build", "--out", scratch / "curved"], env=env)
+            curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)
+            path, mixed, tried = film("mixed", [quiet, curved, dense]), scratch / "mixed.mp4", []
+            tight = env | {"PALLADION_RUNTIME_DIR": str(runtime / "tight"), "PALLADION_CACHE_DIR": str(scratch / "tight")}
+            (runtime / "tight").mkdir(mode=0o700)
+            for mb in (8, 12, 16, 20, 24, 28, 32, 40, 48, 64, 96):
+                shutil.rmtree(scratch / "tight", ignore_errors=True)
+                tight["PALLADION_LOOP_FRAMES_MB"] = str(mb)
+                try:
+                    _, theirs, _ = b.master(path, mixed, size="1280x720", env=tight)
+                finally:
+                    subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
+                drawn = [s["renderer"] for s in theirs["shots"]]
+                tried.append((mb, drawn))
+                if drawn == ["loop", "present", "loop"]:
+                    break
+            parts = [next((scratch / "tight/chunks" / c["render_epoch"][:16] / c["key"]).glob("stream.*")) for c in theirs["chunks"]]
+            hold(drawn == ["loop", "present", "loop"] and theirs["shots"][1]["loop_refused"] and
+                 len({c["render_epoch"] for c in theirs["chunks"]}) == 2 and
+                 frame_md5(mixed) == [h for f in parts for h in frame_md5(f)],
+                 f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn}, and the video is its chunks"
+                 + ("" if drawn[1] != drawn[0] else f" {tried}"))
 
         # What a film cannot be.
         def refused(name: str, says: list[str], shots: list[dict], music: list[dict] = (), **more) -> None:
