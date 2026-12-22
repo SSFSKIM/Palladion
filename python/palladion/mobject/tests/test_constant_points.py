@@ -108,3 +108,29 @@ def test_the_read_is_an_expression_of_the_world_transform() -> None:
     leaves = {(leaf.owner.channel, leaf.owner.component) for c in start if isinstance(c, X.Expr)
               for leaf in X.leaves(c) if leaf.op == Op.Read}
     assert leaves and all(ch == "world" for ch, _ in leaves)
+
+
+def test_temporary_instrumentation_cannot_choose_the_live_read_implementations():
+    # A fresh interpreter guarantees the wrapper is present on the very
+    # first use of get_end. A second use happens after it is removed.
+    import subprocess
+    import sys
+
+    program = """
+import palladion as P
+from palladion.geometry.arc import TipableVMobject
+
+line = P.Line()
+real = TipableVMobject.get_end
+TipableVMobject.get_end = lambda self: real(self)
+try:
+    line.live.get_end()
+except NotImplementedError:
+    pass
+else:
+    raise AssertionError('the wrapper was treated as a proved SDK read')
+finally:
+    TipableVMobject.get_end = real
+assert isinstance(line.live.get_end()[0], P.expr.Expr)
+"""
+    subprocess.run([sys.executable, "-c", program], check=True)

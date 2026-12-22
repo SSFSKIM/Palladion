@@ -310,9 +310,12 @@ TEST(TypesetCall, ARewriteReplacesOnlyItsNodeAndRefusesWhatTheStageRefuses) {
   EXPECT_NE(et::messages(twice).find("twice"), std::string::npos) << et::messages(twice);
   EXPECT_EQ(results(), after) << "a refused batch changes no result";
   ir::Diagnostics late;
-  const std::vector<detail::TypesetRewrite> then_bad{good, {items_node, ib.r, &bad, ia->size}};
+  const auto ink = b->glyph_ink;
+  const std::vector<detail::TypesetRewrite> then_bad{
+      {items_node, ib.r, &ib.r->results[0].content, 2 * ia->size}, {1, ib.r, &bad, ia->size}};
   EXPECT_FALSE(detail::rewrite_typeset_results(*b, then_bad, late));
-  EXPECT_NE(et::messages(late).find("node " + std::to_string(items_node)), std::string::npos) << et::messages(late);
+  EXPECT_NE(et::messages(late).find("node 1"), std::string::npos) << et::messages(late);
+  EXPECT_EQ(b->glyph_ink, ink) << "a refused batch leaves layout measuring the original setting";
   EXPECT_EQ(results(), after) << "a refused batch changes no result";
 }
 
