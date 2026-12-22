@@ -1,5 +1,7 @@
 #include "palladion/render/delegate/frame_cache.h"
 
+#include "palladion/render/delegate/frame_bound.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -8,6 +10,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -67,6 +70,9 @@ bool read_bounded(const std::filesystem::path& path, std::size_t min, std::size_
     if (n <= 0) return false;
     got += std::size_t(n);
   }
+  // When it was last served, for the cache's bound (frame_bound.h): through the open file, so one unlinked meanwhile is
+  // served all the same, and once an hour, so a warm run does not write an inode for every frame. Failing is harmless.
+  if (std::time(nullptr) - st.st_mtime > 3600) (void)::futimens(f.fd, nullptr);
   return true;
 }
 
@@ -432,12 +438,16 @@ void EntryWriter::publish_ready() {
     }
     if (slot.state == State::Failed) continue;  // counted when it failed; the next one still may go
     std::string error;
+    std::error_code gone;
+    const std::uint64_t bytes = std::filesystem::file_size(slot.staged, gone);
     const bool ok = cache_.publish(slot.key, slot.staged, &error);
     std::lock_guard<std::mutex> l(m_);
-    if (ok)
+    if (ok) {
       ++counts_.published;
-    else
+      frame_cache_grew(cache_.dir().parent_path(), gone ? 0 : bytes);
+    } else {
       fail_locked(error);
+    }
   }
 }
 

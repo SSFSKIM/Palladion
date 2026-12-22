@@ -1002,6 +1002,25 @@ table NarrationClip {
   cue_grade:bool (id: 6);
 }
 
+/// One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
+/// node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
+/// points, resolved before the package: a file without tags has what was measured in their place, so 2
+/// (unspecified) is refused. Its frames are evenly spaced, unrotated, of square pixels; a file that is
+/// not is refused where it is bound.
+table ClipFile {
+  blob:uint (id: 0);          // an index into ScenePackage.blobs
+  frames:long (id: 1);        // > 0
+  rate:Rational (id: 2);      // frames a second, both terms > 0
+  width:uint (id: 3);         // of the picture, > 0
+  height:uint (id: 4);
+  primaries:ubyte (id: 5);
+  transfer:ubyte (id: 6);
+  matrix:ubyte (id: 7);
+  chroma_location:ubyte (id: 8);  // chroma_sample_loc_type
+  full_range:bool (id: 9);
+  sound:bool (id: 10);        // it has a sound track, which the mix plays from the slot's start
+}
+
 /// A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
 /// `video`). `interval` is a Leaf under Timing.root whose min, preferred and max are
 /// `duration` rounded up to the frame grid, declared whether or not the asset is bound, so
@@ -1009,16 +1028,24 @@ table NarrationClip {
 /// (C6's id grammar), unique among the package's generated clips. A frame descriptor's
 /// `anchor` names it, and the daemon resolves the descriptor against `interval`'s solved
 /// span; so, unlike NarrationClip.key, it is inside the package hash: a job's result that
-/// resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `blob` is the bound output (an index into ScenePackage.blobs, role
-/// "generated-video"), or 0xFFFFFFFF while unbound (the build places a placeholder; C6's
-/// plates). Nothing here draws: C7's media-in places the clip from this record, extending
-/// it, not adding another. Generated clips may overlap each other and narrations (the mix
+/// resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `file` is the
+/// bound output (its blob's role "generated-video"), absent while unbound (the build places a
+/// placeholder; C6's plates). `interpolated` is the same clip at more frames a second, made ahead
+/// of the render (role "interpolated-video"): shown in `file`'s place where present, its sound
+/// never mixed. `first` and `last` are the pictures the clip's first and last frames were
+/// conditioned on (indices into ScenePackage.blobs, role "conditioning-frame"), 0xFFFFFFFF for
+/// none: with both, the clip is spread over its slot whole, never trimmed; either is what the
+/// colour match at the cut is fitted to. Nothing here draws yet: C7's media-in places the clip
+/// from this record, extending it, not adding another. Generated clips may overlap each other and narrations (the mix
 /// of their audio, if any, is C7's).
 table GeneratedClip {
   key:string (id: 0);
   interval:uint (id: 1);
   duration:long (id: 2);   // the clip's length in Flicks (> 0); whole seconds are the request's grammar (C6), not the package's
-  blob:uint = 4294967295 (id: 3);
+  file:ClipFile (id: 3);
+  interpolated:ClipFile (id: 4);
+  first:uint = 4294967295 (id: 5);
+  last:uint = 4294967295 (id: 6);
 }
 
 // ---------------------------------------------------------------- layout poses
