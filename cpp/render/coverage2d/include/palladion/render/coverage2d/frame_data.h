@@ -1,0 +1,68 @@
+// N5 G.1: the overlay node's CPU half for one frame, in the shared frame
+// context (regions::Producers::coverage). The source makes it with the
+// context, giving it the job's outline store and the stream's reuse; the
+// node builds from `sizes` and reads in its CPU work and record.
+//
+// One entry per distinct overlay step, by the step's hash, drawn from the
+// first step that has it, so the ids are the opening step's (an entity
+// enters no hash). An entry is made once, whoever asks, and kept through
+// retries: the streams' contents, or why there are none.
+#pragma once
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "palladion/ir/hash.h"
+#include "palladion/render/coverage2d/streams.h"
+
+namespace palladion::render::regions {
+class FrameContext;
+}
+
+namespace palladion::render::coverage2d {
+
+struct StepData {
+  uint32_t step = 0;  // of the description
+  // Not empty: the step could not be drawn. Nothing below is set then.
+  std::string error;
+  const CpuStep* drawn = nullptr;
+  TileLists lists;
+  bool fresh_executor = false;  // no worker's executor was at hand
+};
+
+class FrameData {
+ public:
+  // Either store may be missing: strokes are then expanded, or tiles drawn,
+  // afresh, to the same bytes.
+  static std::shared_ptr<const FrameData> make(std::shared_ptr<const scene::FrameDescription> frame,
+                                               std::shared_ptr<OutlineStore> outlines = nullptr,
+                                               std::shared_ptr<CpuReuse> reuse = nullptr);
+  ~FrameData();
+
+  // Draws the step on the first call, with this worker's executor
+  // (regions::WorkerLease) or one made for the call; every call gives the
+  // same entry. `context` must be the frame's own. Null: no such step.
+  const StepData* build(const ir::Hash& step, const regions::FrameContext& context) const;
+  // The entry if it has been built, else null.
+  const StepData* find(const ir::Hash& step) const;
+  // The finished pixels of a built step, for the member that needs no GPU
+  // coverage. Made on the first call. Null: not built, or built with an error.
+  const Overlay* finished(const ir::Hash& step) const;
+
+  size_t steps() const;
+  size_t bytes() const;  // host memory held now
+
+ private:
+  struct Slot;
+  FrameData();
+  Slot* slot(const ir::Hash& step) const;
+
+  std::shared_ptr<const scene::FrameDescription> frame_;
+  std::shared_ptr<OutlineStore> outlines_;
+  std::shared_ptr<CpuReuse> reuse_;
+  mutable std::once_flag once_;
+  mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
+  std::vector<std::unique_ptr<Slot>> slots_;
+};
+
+}  // namespace palladion::render::coverage2d

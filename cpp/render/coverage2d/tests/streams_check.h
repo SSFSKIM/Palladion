@@ -1,0 +1,138 @@
+// The node's streams of one step against a plain walk of the step: every
+// tile in its list, once; flat values against the finished pixels; work
+// counted pixel by pixel on the expanded records.
+#pragma once
+#include <bit>
+#include <cstring>
+#include <stdexcept>
+
+#include "palladion/render/coverage2d/streams.h"
+#include "palladion/render/tier0/fixed.h"
+
+namespace palladion::render::coverage2d::testing {
+
+inline void hold(bool ok, const char* what) {
+  if (!ok) throw std::runtime_error(what);
+}
+
+struct PlainWork {
+  TileWork edged, complex;
+  bool any_edged = false, any_complex = false;
+};
+
+inline PlainWork plain_work(Record record) {
+  PlainWork out;
+  const auto r = canonical(record);
+  const uint32_t n = r[0];
+  const uint32_t* bits = r[1] ? r.data() + 2 : nullptr;
+  const uint32_t* entry = r.data() + (bits ? 10 : 2);
+  const uint32_t* read = entry + n;
+  uint32_t simple[256] = {}, masks[256] = {}, complex = 0;
+  const auto cx = [&](int q) { return bits && ((bits[q / 32] >> (q % 32)) & 1); };
+  for (int q = 0; q < 256; ++q) complex += cx(q);
+  for (uint32_t e = 0; e < n; ++e) {
+    if (!(entry[e] >> 31)) continue;
+    out.any_edged = true;
+    const uint32_t* rows = read;
+    read += 16;
+    for (int q = 0; q < 256; ++q)
+      if ((rows[q / 16] >> (16 + q % 16)) & 1) cx(q) ? (masks[q] += 2, read += 2) : (++simple[q], ++read);
+  }
+  out.any_complex = complex != 0;
+  out.edged.entries = out.complex.entries = n;
+  for (int q = 0; q < 256; ++q) {
+    out.edged.payload += simple[q], out.edged.pixel_payload = std::max(out.edged.pixel_payload, simple[q]);
+    out.complex.payload += masks[q], out.complex.pixel_payload = std::max(out.complex.pixel_payload, masks[q]);
+  }
+  out.complex.batches = (complex + 31) / 32;
+  out.complex.batch_entries = out.complex.batches * n;
+  return out;
+}
+
+struct Seen {
+  size_t empty = 0, flat = 0, values = 0, edged = 0, complex = 0;
+};
+
+inline Seen check_streams(const CpuStep& step) {
+  const auto lists = tile_lists(step);
+  const auto n = stream_bytes(lists, step);
+  // One spare word each, which must stay as it was.
+  std::vector<uint32_t> tiles(n.tiles / 4 + 1, 0xdeadbeef), words(n.words / 4 + 1, 0xdeadbeef), paints(n.paints / 4 + 1, 0xdeadbeef);
+  write_streams(lists, step, std::as_writable_bytes(std::span(tiles)), std::as_writable_bytes(std::span(words)),
+                std::as_writable_bytes(std::span(paints)));
+  hold(tiles.back() == 0xdeadbeef && words.back() == 0xdeadbeef && paints.back() == 0xdeadbeef, "written past the end");
+  const auto v = step.view();
+  hold(std::ranges::equal(std::span(words).first(words.size() - 1), v.words), "words differ");
+  const auto draws = step.paints();
+  for (size_t i = 0; i < draws.size(); ++i) {
+    const uint32_t* p = paints.data() + 6 * i;
+    for (size_t k = 0; k < 4; ++k) hold(p[k] == uint32_t(tier0::to_fixed(draws[i].color[k])), "a paint's colour differs");
+    hold(std::bit_cast<float>(p[4]) == 1.f - draws[i].color[3] && p[5] == draws[i].entity, "a paint differs");
+    hold((p[3] == 1u << 24) == (draws[i].color[3] == 1), "a paint's opacity differs");
+  }
+
+  const Overlay pixels = step.finish();
+  const auto every = [&](uint32_t tile, const Y5& y5, uint32_t entity) {
+    const int x0 = int(tile % lists.tiles_x) * kTile, y0 = int(tile / lists.tiles_x) * kTile;
+    for (int y = y0; y < std::min(y0 + kTile, v.height); ++y)
+      for (int x = x0; x < std::min(x0 + kTile, v.width); ++x) {
+        const size_t at = size_t(y) * size_t(v.width) + size_t(x);
+        if (pixels.pixels[at] != y5 || pixels.entity[at] != entity) return false;
+      }
+    return true;
+  };
+  hold(lists.width == uint32_t(v.width) && lists.height == uint32_t(v.height) && lists.tiles_x == uint32_t(v.width + 15) / 16,
+       "a list's extent differs");
+  std::vector<uint8_t> listed(v.index.size());
+  uint32_t end = 0;
+  const auto part = [&](const TileList& list, uint32_t each) {
+    hold(list.first == end, "the lists leave a gap");
+    end += list.count * each;
+    return std::span<const uint32_t>(tiles).subspan(list.first, size_t(list.count) * each);
+  };
+  const auto take = [&](std::span<const uint32_t> list, size_t i, size_t each) {
+    const uint32_t tile = list[i * each];
+    hold(tile < listed.size() && !listed[tile] && (i == 0 || list[(i - 1) * each] < tile), "a tile listed twice, or out of order");
+    listed[tile] = 1;
+    return tile;
+  };
+  const auto empty = part(lists.empty, 1), flat = part(lists.flat, 2), values = part(lists.values, 5),
+             edged = part(lists.edged, 2), complex = part(lists.complex, 2);
+  hold(size_t(end) + 1 == tiles.size(), "the lists do not fill the stream");
+  for (size_t i = 0; i < lists.empty.count; ++i) {
+    const uint32_t t = take(empty, i, 1);
+    hold(v.tile(t).empty() && every(t, Y5{}, 0), "a tile with a record listed as empty");
+  }
+  for (size_t i = 0; i < lists.flat.count; ++i) {
+    const uint32_t t = take(flat, i, 2), at = flat[i * 2 + 1];
+    hold(at < lists.values.count, "a flat value out of range");
+    FlatValue value;
+    std::memcpy(&value, values.data() + at * 5, sizeof value);
+    hold(!v.tile(t).empty() && !plain_work(v.tile(t)).any_edged && every(t, value.y5, value.entity), "a flat tile's value differs");
+  }
+  ListWork simple, mask;
+  const auto add = [](ListWork& sum, const TileWork& t) {
+    sum.entries += t.entries, sum.payload += t.payload, sum.batches += t.batches, sum.batch_entries += t.batch_entries;
+    const auto most = [](uint32_t& a, uint32_t b) { a = std::max(a, b); };
+    most(sum.worst.entries, t.entries), most(sum.worst.payload, t.payload), most(sum.worst.pixel_payload, t.pixel_payload);
+    most(sum.worst.batches, t.batches), most(sum.worst.batch_entries, t.batch_entries);
+  };
+  size_t c = 0;
+  for (size_t i = 0; i < lists.edged.count; ++i) {
+    const uint32_t t = take(edged, i, 2);
+    const auto w = plain_work(v.tile(t));
+    hold(w.any_edged && edged[i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
+    hold(edged_work(step, t) == w.edged && complex_work(step, t) == w.complex, "a tile's work differs");
+    add(simple, w.edged);
+    if (!w.any_complex) continue;
+    hold(c < lists.complex.count && complex[c * 2] == t && complex[c * 2 + 1] == v.index[t].offset, "a complex tile is missing");
+    add(mask, w.complex);
+    ++c;
+  }
+  hold(c == lists.complex.count, "a tile listed as complex without a complex pixel");
+  hold(std::ranges::all_of(listed, [](uint8_t x) { return x != 0; }), "a tile in no list");
+  hold(simple == lists.edged_work && mask == lists.complex_work, "a list's work differs");
+  return {lists.empty.count, lists.flat.count, lists.values.count, lists.edged.count, lists.complex.count};
+}
+
+}  // namespace palladion::render::coverage2d::testing

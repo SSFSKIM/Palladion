@@ -4,7 +4,8 @@
 //   copy   reuse as shipped, against drawing without keys; CPU time of both
 //   evict  the kept step is dropped before every fifth frame, which then
 //          copies nothing (certain only with one worker)
-//   check  every reused tile is drawn as well and compared
+//   check  every reused tile is drawn as well and compared; and the node's
+//          streams of the frame are held to a plain walk of its records
 // The time is a thread's own CPU time, for direction and not as a result.
 #include <atomic>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/scene/frame_program.h"
+#include "streams_check.h"
 
 namespace {
 using namespace palladion;
@@ -31,7 +33,7 @@ uint64_t cpu_ns() {
 }
 
 struct Sum {
-  uint64_t with = 0, without = 0, bytes = 0, most = 0, tiles = 0, copied = 0, held = 0;
+  uint64_t with = 0, without = 0, bytes = 0, most = 0, tiles = 0, copied = 0, held = 0, lists = 0;
 };
 
 void measure(const std::string& file, const std::string& mode, int w, int h, int workers) {
@@ -84,6 +86,10 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
             return p.offset == q.offset && p.length == q.length && (!y.keyed() || p.key == q.key);
           }), "reuse changed the directory");
           require(!evict || workers > 1 || x.reused() == 0, "a dropped step was used");
+          const auto began = cpu_ns();
+          const auto lists = tile_lists(x);
+          sum.lists += cpu_ns() - began;
+          if (mode == "check") testing::check_streams(x);
           const auto n = x.bytes();
           const uint64_t bytes = n.index + n.words + n.paint;
           sum.bytes += bytes, sum.most = std::max(sum.most, bytes), sum.copied += x.reused(), sum.held += x.reused_draws();
@@ -98,11 +104,11 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   for (const auto& e : errors) require(e.empty(), e.c_str());
   Sum all;
   for (const auto& s : sums)
-    all.with += s.with, all.without += s.without, all.bytes += s.bytes, all.most = std::max(all.most, s.most), all.tiles += s.tiles, all.copied += s.copied, all.held += s.held;
+    all.with += s.with, all.without += s.without, all.bytes += s.bytes, all.most = std::max(all.most, s.most), all.tiles += s.tiles, all.copied += s.copied, all.held += s.held, all.lists += s.lists;
   require(changed.size() < 2 || all.copied > 0, "nothing was reused");
   std::cout << "scene=" << file << " mode=" << mode << " height=" << h << " workers=" << workers << " changed_frames=" << changed.size()
             << " tiles=" << all.tiles << " copied=" << all.copied << " held_draws=" << all.held << " kept_bytes=" << reuse->bytes() << " with_ns=" << all.with / changed.size()
-            << " without_ns=" << all.without / changed.size() << " mean_bytes=" << all.bytes / changed.size()
+            << " without_ns=" << all.without / changed.size() << " lists_ns=" << all.lists / changed.size() << " mean_bytes=" << all.bytes / changed.size()
             << " most_bytes=" << all.most << " same_bytes=1" << std::endl;
 }
 }  // namespace

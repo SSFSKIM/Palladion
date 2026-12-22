@@ -862,6 +862,21 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
   }
 }
 
+FlatValue composite_solids(Record entries, std::span<const Paint> paints) {
+  C4 c{}, fixed;
+  float t[4] = {1, 1, 1, 1};
+  uint32_t entity = 0;
+  for (const uint32_t e : entries) {
+    if (e & kEdged || (e & kIndexMask) >= paints.size()) throw std::invalid_argument("coverage2d: not a solid");
+    const auto& paint = paints[e & kIndexMask];
+    for (int k = 0; k < 4; ++k) fixed[k] = t0::to_fixed(paint.color[k]);
+    c = over(c, fixed);
+    for (float& a : t) a *= 1.f - paint.color[3];
+    entity = paint.entity;
+  }
+  return {pack(c, t), entity};
+}
+
 // Walk expanded rows, not geometry. This also checks that a stored
 // record is sufficient: no flatten, winding, cut or classification here.
 Overlay replay(Coverage coverage, std::span<const Paint> paints) {
