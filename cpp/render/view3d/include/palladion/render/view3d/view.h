@@ -8,22 +8,28 @@ namespace palladion::render::view3d {
 
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
-// The recording borrows no worker scratch, device address or cache entry.
+// The recording borrows no worker scratch or device address.
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
             const ResourceFn&, loop::ResidentStore&);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;
-  // Draw i's mesh; for a surface given as a formula, one with no entry.
-  const ResidentMesh& mesh(std::size_t i) const { return meshes_.at(i); }
+  // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
+  // another order or number read the same set. Null: it reads none.
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
+  struct Mesh : PackedMesh {
+    std::uint32_t place;  // in residents()
+  };
+  const Mesh& mesh(std::size_t draw) const { return meshes_.at(draw); }  // not for a surface given as a formula
   std::uint32_t index_count(std::uint32_t draw) const {
     const auto* s = view3d.surface(draw);
     return s ? s->indices() : mesh(draw).index_count;
   }
 
  private:
-  std::vector<ResidentMesh> meshes_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
+  std::vector<Mesh> meshes_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.
@@ -44,12 +50,10 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
-// How a list of 9 to 32 links is ordered: its four samples one after another,
-// or all four at once. The bytes are the same. The list member that carries the
-// group's own name uses the device's sort.
+// How lists of 9 to 32 links are ordered: a list to a group and its four samples one after another (tail.slang), or four
+// lists to a group, each sorted once for the samples that see one order (tail_fours.slang). The bytes are the same. The
+// list member that carries the group's own name uses the device's sort. The second is not yet timed on Apple.
 enum class TailSort { Serial, Parallel };
-// Timed on the L4: all four at once takes 22 to 31% off whole 4K frames of
-// W-3d (#641). Not yet timed on Apple.
 inline TailSort device_tail_sort(gpu::DeviceClass cls) {
   return cls == gpu::DeviceClass::VulkanCore ? TailSort::Parallel : TailSort::Serial;
 }

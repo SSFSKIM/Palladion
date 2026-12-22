@@ -139,8 +139,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return result;
   }
   const auto frame = runs_[pos].first;
+  result->name = "scene frame " + std::to_string(frame);
   auto refuse = [&](const std::string& why) {
-    result->refusal = "scene frame " + std::to_string(frame) + ": " + why;
+    result->refusal = result->name + ": " + why;
     return result;
   };
   if (frame < 0 || frame >= workers_->scene->duration()) return refuse("outside package duration");
@@ -163,6 +164,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refuse(why);
   }
   auto shaped = plans_.get(*built.graph, *preset_, *registry_);
+  result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
   regions::ResourceFn resources = resources_of(workers_->scene);
@@ -182,18 +184,22 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }
+    if (data.view) result->residents = data.view->residents();
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                    std::move(data), bounds, true);
   } catch (const std::exception& e) {
-    // acquire_mesh names the content. Add its package draw(s) to the
+    // The mesh's loader names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
     std::string why = e.what();
     const auto& draws = description->scene3->draws;
     for (std::size_t i = 0; i < draws.size(); ++i)
       if (draws[i].kind == scene::Draw3::Kind::Mesh && why.contains(draws[i].mesh.hex()))
         why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draws[i].entity) + ")";
+    // What the frame holds is refused by the first two and by std::runtime_error.
+    result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
+                    !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   }
   try {

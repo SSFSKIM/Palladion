@@ -1,6 +1,6 @@
-"""C12's `loop-check`: `palladion master` and the picture commands drawn by the frame loop (PALLADION_FRAME_PATH=loop), on a
-package of shapes, one of meshes, one of both, and two with a surface given as a formula, which the `master` presets draw with
-code of each package's own.
+"""C12's `loop-check`: `palladion master` and the picture commands drawn by the frame loop (PALLADION_FRAME_PATH=loop, and with
+today's 2D function, PALLADION_2D=tier0, unless it says otherwise), on a package of shapes, one of meshes, one of both, and two
+with a surface given as a formula, which the `master` presets draw with code of each package's own.
 
 - the lossless video's frames are the bytes the loop's own program draws (pld-source-runs); a second request in a row,
   its chunks thrown away, gives them again from the same daemon;
@@ -10,16 +10,24 @@ code of each package's own.
   `render` a name of its first file; `keys` gives the keys the video's listing has;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
 - there too, `--bits 10` finishes a video of 10-bit samples that shows the same frames, with chunks of its own;
-- the same packages with N5's 2D function (PALLADION_2D=coverage2d), from the same daemon: nearly the same frames, under
+- the same packages with N5's 2D function, the loop's own choice, from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
+- requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
+- a 4K video of N5's is encoded in strips (NVENC): most of its pictures, each close to the lossless one, also after one of
+  its chunks is made again by itself;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
 - the next daemon finds the last one's pipelines in the cache directory, and a file of them cut short costs it a compile;
+- a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
 - motion blur: the frames of the loop's own program at the steps and the angle that are drawn, other chunks for another
   shutter and the same for the same one however it was asked for, and the picture of no blur wherever nothing moves;
-- beside it a daemon of the present renderer, from the same binaries and in the same directory: its own process, and
-  its frames differ from the loop's by little (`--alone` leaves that out, on a host where it has no device).
+- beside it the daemon of the present renderer (PALLADION_FRAME_PATH=present), from the same binaries and in the same
+  directory: its own process, and its frames differ from the loop's by little (`--alone` leaves out this and the next, on
+  a host where that renderer has no device);
+- with neither variable set, in that same daemon: the loop draws, with N5's 2D function and beside the present renderer's
+  other commands. What it refuses (a preset, a frame that never fits its memory) the present renderer draws whole, and
+  the reply, standard error and the daemon's log say so; what fails still fails.
 
     python3 cpp/media/tests/loop_check.py --out DIR [--size 640x360] [--alone]
 
@@ -42,7 +50,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from chunk_check import Bench
+from chunk_check import Bench, frame_md5
 from master_check import BIN, ROOT, out_of, tool
 
 SOLID = '''
@@ -99,6 +107,17 @@ if __name__ == "__main__":
 '''
 
 
+def slices(stream: bytes) -> list[int]:
+    """How many slices each picture of an HEVC stream in Annex B has."""
+    out: list[int] = []
+    for m in re.finditer(b"\0\0\1", stream):
+        if stream[m.end()] >> 1 & 63 < 32:  # a picture's; its third byte opens with first_slice_segment_in_pic_flag
+            if stream[m.end() + 2] >> 7:
+                out.append(0)
+            out[-1] += 1
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, type=Path)
@@ -110,8 +129,9 @@ def main() -> int:
     scratch = Path(tempfile.mkdtemp(prefix="pld-loop-"))
     runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
     env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(scratch / "cache"),
-           "PALLADION_DAEMON": str(BIN / "palladiond"), "PALLADION_FRAME_PATH": "loop"}
-    present = {k: v for k, v in env.items() if k != "PALLADION_FRAME_PATH"}
+           "PALLADION_DAEMON": str(BIN / "palladiond"), "PALLADION_FRAME_PATH": "loop", "PALLADION_2D": "tier0"}
+    unset = {k: v for k, v in env.items() if k not in ("PALLADION_FRAME_PATH", "PALLADION_2D")}
+    present = {**unset, "PALLADION_FRAME_PATH": "present"}
     b = Bench(scratch, env, "preview", a.size)
     failed: list[str] = []
     its_own: list[dict] = []
@@ -216,7 +236,8 @@ def main() -> int:
                  "neighbour's")
             measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
             listing = json.loads(Path(f"{finished}.json").read_text())
-            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"][:1]),
+            starts = listing["chunks"]  # two encoders, where the card has two engines: one cut more
+            hold(encode["jobs"] == 1 and encode["rendered"] in {rows(listing, [starts[0], c]) for c in starts},
                  f"{name}: {encode['rendered']} drawn for the finished video: one for each row, over the cuts too")
 
             deep = scratch / f"{name}-ten.mp4"
@@ -245,12 +266,14 @@ def main() -> int:
             rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
             hold(rms < 0.1 and (name != "meshes" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
                  f"preview's, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
-        n5 = {**env, "PALLADION_2D": "coverage2d"}
+        n5 = {k: v for k, v in env.items() if k != "PALLADION_2D"}
+        with_n5: dict[str, np.ndarray] = {}
         for name in ("shapes", "both", "curved"):
             before, video = pid(env), scratch / f"{name}-n5.mkv"
             _, ours, _ = b.master(packages[name], video, "--sink", "readback")  # its chunks are in the store from here on
             result, listing, _ = Bench(scratch, n5, "preview", a.size).master(packages[name], video, "--sink", "readback")
-            by = np.abs(pixels(video).astype(np.int16) - drawn[name])
+            with_n5[name] = pixels(video)
+            by = np.abs(with_n5[name].astype(np.int16) - drawn[name])
             rms, own = float(np.sqrt(np.mean(by.astype(np.float32) ** 2))), {f["render_key"] for f in listing["frames"]}
             hold(rms < 1 and (name == "curved" or 0 < by.max() < 32), f"{name}: the 2D function coverage2d's frames are "
                  f"{rms:.3f} rms away, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
@@ -263,9 +286,32 @@ def main() -> int:
             png = scratch / f"{name}-n5.png"
             p = run("frame", packages[name], "--preset", "preview", "--size", a.size, "--frame", 60, "--png", png, env=n5)
             hold(p.returncode == 0 and np.array_equal(picture(png), its), f"{name}: `frame` draws with it too {p.stderr.strip()[-200:]}")
+        if encoder and sys.platform != "darwin":
+            tall, tight, loose = dict(size="3840x2160", env=n5), scratch / "tall.mp4", scratch / "tall.mkv"
+            b.master(packages["shapes"], loose, "--sink", "readback", **tall)
+            shown = []
+            for again, bits in ((False, 8), (True, 8), (False, 10)):
+                result, listing, _ = b.master(packages["shapes"], tight, "--bits", bits, **tall)
+                files, table = b.files(listing), scratch / "tall.txt"
+                counts = [n for f in files for n in slices(f.read_bytes())]
+                out_of([tool("ffmpeg"), "-v", "error", "-i", tight, "-i", loose, "-lavfi",
+                        # By their number: the two files round a frame's time differently.
+                        "[0:v]settb=1/60,setpts=N[a];[1:v]settb=1/60,setpts=N,scale=out_color_matrix=bt709:out_range=tv,"
+                        f"format={'yuv420p10le' if bits == 10 else 'yuv420p'}[b];[a][b]psnr=stats_file=" + str(table),
+                        "-f", "null", "-"])
+                near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
+                shown.append(frame_md5(tight))
+                last = listing["chunks"][-1]
+                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and counts.count(8) > len(counts) // 2 and
+                     min(near) > 40 and result["encode"]["kept"] == (last["first"] if again else 0) and
+                     (not again or shown[0][:last["first"]] == shown[1][:last["first"]]),
+                     f"at 4K, {bits} bits, {counts.count(8)} of {len(counts)} pictures are made of strips, in {len(files)} chunks, "
+                     f"{result['encode']['kept']} frames of them kept: {min(near):.1f} dB at least")
+                shutil.rmtree(files[-1].parent)
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
                                   (n5, "shared", "preset shared"),  # which the loop has no 3D view for either
-                                  ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function")):
+                                  ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function"),
+                                  ({**unset, "PALLADION_2D": "coverage2d"}, "shared", "preset shared")):
             p = run("master", packages["shapes"], "--preset", preset, "--size", a.size, "--sink", "readback", "--out",
                     scratch / "no.mkv", env=its)
             hold(p.returncode == 1 and says in p.stderr and not (scratch / "no.mkv").exists(),
@@ -304,6 +350,33 @@ def main() -> int:
         p = run("frame", packages["both"], "--preset", "preview", "--size", "854x480", "--frame", 60, "--png", odd)
         hold(p.returncode == 0 and picture(odd).shape == (480, 854, 4),
              f"a picture of a size no video has {p.stderr.strip()[-200:]}")
+        # The daemon keeps its engine, with the meshes, the products and the buffer sizes of what came before.
+        other = scene("edited", SOLID + BOTH.replace("a box, moved", "a box, edited") + RUN)
+        asked = [(command, of, size) for command, of, size in
+                 (("frame", packages["both"], a.size), ("frame", other, a.size), ("sheet", packages["shapes"], a.size),
+                  ("frame", packages["bowl"], "854x480"), ("master", other, a.size), ("sheet", other, "320x180"))]
+
+        def answer(k: int, its: dict) -> bytes:
+            command, of, size = asked[k]
+            out = scratch / f"answer.{'mkv' if command == 'master' else 'png'}"
+            where = {"frame": ("--no-cache", "--frame", 60, "--png"), "sheet": ("--no-cache", "--out"),
+                     "master": ("--sink", "readback", "--no-cache", "--out")}[command]
+            p = run(command, of, "--preset", "preview", "--size", size, *where, out, env=its)
+            if p.returncode:
+                hold(False, f"{command} {of.name}: {p.stderr.strip()[-300:]}")
+                return b""
+            return (pixels(out) if command == "master" else picture(out)).tobytes()
+
+        new = []
+        for k in range(len(asked)):
+            its, _, _ = daemon(f"new{k}")
+            new.append(answer(k, its))
+            run("daemon", "stop", env=its)
+        before = pid(env)
+        turns = [answer(k, env) == new[k] != b"" for k in (*range(len(asked)), *reversed(range(len(asked))))]
+        hold(all(turns) and len(set(new)) == len(new) and pid(env) == before,
+             f"pictures, sheets and a video of four packages in turn, one of them edited, are a new daemon's ({turns.count(True)} of "
+             f"{len(turns)})")
         for command in (("render", packages["shapes"], "--entity", "--out", scratch / "ids"),
                         ("pick", packages["shapes"], "--frame", 0, "--at", "5,5")):
             p = run(*command)
@@ -372,6 +445,43 @@ def main() -> int:
                 measured[f"{flags} against the present renderer"] = {"rms": rms, "most": int(by.max())}
             hold(pid(present) != loops and pid(env) == loops and len(epochs) == 2 and made,
                  "one build, two daemons side by side, and neither takes a chunk of the other's")
+
+            def refusals() -> int:
+                return sum(f.read_text(errors="replace").count("FRAME_LOOP_REFUSED") for f in runtime.rglob("*.log"))
+
+            both, video = pid(present), scratch / "unset.mkv"
+            for name in ("shapes", "both"):
+                still = run("render", packages[name], "--size", a.size, "--frames", "0-3", "--out", scratch / "raw", env=unset)
+                result, _, said = b.master(packages[name], video, "--sink", "readback", "--no-cache", env=unset)
+                hold(still.returncode == 0 and pid(unset) == both and result["encode"]["renderer"] == "loop" and
+                     result["encode"]["loop_refused"] is None and np.array_equal(pixels(video), with_n5[name]),
+                     f"{name}: neither variable set: the loop's frames with coverage2d, from the present renderer's daemon")
+            result, _, said = b.master(packages["both"], video, "--sink", "readback", "--cache-write", env=unset)
+            hold(result["encode"]["renderer"] == "present" and result["encode"]["loop_refused"] is None and
+                 result["encode"]["kept"] + result["encode"]["rendered"] > 0 and refusals() == 0,
+                 "--cache-write asks for the present renderer; nothing was refused so far")
+            result, _, said = Bench(scratch, unset, "shared", a.size).master(packages["both"], video, "--sink", "readback")
+            hold(result["encode"]["renderer"] == "present" and "preset shared" in result["encode"]["loop_refused"] and
+                 "FRAME_LOOP_REFUSED" in said and refusals() == 1 and len(pixels(video)) == lengths["both"],
+                 f"preset shared: the present renderer's, and why: {result['encode']['loop_refused'][:160]}")
+            its = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / "small"), "PALLADION_LOOP_FRAMES_MB": "8"}
+            its_own.append(its)
+            result, listing, said = b.master(packages["both"], video, "--sink", "readback", "--no-cache", env=its)
+            theirs = pixels(scratch / "both-present.mkv")
+            hold(result["encode"]["renderer"] == "present" and "budget" in result["encode"]["loop_refused"] and
+                 "FRAME_LOOP_REFUSED" in said and refusals() == 2 and np.array_equal(pixels(video), theirs) and
+                 len({c["render_epoch"] for c in listing["chunks"]}) == 1,
+                 f"frames that never fit: all the present renderer's, and why: {result['encode']['loop_refused'][:160]}")
+            p = run("master", packages["both"], "--size", a.size, "--sink", "readback", "--no-cache", "--out", scratch / "no.mkv",
+                    env={**its, "PALLADION_FRAME_PATH": "loop"})
+            hold(p.returncode == 1 and "budget" in p.stderr and not (scratch / "no.mkv").exists(),
+                 "asked for the loop by name: the same frames are refused")
+        its, p, _ = daemon("tight", PALLADION_RESIDENT_LIMIT="256")
+        full = run("render", packages["both"], "--preset", "preview", "--size", small, "--out", scratch / "full", env=its)
+        after = run("render", packages["shapes"], "--preset", "preview", "--size", small, "--out", scratch / "after", env=its)
+        hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
+             all(w in full.stderr for w in ("scene frame ", "over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
+             f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
                   scratch / f"ends.{'mp4' if encoder else 'mkv'}")
@@ -413,7 +523,7 @@ def main() -> int:
         measured.update(encoder=encoder, failed=failed)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        for e in (env, present, *its_own):
+        for e in (env, present, *its_own, *({**e, "PALLADION_FRAME_PATH": "loop"} for e in its_own)):
             subprocess.run([BIN / "palladion", "daemon", "stop"], env=e, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)

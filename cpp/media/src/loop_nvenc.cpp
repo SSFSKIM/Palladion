@@ -234,7 +234,6 @@ public:
         leaving_ = true;
         importer_.join();
         opener_.join();
-        if (stripsOpener_.joinable()) stripsOpener_.join();
         // In dependency order: the session's resources, the session, CUDA's view of the memory, the surfaces, the host.
         if (cuda_.ctx) {
             Current c(cuda_);
@@ -258,6 +257,7 @@ public:
 
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
+    bool takesRows() const override { return !strips.empty(); }
 
     // Makes the surfaces, which the loop needs at once, and starts the rest on the opening thread.
     std::string open(gpu::Device& d) {
@@ -273,11 +273,13 @@ public:
         opening_.surfacesNs = since(t);
         opener_ = std::thread([this, t] {
             std::string why = openRest();
-            std::lock_guard l(openM_);
+            std::unique_lock l(openM_);
             opening_.readyNs = since(t);
             openFailure_ = std::move(why);
             open_ = true;
             opened_.notify_all();
+            l.unlock();
+            openStrips();
         });
         // Beside the session's opening and then beside the pictures, in the order the loop takes a fresh ring. A picture
         // that comes before its surface's turn imports it itself.
@@ -294,6 +296,10 @@ public:
         std::unique_lock l(openM_);
         opened_.wait(l, [&] { return open_; });
         return openFailure_;
+    }
+    std::string refused() const override {
+        std::lock_guard l(openM_);
+        return openFailure_.empty() ? stripsFailure_ : openFailure_;
     }
     LoopEncoderOpening opening() const override {
         std::lock_guard l(openM_);
@@ -329,20 +335,7 @@ public:
         broken_ |= failed;
     }
 
-    // The strips' sessions, opened on a thread of their own from the first call on; one thread asks.
-    void openStrips() {
-        if (stripsOpener_.joinable()) return;
-        stripsOpener_ = std::thread([this] {
-            const auto t = Clock::now();
-            std::string why = openStripSessions();
-            std::lock_guard l(openM_);
-            stripsFailure_ = std::move(why);
-            stripsOpen_ = true;
-            stripsNs_ = since(t);
-            opened_.notify_all();
-        });
-    }
-    // After openStrips(): waits. Empty, or why there are none.
+    // Waits for the strips' sessions. Empty, or why there are none.
     std::string stripsOpened(uint64_t* ns) {
         std::unique_lock l(openM_);
         opened_.wait(l, [&] { return stripsOpen_; });
@@ -513,10 +506,22 @@ private:
         return why;
     }
 
+    // Behind the first session, on its thread: the first pictures are whole, and need none of these.
+    void openStrips() {
+        if (strips.empty() || leaving_) return;
+        const auto t = Clock::now();
+        std::string why = openFailure_.empty() ? openStripSessions() : openFailure_;
+        std::lock_guard l(openM_);
+        stripsFailure_ = std::move(why);
+        stripsOpen_ = true;
+        stripsNs_ = since(t);
+        opened_.notify_all();
+    }
     std::string openStripSessions() {
         Current c(cuda_);
         for (size_t i = 1; i < sessions_.size(); ++i)
-            if (std::string why = openSession(sessions_[i]); !why.empty()) return "strip " + std::to_string(i - 1) + ": " + why;
+            if (leaving_) return "closed while they opened";
+            else if (std::string why = openSession(sessions_[i]); !why.empty()) return "strip " + std::to_string(i - 1) + ": " + why;
         std::string why;
         const auto writer = HevcStrips::create(wholeSets(), strips, &why);
         return writer ? writer->open(stripSets()) : why;
@@ -657,14 +662,14 @@ private:
     bool open_ = false;  // the opening thread is done, well or not
     std::string openFailure_;
     LoopEncoderOpening opening_;  // the opening thread's until then
-    bool stripsOpen_ = false;     // the strips' opening thread is done, well or not
+    bool stripsOpen_ = false;     // the opening thread is done with the strips' sessions, well or not
     std::string stripsFailure_;
     uint64_t stripsNs_ = 0;
     std::mutex buffersM_;
     std::mutex importM_;
     std::condition_variable imported_;
     std::atomic<bool> leaving_ = false;
-    std::thread opener_, importer_, stripsOpener_;  // use all of the above
+    std::thread opener_, importer_;  // use all of the above
 };
 
 class NvencLoopSink final : public LoopEncoderSink {
@@ -733,7 +738,6 @@ public:
                 encode(q, key, false, 0);
                 continue;
             }
-            if (o.rows) encoder_->openStrips();
             rule_->add(q, o.rows, key, q.ends, planned_);
             encodePlanned();
         }

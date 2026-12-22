@@ -286,26 +286,32 @@ fn set_end(seg: &mut PathSeg, end: Point) {
 
 /// Orders contours, and turns each to start, by the first input curve it runs along (`Shape`).
 fn order(shape: &mut Shape, operands: &[BezPath]) {
-    struct Source {
-        seg: CubicBez,
-        near: Rect,
-    }
     const ON: f64 = 1e-5;
-    let sources: Vec<Source> = operands
-        .iter()
-        .flat_map(|p| p.segments())
-        .map(|seg| Source { near: seg.bounding_box().inflate(ON, ON), seg: seg.to_cubic() })
-        .collect();
+    const GROUP: usize = 8;
+    let sources: Vec<PathSeg> = operands.iter().flat_map(|p| p.segments()).collect();
+    // Boxes around the curves, around each eight of those, and so on: neighbours on a path are near each other.
+    let mut boxes: Vec<Vec<Rect>> = vec![sources.iter().map(|s| s.bounding_box().inflate(ON, ON)).collect()];
+    while boxes.last().unwrap().len() > GROUP {
+        let around = |g: &[Rect]| g.iter().copied().reduce(|a, b| a.union(b)).unwrap();
+        boxes.push(boxes.last().unwrap().chunks(GROUP).map(around).collect());
+    }
     // The curve an edge runs along is the nearest one, and the first of those equally near; and where on
     // it, so that two edges of one curve keep its order.
     let source = |edge: &PathSeg| {
         let probes = [0.25, 0.5, 0.75].map(|t| edge.eval(t));
         let mut best = (f64::MAX, usize::MAX, 0.0);
-        for (i, s) in sources.iter().enumerate() {
-            if !probes.iter().all(|&p| s.near.contains(p)) {
+        // The last pushed is the first in order.
+        let mut rest: SmallVec<[(usize, usize); 64]> = (0..boxes.last().unwrap().len()).rev().map(|i| (boxes.len() - 1, i)).collect();
+        while let Some((level, i)) = rest.pop() {
+            if !probes.iter().all(|&p| boxes[level][i].contains(p)) {
                 continue;
             }
-            let on = probes.map(|p| nearest(&s.seg, p));
+            if level > 0 {
+                let inner = i * GROUP..((i + 1) * GROUP).min(boxes[level - 1].len());
+                rest.extend(inner.rev().map(|j| (level - 1, j)));
+                continue;
+            }
+            let on = probes.map(|p| nearest(&sources[i].to_cubic(), p));
             let apart = on.iter().fold(0.0, |m: f64, n| m.max(n.1));
             if apart <= ON && apart < best.0 - 1e-8 {
                 best = (apart, i, on[1].0);

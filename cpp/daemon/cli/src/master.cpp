@@ -399,7 +399,8 @@ bool master(Client& client, const MasterOptions& o) {
          "], \"bits\": " + n(o.bits) + ", \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
          n(p.frame_bytes_read_on_cpu) + ", \"host_barriers\": " + n(p.host_barriers) + ", \"readbacks\": " +
          n(p.readbacks) + ", \"cache_readback_bytes\": " + n(p.cache_readback_bytes) + ", \"device\": " +
-         escape(p.device) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +
+         escape(p.device) + ", \"renderer\": " + escape(p.renderer) + ", \"loop_refused\": " +
+         (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +
          n(p.backend_errors) + ", \"plan_seconds\": " + number(p.plan_seconds) + ", \"job_seconds\": " +
          number(p.job_seconds) + "}, \"master\": {\"out\": " + escape(o.out.string()) + ", \"captions\": " +
          (captions.empty() ? "null" : escape(captions)) + ", \"narrations\": " + n(plan->stems.size()) +
@@ -409,8 +410,8 @@ bool master(Client& client, const MasterOptions& o) {
          ", \"mix_seconds\": " + number(track.seconds) + ", \"join_seconds\": " + number(join_seconds) + "}}")
             .c_str());
   } else if (ok) {
-    std::printf("%s: %llu frames at %ux%u, %u/%u fps on %s", o.out.c_str(), (unsigned long long)plan->frames, p.width,
-                p.height, p.rate.num, p.rate.den, p.device.c_str());
+    std::printf("%s: %llu frames at %ux%u, %u/%u fps on %s by the %s", o.out.c_str(), (unsigned long long)plan->frames, p.width,
+                p.height, p.rate.num, p.rate.den, p.device.c_str(), p.renderer == "loop" ? "frame loop" : "present renderer");
     if (p.kept) std::printf(" (%llu from chunks encoded before)", (unsigned long long)p.kept);
     if (sound)
       std::printf("; %zu narration(s) at %s LUFS", plan->stems.size(),

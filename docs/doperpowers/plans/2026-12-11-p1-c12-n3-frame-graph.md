@@ -30,11 +30,11 @@ Landed:
 
 Built, not on `main`:
 
-- [ ] In the forty-sixth landing's tree: `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776, whose GPU run is that landing's.
+- [ ] In the forty-sixth landing's tree: `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776, which passes on the L4 and has its run on the mini to come.
 
 Open, in this order:
 
-- [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). For the forty-seventh landing, on the forty-sixth's tree. Measured on the L4 alone, where no sample waited for room; the first timed run on the mini shows whether one does there.
+- [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). #782, frozen for the forty-seventh landing after one timed `graph-cost` on the L4, the rule's first run on a GPU. Before the change no sample waited for room there; the first timed run on the mini shows whether one does.
 - [ ] A unit may write several products (`c12/n3-unit-products`, being built, for the forty-seventh landing): the first part of "Publishing inside the frame's unit", and what `D` builds on.
 - [ ] `D`, kept entries ("Kept entries"): its measurement, then the rest. The form is accepted; no code yet. It serves the blurred pictures of `C2`'s paint and effects design; `N5`'s kept coverage is not in the first version.
 - [ ] The rest of "Publishing inside the frame's unit", whose tests use part 2's comparison.
@@ -463,7 +463,7 @@ Item 1, the Readback-root rule (`L4`), and item 4, the row quantum (`L8`), are b
 
 ### Publishing inside the frame's unit
 
-Agreed with the frame loop's plan author and `C12`'s writer; no code yet. The loop's half is in its plan (Progress, *Products published inside the frame's own unit*).
+Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is in its plan (Progress, *Products published inside the frame's own unit*). The mechanism is a row of its own, `c12/n3-unit-products`, for the forty-seventh landing: `Resolution::own_unit`, false where the resolver permits hosting, and `Unit::products`, every product a unit writes. It hosts what the resolver permits and refuses by name what it cannot. Open is the choice: the rules below, which turn those refusals into separate units.
 
 **The problem.** `L4` gives every published product a unit of its own (`D10`), and units share no scratch. An edit publishes its 3D views, so a frame of 8 shutter steps is 9 units and pays for the views' scratch many times over. A master that keeps its views is one unit already. A separate unit is worth its memory only where another frame needs the product before this frame is done.
 
@@ -472,6 +472,7 @@ Agreed with the frame loop's plan author and `C12`'s writer; no code yet. The lo
 **Binding, each with its reason:**
 - **An instance hosts only if every product it reads from the store is already trusted.** Otherwise all its publishes get their own units. It is decided once, after the walk. A frame that hosts then waits for no other frame's product, so no circular wait can pass through it. "No other frame is waiting for it" is not enough, because products are asked for one at a time. With `q` made from `p`: frame A hosts `p`; frame B, described afterwards, gives `q` a unit of its own, which reads A's `p`; A then reads B's `q`, and each waits for the other. The loop gives the trust state with each `Read` answer.
 - **A product that one of the instance's own separate units needs is not hosted.** That unit comes before the frame's, so it would wait for the unit that reads it.
+- **Nor is any product hosted where the unit's works can report more than 16 capacities,** kept works' included, since one verdict holds no more (`kMaxCapacitiesPerSegment`) and a hosting unit has one.
 - **A unit that hosts is one segment.** With a segment per view, the first overflow is rejected, the later segments are `Invalidated` and their demands are never read; each retry may then learn one view's demand, and the loop's bound of four retries can fail the job. In one segment one verdict carries every demand.
 
 **What it costs:**
@@ -480,9 +481,7 @@ Agreed with the frame loop's plan author and `C12`'s writer; no code yet. The lo
 - *A stored view* is neither recycled nor granted a region: the store needs it whole.
 - *Memory at 4K, 8 views* (arithmetic at cold sizes, not measured): a `y10.v1` view is about 232 MB, so 1.86 GB in the store and about 1.55 GB charged beside it, 3.4 GB in all. The 1.55 GB is a recycled frame's 1.78 GB less one view, on the assumption that the 1.78 includes one recycled view. The L4's store is about 2.8 GB, so it holds the views of one such frame and not of two. Until this is built, the loop keeps in the frame whatever the store cannot hold for one frame, so 4K edits run with fewer views to reuse.
 
-**What it touches here:** a unit's one product becomes a list (`Unit::product`), with the walk's stopping rule, the units' order, the produced slots, the segment rule and the retry's record of what each unit continues.
-
-**Tests:** the bytes and keys of hosted, separate and kept agree; the `p` and `q` case above and the separate unit that needs a hosted product each end with separate units; eight views with rising demands need one retry; a unit hosting 8 views charges the recycled unit's bytes less one view.
+**Tests of the choice:** the `p` and `q` case above, the separate unit that needs a hosted product, and the frame with too many capacities each end with separate units, with the bytes and keys of hosting. The mechanism's own tests come with its row.
 
 ### Kept entries (request `D`)
 

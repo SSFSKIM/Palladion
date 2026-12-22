@@ -15,7 +15,7 @@
 namespace palladion::daemon::jobs::detail {
 
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
-  static scene::SceneCache cache(ipc::frame_path_from_env() == ipc::FramePath::Loop ? 2 : 0);
+  static scene::SceneCache cache(2);
   ir::Diagnostics d;
   std::shared_ptr<const scene::OpenedScene> scene = cache.open(package.container(), d);
   if (scene) return scene;
@@ -29,13 +29,13 @@ Shown shown_by(const scene::FrameDescription& d) {
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
-// changed since its last one, so a block is long.
+// changed since its last one, so a block of a film's frames is long. A sheet's lie far apart: each is a block of its own.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
                                                   std::span<const std::int64_t> frames, const eval::Shutter& shutter,
                                                   ir::Diagnostics& d) {
-  constexpr std::size_t kBlock = 128;
+  const std::size_t block = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size() ? 1 : 128;
   std::vector<Shown> out(frames.size());
-  const std::size_t n = std::clamp<std::size_t>((frames.size() + kBlock - 1) / kBlock, 1, std::max(1u, std::thread::hardware_concurrency()));
+  const std::size_t n = std::clamp<std::size_t>((frames.size() + block - 1) / block, 1, std::max(1u, std::thread::hardware_concurrency()));
   std::vector<std::exception_ptr> thrown(n);
   std::vector<ir::Diagnostics> said(n);
   std::atomic<std::size_t> next{0};
@@ -43,8 +43,8 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   const auto describe = [&](std::size_t t) {
     try {
       scene::Worker worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
-      for (std::size_t first; !failed && (first = next.fetch_add(kBlock)) < frames.size();)
-        for (std::size_t i = first; i < std::min(first + kBlock, frames.size()) && !failed; ++i) {
+      for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
+        for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
           if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
             out[i] = out[i - 1];
           else if (const auto description = worker.describe(frames[i], shutter, said[t]))

@@ -18,9 +18,9 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
-#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
@@ -62,11 +62,11 @@ class PackageTest : public ::testing::Test {
 
 TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins) {
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   auto source = std::make_unique<PackageSource>(workers, std::vector<std::int64_t>{8, 1, 8}, registry, preset, store);
   auto first = source->describe(0, 0);
   ASSERT_TRUE(first->refusal.empty()) << first->refusal;
-  store->seal();
   auto earlier = std::async(std::launch::async, [&] { return source->describe(0, 1); });
   auto again = source->describe(0, 2);
   auto other = earlier.get();
@@ -75,11 +75,10 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(first->frameKey, again->frameKey);
   EXPECT_NE(first->frameKey, other->frameKey);
   EXPECT_EQ(graph::frame_key(*first->graph), graph::frame_key(*again->graph));
-  EXPECT_TRUE(first->ranges.empty());
-  EXPECT_TRUE(other->ranges.empty());
+  ASSERT_TRUE(first->residents);
+  EXPECT_EQ(first->residents, other->residents) << "frames of the same meshes read one set";
   EXPECT_EQ(other->context->description->digest, scene::Worker(opened).describe_oracle(1, {2})->digest);
   EXPECT_EQ(first->context->description->digest, scene::Worker(opened).describe_oracle(8, {2})->digest);
-  EXPECT_EQ(first->context->producers.view->mesh(0).entry, other->context->producers.view->mesh(0).entry);
 
   source.reset();
   workers.reset();
@@ -90,7 +89,8 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   auto& ctx = *again->context;
   const auto& mesh = ctx.producers.view->mesh(0);
   EXPECT_EQ(mesh.index_count, 3u);
-  EXPECT_EQ(ir::blake3(ctx.resources(mesh.entry->key().content)), mesh.entry->key().content);
+  const ir::Hash content = again->residents->key(mesh.place).content;
+  EXPECT_EQ(ir::blake3(ctx.resources(content)), content);
   EXPECT_EQ(ctx.producers.view->source, ctx.description);
   EXPECT_EQ(ctx.steps(), 2u);
   EXPECT_TRUE(ctx.single_run());  // no moving overlay, so not the general fold's larger record
@@ -113,7 +113,8 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
     workers = std::make_shared<SceneWorkers>(opened);
   }
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   const std::int64_t end = opened->duration();
   std::vector<std::int64_t> all(end), around{end - 1, end, 0, 1, 3, 3, 4};
   std::iota(all.begin(), all.end(), 0);
@@ -155,30 +156,48 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
   EXPECT_EQ(back.positions(), 4u);
 }
 
-TEST_F(PackageTest, ThePreloadedStoreHasEveryMeshOrSaysWhatTheyTake) {
+// The engine loads what a frame reads before it draws it, and once for all jobs; a frame whose meshes never fit ends its job
+// by their name. The trace device draws nothing, so how a job that draws ends isn't asked.
+TEST_F(PackageTest, TheEngineLoadsAFramesMeshesOnceOrSaysWhatTheyTake) {
   ASSERT_EQ(opened->meshes().size(), 1u);
-  {
-    auto device = gpu::trace::TraceDevice::running(cls);
-    auto store = std::make_shared<PreloadedStore>(*device);
-    store->load(*opened);
-    const auto used = device->residentBudget().used();
-    EXPECT_GT(used, 0u);
-    EXPECT_EQ(store->seal(), device->residentBudget().limit() - used);
-    PackageSource source(workers, {4}, registry, preset, store);
-    EXPECT_EQ(source.describe(0, 0)->refusal, "");
-    EXPECT_EQ(device->residentBudget().used(), used) << "a mesh was loaded again";
-  }
-  gpu::DeviceOptions small;
-  small.budgets.resident = 64;  // the triangle takes 84 bytes
-  auto device = gpu::trace::TraceDevice::running(cls, small);
-  PreloadedStore store(*device);
-  try {
-    store.load(*opened);
-    FAIL() << "a mesh larger than the budget was loaded";
-  } catch (const std::runtime_error& e) {
-    const std::string why = e.what();
-    EXPECT_TRUE(why.contains("the package's 1 meshes take 0.0 MiB") && why.contains("budget for them is") &&
-                why.contains("view3d.mesh " + opened->meshes()[0].hex())) << why;
+  for (const bool fits : {true, false}) {
+    gpu::DeviceOptions budgets;
+    if (!fits) budgets.budgets.resident = 64;  // the triangle takes 84 bytes
+    auto device = gpu::trace::TraceDevice::running(cls, budgets);
+    std::string why;
+    const auto pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
+    ASSERT_TRUE(pipelines) << why;
+    loop::Engine engine(*device, {});
+    for (loop::JobId id = 1; id <= 2; ++id) {
+      loop::EngineJob job;
+      job.registry = registry;
+      job.preset = preset;
+      job.pipelines = pipelines;
+      const auto source = std::make_shared<PackageSource>(workers, std::vector<std::int64_t>{4}, registry, preset, engine.residents());
+      const auto described = source->describe(0, 0);
+      ASSERT_EQ(described->refusal, "");
+      ASSERT_TRUE(described->residents);
+      EXPECT_EQ(described->residents->size(), 1u);
+      EXPECT_EQ(device->residentBudget().used() > 0, id > 1 && fits) << "a description loaded something";
+      job.source = source;
+      media::LoopRawSinkOptions raw;
+      raw.format.width = preset->table.settings->output_width;
+      raw.format.height = preset->table.settings->output_height;
+      raw.deliver = [](std::uint32_t, auto) { return true; };
+      job.sinks.push_back(media::createLoopRawSink(raw, &why));
+      ASSERT_TRUE(job.sinks.front()) << why;
+      job.spec.id = id;
+      job.spec.streams.push_back({1, 0});
+      engine.add(std::move(job));
+      ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
+      const std::string text = engine.failureText(id);
+      if (!fits) {
+        EXPECT_EQ(engine.failure(id), loop::Failure::Impossible);
+        EXPECT_TRUE(text.contains("(scene frame ") && text.contains("over the resident limit of 64") &&
+                    text.contains("view3d.mesh.packed " + opened->meshes()[0].hex() + " of 84 bytes")) << text;
+      }
+    }
+    engine.read([&](const loop::Core& c) { EXPECT_EQ(counters(c).rangeLoads, fits ? 1u : 0u); });
   }
 }
 
@@ -200,7 +219,8 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
     workers = std::make_shared<SceneWorkers>(opened);
   }
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   std::vector<std::int64_t> all(opened->duration());
   std::iota(all.begin(), all.end(), 0);
   PackageSource runs(workers, all, registry, preset, store);
@@ -236,7 +256,8 @@ TEST_F(PackageTest, AnotherAngleIsAnotherPictureOnlyWhereSomethingMoves) {
     workers = std::make_shared<SceneWorkers>(opened);
   }
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   std::vector<std::int64_t> all(10);
   std::iota(all.begin(), all.end(), 0);
   const auto at = [&](std::uint32_t angle) {
@@ -259,7 +280,8 @@ TEST_F(PackageTest, AnotherAngleIsAnotherPictureOnlyWhereSomethingMoves) {
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
   std::weak_ptr<const scene::OpenedScene> lifetime = opened;
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   {
     // Only one N1 call is ever live: force the warm worker to move
     // from this thread to the other and back, with a backwards seek.
@@ -267,8 +289,7 @@ TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) 
     PackageSource b(workers, {2}, registry, preset, store);
     auto before = a.describe(0, 0);
     ASSERT_TRUE(before->refusal.empty()) << before->refusal;
-    store->seal();
-    auto between = std::async(std::launch::async, [&] { return b.describe(0, 0); }).get();
+      auto between = std::async(std::launch::async, [&] { return b.describe(0, 0); }).get();
     auto after = a.describe(0, 1);
     ASSERT_TRUE(between->refusal.empty()) << between->refusal;
     ASSERT_TRUE(after->refusal.empty()) << after->refusal;
@@ -283,18 +304,17 @@ TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) 
 }
 
 TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
-  gpu::DeviceOptions options;
-  options.budgets.resident = 1;
-  auto device = gpu::trace::TraceDevice::running(cls, options);
-  auto store = std::make_shared<PreloadedStore>(*device);
-  PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, store);
+  struct Torn final : loop::ResidentStore {
+    std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
+      throw std::runtime_error("view3d.mesh " + r.contents.at(0).hex() + " is torn");
+    }
+  };
+  PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, std::make_shared<Torn>());
   for (auto pos : {1u, 2u}) EXPECT_TRUE(source.describe(0, pos)->refusal.contains("duration"));
   EXPECT_TRUE(source.describe(0, 3)->refusal.contains("position"));
   EXPECT_TRUE(source.describe(1, 0)->refusal.contains("stream"));
   const auto refusal = source.describe(0, 0)->refusal;
-  EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
-  EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
-  EXPECT_EQ(device->residentBudget().used(), 0u);
+  EXPECT_TRUE(refusal.contains("is torn") && refusal.contains("entity")) << refusal;
 }
 
 // Surfaces given as a formula: one node per distinct evaluation, however many draws and shutter steps read it, and the
@@ -318,8 +338,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(scene->formulas().size(), 2u);
   EXPECT_TRUE(scene->meshes().empty());
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
-  store->seal();
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   const auto shared = std::make_shared<SceneWorkers>(scene);
   ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
   for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
@@ -400,7 +420,8 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   using Lengths = std::vector<std::uint32_t>;
   const auto lengths = [&](std::vector<std::int64_t> frames, const std::vector<int>& keyed, bool ids = false,
                            Positions positions = Positions::Runs) {
@@ -448,8 +469,8 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   const auto flat = flat_scene();
   ASSERT_TRUE(flat);
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
-  store->seal();
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   PackageSource source(std::make_shared<SceneWorkers>(flat), {1, 7, 8}, registry, preset, store,
                        {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole, Positions::Frames);
   EXPECT_FALSE(source.outlines());
@@ -516,9 +537,8 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
   auto preset = graph::resolve_preset(input, *registry, o.cls, gpu::trace::factsFor(o.cls), &why);
   EXPECT_TRUE(preset) << why;
   auto device = gpu::trace::TraceDevice::running(o.cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
-  store->load(*scene);
-  store->seal();
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   const auto count = std::uint32_t(frames.size());
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
@@ -669,8 +689,8 @@ TEST_F(PackageTest, FramesOfTheCoverageGroupShareTheirSourcesStores) {
   const auto flat = flat_scene();
   ASSERT_TRUE(flat);
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
-  store->seal();
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   auto source = std::make_unique<PackageSource>(std::make_shared<SceneWorkers>(flat), std::vector<std::int64_t>{1, 2, 3, 7, 8},
                                                 both, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
                                                 graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole,
@@ -703,7 +723,8 @@ TEST_F(PackageTest, FramesOfTheCoverageGroupShareTheirSourcesStores) {
 
 TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   auto input = graph::builtin_preset("preview", *registry).value();
   input.settings->output_transform = "Rec.709";
   auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
@@ -732,10 +753,6 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
     job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
     job.pipelines = graph::Pipelines::warm(*job.registry, *device, nullptr, &why);
     ASSERT_TRUE(job.pipelines) << why;
-    auto store = std::make_shared<PreloadedStore>(*device);
-    job.source = std::make_shared<PackageSource>(workers, std::vector<std::int64_t>{1}, job.registry, job.preset, store);
-    ASSERT_TRUE(job.source->describe(0, 0)->refusal.empty());
-    store->seal();
     media::LoopRawSinkOptions raw;
     raw.format.width = input.settings->output_width;
     raw.format.height = input.settings->output_height;
@@ -753,6 +770,7 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
         if (w.implementation.starts_with("motion.composite")) folds.insert(w.implementation);
     };
     loop::Engine engine(*device, options);
+    job.source = std::make_shared<PackageSource>(workers, std::vector<std::int64_t>{1}, job.registry, job.preset, engine.residents());
     engine.add(std::move(job));
     ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
     EXPECT_EQ(folds, std::set<std::string>{fold}) << engine.failureText(1);

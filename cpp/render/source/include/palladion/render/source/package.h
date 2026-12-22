@@ -65,8 +65,8 @@ struct OverlayStores {
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.
-// The store must serve all mesh requests synchronously. It owns their
-// budget charges; no RangeNeed is emitted for an already resident range.
+// The store is the engine's (loop::Engine::residents), so the engine is made
+// first. Describing a frame loads nothing.
 // `keys`: one for each of `frames`, equal only where the pictures are, such as
 // the descriptions' digests. They join more than the scene can prove: one that
 // reads its clock could change at any frame. No key says which entity a pixel

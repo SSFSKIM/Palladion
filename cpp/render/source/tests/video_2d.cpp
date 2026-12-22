@@ -31,7 +31,6 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/overlay2d/frame_data.h"
-#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "pixels.h"
@@ -176,12 +175,9 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
   const loop::EngineJob base = prepare(device, format, build, overlay, passes);
-  auto store = std::make_shared<source::PreloadedStore>(device);
-  store->load(*scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   loop::EngineOptions options;
-  options.core.residentLimit = store->seal();
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
   options.mastersAhead = ahead;
@@ -210,7 +206,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     std::iota(frames.begin(), frames.end(), 0);
     // The warm-up draws every frame: its runs could be fewer than a job holds at once.
     const auto packaged = std::make_shared<source::PackageSource>(
-        workers, std::move(frames), base.registry, base.preset, store,
+        workers, std::move(frames), base.registry, base.preset, engine.residents(),
         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
         measured ? positions : source::Positions::Frames, keys.first(keys.empty() ? 0 : n), rows_asked());
     job.spec.streams.push_back({packaged->positions(), 0});
@@ -301,7 +297,6 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
   const loop::EngineJob base = prepare(device, format, build, overlay, false);
-  auto store = std::make_shared<source::PreloadedStore>(device);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   rate::Encoded clock;
@@ -335,19 +330,19 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   std::uint32_t retries = 0, drawn = 0;
   {
     loop::EngineOptions options;
-    options.core.residentLimit = store->seal();
     options.poolThreads = pool;
     options.core.tq = std::uint64_t(queueMs) * 1'000'000;
     options.mastersAhead = ahead;
     rate::LoopThreads threads;
     loop::Engine engine(device, options);
     threads.engine_made(engine.poolThreads());
+    const auto surface = format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     const auto source_of = [&](U first, U n) {
       std::vector<std::int64_t> frames(n);
       std::iota(frames.begin(), frames.end(), first);
       return std::make_shared<source::PackageSource>(
-          workers, std::move(frames), base.registry, base.preset, store,
-          graph::TodayRoots{{format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions,
+          workers, std::move(frames), base.registry, base.preset, engine.residents(),
+          graph::TodayRoots{{surface}, false, false}, source::ViewBounds::Whole, positions,
           keys.empty() ? keys : keys.subspan(first, n), strips ? source::Rows::Hashed : rows_asked());
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.

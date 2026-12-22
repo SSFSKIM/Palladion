@@ -1,16 +1,19 @@
-// Chunks drawn by the frame loop (chunk_path.h, loop_request.h): one engine a request, and the loop's sinks.
+// Chunks drawn by the frame loop (chunk_path.h, loop_request.h): jobs in the daemon's engine, and the loop's sinks.
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 #include "chunk_path.h"
 #include "loop_request.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
+#include "palladion/render/frame/view_transform.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -73,11 +76,17 @@ class LoopChunks final : public ChunkPath {
     m_.render_epoch = by_.render_epoch;
     m_.preset_key = by_.preset->key;
     m_.shader_pack = by_.drawing.registry->content_hash();
-    m_.colour_config = build_id(a.q);  // source::render_epoch says why
+    // The configuration that the present renderer's names is the loop's too. Its colour code is the build's, which is in
+    // the epoch, and in engine_build where a chunk made elsewhere is judged.
+    m_.colour_config = render::frame::colour_configuration_hash();
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = by_.device;
     m_.shutter = by_.shutter;
     by_.warm();  // a plan's, beside the frames' keys
+#ifdef PLD_LOOP_ENCODER
+    std::string later;  // a draw asks again, and says why there is none
+    if (a.sink == "hardware") open_encoder(&later);  // its sessions open beside the plan, too
+#endif
   }
 
   const ChunkMaker& maker() const override { return m_; }
@@ -86,32 +95,89 @@ class LoopChunks final : public ChunkPath {
   ChunkCounts draw(const ChunkOrder& order, ir::Diagnostics& d) override {
     if (order.cache_write)
       d.add(ir::code("FRAME_CACHE_UNUSED"), "the frame loop keeps no frames yet, so none was stored or looked up");
-    try {
-      return drawn(order);
-    } catch (const std::runtime_error& e) {
-#ifdef PLD_LOOP_ENCODER
-      g_.encoder.reset();  // one that failed takes no other stream
-      if (g_.host && !g_.host->opened().empty()) g_.host.reset();
-#endif
-      by_.refuse(e);
-    }
+    std::size_t whole = 0;
+    ChunkOrder counted = order;
+    counted.whole = [&](std::size_t i) { order.whole(i), ++whole; };
+    for (bool again = false;; again = true) try {
+        return drawn(counted);
+      } catch (const LoopRefusal& e) {
+        ended();
+        if (errors()) by_.refuse(e);  // something did fail
+        // It may be the daemon's own other renderer that holds the memory.
+        if (again || whole || !drop_present_renderers()) throw LoopRefusal(by_.in_job(e));
+        std::fprintf(stderr, "palladiond: the frame loop tries again without what the present renderer kept: %s\n", e.what());
+        for (ChunkFile& f : order.files) f.sources.clear();
+      } catch (const std::runtime_error& e) {
+        ended();
+        by_.refuse(e);
+      }
   }
 
  private:
+  // After a draw that did not end well.
+  void ended() {
+#ifdef PLD_LOOP_ENCODER
+    for (auto& encoder : g_.encoders) encoder.reset();  // one that failed takes no other stream
+    if (g_.host && !g_.host->opened().empty()) g_.host.reset();
+#endif
+  }
+
   std::string hardware_stream() {
 #ifdef PLD_LOOP_ENCODER
     std::string why;
     // Opens beside the plan: most of what a first session costs.
     if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, &why);
-    if (!g_.host) throw JobError(std::string(a_.job) + ": no hardware sink on this device: " + why);
-    media::LoopEncoderOptions o;
-    o.format = m_.format;
-    return media::streamSettings(o);
+    if (!g_.host) throw LoopRefusal(std::string(a_.job) + ": no hardware sink on this device: " + why);
+    return media::streamSettings(session());
 #else
-    throw JobError(std::string(a_.job) + ": the frame loop has no hardware encoder on this platform yet; --sink readback "
-                   "makes a lossless video");
+    throw LoopRefusal(std::string(a_.job) + ": the frame loop has no hardware encoder on this platform yet; --sink readback "
+                      "makes a lossless video");
 #endif
   }
+#ifdef PLD_LOOP_ENCODER
+  // The one the daemon keeps. Strips pay there: their sessions, opened once, serve every video that follows.
+  media::LoopEncoderOptions session() const {
+    constexpr std::uint32_t kEncoderDepth = 16;  // what the encoder may hold beside the job's window
+    constexpr std::uint32_t kStripsRing = 32;    // the least with which every host's strips are chosen alike
+    media::LoopEncoderOptions o;
+    o.format = m_.format;
+    o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
+    o.strips = true;  // of a 4K picture; a smaller one stays whole
+    o.host = g_.host;
+    return o;
+  }
+  // Makes the first encoder, or keeps the last one, and the second, where they are of this video's kind and nothing refused
+  // them: what refused a session then may be over.
+  bool open_encoder(std::string* why) {
+    const auto same = [&](const media::LoopEncoder& e, const media::LoopEncoderOptions& o) {
+      const media::VideoFormat& f = e.format();
+      return f.width == o.format.width && f.height == o.format.height && f.rate.num == o.format.rate.num &&
+             f.rate.den == o.format.rate.den && f.bits == o.format.bits && e.ring() == o.ring;
+    };
+    bool refused = false;
+    for (auto& e : g_.encoders)
+      if (e && !e->refused().empty()) refused = true, e.reset();
+    if (refused && !g_.host->opened().empty()) g_.host = media::createLoopEncoderHost(*g_.device, why);
+    if (!g_.host) return false;
+    const media::LoopEncoderOptions o = session();
+    for (auto& e : g_.encoders)
+      if (e && !same(*e, o)) e.reset();
+    if (!g_.encoders[0]) g_.encoders[0] = media::createLoopEncoder(*g_.device, o, why);
+    return g_.encoders[0] != nullptr;
+  }
+  // Whether to code these files with two encoders side by side. After open_encoder().
+  bool two(std::span<const ChunkFile> files) {
+    if (files.size() < 2 || g_.host->sessions(m_.format) < 2) return false;
+    std::string why;
+    // Both are waited for, which costs a daemon's first video alone: a card with no room for a second session still makes
+    // the video, and the first encoder has the room there is.
+    if (!g_.encoders[0]->opened().empty()) return false;  // the job says why
+    if (!g_.encoders[1]) g_.encoders[1] = media::createLoopEncoder(*g_.device, session(), &why);
+    if (g_.encoders[1] && (why = g_.encoders[1]->opened()).empty()) return true;
+    std::fprintf(stderr, "palladiond: %s: one encoder session, which is slower: no second one: %s\n", a_.job, why.c_str());
+    return false;
+  }
+#endif
   // The loop's command line is the present sink's (cpp/media's readback_args.h), and so is its name.
   std::string readback_stream() const {
     media::ReadbackSinkOptions o;
@@ -130,16 +196,19 @@ class LoopChunks final : public ChunkPath {
       }
   }
 
-  std::shared_ptr<source::PackageSource> source_of(const LoopRequest::Making& by, std::span<ChunkFile> files, graph::OutputKind kind) {
+  std::shared_ptr<source::PackageSource> source_of(const LoopRequest::Making& by, const loop::Engine& engine,
+                                                   std::span<ChunkFile> files, graph::OutputKind kind,
+                                                   source::Rows rows = source::Rows::None) {
     std::vector<std::int64_t> frames;
     std::vector<ir::Hash> keys;
     for (const ChunkFile& f : files) {
       for (std::int64_t k = 0; k < f.count; ++k) frames.push_back(f.first + k);
       keys.insert(keys.end(), f.keys.begin(), f.keys.end());
     }
-    auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(frames), by.registry, by.preset, by.store,
+    auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(frames), by.registry, by.preset,
+                                                     engine.residents(),
                                                      graph::TodayRoots{{kind}, false, false}, source::ViewBounds::Whole,
-                                                     source::Positions::Runs, keys);
+                                                     source::Positions::Runs, keys, rows, g_.overlay);
     tell_sources(*s, files);
     return s;
   }
@@ -147,103 +216,151 @@ class LoopChunks final : public ChunkPath {
   ChunkCounts drawn(const ChunkOrder& order) {
     const LoopRequest::Making by = by_.make();
     ChunkCounts out;
-    const std::size_t made = a_.sink == "hardware" ? hardware(order, by, out) : readback(order, by, out);
-    for (const ChunkFile& f : order.files.first(made)) {
-      out.frames += std::uint64_t(f.count);
-      out.rendered += std::uint64_t(std::ranges::count(f.sources, W::ChunkFrameSource::Rendered));
-    }
+    if (a_.sink == "hardware") hardware(order, by, out);
+    else readback(order, by, out);
     out.reused = out.frames - out.rendered;
     return out;
   }
 
-  // Losslessly, one job a chunk, each into a file of its own muxer. How many files were made.
-  std::size_t readback(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
-    Running run(a_.q, *g_.device, by.engine);
-    std::size_t i = 0;
-    for (; i < order.files.size() && (i == 0 || !order.make_room()); ++i) {
+  static void whole(const ChunkOrder& order, std::size_t file, ChunkCounts& out) {
+    order.whole(file);
+    const ChunkFile& f = order.files[file];
+    out.frames += std::uint64_t(f.count);
+    out.rendered += std::uint64_t(std::ranges::count(f.sources, W::ChunkFrameSource::Rendered));
+  }
+
+  // Losslessly, one job a chunk, each into a file of its own muxer.
+  void readback(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
+    Running run(by_);
+    for (std::size_t i = 0; i < order.files.size() && (i == 0 || !order.make_room()); ++i) {
       media::LoopReadbackSinkOptions o;
       o.format = m_.format;
       o.output = order.files[i].path.string();
       std::string why;
       const std::shared_ptr<loop::Sink> sink = media::createLoopReadbackSink(o, &why);
       if (!sink) throw JobError("no readback sink: " + why);
-      const auto s = source_of(by, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
+      const auto s = source_of(by, run.engine, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
       const loop::JobId id = run.add(by_.job_of(by, s, sink));
-      while (!run.engine.wait(id, 1h)) {}
-      run.settle();
-      if (run.engine.failure(id) != loop::Failure::None) throw JobError(run.engine.failureText(id));
+      run.wait();
+      run.refuse_failure();
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
         throw JobError("the readback sink failed: " + sink->failure());
       by_.refuse_on_errors();
       out.frame_bytes_read_on_cpu += std::uint64_t(s->positions()) * media::frameBytes(m_.format, media::BytesLayout::Rgba8);
-      order.whole(i);
+      whole(order, i, out);
     }
-    return i;
   }
 
 #ifdef PLD_LOOP_ENCODER
-  // One job and one stream for the whole request, its chunks the stream's parts: a run of equal frames over a cut is drawn
-  // once, and no session is opened between two chunks. How many files were made.
-  std::size_t hardware(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
-    constexpr std::uint32_t kEncoderDepth = 16;  // what the encoder may hold beside the job's window
+  // Files that one encoder makes: one job and one stream, the files its parts. So a run of equal frames over a cut is
+  // drawn once, and no session is opened between two chunks.
+  struct Share {
+    Share(std::size_t first_file, std::span<ChunkFile> its, media::LoopEncoder& by)
+        : first(first_file), files(its), encoder(by), parts(its) {}
+    const std::size_t first;  // of the request's
+    const std::span<ChunkFile> files;
+    media::LoopEncoder& encoder;
+    PartFiles parts;  // before the sink, which calls it until it has finished
+    std::shared_ptr<media::LoopEncoderSink> sink;
+    loop::JobId id = 0;
+    std::size_t made = 0;
+  };
+  // Where to cut the files in two that take as long: as many pictures to draw on either side.
+  static std::size_t middle(std::span<const ChunkFile> files) {
+    std::vector<std::int64_t> pictures{0};  // before each file, and after the last
+    for (const ChunkFile& f : files) {
+      std::int64_t n = 1;
+      for (std::size_t k = 1; k < f.keys.size(); ++k) n += f.keys[k] != f.keys[k - 1];
+      pictures.push_back(pictures.back() + n);
+    }
+    std::size_t best = 1;
+    const auto longer = [&](std::size_t cut) { return std::max(pictures[cut], pictures.back() - pictures[cut]); };
+    for (std::size_t cut = 2; cut < files.size(); ++cut)
+      if (longer(cut) < longer(best)) best = cut;
+    return best;
+  }
+
+  void hardware(const ChunkOrder& order, const LoopRequest::Making& by, ChunkCounts& out) {
     std::string why;
-    media::LoopEncoderOptions session;
-    session.format = m_.format;
-    session.ring = by.window + kEncoderDepth;
-    session.host = g_.host;
-    const auto same = [&](const media::VideoFormat& f) {
-      return f.width == session.format.width && f.height == session.format.height && f.rate.num == session.format.rate.num &&
-             f.rate.den == session.format.rate.den &&
-             f.bits == session.format.bits;
-    };
-    if (g_.encoder && !(same(g_.encoder->format()) && g_.encoder->ring() == session.ring)) g_.encoder.reset();
-    if (!g_.encoder) g_.encoder = media::createLoopEncoder(*g_.device, session, &why);
-    if (!g_.encoder) throw JobError("no hardware sink on this device: " + why);
+    by_.engine();
+    if (!open_encoder(&why)) {  // where the engine's idle memory has the room it needs
+      by_.let_go();
+      if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why);
+    }
+    std::deque<Share> shares;  // at one place, for the sinks' callbacks
+    const std::size_t cut = two(order.files) ? middle(order.files) : order.files.size();
+    shares.emplace_back(0, order.files.first(cut), *g_.encoders[0]);
+    if (cut < order.files.size()) shares.emplace_back(cut, order.files.subspan(cut), *g_.encoders[1]);
+    for (std::size_t i = 0; i < shares.size(); ++i) {
+      Share& s = shares[i];
+      media::LoopEncoderSinkOptions o;
+      for (const ChunkFile& f : s.files) o.parts.push_back(std::uint32_t(f.count));
+      o.bytes = [&s](std::uint32_t part, std::span<const std::uint8_t> b) { s.parts.bytes(part, b); };
+      o.written = [&s](std::uint32_t part) { s.parts.written(part); };
+      s.sink = media::createLoopEncoderSink(g_.encoders[i], o, &why);
+      if (!s.sink) throw JobError("no hardware sink on this device: " + why);
+    }
 
-    PartFiles parts(order.files);  // before the sink, which calls it until it has finished
-    media::LoopEncoderSinkOptions o;
-    for (const ChunkFile& f : order.files) o.parts.push_back(std::uint32_t(f.count));
-    o.bytes = [&](std::uint32_t part, std::span<const std::uint8_t> b) { parts.bytes(part, b); };
-    o.written = [&](std::uint32_t part) { parts.written(part); };
-    const std::shared_ptr<media::LoopEncoderSink> sink = media::createLoopEncoderSink(g_.encoder, o, &why);
-    if (!sink) throw JobError("no hardware sink on this device: " + why);
-
-    Running run(a_.q, *g_.device, by.engine);
+    Running run(by_);
     std::size_t made = 0;
     const auto take = [&] {
-      for (const std::uint32_t part : parts.take()) {
-        by_.refuse_on_errors();
-        order.whole(part);
-        ++made;
+      for (Share& s : shares) {
+        for (const std::uint32_t part : s.parts.take()) {
+          by_.refuse_on_errors();
+          whole(order, s.first + part, out);
+          ++s.made, ++made;
+        }
+        if (const std::string failure = s.parts.failure(); !failure.empty()) throw JobError(failure);
       }
-      if (const std::string failure = parts.failure(); !failure.empty()) throw JobError(failure);
     };
-    const loop::JobId id = run.add(by_.job_of(by, source_of(by, order.files, session.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface), sink));
+    const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
+    for (Share& s : shares) {
+      const source::Rows rows = s.encoder.takesRows() ? source::Rows::Hashed : source::Rows::None;
+      s.id = run.add(by_.job_of(by, source_of(by, run.engine, s.files, surface, rows), s.sink));
+    }
     bool stopped = false;
-    while (!run.engine.wait(id, 10ms)) {
+    const auto stop = [&] {
+      for (const Share& s : shares) run.engine.cancel(s.id);
+      stopped = true;
+    };
+    const auto running = [&] {
+      std::size_t n = 0;
+      for (const Share& s : shares) {
+        if (!run.engine.wait(s.id, n ? 0ms : 10ms)) ++n;
+        else if (!stopped && run.engine.failure(s.id) != loop::Failure::None) stop();  // the other's work is for nothing
+      }
+      return n > 0;
+    };
+    while (running()) {
       const std::size_t before = made;
       take();
-      if (stopped || made == before || made == order.files.size() || !order.make_room()) continue;
-      // Just past a cut, so what is lost is what was drawn of the next chunk.
-      run.engine.cancel(id);
-      stopped = true;
+      // The request's first file is the least it makes, so that asking again gets on.
+      if (stopped || made == before || !shares[0].made || made == order.files.size() || !order.make_room()) continue;
+      stop();  // just past a cut, so what is lost is what was drawn of the next chunk, and of the other encoder's
     }
     run.settle();
-    sink->finish();  // the engine's own call came first, or the job was stopped: nothing is collected from here on
-    take();
-    const loop::Failure failure = run.engine.failure(id);
-    if (failure != loop::Failure::None && !(stopped && failure == loop::Failure::Cancelled))
-      throw JobError(run.engine.failureText(id));
-    if (!sink->failure().empty()) throw JobError("the hardware sink failed: " + sink->failure());
+    for (const Share& s : shares) s.sink->finish();  // the engine's own call came first, or the job was stopped: nothing is
+    take();                                          // collected from here on
+    for (const Share& s : shares) {
+      const loop::Failure failure = run.engine.failure(s.id);
+      if (failure == loop::Failure::Sink && !s.encoder.opened().empty()) throw LoopRefusal(run.engine.failureText(s.id));
+      if (!stopped || failure != loop::Failure::Cancelled) run.refuse_failure(s.id);
+    }
+    for (const Share& s : shares) {
+      if (!s.sink->failure().empty()) throw JobError("the hardware sink failed: " + s.sink->failure());
+      const media::LoopEncoderStats stats = s.sink->stats();
+      if (s.encoder.takesRows() && !stats.stripsRefused.empty())
+        std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for strips: %s\n", a_.job,
+                     stats.stripsRefused.c_str());
+      out.bitstream_bytes += stats.bitstreamBytes;
+    }
     if (!stopped && made != order.files.size())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(order.files.size()) +
                      " chunks");
     by_.refuse_on_errors();
-    out.bitstream_bytes = sink->stats().bitstreamBytes;
-    return made;
   }
 #else
-  std::size_t hardware(const ChunkOrder&, const LoopRequest::Making&, ChunkCounts&) { return 0; }  // hardware_stream() refused it
+  void hardware(const ChunkOrder&, const LoopRequest::Making&, ChunkCounts&) {}  // hardware_stream() refused it
 #endif
 
   const ChunkAsk a_;
