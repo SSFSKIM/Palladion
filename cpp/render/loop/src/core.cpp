@@ -2629,6 +2629,7 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
   // Keep the request for a reclaim instead of immediately unwinding on failed cover.
   if (!reclaimed) return true;
   if (!coldWithoutLoans(w)) {
+    streams_[w.stream].positions[w.pos].lastAsk = true;  // what its own frames need together is over the limit
     // Either request can lose on replay: a producer's record may race a later admission.
     if (admission) streams_[w.stream].positions[w.pos].noLoanUnits.insert(unitRole(u));
     return false;

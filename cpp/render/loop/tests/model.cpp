@@ -3465,8 +3465,9 @@ void World::stranded(const Core& core, const Ticket& t, unsigned rung, bool cold
   const auto scope = std::get<0>(t.key);
   const auto [it, first] = frontier.emplace(t.key, Rung{rung, t.att});
   Rung& was = it->second;
-  // The owner's verdict wants the refusal to repeat on a fresh ask: a position that was cold already asks once more.
-  if (!first && scope == Device && cold && rung == was.at && t.att != was.att && !was.again) {
+  // The owner's verdict wants the refusal to repeat on a fresh ask: a position that was cold already asks once more. So
+  // does any, on the ask the engine was told is its last.
+  if (!first && (scope == Device || !notLastAsks.contains(t.att)) && cold && rung == was.at && t.att != was.att && !was.again) {
     was.again = true;
     was.att = t.att;
   } else if (!first && rung <= was.at && violation.empty()) {

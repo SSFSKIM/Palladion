@@ -3758,6 +3758,22 @@ TEST(DeviceRoom, JointRoot) {
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_EQ(r.witness.recordTooLarge, 1u);
 }
+// The frame as it was made first is over the loop's own limit beside its sibling, and made with the least it is not.
+WorldConfig jointLeast() {
+  WorldConfig w = siblingPlacement(false);
+  w.name = "joint/least-fits";
+  w.jobs[0].positions[0].least = UnitPlan{};
+  w.impossibleAllowed = false;
+  return w;
+}
+TEST(DeviceRoom, JointLeastFits) {
+  const Result r = run(jointLeast());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.lastAsks, 0u);
+}
+TEST(DeviceRoom, JointLastAskUnsaid) { expectRed(jointLeast(), Mutation::LastAskUnsaid, "progress"); }
 TEST(DeviceRoom, JointStandingReserve) {
   WorldConfig w = siblingPlacement(false);
   w.name = "joint/standing-reserve";
