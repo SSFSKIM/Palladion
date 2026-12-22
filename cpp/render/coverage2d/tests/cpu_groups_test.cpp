@@ -9,31 +9,7 @@
 
 namespace palladion::render::coverage2d {
 namespace {
-using testing::Scene;
-
-std::shared_ptr<const scene::FrameDescription> frame_of(const Scene& s) {
-  scene::DescriptionBuilder db;
-  scene::View view;
-  view.frame_size = {float(s.width), float(s.height)};
-  db.view(view);
-  std::vector<scene::Draw2> draws;
-  for (size_t i = 0; i < s.paints.size(); ++i) {
-    std::vector<uint8_t> verbs;
-    std::vector<scene::Vec2> points;
-    for (const auto v : s.list.draws[i].path->verbs()) verbs.push_back(uint8_t(v));
-    for (const auto p : s.list.draws[i].path->points()) points.push_back({p.x, p.y});
-    auto& d = draws.emplace_back();
-    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::move(verbs), std::move(points)));
-    d.transform = {1, 0, 0, -1, -.5f * float(s.width), .5f * float(s.height)};
-    d.color = s.colours[i], d.opacity = 1, d.entity = s.paints[i].entity;
-    d.blend = schema::BlendMode(s.paints[i].blend());
-  }
-  std::vector<scene::DrawGroup> groups;
-  for (const Group& g : s.groups)
-    groups.push_back({g.first, g.last, g.mask == MaskKind::None ? 0 : g.mask_first, g.mask, g.clipped, g.isolate, schema::BlendMode(g.blend), g.opacity});
-  db.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
-  return db.finish();
-}
+using testing::frame_of, testing::Scene;
 
 // The reference on the maps that the executor takes from the description.
 Output reference(Scene& s, const scene::FrameDescription& f) {

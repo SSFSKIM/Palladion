@@ -15,6 +15,7 @@
 #include <sstream>
 
 #include "cpu_corpus.h"
+#include "groups_fixture.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
@@ -82,6 +83,23 @@ std::vector<Input> made() {
   one("deep", std::move(deep), {33, 32});
   for (auto& s : testing::PaintScenes::all())
     out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
+  for (uint32_t seed = 0; seed < 80; ++seed) {
+    const testing::Scene s = testing::random_scene(seed);
+    out.push_back({"groups " + std::to_string(seed), testing::frame_of(s, seed % 2), 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
+  }
+  {  // eight levels at once
+    testing::Scene s(40, 40);
+    s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
+    for (int k = 0; k < 7; ++k) {
+      s.open({.blend = k % 2 ? BLEND_OVERLAY : BLEND_NORMAL, .opacity = .9f});
+      s.draw(testing::poly({{2.f + k, 3}, {38, 5.f + k}, {21.f - k, 37}}), {.9f, .1f * k, .3f, .8f});
+    }
+    for (int k = 0; k < 7; ++k) {
+      s.draw(testing::poly({{4, 30.f - k}, {36, 26}, {30, 38}}), {.1f, .9f, .1f * k, .5f});
+      s.close();
+    }
+    out.push_back({"groups, deep", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
+  }
   return out;
 }
 
@@ -356,6 +374,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         if (flat) continue;
         add(kEdgedTiles, 1);
         if (c.complex) add(kComplexTiles, 1);
+        if (c.levels > 1) add(kLevelEntries, c.levels * (e.entries + x.batch_entries));
         add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
         if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
       }

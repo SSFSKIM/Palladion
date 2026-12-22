@@ -20,6 +20,7 @@ struct Drawn {
 };
 
 #if PAINTS
+static const uint BLEND_SCALE = 8u;  // no draw's: the colour below times the alpha (a mask)
 static const int64_t kPeriod = int64_t(1) << 30;  // t = 1
 
 int64_t word64(uint2 p) { return int64_t(uint64_t(p.x) | (uint64_t(p.y) << 32)); }
@@ -198,8 +199,9 @@ uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
 uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
-        return over(d, s);
+        return min(over(d, s), kOne);  // a group's picture can hold more light than its alpha
     }
+    if (mode == BLEND_SCALE) return mulFixed4(d, s.w);
     if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
     const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
     uint4 r;

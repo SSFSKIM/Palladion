@@ -67,6 +67,7 @@ TileLists tile_lists(const CpuStep& step) {
 
   out.ends = uint32_t((paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS + out.paints.words.size());
 
+  require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
   std::vector<uint32_t> flat;
   std::array<std::vector<uint32_t>, 3> with_edges, with_complex;  // without levels, a few, many
   std::vector<FlatValue> values;

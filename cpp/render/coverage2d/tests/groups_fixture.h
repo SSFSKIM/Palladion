@@ -18,6 +18,7 @@
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
+#include "palladion/scene/description.h"
 
 namespace palladion::render::coverage2d::testing {
 
@@ -250,6 +251,36 @@ struct Scene {
     return below;
   }
 };
+
+// The scene as a description, on its background if `based` and it needs that.
+inline std::shared_ptr<const scene::FrameDescription> frame_of(const Scene& s, bool based = false) {
+  scene::DescriptionBuilder db;
+  scene::View view;
+  view.background = {.4f, .2f, .3f};
+  view.frame_size = {float(s.width), float(s.height)};
+  db.view(view);
+  std::vector<scene::Draw2> draws;
+  for (size_t i = 0; i < s.paints.size(); ++i) {
+    std::vector<uint8_t> verbs;
+    std::vector<scene::Vec2> points;
+    for (const auto v : s.list.draws[i].path->verbs()) verbs.push_back(uint8_t(v));
+    for (const auto p : s.list.draws[i].path->points()) points.push_back({p.x, p.y});
+    auto& d = draws.emplace_back();
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::move(verbs), std::move(points)));
+    d.transform = {1, 0, 0, -1, -.5f * float(s.width), .5f * float(s.height)};
+    d.color = s.colours[i], d.opacity = 1, d.entity = s.paints[i].entity;
+    d.blend = schema::BlendMode(s.paints[i].blend());
+  }
+  std::vector<scene::DrawGroup> groups;
+  for (const Group& g : s.groups)
+    groups.push_back({g.first, g.last, g.mask == MaskKind::None ? 0 : g.mask_first, g.mask, g.clipped, g.isolate, schema::BlendMode(g.blend), g.opacity});
+  auto last = db;  // needs_base reads a finished frame
+  db.overlay_step(draws, std::nullopt, std::nullopt, groups);
+  auto f = db.finish();
+  if (!based || !scene::needs_base(*f)) return f;
+  last.overlay_step(std::move(draws), std::nullopt, view.background, std::move(groups));
+  return last.finish();
+}
 
 inline Scene random_scene(uint32_t seed) {
   std::mt19937 rng(seed);
