@@ -1,16 +1,19 @@
 // The frame loop's hardware encoder sink (C12 N4, the frame loop plan's M4; palladion/render/loop/sink.h): frames go
-// from the GPU to the encoder's file with no copy through the CPU. NVENC through CUDA on Linux; VideoToolbox follows.
+// from the GPU to the encoder's file with no copy through the CPU. NVENC through CUDA on Linux, VideoToolbox on macOS.
 //
-// Two objects, because opening an encoder session costs more than a short chunk takes to render (0.22 s to open and
+// Two objects, because opening an encoder costs more than a short chunk takes to render (NVENC: 0.22 s to open and
 // 0.09 s to close on an L4) and because a job's sink ends with its job:
-//   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time.
+//   LoopEncoder   the encoder's settings, its ring of surfaces and NVENC's session. It outlives jobs and serves one sink
+//                 at a time. VideoToolbox restarts no session, so there each sink has its own.
 //   its sink      one job's stream into one file, made with createLoopEncoderSink.
 //
-// Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface, on Vulkan
-// loop.nv12-linear.v1) and gives it once the frame completed and was judged, so when commit() comes the encoder may read
+// Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface: on Vulkan
+// loop.nv12-linear.v1, on Metal loop.nv12-surface.v1's two planes over an IOSurface) and gives it once the frame completed and was judged, so when commit() comes the encoder may read
 // at once and nothing waits on the GPU. commit() queues the picture and returns. A thread of the encoder's collects the
-// bitstreams in order, writes them to the muxer, and only then (the bitstream returned, the input unmapped) releases the
-// surface and wakes the ring: a slow encoder holds the ring, which is what slows the loop, and never a commit.
+// bitstreams in order, releases each one's surface once the encoder has let go of it (NVENC: the bitstream returned and the
+// input unmapped; VideoToolbox: the picture out and its IOSurface in nobody's use), wakes the ring and writes the bitstream
+// to the muxer: a slow encoder holds the ring, which is what slows the loop. A commit waits only where the encoder takes no
+// more pictures.
 //
 // A run of equal frames comes as one commit with its length. It is encoded once, and its repeats are pictures the writer
 // constructs (hevc_repeats.h): they take no surface and no encoder time.
@@ -38,7 +41,9 @@ struct LoopEncoderOptions {
     // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
     // the first one that starts at least this far from the last.
     uint32_t keyframeInterval = 0;
-    uint32_t qp = 20;               // NVENC's constant QP, at preset P1 (sink.h's HardwareSinkOptions, B18)
+    // sink.h's HardwareSinkOptions (B18), each encoder's own scale:
+    double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
+    uint32_t qp = 20;               // NVENC's constant QP, at preset P1
     uint32_t ring = 16;             // surfaces
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;

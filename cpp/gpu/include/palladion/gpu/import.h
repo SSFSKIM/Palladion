@@ -4,8 +4,9 @@
 //
 // Who holds it when is Surface's (gpu.h), unchanged. A HandOff records nothing on Metal: a completed submission's writes
 // are visible outside the GPU. The consumer therefore touches the IOSurface only after give() on its Surface answered
-// true, and calls released() when the IOSurface is its own to hand out again (VideoToolbox: when the session's pool
-// hands it out); the layer never calls it.
+// true, and calls released() when the IOSurface is its own to hand out again (VideoToolbox: when the session's pool hands
+// it out, or, for an IOSurface the consumer made itself, when its picture is out and IOSurfaceIsInUse says no); the layer
+// never calls it.
 #pragma once
 
 #include "palladion/gpu/gpu.h"
