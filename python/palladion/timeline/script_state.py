@@ -709,7 +709,7 @@ class ScriptState:
             if not order.has_words or order.before(b, a):
                 return False
             if on_words is None:
-                on_words = Order(play, order.core, on_words=True)
+                on_words = Order(play, order.core, on_words=order)
             if not on_words.before(a, b):
                 return False
             self.word_order[id(a), id(b)] = a, b

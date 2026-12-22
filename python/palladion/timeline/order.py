@@ -2,9 +2,10 @@
 
 `Order(play).before(a, b)` is true where `a` cannot end after `b` starts: a `Sequential` lists
 them so, or the anchors and fixed lengths between them leave no other way (`b.at(a.end)`, two
-cues of one narration further apart than `a` is long). It gives no times. Every step it takes
+cues separated by at least `a`’s length and its allowance). It gives no times. Every step it takes
 is a requirement the compile writes for the solve, so the solve can only agree; where it finds
-none, the order is not known here.
+none, the order is not known here. A script can also use the order requested by the words
+(`on_words`, given the ordinary proof); the compile then adds that requirement if they slip.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ def _parts(item) -> int:
 
 
 class Order:
-    def __init__(self, play: Item, core, *, on_words=False):
+    def __init__(self, play: Item, core, *, on_words: Order | None = None):
         self.core = core
         self.on_words = on_words
         self.has_words = False
@@ -80,9 +81,14 @@ class Order:
             self.places[id(member)] = item, i
             self._walk(member, timed and isinstance(item, (Sequential, Parallel)))
             a, b = (id(member), "start"), (id(member), "end")
-            # For the order requested by the words, ignore the very dependency
-            # that can make one late. The compile enforces any such order used.
-            if not (self.on_words and isinstance(member._at, NarrationCue)):
+            # Preserve the original proof for fitting cues. When asking what
+            # order the words requested, omit a predecessor proved to overrun
+            # its word: keeping that contradiction would prove both orders.
+            overrun = False
+            if self.on_words and isinstance(member._at, NarrationCue):
+                anchor, offset = self._anchor(member._at)
+                overrun = self.on_words._from(anchor).get(last, -T.INT64_MAX) > offset
+            if not overrun:
                 (self._same if joined and member._at is None else self._least)(last, a, 0)
             self._least(b, end, 0)
             if chain is not None:

@@ -576,6 +576,17 @@ class Scene:
         `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
         return tuple(self._intervals)
 
+    def timing_fork(self, *, omit=()) -> Scene:
+        """A timing table for a trial solve. It can add intervals, constraints
+        and cues without changing this scene, and omit selected constraints.
+        Existing intervals and points keep their identities and are shared."""
+        t = Scene(self._frame_rate, _register=False)
+        t.timeline = self.timeline
+        t._intervals, t._grouped, t._cues = self._intervals.copy(), self._grouped.copy(), self._cues.copy()
+        skip = set(omit)
+        t._constraints = [x for x in self._constraints if x not in skip]
+        return t
+
     def timing_wire(self) -> bytes:
         """A wire container of this scene's timing alone: its frame rate, and the timing table
         (root, intervals, groups, constraints, weights) and cues `to_wire` writes, in a scene

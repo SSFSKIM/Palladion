@@ -9,7 +9,6 @@ everything else, including how elasticity fills gaps. No extra clocks on the wir
 
 from __future__ import annotations
 
-import copy
 import math
 import warnings
 from dataclasses import dataclass
@@ -42,11 +41,8 @@ class Pin:
 def _probe(c, *, diagnose=False):
     """For a diagnosis, charge only what exceeds each allowance, so a window
     that can fit is not reported alongside a different one that cannot."""
-    table = copy.copy(c.core)
-    table._intervals = list(c.core.intervals())
-    pins = {p.constraint for p in c.word_pins}
-    table._constraints = [x for x in c.core._constraints if x not in pins]
-    waits = {iv: iv.group for iv in table._intervals if not iv.children and iv.group != T.LEAF}
+    table = c.core.timing_fork(omit=(p.constraint for p in c.word_pins))
+    waits = {iv: iv.group for iv in table.intervals() if not iv.children and iv.group != T.LEAF}
     for p in c.word_pins:
         # Shift both points forward for negative cue offsets: even a probe
         # may not start an interval before the first frame.
@@ -71,10 +67,11 @@ def _probe(c, *, diagnose=False):
     try:
         for iv in waits:
             iv.group = T.LEAF
-        answer = solve.solved_frames(table.timing_wire())
+        wire = table.timing_wire()
     finally:
         for iv, kind in waits.items():
             iv.group = kind
+    answer = solve.solved_frames(wire)
     index = c._interval_indices()
     slips = []
     for p in c.word_pins:
@@ -126,6 +123,10 @@ def warn(c, answer):
 
 
 def _name(item):
+    if isinstance(item, (Parallel, Sequential)):
+        members = list(dict.fromkeys(_written(x) for x in item.items))
+        names = ", ".join(members[:3]) + (", ..." if len(members) > 3 else "")
+        return f"{type(item).__name__}({names})"
     key = getattr(item, "key", None)
     return _written(item) + (f" {key!r}" if key else "")
 
@@ -154,7 +155,8 @@ def _before(c, item, answer):
 
 def _message(c, p, d, answer):
     previous = _before(c, p.item, answer)
-    word = p.cue._said(repr(p.cue.phrase))
+    nth = f", {p.cue.occurrence}" if p.cue.occurrence > 1 else ""
+    word = p.cue._said(f"cue({p.cue.phrase!r}{nth})")
     seconds = abs(d) / T.FLICKS_PER_SECOND
     amount = f"{seconds:.4g} s"
     when = "starts" if p.edge == "at" else "ends"
@@ -163,10 +165,16 @@ def _message(c, p, d, answer):
         return (f"{subject} ends {amount} too early. Increase its run_time by {amount} "
                 "or add P.Hold() before it in a Sequential.")
     after = f" after {_name(previous)} (line {previous.site[1]})" if previous is not None else ""
-    if p.edge == "at" and previous is None and p.item._until is not None:
+    if previous is p.cue.narration:
+        fix = f"Play them together: scene.play(voice, {_name(p.item)}.{p.edge}(voice.{word}))."
+    elif p.edge == "until":
+        fix = f"Shorten this run_time by {amount} or move the cue later."
+    elif previous is not None:
+        fix = f"Shorten the preceding run_time by {amount} or move the cue later."
+    elif p.item._until is not None:
         fix = f"Increase its maximum run_time by {amount} to keep both cues."
     else:
-        fix = f"Shorten {'the preceding' if previous else 'this'} run_time by {amount} or move the cue later."
+        fix = f"Move the cue {amount} later to reach the start of this play."
     if d > p.limit:
         allow = math.ceil(seconds * 1000) / 1000
         fix += f" To allow this, set late={allow:g} instead of {float(p.cue.late):g}."

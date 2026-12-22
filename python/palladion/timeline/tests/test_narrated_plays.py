@@ -522,3 +522,37 @@ def test_a_fractional_frame_late_suggestion_actually_fits(narrated, needs_solver
     with pytest.raises(DiagnosticError) as e:
         s.to_wire()
     assert float(re.search(r"late=([0-9.]+)", str(e.value)).group(1)) >= 1/3
+
+
+def test_a_following_word_still_proves_an_on_time_handoff(narrated, pld_ir):
+    s, voice = narrated()
+    a = P.Square(key="shape")
+    s.add(a)
+    word = voice.cue("one") + .5
+    x = a.animate(run_time=.3).shift(P.RIGHT)
+    y = a.animate(run_time=.2).shift(P.UP).at(word)
+    s.play(voice, P.Sequential(P.Hold(), x, P.Wait(.2).at(word)), y)
+    got = a.get_center()
+    np.testing.assert_allclose(got, (1, 1, 0), atol=1e-9)
+    s.wait(.2)
+    actual = _middle(Evaluated(pld_ir.exe, s, pld_ir.tmp).points("shape", -1))
+    np.testing.assert_allclose(actual, got, atol=1e-9)
+
+
+def test_a_word_before_the_scene_names_the_boundary_not_an_unrelated_duration(narrated, pld_ir):
+    s, voice = narrated()
+    s.play(voice, P.Parallel(P.FadeIn(P.Circle()), P.Create(P.Square())).at(voice.cue("one") - .3))
+    with pytest.warns(UserWarning, match="0.3 s") as messages:
+        r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
+    said = str(messages[0].message)
+    assert "FadeIn" in said and "Create" in said and "start" in said and "run_time" not in said, said
+
+
+def test_playing_the_voice_first_explains_how_to_play_beside_it(narrated, needs_solver):
+    s, voice = narrated()
+    s.play(voice)
+    s.play(P.FadeIn(P.Circle()).at(voice.cue("one")))
+    with pytest.raises(DiagnosticError, match=r"scene.play\(.*FadeIn") as e:
+        s.to_wire()
+    assert "Shorten" not in str(e.value)
