@@ -867,7 +867,7 @@ struct CpuExecutor::Impl {
           row |= covered(ee, r, base[size_t(r)], s) & untouched;
         }
         words[chunk + (r & 1)] = row;
-        if (ee.touch[r]) row_records(ee, r, ee.touch[r], L, Yp0, Yp1, rb, rendp, twice[r], s, words);
+        if (ee.touch[r]) row_records(ee, ee.touch[r], L, Yp0, Yp1, rb, rendp, twice[r], s, words);
         if (r & 1) {
           if (words[chunk] | row) words[tab] = checked(chunk - start);
           else words.resize(chunk);
@@ -940,7 +940,7 @@ struct CpuExecutor::Impl {
         const uint16_t T = from.area[r] | from.mask[r];
         const int64_t Yp0 = top + int64_t(r) * kGrid;
         if (T)
-          row_records(ee, r, T, L, Yp0, Yp0 + kGrid, s.re.data() + ee.rowoff[r], s.re.data() + ee.rowend[r], from.mask[r], s,
+          row_records(ee, T, L, Yp0, Yp0 + kGrid, s.re.data() + ee.rowoff[r], s.re.data() + ee.rowend[r], from.mask[r], s,
                       s.payload);
       }
     }
@@ -1066,7 +1066,7 @@ struct CpuExecutor::Impl {
   // sx_k dy - sy_k dx, |G_k| < 2^31 when |dx|, |dy| < 2^20), so a sample's test is an int32 comparison unless |F|
   // decides it alone.
   // `T`: the pixels wanted; `cxrow`: those of them wanted as samples.
-  void row_records(const EE& ee, int r, uint16_t T, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
+  void row_records(const EE& ee, uint16_t T, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
                    const RE* rend, uint16_t cxrow, Scratch& s, std::vector<uint32_t>& rec) const {
     const int lastc = 31 - std::countl_zero(uint32_t(T));
     // per row: the four 3D lanes' bases and the area base (K and the corr vertices)

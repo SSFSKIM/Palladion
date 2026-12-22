@@ -125,8 +125,8 @@ TEST(CoverageCpuGroups, ReuseGivesTheSame) {
         const auto from = s.list.draws[i].path;
         for (const auto verb : from->verbs()) {
           const curve::Point p = at < from->points().size() ? from->points()[at] : curve::Point{};
-          if (verb == curve::Verb::MoveTo) moved.move_to({p.x + 1.25f, p.y}), ++at;
-          else if (verb == curve::Verb::LineTo) moved.line_to({p.x + 1.25f, p.y}), ++at;
+          if (verb == curve::Verb::Move) moved.move_to({p.x + 1.25f, p.y}), ++at;
+          else if (verb == curve::Verb::Line) moved.line_to({p.x + 1.25f, p.y}), ++at;
           else moved.close();
         }
         s.list.draws[i].path = &moved;
