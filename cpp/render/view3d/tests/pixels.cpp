@@ -67,7 +67,8 @@ struct Result : frame::CpuFrame {
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
   A initial_nodes = 0, initial_tail = 0;
-  bool seeded = false;
+  bool padded = false;
+  A edge_hint = 0, retry_edges = 0;
   std::array<A, steps> early_nodes{};
   regions::Rect middle{};
   A pages = 0, active_pages = 0;
@@ -418,16 +419,19 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
 // and scale the initial edge allowance by the observed list pressure.
 // Keep the real verdict and all bounds; the guess can still be too small.
 template<class F>
-auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool apple) {
+auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool apple, const A* cover) {
   const A pixels = A(c.width) * c.height;
   if (c.learned.empty()) return calculate(c);
   const A nodes = c.learned[0].value_or(0);
-  if (nodes <= pixels || nodes > UINT32_MAX / 8) return calculate(c);
+  if (!cover && (nodes <= pixels || nodes > UINT32_MAX / 8)) return calculate(c);
   std::array<std::optional<A>, 6> projected;
   if (c.learned.size() != projected.size()) throw std::logic_error("unexpected view pool layout");
   std::copy_n(c.learned.begin(), projected.size(), projected.begin());
   A edges;
-  if (requested) {
+  if (cover) {
+    if (!*cover) return calculate(c);
+    edges = *cover;
+  } else if (requested) {
     A deferred = 0;
     for (U i = 2; i < projected.size(); ++i)
       deferred = std::min(pixels, deferred + std::min(pixels, projected[i].value_or(0)));
@@ -446,7 +450,7 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool
   return calculate(hint);
 }
 
-void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
+void register_projection(Registry& r, ViewStorage storage, CountLinks counts, const A* cover = nullptr) {
   Registry source = r;
   register_view3d(source, storage, counts);
   const bool requested = counts == CountLinks::Requested;
@@ -455,11 +459,11 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
     auto copy = *item;
     ASSERT_EQ(copy.classes.size(), 1u);
     const bool apple = copy.classes.front() == gpu::DeviceClass::AppleTile;
-    copy.exec.outputs = [f = item->exec.outputs, requested, apple](const SizeContext& c) {
-      return project_cold(c, f, requested, apple);
+    copy.exec.outputs = [f = item->exec.outputs, requested, apple, cover](const SizeContext& c) {
+      return project_cold(c, f, requested, apple, cover);
     };
-    copy.exec.sizes = [f = item->exec.sizes, requested, apple](const SizeContext& c) {
-      return project_cold(c, f, requested, apple);
+    copy.exec.sizes = [f = item->exec.sizes, requested, apple, cover](const SizeContext& c) {
+      return project_cold(c, f, requested, apple, cover);
     };
     std::string error;
     ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
@@ -488,7 +492,8 @@ struct Cycle {
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
-  bool cold = false, small = false, seed = false;
+  bool cold = false, small = false, cover_edges = false;
+  U margin = 0;
 };
 
 A node_capacity(const Work& w) {
@@ -759,6 +764,26 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
           result.early_tickets[step][q] = demand;
         }
       }
+      if (cycle.cover_edges && result.attempts == 1 && stop) {
+        // A changed shallow stack lost at least one link. A suppressed
+        // sort leaves every deferred pixel unresolved; otherwise only
+        // tickets past capacity are missing. One edge per pixel at most.
+        auto missing = [&](U offset, bool all) -> A {
+          gpu::BumpCounterWords header{};
+          std::memcpy(&header, &report[offset], sizeof header);
+          return all ? header.demand(gpu::BumpForm::Guarded) : header.rest();
+        };
+        A upper = missing(4, true) / 16 + missing(0, false) / 8;
+        for (U q = 0; q < 4; ++q) upper += missing(10 + 4 * q, suppressed) / 2;
+        // Single recycled edge store. Never speculate more than 1/16
+        // of the device's frame budget, or half the uncharged space.
+        const A limit = d.frameBudget().limit(), used = d.frameBudget().used();
+        const A spare = limit - std::min(limit, used);
+        const A cap = std::min({A(pixels), limit / (16 * 64), spare / (2 * 64)});
+        if (cap > report[5] / 16 && upper > report[5] / 16)
+          result.edge_hint = std::max(result.edge_hint, std::min(upper, cap));
+      }
+      if (cycle.cover_edges && result.attempts == 2) result.retry_edges = std::max(result.retry_edges, A(report[5] / 16));
       if (cycle.capacity_only)
         ASSERT_NO_FATAL_FAILURE(account_pages(w, report, trace != nullptr, suppressed, result));
       if (stop && (cycle.enabled || j.segment >= *stop)) continue;
@@ -859,6 +884,12 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     ASSERT_EQ(unit.judged.size(), steps);
     ASSERT_FALSE(unit.continues);
     auto a = testing::serial_admit(device, unit.reservation);
+    if (!a.frame && cycle.cover_edges && result.edge_hint) {
+      result.edge_hint = 0;
+      made = instantiate(fresh);
+      ASSERT_TRUE(made.instance) << made.error;
+      a = testing::serial_admit(device, made.instance->units.at(0).reservation);
+    }
     ASSERT_TRUE(a.frame) << a.what;
     frame = std::move(a.frame);
     inst = std::move(made);
@@ -886,8 +917,11 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
-  } else if (cycle.previous && !cycle.history->size()) {
-    ASSERT_NO_FATAL_FAILURE(register_projection(r, storage, counts));
+  } else if (cycle.cover_edges || (cycle.previous && !cycle.history->size())) {
+    // The hint lives only in this fixture, is zero for the first
+    // instantiation and is not a reported demand or learned capacity.
+    result.edge_hint = 0;
+    ASSERT_NO_FATAL_FAILURE(register_projection(r, storage, counts, cycle.cover_edges ? &result.edge_hint : nullptr));
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
@@ -999,20 +1033,31 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.preset = &*resolved;
   ctx.resolver = &resolver;
   ctx.capacities = cycle.history ? cycle.history : &capacities;
-  // Guesses are disposable. Do not publish them to the high-water table.
-  LocalCapacityTable seeded;
-  if (cycle.seed) {
-    ASSERT_TRUE(cycle.cold && cycle.enabled && cycle.requested && cycle.history && !cycle.history->size());
+  LocalCapacityTable padded;
+  if (cycle.margin && cycle.history && cycle.history->size()) {
+    ASSERT_TRUE(cycle.cold && cycle.enabled && !cycle.cover_edges);
     const PoolLimits limits{pixels, resolved->tuning("slot_bytes_limit").value_or(0),
                             resolved->tuning("dispatch_ns").value_or(0) * 1000,
                             resolved->tuning("dispatch_limit").value_or(0),
                             d.deviceClass() == gpu::DeviceClass::AppleTile};
-    const A n = (3 * A(pixels) + 1) / 2, t = (A(pixels) + 11) / 12;
-    if (limits.fit({n, 0, t, 0, 0, 0})) {
-      seeded.learn({"engine.view3d", impl, "nodes", resolved->key}, n);
-      seeded.learn({"engine.view3d", impl, "tail32", resolved->key}, t);
-      ctx.capacities = &seeded;
+    const auto ceiling = limits.ceilings();
+    PoolLimits::Records advice{};
+    constexpr U bytes[] = {32, 64, 8, 8, 8, 8};
+    A extra = 0;
+    U i = 0;
+    padded = *cycle.history;
+    for (auto role : {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"}) {
+      CapacityId id{"engine.view3d", impl, role, resolved->key};
+      if (auto n = cycle.history->get(id)) {
+        ASSERT_LE(*n, ceiling[i]);
+        const A more = std::min(ceiling[i] - *n, (*n * cycle.margin + 99) / 100);
+        extra += more * bytes[i];
+        padded.learn(id, advice[i] = *n + more);
+      }
+      ++i;
     }
+    // The original table learns only actual overflow, never the margin.
+    if (extra <= d.frameBudget().limit() / 16 && limits.fit(advice)) ctx.capacities = &padded;
   }
   ctx.device = &d;
   ctx.frame = view.context();
@@ -1041,9 +1086,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_EQ(d.frameBudget().used(), 0u);
   }
   auto a = (cycle.capacity_only || cycle.compare_policy) ? testing::serial_admit(d, need) : d.admit(d.frameBudget(), need);
-  if (!a.frame && ctx.capacities == &seeded) {
-    // Pool fit is not an admission guarantee. Retry without the advice
-    // before doing any work; report the fallback rather than a seeded win.
+  if (!a.frame && ctx.capacities == &padded) {
     ctx.capacities = cycle.history;
     inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
@@ -1051,7 +1094,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
-  result.seeded = ctx.capacities == &seeded;
+  result.padded = ctx.capacities == &padded;
   result.initial_bytes = inst.instance->units.front().reservation.total();
   result.before_pick = views_before_pick(*inst.instance, *plan.plan);
   result.middle = bounds;
@@ -2283,6 +2326,68 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+
+// Same sequence, serial feedback before the next frame, no capture
+// reuse. Only demands that actually overflowed enter each arm's table.
+void margin_stretch(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const bool software = !trace && d.facts().executor == gpu::Executor::Cpu;
+  const perf::w3d::Workload scene({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  struct Arm {
+    U margin;
+    LocalCapacityTable history;
+    A peak = 0, initial = 0, extra = 0;
+    U retried = 0, warm = 0, padded = 0;
+  };
+  std::array<Arm, 3> arms{{{0}, {12}, {25}}};
+  const U frames = trace ? 8 : software ? 2 : 64;
+  for (U i = 0; i < frames; ++i) {
+    ir::Diagnostics diag;
+    const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, 38 + i), diag);
+    ASSERT_TRUE(desc);
+    Result reference;
+    for (auto& arm : arms) {
+      SCOPED_TRACE(i);
+      SCOPED_TRACE(arm.margin);
+      Result r;
+      Cycle c{.enabled = true, .history = &arm.history, .position = i, .capacity_only = true,
+              .compare_policy = true, .candidate = true, .early_test = true, .requested = true,
+              .restrict_views = true, .tail = tail_control::Trial::Parallel,
+              .cold = true, .small = software, .margin = arm.margin};
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r, Fold::Adaptive,
+                                        Arithmetic::Pinned, false, false, c));
+      ASSERT_EQ(r.fitted, (1u << steps) - 1);
+      if (!trace) ASSERT_EQ(r.width, software ? width : 3840u);
+      arm.peak = std::max(arm.peak, r.charge);
+      arm.initial += r.initial_bytes;
+      arm.retried += r.attempts > 1;
+      arm.warm += i && r.attempts > 1;
+      arm.padded += r.padded;
+      arm.extra += r.attempts - 1;
+      if (arm.margin) {
+        ASSERT_EQ(r.accepted, reference.accepted);
+        ASSERT_EQ(r.entity, reference.entity);
+        if (trace && i == 1) {
+          // The first frame overflowed nodes and tail32. The second
+          // starts from those demands, plus the elected margin once.
+          auto pad = [&](A n) { return n + (n * arm.margin + 99) / 100; };
+          ASSERT_EQ(r.initial_nodes, pad(reference.initial_nodes));
+          ASSERT_EQ(r.initial_tail, pad(reference.initial_tail));
+        }
+      } else {
+        reference = std::move(r);
+      }
+    }
+  }
+  for (const auto& arm : arms)
+    std::cout << "marginStretch first=38 frames=" << frames << " margin_pct=" << arm.margin
+              << " padded=" << arm.padded << " retry_frames=" << arm.retried << " warm_retry_frames=" << arm.warm
+              << " extra_attempts=" << arm.extra << " mean_initial_B=" << arm.initial / frames
+              << " peak_B=" << arm.peak << "\n";
+}
+
 // Keep the shader, camera and selected raster identical within each
 // comparison. A fresh table for every arm, including every timed lap.
 void cold_trial(gpu::Device& d, gpu::trace::TraceDevice* trace) {
@@ -2326,7 +2431,7 @@ void cold_trial(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       Cycle c{.enabled = true, .history = &history, .position = 0, .capacity_only = resident,
               .compare_policy = true, .candidate = true, .early_test = true, .requested = arm != 0,
               .capture_large = !resident && !small, .restrict_views = true,
-              .tail = tail_control::Trial::Parallel, .cold = true, .small = small, .seed = arm == 2};
+              .tail = tail_control::Trial::Parallel, .cold = true, .small = small, .cover_edges = arm == 2};
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r, Fold::Adaptive,
                                         Arithmetic::Pinned, false, false, c));
       ASSERT_EQ(r.fitted, (1u << steps) - 1);
@@ -2339,17 +2444,16 @@ void cold_trial(gpu::Device& d, gpu::trace::TraceDevice* trace) {
           for (U q = 0; q < 4; ++q) ASSERT_EQ(r.early_tickets[k][q], r.accepted[k][2 + q]);
         }
       }
-      if (r.seeded) {
-        const A pixels = A(r.width) * r.height;
-        ASSERT_EQ(r.initial_nodes, (3 * pixels + 1) / 2);
-        ASSERT_EQ(r.initial_tail, (pixels + 11) / 12);
+      if (arm == 2 && test.small) {
+        ASSERT_LE(r.attempts, 2u);
+        if (r.attempts == 2 && !trace) ASSERT_GE(r.retry_edges, r.edge_hint);
       }
       if (cost && resident) ASSERT_TRUE(r.gpu.complete(r.attempts));
     };
     auto report = [&](U arm, const char* phase, U lap, U turn, const Result& r) {
       std::cout << "coldDemand case=" << test.name << " width=" << r.width << " calibration=" << test.calibration
                 << " arm=" << arm << " phase=" << phase << " lap=" << lap << " turn=" << turn
-                << " seeded=" << r.seeded << " initial_nodes=" << r.initial_nodes << " initial_tail=" << r.initial_tail
+                << " edge_hint=" << r.edge_hint << " retry_edges=" << r.retry_edges << " initial_nodes=" << r.initial_nodes << " initial_tail=" << r.initial_tail
                 << " attempts=" << r.attempts << " early_mask=" << r.early_mask
                 << " nodes=" << r.demand[0] << " edges=" << r.demand[1] << " tail32=" << r.demand[2]
                 << " initial_B=" << r.initial_bytes << " peak_B=" << r.charge;
@@ -2376,10 +2480,7 @@ void cold_trial(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       } else {
         ASSERT_EQ(r.accepted, reference.accepted);
         if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, r));
-        if (arm == 2 && trace) {
-          ASSERT_TRUE(r.seeded);
-          ASSERT_GT(r.initial_bytes, reference.initial_bytes);
-        }
+        ASSERT_EQ(r.initial_bytes, reference.initial_bytes);
       }
     }
     if (cost || trace) {
@@ -2411,6 +2512,7 @@ void cold_trial(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       }
     }
   }
+  if (!cost) ASSERT_NO_FATAL_FAILURE(margin_stretch(d, trace));
 }
 TEST(ViewControlTrace, ColdDemand) { traced(cold_trial); }
 TEST(ViewControl, ColdDemand) { validated(cold_trial); }
