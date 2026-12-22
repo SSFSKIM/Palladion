@@ -23,6 +23,14 @@ STUB
 cat > stub <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ $# -gt 0 ]]; then
+  [[ "$PALLADION_GPU_EXECUTOR" == "$expected" && "$PALLADION_REQUIRE_GPU" == 1 ]]
+  [[ "$PALLADION_GPU_NO_VALIDATION" == 1 && "$PALLADION_VIEW_TIMING" == 1 ]]
+  [[ -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-} ]]
+  [[ "$1" == "--gtest_filter=ViewTiming.LargeColour" ]]
+  GTEST_FILTER=ViewTiming.LargeColour
+  echo "$GTEST_FILTER" >> calls
+fi
 if [[ $mode == fail ]]; then exit 1; fi
 if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
 if [[ $mode == other ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
@@ -34,11 +42,11 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour; do
+  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time; do
     for mode in good fail skip other; do
       : > calls
       rc=0
-      bash check.sh ./bin "out dir" "$job" >log 2>&1 || rc=$?
+      bash check.sh ./stub "out dir" "$job" >log 2>&1 || rc=$?
       if [[ $mode == good ]]; then
         [[ $rc == 0 ]] || { cat log; exit 1; }
         if [[ $job == learn ]]; then
@@ -48,6 +56,16 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == regions-time ]]; then
+          diff -u - calls <<'CASES'
+ViewTiming.LargeColour
+CASES
+        elif [[ $job == regions ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.ViewRegions
+ViewControl.LargeColour
+ViewControl.RegionPairs
 CASES
         elif [[ $job == colour ]]; then
           diff -u - calls <<'CASES'

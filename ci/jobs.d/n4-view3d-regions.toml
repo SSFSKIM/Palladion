@@ -1,0 +1,21 @@
+# On demand. Keep the same binary and machine for validation and timing.
+[[job]]
+name = "n4-view3d-regions-build"
+hosts = ["mac", "l4"]
+run = 'cmake --preset release && cmake --build --preset release --target pld-view3d-pixels ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}'
+timeout = 30
+
+[[job]]
+name = "n4-view3d-regions"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-regions-build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" regions'
+timeout = 20
+
+[[job]]
+name = "n4-view3d-regions-time"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-regions"]
+timed = true
+run = 'tools/measure --quiet-gpu bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" regions-time'
+timeout = 15

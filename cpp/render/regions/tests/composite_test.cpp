@@ -135,6 +135,17 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   EXPECT_EQ(full.run_bytes(), 65 * 33 * 64);
   const CompositeFrame sparse(d, p, bounds, true);
   ASSERT_TRUE(sparse.local());
+  // Even two active tiles can require the whole rectangle. The other
+  // corner alone needs the ragged pixel, not an out-of-frame tile.
+  const Rect raster{0, 0, 65, 33};
+  EXPECT_EQ(full.middle_bounds(), raster);
+  EXPECT_EQ(sparse.middle_bounds(), raster);
+  const CompositeFrame corner(d, p, [](std::size_t, U) { return Rect{64, 32, 65, 33}; }, true);
+  EXPECT_EQ(corner.middle_bounds(), (Rect{64, 32, 65, 33}));
+  const CompositeFrame island(d, p, [](std::size_t, U) { return Rect{9, 19, 23, 24}; }, true);
+  EXPECT_EQ(island.middle_bounds(), (Rect{8, 16, 24, 24}));
+  const CompositeFrame outside(d, p, [](std::size_t, U) { return Rect{}; }, true);
+  EXPECT_TRUE(outside.middle_bounds().empty());
   ASSERT_EQ(sparse.active(), 2u);
   EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 32);
   auto words = sparse.tiles();
@@ -150,6 +161,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   d.overlay.resize(8);
   const CompositeFrame varying(d, p, bounds, true);
   EXPECT_FALSE(varying.local());
+  EXPECT_EQ(varying.middle_bounds(), raster);
   EXPECT_EQ(varying.run_bytes(), full.run_bytes());
   d.overlay.clear();
   v->steps.resize(8);
