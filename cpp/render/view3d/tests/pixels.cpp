@@ -929,7 +929,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else {
     register_view3d(r, storage, counts);
   }
-  if (cycle.tail != tail_control::Trial::Off) register_parallel_tail32(r, counts);
+  if (cycle.tail != tail_control::Trial::Off) register_other_tail32(r, counts);
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
@@ -995,7 +995,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       if (auto n = cycle.history->get(id)) cycle.history->learn({id.kind, impl, role, resolved->key}, *n);
     }
   }
-  if (cycle.tail == tail_control::Trial::Parallel) impl += ".parallel32";
+  if (cycle.tail != tail_control::Trial::Off)
+    impl = tail_implementation(d.deviceClass(), counts,
+                               cycle.tail == tail_control::Trial::Parallel ? TailSort::Parallel : TailSort::Serial);
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -1052,7 +1054,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } lists;
   if (cycle.force_lists) ctx.chooser = &lists;
   tail_control::Pick pick;
-  if (cycle.tail == tail_control::Trial::Parallel) ctx.chooser = &pick;
+  pick.member = impl;
+  if (cycle.tail != tail_control::Trial::Off) ctx.chooser = &pick;
   if (cycle.meter) {
     ctx.time_each_pass = true;
     ctx.bracket_only = [first = cycle.meter->first_step](const Work& w) {
