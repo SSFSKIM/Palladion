@@ -605,6 +605,10 @@ class Scene:
         `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
         return tuple(self._intervals)
 
+    def constraints(self) -> tuple[T.Constraint, ...]:
+        """The scene's constraints in wire order, a snapshot as `intervals` is."""
+        return tuple(self._constraints)
+
     def timing_fork(self, *, omit=()) -> Scene:
         """A timing table for a trial solve. It can add intervals, constraints
         and cues without changing this scene, and omit selected constraints.
