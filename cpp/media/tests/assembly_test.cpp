@@ -200,3 +200,21 @@ TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
     EXPECT_NE(error.find("narration \"intro\""), std::string::npos) << error;
     EXPECT_FALSE(mix({{a, 0}}, kS, {}, &m, &error)) << "a file with no sound";
 }
+
+// 29.97 fps: a frame is 1601.6 samples, so neither a start nor the end falls on one.
+TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
+    const int64_t frame = kS * 1001 / 30000;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({{click("one.wav", 48000, 0.2), 1003 * frame}}, 1024 * frame, {}, &m, &error)) << error;
+    EXPECT_EQ(m.frames(), 1640038u);  // 1024 x 1601.6 = 1640038.4
+    EXPECT_EQ(loudest(m.samples, 0, m.frames()), 1606405u);  // 1003 x 1601.6 = 1606404.8
+    AssemblyRequest q;
+    q.chunks = {chunk("a.mp4", 0, 1024, "30000/1001", kMpeg4)};
+    q.frames = 1024;
+    q.rate = {30000, 1001};
+    q.audio = &m;
+    q.output = at("out.mp4");
+    ASSERT_TRUE(assemble(q, &error)) << error;
+    EXPECT_NEAR(double(loudest(sound(q.output), 0, m.frames())), 1606405, 1);
+}
