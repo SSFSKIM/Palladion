@@ -3713,8 +3713,22 @@ class ChunkPlanRequest(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # ChunkPlanRequest
+    def First(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # ChunkPlanRequest
+    def End(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkPlanRequestStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(9)
 
 def ChunkPlanRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3736,6 +3750,12 @@ def ChunkPlanRequestAddRenderer(builder, renderer):
 
 def ChunkPlanRequestAddCacheWrite(builder, cacheWrite):
     builder.PrependBoolSlot(6, cacheWrite, 0)
+
+def ChunkPlanRequestAddFirst(builder, first):
+    builder.PrependInt64Slot(7, first, 0)
+
+def ChunkPlanRequestAddEnd(builder, end):
+    builder.PrependInt64Slot(8, end, 0)
 
 def ChunkPlanRequestEnd(builder):
     return builder.EndObject()
