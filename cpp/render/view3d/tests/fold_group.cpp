@@ -1,8 +1,7 @@
 // The members of the composite's identity group on W-3d's frame 317 at eight steps: equal words, and their times.
 // The first member keeps one view and writes its run out after every step; the other folds all eight in one pass and
 // needs them all at once. Under the moving camera every tile folds. Under a fixed one, only models moving, both pass
-// over the tiles where nothing moves, but only the first is granted views drawn in part: the graph recycles, and so
-// restricts, no view of a list that a pass reads several of.
+// over the tiles where nothing moves and are granted views drawn in part, all but those each wants whole.
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -285,8 +284,8 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const auto stamps = bracket(*inst.instance, d);
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), 8u);
-  ASSERT_EQ(u.recycling.views, arm.views8 ? 0u : 8u) << u.recycling.declined;
-  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), arm.bounded && !arm.views8 ? 6 : 0);
+  ASSERT_EQ(u.recycling.views, arm.views8 && !arm.bounded ? 0u : 8u) << u.recycling.declined;
+  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded ? 0 : arm.views8 ? 7 : 6);
   out.reserved = u.reservation.total();
   const auto box = frame.middle_bounds();
   out.active = arm.bounded ? double(frame.active()) * 64 / (double(width) * height) : 1;
