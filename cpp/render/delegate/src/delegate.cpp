@@ -1,4 +1,5 @@
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/ir/edit_trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -183,21 +184,27 @@ ir::Hash render_epoch(const ir::Hash& engine_build_id, const rhi::Caps& device) 
 std::unique_ptr<PackageFrames> PackageFrames::open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics) {
   std::unique_ptr<PackageFrames> p(new PackageFrames());
   p->bytes_ = std::move(bytes);
+  edit_trace::Span t_verify("d.open.verify");
   std::optional<ir::Container> c = ir::parse_container(p->bytes_, ir::Verify::Full, diagnostics);
+  t_verify.end();
   if (!c) return nullptr;
   if (!c->built()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), "a wire container, not a built package: build it first");
     return nullptr;
   }
   p->container_ = std::move(*c);
+  edit_trace::Span t_create("d.open.create");
   p->evaluator_ = eval::SceneEvaluator::create(p->container_, diagnostics);
+  t_create.end();
   if (!p->evaluator_) return nullptr;
   return p;
 }
 
 std::unique_ptr<PackageFrames> PackageFrames::open(const std::filesystem::path& path, ir::Diagnostics& diagnostics) {
   std::string error;
+  edit_trace::Span t_read("d.open.read");
   std::optional<std::vector<std::uint8_t>> bytes = ir::read_file(path, error);
+  t_read.end();
   if (!bytes) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), path.string() + ": " + error);
     return nullptr;
@@ -243,6 +250,7 @@ std::uint32_t RenderDelegate::slots() const { return renderer_->slots(); }
 
 frame::Ticket RenderDelegate::submit(std::span<const std::uint8_t> snapshot, const frame::ResourceFn& resources,
                                      bool entity) {
+  edit_trace::Span t("d.frame.submit");
   frame::FrameInput in;
   in.snapshot = snapshot;
   in.resources = resources;
@@ -358,6 +366,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
 
   const std::function<const frame::CpuFrame&()> fetch = [&]() -> const frame::CpuFrame& {
     if (!last.have_cpu) {
+      edit_trace::Span t("d.frame.read");
       last.cpu = std::make_shared<frame::CpuFrame>(delegate.read(*last.output));
       last.have_cpu = true;
       stats.readback_bytes += last.cpu->rgba8.size();
@@ -381,7 +390,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
     switch (p.source) {
       case FrameSource::Rendered:
         --in_flight;
-        last.output = delegate.finish(*p.ticket);
+        { edit_trace::Span t("d.frame.finish", p.frame); last.output = delegate.finish(*p.ticket); }
         last.have_cpu = false;
         ++stats.rendered;
         if (store_async) retire_completed();
@@ -455,11 +464,13 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   try {
     for (std::int64_t f : frames) {
       ir::Diagnostics d;
+      edit_trace::Span t_snap("d.frame.describe", f);
       std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, steps, d);
       if (!snap) throw std::runtime_error("frame " + std::to_string(f) + ": no snapshot: " + join(d));
       const std::optional<ir::Hash> key = ir::frame_key(*snap);
       if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");
       const ir::Hash rkey = ir::render_key(*key, delegate.preset().key, o.epoch);
+      t_snap.end();
       bool repeat = false;
       if (o.reuse && have_previous && *key == previous && !previous_repeat &&
           (!o.entity || *snap == previous_snapshot)) {

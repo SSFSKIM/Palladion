@@ -18,6 +18,8 @@ before `run` gets it at that first measurement, and a provider the script sets w
 """
 
 import os as _os
+from palladion import edit_trace as _et
+_et.mark("p.import.begin")
 import sys as _sys
 
 from palladion.vocabulary import *  # noqa: E402,F401,F403 (C3's export list, AD1)
@@ -98,3 +100,4 @@ def _register_measure_provider() -> None:
 
 _install_exit_hook()
 _register_measure_provider()
+_et.mark("p.import.end")

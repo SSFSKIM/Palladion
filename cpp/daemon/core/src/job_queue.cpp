@@ -1,5 +1,6 @@
 #include "job_queue.h"
 
+#include "palladion/ir/edit_trace.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -367,6 +368,8 @@ JobEvent JobQueue::run_job(QueuedJob& job) {
   done.request = job.request;
   try {
     const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get()};
+    const std::string t_name = "d.job." + job.name;
+    edit_trace::Span t_job(t_name.c_str());
     done.reply = job.job->run(request);
   } catch (const JobError& e) {
     done.status = wire::JobStatus::Failed;

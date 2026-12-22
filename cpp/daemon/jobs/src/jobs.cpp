@@ -25,6 +25,7 @@
 #include "palladion/eval/frame_of.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/edit_trace.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
@@ -84,7 +85,9 @@ Gpu& gpu() {
     o.onError = [](const char* m) {
       if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
     };
+    edit_trace::Span t_dev("d.gpu.device");
     g.device = rhi::createDevice(backend, o);
+    t_dev.end();
     if (!g.device) throw JobError(std::string("no ") + rhi::backendName(backend) + " device on this host");
     // A device whose creation reported an error is not used: a job's baseline would absorb it.
     if (const std::uint32_t e = std::max(g.errors.load(), g.device->errorCount()); e != 0) {
@@ -174,6 +177,7 @@ dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnos
   } else {
     if (g.delegates.size() >= Gpu::kDelegates) g.delegates.pop_back();  // before the new one takes its memory
     render::frame::FrameOptions o;
+    edit_trace::Span t("d.gpu.renderer");
     g.delegates.emplace(g.delegates.begin(), key, std::make_unique<dl::RenderDelegate>(*g.device, std::move(preset), o));
   }
   (void)d;
@@ -382,7 +386,9 @@ JobReply build_job(const JobRequest& q) {
   o.blob_root = q.roots.blobs;
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
+  edit_trace::Span t_build("d.build");
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
+  t_build.end();
   flatbuffers::FlatBufferBuilder fbb;
   auto stages = [&] {
     std::vector<flatbuffers::Offset<W::StageTime>> v;
@@ -400,7 +406,7 @@ JobReply build_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const auto write_start = std::chrono::steady_clock::now();
-  write(out, built->file);
+  { edit_trace::Span t("d.build.write"); write(out, built->file); }
   const double write_seconds = seconds_since(write_start);
   std::int64_t frames = 0, num = 0, den = 1;
   {
@@ -686,7 +692,9 @@ JobReply sheet_job(const JobRequest& q) {
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       const std::uint32_t col = index % columns, row = index / columns;
-      downscale(f.pixels(), cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)), std::uint32_t(gap + row * (ch + gap)));
+      const render::frame::CpuFrame& px = f.pixels();
+      edit_trace::Span t("d.sheet.downscale", f.frame);
+      downscale(px, cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)), std::uint32_t(gap + row * (ch + gap)));
       ++index;
     }, render_options(g, errors, epoch, cache));
   } catch (const render::frame::Refused& e) {
@@ -706,7 +714,13 @@ JobReply sheet_job(const JobRequest& q) {
     fs::remove(sidecar, ec);
     if (ec) throw JobError("removing the old " + sidecar.string() + ": " + ec.message());
   }
-  write(out, encode_png(sheet, sw, sh, 3));
+  {
+    edit_trace::Span t("d.sheet.png");
+    const auto bytes = encode_png(sheet, sw, sh, 3);
+    t.end();
+    edit_trace::Span w("d.sheet.write");
+    write(out, bytes);
+  }
   std::string cells_json;
   const auto& grid = pkg->evaluator().grid();
   for (std::uint32_t k = 0; k < cells; ++k) {
@@ -1027,7 +1041,7 @@ JobReply frame_job(const JobRequest& q) {
       const render::frame::CpuFrame& px = f.pixels();
       width = px.width;
       height = px.height;
-      png = encode_png(px.rgba8, px.width, px.height, 4);
+      { edit_trace::Span t("d.frame.png", f.frame); png = encode_png(px.rgba8, px.width, px.height, 4); }
       frame_key = f.frame_key;
       render_key = f.render_key;
       source = source_name(f);

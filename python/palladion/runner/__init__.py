@@ -97,6 +97,7 @@ from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import jobs_fb as J
+from palladion import edit_trace as ET
 from .measure import DaemonMeasure
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
@@ -373,11 +374,14 @@ class Runner:
             self.forward = self.peer = None
 
     def _job(self, job: str, payload: bytes, resources=(), reply_root: str = "") -> tuple[object, float]:
-        c = self.connect()
+        with ET.span("p.connect"):
+            c = self.connect()
         t0 = time.perf_counter()
-        reply = c.call(job, payload, resources)
+        with ET.span("p.call." + job):
+            reply = c.call(job, payload, resources)
         dt = time.perf_counter() - t0
-        _check(reply.payload, reply_root)
+        with ET.span("p.check"):
+            _check(reply.payload, reply_root)
         return reply.payload, dt
 
     def _record(self, job: str, seconds: float, outcome, extra: dict) -> list[dict]:
@@ -500,6 +504,24 @@ class Runner:
             "readbacks": r.Readbacks(), "cache_readback_bytes": r.CacheReadbackBytes(), "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def one_frame(self, package, out, preset, size, frame, *, cache=True):  # PRIVATE PROBE
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
+        st = self._settings(b, preset, size)
+        J.FrameRequestStart(b)
+        J.FrameRequestAddJobsSchema(b, sid)
+        J.FrameRequestAddPackage(b, pkg)
+        J.FrameRequestAddPackageHash(b, ph)
+        J.FrameRequestAddSettings(b, st)
+        J.FrameRequestAddFrame(b, frame)
+        J.FrameRequestAddOut(b, o)
+        J.FrameRequestAddCache(b, cache)
+        b.Finish(J.FrameRequestEnd(b))
+        payload, dt = self._job("frame", bytes(b.Output()), (), "FrameReply")
+        r = J.FrameReply.GetRootAs(payload, 0)
+        self._record("frame", dt, r.Outcome(), {"source": (r.Source() or b"").decode(), "job_seconds": r.JobSeconds()})
 
     def lint(self, package: Path, out: Path) -> bool:
         b = flatbuffers.Builder(256)
@@ -910,6 +932,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
     global in_control
     in_control = True
+    ET.mark("p.run.begin")
     flags, script_path, out = _invocation(argv, script)
     stem = script_path.stem
     want_lint = flags.lint or flags.all
@@ -973,13 +996,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect))
             t0 = time.perf_counter()
-            wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
+            with ET.span("p.wire"):
+                wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         package = out / f"{stem}.pldn"
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
             runner.report["generated"] = _generated_keys(wire)
+            if os.environ.get("EDIT_FRAME"):  # PRIVATE PROBE: the frame being worked on, first
+                runner.one_frame(package, out / f"{stem}.frame.png", flags.preset, size, int(os.environ["EDIT_FRAME"]), cache=cache)
+                ET.mark("p.first_picture")
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json"):
                 status = EXIT_ERROR
             if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
@@ -1035,6 +1062,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if runner.client is not None:
             runner.client.close()
     _finish(runner, status)
+    ET.mark("p.run.end")
+    ET.flush()
     if argv is not None:
         return status
     sys.exit(status)
