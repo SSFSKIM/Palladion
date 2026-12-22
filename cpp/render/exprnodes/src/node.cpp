@@ -422,10 +422,4 @@ std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> pac
   return modules.size();
 }
 
-void prefer(Registry& r, Evaluator e) {
-  std::string error;
-  for (gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    if (!r.prefer(kKind, c, {e == Evaluator::Tape ? kTapeGroup : kKernelGroup}, &error)) throw std::logic_error(error);
-}
-
 }  // namespace palladion::render::exprnodes

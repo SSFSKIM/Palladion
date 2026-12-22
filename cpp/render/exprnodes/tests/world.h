@@ -121,6 +121,22 @@ inline void register_check(graph::Registry& r) {
   }
 }
 
+/// The registry's own line for engine.expr_surface, on both classes: no preset reads it (graph/preset.h), so a test's
+/// registry says by it which evaluator its frames are for (preset_for).
+inline void prefer(graph::Registry& r, Evaluator e) {
+  std::string error;
+  for (gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kKind, c, {e == Evaluator::Tape ? kTapeGroup : kKernelGroup}, &error)) throw std::logic_error(error);
+}
+
+/// The built-in preset whose evaluator is the one `reg` was made for (prefer).
+inline std::optional<schema::PresetT> preset_for(const graph::RegistrySnapshot& reg) {
+  bool kernel = false;
+  for (const schema::ClassPreferenceT& line : reg.preferences())
+    if (line.node == kKind) kernel |= !line.implementations.empty() && line.implementations.front() == kKernelGroup;
+  return graph::builtin_preset(kernel ? "master-1080p" : "preview", reg);
+}
+
 /// The engine's registry as a test composes it: N3's tuning, the kind, the Tape evaluator (with the line on `tape`
 /// when `line`) and the consumer.
 inline graph::Registry base_registry(const Options& o = {}, bool line = true) {
@@ -237,9 +253,9 @@ struct FrameSetup {
       : device(dev), reg(std::move(r)), d(std::move(desc)) {
     pipelines = warmed ? std::move(warmed) : graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
-    auto p = graph::builtin_preset("preview", *reg);
+    auto p = preset_for(*reg);
     if (!p) {
-      error = "no preview preset";
+      error = "no built-in preset";
       return;
     }
     p->settings->shutter_steps = steps;

@@ -6,8 +6,10 @@
 //           runs each surface's tape, which the package lowered once (package.h).
 //   Kernel  implementation exprnodes.kernel, identity group `kernel`, registered in each package's registry snapshot
 //           through the package hook (add_kernel_evaluator): one emitted kernel per structure (kernels.h).
-// The two give different bytes (they agree within S5's tolerance, not bit for bit), so only the preset's line chooses
-// between them; a line naming `kernel` against a snapshot without the package's members fails to resolve, by name.
+// The two give different bytes (they agree within S5's tolerance, not bit for bit), so only the preset's own evaluator
+// chooses between them (graph/preset.h, kExprSurface): the registration gives no line. A preset resolves a group for
+// every implemented kind, so a package with no surface registers an empty `kernel` group (add_kernel_evaluator over an
+// empty Package), the same for every such package; against a snapshot with no `kernel` group no master preset resolves.
 // Classes apple_tile and vulkan_core; forms main expr.streams.v1, no ids, no inputs.
 //
 // Fragment: two own Stream slots, `input` (the job record, abi.h's 16 words, then the leaf block) and `aux` (the tape,
@@ -76,8 +78,8 @@ struct Options {
 };
 
 /// The Tape evaluator, registered with the engine. On a registry holding the kind (register_kind); registers
-/// expr.streams.v1 where nothing has. Gives no line: the registry's composer gives it (prefer). Throws std::logic_error
-/// on a refusal.
+/// expr.streams.v1 where nothing has. Registered before any `kernel` member, and none of its members has a need: the
+/// "shared" preset takes the first group that needs nothing. Throws std::logic_error on a refusal.
 void register_tape(graph::Registry& r, const Options& options = {});
 
 /// The package hook's add step (D18): the Kernel evaluator of `package`'s surfaces, one kernel per structure under
@@ -85,9 +87,5 @@ void register_tape(graph::Registry& r, const Options& options = {});
 /// then freezes it and warms the snapshot's pipelines (graph::Pipelines::warm, with the base's set) before any frame uses
 /// it, all off every frame's path. Returns the number of kernel modules added. Throws std::logic_error on a refusal.
 std::size_t add_kernel_evaluator(graph::Registry& r, std::shared_ptr<const Package> package, const Options& options = {});
-
-/// The line on both classes for engine.expr_surface: the group of `e`. The composer's (the preset's `expr_evaluator`
-/// mapping is N3's); a test's harness sets it per test.
-void prefer(graph::Registry& r, Evaluator e);
 
 }  // namespace palladion::render::exprnodes

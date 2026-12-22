@@ -45,6 +45,15 @@ constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::A
 //   rv.post, rv.sep   stage 6 pointwise over a display picture: rv.post regional, rv.sep not.
 //   rv.fold2          (Options::fold2) a composite kind of two list ports of views: per element k of the first a pass
 //                     "fold.k" reading it, the first pass reading the second port's element 0 after it; not regional.
+/// One record call of an rv.view, as its callback saw it: the view's step parameter, its template, and the context's
+/// rectangles.
+struct Seen {
+  std::uint32_t step = 0, tmpl = 0;
+  Region region, needed;
+};
+/// What a reader states it reads (Executable::input_region).
+using Reads = std::function<std::optional<Region>(const SizeContext&, std::uint32_t port, std::uint32_t element)>;
+
 struct Options {
   bool declare = true;       // rv.view declares its main product recyclable (Fragment::recyclable)
   bool judged = false;       // rv.view's resolve writes a report its judge reads
@@ -58,6 +67,9 @@ struct Options {
   std::uint64_t store_step = 0;  // rv.view's store (component 4) grows by this many bytes per unit of its step parameter
   bool fold2 = false;        // registers rv.fold2: a composite reading two lists of views (frame2)
   bool halves = false;       // rv.view's render writes its product as parts 0 and 1 of 2, in one pass
+  Reads reads;               // the composites' (rv.fold, rv.fold.acc, rv.fold2) Executable::input_region
+  std::shared_ptr<std::vector<Seen>> seen;  // each record call of an rv.view (recorded on one thread)
+  bool fuse = false;         // registers rv.fuse, a fused form of the fold and the rv.post after it
 };
 
 /// The reason a group declines with when L4's sort stalls on the recycling rule (instance.cpp's backstop): never seen
@@ -128,6 +140,11 @@ void register_world(Registry& r, const Options& o) {
       if (demand) j.overflowed(0, demand);
       return j;
     };
+    if (o.seen)
+      i.exec.record = [seen = o.seen, inner = i.exec.record](RecordContext& c) {
+        seen->push_back({c.nodes[0]->params[2].u, c.template_index, c.region, c.needed});
+        inner(c);
+      };
     add(r, std::move(i));
     line(r, "engine.view3d", {"rv.view"});
   }
@@ -183,6 +200,7 @@ void register_world(Registry& r, const Options& o) {
       return f;
     });
     i.exec.regional = true;
+    i.exec.input_region = o.reads;
     i.exec.sizes = [](const SizeContext& c) {
       Sizes s;
       s.slots = {pixels_of(c) * 16};
@@ -203,6 +221,7 @@ void register_world(Registry& r, const Options& o) {
       f.passes = {std::move(p)};
       return f;
     });
+    i.exec.input_region = o.reads;
     add(r, std::move(i));
   }
   line(r, "engine.composite", {o.accumulate ? "rv.fold.acc" : "rv.fold"});
@@ -231,6 +250,7 @@ void register_world(Registry& r, const Options& o) {
       }
       return f;
     });
+    i.exec.input_region = o.reads;
     i.exec.sizes = [](const SizeContext& c) {
       Sizes s;
       s.slots = {pixels_of(c) * 16};
@@ -264,6 +284,7 @@ void register_world(Registry& r, const Options& o) {
     add(r, std::move(i));
     line(r, id, {id});
   }
+  if (o.fuse) fused(r, "rv.fuse", {{"engine.composite", o.accumulate ? "rv.fold.acc" : "rv.fold"}, {"rv.post", "rv.post"}});
 }
 
 /// What a frame of the world holds besides its views and fold: after the fold, `sep` (rv.sep) and then `posts` rv.post
@@ -1653,7 +1674,755 @@ TEST(RecycleDeclined, TimedWithADeclaredProductIsRefusedByName) {
   }
 }
 
+// ---- What is needed of a view ------------------------------------------------------------------------------------
+//
+// A reader that states what it reads of an input (Executable::input_region) has that rectangle handed to the input's
+// producer (RecordContext::needed) where the input is a recycled product whose ids nothing reads; everything else is
+// needed whole, and Unit::needed says why.
+
+using Verdict = NeededInput::Verdict;
+constexpr Region kWhole{0, 0, 64, 64};
+
+/// Element 0 whole, element 1 with no answer, element 2 empty, every other a rectangle of its own.
+std::optional<Region> of_element(std::uint32_t e) {
+  if (e == 0) return kWhole;
+  if (e == 1) return std::nullopt;
+  if (e == 2) return Region{};
+  return Region{e, 2 * e, 8, 16 + e};
+}
+
+/// The print without the lines that say what is needed.
+std::string without_needed(const std::string& print) {
+  std::string out;
+  for (std::size_t at = 0; at < print.size();) {
+    const std::size_t end = std::min(print.find('\n', at), print.size() - 1) + 1;
+    if (print.compare(at, 9, "  needed ") != 0) out += print.substr(at, end - at);
+    at = end;
+  }
+  return out;
+}
+
+/// Every pass of a unit is handed the whole of its work's raster, but those of the views the unit granted: the
+/// rectangle its data names. And no granted view's slot is kept or carried.
+void sites_follow_the_data(const Instance& in, const Plan& p, const Unit& u) {
+  std::map<std::uint32_t, Region> granted;  // node -> its rectangle
+  for (const NeededInput& x : u.needed)
+    if (x.verdict == Verdict::Granted) granted[p.products[x.product].node] = x.region;
+  for (const PassSite& site : u.passes) {
+    if (site.kind != PassSite::Kind::Work) continue;
+    const Work& w = in.works[site.work];
+    const auto it = granted.find(w.node);
+    EXPECT_EQ(site.needed, it != granted.end() ? it->second : (Region{0, 0, w.width, w.height})) << "node " << w.node;
+  }
+  // By the slots the granted views' own passes write: a slot reuse merged names its first user alone.
+  std::map<std::uint32_t, std::set<std::uint32_t>> held;  // granted node -> the slots of its product
+  for (std::uint32_t i = 0; i < u.passes.size(); ++i) {
+    if (u.passes[i].kind != PassSite::Kind::Work || !granted.count(in.works[u.passes[i].work].node)) continue;
+    for (std::uint32_t k = u.graph.passes[i].firstUse; k < u.graph.passes[i].firstUse + u.graph.passes[i].useCount; ++k) {
+      const std::uint32_t s = u.graph.uses[k].slot;
+      if (u.graph.uses[k].access == gpu::Access::Read || !is_view_product(u, p, s)) continue;
+      held[in.works[u.passes[i].work].node].insert(s);
+      EXPECT_FALSE(u.graph.slots[s].kept || u.graph.slots[s].carried) << u.labels.slots[s];
+    }
+  }
+  EXPECT_EQ(held.size(), granted.size());
+  for (const auto& [node, slots] : held) EXPECT_EQ(slots.size(), 5u) << "node " << node;
+}
+
+// Each view's record callback sees what the fold states of its element, on every pass it records: the whole for an
+// element answered whole or not at all, an empty rectangle, a part. Its `region` and `chunk` stay the whole raster's,
+// cut or not, on both folds; and the instance is the one with nothing stated but for the lines that say so.
+TEST(RecycleNeeded, AViewsRecordSeesTheRectangleItsReaderStates) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool accumulate : {false, true})
+      for (const bool cut : {false, true}) {
+        if (cut && cls != DeviceClass::AppleTile) continue;
+        SCOPED_TRACE(std::string(gpu::className(cls)) + (accumulate ? " fold.acc" : " fold") + (cut ? " cut" : ""));
+        Options o, plain;
+        o.accumulate = plain.accumulate = accumulate;
+        o.cut = plain.cut = cut;
+        if (cut) o.view_ps = plain.view_ps = 50'000;
+        o.seen = std::make_shared<std::vector<Seen>>();
+        std::multiset<std::pair<std::uint32_t, std::uint32_t>> asked;
+        o.reads = [&asked](const SizeContext& c, std::uint32_t port, std::uint32_t e) {
+          EXPECT_EQ(c.nodes[0]->kind->id, "engine.composite");
+          EXPECT_EQ(c.width, 64u);
+          asked.insert({port, e});
+          return of_element(e);
+        };
+        RWorld w(cls, o), pw(cls, plain);
+        std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}};
+        if (cut) tuning.push_back({"dispatch_ns", 100'000});
+        const auto m = make(w, Shape{}, tuning), without = make(pw, Shape{}, tuning);
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        ASSERT_TRUE(without->in.instance) << without->in.error;
+        const Unit& u = frame_unit(*m->in.instance);
+        const Plan& p = *m->planned.plan;
+        ASSERT_EQ(u.recycling.views, 8u) << u.recycling.declined;
+        ASSERT_EQ(u.needed.size(), 8u);
+        for (std::uint32_t e = 0; e < 8; ++e) {
+          const NeededInput& x = u.needed[e];
+          EXPECT_EQ(asked.count({0, e}), 1u) << "element " << e;
+          EXPECT_EQ(m->in.instance->works[x.reader].node, fold_node(p, 8));
+          EXPECT_EQ(x.port, 0u);
+          EXPECT_EQ(x.element, e);
+          EXPECT_EQ(p.products[x.product].node, p.nodes[fold_node(p, 8)].wiring[0][e].node);
+          EXPECT_EQ(x.verdict, e < 2 ? Verdict::AnsweredWhole : Verdict::Granted) << e;
+          EXPECT_EQ(x.region, e < 2 ? Region{} : *of_element(e)) << e;
+          EXPECT_EQ(x.why, e < 2 ? "its reader answered the whole of it" : "") << e;
+        }
+        EXPECT_EQ(asked.size(), 8u);
+        sites_follow_the_data(*m->in.instance, p, u);
+        // Recorded: every view, each of its passes.
+        Runner run(*w.td);
+        std::string err;
+        ASSERT_FALSE(run.run(*m->in.instance, m->ctx, &err).empty()) << err;
+        run.release();
+        std::map<std::uint32_t, std::set<std::uint32_t>> templates;
+        for (const Seen& x : *o.seen) {
+          templates[x.step].insert(x.tmpl);
+          EXPECT_EQ(x.region, kWhole);
+          EXPECT_EQ(x.needed, of_element(x.step).value_or(kWhole)) << "view " << x.step << " template " << x.tmpl;
+        }
+        ASSERT_EQ(templates.size(), 8u);
+        for (const auto& [step, t] : templates) EXPECT_EQ(t.size(), 2u) << "view " << step;
+        EXPECT_EQ(o.seen->size() > 16, cut) << o.seen->size();
+        // The print: a line per input, and nothing else moved; the plan says nothing of it.
+        const std::string print = m->in.instance->print();
+        const std::string head = "  needed product " + std::to_string(u.needed[3].product) + " by node " +
+                                 std::to_string(fold_node(p, 8)) + " port 0 element 3: ";
+        EXPECT_NE(print.find(head + "8x19 at (3, 6)\n"), std::string::npos) << print;
+        EXPECT_NE(print.find(" element 1: whole, answered whole: its reader answered the whole of it\n"), std::string::npos);
+        EXPECT_NE(print.find(" element 2: 0x0 at (0, 0)\n"), std::string::npos);
+        EXPECT_EQ(without_needed(print), without->in.instance->print());
+        EXPECT_EQ(p.print(), without->planned.plan->print());
+        EXPECT_EQ(p.hash(), without->planned.plan->hash());
+      }
+}
+
+/// A frame whose composites state by_element(): its instance made, its data consistent with its sites and its print,
+/// and otherwise the instance with nothing stated. `asked` counts the callback's calls.
+struct Stated {
+  std::unique_ptr<Made> made;
+  std::uint32_t asked = 0;
+  const Unit& unit() const { return frame_unit(*made->in.instance); }
+  std::uint32_t count(Verdict v) const {
+    const std::vector<NeededInput>& n = unit().needed;
+    return std::uint32_t(std::count_if(n.begin(), n.end(), [v](const NeededInput& x) { return x.verdict == v; }));
+  }
+  bool all(Verdict v, const std::string& why) const {
+    for (const NeededInput& x : unit().needed)
+      if (x.verdict != v || x.why.find(why) == std::string::npos) {
+        ADD_FAILURE() << "element " << x.element << ": " << name(x.verdict) << ": " << x.why;
+        return false;
+      }
+    return !unit().needed.empty();
+  }
+};
+struct Declining {  // the worlds are held by what is made from them
+  std::unique_ptr<RWorld> w, plain;
+  Stated s;
+};
+std::unique_ptr<Declining> stated(DeviceClass cls, Options o, const Shape& sh,
+                                  const std::vector<std::pair<std::string, std::uint64_t>>& tuning,
+                                  const std::function<void(InstanceContext&)>& adjust = {}) {
+  auto d = std::make_unique<Declining>();
+  d->plain = std::make_unique<RWorld>(cls, o);
+  o.reads = [n = &d->s.asked](const SizeContext&, std::uint32_t, std::uint32_t e) { return ++*n, of_element(e); };
+  d->w = std::make_unique<RWorld>(cls, o);
+  d->s.made = make(*d->w, sh, tuning, adjust);
+  const auto without = make(*d->plain, sh, tuning, adjust);
+  EXPECT_TRUE(d->s.made->in.instance) << d->s.made->in.error;
+  EXPECT_TRUE(without->in.instance) << without->in.error;
+  if (!d->s.made->in.instance || !without->in.instance) return nullptr;
+  const Instance& in = *d->s.made->in.instance;
+  EXPECT_EQ(without_needed(in.print()), without->in.instance->print());
+  EXPECT_EQ(d->s.made->planned.plan->hash(), without->planned.plan->hash());
+  for (const Unit& u : in.units) {
+    sites_follow_the_data(in, *d->s.made->planned.plan, u);
+    for (const NeededInput& x : u.needed)
+      if (x.verdict != Verdict::Granted) {
+        EXPECT_EQ(x.region, Region{});
+        EXPECT_NE(in.print().find(": whole, " + std::string(name(x.verdict)) + ": " + x.why + "\n"), std::string::npos);
+      }
+  }
+  return d;
+}
+
+// Where the group is not recycled every view is needed whole, the reader is not asked, and the reason is recycling's
+// own: from each of its three rounds of checks (the products and runs; the emitted passes; the order).
+TEST(RecycleNeeded, AViewOfADeclinedGroupIsNeededWholeForRecyclingsReason) {
+  struct Case {
+    const char* name;
+    std::function<void(Options&, Shape&, std::vector<std::pair<std::string, std::uint64_t>>&)> set;
+    std::string why;
+    bool apple = true;
+  };
+  const std::vector<Case> cases{
+      {"a second reader", [](Options&, Shape& s, auto&) { s.extra_reader = 3; }, "has 2 readers, not one"},
+      {"a reader in a run of several", [](Options&, Shape& s, auto& t) { s.posts = 2, t.push_back({"band_bytes", 1 << 14}); },
+       "its reader is a stage of a run of 3 stages"},
+      {"a fused reader", [](Options& o, Shape& s, auto&) { o.fuse = true, s.posts = 1; }, "its reader is in fused form 'rv.fuse'"},
+      {"a copy's source", [](Options& o, Shape&, auto&) { o.copy_read = true; }, "read by a copy", false},
+      {"unlike layouts", [](Options& o, Shape&, auto&) { o.store_step = 64; }, "is laid out unlike"},
+      {"a reader in reverse", [](Options& o, Shape&, auto&) { o.reverse = true; }, "waits on the work of product"},
+  };
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const Case& c : cases) {
+      if (cls == DeviceClass::AppleTile && !c.apple) continue;
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ": " + c.name);
+      Options o;
+      Shape sh;
+      std::vector<std::pair<std::string, std::uint64_t>> tuning;
+      c.set(o, sh, tuning);
+      const auto d = stated(cls, o, sh, tuning);
+      ASSERT_TRUE(d);
+      EXPECT_EQ(d->s.unit().recycling.views, 0u);
+      EXPECT_EQ(d->s.unit().needed.size(), 8u);
+      EXPECT_TRUE(d->s.all(Verdict::NotRecycled, c.why));
+      EXPECT_EQ(d->s.asked, 0u);
+      // The reader is the fold itself, also inside a fused form, whose work is named by its last link.
+      for (const NeededInput& x : d->s.unit().needed) {
+        EXPECT_EQ(x.node, fold_node(*d->s.made->planned.plan, 8));
+        EXPECT_NE(d->s.made->in.instance->print().find("  needed product " + std::to_string(x.product) + " by node " +
+                                                       std::to_string(x.node) + " port 0 element "),
+                  std::string::npos);
+      }
+      // Each view's reason is its own where it has one.
+      for (const NeededInput& x : d->s.unit().needed)
+        if (d->s.unit().recycling.declined.find("product " + std::to_string(x.product) + " of node") != std::string::npos &&
+            c.why != "waits on the work of product")
+          EXPECT_EQ(x.why.rfind("product " + std::to_string(x.product) + " of ", 0), 0u) << x.why;
+    }
+  // With reuse off nothing would share storage, so nothing is recycled.
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    const auto d = stated(cls, Options{}, Shape{}, {}, [](InstanceContext& x) { x.reuse_scratch = false; });
+    ASSERT_TRUE(d);
+    EXPECT_TRUE(d->s.all(Verdict::NotRecycled, "reuse is off"));
+    EXPECT_EQ(d->s.asked, 0u);
+  }
+}
+
+// A view whose producer does not declare it recyclable (engine.view3d's default, stored) is named, never silent.
+TEST(RecycleNeeded, AViewNotDeclaredRecyclableSaysSo) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Options o;
+    o.declare = false;
+    const auto d = stated(cls, o, Shape{}, {});
+    ASSERT_TRUE(d);
+    EXPECT_EQ(d->s.count(Verdict::NotRecyclable), 8u);
+    EXPECT_TRUE(d->s.all(Verdict::NotRecyclable, "does not declare it recyclable"));
+    EXPECT_EQ(d->s.asked, 0u);
+    // Also where the store holds it: published, then read.
+    for (const Answer a : {Answer::Publish, Answer::Read}) {
+      SCOPED_TRACE(name(a));
+      d->s.made->resolver->answer = a;
+      const Instantiated in = instantiate(d->s.made->ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      std::uint32_t said = 0;
+      for (const Unit& u : in.instance->units)
+        for (const NeededInput& x : u.needed) said += x.verdict == Verdict::NotRecyclable;
+      EXPECT_EQ(said, 8u);
+      EXPECT_EQ(in.instance->print().find("produced elsewhere"), std::string::npos);
+      Runner run(*d->w->td);
+      std::string e;
+      ASSERT_FALSE(run.run(*in.instance, d->s.made->ctx, &e).empty()) << e;
+      run.release();
+    }
+  }
+}
+
+// A reader that states nothing leaves every view needed whole, and the instance says nothing of it.
+TEST(RecycleNeeded, AReaderThatStatesNothingIsSilent) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Options o;
+    o.seen = std::make_shared<std::vector<Seen>>();
+    RWorld w(cls, o);
+    const auto m = make(w, Shape{}, {});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    EXPECT_EQ(frame_unit(*m->in.instance).recycling.views, 8u);
+    EXPECT_TRUE(frame_unit(*m->in.instance).needed.empty());
+    EXPECT_EQ(m->in.instance->print().find("needed"), std::string::npos);
+    Runner run(*w.td);
+    std::string e;
+    ASSERT_FALSE(run.run(*m->in.instance, m->ctx, &e).empty()) << e;
+    run.release();
+    EXPECT_EQ(o.seen->size(), 16u);
+    for (const Seen& x : *o.seen) EXPECT_EQ(x.needed, kWhole);
+  }
+}
+
+// Ids are read whole and written from the same work, so the view whose ids are demanded (step 0's, under an ids root on
+// the fold) is needed whole although it is recycled; the others are granted.
+TEST(RecycleNeeded, AViewWhoseIdsAreDemandedIsNeededWhole) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.seen = std::make_shared<std::vector<Seen>>();
+    o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return Region{e, 0, 8, 8}; };
+    RWorld w(cls, o);
+    Shape sh;
+    sh.ids = true;
+    const auto m = make(w, sh, {});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m->in.instance);
+    ASSERT_EQ(u.recycling.views, 8u) << u.recycling.declined;
+    ASSERT_EQ(u.needed.size(), 8u);
+    for (const NeededInput& x : u.needed) {
+      EXPECT_EQ(x.verdict, x.element ? Verdict::Granted : Verdict::IdsDemanded) << x.element;
+      EXPECT_EQ(x.why, x.element ? "" : "its producer writes its ids too");
+    }
+    EXPECT_NE(m->in.instance->print().find(" element 0: whole, ids demanded: its producer writes its ids too\n"), std::string::npos);
+    sites_follow_the_data(*m->in.instance, *m->planned.plan, u);
+    Runner run(*w.td);
+    std::string e;
+    ASSERT_FALSE(run.run(*m->in.instance, m->ctx, &e).empty()) << e;
+    run.release();
+    for (const Seen& x : *o.seen) EXPECT_EQ(x.needed, x.step ? (Region{x.step, 0, 8, 8}) : kWhole) << x.step;
+  }
+}
+
+// A view the resolver has published or read is stored for others, whatever this reader needs of it: no work of the
+// fold's unit produces it, its own unit's record sees the whole, and the instance says how it is stored. The views it
+// keeps beside it are a group of their own, recycled and granted.
+TEST(RecycleNeeded, AViewTheStoreHoldsIsNeededWhole) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return Region{e, 0, 8, 8}; };
+    o.seen = std::make_shared<std::vector<Seen>>();
+    RWorld w(cls, o);
+    const auto m = make(w, Shape{}, {});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Plan& p = *m->planned.plan;
+    const std::uint32_t view3 = p.nodes[fold_node(p, 8)].wiring[0][3].node;
+    ASSERT_TRUE(m->in.instance->answers[*p.nodes[view3].main].asked);
+    const ir::Hash stored = m->in.instance->answers[*p.nodes[view3].main].key;
+    Answer answer = Answer::Publish;
+    m->resolver->by = [&](const ProductRequest& r) { return r.key == stored ? answer : Answer::Keep; };
+    for (const Answer a : {Answer::Publish, Answer::Read}) {
+      SCOPED_TRACE(name(a));
+      answer = a;
+      o.seen->clear();
+      const Instantiated in = instantiate(m->ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      ASSERT_EQ(in.instance->units.size(), a == Answer::Publish ? 2u : 1u);
+      const Unit& u = frame_unit(*in.instance);
+      EXPECT_EQ(u.recycling.views, 7u) << u.recycling.declined;
+      ASSERT_EQ(u.needed.size(), 8u);
+      for (const NeededInput& x : u.needed) {
+        EXPECT_EQ(x.verdict, x.element == 3 ? Verdict::ProducedElsewhere : Verdict::Granted) << x.element;
+        if (x.element == 3) EXPECT_EQ(x.why, "it is stored shared (" + std::string(name(a)) + ")");
+      }
+      for (const Unit& v : in.instance->units) sites_follow_the_data(*in.instance, p, v);
+      Runner run(*w.td);
+      std::string e;
+      ASSERT_FALSE(run.run(*in.instance, m->ctx, &e).empty()) << e;
+      run.release();
+      std::set<std::uint32_t> recorded;
+      for (const Seen& x : *o.seen) {
+        recorded.insert(x.step);
+        EXPECT_EQ(x.needed, x.step == 3 ? kWhole : (Region{x.step, 0, 8, 8})) << x.step;
+      }
+      EXPECT_EQ(recorded.size(), a == Answer::Publish ? 8u : 7u);
+    }
+  }
+}
+
+// A reader of two list ports states each on its own; an element of one is never the other's.
+TEST(RecycleNeeded, EachPortOfAReaderIsAskedOnItsOwn) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Options o;
+    o.fold2 = true;
+    o.reads = [](const SizeContext&, std::uint32_t port, std::uint32_t e) { return Region{port, e, 4, 4}; };
+    RWorld w(cls, o);
+    const auto m = make_of(w, frame2(*w.snap), 2, {});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m->in.instance);
+    ASSERT_EQ(u.needed.size(), 3u);
+    for (const NeededInput& x : u.needed) {
+      EXPECT_EQ(x.verdict, Verdict::Granted);
+      EXPECT_EQ(x.region, (Region{x.port, x.element, 4, 4}));
+    }
+    sites_follow_the_data(*m->in.instance, *m->planned.plan, u);
+  }
+}
+
+// A rectangle that is not inside the view's raster is the reader's defect, refused by name; so is an empty one whose
+// origin is outside, and one whose far edge wraps. One that ends on the raster's edge is inside.
+TEST(RecycleNeeded, ARectangleOutsideTheRasterIsRefusedByName) {
+  struct Case {
+    Region region;
+    const char* said;  // null: inside
+  };
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const Case& c : {Case{{57, 0, 8, 64}, "8x64 at (57, 0)"}, Case{{0, 1, 64, 64}, "64x64 at (0, 1)"},
+                          Case{{65, 0, 0, 0}, "0x0 at (65, 0)"}, Case{{~0u, 0, 2, 1}, "2x1 at (4294967295, 0)"},
+                          Case{{56, 48, 8, 16}, nullptr}, Case{{64, 64, 0, 0}, nullptr}}) {
+      Options o;
+      o.reads = [r = c.region](const SizeContext&, std::uint32_t, std::uint32_t e) {
+        return e == 5 ? std::optional<Region>(r) : std::nullopt;
+      };
+      RWorld w(cls, o);
+      const auto m = make(w, Shape{}, {});
+      if (!c.said) {
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        EXPECT_EQ(frame_unit(*m->in.instance).needed[5].region, c.region);
+        continue;
+      }
+      SCOPED_TRACE(c.said);
+      ASSERT_FALSE(m->in.instance);
+      ASSERT_TRUE(m->in.refusal);
+      EXPECT_EQ(m->in.refusal->kind, Refusal::Kind::Defect);
+      EXPECT_EQ(m->in.refusal->node, fold_node(*m->planned.plan, 8));
+      for (const std::string& part : {std::string("needed: "), std::string(c.said), std::string("element 5 of its port 0"),
+                                     std::string("implementation 'rv.fold'"), std::string("not inside the 64x64 raster of product")})
+        EXPECT_NE(m->in.error.find(part), std::string::npos) << part << " in: " << m->in.error;
+    }
+}
+
+// A retry is a new instance and decides again. The first overflows at view 4 with the opening pick demanded, so view 0 is
+// needed whole; the retry carries the pick, no work of it reads view 0's ids, and view 0 is granted like the rest. No
+// view of either is kept or carried, and the first instance's decision stands.
+TEST(RecycleNeeded, ARetryDecidesAgainAndCarriesNothingGranted) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.judged = true;
+    o.seen = std::make_shared<std::vector<Seen>>();
+    o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return Region{e, 0, 8, 8}; };
+    RWorld w(cls, o);
+    Shape sh;
+    sh.ids = true;
+    const auto m = make(w, sh, {{"lists_per_frame", 2}, {"stream_steps", 1}});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Instance& first = *m->in.instance;
+    const Plan& p = *m->planned.plan;
+    const Unit& u = frame_unit(first);
+    ASSERT_GT(u.graph.segments.size(), 1u);
+    ASSERT_EQ(u.needed.size(), 8u);
+    EXPECT_EQ(u.needed[0].verdict, Verdict::IdsDemanded);
+    sites_follow_the_data(first, p, u);
+    const std::string before = first.print();
+    const JudgedSegment* at = nullptr;
+    for (const JudgedSegment& j : u.judged)
+      if (first.works[j.work].node == p.nodes[fold_node(p, 8)].wiring[0][4].node) at = &j;
+    ASSERT_TRUE(at);
+    Runner run(*w.td);
+    run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+      if (seg == at->segment) run.words(rec, at->readbacks[0], gpu::BumpCounterWords{64 * 64 / 16 + 100, 0, 0, 0});
+    };
+    std::string e;
+    const std::vector<UnitOutcome> outcomes = run.run(first, m->ctx, &e);
+    ASSERT_FALSE(outcomes.empty()) << e;
+    ASSERT_EQ(cutoff(outcomes.back()), std::optional<std::uint32_t>(at->segment));
+    const Instantiated again = retry(first, outcomes, m->ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+    const Unit& r = frame_unit(*again.instance);
+    EXPECT_EQ(r.recycling.views, 8u) << r.recycling.declined;
+    ASSERT_EQ(r.needed.size(), 8u);
+    for (const NeededInput& x : r.needed) {
+      EXPECT_EQ(x.verdict, Verdict::Granted) << x.element << ": " << x.why;
+      EXPECT_EQ(x.region, (Region{x.element, 0, 8, 8}));
+    }
+    sites_follow_the_data(*again.instance, p, r);
+    EXPECT_EQ(first.print(), before);
+    run.before = nullptr;
+    o.seen->clear();
+    ASSERT_FALSE(run.run(*again.instance, m->ctx, &e).empty()) << e;
+    run.release();
+    EXPECT_EQ(o.seen->size(), 16u);
+    for (const Seen& x : *o.seen) EXPECT_EQ(x.needed, (Region{x.step, 0, 8, 8})) << x.step;
+  }
+}
+
+// The per-lifetime fill (InstanceContext::lifetime_fill) under a grant, structurally (graph-check's needed arm holds its
+// bytes): every slot of a recycled view, textures too, is filled before the first Write of each view's lifetime, before
+// a cut Write's first chunk and between no two of them; the integer texture with 0, every other with a finite value of
+// its own per lifetime and per fill; a texture by a clear, for which its slot alone gains the target usage. Off, there
+// is none and no slot gains it.
+TEST(RecycleNeeded, TheFillReachesEveryLifetimeOfEverySlotOfAView) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool cut : {false, true})
+      for (const bool state : {false, true}) {
+        std::map<std::uint32_t, std::set<std::uint32_t>> values;  // per component: every value a fill gave it
+        for (const std::uint32_t fill : {0u, 1u, 2u}) {
+          SCOPED_TRACE(std::string(gpu::className(cls)) + (cut ? " cut" : "") + (state ? " granted" : " nothing stated") +
+                       " fill " + std::to_string(fill));
+          Options o;
+          o.cut = cut;
+          if (cut) o.view_ps = 50'000;
+          if (state) o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return of_element(e); };
+          RWorld w(cls, o);
+          std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}};
+          if (cut) tuning.push_back({"dispatch_ns", 100'000});
+          const auto m = make(w, Shape{}, tuning, [fill](InstanceContext& x) { x.lifetime_fill = fill; });
+          ASSERT_TRUE(m->in.instance) << m->in.error;
+          const Instance& in = *m->in.instance;
+          const Unit& u = frame_unit(in);
+          const Plan& p = *m->planned.plan;
+          ASSERT_EQ(u.recycling.views, 8u) << u.recycling.declined;
+          sites_follow_the_data(in, p, u);
+          const auto held = view_slots(u, p);
+          ASSERT_EQ(held.size(), 5u);
+          for (const auto& [s, n] : held) {
+            SCOPED_TRACE(u.labels.slots[s]);
+            const gpu::SlotDecl& d = u.graph.slots[s];
+            const std::uint32_t c = u.slots[s].component;
+            const bool texture = d.kind == gpu::SlotKind::Texture;
+            EXPECT_EQ(texture, c != 4);
+            EXPECT_EQ((d.texture.usage & gpu::kTexColorTarget) != 0, texture && fill);
+            // The slot's uses in order: a fill, then its view's own passes, then the fold's reads, eight times.
+            std::uint32_t views = 0;
+            bool filled = false;
+            for (std::uint32_t i = 0; i < u.passes.size(); ++i)
+              for (std::uint32_t k = u.graph.passes[i].firstUse; k < u.graph.passes[i].firstUse + u.graph.passes[i].useCount; ++k) {
+                if (u.graph.uses[k].slot != s) continue;
+                const PassSite& site = u.passes[i];
+                if (site.kind == PassSite::Kind::LifetimeFill) {
+                  EXPECT_FALSE(filled) << "two fills before one lifetime, at pass " << i;
+                  filled = true;
+                  ASSERT_LT(views, 8u);
+                  EXPECT_EQ(u.graph.passes[i].useCount, 1u);
+                  EXPECT_EQ(u.graph.passes[i].kind, texture ? gpu::PassKind::Render : gpu::PassKind::Fill);
+                  EXPECT_EQ(u.graph.uses[k].access, W);
+                  EXPECT_EQ(u.graph.uses[k].stages, std::uint32_t(texture ? gpu::kStageColorTarget : gpu::kStageCopy));
+                  float v = 0;
+                  std::memcpy(&v, &site.pattern, 4);
+                  if (c == 2) EXPECT_EQ(site.pattern, 0u) << "an integer texture's fill is an index a kernel may follow";
+                  else if (texture) EXPECT_TRUE(v >= 1024 && v < 2048) << v;
+                  else EXPECT_EQ(site.pattern, lifetime_fill_pattern(fill, views));
+                  if (c != 2) EXPECT_TRUE(values[c].insert(site.pattern).second) << "a value given twice: " << site.pattern;
+                  continue;
+                }
+                ASSERT_EQ(site.kind, PassSite::Kind::Work);
+                const Work& work = in.works[site.work];
+                const bool first = work.implementation == "rv.view" && work.fragment->passes[site.tmpl].name == "render" &&
+                                   site.chunk.index == 0;
+                EXPECT_EQ(filled, fill && first) << u.labels.passes[i] << ": filled just before it, or not where it begins "
+                                                    "a lifetime";
+                filled = false;
+                if (!first) continue;
+                EXPECT_EQ(u.graph.uses[k].access, W);
+                EXPECT_EQ(work.node, p.nodes[fold_node(p, 8)].wiring[0][views].node);
+                ++views;
+              }
+            EXPECT_EQ(views, 8u);
+            EXPECT_FALSE(filled);
+          }
+          if (!fill)
+            for (const PassSite& x : u.passes) EXPECT_NE(x.kind, PassSite::Kind::LifetimeFill);
+          EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+          EXPECT_EQ(check_unit(u, cls), "");
+          const gpu::Reservation need = w.td->device().need(u.graph);
+          EXPECT_EQ(u.reservation.textures, need.textures);
+          EXPECT_EQ(u.reservation.scratch, need.scratch);
+          Runner run(*w.td);
+          std::string e;
+          const std::vector<UnitOutcome> out = run.run(in, m->ctx, &e);
+          ASSERT_FALSE(out.empty()) << e;
+          for (const UnitOutcome& x : out) EXPECT_FALSE(cutoff(x));
+          run.release();
+        }
+      }
+}
+
+// A granted view alone in its slots (one step: no lifetime before it, none after) is filled all the same, since what it
+// leaves unwritten is whatever the memory held; a view needed whole, alone in its slots, is not.
+TEST(RecycleNeeded, TheFillReachesAGrantedViewWithOneLifetime) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool part : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (part ? " granted" : " needed whole"));
+      Options o;
+      o.reads = [part](const SizeContext&, std::uint32_t, std::uint32_t) { return part ? Region{1, 2, 8, 8} : kWhole; };
+      RWorld w(cls, o);
+      Shape sh;
+      sh.steps = 1;
+      const auto m = make(w, sh, {}, [](InstanceContext& x) { x.lifetime_fill = 1; });
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const Unit& u = frame_unit(*m->in.instance);
+      ASSERT_EQ(u.needed.size(), 1u);
+      EXPECT_EQ(u.needed[0].verdict, part ? Verdict::Granted : Verdict::AnsweredWhole) << u.needed[0].why;
+      std::set<std::uint32_t> filled;
+      for (std::uint32_t i = 0; i < u.passes.size(); ++i)
+        if (u.passes[i].kind == PassSite::Kind::LifetimeFill) {
+          const std::uint32_t s = u.graph.uses[u.graph.passes[i].firstUse].slot;
+          EXPECT_TRUE(is_view_product(u, *m->planned.plan, s)) << u.labels.slots[s];
+          EXPECT_TRUE(filled.insert(u.slots[s].component).second);
+        }
+      EXPECT_EQ(filled, part ? (std::set<std::uint32_t>{0, 1, 2, 3, 4}) : std::set<std::uint32_t>{});
+      Runner run(*w.td);
+      std::string e;
+      ASSERT_FALSE(run.run(*m->in.instance, m->ctx, &e).empty()) << e;
+      run.release();
+    }
+}
+
+// What a texture is cleared to: 0 for the integer format; else finite, exact in the format, and different for every
+// lifetime and every fill over the ranges its declaration names.
+TEST(RecycleNeeded, AFillsTexelIsSafeInAnIntegerAndDistinctInTheRest) {
+  using F = gpu::Format;
+  for (const F f : {F::R8Unorm, F::RG8Unorm, F::RGBA8Unorm, F::BGRA8Unorm, F::R16Unorm, F::RG16Unorm, F::R16Float,
+                    F::RG16Float, F::RGBA16Float, F::R32Uint, F::R32Float, F::RG32Float, F::RGBA32Float, F::Depth32Float}) {
+    const bool wide = f == F::R16Float || f == F::RG16Float || f == F::RGBA16Float || f == F::R32Float || f == F::RG32Float ||
+                      f == F::RGBA32Float;
+    std::set<float> seen;
+    std::size_t n = 0;
+    for (std::uint32_t fill = 1; fill < (wide ? 16u : 4u); ++fill)
+      for (std::uint32_t k = 0; k < 64; ++k) {
+        const float v = lifetime_fill_texel(fill, k, f);
+        if (f == F::R32Uint) {
+          EXPECT_EQ(v, 0.0f);
+          continue;
+        }
+        EXPECT_TRUE(wide ? v >= 1024 && v < 2048 && v == float(int(v)) : v > 0 && v <= 1) << int(f) << ": " << v;
+        seen.insert(v);
+        ++n;
+      }
+    EXPECT_EQ(seen.size(), n) << "format " << int(f);
+  }
+}
+
+/// Everything a unit records, beside its print: each slot's declaration (a texture's usage, which no print shows), each
+/// use, pass, list and segment, what each pass is handed, and the reservation.
+std::string recorded(const Unit& u) {
+  std::string o;
+  const auto put = [&](std::initializer_list<std::uint64_t> v) {
+    for (std::uint64_t x : v) o += std::to_string(x) + " ";
+    o += "\n";
+  };
+  for (const gpu::SlotDecl& d : u.graph.slots)
+    put({std::uint64_t(d.own), std::uint64_t(d.kind), std::uint64_t(d.memory), d.key, d.carried, d.kept, d.produced, d.bytes,
+         std::uint64_t(d.texture.format), d.texture.width, d.texture.height, d.texture.layers, d.texture.levels,
+         d.texture.samples, d.texture.usage});
+  for (const gpu::UseDecl& x : u.graph.uses) put({x.slot, std::uint64_t(x.access), x.stages});
+  for (const gpu::PassDecl& x : u.graph.passes) put({std::uint64_t(x.kind), x.firstUse, x.useCount, x.flags});
+  for (const gpu::ListDecl& x : u.graph.lists) put({x.firstPass, x.passCount});
+  for (const gpu::SegmentDecl& x : u.graph.segments) put({x.firstList, x.listCount});
+  for (const PassSite& x : u.passes)
+    put({std::uint64_t(x.kind), x.work, x.tmpl, x.repetition, x.count, x.region.x, x.region.y, x.region.width,
+         x.region.height, x.chunk.begin, x.chunk.end, x.chunk.index, x.chunk.count, x.needed.x, x.needed.y, x.needed.width,
+         x.needed.height, x.pattern});
+  put({u.reservation.scratch, u.reservation.stream, u.reservation.readback, u.reservation.textures});
+  return o;
+}
+
+/// The plan's hash, and the hashes of the instance's print and of what its frame unit records (`recorded`), of frames
+/// whose fold states what it reads, with the per-lifetime fill off (InstanceContext::lifetime_fill). Pinned at
+/// 25e7b850f, before the fill reached a texture or a granted view.
+TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
+  struct Case {
+    std::string name;
+    std::function<void(Options&, Shape&)> set;
+    std::vector<std::pair<std::string, std::uint64_t>> tuning;
+  };
+  const std::vector<Case> cases{
+      {"granted", [](Options&, Shape&) {}, {}},
+      {"granted lists", [](Options&, Shape&) {}, {{"lists_per_frame", 4}, {"stream_steps", 1}}},
+      {"acc ids", [](Options& o, Shape& s) { o.accumulate = true, s.ids = true; }, {}},
+      {"judged ids", [](Options& o, Shape& s) { o.judged = true, s.ids = true; }, {{"lists_per_frame", 2}}},
+      {"cut", [](Options& o, Shape&) { o.cut = true, o.view_ps = 50'000; }, {{"dispatch_ns", 100'000}}},
+      {"undeclared", [](Options& o, Shape&) { o.declare = false; }, {}},
+      {"reverse", [](Options& o, Shape&) { o.reverse = true; }, {}},
+      {"nothing stated", [](Options& o, Shape&) { o.reads = nullptr; }, {}},
+  };
+  std::vector<std::string> got;
+  for (const Case& c : cases)
+    for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+      Options o;
+      o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return of_element(e); };
+      Shape sh;
+      c.set(o, sh);
+      RWorld w(cls, o);
+      const auto m = make(w, sh, c.tuning);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      got.push_back(c.name + " " + gpu::className(cls) + " " + m->planned.plan->hash().hex().substr(0, 16) + " " +
+                    short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
+    }
+  const std::vector<std::string> pinned{
+      "granted vulkan_core 813cb0270f873953 1979e3e30f91f704 064a35210ffced36",
+      "granted apple_tile 40c859bb8be1bdec 1979e3e30f91f704 064a35210ffced36",
+      "granted lists vulkan_core 12f2fa5c3e24e5ce d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "granted lists apple_tile 96201c4f97735e45 d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "acc ids vulkan_core 8a0648a9526b56d3 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "acc ids apple_tile 7bea95c2b00bfe09 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "judged ids vulkan_core 863f1b1c459f7de3 b713594fe74548bf 4558f9d0c308e1da",
+      "judged ids apple_tile a857c101a067c705 b713594fe74548bf 4558f9d0c308e1da",
+      "cut vulkan_core 7697ce928f3d1bfd 908fa813fdda4246 c4b57063eed7e9d7",
+      "cut apple_tile 4d409af036feef07 908fa813fdda4246 c4b57063eed7e9d7",
+      "undeclared vulkan_core 1c704c6fc5aa0683 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "undeclared apple_tile 4227b5f50eee3404 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "reverse vulkan_core f3f83d2bbb291d2a 98174fa5249c45f3 0ba6e3844dc7e9a0",
+      "reverse apple_tile 4f3ebb5fa39635bd 98174fa5249c45f3 0ba6e3844dc7e9a0",
+      "nothing stated vulkan_core 813cb0270f873953 0b02309d4b04e59e 45df77e15194594f",
+      "nothing stated apple_tile 40c859bb8be1bdec 0b02309d4b04e59e 45df77e15194594f",
+  };
+  EXPECT_EQ(got, pinned);
+}
+
 // ---- Graphs that declare nothing ----------------------------------------------------------------------------------
+
+/// The plan's and the instance print's hashes of graphs whose views are declared recyclable (or not) and whose reader
+/// states nothing of what it reads (Executable::input_region): recycled, declined, with ids, judged, cut and read from two
+/// ports, on both classes. Pinned at 679c4a19c, before a reader could state it.
+TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
+  struct Case {
+    std::string name;
+    std::function<void(Options&, Shape&)> set;
+    std::vector<std::pair<std::string, std::uint64_t>> tuning;
+  };
+  const std::vector<Case> cases{
+      {"recycled", [](Options&, Shape&) {}, {}},
+      {"recycled lists", [](Options&, Shape&) {}, {{"lists_per_frame", 4}, {"stream_steps", 1}}},
+      {"undeclared", [](Options& o, Shape&) { o.declare = false; }, {}},
+      {"acc ids", [](Options& o, Shape& s) { o.accumulate = true, s.ids = true; }, {}},
+      {"judged ids", [](Options& o, Shape& s) { o.judged = true, s.ids = true; }, {{"lists_per_frame", 2}}},
+      {"cut", [](Options& o, Shape&) { o.cut = true, o.view_ps = 50'000; }, {{"dispatch_ns", 100'000}}},
+      {"run", [](Options&, Shape& s) { s.posts = 2; }, {{"band_bytes", 1 << 14}}},
+      {"extra reader", [](Options&, Shape& s) { s.extra_reader = 3; }, {}},
+      {"reverse", [](Options& o, Shape&) { o.reverse = true; }, {}},
+      {"unlike", [](Options& o, Shape&) { o.store_step = 64; }, {}},
+      {"copy", [](Options& o, Shape&) { o.copy_read = true; }, {}},
+  };
+  std::vector<std::string> got;
+  for (const Case& c : cases)
+    for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+      Options o;
+      Shape sh;
+      c.set(o, sh);
+      RWorld w(cls, o);
+      const auto m = make(w, sh, c.tuning);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      got.push_back(c.name + " " + gpu::className(cls) + " " + m->planned.plan->hash().hex().substr(0, 16) + " " +
+                    short_hash(m->in.instance->print()));
+    }
+  const std::vector<std::string> pinned{
+    "recycled vulkan_core 813cb0270f873953 0b02309d4b04e59e",
+    "recycled apple_tile 40c859bb8be1bdec 0b02309d4b04e59e",
+    "recycled lists vulkan_core 12f2fa5c3e24e5ce a61e6cbb5a5d7b17",
+    "recycled lists apple_tile 96201c4f97735e45 a61e6cbb5a5d7b17",
+    "undeclared vulkan_core 1c704c6fc5aa0683 cc121efd78c3d9b3",
+    "undeclared apple_tile 4227b5f50eee3404 cc121efd78c3d9b3",
+    "acc ids vulkan_core 8a0648a9526b56d3 bb297a2f27264158",
+    "acc ids apple_tile 7bea95c2b00bfe09 bb297a2f27264158",
+    "judged ids vulkan_core 863f1b1c459f7de3 880ea2c50e58064b",
+    "judged ids apple_tile a857c101a067c705 880ea2c50e58064b",
+    "cut vulkan_core 7697ce928f3d1bfd af6f586a9e718735",
+    "cut apple_tile 4d409af036feef07 af6f586a9e718735",
+    "run vulkan_core 3946391cc46d85ba 3b5fa579728680b4",
+    "run apple_tile 6d39edd7a3f8894e 3b5fa579728680b4",
+    "extra reader vulkan_core 67af98a9fdcb9ac2 d0d05711aaeee0cc",
+    "extra reader apple_tile cbc0c71f82e307cc d0d05711aaeee0cc",
+    "reverse vulkan_core f3f83d2bbb291d2a 7db93f7a4af92c76",
+    "reverse apple_tile 4f3ebb5fa39635bd 7db93f7a4af92c76",
+    "unlike vulkan_core 813cb0270f873953 f40cb6444d990779",
+    "unlike apple_tile 40c859bb8be1bdec f40cb6444d990779",
+    "copy vulkan_core 83b62c53b2adfdec 41b62d379f8c7e7b",
+    "copy apple_tile 6f3ea1df77c6a74b 3da944668157c631",
+  };
+  EXPECT_EQ(got, pinned);
+}
+
 
 /// The instance print's hash of graphs that declare nothing, over the stand-ins and the test kinds, on both classes and
 /// under the tunings that move the order (lists, stream_steps, band_bytes, dispatch_ns): pinned at bbbb9e64d, before a

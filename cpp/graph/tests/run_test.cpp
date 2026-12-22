@@ -2405,6 +2405,77 @@ TEST(DispatchBound, AComputePassAboveTheBoundAtItsFinestCutIsOverBoundAndCounted
   }
 }
 
+// The price an executable's fit check asks for (exec.h, finest_dispatches) is the figure the lowering cuts by: what one
+// chunk of the finest size is charged, from the fragment and the counts alone.
+TEST(FinestDispatches, PricesEachPassAtItsFinestChunkAsTheCutDoes) {
+  Runs w;
+  using Prices = std::vector<FinestDispatch>;
+  struct Case {
+    std::string kind;
+    Params params;
+    Prices want;
+  };
+  const std::vector<Case> cases{
+      // A row of a regional work: with the worst row counted, else the average with the margin (640 x 4 / 64 rows).
+      {"t.rcost", costed(0, 640, 12), {{1, us(2) + 12 * 100'000, true, true}}},
+      {"t.rcost", costed(0, 640), {{1, us(2) + 40 * 100'000, true, true}}},
+      // Along its own axis: 8 items, or all there are of fewer; its combine has no axis.
+      {"t.list", items(100), {{8, us(81), true, true}, {1, us(1), true, true}}},
+      {"t.list", items(5), {{5, us(51), true, true}, {1, us(1), true, true}}},
+      // Several dispatches a chunk: one of them.
+      {"t.many", {Value::u32(100), Value::u32(3), Value::u32(3)}, {{8, us(81), true, true}, {1, us(1), true, true}}},
+      // A render pass, priced and without an estimate.
+      {"t.draw", items(4), {{1, us(101), true, false}, {1, us(1), true, true}}},
+      {"t.draw.bare", items(4), {{1, 0, false, false}, {1, us(1), true, true}}},
+  };
+  for (const Case& c : cases) {
+    // A bound every pass is above, so each is cut at its finest chunk and the works hold what the cut used.
+    const auto m = make(w, chain(*w.snapshot(), {{c.kind, c.params}}), {{"dispatch_ns", 1}});
+    ASSERT_TRUE(m->in.instance) << c.kind;
+    std::size_t seen = 0;
+    for (const Work& x : m->instance().works) {
+      if (x.implementation != c.kind) continue;
+      ++seen;
+      const FinestDispatches got = finest_dispatches(*x.fragment, x.sizes.counts, x.width, x.height, x.exec->regional);
+      EXPECT_EQ(got.error, "") << c.kind;
+      ASSERT_EQ(got.passes.size(), c.want.size()) << c.kind;
+      for (std::size_t t = 0; t < c.want.size(); ++t) {
+        const FinestDispatch& g = got.passes[t];
+        EXPECT_EQ(g, c.want[t]) << c.kind << ", pass " << t << ": " << g.units << " units, " << g.ps << " ps";
+        if (g.units && g.estimated) {
+          EXPECT_TRUE(x.cuts[t].over) << c.kind;
+          EXPECT_EQ(x.cuts[t].most, g.units) << c.kind;
+          EXPECT_EQ(x.cuts[t].single(g.units), g.ps) << c.kind;
+        }
+      }
+      // A count left out, and one under the lowering's own name, are named: neither is a pass that fits.
+      std::vector<Count> none = x.sizes.counts;
+      none.erase(none.begin());
+      if (c.kind != "t.draw.bare") {
+        const FinestDispatches missing = finest_dispatches(*x.fragment, none, x.width, x.height, x.exec->regional);
+        EXPECT_NE(missing.error.find("'" + x.sizes.counts[0].name + "'"), std::string::npos) << c.kind << missing.error;
+        EXPECT_TRUE(missing.passes.empty());
+      }
+      none = x.sizes.counts;
+      none.push_back({std::string(kTexels), 1, std::nullopt});
+      EXPECT_NE(finest_dispatches(*x.fragment, none, x.width, x.height, x.exec->regional).error, "") << c.kind;
+    }
+    EXPECT_EQ(seen, 1u) << c.kind;
+  }
+  // A row quantum is the finest chunk of a work cut by rows; the same fragment cut whole is one unit. The lowering's own
+  // count is the raster's texels. A Copy and a Fill hold no dispatch.
+  Fragment f;
+  f.row_quantum = 4;
+  f.passes = {pass("rows", gpu::PassKind::Compute, {}), pass("copy", gpu::PassKind::Copy, {}), pass("fill", gpu::PassKind::Fill, {})};
+  f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000), Cost::Fs::fs(2'000'000), {{std::string(kTexels), Cost::Fs::fs(1'000)}}};
+  EXPECT_EQ(finest_dispatches(f, {}, 100, 60, true).passes, (Prices{{4, 1'000 + 4 * 2'000 + 4 * 100, true, true}, {}, {}}));
+  EXPECT_EQ(finest_dispatches(f, {}, 100, 60, false).passes, (Prices{{1, 1'000 + 100 * 60, true, true}, {}, {}}));
+  EXPECT_EQ(finest_dispatches(f, {}, 100, 3, true).passes[0].units, 3u);
+  // An extent of 0 on an axis of its own dispatches nothing, so costs nothing.
+  f.passes[0].cut = CutAxis{"n", 8, std::nullopt};
+  EXPECT_EQ(finest_dispatches(f, std::vector<Count>{{"n", 0, std::nullopt}}, 100, 60, false).passes[0], (FinestDispatch{0, 0, true, true}));
+}
+
 // The stall at 5440 by 3084: a pass with no cut axis whose one dispatch is about 15 ms (0.9 ns a texel), above a
 // dispatch_ns of 10 ms on apple_tile and below its hard ceiling, lowers as one over-bound chunk; the placeholder
 // estimates of t.fill and t.encode there (about 8.4 ms) are within the bound.

@@ -75,18 +75,17 @@ TEST(ExprNode, TapeIsRegisteredWithTheEngineAndKernelThroughThePackageHook) {
   for (DeviceClass c : kClasses) {
     SCOPED_TRACE(name(c));
     std::string e;
-    auto p = builtin_preset("preview", *tape);
-    ASSERT_TRUE(p);
-    auto r = resolve_preset(*p, *tape, c, gpu::trace::factsFor(c), &e);
-    ASSERT_TRUE(r) << e;
-    EXPECT_EQ(r->group(kKind), "tape");
-    auto q = builtin_preset("preview", *kernel);
-    ASSERT_TRUE(q);
-    r = resolve_preset(*q, *kernel, c, gpu::trace::factsFor(c), &e);
-    ASSERT_TRUE(r) << e;
-    EXPECT_EQ(r->group(kKind), "kernel");
-    // A preset whose line names `kernel` against a snapshot without the package's members fails to resolve, by name.
-    EXPECT_FALSE(resolve_preset(*q, *tape, c, gpu::trace::factsFor(c), &e));
+    const auto group = [&](const char* preset, const RegistrySnapshot& reg) -> std::string {
+      const auto p = builtin_preset(preset, reg);
+      if (!p) return "no preset";
+      const auto r = resolve_preset(*p, reg, c, gpu::trace::factsFor(c), &e);
+      return r ? std::string(r->group(kKind)) : "unresolved";
+    };
+    EXPECT_EQ(group("preview", *tape), "tape") << e;
+    EXPECT_EQ(group("preview", *kernel), "tape") << e;
+    EXPECT_EQ(group("master-1080p", *kernel), "kernel") << e;
+    // A preset whose evaluator is the kernel fails to resolve against a snapshot without the package's group, by name.
+    EXPECT_EQ(group("master-1080p", *tape), "unresolved");
     EXPECT_NE(e.find("kernel"), std::string::npos) << e;
   }
 }
@@ -110,7 +109,9 @@ TEST(ExprNode, APackageWithNoSurfaceHasAnEmptyKernelGroupThatEveryBuiltInPresetR
       std::string e;
       const auto p = builtin_preset(preset, *reg);
       ASSERT_TRUE(p);
-      EXPECT_TRUE(resolve_preset(*p, *reg, c, gpu::trace::factsFor(c), &e)) << e;
+      const auto r = resolve_preset(*p, *reg, c, gpu::trace::factsFor(c), &e);
+      ASSERT_TRUE(r) << e;
+      EXPECT_EQ(r->group(kKind), preset.starts_with("master") ? "kernel" : "tape");
     }
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
   FrameSetup f(*dev, reg, w.d, w.pkg, w.res);

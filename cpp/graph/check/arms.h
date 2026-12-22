@@ -23,6 +23,10 @@
 //              registered default, band heights giving at most 1, 2, 7 and 64 bands, one-row bands, bands shorter than
 //              the chain's summed reach; on every device, each stage's passes on exactly the rows L8 gives each band
 //              (the last band to the frame's end). Over register_runs' extension (runs_exec), like the shutter's
+//   fit        g.fit's declared work swept across the device's limit to the picosecond (its hard ceiling, or the
+//              member's own where it has none): the GPU member runs up to it where it is chosen, the CPU member past it
+//              whichever is, no frame is refused at the dispatch limits after a check said it fits, and the bytes are
+//              g.field's
 // Every arm requires one picture of the picture's size from each of its runs before it compares anything.
 // Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
 #pragma once
@@ -45,6 +49,8 @@ void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captu
 void fusion_arm(const Exec& ex);
 void insertion_arm(const Exec& ex);
 void identity_arm(const Exec& ex);
+/// Over register_fit's extension, warmed on `base`'s device.
+void fit_arm(const Exec& base);
 void roots_arm(const Exec& ex);
 void entity_arm(const Exec& ex);
 void tuning_arm(const Exec& ex);
@@ -160,8 +166,8 @@ void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>*
 void cut_write_arm(const Exec& base);
 
 /// The recycle arm (recycle_arm.cpp): the world extended by register_recycle, its views' main products declared
-/// recyclable with `declare`, warmed on `base`'s device.
-Exec recycle_exec(const Exec& base, bool declare, std::string* error);
+/// recyclable with `declare`, its folds reading and stating `reads`, warmed on `base`'s device.
+Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads = RecycleReads::Whole);
 /// Called in each judged segment's onSegment hook before the judge, with the attempt (0 the first instance, each retry
 /// the next): where the trace device's test writes the report a view's kernel writes on a GPU (the trace device runs no
 /// kernel). Unset on a GPU.
@@ -176,6 +182,8 @@ struct Recycled {
   std::vector<Recycling> recycling;                   // per attempt: the frame unit's
   std::vector<std::optional<std::uint32_t>> cutoffs;  // per attempt: the frame unit's cutoff
   std::vector<std::uint32_t> joined;                  // per attempt: the frame unit's runs of two or more stages
+  std::vector<std::vector<NeededInput>> needed;       // per attempt: the frame unit's
+  std::vector<std::uint32_t> fills;                   // per attempt: the frame unit's per-lifetime fills
 };
 /// `before_retry`, when given, may change an attempt's outcomes before retry() reads them: a test's seam (one that drops
 /// the verdicts' demands retries on a store that did not grow).
@@ -188,6 +196,13 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
 /// the two pictures are equal, byte for byte. With
 /// `force_off` the recycled run's world declares nothing: the arm's negative control, which must fail.
 void recycle_arm(const Exec& base, const RecycleHook& hook = {}, bool force_off = false);
+/// What is needed of a view (Executable::input_region, RecordContext::needed), over every gpu_subset() cell of the class:
+/// views that write nothing outside what they are granted, under a fold that reads a rectangle of each. Its honest
+/// form, which states what it reads, gives the bytes of the same fold stating nothing (every view whole), with the
+/// per-lifetime fill off and under two fills. Its lying form states less than it reads: under each fill the picture is
+/// wrong at every pixel it read and did not state, and at no other. Nothing is asked of the lying form with no fill,
+/// whose unwritten texels are undefined. Where the device runs no kernel, the grants and the fills alone are checked.
+void needed_arm(const Exec& base, const RecycleHook& hook = {});
 
 /// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
