@@ -131,7 +131,7 @@ void record(FusedOutput o, RecordContext& c) {
     const abi::FusedBytes p{e->address(c.uses[step::kUses][0]), in.tables, in.samples, in.overlay, rows, extent, chunk,
                             stride, in.flags, in.records, 0, in.ow, in.s, in.edge};
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
-    const bool wide = !words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
+    const bool wide = o == FusedOutput::Linear || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore);
     const auto& group = wide                      ? abi::kFusedWideGroup
                         : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
                         : words                   ? abi::kFusedWordsGroup
