@@ -482,7 +482,7 @@ TEST(CoverageNode, EveryLoopHasAPrice) {
     EXPECT_GT(r.compose.fixed.value(), 0u);
     EXPECT_GT(r.compose.unit.value(), 0u);
     EXPECT_EQ(r.compose.provenance, graph::Cost::Provenance::Provisional);
-    EXPECT_EQ(r.compose.dispatches, 4u);
+    EXPECT_EQ(r.compose.dispatches, 8u);
     EXPECT_GT(r.ids.value(), 0u);
   }
   EXPECT_EQ(cost_rows().size(), std::size(kClasses));
