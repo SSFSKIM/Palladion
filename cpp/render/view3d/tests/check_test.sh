@@ -29,19 +29,45 @@ if [[ $mode == other ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
 echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
 chmod +x cpp/gpu/testkit/run_battery.sh stub
+mkdir tools
+cat > tools/measure <<'MEASURE'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == --quiet-gpu ]]
+shift
+exec "$@"
+MEASURE
+cat > bin <<'COST'
+#!/usr/bin/env bash
+set -eu
+[[ $PALLADION_GPU_EXECUTOR == "$expected" && $PALLADION_GPU_NO_VALIDATION == 1 && $PALLADION_VIEW_TIMING == 1 ]]
+[[ -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-} ]]
+echo "ViewCost.CardCost" >> calls
+echo "[       OK ] ViewCost.CardCost (4 ms)"
+COST
+chmod +x tools/measure bin
 export PALLADION_GPU_NO_VALIDATION=1 PALLADION_GPU_FRAME_CHURN=1 PALLADION_GPU_PIPELINED_RATE=1 GTEST_TOTAL_SHARDS=2
 export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour; do
+  for job in pixels cycle learn forecast capacity policy requested colour cards card-cost; do
     for mode in good fail skip other; do
       : > calls
       rc=0
       bash check.sh ./bin "out dir" "$job" >log 2>&1 || rc=$?
       if [[ $mode == good ]]; then
         [[ $rc == 0 ]] || { cat log; exit 1; }
-        if [[ $job == learn ]]; then
+        if [[ $job == card-cost ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.CardCost
+ViewCost.CardCost
+CASES
+        elif [[ $job == cards ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.CardCost
+CASES
+        elif [[ $job == learn ]]; then
           diff -u - calls <<'CASES'
 ViewControl.LearnedViews
 CASES

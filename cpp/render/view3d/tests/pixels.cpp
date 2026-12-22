@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -18,6 +19,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "plane_proxy.h"
+#include "../src/card.h"
 #include "pressure_graph.h"
 #include "forecast.h"
 #include "cold.h"
@@ -296,6 +298,35 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   }
 }
 
+// The control for card support: Tier 1's own quads in place of the
+// prepared ones, once the real upload has run. Slot 2 is the glyph
+// stream; check its source so a layout change can't corrupt another.
+void write_quads(const CpuContext& c, std::span<const CardGlyph> quads) {
+  const auto& p = regions::FrameContext::from(c.frame).producers.view->view3d;
+  const auto bytes = std::as_bytes(std::span(p.glyphs));
+  if (c.stream.size() <= 2 || c.stream[2].size() != bytes.size() || quads.size() != p.glyphs.size() ||
+      std::memcmp(c.stream[2].data(), bytes.data(), bytes.size()) != 0)
+    throw std::logic_error("unexpected card glyph stream");
+  std::memcpy(c.stream[2].data(), quads.data(), quads.size_bytes());
+}
+
+void register_quads(Registry& r, std::vector<CardGlyph> quads) {
+  Registry source = r;
+  register_view3d(source);
+  const auto shared = std::make_shared<const std::vector<CardGlyph>>(std::move(quads));
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.exec.cpu = [upload = item->exec.cpu, shared](const CpuContext& c) {
+      upload(c);
+      write_quads(c, *shared);
+    };
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
+
 enum class Fold { Whole, Swept, Tier0 };
 enum class Arithmetic { Pinned, Default };
 
@@ -306,7 +337,7 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
   Registry source = r;
   register_view3d(source, storage);
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d" || item->id.ends_with(".plane")) continue;
+    if (item->kind != "engine.view3d") continue;
     auto copy = *item;
     copy.exec.sizes = [measure = item->exec.sizes, step](const SizeContext& c) {
       auto s = measure(c);
@@ -364,7 +395,7 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
   register_view3d(source, storage, counts);
   const bool requested = counts == CountLinks::Requested;
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d" || item->id.ends_with(".plane")) continue;
+    if (item->kind != "engine.view3d") continue;
     auto copy = *item;
     ASSERT_EQ(copy.classes.size(), 1u);
     const bool apple = copy.classes.front() == gpu::DeviceClass::AppleTile;
@@ -382,6 +413,14 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
 
 constexpr U feedback_lag = 4;
 
+struct CardMeter {
+  std::shared_ptr<const RegistrySnapshot> base;
+  std::shared_ptr<const Pipelines> warmed;
+  std::array<A, steps> upload_ns{}, uploads{}, bytes{};
+  const std::vector<CardGlyph>* quads = nullptr;  // the control's, or the prepared ones
+  bool timed = false, census = false;
+};
+
 struct Cycle {
   bool enabled = false;
   U fail = UINT32_MAX;  // force just this view's node overflow
@@ -394,7 +433,8 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
-  bool plane_proxy = false;
+  const std::vector<CardGlyph>* quads = nullptr;  // in place of the prepared ones
+  CardMeter* cards = nullptr;
 };
 
 A node_capacity(const Work& w) {
@@ -508,34 +548,6 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
-    if (cycle.plane_proxy && !regions::FrameContext::from(ctx.frame).description->scene3->cards.empty()) {
-      // These two affine fixtures also have an independent CPU enclosure.
-      // Check the upload reached by preset resolution, not just its id.
-      const auto& view = regions::FrameContext::from(ctx.frame).producers.view->view3d;
-      const auto expected = plane_trial::plane_boxes(view, width, height);
-      ASSERT_TRUE(expected);
-      U checked = 0;
-      for (U i = 0; i < u.slots.size(); ++i) {
-        const auto& slot = u.slots[i];
-        if (slot.role != SlotSite::Role::Own) continue;
-        const auto& w = inst.works[slot.index];
-        if (w.fragment->slots.at(slot.component).role != "glyphs") continue;
-        const auto bytes = trace->bytes(*rec, i);
-        ASSERT_EQ(bytes.size(), expected->size() * sizeof(CardGlyph));
-        for (size_t k = 0; k < expected->size(); ++k) {
-          CardGlyph actual;
-          std::memcpy(&actual, bytes.data() + k * sizeof actual, sizeof actual);
-          auto ref = expected->at(k);
-          for (int j = 0; j < 4; ++j) {
-            EXPECT_FLOAT_EQ(actual.box[j], ref.box[j]);
-            ref.box[j] = actual.box[j];  // trial rounds to nearest, production outward
-          }
-          EXPECT_EQ(std::memcmp(&actual, &ref, sizeof actual), 0);
-        }
-        ++checked;
-      }
-      EXPECT_EQ(checked, 1u);
-    }
     if (cycle.capture_large) {
       for (U i = 0; i < u.slots.size(); ++i) {
         const auto& slot = u.slots[i];
@@ -765,7 +777,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
-  if (cycle.fail != UINT32_MAX) {
+  if (cycle.cards) {
+    r = Registry(*cycle.cards->base);
+    cycle.cards->upload_ns.fill(0);
+    cycle.cards->uploads.fill(0);
+    cycle.cards->bytes.fill(0);
+  } else if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
   } else if (cycle.previous && !cycle.history->size()) {
@@ -773,6 +790,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else if (cycle.quads) {
+    ASSERT_NO_FATAL_FAILURE(register_quads(r, *cycle.quads));
   } else {
     register_view3d(r, storage, counts);
   }
@@ -813,16 +832,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     entry->value = tight_ns;
     preset->tuning->entries.push_back(std::move(entry));
   }
-  std::string impl = view_implementation(d.deviceClass(), counts);
-  if (cycle.plane_proxy) {
-    impl += ".plane";
-    for (auto& line : preset->class_preferences)
-      if (line->node == "engine.view3d" && line->device_class == schema_class(d.deviceClass()))
-        line->implementations = {impl};
-  }
   auto resolved = resolve_preset(*preset, *registry, d.deviceClass(), d.facts(), &why);
   ASSERT_TRUE(resolved) << why;
-  ASSERT_EQ(resolved->group("engine.view3d"), impl);
   TodayRoots roots{{OutputKind::Rgba8}, false, true};
   if (cycle.capacity_only) roots.outputs.clear();
   const auto built = build_today(desc, *registry, roots);
@@ -834,6 +845,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
+  const std::string impl = view_implementation(d.deviceClass(), counts);
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -877,7 +889,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.capacities = cycle.history ? cycle.history : &capacities;
   ctx.device = &d;
   ctx.frame = view.context();
-  ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+  ctx.pipelines = Pipelines::warm(*registry, d, cycle.cards ? cycle.cards->warmed.get() : nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
   regions::WorkerScope worker(nullptr, &shapes);
   auto inst = instantiate(ctx);
@@ -1003,10 +1015,15 @@ void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ShapeCache shapes;
   const auto desc = plane_trial::squares(width, height);
   ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
-  for (bool proxy : {false, true}) {
+  schema::PresetSettingsT settings;
+  settings.output_width = width;
+  settings.output_height = height;
+  settings.shutter_steps = steps;
+  const auto tier1 = detail::prepare_tier1(*desc, settings, {}).glyphs;
+  for (bool covered : {false, true}) {
     Result result;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, result, Fold::Whole,
-                                      Arithmetic::Pinned, false, false, {.plane_proxy = proxy}));
+                                      Arithmetic::Pinned, false, false, {.quads = covered ? nullptr : &tier1}));
     if (trace) continue;
     constexpr U codes[] = {0, 69, 69, 96, 69};
     constexpr bool picked[] = {false, true, false, true, false};
@@ -1016,46 +1033,20 @@ void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         const int x = int(i % width) - int(width / 2) + 8;
         if (x >= 0 && x <= 16 && x % 4 == 0) k = x / 4;
       }
-      const U code = k < 0 ? 0 : proxy ? 96 : codes[k];
-      const U id = k >= 0 && (proxy || picked[k]) ? 42u + U(k) : 0u;
+      const U code = k < 0 ? 0 : covered ? 96 : codes[k];
+      const U id = k >= 0 && (covered || picked[k]) ? 42u + U(k) : 0u;
       if (result.entity[i] != id || result.rgba8[4*i] != code || result.rgba8[4*i+1] != code ||
           result.rgba8[4*i+2] != code || result.rgba8[4*i+3] != 255)
-        FAIL() << "plane=" << proxy << " pixel=" << i << " code=" << U(result.rgba8[4*i])
+        FAIL() << "covered=" << covered << " pixel=" << i << " code=" << U(result.rgba8[4*i])
                << " expected=" << code << " ID=" << result.entity[i] << " expected=" << id;
     }
   }
-}
-
-// A display square with ample stock support: neither code, pick nor
-// pre-encode words should move when only empty launches change.
-void check_large_card(gpu::Device& d, gpu::trace::TraceDevice* trace) {
-  TestStore cache(d);
-  ShapeCache shapes;
-  const auto small = plane_trial::squares(width, height);
-  auto mark = small->scene3->cards.front().content->draws.front();
-  mark.transform = {12, 0, 0, 12, .25f, -.5f};
-  scene::DescriptionBuilder b;
-  b.view(*small->view);
-  b.card(small->scene3->cards.front().plane, schema::RadiometricDomain::DisplayReferred, {mark}, 42);
-  b.overlay_step({});
-  const auto desc = b.finish();
-  ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
-  Result stock, plane;
-  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, stock));
-  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, plane, Fold::Whole,
-                                    Arithmetic::Pinned, false, false, {.plane_proxy = true}));
-  if (trace) return;
-  ASSERT_EQ(stock.entity[height / 2 * width + width / 2], 42u);
-  EXPECT_EQ(stock.linear, plane.linear);
-  EXPECT_EQ(stock.rgba8, plane.rgba8);
-  EXPECT_EQ(stock.entity, plane.entity);
 }
 
 // The producer still renders all eight 3D views. Change only how their
 // pixels are combined, and compare before the output transform as well.
 void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_NO_FATAL_FAILURE(check_card_support(d, trace));
-  ASSERT_NO_FATAL_FAILURE(check_large_card(d, trace));
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto bytes = snapshot(workload, Shot::Movers);
@@ -1108,17 +1099,6 @@ void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result result;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result));
   if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity));
-  // A preset can span frames with and without cards. The no-card
-  // sentinel stream must not be treated as a glyph upload.
-  ASSERT_TRUE(shot.frame->scene3->cards.empty());
-  Result plane;
-  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, plane,
-                                    Fold::Whole, Arithmetic::Pinned, false, false, {.plane_proxy = true}));
-  if (!trace) {
-    ASSERT_EQ(plane.linear, result.linear);
-    ASSERT_EQ(plane.rgba8, result.rgba8);
-    ASSERT_EQ(plane.entity, result.entity);
-  }
   // A 16-group grid forces both axes of the shallow dispatch to
   // iterate. The active deep ticket is beyond the argument writer's
   // first 512 outputs (the first class reserves 16,384 / 16 pages).
@@ -1585,6 +1565,8 @@ void validated(Control check, bool intervals = false) {
   ASSERT_NO_FATAL_FAILURE(check(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+#include "card_cost.h"
 
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }

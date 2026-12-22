@@ -405,44 +405,49 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 
 }  // namespace
 
-void detail::write_plane_glyphs(const PreparedView& p, const scene::FrameDescription& desc, uint32_t step,
-                                std::span<std::byte> destination) {
-  if (destination.size() != p.glyphs.size() * sizeof(CardGlyph))
-    throw std::invalid_argument("view3d: wrong plane glyph upload size");
+void detail::cover_cards(PreparedView& p, const scene::FrameDescription& desc) {
   if (p.glyphs.empty()) return;
+  // pack_cards appends each outline at its first use, so first uses are
+  // in order. Later instances can refer back.
+  std::vector<size_t> starts;
+  for (const auto& g : p.glyphs)
+    if (const size_t at = size_t(g.loc[0]) * 8; starts.empty() || at > starts.back()) starts.push_back(at);
+  std::vector<Outline> outlines;
+  for (size_t i = 0; i < starts.size(); ++i) {
+    const size_t end = i + 1 < starts.size() ? starts[i + 1] : p.curves.size();
+    outlines.push_back(outline_of(std::span(p.curves).subspan(starts[i], end - starts[i])));
+  }
+  const auto& size = p.steps.front().size;
+  const auto& cams = desc.view->steps;
+  std::vector<M4> views;
+  for (const auto& cam : cams) views.push_back(mul(projection(cam, double(size[0]) / size[1]), of(cam.view_from_world)));
+  std::vector<std::array<double, 16>> clips;
+  std::vector<const Outline*> used;
+  for (const auto& c : p.cards) {
+    const auto& card = desc.scene3->cards[c.draw - p.meshes.size()];
+    // A lit card interpolates world position and reads the handedness
+    // of the path transform, so it keeps its glyphs.
+    if (card.domain != schema::RadiometricDomain::DisplayReferred) continue;
+    clips.clear();
+    for (uint32_t k = 0; k < std::max(views.size(), card.plane.size()); ++k)
+      clips.push_back(mul(at_step(views, k), of(at_step(card.plane, k))).m);  // card_glyph_map's own matrix
+    const auto glyphs = std::span(p.glyphs).subspan(c.first_glyph, c.glyphs);
+    used.clear();
+    for (const auto& g : glyphs) {
+      const size_t at = size_t(g.loc[0]) * 8;
+      if (used.empty() || used.back()->curves.data() != p.curves.data() + at)
+        used.push_back(&outlines[size_t(std::ranges::lower_bound(starts, at) - starts.begin())]);
+      else
+        used.push_back(used.back());
+    }
+    cover_card(glyphs, used, clips, size[0], size[1]);
+  }
+}
 
-  // pack_cards appends each outline on first use. Later instances can
-  // refer back to it; the next glyph need not start the next outline.
-  std::vector<size_t> boundaries;
-  for (const auto& g : p.glyphs) {
-    const size_t first = size_t(g.loc[0]) * 8;
-    if (boundaries.empty() || first > boundaries.back()) boundaries.push_back(first);
-  }
-  boundaries.push_back(p.curves.size());
-  const auto& cam = at_step(desc.view->steps, step);
-  const auto& size = p.steps[step].size;
-  const auto pv = mul(projection(cam, double(size[0]) / size[1]), of(cam.view_from_world));
-  for (const auto& card : p.cards) {
-    const auto& draw = p.records[size_t(step) * p.record_count + card.draw];
-    auto* out = destination.data() + size_t(card.first_glyph) * sizeof(CardGlyph);
-    // A lit card also interpolates world position and uses the handedness
-    // of the path transform. Keep its original geometry byte for byte.
-    if (!(draw.meta[0] & kFlagDisplay)) {
-      std::memcpy(out, p.glyphs.data() + card.first_glyph, size_t(card.glyphs) * sizeof(CardGlyph));
-      continue;
-    }
-    const auto& planes = desc.scene3->cards[card.draw - p.meshes.size()].plane;
-    // Use the same double matrix as card_glyph_map, not the float vertex matrix.
-    const auto clip = mul(pv, of(at_step(planes, step)));
-    const PlaneSupport support(clip.m.data(), size[0], size[1]);
-    for (uint32_t j = 0; j < card.glyphs; ++j) {
-      auto g = p.glyphs[card.first_glyph + j];
-      const size_t first = size_t(g.loc[0]) * 8;
-      const size_t end = *std::upper_bound(boundaries.begin(), boundaries.end(), first);
-      support.expand(g, std::span(p.curves).subspan(first, end - first));
-      std::memcpy(out + size_t(j) * sizeof g, &g, sizeof g);
-    }
-  }
+PreparedView detail::prepare_tier1(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
+                                   const ResourceFn& resources) {
+  SlugCache shapes(0);
+  return prepare(desc, settings, resources, shapes);
 }
 
 struct ShapeCache::Impl {
@@ -454,8 +459,9 @@ ShapeCache::ShapeCache(std::uint64_t keep_frames) : impl_(std::make_unique<Impl>
 ShapeCache::~ShapeCache() = default;
 
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources) {
-  SlugCache shapes(0);
-  return prepare(desc, settings, resources, shapes);
+  auto p = detail::prepare_tier1(desc, settings, resources);
+  detail::cover_cards(p, desc);
+  return p;
 }
 
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
@@ -464,7 +470,9 @@ PreparedView prepare_view(const scene::FrameDescription& desc, const schema::Pre
   // Retire the previous frame's cold entries here, even if that preparation threw.
   shapes.evict();
   shapes.next_frame();
-  return prepare(desc, settings, resources, shapes);
+  auto p = prepare(desc, settings, resources, shapes);
+  detail::cover_cards(p, desc);
+  return p;
 }
 
 }  // namespace palladion::render::view3d

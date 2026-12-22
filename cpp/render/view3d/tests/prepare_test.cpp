@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <random>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -219,12 +220,11 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   using namespace plane_trial;
   const auto desc = squares(s.output_width, s.output_height);
   ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
-  auto p = prepare_view(*desc, s, {});
+  auto p = detail::prepare_tier1(*desc, s, {});
   ASSERT_EQ(p.glyphs.size(), std::size(bases));
   const auto boxes = plane_boxes(p, 64, 64);
   ASSERT_TRUE(boxes);
-  auto production = p.glyphs;
-  detail::write_plane_glyphs(p, *desc, 0, std::as_writable_bytes(std::span(production)));
+  const auto production = prepare_view(*desc, s, {}).glyphs;
   const auto& clip = p.records.at(0).mvp;
   ASSERT_EQ(clip[0], 1.f/32);
   ASSERT_EQ(clip[5], 1.f/32);
@@ -256,7 +256,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
       }
       return mask;
     };
-    EXPECT_EQ(support(source), legacy[k]);  // The failing default remains a control.
+    EXPECT_EQ(support(source), legacy[k]);  // Tier 1's padding, the control.
     EXPECT_EQ(support(production[k]), 15u);
     // Keep even the highly sheared outline tight in card space.
     EXPECT_FLOAT_EQ(production[k].box[2] - production[k].box[0], 2 + 2*radius);
@@ -273,7 +273,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   EXPECT_FALSE(plane_boxes(p, 64, 64));
 }
 
-TEST(View3dPrepare, CardSupportFollowsTheCurrentProjectionAndKeepsClippedOrLitGlyphs) {
+TEST(View3dPrepare, CardSupportCoversEveryStepAndKeepsClippedOrLitGlyphs) {
   auto s = preset();
   s.output_width = s.output_height = 64;
   auto view = ortho();
@@ -296,22 +296,147 @@ TEST(View3dPrepare, CardSupportFollowsTheCurrentProjectionAndKeepsClippedOrLitGl
   b.card({tilted}, RadiometricDomain::DisplayReferred, {mark}, 2);
   b.card({clipped}, RadiometricDomain::DisplayReferred, {mark}, 3);
   b.card({identity}, RadiometricDomain::SceneReferred, {mark}, 4);
+  b.card({identity, clipped}, RadiometricDomain::DisplayReferred, {mark}, 5);  // at one step only
   b.overlay_step({});
   const auto desc = b.finish();
   ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
-  const auto p = prepare_view(*desc, s, {});
-  ASSERT_EQ(p.glyphs.size(), 4u);
+  const auto before = detail::prepare_tier1(*desc, s, {}), p = prepare_view(*desc, s, {});
+  ASSERT_EQ(p.glyphs.size(), 5u);
   ASSERT_EQ(p.steps3d, 2u);
-  for (uint32_t step : {0u, 1u}) {
-    std::vector<CardGlyph> upload(p.glyphs.size());
-    detail::write_plane_glyphs(p, *desc, step, std::as_writable_bytes(std::span(upload)));
-    const double pixel = step ? 5. / 64 : 1.;
-    EXPECT_NEAR(upload[0].box[2], plane_trial::radius + pixel, 1e-6);
-    EXPECT_LT(upload[1].box[0], -plane_trial::radius - .875 * pixel);
-    EXPECT_GT(upload[1].box[2], plane_trial::radius + .875 * pixel);
-    for (size_t i : {2u, 3u})
-      EXPECT_EQ(std::memcmp(&upload[i], &p.glyphs[i], sizeof(CardGlyph)), 0);
+  // A pixel is one unit at the first step and 5/64 at the second.
+  EXPECT_NEAR(p.glyphs[0].box[2], plane_trial::radius + 1, 1e-6);
+  EXPECT_LT(p.glyphs[1].box[0], -plane_trial::radius - .875);
+  EXPECT_GT(p.glyphs[1].box[2], plane_trial::radius + .875);
+  for (size_t i : {2u, 3u, 4u})
+    EXPECT_EQ(std::memcmp(&p.glyphs[i], &before.glyphs[i], sizeof(CardGlyph)), 0) << i;
+}
+
+// Marks at least a few pixels wide have room in their ordinary padding,
+// turned or tilted, and keep it to the byte beside one that does not.
+TEST(View3dPrepare, MarksWithRoomKeepTheirQuads) {
+  auto s = preset();
+  s.output_width = s.output_height = 256;
+  auto view = ortho();
+  view.frame_size = {256, 256};
+  auto& cam = view.steps.front();
+  cam.projection = schema::Projection::Perspective;
+  cam.ortho_height = 0;
+  cam.vertical_fov = float(2 * std::atan(.5));  // 5/256 a pixel at the card
+  auto tilted = identity;
+  tilted[2] = .5f;
+  auto mark = plane_trial::squares(256, 256)->scene3->cards.front().content->draws.front();
+  std::vector<scene::Draw2> ink;
+  for (float turn : {0.f, .5f, .7853982f, 1.2f}) {
+    const float c = .08f * std::cos(turn), n = .08f * std::sin(turn);  // about 8 pixels
+    mark.transform = {c, n, -n, c, .4f * float(ink.size()) - .6f, .1f};
+    ink.push_back(mark);
   }
+  auto mixed = ink;
+  mark.transform = {.002f, 0, 0, .002f, 0, -.3f};
+  mixed.push_back(mark);
+  scene::DescriptionBuilder b;
+  b.view(view);
+  b.card({identity}, RadiometricDomain::DisplayReferred, ink, 1);
+  b.card({tilted}, RadiometricDomain::DisplayReferred, ink, 2);
+  b.card({tilted}, RadiometricDomain::DisplayReferred, mixed, 3);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
+  const auto before = detail::prepare_tier1(*desc, s, {}), p = prepare_view(*desc, s, {});
+  ASSERT_EQ(p.glyphs.size(), 13u);
+  for (size_t i = 0; i < 12; ++i)
+    EXPECT_EQ(std::memcmp(&p.glyphs[i], &before.glyphs[i], sizeof(CardGlyph)), 0) << i;
+  EXPECT_NE(std::memcmp(&p.glyphs[12], &before.glyphs[12], sizeof(CardGlyph)), 0);
+}
+
+// From the projection alone: a sample lies within 3/8 of its pixel's
+// centre and ink within 1/2, along both axes. Every point that far from
+// the outline on screen must be inside the quad, at every step.
+TEST(View3dPrepare, CardQuadsHoldEveryLaneNearInk) {
+  auto s = preset();
+  s.output_width = s.output_height = 256;
+  std::mt19937 random(7);
+  auto in = [&](double lo, double hi) { return lo + (hi - lo) * (double(random()) / 0xffffffffu); };
+  size_t changed = 0, kept = 0;
+  for (int trial = 0; trial < 300; ++trial) {
+    SCOPED_TRACE(trial);
+    auto view = ortho();
+    view.frame_size = {256, 256};
+    auto& cam = view.steps.front();
+    cam.projection = schema::Projection::Perspective;
+    cam.ortho_height = 0;
+    cam.vertical_fov = float(2 * std::atan(.5));
+    std::vector<scene::Mat4> planes;
+    const double yaw = in(-1, 1), roll = in(-3, 3);
+    for (int k = 0; k < 2; ++k) {
+      const double y = yaw + .1 * k, cy = std::cos(y), sy = std::sin(y), cr = std::cos(roll), sr = std::sin(roll);
+      auto m = identity;
+      m[0] = float(cy*cr), m[1] = float(sr), m[2] = float(-sy*cr);
+      m[4] = float(-cy*sr), m[5] = float(cr), m[6] = float(sy*sr);
+      m[8] = float(sy), m[9] = 0, m[10] = float(cy);
+      m[12] = float(.1 * k);
+      planes.push_back(m);
+    }
+    auto mark = plane_trial::squares(256, 256)->scene3->cards.front().content->draws.front();
+    std::vector<scene::Draw2> ink;
+    // Half the cards hold marks alike, where one bound can settle all.
+    const bool alike = trial % 2;
+    const double common = in(std::log(.02), std::log(.2));
+    for (int i = 0; i < 6; ++i) {
+      const double size = std::exp(alike ? common : in(std::log(1e-3), std::log(.2)));
+      const double thin = alike ? 1 : in(.05, 1), t = in(-3, 3), shear = alike ? 0 : in(-2, 2);
+      const double c = std::cos(t) * size, n = std::sin(t) * size;
+      mark.transform = {float(c), float(n), float((shear*c - n) * thin), float((shear*n + c) * thin),
+                        float(in(-1, 1)), float(in(-1, 1))};
+      ink.push_back(mark);
+    }
+    scene::DescriptionBuilder b;
+    b.view(view);
+    b.card(planes, RadiometricDomain::DisplayReferred, ink, 1);
+    b.overlay_step({});
+    const auto desc = b.finish();
+    ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
+    const auto before = detail::prepare_tier1(*desc, s, {}), p = prepare_view(*desc, s, {});
+    ASSERT_EQ(p.glyphs.size(), 6u);
+    for (size_t i = 0; i < 6; ++i) {
+      ++(std::memcmp(&p.glyphs[i], &before.glyphs[i], sizeof(CardGlyph)) ? changed : kept);
+      const auto& g = p.glyphs[i];
+      const auto& from = ink[i].transform;
+      const auto& path = ink[i].geometry.path->points;
+      for (uint32_t k = 0; k < 2; ++k) {
+        const auto& m = p.records.at(size_t(k) * p.record_count).mvp;
+        // plane (x, y, 1) to centred pixels, homogeneous
+        const double f[3][3] = {{128.*m[0], 128.*m[4], 128.*m[12]}, {-128.*m[1], -128.*m[5], -128.*m[13]}, {m[3], m[7], m[15]}};
+        const double det = f[0][0]*(f[1][1]*f[2][2]-f[1][2]*f[2][1]) - f[0][1]*(f[1][0]*f[2][2]-f[1][2]*f[2][0]) +
+                           f[0][2]*(f[1][0]*f[2][1]-f[1][1]*f[2][0]);
+        for (size_t e = 0; e < 4 * 8; ++e) {
+          const auto a = path[e / 8], z = path[(e / 8 + 1) % 4];
+          const double w = double(e % 8) / 8, px = a[0] + w*(z[0]-a[0]), py = a[1] + w*(z[1]-a[1]);
+          const double u[3] = {from[0]*px + from[2]*py + from[4], from[1]*px + from[3]*py + from[5], 1};
+          double q[3]{};
+          for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) q[r] += f[r][c] * u[c];
+          ASSERT_GT(q[2], 0);
+          for (double dx : {-.875, .875}) for (double dy : {-.875, .875}) {
+            const double t[3] = {q[0]/q[2] + dx, q[1]/q[2] + dy, 1};
+            double v[3];  // Cramer's rule back to the plane
+            for (int c = 0; c < 3; ++c) {
+              double h[3][3];
+              for (int r = 0; r < 3; ++r) for (int j = 0; j < 3; ++j) h[r][j] = j == c ? t[r] : f[r][j];
+              v[c] = (h[0][0]*(h[1][1]*h[2][2]-h[1][2]*h[2][1]) - h[0][1]*(h[1][0]*h[2][2]-h[1][2]*h[2][0]) +
+                      h[0][2]*(h[1][0]*h[2][1]-h[1][1]*h[2][0])) / det;
+            }
+            const double x = v[0]/v[2] - g.xfe[0], y = v[1]/v[2] - g.xfe[1];
+            const double gd = double(g.xf[0])*g.xf[3] - double(g.xf[1])*g.xf[2];
+            const double gx = (g.xf[3]*x - g.xf[2]*y) / gd, gy = (g.xf[0]*y - g.xf[1]*x) / gd;
+            ASSERT_TRUE(g.box[0] <= gx && gx <= g.box[2] && g.box[1] <= gy && gy <= g.box[3])
+                << "glyph " << i << " step " << k << " at " << gx << "," << gy;
+          }
+        }
+      }
+    }
+  }
+  EXPECT_GT(changed, 200u);
+  EXPECT_GT(kept, 200u);
 }
 
 TEST(View3dPrepare, RetainsTightRotatedSupportAndRejectsUnsafeRasterCancellation) {
@@ -353,12 +478,11 @@ TEST(View3dPrepare, RetainsTightRotatedSupportAndRejectsUnsafeRasterCancellation
   b.overlay_step({});
   const auto desc = b.finish();
   ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
-  const auto p = prepare_view(*desc, s, {});
-  ASSERT_EQ(p.glyphs.size(), 3u);
-  std::vector<CardGlyph> upload(3);
-  detail::write_plane_glyphs(p, *desc, 0, std::as_writable_bytes(std::span(upload)));
+  const auto before = detail::prepare_tier1(*desc, s, {});
+  const auto upload = prepare_view(*desc, s, {}).glyphs;
+  ASSERT_EQ(upload.size(), 3u);
   for (size_t i : {0u, 1u})
-    EXPECT_EQ(std::memcmp(&upload[i], &p.glyphs[i], sizeof(CardGlyph)), 0) << i;
+    EXPECT_EQ(std::memcmp(&upload[i], &before.glyphs[i], sizeof(CardGlyph)), 0) << i;
   EXPECT_EQ(upload[2].xfe[0], 0.f);
   EXPECT_EQ(upload[2].box[0], -1024.f);
   EXPECT_EQ(upload[2].box[3], 1024.f);

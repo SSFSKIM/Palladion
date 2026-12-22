@@ -35,9 +35,6 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
-// The preset's engine.view3d class preference can request the same
-// implementation id with ".plane" appended for expanded display-card
-// support. The unmodified id remains the sole default preference.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted);
 

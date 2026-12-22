@@ -18,7 +18,6 @@
 #include "store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
-#include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/view.h"
@@ -362,45 +361,6 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
       d.wait(serial);
       a.frame->release();
       ASSERT_FALSE(retry);
-    }
-  }
-}
-
-TEST(View3dRecord, CardSupportIsAnOptInPresetIdentity) {
-  for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
-    Registry r;
-    register_today_kinds(r);
-    register_engine_forms(r);
-    register_graph_tuning(r);
-    register_view3d(r, ViewStorage::Stored, count);
-    const auto registry = r.freeze();
-    for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
-      const auto facts = gpu::trace::factsFor(cls);
-      const std::string stock = view_implementation(cls, count);
-      const std::string plane = stock + ".plane";
-      for (const auto& name : builtin_preset_names()) {
-        SCOPED_TRACE(name);
-        auto preset = builtin_preset(name, *registry);
-        ASSERT_TRUE(preset);
-        std::string why;
-        auto ordinary = resolve_preset(*preset, *registry, cls, facts, &why);
-        // "shared" cannot choose a class-specific group on both classes.
-        if (name == "shared") {
-          EXPECT_FALSE(ordinary);
-          EXPECT_NE(why.find("engine.view3d"), std::string::npos) << why;
-          continue;
-        }
-        ASSERT_TRUE(ordinary) << why;
-        EXPECT_EQ(ordinary->group("engine.view3d"), stock);
-        for (auto& line : preset->class_preferences)
-          if (line->node == "engine.view3d" && line->device_class == schema_class(cls))
-            line->implementations = {plane};
-        auto expanded = resolve_preset(*preset, *registry, cls, facts, &why);
-        ASSERT_TRUE(expanded) << why;
-        EXPECT_EQ(expanded->group("engine.view3d"), plane);
-        EXPECT_NE(ordinary->key, expanded->key);
-        EXPECT_NE(render_key({}, ordinary->key, {}), render_key({}, expanded->key, {}));
-      }
     }
   }
 }
