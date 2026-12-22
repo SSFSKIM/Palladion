@@ -74,7 +74,7 @@ double filled(const PathD& p) { return curve_test::nonzero_fill(to_path(p), -3, 
 
 TEST(ShapeOps, FillsToTheAreaTheCrateStates) {
   const auto all = results();
-  ASSERT_EQ(all.size(), 5u);
+  ASSERT_EQ(all.size(), 7u);
   for (const Result& r : all) {
     EXPECT_NEAR(filled(r.path), r.area, 2e-3) << r.name;
     EXPECT_EQ(Spline::of(r.path).subpaths().size(), std::size_t(r.contours)) << r.name;

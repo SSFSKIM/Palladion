@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -652,11 +653,13 @@ std::string signal_state() {
 }
 
 int g_keeper = -1;
+volatile std::sig_atomic_t g_forwarded = 0;  // the last one sent on
 
 void forward(int signal) {
   const int e = errno;
   const char s = char(signal);
   [[maybe_unused]] const ssize_t n = ::write(g_keeper, &s, 1);
+  g_forwarded = signal;
   errno = e;
 }
 
@@ -666,7 +669,16 @@ constexpr int kForwarded[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2
 // stays ignored.
 class Forwarding {
  public:
+  // Its signals wait from here until begin(), so that none comes between the word that starts the
+  // run and the forwarding.
   Forwarding() {
+    sigset_t these;
+    sigemptyset(&these);
+    for (const int n : kForwarded) sigaddset(&these, n);
+    ::sigprocmask(SIG_BLOCK, &these, &mask_);
+  }
+  void begin(int keeper) {
+    g_keeper = keeper;
     struct sigaction f {};
     f.sa_handler = forward;
     f.sa_flags = SA_RESTART;
@@ -674,12 +686,18 @@ class Forwarding {
       ::sigaction(kForwarded[i], nullptr, &old_[i]);
       if (old_[i].sa_handler != SIG_IGN) ::sigaction(kForwarded[i], &f, nullptr);
     }
+    begun_ = true;
+    ::sigprocmask(SIG_SETMASK, &mask_, nullptr);
   }
   ~Forwarding() {
-    for (std::size_t i = 0; i < std::size(kForwarded); ++i) ::sigaction(kForwarded[i], &old_[i], nullptr);
+    if (begun_)
+      for (std::size_t i = 0; i < std::size(kForwarded); ++i) ::sigaction(kForwarded[i], &old_[i], nullptr);
+    ::sigprocmask(SIG_SETMASK, &mask_, nullptr);
   }
 
  private:
+  sigset_t mask_{};
+  bool begun_ = false;
   struct sigaction old_[std::size(kForwarded)] {};
 };
 
@@ -730,11 +748,15 @@ std::optional<int> run_in_spare(const std::string& socket, const std::string& ke
     leave = said == "leaving";
     return std::nullopt;
   }
+  std::optional<Forwarding> forwarding(std::in_place);
   if (!write_all(keeper.fd, std::string_view(&kCommit, 1))) return std::nullopt;
-  g_keeper = keeper.fd;
-  const Forwarding forwarding;
+  forwarding->begin(keeper.fd);
   std::string said = line(std::nullopt);
-  if (said == "fresh" || said == "leaving") return std::nullopt;
+  if (said == "fresh" || said == "leaving") {
+    forwarding.reset();
+    if (g_forwarded) ::raise(g_forwarded);  // it reached no run: this process takes it
+    return std::nullopt;
+  }
   if (said == "started") {
     // They are the run's now: a pipe that it closes, or reads to the end, must not be held here.
     if (const Fd null(::open("/dev/null", O_RDWR | O_CLOEXEC)); null) ::dup2(null.fd, 0), ::dup2(null.fd, 1);
