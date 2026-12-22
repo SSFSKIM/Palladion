@@ -311,6 +311,11 @@ class Expr:
 
     # -- numpy protocols -------------------------------------------------------
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        # An array type with arithmetic of its own (the SDK's point of expressions) does it,
+        # so `x * v` is what `v * x` is.
+        if any(isinstance(x, np.ndarray) and type(x).__array_ufunc__ is not np.ndarray.__array_ufunc__
+               for x in inputs):
+            return NotImplemented
         fn = UFUNCS.get(ufunc)
         if fn is None or method != "__call__" or kwargs:
             raise TypeError(f"numpy.{ufunc.__name__} ({method}) has no ExprIR form; traced ufuncs: "
