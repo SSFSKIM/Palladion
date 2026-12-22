@@ -7,6 +7,7 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
+#include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
@@ -84,7 +85,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   regions::Producers data;
   try {
     for (const auto& node : built.graph->nodes()) {
-      if (node.kind->id == "engine.overlay2d") return refuse("engine.overlay2d: no package producer yet");
+      // Empty until the node's own preparation: a section already published is never built.
+      if (node.kind->id == "engine.overlay2d" && !data.overlay) data.overlay = overlay2d::FrameData::make(*description);
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }
