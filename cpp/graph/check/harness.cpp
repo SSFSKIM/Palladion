@@ -238,6 +238,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   const Plan& plan = *lowered.plan;
 
   LocalResolver resolver(dev, dev.derivedBudget());
+  resolver.policy = ex.policy, resolver.own_unit = ex.own_unit;
   Pick chooser(run.pick);
   CheckFrame frame_data{run.width, run.height};
   InstanceContext ctx;

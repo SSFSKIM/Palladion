@@ -1569,6 +1569,8 @@ TEST_P(Trace, JudgedCarryDiagnostic) {
 
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
 
+TEST_P(Trace, TheHostedArmRuns) { hosted_arm(ex_, recycle_hook(*td_)); }
+
 // GraphCheck.NeededAndALyingReader's arm on the trace device: the grants of every attempt and the fills; its bytes are a
 // GPU's.
 TEST_P(Trace, TheNeededArmRuns) { needed_arm(ex_, recycle_hook(*td_)); }

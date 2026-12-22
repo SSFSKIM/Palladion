@@ -10,7 +10,8 @@
 //   the reference   every product kept, no fused form (tuning `unfused`)
 //   kept            every product kept, so the form is taken; and the same with `no_reuse` over a store that holds them
 //   again           the frame a second time, over the store the kept one left: a kept product is never a hit
-//   served          each product the form elides alone, and all of them together, stored in each of the three states:
+//   served          each product the form elides alone, and all of them together, published from units of their own and
+//                   again hosted by the frame's unit (Resolution::own_unit), stored in each of the three states:
 //                     together    produced in the reader's own submission
 //                     in flight   by an earlier submission whose delivery a Gate holds until the reader is submitted
 //                     complete    by a submission waited for
@@ -23,9 +24,10 @@
 //                   fresh one. Its picture must differ wherever the device runs kernels, or the comparison could not
 //                   have seen one.
 //
-// What each run shows beside its bytes: which products it read, published and kept (Flight::answered), that a read bound
-// the very product stored and that no work of the reader makes it, and the state each product was in when its reader was
-// recorded and submitted. A run that does not take the path it is named for is a failure, never a pass.
+// What each run shows beside its bytes: which products it read, published and kept (Flight::answered) and in which unit
+// it made what it published, that a read bound the very product stored and that no work of the reader makes it, and the
+// state each product was in when its reader was recorded and submitted. A run that does not take the path it is named
+// for is a failure, never a pass.
 //
 // The limit of the in-flight state: the Gate fixes what the layer and the resolver see (a product still Producing, its
 // submission undelivered, when the reader is recorded and when it is submitted). It does not show that the two
@@ -127,10 +129,11 @@ struct Answered {
   std::vector<std::uint32_t> asked_split;   // ProductRequest::split
   std::vector<std::uint32_t> stored_split;  // the split the product is bound at (the request's where it was published)
   bool elided = false;                      // ProductAnswer::elided
+  bool hosted = false;                      // ProductAnswer::hosted
   std::weak_ptr<gpu::Product> held;         // Read and Publish: the product bound
 };
 
-/// A product one unit reads and another recording, or another unit, produces.
+/// A product one unit reads and another recording, or another unit, produces: none for one the unit hosts.
 struct BoundRead {
   std::uint32_t unit = 0, product = 0;
   std::weak_ptr<gpu::Product> held;  // the one its slot is bound to, whatever the resolver was told

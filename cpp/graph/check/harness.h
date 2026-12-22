@@ -47,6 +47,10 @@ struct Exec {
   std::shared_ptr<const RegistrySnapshot> registry;
   /// InstanceContext::lifetime_fill for every run (0: none): graph-check's per-lifetime fill.
   std::uint32_t lifetime_fill = 0;
+  /// LocalResolver's, for every run: what it answers for a shared product the store does not hold (empty: publish), and
+  /// whether one it publishes has a unit of its own (empty: it has).
+  std::function<Answer(const ProductRequest&)> policy;
+  std::function<bool(const ProductRequest&)> own_unit;
 };
 /// Warms the world's pipelines on `device` (null, with `error`, when one cannot be made).
 std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error);
