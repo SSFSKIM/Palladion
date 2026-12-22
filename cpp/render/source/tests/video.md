@@ -2,7 +2,7 @@
 
 How fast does today's renderer deliver a whole 2D video as raw RGBA8, and what limits
 it? This is not the speed of a finished file: Python, start-up and the encoder are
-outside it, and C11's `perf/c11/pilot.py` measures those. The new core joins as a
+outside it, and `movie.py` below measures those. The new core joins as a
 second arm once its overlay node is on `main`.
 
 The shots are C11's, whole: `linearity_native` (maths with long holds), `recap_native`
@@ -15,7 +15,7 @@ cmake --build --preset release --target pld-source-legacy palladion palladiond p
 # Correctness alone, on a native GPU:
 python3 -u cpp/render/source/tests/video.py build/video-check --verify-only
 # A booked, otherwise idle native host, at 1080p and 4K:
-python3 -u cpp/render/source/tests/video.py build/video
+tools/measure --quiet-gpu python3 -u cpp/render/source/tests/video.py build/video
 ```
 
 Today's renderer refuses lavapipe, which has no 4x integer colour targets, so there is no
@@ -58,3 +58,32 @@ frames would pass a timed run, but not the validated one.
   rest is blocked. A thread that ended during the run is in `unlisted_cpu`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
+
+# The finished file
+
+`movie.py` times the same four videos from starting Python to a closed HEVC file, through
+the daemon and the hardware encoder. **This is the speed of a video.** Linux only, and it
+needs `nvidia-smi`. C11's own code stages, checks and splits each file.
+
+```sh
+tools/measure --quiet-gpu python3 -u cpp/render/source/tests/movie.py build/movie
+```
+
+- Every file starts cold: a new daemon, an empty cache directory and the frame cache off.
+  Pipelines, fonts and start-up are inside the clock. The system's and the driver's own
+  caches are not cleared.
+- `master-1080p` and `master-4k` are what ships. `preview` at 1080p is there because the
+  raw rows draw that preset. Compare raw with `preview`, not with `master`.
+- `encode_job_fps` counts only the daemon's encode job and overstates the video's speed.
+- A validated file comes first and fixes the decoded pixels, frame keys and draw count.
+  Every later file must match it. Files are decoded outside the clock and then deleted.
+- CPU time is read from the private daemon once each file is closed, in every run. It
+  includes start-up and the build. `stages` splits the wall time.
+- One extra run of each row samples `nvidia-smi` ten times a second. Its GPU and encoder
+  percentages say how often an engine was busy, not how fully. Each reading looks back up
+  to a second, so a short video's figure is rough, and `null` means too short to read.
+  Check `profile_to_timed` first: far from 1 means the sampling changed the run.
+
+What limits a file: a busy encoder with a raw rate well above it is the encoder. A busy
+GPU is the GPU. Neither busy, with one daemon thread on a CPU for most of the wall time,
+is that thread.
