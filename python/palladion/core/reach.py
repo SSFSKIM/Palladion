@@ -52,13 +52,17 @@ def interval_frames(core, solved: Callable) -> tuple[dict, int]:
     return {id(iv): x for iv, x in zip(core._intervals, got.intervals, strict=True)}, got.frames
 
 
-def of_frame(core, at) -> Reached:
-    """What the frame on screen at `at` seconds (a `Fraction`) needs of a scene as it stands."""
+def of_frame(core, at) -> Reached | None:
+    """What the frame on screen at `at` seconds (a `Fraction`) needs of a scene as it stands; None
+    for all of it, where nearly nothing can be left out: following what each node needs would
+    then take longer than writing it."""
     from palladion.timeline.solve import solved_frames  # the build's own: only where the sums do not say
 
     frames, end = interval_frames(core, solved_frames)
     reached = Reached(core, frames, min(int(at * core.frame_rate), end - 1))
-    reached.shown()
+    shown, spare = reached.shown()
+    if spare * 4 < shown:
+        return None
     if core._view_group is not None:  # the camera's group: whether it moves is read from its clips
         reached.need(core._view_group, ALL)
     reached.run()
@@ -66,7 +70,7 @@ def of_frame(core, at) -> Reached:
 
 
 def _exprs(*values) -> list:
-    out, stack = [], list(values)
+    out, stack = [], [v for v in values if type(v) is not tuple or not all([type(x) is float for x in v])]
     while stack:
         v = stack.pop()
         if isinstance(v, Expr):
@@ -101,22 +105,34 @@ class Reached:
             for n in (p.container, *(s[0] for s in p.sets)):
                 self._poses.setdefault(id(n), []).append(p)
 
-    def shown(self) -> None:
+    def shown(self) -> tuple[int, int]:
         """Needs every node that may show at the frame, and the camera of its 3D content: the
-        first, shown or not (cpp/eval/src/scene.cpp)."""
+        first, shown or not (cpp/eval/src/scene.cpp). How many show, and how many nodes and clips
+        there are beside them, any of which may be left out."""
         stack = [self.core.root]
         while stack:
             n = stack.pop()
             if isinstance(n, N.Camera):
                 self.need(n, self.at)
                 break
-            stack.extend(reversed(n.children))
-        stack = [self.core.root]
+            stack.extend(n.children[::-1])
+        stack, left, shown, spare = [self.core.root], [], 0, 0
+        visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
         while stack:
             n = stack.pop()
-            if n is self.core.root or not self._hidden(n):
-                self.need(n, self.at)
-                stack.extend(n.children)
+            if n._clips or visible in n._props or opacity in n._props:  # else it shows, as nearly all do
+                if n is not self.core.root and self._hidden(n):
+                    left.append(n)
+                    continue
+                spare += len(n._clips)
+            shown += 1
+            self._todo.append((n, self.at, False))
+            stack.extend(n.children)
+        while left:
+            n = left.pop()
+            spare += 1 + len(n._clips)
+            left.extend(n.children)
+        return shown, spare
 
     def need(self, n: N.Node, t: int, inside: bool = False) -> None:
         """`n` at frame `t`; with `inside`, everything under it too (what a box covers)."""

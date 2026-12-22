@@ -65,7 +65,7 @@ class Bounds:
         where its expressions have one). No components: not known."""
         unknown = (), ANY, ANY
         live = [x for x in self.track(n).get(pid, ()) if x[0] <= self.at and not (x[2].release and x[1] <= self.at)]
-        if any(c.additive for *_, c in live):
+        if any([c.additive for *_, c in live]):
             return unknown
         running = [x for x in live if x[1] > self.at]
         if running:  # one: the build refuses two
