@@ -67,7 +67,6 @@
 #include <signal.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -331,9 +330,7 @@ int render(cli::Client& c, const Args& a) {
 int sheet(cli::Client& c, const Args& a) {
   const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".sheet.png") : fs::absolute(a.out);
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
-  const bool run = !frames.empty() && std::adjacent_find(frames.begin(), frames.end(), [](auto x, auto y) {
-                                        return y != x + 1;
-                                      }) == frames.end();
+  const bool run = !frames.empty() && a.frames.find(',') == std::string::npos;  // A-B, or one frame
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
                                        out.c_str(), a.cells, 4, 480, package_hash(a).c_str(), a.cache,

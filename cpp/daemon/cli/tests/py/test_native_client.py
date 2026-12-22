@@ -1068,6 +1068,7 @@ def test_the_storyboard_is_of_one_package_and_clears_only_its_own_pages(rt):
     (["--frames", "30-90"], ([], 30, 90, 12, True)),
     (["--frames", "30-90", "--cells", "6"], ([], 30, 90, 6, True)),
     (["--frames", "5,9,30"], ([5, 9, 30], 0, -1, 12, True)),
+    (["--frames", "5,6,7", "--cells", "2"], ([5, 6, 7], 0, -1, 2, True)),
 ])
 def test_a_sheet_of_a_run_of_frames_or_of_a_list(rt, given, asked):
     from palladion.runner import jobs_fb as J

@@ -61,23 +61,23 @@
         "visible": {"type": "boolean", "description": "Its own Visible property."},
         "shown": {"type": "boolean", "description": "Whether it and all its ancestors are visible; its opacity may still be 0."},
         "order": {"type": "integer", "minimum": 0, "description": "Its place in node order, which settles ties in painting."},
-        "z_index": {"type": "number"},
-        "paint_rank": {"type": "number", "description": "Siblings are painted by z_index, then paint_rank, then order."},
-        "opacity": {"type": "number", "description": "The product of its own and its ancestors'. It multiplies the opacities in `fill` and `stroke`."},
+        "z_index": {"type": ["number", "null"]},
+        "paint_rank": {"type": ["number", "null"], "description": "Siblings are painted by z_index, then paint_rank, then order."},
+        "opacity": {"type": ["number", "null"], "description": "The product of its own and its ancestors'. It multiplies the opacities in `fill` and `stroke`."},
         "text": {
           "type": "string",
           "description": "A text's or an equation's source as written; a live number's holds every digit it may show. Of a letter, the part of that source it draws now, empty when it draws none."
         },
         "font_size": {"type": "number", "description": "Of a text or an equation as set, before any scaling of it."},
         "fill": {
-          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}],
+          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 4, "maxItems": 4}],
           "description": "Red, green, blue, opacity, 0 to 1 and sRGB-encoded; null when it draws no fill. Present, as `stroke` is, on what may be drawn: paths, texts, equations and their letters."
         },
         "stroke": {
-          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}],
+          "anyOf": [{"type": "null"}, {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 4, "maxItems": 4}],
           "description": "As `fill`, of its outline."
         },
-        "stroke_width": {"type": "number", "description": "As drawn. Present with a stroke."}
+        "stroke_width": {"type": ["number", "null"], "description": "As drawn. Present with a stroke."}
       }
     },
     "box": {

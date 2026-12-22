@@ -211,6 +211,44 @@ TEST(Storyboard, AnActionNamesTheOneItsStartIsHeldTo) {
   EXPECT_TRUE(has(md, "| 0.1 s before the end of two " + at + "20 |\n")) << md;
 }
 
+TEST(Storyboard, NothingIsFollowedThroughAWaitThatIsPinnedOrStretches) {
+  using K = S::TimeAnchorKind;
+  constexpr std::int64_t s = palladion::eval::kFlicksPerSecond;
+  for (const auto& [pinned, told] : {std::pair{0, "| 0.5 s after the end of one"}, std::pair{1, "| a time of its own |\n"},
+                                     std::pair{2, "| a time of its own |\n"}, std::pair{3, "|  |\n"}}) {
+    et::Package p;
+    const std::uint32_t a = p.path(0, et::unit_square());
+    const std::uint32_t one = p.frames(30, "one"), hold = p.elastic(0), wait = p.frames(30), two = p.frames(30, "two");
+    const std::uint32_t rest = p.elastic(0);
+    p.t().root = pinned == 0 ? p.seq({one, wait, two, rest}) : p.seq({one, hold, wait, two, rest});
+    if (pinned == 1) p.constrain({K::SceneStart, 0}, {K::IntervalStart, wait}, 2 * s, 2 * s);
+    if (pinned == 2) p.constrain({K::SceneStart, 0}, {K::IntervalEnd, hold}, 2 * s, 2 * s);
+    p.tween(a, P::Translation, one, constant({0, 0, 0}), constant({1, 0, 0}));
+    p.tween(a, P::Translation, two, constant({1, 0, 0}), constant({2, 0, 0}));
+    const std::string md = markdown(p);
+    const std::size_t row = md.find("| two |");
+    ASSERT_NE(row, std::string::npos) << md;
+    const std::string line = md.substr(row, md.find('\n', row) + 1 - row);
+    EXPECT_TRUE(has(line, told)) << line;
+  }
+}
+
+TEST(Storyboard, AfterAGroupComesWhatEndsWithIt) {
+  for (const int second : {30, 20}) {
+    et::Package p;
+    const std::uint32_t a = p.path(0, et::unit_square()), b = p.path(0, et::unit_square());
+    const std::uint32_t one = p.frames(30, "one"), two = p.frames(second, "two"), next = p.frames(30, "next");
+    p.t().root = p.seq({p.par({two, one}), next});
+    p.tween(a, P::Translation, one, constant({0, 0, 0}), constant({1, 0, 0}));
+    p.tween(b, P::Translation, two, constant({0, 0, 0}), constant({1, 0, 0}));
+    p.tween(a, P::Translation, next, constant({1, 0, 0}), constant({2, 0, 0}));
+    const std::string md = markdown(p);
+    EXPECT_EQ(has(md, "| the end of two "), second == 30) << md;
+    EXPECT_EQ(has(md, " and 1 more |\n"), second == 30) << md;
+    EXPECT_EQ(has(md, "| the end of one "), second == 20) << md;
+  }
+}
+
 TEST(Storyboard, AnActionTheScriptGaveATimeFollowsNone) {
   for (const bool cued : {true, false}) {
     et::Package p;

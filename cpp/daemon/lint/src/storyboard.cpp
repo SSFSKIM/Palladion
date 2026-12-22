@@ -182,7 +182,7 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
   using Edge = std::pair<std::uint32_t, bool>;  // an interval, and whether its end
   std::map<Edge, std::string> pins;             // -> the word
   std::map<Edge, Edge> held;                    // -> another interval's edge, at some offset
-  std::set<std::uint32_t> timed;                // intervals whose start the script gave as a time
+  std::set<Edge> timed;                         // held to a time the script gave
   std::map<std::uint32_t, Edge> authored;       // the SDK's interval of a presence -> the edge it is held to
   if (const auto* constraints = c.timing()->constraints())
     for (const S::Constraint* k : *constraints) {
@@ -191,7 +191,7 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
       };
       if (k->lo() != k->hi() || !k->a() || !edge(k->b())) continue;
       if (!edge(k->a())) {  // a cue of the script's own or the scene's start: no action moves it
-        if (k->b()->kind() == S::TimeAnchorKind::IntervalStart) timed.insert(k->b()->index());
+        timed.insert({k->b()->index(), k->b()->kind() == S::TimeAnchorKind::IntervalEnd});
         continue;
       }
       const bool from_end = k->a()->kind() == S::TimeAnchorKind::IntervalEnd, to_end = k->b()->kind() == S::TimeAnchorKind::IntervalEnd;
@@ -239,43 +239,65 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
     if (t->clips())
       for (const S::Clip* clip : *t->clips())
         if (auto x = call(*clip); x.first != kPlacement && x.first != kPresence) called[clip->interval()] = std::move(x);
-  // The action at an edge of an interval or a group: the one of it that starts or ends there.
-  std::function<std::string(std::uint32_t, bool)> at_edge = [&](std::uint32_t i, bool end) -> std::string {
+  auto time_of = [&](const Edge& x) { return x.second ? solved->Get(x.first)->end() : solved->Get(x.first)->start(); };
+  // The action an edge of an interval or a group is: in a sequence that of its first or last member,
+  // and of a parallel group's members, those that start or end with it. Empty for a wait.
+  std::function<std::string(const Edge&)> at_edge = [&](const Edge& x) -> std::string {
+    const auto [i, end] = x;
     if (const auto& [label, where] = called[i]; !label.empty() || !where.empty())
       return label + (label.empty() || where.empty() ? "" : " ") + where;
-    if (std::any_of(speech.clips.begin(), speech.clips.end(), [&](const Speech::Clip& x) { return x.interval == i; })) return "the narration";
+    if (std::any_of(speech.clips.begin(), speech.clips.end(), [&](const Speech::Clip& c) { return c.interval == x.first; })) return "the narration";
     const auto* in = intervals.Get(i)->children();
-    for (std::uint32_t k = 0; in && k < in->size(); ++k) {
-      const std::uint32_t x = in->Get(end ? in->size() - 1 - k : k);
-      if ((end ? solved->Get(x)->end() == solved->Get(i)->end() : solved->Get(x)->start() == solved->Get(i)->start()))
-        if (std::string a = at_edge(x, end); !a.empty()) return a;
+    if (!in || !in->size()) return "";
+    if (intervals.Get(i)->group() == S::IntervalGroup::Sequential) {
+      const Edge member{in->Get(end ? in->size() - 1 : 0), end};
+      return time_of(member) == time_of(x) ? at_edge(member) : "";
     }
-    return "";
+    std::string first;
+    std::size_t with = 0;
+    for (std::uint32_t m : *in)
+      if (time_of({m, end}) == time_of(x))
+        if (std::string a = at_edge({m, end}); !a.empty()) first.empty() ? first = std::move(a), void() : void(++with);
+    return first + (with ? " and " + std::to_string(with) + " more" : "");
   };
-  // What a start waits for, when it is no word: another action's edge the script held it to, or the
-  // last action before it in its sequence, with the time between.
+  // What a start is held to, when it is no word itself, with the time between: what the script
+  // pinned it to, or the action before it in its sequence. Followed back through waits of a fixed
+  // length only: nothing before a wait that stretches holds what comes after it.
+  auto pinned_to = [&](const Edge& x) -> std::optional<std::pair<std::int64_t, std::string>> {
+    if (timed.contains(x)) return std::pair{time_of(x), std::string()};
+    if (const auto p = pins.find(x); p != pins.end()) return std::pair{time_of(x), p->second};
+    if (const auto h = held.find(x); h != held.end()) {
+      const std::string what = at_edge(h->second);
+      return std::pair{time_of(h->second), what.empty() ? "a wait" : (h->second.second ? "the end of " : "the start of ") + what};
+    }
+    return std::nullopt;
+  };
+  std::function<bool(std::uint32_t)> fixed_length = [&](std::uint32_t i) {
+    const S::Interval& v = *intervals.Get(i);
+    if (v.group() == S::IntervalGroup::Leaf) return v.min() == v.max();
+    return v.children() && v.children()->size() && std::all_of(v.children()->begin(), v.children()->end(), fixed_length);
+  };
   auto follows = [&](std::uint32_t interval) -> std::string {
-    const std::int64_t start = solved->Get(interval)->start();
-    auto told = [&](std::int64_t from, bool end, const std::string& what) {
-      if (what.empty()) return std::string();
-      const std::string edge = (end ? "the end of " : "the start of ") + what;
-      const double apart = eval::FrameGrid::seconds(grid.frame_start(start) - grid.frame_start(from));
-      if (std::abs(apart) < 0.05) return edge;
-      return fixed(std::abs(apart)) + (apart < 0 ? " s before " : " s after ") + edge;
+    auto told = [&](const std::pair<std::int64_t, std::string>& to) -> std::string {
+      if (to.second.empty()) return "a time of its own";
+      const double apart = eval::FrameGrid::seconds(grid.frame_start(time_of({interval, false})) - grid.frame_start(to.first));
+      if (std::abs(apart) < 0.05) return to.second;
+      return fixed(std::abs(apart)) + (apart < 0 ? " s before " : " s after ") + to.second;
     };
     for (std::int32_t i = std::int32_t(interval); i >= 0; i = parent[std::size_t(i)]) {
-      if (timed.contains(std::uint32_t(i))) return "a time of its own";
-      if (const auto h = held.find({std::uint32_t(i), false}); h != held.end()) {
-        const auto [to, end] = h->second;
-        return told(end ? solved->Get(to)->end() : solved->Get(to)->start(), end, at_edge(to, end));
-      }
+      if (const auto to = pinned_to({std::uint32_t(i), false})) return told(*to);
       const std::int32_t up = parent[std::size_t(i)];
       if (up < 0 || intervals.Get(std::uint32_t(up))->group() != S::IntervalGroup::Sequential) continue;
       const auto& in = *intervals.Get(std::uint32_t(up))->children();
       std::uint32_t k = 0;
       while (in.Get(k) != std::uint32_t(i)) ++k;
-      while (k-- > 0)  // a wait has no action: the one before it
-        if (const std::string what = at_edge(in.Get(k), true); !what.empty()) return told(solved->Get(in.Get(k))->end(), true, what);
+      while (k-- > 0) {
+        const Edge before{in.Get(k), true};
+        if (const auto to = pinned_to(before)) return told(*to);
+        if (const std::string what = at_edge(before); !what.empty()) return told({time_of(before), "the end of " + what});
+        if (!fixed_length(before.first)) return "";
+        if (const auto to = pinned_to({before.first, false})) return told(*to);
+      }
     }
     return "";
   };
@@ -376,7 +398,8 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   md += "\n## Actions\n\n";
   if (spoken) md += "A word in quotes is one the script pinned the action to, or one of several that begin in its frame; *during* names the word being said as it starts." +
                     std::string(speech.measured() ? "" : " The words' times are estimated, so an action pinned to one moves when the audio is made.") + "\n\n";
-  md += "*Follows* is the action whose end or start this one's start is held to: move that one, and this one moves with it. One with a time of its own stays where the script put it.\n\n";
+  md += "*Follows* is what this one's start is held to: move that, and this one moves with it. One with a time of its own stays where the script put it."
+        " \"And N more\" end there too, and the last to end holds it.\n\n";
   md += "| frame | time | lasts | action | line | changes |" + std::string(spoken ? " word |" : "") + " follows |\n|--:|--:|--:|---|---|---|---|" +
         (spoken ? "---|" : "") + "\n";
   for (const Action& a : actions(e, pkg, evaluator, speech)) {

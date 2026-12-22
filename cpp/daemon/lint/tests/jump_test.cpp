@@ -80,6 +80,7 @@ TEST(Jumps, ThePartsOfOneThingAreOneFinding) {
 TEST(Jumps, MotionIsNone) {
   for (const auto& [places, frames] : {std::pair{std::vector<double>{0, 0, 3, 3}, std::vector<int>{30, 4, 30}},  // 3 units in 4 frames
                                        std::pair{std::vector<double>{0, 0, 0.15, 0.15}, std::vector<int>{30, 0, 30}},  // a nudge
+                                       std::pair{std::vector<double>{0, 0, 0.15, 0.85, 1, 1}, std::vector<int>{30, 1, 1, 1, 30}},  // eased, in 3 frames
                                        std::pair{std::vector<double>{0, 3, 3}, std::vector<int>{6, 30}}}) {
     et::Package p;
     go(p, square(p), places, frames);
@@ -94,6 +95,33 @@ TEST(Jumps, ACamerasCutIsNone) {
   square(p, 0.5, view);
   go(p, view, {0, 0, 1, 1}, {30, 0, 30});
   EXPECT_EQ(said(p), "");
+}
+
+TEST(Jumps, WhatFliesInFromOutsideTheFrameIsNone) {
+  et::Package p;
+  const std::uint32_t a = square(p);
+  const double edge = p.pkg->composition->frame_size->x() / 2;
+  go(p, a, {edge + 9, edge, edge - 1}, {9, 1});  // a unit a frame, at rest as soon as it is seen
+  EXPECT_EQ(said(p), "");
+}
+
+TEST(Jumps, WhatAPanBringsIntoViewIsNoneAndAJumpUnderACameraIsOne) {
+  for (const bool jumps : {false, true}) {
+    et::Package p;
+    const std::uint32_t view = p.group(0);
+    p.pkg->composition->view_group = view;
+    const std::uint32_t a = square(p, 0.5, view);  // comes past the right edge as the pan ends
+    const double edge = p.pkg->composition->frame_size->x() / 2;
+    p.base(a, P::Translation, constant({edge, 0, 0}));
+    go(p, view, {3.3, -0.3}, {12});
+    if (jumps) {
+      const std::uint32_t cut = p.frames(0);
+      p.t().root = p.par({p.t().root, p.seq({p.frames(8), cut, p.frames(30)})});
+      const std::uint32_t other = square(p, 0.5, view);
+      p.tween(other, P::Translation, cut, constant({1, 0, 0}), constant({1, 0, 0}));
+    }
+    EXPECT_EQ(said(p), jumps ? "JUMPS: Square jumps 1.00 units from frame 7 to the next, with no motion between\n" : "");
+  }
 }
 
 TEST(Jumps, AParticleThatWrapsRoundItsBoxIsNone) {

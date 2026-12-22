@@ -21,7 +21,7 @@ struct Jump {
 };
 
 /// By frame. Elements half opaque or more and in the frame on both sides, that keep their size. Not
-/// what a camera's cut moves, nor a number that gains a digit, nor what moves on far away: a particle
+/// what the camera moves, nor a number that gains a digit, nor what moves on far away: a particle
 /// that leaves a box on one side and enters on the other.
 std::vector<Jump> jumps(const Elements& elements, const schema::Composition& composition,
                         const eval::SceneEvaluator& evaluator, const Box& frame);
