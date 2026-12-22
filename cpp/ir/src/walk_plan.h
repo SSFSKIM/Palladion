@@ -1,6 +1,6 @@
 // The two walks of reflect.h by plan: which values of a table's tree a walk visits,
 // and the way to them, compiled once from the binary schema. The reflective walks of
-// reflect.cpp stay their definition: walk_plan_test and the self-check compare them.
+// reflect.cpp stay their definition: encode_plan_test and the self-check compare them.
 // Private to cpp/ir.
 #pragma once
 #include <cstdint>
