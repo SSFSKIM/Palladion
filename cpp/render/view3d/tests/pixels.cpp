@@ -2327,8 +2327,10 @@ void validated(Control check, bool intervals = false) {
   auto options = tk::options();
   options.submissionTiming = intervals;
   if (check == check_capacity || check == check_policy || check == check_requests ||
-      check == check_large_colour || check == region_pairs || check == check_breakdown || check == check_large_tail)
+      check == check_large_colour || check == region_pairs || check == check_breakdown || check == check_large_tail) {
     options.reclaimThread = false;
+    options.reclaimIdleMs = 0;  // an arm's reclaim trims its chunks away from the next arm
+  }
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
@@ -2357,6 +2359,7 @@ TEST(ViewControlSoftware, Breakdown) {
   ASSERT_EQ(tk::executor(), "lavapipe");
   auto options = tk::options();
   options.reclaimThread = false;
+  options.reclaimIdleMs = 0;  // an arm's reclaim trims its chunks away from the next arm
   options.submissionTiming = true;
   PLD_GPU_OPEN(d, options);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
@@ -2395,6 +2398,7 @@ void timed_pairs(Control check) {
   auto options = tk::options();
   ASSERT_FALSE(options.validation);
   options.reclaimThread = false;
+  options.reclaimIdleMs = 0;  // an arm's reclaim trims its chunks away from the next arm
   options.submissionTiming = true;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -2508,6 +2512,7 @@ TEST(ViewCost, ParallelTail) {
   ASSERT_FALSE(options.validation);
   options.submissionTiming = true;
   options.reclaimThread = false;
+  options.reclaimIdleMs = 0;  // an arm's reclaim trims its chunks away from the next arm
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->facts().timestamps);
