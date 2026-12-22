@@ -6,8 +6,7 @@
 // worth them.
 //
 //   csRefs    stores one view's textures where the later kernels find them (a push cannot hold two views')
-//   csOwn     the distinct motions of a tile's own pixels, one view and layer
-//   csSweep   gives each of them to the tiles it reaches
+//   csSweep   gives the distinct motions of a tile's own pixels, which view3d/motion.slang listed, to the tiles they reach
 //   csClear, csAgain   for the tiles that more reach than fit: all of them once more, into a table where the longest wins a
 //             place, then the later tile, so that what is kept does not depend on the order in which they arrive
 //   csLists   the distinct ones of those a tile was given
@@ -15,8 +14,9 @@
 //   csStill, csPlain, csGeneral, csGlass   the picture, tone-mapped
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
+#include "distinct.slang"
 
-static const uint kTile = 16u, kMost = 8u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
+static const uint kTile = 16u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
 static const float kFar = -1e30, kStill = 0.02;  // px
 
 struct ViewRef {
@@ -38,11 +38,6 @@ struct Params {
     uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
     uint margin;  // px on each side, in whole tiles
 };
-struct List {
-    uint n;  // bit 31: some pixel of the layer itself
-    float longest;
-    uint v[kMost];
-};
 struct LookupPush {
     float* tables;
     Params* p;
@@ -57,7 +52,7 @@ struct LookupPush {
     uint4* overlay; // the shutter's one overlay, or null
     uint* queue;    // four words of arguments for each kind, then its tiles
     uint flags;
-    uint which;     // csOwn: view * 2 + layer
+    uint which;     // the lists' kernels: view * 2 + layer
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
@@ -76,59 +71,8 @@ void csRefs() {
 
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((view * kLayers + layer) * 2u + whole) * tileCount() + tile; }
-uint packed(float2 v) { return packHalf2(v.x, v.y); }
-float2 unpacked(uint v) { return unpackHalf2(v); }
 
-// ---------------------------------------------------------------- distinct motions
-// The longest, then each time the one farthest from those taken; of equal ones the largest code, so the order in which
-// they arrived does not matter.
-groupshared uint sharedMotion[256];
-groupshared float sharedApart[256];
-groupshared uint sharedBest, sharedTie, sharedGlass;
-
-void pick(uint i, bool ours, float value) {
-    GroupMemoryBarrierWithGroupSync();  // every thread has read the last answer
-    if (i == 0u) { sharedBest = 0u; sharedTie = 0u; }
-    GroupMemoryBarrierWithGroupSync();
-    if (ours) InterlockedMax(sharedBest, asuint(value));
-    GroupMemoryBarrierWithGroupSync();
-    if (ours && asuint(value) == sharedBest) InterlockedMax(sharedTie, sharedMotion[i]);
-    GroupMemoryBarrierWithGroupSync();
-}
-void distinct(uint i, bool ours, List* to) {
-    const float2 v = unpacked(sharedMotion[i]);
-    pick(i, ours, length(v));
-    float apart = 1e30;
-    uint n = 0;
-    const float longest = asfloat(sharedBest);
-    for (; n < g.p->most;) {
-        const uint taken = sharedTie;
-        if (i == 0u) to->v[n] = taken;
-        ++n;
-        apart = min(apart, distance(v, unpacked(taken)));
-        pick(i, ours, apart);
-        if (asfloat(sharedBest) <= g.p->tolerance) break;
-    }
-    if (i == 0u) { to->longest = longest; to->n = n | sharedGlass << 31u; }
-}
-
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csOwn(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
-    const uint2 xy = gid.xy * kTile + lid.xy;
-    const bool ours = all(xy < g.p->size);
-    const uint view = g.which / kLayers, layer = g.which % kLayers;
-    if (i == 0u) sharedGlass = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    if (ours) {
-        const ViewRef r = g.views[view];
-        const bool here = layer == 0u || r.near1.Load(int3(xy, 0)) != kFar;
-        sharedMotion[i] = packed(layer == 1u && here ? r.motion1.Load(int3(xy, 0)) : r.motion0.Load(int3(xy, 0)));
-        if (layer == 1u && here) InterlockedOr(sharedGlass, 1u);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    distinct(i, ours, g.own + g.which * tileCount() + gid.y * g.p->tiles.x + gid.x);
-}
+void distinct(uint i, bool ours, List* to) { distinct(i, ours, g.p->most, g.p->tolerance, to); }
 
 // Motions that count as one mostly share a place.
 uint placeOf(uint v) {
@@ -136,7 +80,7 @@ uint placeOf(uint v) {
     const uint h = uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u;
     return (h ^ h >> 15u) % kGiven;
 }
-// Its length in px, then where csOwn put it: 2^20 hold an 8K picture's tiles, kMost each. Never zero.
+// Its length in px, then its place in its tile's list: 2^20 hold an 8K picture's tiles, kMost each. Never zero.
 uint keyOf(uint v, uint tile, uint m) { return (min(uint(length(unpacked(v))), 4094u) << 20u | tile * kMost + m) + 1u; }
 void sweep<let again : bool>(uint3 id) {
     if (!again && id.x == 0u) {
@@ -279,7 +223,15 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
 }
 
 // ---------------------------------------------------------------- the lookup
-struct Light { float4 ow; float3 s; };
+// With ONE_LIGHT no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
+// bound, and the rest of the pixel is background.
+static const uint ONE_LIGHT = 4u;
+bool oneLight() { return (g.flags & ONE_LIGHT) != 0u; }
+void apart(inout float4 ow, inout float3 s) {
+    if (!oneLight()) return;
+    s = ow.xyz;
+    ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
+}
 int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->size) - 1), 0); }
 
 float2 motionAt<let layer : uint>(ViewRef r, float2 at, out float near) {
@@ -398,7 +350,8 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
             }
         } else {
             ow = r.ow.Load(int3(xy, 0));
-            s = r.s.Load(int3(xy, 0)).xyz;
+            if (!oneLight()) s = r.s.Load(int3(xy, 0)).xyz;
+            apart(ow, s);
         }
         if (kind == GLASS) {
             const float4 c = r.glass.Load(int3(xy, 0));
@@ -429,21 +382,21 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
             if (kind == PLAIN) {
                 const Bilinear p = bilinear(at - past(r, t) * here);
                 a += read(r.ow, p);
-                b += read(r.s, p).xyz;
+                if (!oneLight()) b += read(r.s, p).xyz;
                 continue;
             }
             uint from;
             const Hit hit = place<0>(k, tile, at, t, own, solid, here, near, from);
             const Bilinear p = bilinear(hit.at);
             float4 c;
-            float3 d;
+            float3 d = float3(0);
             // A branch for each view: a texture's handle has to be the same for every thread that uses it.
             if (from == k) {
                 c = read(r.ow, p);
-                d = read(r.s, p).xyz;
+                if (!oneLight()) d = read(r.s, p).xyz;
             } else {
                 c = read(other.ow, p);
-                d = read(other.s, p).xyz;
+                if (!oneLight()) d = read(other.s, p).xyz;
             }
             if (kind == GLASS) {
                 const Hit on = place<1>(k, tile, at, t, ownGlass, glassy, hereGlass, nearGlass, from);
@@ -464,6 +417,7 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
         ow += share / float(n) * a;
         s += share / float(n) * b;
     }
+    apart(ow, s);
     // Over the shutter's mean: a blurred view has no samples, so at an overlay's edge they are not kept apart.
     g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
 }

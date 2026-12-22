@@ -65,6 +65,8 @@ import palladion.gpu.bump;
     coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     emit("draw_code", (here / "draw_code.slang").read_text())
+    distinct = (here / "../regions/distinct.slang").read_text()
+    emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("view_motion", (here / "motion.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
