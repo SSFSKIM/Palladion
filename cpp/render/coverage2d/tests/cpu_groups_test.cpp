@@ -1,0 +1,197 @@
+// Groups in the CPU executor against the reference: keys, records and pixels.
+#include <gtest/gtest.h>
+
+#include "groups_fixture.h"
+#include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/outline.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+using testing::Scene;
+
+std::shared_ptr<const scene::FrameDescription> frame_of(const Scene& s) {
+  scene::DescriptionBuilder db;
+  scene::View view;
+  view.frame_size = {float(s.width), float(s.height)};
+  db.view(view);
+  std::vector<scene::Draw2> draws;
+  for (size_t i = 0; i < s.paints.size(); ++i) {
+    std::vector<uint8_t> verbs;
+    std::vector<scene::Vec2> points;
+    for (const auto v : s.list.draws[i].path->verbs()) verbs.push_back(uint8_t(v));
+    for (const auto p : s.list.draws[i].path->points()) points.push_back({p.x, p.y});
+    auto& d = draws.emplace_back();
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::move(verbs), std::move(points)));
+    d.transform = {1, 0, 0, -1, -.5f * float(s.width), .5f * float(s.height)};
+    d.color = s.colours[i], d.opacity = 1, d.entity = s.paints[i].entity;
+    d.blend = schema::BlendMode(s.paints[i].blend());
+  }
+  std::vector<scene::DrawGroup> groups;
+  for (const Group& g : s.groups)
+    groups.push_back({g.first, g.last, g.mask == MaskKind::None ? 0 : g.mask_first, g.mask, g.clipped, g.isolate, schema::BlendMode(g.blend), g.opacity});
+  db.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
+  return db.finish();
+}
+
+// The reference on the maps that the executor takes from the description.
+Output reference(Scene& s, const scene::FrameDescription& f) {
+  std::vector<LastMap> maps;
+  for (const auto* d : f.overlay.at(0)->draws) maps.push_back(fill_map(*d, std::nullopt, 1, s.width, s.height));
+  Output out;
+  t0::ThreadPool pool(1);
+  Paints p = s.painted();
+  p.base = {};
+  Model(pool).render(s.list, out, {}, .05f, maps, &p);
+  return out;
+}
+
+struct Counted {
+  size_t borders = 0, clipped = 0, handed = 0, sampled = 0, vanished = 0;
+};
+
+void same(const CpuStep& step, const Output& ref, Counted* n = nullptr) {
+  const auto v = step.view();
+  ASSERT_EQ(v.index.size(), ref.index.size());
+  for (size_t t = 0; t < v.index.size(); ++t) {
+    ASSERT_EQ(v.index[t].key, ref.index[t].key) << t;
+    ASSERT_EQ(canonical(v.tile(t)), canonical(ref.view().tile(t))) << t;
+    const Record r = v.tile(t);
+    if (!n) continue;
+    if (r.empty()) {
+      ++n->vanished;
+      continue;
+    }
+    const auto entries = r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]);
+    uint32_t held = 1, levels = 1;
+    std::vector<uint32_t> below;
+    for (const uint32_t e : entries) {
+      if (e < kBorder) continue;
+      const uint32_t kind = (e & ~kBorder) >> kBorderShift;
+      if (kind == 0) below.push_back(held);
+      if (kind < 2) levels = std::max(levels, ++held);
+      else held = below.back(), below.pop_back();
+    }
+    EXPECT_EQ(step.counts()[t].levels, levels);
+    n->borders += levels > 1, n->handed += (r[1] & kExtensions) != 0, n->sampled += (r[1] & kSampled) != 0;
+    n->clipped += step.counts()[t].grouped && levels == 1 && !(r[1] & kExtensions);
+  }
+  const auto a = step.finish();
+  ASSERT_EQ(a.pixels, ref.pixels);
+  ASSERT_EQ(a.entity, ref.entity);
+}
+
+TEST(CoverageCpuGroups, RandomScenes) {
+  CpuExecutor one(1), two(2);
+  Counted n;
+  for (uint32_t seed = 0; seed < 1500; ++seed) {
+    SCOPED_TRACE(seed);
+    Scene s = testing::random_scene(seed);
+    const auto f = frame_of(s);
+    const Output ref = reference(s, *f);
+    CpuFrame frame(f, s.width, s.height);
+    CpuProfile profile;  // replays every key
+    same(frame.sizes(0, seed % 2 ? one : two, &profile), ref, &n);
+    if (HasFatalFailure() || HasFailure()) break;
+  }
+  EXPECT_GT(n.borders, 500u);
+  EXPECT_GT(n.clipped, 200u);
+  EXPECT_GT(n.handed, 200u);
+  EXPECT_GT(n.sampled, 500u);
+  EXPECT_GT(n.vanished, 20u);
+}
+
+// A scene that holds, one that changes a colour, a group's opacity, a clip or
+// a shape, and the first again: what is taken over is what would be drawn.
+TEST(CoverageCpuGroups, ReuseGivesTheSame) {
+  CpuExecutor worker(1);
+  size_t reused = 0, grouped = 0;
+  for (uint32_t seed = 0; seed < 400; ++seed) {
+    SCOPED_TRACE(seed);
+    std::mt19937 rng(seed + 5000);
+    const auto reuse = std::make_shared<CpuReuse>(seed % 2 ? CpuReuse::Mode::Check : CpuReuse::Mode::Copy);
+    Scene s = testing::random_scene(seed);
+    for (int k = 0; k < 8; ++k) {
+      if (k == 2 && !s.groups.empty()) s.groups[rng() % s.groups.size()].opacity = float(rng() % 5) / 4;
+      if (k == 3) {
+        const size_t i = rng() % s.paints.size();
+        s.colours[i] = {.5f, .25f, .75f, float(1 + rng() % 4) / 4};
+        const auto& c = s.colours[i];
+        s.paints[i].color = {c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]}, s.list.draws[i].color = s.paints[i].color;
+      }
+      if (k == 5) {  // a shape moves: a clip as well as a draw
+        const size_t i = rng() % s.paints.size();
+        auto& moved = s.paths.emplace_back();
+        size_t at = 0;
+        const auto from = s.list.draws[i].path;
+        for (const auto verb : from->verbs()) {
+          const curve::Point p = at < from->points().size() ? from->points()[at] : curve::Point{};
+          if (verb == curve::Verb::MoveTo) moved.move_to({p.x + 1.25f, p.y}), ++at;
+          else if (verb == curve::Verb::LineTo) moved.line_to({p.x + 1.25f, p.y}), ++at;
+          else moved.close();
+        }
+        s.list.draws[i].path = &moved;
+      }
+      if (k == 6 && !s.groups.empty()) {
+        Group& g = s.groups[rng() % s.groups.size()];
+        if (g.mask != MaskKind::None) g.mask = MaskKind(3 - uint32_t(g.mask));
+        else g.isolate = !g.isolate;
+      }
+      const auto f = frame_of(s);
+      const Output ref = reference(s, *f);
+      CpuFrame frame(f, s.width, s.height, {}, .05f, Keys::Write, reuse);
+      const CpuStep& step = frame.sizes(0, worker);
+      same(step, ref);
+      if (HasFatalFailure()) return;
+      reused += step.reused();
+      if (k == 1) {
+        for (size_t t = 0; t < step.view().index.size(); ++t)
+          grouped += step.view().index[t].length && step.counts()[t].grouped;
+        size_t busy = 0;
+        for (const auto& ix : step.view().index) busy += ix.length != 0;
+        ASSERT_EQ(step.reused(), busy);
+      }
+    }
+  }
+  EXPECT_GT(grouped, 300u);
+  EXPECT_GT(reused, 5000u);
+}
+
+// A tile that a clip covers under an edge, then lies beside: the same draw, not the same coverage.
+TEST(CoverageCpuGroups, ADrawThatLeavesItsClipIsDrawnAgain) {
+  const auto scene = [](bool clipped) {
+    Scene s(16, 16);
+    s.draw(testing::poly({{1, 1}, {14, 3}, {5, 13}}), {1, .5f, .25f, .75f});
+    if (clipped) s.open({.clipped = true}, testing::poly({{1, 9}, {14, 3}, {5, 16}}));
+    s.draw(testing::poly({{2, 1}, {14, 9}, {5, 13}}), {1, .5f, .25f, .75f});
+    if (clipped) s.close();
+    return s;
+  };
+  for (const bool first : {false, true}) {
+    CpuExecutor worker(1);
+    const auto reuse = std::make_shared<CpuReuse>();
+    for (const bool clipped : {first, first, first, !first}) {
+      Scene s = scene(clipped);
+      const auto f = frame_of(s);
+      CpuFrame frame(f, 16, 16, {}, .05f, Keys::Write, reuse);
+      same(frame.sizes(0, worker), reference(s, *f));
+    }
+  }
+}
+
+TEST(CoverageCpuGroups, WhatCannotBeAGroupIsRefused) {
+  Scene s(16, 16);
+  s.draw(testing::box(1, 1, 5, 5), {1, 1, 1, 1}), s.draw(testing::box(1, 1, 5, 5), {1, 1, 1, 1});
+  CpuExecutor worker(1);
+  const auto of = [&](std::vector<Group> groups) {
+    s.groups = std::move(groups);
+    CpuFrame frame(frame_of(s), 16, 16);
+    frame.sizes(0, worker);
+  };
+  EXPECT_NO_THROW(of({{.first = 0, .last = 2, .opacity = .5f}}));
+  EXPECT_THROW(of({{.first = 0, .last = 3}}), std::invalid_argument);
+  EXPECT_THROW(of({{.first = 2, .last = 2, .clipped = true}}), std::invalid_argument);
+  EXPECT_THROW(of({{.first = 0, .last = 1}, {.first = 0, .last = 2}}), std::invalid_argument);
+}
+
+}  // namespace
+}  // namespace palladion::render::coverage2d

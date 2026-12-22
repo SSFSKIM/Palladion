@@ -137,9 +137,9 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
 /// H("palladion.scene.overlay-step.v3", opt(f64x6 group transform, f64 group stroke scale),
 ///   list): the step's hash over its header and its list's hash.
-/// `base` (OverlayStep::base) adds to the bytes only where it is present.
+/// `base` and `groups` (OverlayStep) add to the bytes only where they are present.
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
-                       const std::optional<Vec3>& base = std::nullopt);
+                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {});
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)).
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,

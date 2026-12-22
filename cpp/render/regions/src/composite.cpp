@@ -75,7 +75,7 @@ bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& cha
     return n == scene::encode_draw2(*b, y) && std::memcmp(x, y, n) == 0;
   };
   for (const auto& step : d.overlay)
-    if (!step || step->header) return false;
+    if (!step || step->header || !step->groups.empty()) return false;
   for (size_t k = 1; k < d.overlay.size(); ++k) {
     auto a = d.overlay.front()->draws, b = d.overlay[k]->draws;
     while (!a.empty() && !b.empty() && same(a.front(), b.front())) {

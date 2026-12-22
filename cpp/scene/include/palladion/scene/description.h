@@ -225,6 +225,26 @@ struct OverlayHeader {
   bool operator==(const OverlayHeader&) const = default;
 };
 
+enum class MaskKind : std::uint8_t { None = 0, Alpha = 1, Luminance = 2 };
+
+/// A run of a step's draws, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
+/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
+/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
+struct DrawGroup {
+  std::uint32_t first = 0, last = 0, mask_first = 0;
+  MaskKind mask = MaskKind::None;
+  bool clipped = false;
+  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  float opacity = 1;
+
+  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
+  bool isolated() const {
+    return isolate || opacity < 1 || blend != schema::BlendMode::Normal || mask != MaskKind::None;
+  }
+  bool operator==(const DrawGroup&) const = default;
+};
+
 /// One shutter step's overlay section: its header, present exactly when the composition has a
 /// view group and the step holds a draw in view (a step the camera cannot change keys without
 /// one), and its draws in resolved paint order. The draws, and the order that lists them,
@@ -234,10 +254,15 @@ struct OverlayHeader {
 /// step's (over the header and `list`), so steps that differ only by the camera have equal lists.
 ///
 /// `base`, the sRGB-encoded background, is there exactly when the frame has no 3D draw and no card and a draw of the step
-/// blends otherwise than normally: the draws then lie on it, not on nothing, so that what blends has it below.
+/// blends otherwise than normally: the draws then lie on it, not on nothing, so that what blends has it below. A blend
+/// inside an isolated group does not count, as it never meets what the group lies on; an isolated group's own does.
+///
+/// `groups`: in paint order, an outer one before those inside it. They nest, and none crosses the border of another's
+/// mask. They are in the step's hash and not in the list's.
 struct OverlayStep {
   std::optional<OverlayHeader> header;
   std::optional<Vec3> base;
+  std::vector<DrawGroup> groups;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
   Hash list;
@@ -292,7 +317,7 @@ class DescriptionBuilder {
             std::uint32_t entity = 0);
   /// The next shutter step's overlay, in resolved paint order, with its header.
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
-                    std::optional<Vec3> base = std::nullopt);
+                    std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {});
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -328,6 +353,9 @@ bool needs_base(const FrameDescription& d);
 
 /// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);
+
+/// `step` with `groups` over its draws, its order shared and not copied.
+std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups);
 
 /// Whether the description is in the snapshot's one encoding against the preset's
 /// `shutter_steps`, as validate_snapshot states it (its per-step vectors, required fields,

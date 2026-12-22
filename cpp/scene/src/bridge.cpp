@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -475,6 +476,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   for (const auto& step : d.overlay) {
     auto o = std::make_unique<S::OverlayStepT>();
     if (step) {
+      if (!step->groups.empty()) throw std::invalid_argument("a snapshot holds no groups of draws");
       for (const Draw2* r : step->draws) {  // a draw in view composed (D18): as production writes it
         if (r->place != Place::InView)
           o->draws.push_back(draw2d(*r));

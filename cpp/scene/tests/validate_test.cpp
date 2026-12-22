@@ -195,6 +195,37 @@ TEST(SceneValidate, AFrameWithout3DThatBlendsLiesOnItsBackground) {
   EXPECT_TRUE(names(of(screen, background, true), "overlay.steps[0].base: present"));
 }
 
+TEST(SceneValidate, GroupsNestAndLieOnTheirOwnBase) {
+  const Vec3 background = {0.25f, 0.5f, 0.75f};
+  Draw2 screen = square(1);
+  screen.blend = S::BlendMode::Screen;
+  const auto of = [&](std::vector<DrawGroup> groups, std::optional<Vec3> base = std::nullopt, Draw2 fourth = square(3)) {
+    DescriptionBuilder b;
+    View v = sentinel_view();
+    v.background = background;
+    b.view(std::move(v));
+    b.overlay_step({square(0), square(1), square(2), std::move(fourth), square(4)}, std::nullopt, base, std::move(groups));
+    return validate_description(*b.finish(), 1);
+  };
+  const DrawGroup outer{.first = 1, .last = 5, .clipped = true}, masked{.first = 2, .last = 5, .mask_first = 4, .mask = MaskKind::Alpha};
+  EXPECT_EQ(messages(of({outer, masked, {.first = 4, .last = 5, .opacity = 0.5f}})), "");
+  EXPECT_TRUE(names(of({masked, outer}), "overlay.steps[0].groups[1]: not a run"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 6}}), "overlay.steps[0].groups[0]: not a run"));
+  EXPECT_TRUE(names(of({outer, {.first = 1, .last = 3}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({{.first = 0, .last = 3}, {.first = 2, .last = 4}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({masked, {.first = 3, .last = 5}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 1, .clipped = true}}), "overlay.steps[0].groups[0].clipped: a clip without"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 3, .opacity = 1.5f}}), "overlay.steps[0].groups[0].opacity"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 3, .mask_first = 2}}), "overlay.steps[0].groups[0].mask_first"));
+  // What blends in an isolated group never meets what the group lies on; a clip alone doesn't isolate.
+  EXPECT_EQ(messages(of({{.first = 2, .last = 5, .isolate = true}}, std::nullopt, screen)), "");
+  EXPECT_TRUE(names(of({{.first = 2, .last = 5, .isolate = true}}, background, screen), "overlay.steps[0].base: present"));
+  EXPECT_TRUE(names(of({{.first = 2, .last = 5, .clipped = true}}, std::nullopt, screen), "overlay.steps[0].base: absent"));
+  EXPECT_EQ(messages(of({{.first = 2, .last = 5, .blend = S::BlendMode::Screen}}, background)), "");
+  EXPECT_TRUE(names(of({{.first = 1, .last = 5, .opacity = 0.5f}, {.first = 2, .last = 5, .blend = S::BlendMode::Screen}}, background),
+                    "overlay.steps[0].base: present"));
+}
+
 // A card's draws are placed by the card's plane: direct, and no other place (D18).
 TEST(SceneValidate, ACardsDrawsAreDirect) {
   const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

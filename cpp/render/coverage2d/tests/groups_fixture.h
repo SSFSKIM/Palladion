@@ -73,6 +73,7 @@ struct Scene {
   std::deque<curve::Path> paths;
   t0::DisplayList list;
   std::vector<Paint> paints;
+  std::vector<Colour> colours;  // the same, straight
   std::vector<Group> groups;
   GroupTable table;
   std::optional<C4> base;
@@ -85,7 +86,7 @@ struct Scene {
     const float a = c[3];
     Paint paint{{c[0] * a, c[1] * a, c[2] * a, a}, uint32_t(paints.size()) + 1, blend << 4, 0};
     list.draws.push_back({&p, {}, paint.color, t0::FillRule::NonZero, paint.entity});
-    paints.push_back(paint);
+    paints.push_back(paint), colours.push_back(c);
   }
   void open(Group g, curve::Path clip = {}) {
     g.first = uint32_t(paints.size());

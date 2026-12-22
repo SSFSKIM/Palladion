@@ -51,7 +51,7 @@
 
 namespace palladion::render::coverage2d {
 
-enum class MaskKind : uint8_t { None = 0, Alpha = 1, Luminance = 2 };
+using scene::MaskKind;
 
 struct Group {
   uint32_t first = 0, last = 0;  // draws [first, last) of the step
