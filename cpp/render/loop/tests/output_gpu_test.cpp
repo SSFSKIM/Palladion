@@ -17,6 +17,7 @@
 #include <limits>
 #include <map>
 
+#include "output_planes.h"
 #include "output_reference.h"
 #include "output_world.h"
 #include "palladion/gpu/testkit.h"
@@ -31,21 +32,10 @@ namespace palladion::render::loop {
 namespace {
 
 using namespace graph;
+using namespace test;
 namespace tk = gpu::testkit;
 using U = std::uint32_t;
 using A = std::uint64_t;
-
-constexpr char kPlanesForm[] = "loop.check.planes";  // the surface kind's planes read back, one word a byte
-
-// A fixture cost: its source is the composite test's fixture rate (twice the ~5 ps/B slope, 32 bytes a texel) and the
-// L4's readback envelope; a test pass, never a node's estimate.
-Cost fixture_cost(const PlanContext& pc) {
-  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-  Cost c;
-  c.fixed = Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull);
-  c.counts = {{std::string(kTexels), Cost::Fs::fs(apple ? 320'000 : 19'000'000)}};
-  return c;
-}
 
 // The picture, from the test's stream data: its frame data is a reference::Picture.
 struct PicturePush {
@@ -54,13 +44,6 @@ struct PicturePush {
   A picture;
 };
 static_assert(sizeof(PicturePush) == check::push::check::gPicture::size);
-struct CapturePush {
-  A bytes;
-  U width, height, pad0, pad1;
-  A luma, chroma;
-};
-static_assert(sizeof(CapturePush) == check::push::check::gCapture::size);
-
 void picture_fixture(Registry& r) {
   Implementation i;
   i.kind = "engine.composite";
@@ -103,58 +86,6 @@ void picture_fixture(Registry& r) {
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
 }
 
-// engine.out.surface's production implementation with its planes retargeted to frame-local textures of the planes'
-// extents (own slots), and a capture pass after it that reads them back into Readback memory.
-Implementation planes_check() {
-  Implementation base = output_implementation_of(OutputKind::Surface);
-  Implementation i = base;
-  i.id = "check.out.surface";
-  i.forms.main = kPlanesForm;
-  auto m = check::check();
-  i.exec.modules.push_back(m);
-  i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCapturePlanes", i.id + ".capture"});
-  i.exec.plan = [plan = base.exec.plan](std::span<const NodeShape> s, const PlanContext& pc) {
-    Fragment f = plan(s, pc);
-    PassTemplate& p = f.passes.at(0);
-    p.uses.at(1).slot = SlotRef::own(0);
-    p.uses.at(2).slot = SlotRef::own(1);
-    f.slots = {{"luma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::R8Unorm,
-                gpu::kTexStorage | gpu::kTexSampled},
-               {"chroma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RG8Unorm,
-                gpu::kTexStorage | gpu::kTexSampled}};
-    PassTemplate capture;
-    capture.name = "capture";
-    capture.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute},
-                    {SlotRef::own(1), gpu::Access::Read, gpu::kStageCompute},
-                    {SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
-    capture.cost = fixture_cost(pc);
-    f.passes.push_back(std::move(capture));
-    return f;
-  };
-  i.exec.sizes = [sizes = base.exec.sizes](const SizeContext& c) {
-    Sizes s = sizes(c);
-    const Extent e = even_extent(c.width, c.height);
-    s.slots = {0, 0};
-    s.extents = {{e.width, e.height}, {e.width / 2, e.height / 2}};
-    return s;
-  };
-  i.exec.outputs = [](const SizeContext& c) -> std::vector<std::vector<std::uint64_t>> {
-    const Extent e = even_extent(c.width, c.height);
-    return {{A(e.width) * e.height * 3 / 2 * 4}, {}};
-  };
-  i.exec.record = [record = base.exec.record](RecordContext& c) {
-    if (c.template_index == 0) return record(c);
-    auto* e = c.open();
-    if (!e) return;
-    const Extent x = even_extent(c.width, c.height);
-    const CapturePush p{e->address(c.uses[2][0]), x.width, x.height, 0, 0, e->handle(c.uses[0][0]),
-                        e->handle(c.uses[1][0])};
-    e->dispatch(c.pipelines[1], &p, sizeof p, (x.width + 7) / 8, (x.height + 7) / 8);
-    e->end();
-  };
-  return i;
-}
-
 // The present writeFinal (present.slang), as an implementation of engine.out.rgba8 with the production one's cut.
 Implementation present_rgba8() {
   Implementation i = output_implementation_of(OutputKind::Rgba8);
@@ -174,21 +105,17 @@ Implementation present_rgba8() {
   return i;
 }
 
-enum class World { Production, Present };
+enum class World { Production, Present, Linear };
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
   Registry r;
   test::world(r, picture_fixture, [which](Registry& r) {
     register_output_forms(r);
-    Component c;
-    c.name = "planes";
-    c.kind = gpu::SlotKind::Bytes;
-    c.record_bytes = 4;
-    c.memory = gpu::Memory::Readback;
+    register_readback_forms(r);
     std::string error;
-    ASSERT_TRUE(r.add_form({kPlanesForm, {c}, "", false}, &error)) << error;
     for (Implementation i : {which == World::Present ? present_rgba8() : output_implementation_of(OutputKind::Rgba8),
-                             output_implementation_of(OutputKind::Nv12), planes_check()}) {
+                             output_implementation_of(OutputKind::Nv12),
+                             which == World::Linear ? linear_check() : planes_check()}) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
     }
@@ -316,20 +243,6 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   }
 }
 
-// The surface kind's capture (one word a byte) as its planes' bytes.
-reference::Planes planes_of(const std::vector<std::uint8_t>& words, U width, U height) {
-  const Extent e = even_extent(width, height);
-  reference::Planes p;
-  p.width = e.width;
-  p.height = e.height;
-  const std::size_t luma = std::size_t(e.width) * e.height;
-  std::vector<std::uint32_t> w(words.size() / 4);
-  std::memcpy(w.data(), words.data(), w.size() * 4);
-  for (std::size_t i = 0; i < luma && i < w.size(); ++i) p.luma.push_back(std::uint8_t(w[i]));
-  for (std::size_t i = luma; i < luma * 3 / 2 && i < w.size(); ++i) p.chroma.push_back(std::uint8_t(w[i]));
-  return p;
-}
-
 // The first difference of two byte strings, or empty.
 std::string first_difference(const std::vector<std::uint8_t>& got, const std::vector<std::uint8_t>& want) {
   if (got.size() != want.size()) return "sizes " + std::to_string(got.size()) + " and " + std::to_string(want.size());
@@ -387,6 +300,38 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
           EXPECT_EQ(n[std::size_t(x.height) * e.width + c], n[std::size_t(x.height - 1) * e.width + c]) << "column " << c;
       }
       if (ns == 9'000 && x.width >= 1366) EXPECT_GT(got.chunks, 3u);  // the bound cut the kinds into chunks
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The padded buffer NVENC reads: every row's bytes are the reference's NV12 (the readback kind's order of sums, today's
+// encoder's), `surface_pitch` bytes apart, whole and cut into chunks. What lies past a row's width is unspecified.
+TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
+  PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
+  const auto reg = registry(World::Linear);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  U seed = 100;
+  const auto rows = [](const std::vector<std::uint8_t>& bytes, U width, U height, U pitch) {
+    std::vector<std::uint8_t> out;
+    for (U y = 0; y < height * 3 / 2; ++y)
+      for (U x = 0; x < width; ++x) out.push_back(bytes.at(std::size_t(y) * pitch + x));
+    return out;
+  };
+  for (const Extents& x : kExtents)
+    for (std::uint64_t ns : {0, 9'000}) {
+      SCOPED_TRACE(std::to_string(x.width) + "x" + std::to_string(x.height) + " dispatch_ns " + std::to_string(ns));
+      const reference::Picture pic = picture(x.width, x.height, seed++);
+      Captured got;
+      ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got));
+      const Extent e = even_extent(x.width, x.height);
+      const auto& linear = got.bytes["engine.out.surface"];
+      ASSERT_EQ(linear.size(), linear_surface_bytes(x.width, x.height));
+      EXPECT_EQ(first_difference(rows(linear, e.width, e.height, surface_pitch(x.width)),
+                                 rows(reference::nv12(pic), e.width, e.height, e.width)),
+                "");
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -97,8 +97,8 @@ It needs `nvidia-smi`, a single GPU and a machine nothing else uses; without
 the first two it is null.
 
 At eight steps the regions arm is refused before any timing unless every
-frame recycles all its views, or adds them all up in one pass, which has to
-hold them all. Without either it measures the fold alone.
+frame recycles all its views, or adds several up in each pass, which has to
+hold those at once. Without either it measures the fold alone.
 
 ## Which thread
 
@@ -139,10 +139,11 @@ queue, beside the median frame's measured time.
 
 At the end of a case plain runs once more with the graph's own timestamps around each
 node, and `nodes` gives the median frame's GPU ms: the views, the composite and the output
-encoding apart. Beside each, `rules` (`node_estimates`) is what the graph's rules estimate for it: the sum over
-its passes of their declared costs, by which the graph cuts work up. A pass that declares none adds nothing.
-It runs in program order, so the sum is not a production frame. A recycled
-view cannot be timed this way, so regions is not, nor 4K at eight steps, where plain does not fit.
+encoding apart. At one step the last two are one node, `loop.fused.*`. Beside each, `rules`
+(`node_estimates`) is what the graph's rules estimate for it: the sum over its passes of their
+declared costs, by which the graph cuts work up. A pass that declares none adds nothing. It runs in
+program order, so the sum is not a production frame. A recycled view cannot be timed this way, so
+regions is not, nor 4K at eight steps, where plain does not fit.
 The clocks of each of these runs are in `node_clocks`: compare two only if they agree. Both arms
 fold the steps with the same 32-byte record a pixel, but regions may skip tiles where nothing moves,
 so its composite at eight steps can cost less than plain's.

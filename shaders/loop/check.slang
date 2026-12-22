@@ -1,4 +1,5 @@
 // The output kinds' GPU tests' fixtures (cpp/render/loop/tests/output_gpu_test.cpp), in no production graph.
+#include "../tier1/half16.slang"
 
 // The picture, copied from stream data the test wrote: every float as given, so the kinds read a closed-form input.
 struct PicturePush {
@@ -45,4 +46,72 @@ void csCapturePlanes(uint3 t : SV_DispatchThreadID) {
     const uint i = w * h + (t.y * (w / 2u) + t.x) * 2u;
     gCapture.bytes[i] = code8(c.x);
     gCapture.bytes[i + 1u] = code8(c.y);
+}
+
+// ---- The composite's inputs ---------------------------------------------------------------------------------------
+
+// A view (graph::kY10) and an overlay (motion.overlay.v1) of values drawn from each pixel's index, for the forms that
+// compose and code in one pass: every branch of the composite's arithmetic, at neighbouring pixels.
+uint pcg(uint v) {
+    const uint state = v * 747796405u + 2891336453u;
+    const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+// The k-th value of pixel i, in [0, 1].
+float draw(uint i, uint k) { return float(pcg(pcg(i) + k) & 0xffffu) / 65535.0; }
+uint2 halves(float4 v) {
+    return uint2(f2h(v.x) | (f2h(v.y) << 16), f2h(v.z) | (f2h(v.w) << 16));
+}
+
+struct ViewPush {
+    uint4* store;
+    uint width;
+    uint height;
+    uint records;  // the store holds four samples for each
+    uint pad;
+    DescriptorHandle<RWTexture2D<float4>> ow;
+    DescriptorHandle<RWTexture2D<float4>> s;
+    DescriptorHandle<RWTexture2D<uint>> edge;
+    DescriptorHandle<RWTexture2D<float>> depth;
+};
+[[vk::push_constant]] ConstantBuffer<ViewPush> gView;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csView(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gView.width || t.y >= gView.height) return;
+    const uint i = t.y * gView.width + t.x;
+    // Backdrop weights from none to whole, radiance from black to far past white.
+    const float weight = floor(draw(i, 0u) * 4.0) / 3.0;
+    gView.ow[t.xy] = float4((1.0 - weight) * float3(draw(i, 1u), draw(i, 2u), draw(i, 3u)), weight);
+    gView.s[t.xy] = float4(weight * pow(2.0, draw(i, 4u) * 12.0 - 8.0) * float3(draw(i, 5u), draw(i, 6u), draw(i, 7u)), 0);
+    // A third of the pixels are edges; some others hold an index past the store, as one left unwritten may.
+    const uint kind = pcg(i ^ 0x5bd1e995u) % 12u;
+    gView.edge[t.xy] = kind < 4u ? i + 1u : kind == 4u ? gView.records + 1u + (i & 7u) : kind == 5u ? 0xffffffffu : 0u;
+    gView.depth[t.xy] = 0.0;
+    for (uint j = 0; j < 4u; ++j) {
+        const uint k = 8u + j * 8u;
+        const float w = float(pcg(i + j * 977u) & 1u);
+        const float3 rgb = float3(draw(i, k), draw(i, k + 1u), draw(i, k + 2u));
+        gView.store[i * 4u + j] = uint4(halves(float4((1.0 - w) * rgb, w)), halves(float4(w * 8.0 * rgb.zxy, 0)));
+    }
+}
+
+struct OverlayPush {
+    uint4* records;
+    uint width;
+    uint height;
+};
+[[vk::push_constant]] ConstantBuffer<OverlayPush> gOverlay;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csOverlay(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gOverlay.width || t.y >= gOverlay.height) return;
+    const uint i = t.y * gOverlay.width + t.x;
+    // None, opaque, or in between; in between, each sample has its own coverage.
+    const uint kind = pcg(i ^ 0x9e3779b9u) % 3u;
+    const float a = kind == 0u ? 0.0 : kind == 1u ? 1.0 : draw(i, 40u);
+    const float4 b = kind == 2u ? float4(draw(i, 41u), draw(i, 42u), draw(i, 43u), i % 5u == 0u ? 1.0 : 0.0) : float4(a);
+    gOverlay.records[i] = uint4(halves(float4(a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)), a)), halves(b));
 }

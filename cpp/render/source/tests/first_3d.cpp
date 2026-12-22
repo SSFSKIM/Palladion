@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "fixed_store.h"
+#include "folds.h"
 #include "loop_rate.h"
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
@@ -20,6 +21,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/source/package.h"
@@ -163,14 +165,15 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   if (mode == "default-contraction" || mode == "both") {
     regions::testing::default_contraction(registry);
   } else {
-    const auto reads = restricted ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole;
-    regions::register_composite(registry, reads);
-    regions::register_composite_views(registry, reads);
+    source::test::register_folds(registry, d.deviceClass(),
+                                 restricted ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
   }
   if (mode == "old-encode" || mode == "both")
     register_old_encode(registry);
   else
     loop::register_output_kinds(registry);
+  // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
+  if (mode != "default-contraction" && mode != "old-encode" && mode != "both") loop::register_fused_outputs(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
   auto& settings = *preset.settings;

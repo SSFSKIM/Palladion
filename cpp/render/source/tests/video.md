@@ -126,3 +126,39 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/movie.py build/movi
 What limits a file: a busy encoder with a raw rate well above it is the encoder. A busy
 GPU is the GPU. Neither busy, with one daemon thread on a CPU for most of the wall time
 (`busiest_ran_ns`, not `ran_ns`, which adds up every thread of that name), is that thread.
+
+## The new core's file
+
+The new core is not in the daemon yet, so `movie.py` cannot run it. `encoded.py` compares the
+two renderers' own programs instead: a warm process, `preview` frames, and each renderer's own
+NVENC sink at the same settings. Linux only.
+
+```sh
+cmake --build --preset release --target pld-source-legacy pld-source-2d palladion palladiond pld-ir \
+  ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}
+python3 -u cpp/render/source/tests/encoded.py build/encoded-check --verify-only --size 1920x1080 --frames 120
+tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/encoded
+```
+
+- `reuse` is today's renderer as it ships: a held frame is not drawn, but it is encoded again.
+  `--draw` adds a row that draws every frame.
+- `core-POOLxWINDOW` is the new core. It draws and encodes a held frame once, and its later frames are
+  repeat pictures that the writer makes (`media/hevc_repeats.h`), so its file is smaller than today's and not
+  equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
+  today's file byte for byte wherever the two renderers' pixels agree.
+- `--cold` adds `...-cold`: the renderer is warm and CUDA is open, as in a daemon, but the video opens an
+  encoder of its own inside the clock, while its first frames are made. `opening_*` says where that time
+  went, and `opening_wait_ms` is how long the first finished frame waited for it.
+- `--two` adds `...-two`: two sessions, each on a segment with half of the pictures to draw, into one file.
+  Each is one encoder engine at 1080p. At 4K one session already uses both of the L4's engines.
+  `--cold-two` opens both inside the clock, as `--cold` does.
+- `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
+  encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
+  video, and `fps` for a run of videos, over which the new core keeps its session open.
+  `fps_with_session` also adds closing the encoder after the file was finished. Up to and
+  including `encoded-f10e48556`, runs counted today's closing inside its `fps`, a few percent too low.
+- A validated file of each row comes first. It must hold every picture and carry the same stream
+  properties as today's, and no decoded picture may be further than 35 dB from today's. Every
+  timed file must equal its row's validated file byte for byte, and is then deleted.
+- `submit_ms_per_frame` and `submit_cpu_ms_per_frame` are the new core's stream thread handing
+  pictures to the encoder. `most_queued` near 16 says the encoder set the pace.

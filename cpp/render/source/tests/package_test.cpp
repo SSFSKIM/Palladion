@@ -1,11 +1,16 @@
 #include <future>
+#include <mutex>
 #include <numeric>
+#include <set>
 #include <gtest/gtest.h>
 
 #include "fixed_store.h"
+#include "folds.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
+#include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/source/package.h"
@@ -30,20 +35,24 @@ class PackageTest : public ::testing::Test {
     opened = scene::OpenedScene::open(std::move(package->file), diag);
     ASSERT_TRUE(opened) << eval::test::messages(diag);
     workers = std::make_shared<SceneWorkers>(opened);
-    graph::Registry r;
-    graph::register_today_kinds(r);
-    graph::register_engine_forms(r);
-    graph::register_graph_tuning(r);
-    view3d::register_view3d(r);
-    regions::register_composite(r);
-    overlay2d::register_overlay2d(r);
-    loop::register_output_kinds(r);
-    registry = r.freeze();
+    registry = registry_for(cls);
     auto input = graph::builtin_preset("preview", *registry).value();
     input.settings->shutter_steps = 2;
     auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
     ASSERT_TRUE(resolved);
     preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  }
+
+  static std::shared_ptr<const graph::RegistrySnapshot> registry_for(gpu::DeviceClass c) {
+    graph::Registry r;
+    graph::register_today_kinds(r);
+    graph::register_engine_forms(r);
+    graph::register_graph_tuning(r);
+    view3d::register_view3d(r);
+    register_folds(r, c);
+    overlay2d::register_overlay2d(r);
+    loop::register_output_kinds(r);
+    return r.freeze();
   }
 
   static constexpr auto cls = gpu::DeviceClass::VulkanCore;
@@ -348,6 +357,50 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto frame = source.describe(0, 0);
   EXPECT_TRUE(frame->refusal.contains("Rec.709")) << frame->refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// The fold a job at eight steps takes on each class. The trace device draws nothing, so how the job ends isn't asked.
+TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
+  for (const auto& [c, fold] : {std::pair{gpu::DeviceClass::VulkanCore, "motion.composite.views8"},
+                                std::pair{gpu::DeviceClass::AppleTile, "motion.composite"}}) {
+    SCOPED_TRACE(gpu::className(c));
+    auto device = gpu::trace::TraceDevice::running(c);
+    std::string why;
+    loop::EngineJob job;
+    job.registry = registry_for(c);
+    ASSERT_TRUE(job.registry);
+    auto input = graph::builtin_preset("preview", *job.registry).value();
+    input.settings->shutter_steps = 8;
+    auto resolved = graph::resolve_preset(input, *job.registry, c, device->facts(), &why);
+    ASSERT_TRUE(resolved) << why;
+    job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+    job.pipelines = graph::Pipelines::warm(*job.registry, *device, nullptr, &why);
+    ASSERT_TRUE(job.pipelines) << why;
+    auto store = std::make_shared<FixedStore>(*device);
+    job.source = std::make_shared<PackageSource>(workers, std::vector<std::int64_t>{1}, job.registry, job.preset, store);
+    ASSERT_TRUE(job.source->describe(0, 0)->refusal.empty());
+    store->seal();
+    media::LoopRawSinkOptions raw;
+    raw.format.width = input.settings->output_width;
+    raw.format.height = input.settings->output_height;
+    raw.deliver = [](std::uint32_t, auto) { return true; };
+    job.sinks.push_back(media::createLoopRawSink(raw, &why));
+    ASSERT_TRUE(job.sinks.front()) << why;
+    job.spec.id = 1;
+    job.spec.streams.push_back({1, 0});
+    std::mutex m;
+    std::set<std::string> folds;
+    loop::EngineOptions options;
+    options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
+      std::lock_guard l(m);
+      for (const auto& w : i.works)
+        if (w.implementation.starts_with("motion.composite")) folds.insert(w.implementation);
+    };
+    loop::Engine engine(*device, options);
+    engine.add(std::move(job));
+    ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
+    EXPECT_EQ(folds, std::set<std::string>{fold}) << engine.failureText(1);
+  }
 }
 
 }  // namespace

@@ -9,16 +9,18 @@
 
 #include "palladion/graph/exec.h"
 #include "palladion/graph/instance.h"
+#include "palladion/graph/registry.h"
 #include "palladion/render/overlay2d/cost.h"
 
 namespace palladion::render::overlay2d::test {
 
 struct Cut {
   graph::PassCut cut;
-  std::uint64_t finest_ps = 0;  // one dispatch of one group (N3's single(1)): what apple_tile refuses above the bound
+  std::uint64_t finest_ps = 0;  // one dispatch of one group (N3's single(1))
   std::uint64_t most = 1;       // groups one chunk holds within the bound
   std::uint64_t chunks = 1;     // the lowering's chunk count (1 for an empty section: one chunk of nothing)
-  bool over = false;            // finest_ps above the bound
+  bool over = false;            // finest_ps above the bound: each group is lowered as an over-bound chunk of its own
+  bool refused = false;         // finest_ps above apple_tile's hard ceiling (hard_dispatch_ns): no chunk
   std::string error;            // a count the Cost names that counts() does not give
 };
 
@@ -49,7 +51,11 @@ inline Cut cut_of(const graph::Cost& cost, const Work& w, std::uint64_t bound_ps
   const std::uint64_t ext = std::max<std::uint64_t>(extent, 1);
   r.finest_ps = c.single(std::min<std::uint64_t>(1, extent));
   r.over = r.finest_ps > bound_ps;
-  if (r.over) return r;
+  r.refused = r.finest_ps > graph::hard_dispatch_ns(gpu::DeviceClass::AppleTile) * 1000;
+  if (r.over) {
+    r.chunks = r.refused ? 0 : ext;
+    return r;
+  }
   std::uint64_t lo = 1, hi = ext;  // at(lo) is within the bound
   while (lo < hi) {
     const std::uint64_t mid = lo + (hi - lo + 1) / 2;

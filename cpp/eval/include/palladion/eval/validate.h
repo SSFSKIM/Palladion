@@ -90,8 +90,10 @@ bool check_narration_overlap(const schema::ScenePackage& package, std::span<cons
 /// The generated video clips (Composition.generated, C3 AD12): each has a `key` in C6's asset
 /// id grammar (is_asset_id) that no other clip has, a duration > 0, a Leaf interval under
 /// Timing.root whose min, preferred and max are that duration rounded up to the frame grid, and,
-/// when bound (`blob` not 0xFFFFFFFF), a blob in range whose role is "generated-video". Adds
-/// PACKAGE_INVALID naming the clip's index and key; true when none. Clips may overlap.
+/// when bound (`file` present), a file whose blob is in range with the role "generated-video", whose
+/// frames, rate and size are positive and whose colour is specified (H.273's 2 and 0 are not). `interpolated`
+/// is such a file of the role "interpolated-video" with no sound, `first` and `last` blobs of the role
+/// "conditioning-frame", and each only beside `file`. Adds PACKAGE_INVALID naming the clip's index and key; true when none. Clips may overlap.
 bool check_generated(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// C6's asset id grammar (the materializer's `Checker.asset_id`, formats/_check.py): one or more
