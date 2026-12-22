@@ -3,6 +3,9 @@
 #include "palladion/media/chunks.h"
 
 #include <algorithm>
+#include <atomic>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -50,25 +53,29 @@ std::string settings_of(Gpu& g, const std::string& sink, const media::VideoForma
                             : media::streamSettings(lossless(format));
 }
 
-// Every frame's frame key. A snapshot is a pure function of the package, so the frames are shared out among threads.
-std::optional<std::vector<ir::Hash>> frame_keys(const dl::PackageFrames& pkg, std::uint32_t steps, ir::Diagnostics& d) {
-  std::vector<ir::Hash> keys(std::size_t(pkg.frame_count()));
-  const std::size_t n = std::clamp<std::size_t>(keys.size() / 64, 1, std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
-  std::vector<std::exception_ptr> thrown(n);
-  std::atomic<std::int64_t> failed{-1};
+// Every frame's frame key. A snapshot is a pure function of the package, so the frames are shared out among threads, a
+// block at a time: a frame costs what its shot reads, which differs many times over along a video.
+std::optional<std::vector<ir::Hash>> take_frame_keys(const dl::PackageFrames& pkg, std::uint32_t steps, ir::Diagnostics& d) {
+  constexpr std::int64_t kBlock = 32;
+  const std::int64_t count = pkg.frame_count();
+  std::vector<ir::Hash> keys(static_cast<std::size_t>(count));
+  const std::int64_t n = std::clamp<std::int64_t>(count / kBlock, 1, std::max(1u, std::thread::hardware_concurrency()));
+  std::vector<std::exception_ptr> thrown(static_cast<std::size_t>(n));
+  std::atomic<std::int64_t> next{0}, failed{-1};
   std::vector<std::thread> threads;
-  for (std::size_t t = 0; t < n; ++t)
+  for (std::int64_t t = 0; t < n; ++t)
     threads.emplace_back([&, t] {
-      std::int64_t f = std::int64_t(keys.size() * t / n);
+      std::int64_t f = 0;
       try {
         ir::Diagnostics own;
-        for (const std::int64_t end = std::int64_t(keys.size() * (t + 1) / n); f < end && failed < 0; ++f) {
-          const std::optional<std::vector<std::uint8_t>> snap = pkg.snapshot(f, steps, own);
-          if (snap) keys[std::size_t(f)] = *ir::frame_key(*snap);
-          else failed = f;
-        }
+        for (std::int64_t first; failed < 0 && (first = next.fetch_add(kBlock)) < count;)
+          for (f = first; f < std::min(first + kBlock, count) && failed < 0; ++f) {
+            const std::optional<std::vector<std::uint8_t>> snap = pkg.snapshot(f, steps, own);
+            if (snap) keys[std::size_t(f)] = *ir::frame_key(*snap);
+            else failed = f;
+          }
       } catch (...) {
-        thrown[t] = std::current_exception();
+        thrown[std::size_t(t)] = std::current_exception();
         failed = f;
       }
     });
@@ -78,6 +85,36 @@ std::optional<std::vector<ir::Hash>> frame_keys(const dl::PackageFrames& pkg, st
   if (failed < 0) return keys;
   pkg.snapshot(failed, steps, d);  // again, for what it says
   return std::nullopt;
+}
+
+using FrameKeys = std::shared_ptr<const std::vector<ir::Hash>>;
+
+// The same, those of the last few packages remembered: they follow from the package and the shutter's steps alone, so a
+// master run again, resumed, or made at another size does not evaluate a long video twice. Null when a frame has none.
+FrameKeys frame_keys(const dl::PackageFrames& pkg, std::uint32_t steps, ir::Diagnostics& d) {
+  struct Kept {
+    ir::Hash package;
+    std::uint32_t steps;
+    FrameKeys keys;
+  };
+  static std::mutex m;
+  static std::deque<Kept> kept;  // the last used first; 32 bytes a frame
+  const ir::Hash package = pkg.container().package_hash;
+  const auto keep = [&](FrameKeys keys) {  // under the lock
+    std::erase_if(kept, [&](const Kept& k) { return k.package == package && k.steps == steps; });
+    kept.push_front({package, steps, keys});
+    if (kept.size() > 8) kept.pop_back();
+    return keys;
+  };
+  {
+    std::lock_guard lock(m);
+    for (const Kept& k : kept)
+      if (k.package == package && k.steps == steps) return keep(k.keys);
+  }
+  std::optional<std::vector<ir::Hash>> taken = take_frame_keys(pkg, steps, d);
+  if (!taken) return nullptr;
+  std::lock_guard lock(m);
+  return keep(std::make_shared<const std::vector<ir::Hash>>(std::move(*taken)));
 }
 
 // The frames where a beat starts or ends: the solved edges of the intervals that hold no others.
@@ -114,7 +151,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   Gpu& g = gpu();
   const rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
   const media::VideoFormat format = video_format(*pkg, preset, "chunk_plan");
-  const std::optional<std::vector<ir::Hash>> keys =
+  const FrameKeys keys =
       frame_keys(*pkg, std::max(1u, preset.table.settings->shutter_steps), d);
   if (!keys) return refused();
   const std::string settings = settings_of(g, sink, format);
