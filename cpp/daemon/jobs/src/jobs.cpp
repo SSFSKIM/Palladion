@@ -86,7 +86,9 @@ Gpu& gpu() {
       if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
     };
     g.device = rhi::createDevice(backend, o);
-    if (!g.device) throw JobError(std::string("no ") + rhi::backendName(backend) + " device on this host");
+    if (!g.device)
+      throw JobError(std::string("no ") + rhi::backendName(backend) +
+                     " device on this host can be used: palladiond's log, beside its socket, says what each one lacks");
     // A device whose creation reported an error is not used: a job's baseline would absorb it.
     if (const std::uint32_t e = std::max(g.errors.load(), g.device->errorCount()); e != 0) {
       g.device.reset();
