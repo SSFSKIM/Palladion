@@ -1,10 +1,12 @@
 //! Operations on filled shapes whose results are curves, not polygons.
 mod boolean;
 mod check;
+mod offset;
 
 pub use boolean::{Op, combine};
+pub use offset::{Join, offset};
 
-use kurbo::{BezPath, PathEl};
+use kurbo::{BezPath, PathEl, Shape as _};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillRule {
@@ -69,6 +71,22 @@ impl Shape {
 
     pub fn region(&self) -> Region {
         Region::new(self.path(), FillRule::NonZero)
+    }
+
+    /// Drops the contours no larger than `size`, and with them what is inside.
+    fn drop_small(&mut self, size: f64) {
+        let small = |c: &Contour| {
+            let b = c.path.bounding_box();
+            b.width().max(b.height()) <= size
+        };
+        let mut places = 0..;
+        let index: Vec<Option<usize>> = self.contours.iter().map(|c| if small(c) { None } else { places.next() }).collect();
+        self.contours = std::mem::take(&mut self.contours)
+            .into_iter()
+            .zip(&index)
+            .filter(|(_, i)| i.is_some())
+            .map(|(c, _)| Contour { parent: c.parent.and_then(|p| index[p]), ..c })
+            .collect();
     }
 }
 

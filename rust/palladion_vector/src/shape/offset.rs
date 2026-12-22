@@ -10,9 +10,11 @@
 //! - a join at each corner that opens to this side.
 //!
 //! Each piece winds one way, so all of them together are one non-zero fill in which nothing cancels.
-use kurbo::{BezPath, CubicBez, Line, ParamCurve, ParamCurveArea, ParamCurveDeriv, PathEl, PathSeg, Point, Shape as _, Vec2};
+use std::collections::HashMap;
 
-use super::boolean::{Op, combine, polygon_length, seg_points};
+use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathEl, PathSeg, Point, Shape as _, Vec2};
+
+use super::boolean::{Op, combine};
 use super::{FillRule, Region, Shape, ShapeError};
 
 /// How a corner that opens to the offset's side is filled.
@@ -27,8 +29,11 @@ pub enum Join {
 
 /// The parallel's error, of the shape's extent: 0.004 px for a shape as wide as a 4K frame.
 const ERROR: f64 = 1e-6;
-/// A fan turns no more than this (radians).
-const FAN: f64 = 0.3;
+/// How far a piece reaches over the boundary to its other side, where it changes nothing, of the extent: a
+/// piece that ended on the boundary would leave shreds along it.
+const LIP: f64 = 1e-5;
+/// A fan turns by no more than the angle with this cosine (0.3 rad).
+const FAN: f64 = 0.955;
 
 /// The region `distance` larger all round, or smaller when it is negative. A region too thin to survive
 /// shrinking gives an empty shape. `join` shapes the convex corners of a region that grows and the
@@ -45,22 +50,43 @@ pub fn offset(region: &Region, distance: f64, join: Join) -> Result<Shape, Shape
     let path = solid.path();
     let size = path.bounding_box();
     let error = ERROR * size.width().max(size.height()).max(distance.abs());
-    let mut band = BezPath::new();
+    // Outer contours have positive area and holes negative, so the outside is on one hand throughout.
+    let hand = -distance.signum();
+    let mut side = Side { d: distance.abs(), hand, join, error, lip: distance.abs().min(LIP / ERROR * error), tips: Tips::default(), out: BezPath::new() };
     for contour in &solid.contours {
-        // Outer contours have positive area and holes negative, so the outside is on one hand throughout.
-        Side { d: distance.abs(), hand: -distance.signum(), join, error, out: &mut band }.contour(&contour.path);
+        side.contour(&contour.path);
     }
-    let band = Region::new(band, FillRule::NonZero);
-    combine(if distance > 0.0 { Op::Union } else { Op::Subtract }, &[solid.region(), band])
+    let band = Region::new(side.out, FillRule::NonZero);
+    let mut shape = combine(if distance > 0.0 { Op::Union } else { Op::Subtract }, &[solid.region(), band])?;
+    // What is as small as the error is the error's: where a circle shrinks to its centre, say.
+    shape.drop_small(4.0 * error);
+    Ok(shape)
 }
 
-struct Side<'a> {
+struct Side {
     d: f64,
     /// Which way the side lies from the direction of travel: 1 for a quarter turn from x to y.
     hand: f64,
     join: Join,
     error: f64,
-    out: &'a mut BezPath,
+    lip: f64,
+    tips: Tips,
+    out: BezPath,
+}
+
+/// The points at the pieces' far ends, those within the error of each other made one. All the normals of a
+/// circle meet at its centre, to rounding, and there the pieces would cross each other in every way.
+#[derive(Default)]
+struct Tips(HashMap<(i64, i64), Point>);
+
+impl Tips {
+    fn at(&mut self, p: Point, error: f64) -> Point {
+        let cell = |v: f64| (v / error).floor() as i64;
+        let (i, j) = (cell(p.x), cell(p.y));
+        let around = (-1..=1).flat_map(|a| (-1..=1).map(move |b| (i.saturating_add(a), j.saturating_add(b))));
+        let near = around.filter_map(|c| self.0.get(&c)).map(|&q| (q, (q - p).hypot2())).filter(|(_, d)| *d <= error * error);
+        near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(q, _)| q).unwrap_or_else(|| *self.0.entry((i, j)).or_insert(p))
+    }
 }
 
 /// A stretch of one curve that does not change between folded and not.
@@ -72,11 +98,11 @@ struct Stretch {
     to: Vec2,
 }
 
-impl Side<'_> {
+impl Side {
     fn contour(&mut self, path: &BezPath) {
         let stretches: Vec<Stretch> = path.segments().flat_map(|s| self.stretches(s)).collect();
         for (i, s) in stretches.iter().enumerate() {
-            if s.folded { self.fans(s.curve, 0) } else { self.strip(s) }
+            if s.folded { self.fans(s.curve, 0) } else { self.strips(s.curve, s.line, 0) }
             let next = &stretches[(i + 1) % stretches.len()];
             self.corner(s.curve.p3, s.to, next.from);
         }
@@ -86,11 +112,16 @@ impl Side<'_> {
         Vec2::new(-tangent.y, tangent.x) * self.hand
     }
 
-    /// Positive while the parallel runs the curve's way, negative where it has folded back.
+    /// Where the normal at `p` ends, `reach` away.
+    fn tip(&mut self, p: Point, normal: Vec2, reach: f64) -> Point {
+        self.tips.at(p + normal * reach, self.error)
+    }
+
+    /// Positive while the parallel runs the curve's way, negative where it has folded back or stands still.
     fn unfolded(&self, c: &CubicBez, t: f64) -> f64 {
         let (v, a) = (c.deriv().eval(t).to_vec2(), c.deriv().deriv().eval(t).to_vec2());
         let speed = v.dot(v).sqrt();
-        speed * speed * speed - self.d * self.hand * v.cross(a)
+        (1.0 - 1e-6) * speed * speed * speed - self.d * self.hand * v.cross(a)
     }
 
     fn stretches(&self, seg: PathSeg) -> Vec<Stretch> {
@@ -100,12 +131,31 @@ impl Side<'_> {
             return vec![Stretch { curve, line: true, folded: false, from: u, to: u }];
         }
         let curve = seg.to_cubic();
-        // Where the curve stops (a cusp) or passes from folded to not. The first is a corner like any other.
-        const STEPS: usize = 64;
-        let at = |i: usize| i as f64 / STEPS as f64;
-        let mut cuts = vec![0.0];
-        for i in 0..STEPS {
-            let (mut lo, mut hi) = (at(i), at(i + 1));
+        // Cut where the curve stops (a cusp, then a corner like any other) and where it passes from folded to
+        // not. Curvature peaks where the curve is slowest, maybe over a stretch no even sampling would meet, so
+        // the slowest points and then the peaks are sampled too.
+        let speed = |t: f64| curve.deriv().eval(t).to_vec2().hypot2();
+        let mut at: Vec<f64> = (0..=48).map(|i| i as f64 / 48.0).collect();
+        let slowest = lowest(&at, speed);
+        let legs = [curve.p1 - curve.p0, curve.p2 - curve.p1, curve.p3 - curve.p2];
+        let stopped = 1e-14 * legs.iter().map(|l| l.hypot2()).sum::<f64>();
+        let mut cuts: Vec<f64> = slowest.iter().copied().filter(|&t| speed(t) < stopped).collect();
+        let straightness = |t: f64| {
+            let v = speed(t);
+            if v < stopped { 0.0 } else { self.unfolded(&curve, t) / (v * v.sqrt()) }
+        };
+        at.extend(slowest);
+        at.sort_by(f64::total_cmp);
+        // The centres of curvature turn back where the curvature peaks either way, and a fan spans no turn.
+        let least = lowest(&at, |t| -straightness(t));
+        cuts.extend(least.iter().copied().filter(|&t| straightness(t) < 0.0));
+        let most = lowest(&at, straightness);
+        cuts.extend(most.iter().copied().filter(|&t| straightness(t) < 0.0));
+        at.extend(most);
+        at.extend(least);
+        at.sort_by(f64::total_cmp);
+        for w in at.windows(2) {
+            let (mut lo, mut hi) = (w[0], w[1]);
             let folded = self.unfolded(&curve, lo) < 0.0;
             if folded != (self.unfolded(&curve, hi) < 0.0) {
                 for _ in 0..52 {
@@ -115,11 +165,7 @@ impl Side<'_> {
                 cuts.push(0.5 * (lo + hi));
             }
         }
-        let velocity = curve.deriv();
-        cuts.extend(velocity.extrema_of_speed().into_iter().filter(|&t| {
-            let reach = polygon_length(&BezPath::from_path_segments(std::iter::once(seg)));
-            velocity.eval(t).to_vec2().hypot2() < (1e-7 * reach) * (1e-7 * reach)
-        }));
+        cuts.push(0.0);
         cuts.push(1.0);
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|b, a| *b - *a < 1e-9);
@@ -135,7 +181,7 @@ impl Side<'_> {
         for i in 1..out.len() {
             out[i].curve.p0 = out[i - 1].curve.p3;
         }
-        if let (Some(first), true) = (out.first_mut(), true) {
+        if let Some(first) = out.first_mut() {
             first.curve.p0 = curve.p0;
         }
         if let Some(last) = out.last_mut() {
@@ -144,26 +190,51 @@ impl Side<'_> {
         out
     }
 
-    /// Between a stretch and its parallel.
-    fn strip(&mut self, s: &Stretch) {
-        let (a, b) = (self.normal(s.from) * self.d, self.normal(s.to) * self.d);
+    /// The side of a piece along the boundary, from a new path's start: `c`, moved over by the lip.
+    fn near_side(&self, c: &CubicBez, line: bool, from: Vec2, to: Vec2) -> BezPath {
+        let over = unit(self.normal(from + to)).unwrap_or(Vec2::ZERO) * -self.lip;
         let mut p = BezPath::new();
-        p.move_to(s.curve.p0);
-        if s.line {
-            p.line_to(s.curve.p3);
-            p.line_to(s.curve.p3 + b);
-            p.line_to(s.curve.p0 + a);
+        p.move_to(c.p0);
+        p.line_to(c.p0 + over);
+        if line {
+            p.line_to(c.p3 + over);
         } else {
-            p.curve_to(s.curve.p1, s.curve.p2, s.curve.p3);
+            p.curve_to(c.p1 + over, c.p2 + over, c.p3 + over);
+        }
+        p.line_to(c.p3);
+        p
+    }
+
+    /// Between a stretch and its parallel, in parts that turn by less than a right angle.
+    fn strips(&mut self, c: CubicBez, line: bool, depth: u32) {
+        let Some((from, to)) = ends(&c) else { return };
+        if !line && depth < 40 && !steady(&c, from + to, 0.6) {
+            let (a, b) = c.subdivide();
+            self.strips(a, false, depth + 1);
+            self.strips(b, false, depth + 1);
+            return;
+        }
+        let (m, n) = (self.normal(from), self.normal(to));
+        let (a, b) = (self.tip(c.p0, m, self.d), self.tip(c.p3, n, self.d));
+        let mut p = self.near_side(&c, line, from, to);
+        // A curve about as far from its centre of curvature has a parallel of almost no size.
+        let still = [0.25, 0.5, 0.75].iter().all(|&t| {
+            let v = c.deriv().eval(t).to_vec2();
+            let q = c.eval(t) + self.normal(v) * (self.d / v.hypot());
+            (q - a).hypot() < 2.0 * self.error
+        });
+        p.line_to(b);
+        if !line && !still {
             let mut parallel = BezPath::new();
-            kurbo::offset::offset_cubic(s.curve, self.hand * self.d, self.error, &mut parallel);
+            kurbo::offset::offset_cubic(c, self.hand * self.d, self.error, &mut parallel);
             let mut segs: Vec<PathSeg> = parallel.segments().collect();
-            if let Some(PathSeg::Cubic(c)) = segs.first_mut() { c.p0 = s.curve.p0 + a }
-            if let Some(PathSeg::Cubic(c)) = segs.last_mut() { c.p3 = s.curve.p3 + b }
-            p.line_to(s.curve.p3 + b);
+            if let Some(PathSeg::Cubic(c)) = segs.first_mut() { c.p0 = a }
+            if let Some(PathSeg::Cubic(c)) = segs.last_mut() { c.p3 = b }
             for seg in segs.iter().rev() {
                 p.push(seg.reverse().as_path_el());
             }
+        } else if a != b {
+            p.line_to(a);
         }
         self.piece(p);
     }
@@ -172,12 +243,7 @@ impl Side<'_> {
     /// centres, which lies in the triangle its two end normals and their centres make.
     fn fans(&mut self, c: CubicBez, depth: u32) {
         let Some((from, to)) = ends(&c) else { return };
-        let turn = from.cross(to).atan2(from.dot(to)).abs();
-        let polygon: f64 = {
-            let legs = [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2];
-            legs.windows(2).map(|w| w[0].cross(w[1]).atan2(w[0].dot(w[1])).abs()).sum()
-        };
-        if (turn > FAN || polygon > 2.0 * FAN) && depth < 40 {
+        if depth < 40 && !(steady(&c, from, FAN) && steady(&c, to, FAN)) {
             let (a, b) = c.subdivide();
             self.fans(a, depth + 1);
             self.fans(b, depth + 1);
@@ -189,51 +255,60 @@ impl Side<'_> {
             let bend = self.hand * v.cross(a);
             let speed = v.dot(v).sqrt();
             let radius = if bend > 0.0 { speed * speed * speed / bend } else { self.d };
-            p + n * radius.min(self.d)
+            (p, n, radius.min(self.d))
         };
-        let (e, f) = (centre(0.0, c.p0, m), centre(1.0, c.p3, n));
-        let mut fan = BezPath::new();
-        fan.move_to(c.p0);
-        fan.curve_to(c.p1, c.p2, c.p3);
+        let (start, end) = (centre(0.0, c.p0, m), centre(1.0, c.p3, n));
+        let reach = start.2.max(end.2) + self.error;
+        let (e, f) = (self.tip(start.0, start.1, start.2), self.tip(end.0, end.1, end.2));
+        let mut fan = self.near_side(&c, false, from, to);
         fan.line_to(f);
-        fan.line_to(e);
+        if e != f {
+            fan.line_to(e);
+        }
         self.piece(fan);
-        // Where the end normals meet.
+        // Where the end normals meet, which is between the centres.
         let across = m.cross(n);
-        if across.abs() > 1e-9 {
-            let x = c.p0 + m * ((c.p3 - c.p0).cross(n) / across);
-            if (x - c.p0).hypot() <= 1.5 * self.d {
+        if e != f && across.abs() > 1e-9 {
+            let along = (c.p3 - c.p0).cross(n) / across;
+            if along > 0.0 && along <= reach {
+                let x = self.tip(c.p0, m, along);
                 self.piece(polygon_path(&[c.p0, c.p3, x]));
-                self.piece(polygon_path(&[e, x, f]));
+                if x != e && x != f {
+                    self.piece(polygon_path(&[e, x, f]));
+                }
             }
         }
     }
 
     fn corner(&mut self, at: Point, from: Vec2, to: Vec2) {
-        // Only a corner that opens to this side has points nearest to it there.
+        // Only a corner that opens to this side has points nearest to it there. One that turns right back
+        // opens to one side or the other by rounding alone; its join lies ahead of the tip, where it is wanted
+        // on the one side and changes nothing on the other.
         let (sin, cos) = (from.cross(to), from.dot(to));
         let opens = -self.hand * sin;
-        if opens < 0.0 || (opens == 0.0 && cos > 0.0) {
+        if opens <= 0.0 && (cos > 0.0 || opens < -1e-9) {
             return;
         }
-        let (a, b) = (self.normal(from) * self.d, self.normal(to) * self.d);
+        let (m, n) = (self.normal(from), self.normal(to));
+        let (a, b) = (self.tip(at, m, self.d), self.tip(at, n, self.d));
         let half_cos2 = 0.5 * (1.0 + cos); // of half the turn
         // A turn too small to see closes the gap with a line, whatever the join.
         if cos > 0.0 && opens < 1e-6 {
-            return self.piece(polygon_path(&[at, at + a, at + b]));
+            return self.piece(polygon_path(&[at, a, b]));
         }
         match self.join {
-            Join::Bevel => self.piece(polygon_path(&[at, at + a, at + b])),
+            Join::Bevel => self.piece(polygon_path(&[at, a, b])),
             Join::Miter(limit) if half_cos2 > 1e-12 && 1.0 <= limit * limit * half_cos2 => {
-                let tip = (a + b) / (2.0 * half_cos2);
-                self.piece(polygon_path(&[at, at + a, at + tip, at + b]));
+                let tip = at + (m + n) * (self.d / (2.0 * half_cos2));
+                self.piece(polygon_path(&[at, a, tip, b]));
             }
-            Join::Miter(_) => self.piece(polygon_path(&[at, at + a, at + b])),
+            Join::Miter(_) => self.piece(polygon_path(&[at, a, b])),
             Join::Round => {
                 let mut p = BezPath::new();
                 p.move_to(at);
-                p.line_to(at + a);
-                arc(&mut p, at, a, b, -self.hand, self.d, self.error);
+                p.line_to(a);
+                arc(&mut p, at, m * self.d, n * self.d, -self.hand, self.d, self.error);
+                if let Some(PathEl::CurveTo(_, _, last)) = p.elements_mut().last_mut() { *last = b }
                 self.piece(p);
             }
         }
@@ -256,9 +331,9 @@ fn arc(p: &mut BezPath, centre: Point, a: Vec2, b: Vec2, hand: f64, radius: f64,
     let cos = a_.dot(b_).clamp(-1.0, 1.0);
     let half_cos = (0.5 * (1.0 + cos)).max(0.0).sqrt();
     let half_sin = (0.5 * (1.0 - cos)).max(0.0).sqrt();
-    // The standard cubic's error on an arc turning by x is about 2/27 (1 - cos(x/2))^3 / cos(x/2)... bounded
-    // here by sin(x/2)^6 / 54, which is above it up to a quarter turn.
-    if cos >= -1e-9 && half_sin.powi(6) / 54.0 * radius <= error {
+    // The cubic's error on an arc that turns by x is below sin(x/2)^6 / 54 * 1.2 up to a quarter turn.
+    let sin2 = half_sin * half_sin;
+    if cos >= -1e-9 && sin2 * sin2 * sin2 / 45.0 * radius <= error {
         // 4/3 tan(x/4), and tan(x/4) = sin(x/2) / (1 + cos(x/2)).
         let k = 4.0 / 3.0 * half_sin / (1.0 + half_cos);
         let turn = |v: Vec2| Vec2::new(-v.y, v.x) * hand;
@@ -283,6 +358,27 @@ fn polygon_path(points: &[Point]) -> BezPath {
         p.line_to(q);
     }
     p
+}
+
+/// Where `f` is least between its neighbours, from samples at `at` (in order).
+fn lowest(at: &[f64], f: impl Fn(f64) -> f64) -> Vec<f64> {
+    let values: Vec<f64> = at.iter().map(|&t| f(t)).collect();
+    let last = at.len() - 1;
+    let dips = (0..=last).filter(|&i| (i == 0 || values[i] <= values[i - 1]) && (i == last || values[i] < values[i + 1]));
+    dips.map(|i| {
+        let (mut lo, mut hi) = (at[i.saturating_sub(1)], at[(i + 1).min(last)]);
+        for _ in 0..60 {
+            let third = (hi - lo) / 3.0;
+            if f(lo + third) <= f(hi - third) { hi -= third } else { lo += third }
+        }
+        0.5 * (lo + hi)
+    })
+    .collect()
+}
+
+/// Whether the curve runs within the angle of `cos` from `direction` all along.
+fn steady(c: &CubicBez, direction: Vec2, cos: f64) -> bool {
+    [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2].iter().all(|l| l.dot(direction) >= cos * (l.hypot2() * direction.hypot2()).sqrt())
 }
 
 fn unit(v: Vec2) -> Option<Vec2> {
