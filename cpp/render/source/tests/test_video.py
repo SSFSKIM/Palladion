@@ -70,10 +70,10 @@ class VideoTest(unittest.TestCase):
         video.check_core(refs, "p", 40)  # the scene proves two runs fewer than the keys show
         video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p", 40)  # on lavapipe there is no other renderer
         for change, why in ((dict(hash="late"), "settings"), (dict(count=99), "video"), (dict(package="old"), "video"),
-                            (dict(adapter="cpu"), "video"), (dict(drawn=99), "left out")):
+                            (dict(adapter="cpu"), "video"), (dict(drawn=99, reused=1), "left out"), (dict(drawn=99), "add up")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, why):
                 video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p", 40)
-        for change, why in ((dict(hash="late"), "settings"), (dict(drawn=39), "runs of equal frames")):
+        for change, why in ((dict(hash="late"), "settings"), (dict(drawn=39, reused=61), "runs of equal frames")):
             with self.subTest(runs=change), self.assertRaisesRegex(ValueError, why):
                 video.check_core(dict(refs, **{"runs-16x8": dict(refs["runs-16x8"], **change)}), "p", 40)
 

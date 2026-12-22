@@ -7,6 +7,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -73,8 +74,10 @@ class Counted final : public loop::JobSource {
     const auto frame = frames_.extract(position->second);
     if (!frame) return;
     const auto& made = frame.mapped()->producers;
-    for (const auto& step : frame.mapped()->description->overlay)  // one, as the program renders one shutter step
-      builds_ += step && ((made.overlay && made.overlay->find(step->hash)) || (made.coverage && made.coverage->find(step->hash)));
+    std::set<ir::Hash> steps;  // equal ones are one section
+    for (const auto& step : frame.mapped()->description->overlay)
+      if (step && steps.insert(step->hash).second)
+        builds_ += (made.overlay && made.overlay->find(step->hash)) || (made.coverage && made.coverage->find(step->hash));
   }
   std::uint64_t builds() const { return builds_; }
 
@@ -228,13 +231,14 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   require(!after.loadPauses, "load guard interrupted measurement");
 
   std::string extra = ",\"row\":\"core\",\"overlay\":\"" + overlay + "\",\"drawn\":" + std::to_string(drawn) +
-                      ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) + used.json();
+                      ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) +
+                      ",\"positions\":\"" + (positions == source::Positions::Runs ? "runs" : "frames") + "\"" + used.json();
   if (facts) extra += facts->json(drawn, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
   if (pixels) extra += pixels->json();
   if (profile) times->finish(), extra += threads.json() + times->json();
   if (nodes) extra += nodes->json(drawn);
-  measured.write(output, mode, "core", scene->package_hash().hex(), device.facts().adapter, window, pool,
+  measured.write(output, mode, "core", scene->package_hash().hex(), device.facts().adapter, window, engine.poolThreads(),
                  times ? times->busy() : 0, after.retries - before.retries, extra);
 }
 }  // namespace
