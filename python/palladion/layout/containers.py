@@ -586,14 +586,20 @@ class _Container(LayoutOwner):
 class Flex(_Container):
     """A row or column of items, laid out at build (CSS flexbox): `direction`, `wrap`,
     `align`, `justify`, `gap`, `padding`, and its own `width` and `height` (absent: sized
-    to its items). Its flow is its family (the module's documentation): Manim's family
+    to its items). `align` is "start", "center", "end", "stretch" or "baseline"; `justify` is
+    "start", "center", "end", "space_between", "space_around" or "space_evenly". Its flow is its family (the module's documentation): Manim's family
     methods edit it, with `reorder`, and on `.animate` each is a key pose. Named
     differences from Manim: `shuffle(seed=0)` is seeded, so every build gives one order;
     `sort`'s key runs once in Python on base values; and a read is the base layout's,
     whatever poses the timeline declares (the timed place is `item.live`'s).
 
+    A `VGroup` or `Group` given to it is a list of items, laid out one by one whatever its
+    own arrangement. What is to stay together goes in a `Flex` of its own, which is one item;
+    a table, a matrix, a brace label or an arrow is one as it is. A `Flex` is held beside
+    other objects by a `Group` (a `VGroup` holds paths, text and equations only).
+
     An item is animated as any object is (`item.animate.scale(1.2)`, `Indicate(item)`), about
-    its own centre. The other items keep their slots: give the room it needs in `gap`, or in
+    its own centre, and is shown before the others by `scene.play(P.Add(item))`. The other items keep their slots: give the room it needs in `gap`, or in
     a pose played with it (`self.animate.layout(gap=...)`).
 
     A named limit, CSS's own: a text stretched (`align="stretch"`) in a wrapping column
