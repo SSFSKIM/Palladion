@@ -111,6 +111,27 @@ TEST(LineProgram, TermsThatAreZeroAtTheInstantCostNothing) {
   EXPECT_TRUE(agrees(p, 0, {10}, -INFINITY, INFINITY));
 }
 
+TEST(LineProgram, AnEnclosureThatOverflowsKeepsItsMarks) {
+  // Over the wide boxes a part is unmarked and infinite at one end: 0 times it, and its sine, may be NaN.
+  Graph g;
+  auto put = [&](ExprNode n) {
+    g.nodes.push_back(std::move(n));
+    return static_cast<std::uint32_t>(g.nodes.size() - 1);
+  };
+  const auto t = put({ExprOp::Param});
+  auto number = [&](double v) { return put({ExprOp::Const, ExprType::F64, kNone, kNone, kNone, v}); };
+  const auto grown = put({ExprOp::Exp, ExprType::F64, t}), far = put({ExprOp::Mul, ExprType::F64, number(1e308), t});
+  const auto none = put({ExprOp::Sub, ExprType::F64, t, t});  // [0, 0] at a point, and not a constant
+  const std::uint32_t out[] = {put({ExprOp::Mul, ExprType::F64, number(0), grown}), put({ExprOp::Sin, ExprType::F64, far}),
+                               put({ExprOp::Cos, ExprType::F64, far}), put({ExprOp::Mul, ExprType::F64, none, far}),
+                               put({ExprOp::Div, ExprType::F64, far, number(1e10)}), put({ExprOp::Neg, ExprType::F64, far})};
+  const Program p = compiled(g, out);
+  // Only the last box of its batch overflows, at one end: any other would send the batch to the rules.
+  EXPECT_TRUE(agrees(p, 0, {}, 0, 709.9)) << "exp";
+  EXPECT_TRUE(agrees(p, 0, {}, 0, 1.8)) << "1e308 t";
+  EXPECT_TRUE(agrees(p, 0, {}, 0, 1000));
+}
+
 TEST(LineProgram, RandomGraphsOfEveryOperation) {
   std::mt19937 random(5);
   auto below = [&](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(random); };
@@ -127,7 +148,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     put({ExprOp::Param});
     put({ExprOp::Time});
     put({ExprOp::Read});
-    constexpr double kConstants[] = {0, -0.0, 1, 2, -1, 0.5, 3, 1e-8, 1e300, -2.5};
+    constexpr double kConstants[] = {0, -0.0, 1, 2, -1, 0.5, 3, 1e-8, 1e300, 1e308, -2.5};
     for (int k = 0; k < 4; ++k) put({ExprOp::Const, ExprType::F64, kNone, kNone, kNone, kConstants[below(std::size(kConstants))]});
     put({ExprOp::Const, ExprType::Bool, kNone, kNone, kNone, double(below(2))});
     for (int k = 0; k < 14; ++k) {
@@ -146,7 +167,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
       put(std::move(n));
     }
     const std::uint32_t out[2] = {numbers.back(), truths.back()};
-    const double at = double(int(below(9)) - 4) / 2, width = std::ldexp(1.0, int(below(12)) - 6);
+    const double at = double(int(below(9)) - 4) / 2, width = std::ldexp(1.0, int(below(17)) - 6);
     ASSERT_TRUE(agrees(compiled(g, out), double(below(5)) / 2, {double(int(below(7)) - 3)}, at, at + width)) << "round " << round;
   }
   for (const OpRow& row : op_table())

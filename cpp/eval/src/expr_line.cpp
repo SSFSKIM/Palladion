@@ -293,25 +293,27 @@ void LineProgram::enclose_op(const Op& op, std::size_t n) {
   using E = EnclosureLanes;
   const E to = lanes(op.out);
   const Ref a = op.in[0], b = op.count > 1 ? op.in[1] : 0;
-  auto unmarked = [&](Ref r) {
+  // Whether every end of n lanes is finite: inf - inf and NaN - NaN are NaN.
+  auto bounded = [n](const E& x) {
+    double sum = 0;
+    for (std::size_t i = 0; i < n; ++i)
+      sum += (x.lo[i] - x.lo[i]) + (x.hi[i] - x.hi[i]) + (x.dlo[i] - x.dlo[i]) + (x.dhi[i] - x.dhi[i]);
+    return sum == 0;
+  };
+  auto tame = [&](Ref r) {
     if (r < 0) {
       const IntervalDual& c = constants_[std::size_t(~r)].box;
       return clean(c.v) && clean(c.d) && finite(c.v) && c.d.lo == 0 && c.d.hi == 0;
     }
-    const std::uint8_t* m = lanes(r).mark;
+    const E x = lanes(r);
     std::uint8_t any = 0;
-    for (std::size_t i = 0; i < n; ++i) any |= m[i];
-    return any == 0;
+    for (std::size_t i = 0; i < n; ++i) any |= x.mark[i];
+    return any == 0 && bounded(x);
   };
   // The common operations on finite, unmarked operands, where the rules' corners are these ends.
-  // `fits` is false after one whose result is not finite: the rules then have more to say.
+  // A result that is not finite is the rules' to say: they have marks to set.
   bool done = false;
-  auto fits = [&] {
-    double most = 0;
-    for (std::size_t i = 0; i < n; ++i) most += (to.lo[i] - to.lo[i]) + (to.hi[i] - to.hi[i]) + (to.dlo[i] - to.dlo[i]) + (to.dhi[i] - to.dhi[i]);
-    return most == 0;  // inf - inf and NaN - NaN are NaN
-  };
-  if (unmarked(a) && (op.count < 2 || unmarked(b)) && op.count < 3) {
+  if (op.count < 3 && tame(a) && (op.count < 2 || tame(b))) {
     // A constant k with a register: a scale of both the value and the slope.
     auto scale = [&](const E& x, auto f) {
       for (std::size_t i = 0; i < n; ++i) {
@@ -402,7 +404,7 @@ void LineProgram::enclose_op(const Op& op, std::size_t n) {
       default: break;
     }
   }
-  if (done && fits()) {
+  if (done && bounded(to)) {
     std::fill_n(to.mark, n, std::uint8_t(0));
     return;
   }
