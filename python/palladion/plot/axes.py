@@ -432,7 +432,7 @@ class Axes(Owner, CoordinateSystem):
                     for own in configs[1:]]
         fit = _fit.of_axes(f"{type(self).__name__}(within=...)" if within is not None else type(self).__name__,
                            ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_, self._UNITS,
-                           equal, views, cross, (None, None) if share is None else share.places)
+                           equal, views, cross, *(() if share is None else (share.places, share.least)))
         self._cross = tuple(p.cross for p in fit.plans)
         if share is not None:
             share.plans = fit.plans

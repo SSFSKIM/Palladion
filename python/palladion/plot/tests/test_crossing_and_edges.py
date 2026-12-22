@@ -153,8 +153,82 @@ def test_a_grid_of_plots_shares_edges_both_ways() -> None:
     assert [len(labels(ax)) > 3 for ax in (a, b, c, d)] == [True] * 4
 
 
+COLUMN = Area(-6, -3.5, 1, 3.5, "plots")
+
+
+def unit(ax, i) -> float:
+    return ax.c2p(*np.eye(2)[i])[i] - ax.c2p(0, 0)[i]
+
+
+@pytest.mark.parametrize("ranges", [[(-1.3, 1.3), (-.5, .5), (0, .6)], [(0, 4), (-3, 1), (0, 1.5)], [(0, 2), (0, 3)]])
+def test_plots_share_out_one_area_by_their_ranges_at_one_unit_of_y(ranges) -> None:
+    last = [None] * (len(ranges) - 1)
+    rows = P.aligned_axes(COLUMN, x_range=(0, 6), y_range=ranges, one_scale="y", names=[*last, ("t", None)],
+                          numbers=[*[(False, True)] * len(last), True], gap=.3)
+    assert [unit(ax, 1) for ax in rows] == pytest.approx([unit(rows[0], 1)] * len(rows), rel=1e-9)
+    assert ends(rows[0], 0) == pytest.approx(ends(rows[-1], 0))
+    boxes = [box(ax) for ax in rows]
+    for ax in rows:
+        inside(ax, COLUMN)
+        clear(ax)
+    for above, below in zip(boxes, boxes[1:]):
+        assert above[1] - below[3] >= .3 - 1e-6
+    # nothing of the height is left over
+    assert boxes[0][3] == pytest.approx(3.5, abs=.02) and boxes[-1][1] == pytest.approx(-3.5, abs=.02)
+    assert sum(b[3] - b[1] for b in boxes) + .3 * len(last) == pytest.approx(7, abs=.25)
+
+
+def test_a_short_plot_beside_long_ones_is_numbered_at_its_ends() -> None:
+    small = {"font_size": 20}
+    both = P.aligned_axes(COLUMN, x_range=(0, 1), y_range=[(-2, 2), (-.3, .3)], one_scale="y", numbers=(False, True),
+                          axis_config=small)
+    assert written(both[1].y_axis) == ["-0.3", "0.3"]
+    one = P.aligned_axes(COLUMN, x_range=(0, 1), y_range=[(-4, 4), (-.3, .3)], one_scale="y", numbers=(False, True),
+                         axis_config=small)
+    assert written(one[1].y_axis) == ["0.3"]
+
+
+def test_plots_share_out_one_area_evenly_without_a_common_unit() -> None:
+    rows = P.aligned_axes(COLUMN, x_range=(0, 6), y_range=[(0, 1), (0, 1000)], numbers=[(False, True), True])
+    assert np.ptp([ax.y_axis.get_length() for ax in rows]) < 1e-9
+    for ax in rows:
+        inside(ax, COLUMN)
+
+
+def test_areas_given_one_by_one_keep_their_edges_at_one_unit() -> None:
+    a, b = P.aligned_axes(ROWS[:2], x_range=(0, 6), y_range=[(0, 4), (0, 2)], one_scale="y", numbers=True)
+    assert unit(a, 1) == pytest.approx(unit(b, 1)) and ends(a, 0) == pytest.approx(ends(b, 0))
+    for ax, area in zip((a, b), ROWS):
+        inside(ax, area)
+    grid = [Area(x, y, x + 5, y + 3) for y in (3.2, 0) for x in (-5.2, 0)]
+    plots = P.aligned_axes(grid, x_range=(0, 1), y_range=[(0, 1), (0, 3), (-1, 1), (0, 4)], one_scale="y")
+    assert np.ptp([unit(ax, 1) for ax in plots]) < 1e-9
+    assert plots[0].c2p(0, 1)[1] == pytest.approx(plots[1].c2p(0, 1)[1])
+    beside = [Area(-6, -2, -1, 2), Area(-.5, -2, 6, 2)]
+    left, right = P.aligned_axes(beside, x_range=[(0, 2), (0, 5)], y_range=(0, 1), one_scale="x")
+    assert unit(left, 0) == pytest.approx(unit(right, 0)) and ends(left, 1) == pytest.approx(ends(right, 1))
+
+
 @pytest.mark.parametrize("make, words", [
-    (lambda: P.aligned_axes(ROWS[0]), "a list of two areas or more"),
+    (lambda: P.aligned_axes(COLUMN, x_range=(0, 1), y_range=[(0, 1), (0, 60)], one_scale="y"),
+     r"area 'plots' is 7.00 high.*y_range=\(0.0, 1.0\) 0.1\d high: give it more height, or leave out one_scale="),
+    (lambda: P.aligned_axes(ROWS[:2], x_range=(0, 1), y_range=[(0, 1), (0, 40)], one_scale="y"),
+     r"y_range=\(0.0, 1.0\) 0.0\d long: .* give the plots one area to share out by their ranges"),
+    (lambda: P.aligned_axes(COLUMN, x_range=(0, 1), y_range=(0, 1)), "as many plots as the lists have entries"),
+    (lambda: P.aligned_axes(COLUMN, x_range=(0, 1), y_range=[(0, 1)] * 3, names=[None, None]), "y_range= has 3, names= has 2"),
+    (lambda: P.aligned_axes(COLUMN, x_range=(0, 1), y_range=[(0, 1)] * 3, gap=4), "gap=4 is the height left between"),
+    (lambda: P.aligned_axes(ROWS, x_range=(0, 1), one_scale="z"), 'one_scale= is "x" or "y"'),
+    (lambda: P.aligned_axes(COLUMN, x_range=(0, 1), y_range=[(0, 1), P.LiveRange((0, 1), (0, 4))], one_scale="y"),
+     "does not move alike"),
+])
+def test_one_unit_that_cannot_be_is_said(make, words) -> None:
+    with pytest.raises((TypeError, ValueError), match=words):
+        make()
+
+
+@pytest.mark.parametrize("make, words", [
+    (lambda: P.aligned_axes(ROWS[0]), "a list of areas, or one area to share out"),
+    (lambda: P.aligned_axes(ROWS[:1]), "a list of two areas or more"),
     (lambda: P.aligned_axes(ROWS, x_range=[(0, 1), (0, 2)]), "2 entries for 3 plots"),
     (lambda: P.aligned_axes([ROWS[0], Area(10, -9, 12, -8)]), "no edge to share"),
     (lambda: P.aligned_axes(ROWS, names=(P.Text("x"), None)), "stands in one plot"),
