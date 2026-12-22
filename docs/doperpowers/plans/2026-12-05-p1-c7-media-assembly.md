@@ -49,6 +49,8 @@ The first consumer is `C10`'s first video: at least 8 minutes, narrated, finishe
 
 **M2 — Chunks, reuse and resume.** `D7`, `D8`, `D9`; `palladion master` goes through them.
 
+   The sound is encoded beside the picture and kept by what it is made of, so that an edit which moves no narration joins in the time of a copy: at `M1` encoding nine minutes of AAC is most of the join.
+
    Holds when: `A4`'s chunk bullet passes for HEVC and, bit for bit against raw frames, for FFV1; `A2`'s two incremental fixtures pass, judged by which chunks are the same ones and which frames were drawn, with a beat that grows and one that shrinks among beats too dense to cut at every one; a master whose daemon is killed partway is finished by its client, encoding only what was missing; a sheet asked for during a master waits for at most one chunk job. The store is bounded, and two masters at once under a bound smaller than either still finish.
 
 **M3 — Workers and the second machine.** `palladion chunks <package> --frame-range A:B` encodes the chunks that start in the range, so ranges cut anywhere cover each chunk once; `palladion master --chunks DIR` takes what workers made.
@@ -84,7 +86,7 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
 
 - [x] (2026-12-22) Grounded against main; `D9` and `D10` agreed with palladion-e4; `D3` agreed with `C8`.
 - [x] (2026-12-22) Independent review of this plan: eight findings, all taken (`D1`, `D4`, `D6`–`D9`, `D11`, `M4`).
-- [ ] `M1`
+- [ ] (2026-12-22) `M1` built, on branch `c7/master` (pull request #658, on #644). On the L4, `master-check` at 623d8b6b3: 8.91 minutes, 32,078 frames at 640x360, every take on its sample, -14.0 LUFS, 156 captions; encode 7.8 s, mix 7.3 s beside it, join 13.2 s, with another build on the machine. Still to run: `mac`.
 - [ ] `M2`
 - [ ] `M3`
 - [ ] `M4`
