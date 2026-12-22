@@ -30,7 +30,9 @@
 //     writes ids); where its main product is read, published from a unit of its own, or elided by a fused form that does
 //     not write ids, one more production of the node writes its ids and its main product into a slot of its own that
 //     only other such productions read (a shadow production), and the inputs it needs that this unit does not hold are
-//     made by shadow productions too. So an ids demand never changes how the main products are lowered.
+//     made by shadow productions too. So an ids demand never changes how the main products are lowered, but for a
+//     fused form that says it is without ids (FusedForm::without_ids), which such a frame does not take; the chain
+//     gives the same bytes.
 // L4. Units and their order. Each product this instance produces and publishes has a recording of its own (a Producer
 //     unit) on a frame of its own, holding the publishing node and every ancestor whose product is neither published
 //     nor read; it comes before every unit that reads the product (units are listed in admission order, producers

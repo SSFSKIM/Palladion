@@ -94,6 +94,12 @@ class Capture {
     ++next_;
     return true;
   }
+  // A frame that stays on the device.
+  void tick(std::uint64_t pos) noexcept {
+    if (pos != next_ || pos >= times_.size()) return;
+    if (measure_) times_[pos] = elapsed();
+    ++next_;
+  }
   std::uint64_t copy_cpu() const noexcept { return copy_; }  // so far; on the delivering thread
   // Clocks only. noexcept: the loop calls this before its engine has settled, when unwinding would be unsafe.
   void stop() noexcept {
