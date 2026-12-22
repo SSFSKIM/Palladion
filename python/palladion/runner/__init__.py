@@ -138,6 +138,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from . import jobs_fb as J
 from .measure import DaemonMeasure
+from .measured import Measured
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
@@ -435,6 +436,14 @@ class Runner:
             self._same_build(client)
             self.client = client.connect()
         return self.client
+
+    def measured(self, script: Path) -> Measured:
+        """What earlier runs of `script` measured: one for the process, whichever client asks."""
+        global _measured
+        mine = Measured(script, Roots.for_project(self.project).cache)
+        if _measured is None or _measured.path != mine.path:  # tests run several scripts in one process
+            _measured = mine
+        return _measured
 
     def _same_build(self, client: Client) -> None:
         """Refuses a client whose daemon build is not the one the peer's client is on: glyphs
@@ -1121,6 +1130,7 @@ def _exit(status: int) -> NoReturn:
     raise SystemExit(status)
 
 
+_measured: Measured | None = None  # what the script's earlier runs measured, once a provider is made
 _measuring: Runner | None = None  # the default provider's runner, once made in this process
 
 
@@ -1167,7 +1177,7 @@ def default_measure_provider() -> DaemonMeasure:
             "set a provider with palladion.mobject.set_measure_provider(provider)") from e
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent),
                     label="measure provider")
-    runner.provider = DaemonMeasure(runner.connect)
+    runner.provider = DaemonMeasure(runner.connect, runner.measured(script_path))
     _measuring = runner
     return runner.provider
 
@@ -1273,7 +1283,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     early = None
     if measuring is None and current_measure_provider() is None:
         early = Runner(out=out, stem=stem, project=runner.project, label="measure provider")
-        early.provider = DaemonMeasure(early.connect)
+        early.provider = DaemonMeasure(early.connect, early.measured(script_path))
         early.attach(runner)
         set_measure_provider(early.provider)
     try:
@@ -1299,12 +1309,14 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if not _requests(runner, scene, script_path, out, _other_store(flags, scene), rehearse=flags.rehearse):
                 raise _Stop(EXIT_UNBOUND)
             if provide:
-                set_measure_provider(DaemonMeasure(runner.connect))
+                set_measure_provider(DaemonMeasure(runner.connect, runner.measured(script_path)))
             if flags.at is not None and scene is not core:
                 runner.first_frame(scene, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        if _measured is not None:
+            _measured.save()
         runner.report["expression_nodes"] = expression_nodes()
         runner.report["wire_writer"] = wire_writer()  # which one wrote it, and why when not the compiled one
         package = out / f"{stem}.pldn"
