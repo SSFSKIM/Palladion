@@ -1,0 +1,134 @@
+// Adds several shutter steps in each pass, so that the open run stays in registers between them instead of going out to
+// memory and back after every step. The additions, their order and the run boundaries are compose.slang's.
+#include "compose_common.slang"
+
+// One step's inputs, as csViews stores them. `overlay` is null where the frame has none.
+struct StepRef {
+    uint4* samples;
+    uint4* overlay;
+    uint records;
+    uint pad;
+    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<uint>> edge;
+};
+
+struct ViewsPush {
+    Run* runs;
+    float* tables;
+    uint* tiles;
+    StepRef* steps;  // this pass's, in shutter order
+    uint* ids;
+    uint2 extent;
+    uint count;      // of them
+    uint flags;      // compose.slang's
+    uint2 lo;
+    uint2 hi;
+    DescriptorHandle<Texture2D<uint>> viewIds;
+    DescriptorHandle<Texture2D<uint>> overlayIds;
+    DescriptorHandle<RWTexture2D<float4>> picture;
+};
+[[vk::push_constant]] ConstantBuffer<ViewsPush> g;
+
+// A push cannot hold the addresses of eight views, and only a pass knows them: one thread stores each step's.
+struct StepPush { uint4* to; uint2 pad; uint4 a; uint4 b; uint4 c; };
+[[vk::push_constant]] ConstantBuffer<StepPush> ref;
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csViews() {
+    ref.to[0] = ref.a;
+    ref.to[1] = ref.b;
+    ref.to[2] = ref.c;
+}
+
+void add(uint2 xy, uint i, StepRef ref, out float4 ow, out float4 s, out uint4 raw) {
+    raw = uint4(0u);
+    if (ref.overlay != nullptr) raw = ref.overlay[i];
+    View view = {ref.samples, ref.records, ref.ow, ref.s, ref.edge};
+    float3 radiance;
+    contribution(view, xy, unpackOverlay(raw), ow, radiance);
+    s = float4(radiance, 1);
+}
+
+void compose<let single : bool>(uint3 tid) {
+    bool first = (g.flags & FIRST) != 0u, last = (g.flags & LAST) != 0u;
+    uint2 xy = (g.lo / 8u) * 8u + tid.xy;
+    // As in compose.slang, padding belongs to the rectangle of the nearest pixel inside the frame.
+    uint2 owner = min(xy, g.extent - 1u);
+    if (any(owner < g.lo) || any(owner >= g.hi)) return;
+    uint i = xy.y * g.extent.x + xy.x, slot = i;
+    bool held = false;
+    if ((g.flags & LOCAL) != 0u) {
+        uint block = g.tiles[(xy.y / 8u) * ((g.extent.x + 7u) / 8u) + xy.x / 8u];
+        held = block == 0u;
+        slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
+        // Only a fold of several passes has runs to initialize.
+        if (first && !last && ((!held && any(xy >= g.extent)) || ((g.flags & EMPTY) != 0u && all(xy == 0u))))
+            storeRun<single>(slot, (Run)0);
+    }
+    if (any(xy >= g.extent)) return;
+    if (first && (g.flags & IDS) != 0u) {
+        uint id = 0u;
+        if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
+        if (id == 0u && (g.flags & HAS_VIEW) != 0u) id = g.viewIds.Load(int3(xy, 0));
+        g.ids[i] = id;
+    }
+    if (held && !last) return;
+
+    float4 ow, s;
+    uint4 raw;
+    add(xy, i, g.steps[0], ow, s, raw);
+    Run run;
+    run.ow = ow;
+    run.s = s;
+    run.closed = float4(0);
+    run.overlay = raw;
+    if (held) {
+        // All inputs hold here, and only this step's view is known to be drawn. Keep the order of additions.
+        for (uint j = 1u; j < steps(); ++j) {
+            run.ow += ow;
+            run.s += s;
+        }
+    } else {
+        if (!first && single) {
+            OpenRun open = ((OpenRun*)g.runs)[slot];
+            run.ow = open.ow + ow;
+            run.s = open.s + s;
+        } else if (!first) {
+            Run prev = g.runs[slot];
+            run.closed = prev.closed;
+            if (any(prev.overlay != raw)) {
+                run.closed.xyz += (prev.s.w / float(steps())) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
+            } else {
+                run.ow = prev.ow + ow;
+                run.s = prev.s + s;
+            }
+        }
+        for (uint j = 1u; j < g.count; ++j) {
+            add(xy, i, g.steps[j], ow, s, raw);
+            if (!single && any(run.overlay != raw)) {
+                run.closed.xyz += (run.s.w / float(steps())) * closeRun(run.ow, run.s, unpackOverlay(run.overlay));
+                run.ow = ow;
+                run.s = s;
+                run.overlay = raw;
+            } else {
+                run.ow += ow;
+                run.s += s;
+            }
+        }
+    }
+    if (last) {
+        float3 color = run.closed.xyz + (run.s.w / float(steps())) * closeRun(run.ow, run.s, unpackOverlay(run.overlay));
+        g.picture[xy] = float4(color, 1);
+    } else {
+        storeRun<single>(slot, run);
+    }
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCompositeViews(uint3 tid : SV_DispatchThreadID) { compose<false>(tid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSingleRunViews(uint3 tid : SV_DispatchThreadID) { compose<true>(tid); }

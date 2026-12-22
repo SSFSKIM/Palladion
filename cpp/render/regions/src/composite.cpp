@@ -14,6 +14,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_motion_shaders.h"
+#include "palladion/shaders/pld_motion_views_shaders.h"
 
 namespace palladion::render::regions {
 namespace {
@@ -99,7 +100,7 @@ bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& cha
 // All per-step data is bound through the declared uses. A single view or overlay
 // can be broadcast for an n-step shutter; the arithmetic still has n contributions.
 enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
-// Low byte shared with compose.slang. Keep the view index above it so the
+// Low byte shared with compose_common.slang. Keep the view index above it so the
 // rectangle and all six descriptor handles still fit the 128-byte push.
 enum Flag : U {
   HasView = 1, HasOverlay = 2, Ids = 4, Local = 8, First = 16, Last = 32, Empty = 64, Compact = 128
@@ -113,6 +114,24 @@ struct Push {
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
 static_assert(sizeof(Push) == gpu::kPushBytes);
+
+// compose_views.slang's.
+struct StepRef {
+  Address samples, overlay;
+  U records, pad;
+  Address ow, s, edge;
+};
+struct StepPush {
+  Address to, pad;
+  StepRef step;
+};
+struct ViewsPush {
+  Address runs, tables, tiles, steps, ids;
+  U width, height, count, flags;
+  Rect rect;
+  Address view_ids, overlay_ids, picture;
+};
+static_assert(sizeof(StepRef) == 48 && sizeof(StepPush) == 64 && sizeof(ViewsPush) == 96);
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
@@ -160,11 +179,14 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   return f;
 }
 
-Sizes sizes(const SizeContext& c) {
+// The passes of a fold that adds `views` steps in each: with several, each has one before it to store their addresses.
+constexpr U batches(U steps, U views) { return (steps + views - 1) / views; }
+
+Sizes sizes_for(U views, const SizeContext& c) {
   Sizes s;
   auto* frame = static_cast<const CompositeFrame*>(c.frame);
   if (!frame || frame->width() != c.width || frame->height() != c.height ||
-      frame->steps() != c.fragment.passes.size()) {
+      batches(frame->steps(), views) * (views > 1 ? 2 : 1) != c.fragment.passes.size()) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
@@ -178,12 +200,14 @@ Sizes sizes(const SizeContext& c) {
   const bool view = present(0);
   s.slots = {16 + (view && frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
              std::max<Address>(4, frame->tiles().size_bytes())};
-  if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
+  if (views > 1) s.slots.push_back(views * sizeof(StepRef));
+  if (frame->steps() > views) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
     // Until actual producer capacities reach sizing, reserve for the worst case
     // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
-    const auto& uses = c.fragment.passes.front().uses;
-    const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
+    const bool ids = std::ranges::any_of(c.fragment.passes, [](const PassTemplate& pass) {
+      return std::ranges::find(pass.uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != pass.uses.end();
+    });
     const Address pixels = Address(c.width) * c.height;
     const auto input = view ? 64 : present(1) ? 16 : 0;
     if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
@@ -191,6 +215,8 @@ Sizes sizes(const SizeContext& c) {
   }
   return s;
 }
+
+Sizes sizes(const SizeContext& c) { return sizes_for(1, c); }
 
 void upload(const CpuContext& c) {
   const auto& f = *static_cast<const CompositeFrame*>(c.frame);
@@ -209,6 +235,12 @@ void upload(const CpuContext& c) {
   else std::memset(c.stream[1].data(), 0, tile_bytes);
   if (auto* counts = CounterScope::current())
     counts->composite_stream_bytes += sizeof background + lut_bytes + tile_bytes;
+}
+
+// How many edge pixels' samples the store bound to this use holds.
+U store_records(const RecordContext& c, U use) {
+  const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[use][0]];
+  return U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
 }
 
 void record(RecordContext& c) {
@@ -247,8 +279,7 @@ void record(RecordContext& c) {
     p.s = handle(S);
     p.edge = handle(Edge);
     p.samples = addr(Store);
-    const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[Store][0]];
-    p.records = U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
+    p.records = store_records(c, Store);
   }
   if (!c.uses[Overlay].empty()) {
     p.flags |= HasOverlay;
@@ -285,6 +316,124 @@ void record(RecordContext& c) {
   } else {
     e->dispatch(pipeline, &p, sizeof p, groups(rect.x1) - rect.x0 / kGroup, groups(rect.y1) - rect.y0 / kGroup);
   }
+  e->end();
+}
+
+// ---- Several steps' views in each pass (compose_views.slang).
+enum ViewsSlot : U { ViewsTables, ViewsTiles, ViewsSteps, ViewsRuns };
+constexpr U kViewComponents = 4;
+
+// The element of an input port that a step reads: one held through the shutter has a single element.
+U element(std::size_t inputs, U step) { return inputs == 1 ? 0 : step; }
+
+Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext& pc) {
+  using enum gpu::Access;
+  const auto& node = nodes.front();
+  const U steps = pc.shutter_steps;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"steps"}};
+  if (steps > views) f.slots.push_back({"runs"});
+  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+  const auto fixed = Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull);
+  for (U k = 0; k < steps; k += views) {
+    const U end = std::min(steps, k + views);
+    const bool last = end == steps;
+    auto add = [](PassTemplate& pass, SlotRef slot, gpu::Access access = Read) {
+      pass.uses.push_back({slot, access, gpu::kStageCompute});
+    };
+    auto inputs = [&](PassTemplate& pass) {
+      const U held = U(node.inputs[0].size() == 1), still = U(node.inputs[1].size() == 1);
+      for (U v = k; v < (held ? k + 1 : end); ++v)
+        for (U component : {0u, 1u, 2u, 4u}) add(pass, SlotRef::input(0, element(node.inputs[0].size(), v), component));
+      for (U o = k; o < (still ? k + 1 : end); ++o) add(pass, SlotRef::input(1, element(node.inputs[1].size(), o)));
+    };
+    PassTemplate refs;
+    refs.name = "steps." + std::to_string(k);
+    refs.cost = Cost{fixed, {}, {}};
+    add(refs, SlotRef::own(ViewsSteps), Write);
+    inputs(refs);
+    f.passes.push_back(std::move(refs));
+
+    PassTemplate pass;
+    pass.name = "compose." + std::to_string(k);
+    for (U slot : {ViewsTables, ViewsTiles, ViewsSteps}) add(pass, SlotRef::own(slot));
+    if (steps > views) add(pass, SlotRef::own(ViewsRuns), !k ? Write : last ? Read : ReadWrite);
+    if (last) add(pass, SlotRef::output(), Write);
+    if (!k && node.ids) {
+      add(pass, SlotRef::input(0, 0, 0, Port::Ids));
+      add(pass, SlotRef::input(1, 0, 0, Port::Ids));
+      add(pass, SlotRef::output(Port::Ids), Write);
+    }
+    inputs(pass);
+    // At 4K on L4, held at 1200 MHz, eight views and eight changing overlays took 705 ps a texel, a still or absent
+    // overlay 245. The general figure with half as much again, spread as one pass and its steps; Apple's in the same
+    // proportion as the fold above. A held exposure repeats its additions here as there.
+    const Address step_fs = apple ? 160'000 : 120'000;
+    const Address repeats = last ? Address(20'000) * steps : 0;
+    pass.cost = Cost{fixed, {}, {{std::string(kTexels), Cost::Fs::fs(step_fs * (end - k + 1) + repeats)}}};
+    f.passes.push_back(std::move(pass));
+  }
+  return f;
+}
+
+void views_record(U views, RecordContext& c) {
+  const auto& a = c.region;
+  const Rect rect{a.x, a.y, a.x + a.width, a.y + a.height};
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  const auto& node = *c.nodes.front();
+  for (const auto& binding : c.uses)
+    if (binding.size() > 1) throw std::runtime_error("motion composite received a split product");
+  const U k = c.template_index / 2 * views, end = std::min(f.steps(), k + views);
+  const bool last = end == f.steps(), refs = c.template_index % 2 == 0;
+  auto* e = c.open();
+  if (!e) return;
+  if (rect.empty()) {
+    e->end();
+    return;
+  }
+  auto bound = [&](U use) { return use < c.uses.size() && !c.uses[use].empty(); };
+  auto addr = [&](U use) { return bound(use) ? e->address(c.uses[use][0]) : 0; };
+  auto handle = [&](U use) { return bound(use) ? e->handle(c.uses[use][0]) : 0; };
+  const U held = U(node.inputs[0].size() == 1), still = U(node.inputs[1].size() == 1);
+  if (refs) {
+    for (U j = 0; j < end - k; ++j) {
+      const U v = 1 + (held ? 0 : j) * kViewComponents;
+      const U o = 1 + (held ? 1 : end - k) * kViewComponents + (still ? 0 : j);
+      StepPush p{addr(0) + j * sizeof(StepRef), 0, {}};
+      if (bound(v)) p.step = {addr(v + 3), 0, store_records(c, v + 3), 0, handle(v), handle(v + 1), handle(v + 2)};
+      p.step.overlay = addr(o);
+      e->dispatch(c.pipelines[2], &p, sizeof p, 1);
+    }
+    e->end();
+    return;
+  }
+  ViewsPush p{};
+  p.tables = addr(0);
+  p.tiles = addr(1);
+  p.steps = addr(2);
+  U next = 3;
+  if (f.steps() > views) p.runs = addr(next++);
+  if (last) p.picture = handle(next++);
+  p.width = c.width;
+  p.height = c.height;
+  p.count = end - k;
+  p.rect = rect;
+  p.flags = f.view() << kViewShift | f.steps() << kStepShift;
+  if (!k) p.flags |= First;
+  if (last) p.flags |= Last;
+  if (!f.active()) p.flags |= Empty;
+  if (f.local()) p.flags |= Local;
+  const auto& uses = c.tmpl.uses;
+  if (std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end()) {
+    p.flags |= Ids;
+    p.view_ids = handle(next++);
+    p.overlay_ids = handle(next++);
+    p.ids = addr(next++);
+  }
+  if (bound(next)) p.flags |= HasView;
+  if (bound(next + (held ? 1 : end - k) * kViewComponents)) p.flags |= HasOverlay;
+  e->dispatch(c.pipelines[f.single_run()], &p, sizeof p, groups(rect.x1) - rect.x0 / kGroup, groups(rect.y1) - rect.y0 / kGroup);
   e->end();
 }
 
@@ -426,6 +575,36 @@ void register_composite(graph::Registry& r, ViewReads views) {
   i.exec.regional = true;
   require(r.add_implementation(i, &error));
   for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
+}
+
+void register_composite_views(graph::Registry& r, ViewReads reads) {
+  constexpr U views = kViewsPerPass;
+  const auto* one = r.implementation("engine.composite", "motion.composite");
+  if (!one) throw std::logic_error("the fold of several views joins motion.composite's group: register that first");
+  auto i = *one;
+  i.group = one->group_id();
+  i.id = "motion.composite.views" + std::to_string(views);
+  auto module = shaders::motion_views();
+  i.exec.modules = {module};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csCompositeViews", i.id},
+                      gpu::ComputePipelineDesc{module, "csSingleRunViews", i.id + ".single"},
+                      gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"}};
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) { return views_plan(views, nodes, pc); };
+  i.exec.sizes = [](const SizeContext& c) { return sizes_for(views, c); };
+  i.exec.record = [](RecordContext& c) { views_record(views, c); };
+  i.exec.input_region = {};
+  if (reads == ViewReads::ActiveTiles) {
+    i.exec.input_region = [](const SizeContext& c, U port, U element) -> std::optional<graph::Region> {
+      const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+      // Where everything holds, the last pass takes the exposure from its first step's view alone.
+      if (port || !f.local() || c.nodes.front()->inputs[0].size() != f.steps() ||
+          element == (f.steps() - 1) / views * views) return std::nullopt;
+      const Rect r = f.middle_bounds();
+      return graph::Region{r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
+    };
+  }
+  std::string error;
+  if (!r.add_implementation(i, &error)) throw std::logic_error(error);
 }
 
 }  // namespace palladion::render::regions

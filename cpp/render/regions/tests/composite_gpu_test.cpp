@@ -3,7 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <algorithm>
 #include <cstring>
+#include <functional>
 #include <string>
 
 #include "palladion/gpu/testkit.h"
@@ -23,6 +25,7 @@ using A = std::uint64_t;
 struct ViewPush {
   A store;
   U w, h, x, id;
+  Rect drawn;
   A ow, s, edge, depth, entity;
 };
 struct OverlayPush {
@@ -35,11 +38,12 @@ struct CapturePush {
   U w, h, x, y, pitch, pad;
   A picture;
 };
-static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(CapturePush) == 40);
+static_assert(sizeof(ViewPush) == 80 && sizeof(OverlayPush) == 32 && sizeof(CapturePush) == 40);
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
   bool stale = false;
+  std::function<Rect(U)> drawn;  // of each step's view; none, all of it
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
          OverlaySource source, bool bounded = true)
       : CompositeFrame(d, s, !bounded ? Footprint{} : [&](size_t i, Region& out) {
@@ -94,14 +98,14 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
-      const bool stale = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).stale;
+      const auto& data = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame));
       // Stands in for projection: the column follows the mesh's pose, or a held mesh the camera's.
       const U step = c.nodes[0]->params[2].u;
       const auto& camera = d.view->steps;
       const float column = draw.model.size() == 1 && camera.size() > 1 ? camera[step].view_from_world[12] : draw.model[step][12];
-      const U x = U(column) | U(stale) << 31;
-      emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
-                    e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
+      const U x = U(column) | U(data.stale) << 31;
+      emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0,
+                    data.drawn ? data.drawn(step) : Rect{0, 0, width, height}, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
       for (auto& step : d.overlay) {
         if (step->hash != c.nodes[0]->params[0].hash) continue;
@@ -124,16 +128,50 @@ struct Output {
   A uploaded = 0;
 };
 
+// By name, never by position: a group without it fails the frame.
+struct Pick final : Chooser {
+  std::string id;
+  U choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
+    return kind == "engine.composite" ? U(std::ranges::find(members, id) - members.begin()) : 0;
+  }
+};
+
+// Whether views are drawn only where the fold says it reads them, or not even in the step it wants whole.
+enum class Drawn { Whole, AsRead, Nowhere };
+
 struct Runner {
   gpu::Device& device;
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
+  U granted = 0;  // of the last fold's views, those it did not want whole
   bool stale = false;
   bool bounded = true;      // false: nothing says where the view changes, as from a source that gives no bounds
   bool single_run = false;  // of the last run
+  Drawn drawn = Drawn::Whole;
+  // Every frame is folded by each member of the group, and each must give the first one's bytes. Not where the
+  // frame's own bounds are false: each member then reads another part of what is wrong.
+  bool every_member = true;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
+    const auto first = registry->members("engine.composite", "motion.composite");
+    if (first.empty()) {  // a control of its own
+      fold({}, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink);
+      return;
+    }
+    ASSERT_EQ(first.size(), 2u);
+    ASSERT_NO_FATAL_FAILURE(fold(first[0]->id, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink));
+    if (!every_member || shrink) return;
+    SCOPED_TRACE(first[1]->id);
+    Output other;
+    ASSERT_NO_FATAL_FAILURE(fold(first[1]->id, d, steps, view, local, shrink, ids, other, rows, source, expect_sparse_ink));
+    EXPECT_EQ(result.ids, other.ids);
+    EXPECT_EQ(result.uploaded, other.uploaded);
+    EXPECT_EQ(std::memcmp(result.picture.data(), other.picture.data(), width * height * 16), 0);
+  }
+
+  void fold(const std::string& member, const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink,
+            bool ids, Output& result, U rows, OverlaySource source, bool expect_sparse_ink) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     auto band = std::make_unique<schema::TuningEntryT>();
@@ -171,9 +209,31 @@ struct Runner {
     ctx.pipelines = pipelines;
     ctx.device = &device;
     ctx.frame = static_cast<const CompositeFrame*>(&data);
+    Pick pick;
+    pick.id = member;
+    if (!member.empty()) ctx.chooser = &pick;
+    if (drawn != Drawn::Whole) {
+      const auto node = std::ranges::find(built.graph->nodes(), "engine.composite", [](const Node& n) { return n.kind->id; });
+      ASSERT_NE(node, built.graph->nodes().end());
+      const auto& reads = registry->implementation("engine.composite", member)->exec.input_region;
+      ASSERT_TRUE(reads);
+      data.drawn = [this, &data, &reads, node = &*node](U step) {
+        const Node* nodes[]{node};
+        static const Fragment none;
+        const auto r = reads({.nodes = nodes, .fragment = none, .width = width, .height = height,
+                              .frame = static_cast<const CompositeFrame*>(&data)}, 0, step);
+        if (!r) return drawn == Drawn::Nowhere ? Rect{} : Rect{0, 0, width, height};
+        ++granted;
+        return Rect{r->x, r->y, r->x + r->width, r->y + r->height};
+      };
+      granted = 0;
+    }
     const auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
+    if (!member.empty()) {
+      ASSERT_TRUE(std::ranges::any_of(inst.instance->works, [&](const Work& w) { return w.implementation == member; }));
+    }
     const auto& unit = inst.instance->units[0];
     if (rows) {
       ASSERT_EQ(unit.runs.size(), 1u) << "composite and capture did not form a run";
@@ -288,7 +348,8 @@ void setup(Runner& runner, bool full_table = false) {
     ASSERT_TRUE(r.add_implementation(control, &why)) << why;
     for (auto cls : control.classes) ASSERT_TRUE(r.prefer(control.kind, cls, {control.id}, &why)) << why;
   } else {
-    register_composite(r);
+    register_composite(r, ViewReads::ActiveTiles);
+    register_composite_views(r, ViewReads::ActiveTiles);
   }
   Component sink;
   sink.name = "pixels";
@@ -332,8 +393,10 @@ TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
     Output wrong;
     // Deliberately lie about the shader's support: a flash at just the edge.
     const auto incomplete = scene_for(8, moving, true, 42, true, true);
+    runner.every_member = false;
     ASSERT_NO_FATAL_FAILURE(runner.run(*incomplete, 8, "AgX", true, false, true, wrong, 0,
                                        OverlaySource::Tier0, true));
+    runner.every_member = true;
     EXPECT_NE(oracle.picture.back(), wrong.picture.back());
   }
   EXPECT_TRUE(tk::noErrors(*d));
@@ -376,6 +439,54 @@ TEST(RegionsGpu, AStillOverlayFoldsWholeFramesWithTheSmallerRecord) {
     EXPECT_EQ(general.ids, whole.ids);
     EXPECT_EQ(std::memcmp(general.picture.data(), whole.picture.data(), width * height * 16), 0);
     EXPECT_NE(general.picture[10 * width + 3], general.picture[10 * width + 40]) << "nothing moved through the shutter";
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// More steps than one pass takes: the runs that a pass writes out are the next one's to go on with.
+TEST(RegionsGpu, EveryMemberFoldsAnyNumberOfSteps) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  for (U steps : {3u, 9u, 16u, 20u}) for (bool split : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << steps << " steps, overlay changes " << split);
+    const auto scene = scene_for(steps, true, split, 42);
+    Output general, sparse, banded;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", false, false, true, general));
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", true, false, true, sparse));
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", true, false, false, banded, 7));
+    EXPECT_EQ(std::memcmp(general.picture.data(), sparse.picture.data(), width * height * 16), 0);
+    EXPECT_EQ(std::memcmp(general.picture.data(), banded.picture.data(), width * height * 16), 0);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Each member says which views it needs whole. The views are wrong everywhere else, and no pixel may show it.
+TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  for (U steps : {8u, 9u, 20u}) {
+    const auto scene = scene_for(steps, true, false, 42);
+    Output whole;
+    runner.drawn = Drawn::Whole;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", true, false, true, whole));
+    for (auto [id, wanted] : {std::pair{"motion.composite", 2u}, {"motion.composite.views8", 1u}}) {
+      SCOPED_TRACE(::testing::Message() << id << ", " << steps << " steps");
+      Output part, none;
+      runner.drawn = Drawn::AsRead;
+      ASSERT_NO_FATAL_FAILURE(runner.fold(id, *scene, steps, "AgX", true, false, true, part, 0, OverlaySource::Unknown, false));
+      EXPECT_EQ(runner.granted, steps - wanted);
+      EXPECT_EQ(whole.ids, part.ids);
+      EXPECT_EQ(std::memcmp(whole.picture.data(), part.picture.data(), width * height * 16), 0);
+      runner.drawn = Drawn::Nowhere;
+      ASSERT_NO_FATAL_FAILURE(runner.fold(id, *scene, steps, "AgX", true, false, true, none, 0, OverlaySource::Unknown, false));
+      EXPECT_NE(std::memcmp(whole.picture.data(), none.picture.data(), width * height * 16), 0) << "the views' wrong part shows nowhere";
+    }
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

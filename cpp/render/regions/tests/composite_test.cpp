@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -52,6 +53,34 @@ TEST(Composite, AppleDispatchBudgetChargesEveryStepAndPossibleRunClose) {
     const auto rate = [](const auto& pass) { return pass.cost.value().counts.at(0).price.value(); };
     EXPECT_GT(rate(moving.passes.back()), rate(held.passes.back()));
     EXPECT_GT(rate(moving.passes.back()), rate(moving.passes[1]));
+  }
+}
+
+TEST(Composite, TheFoldOfSeveralViewsJoinsTheGroupAfterItsDefault) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  EXPECT_THROW(register_composite_views(r), std::logic_error);
+  register_composite(r);
+  register_composite_views(r);
+  const auto members = r.members("engine.composite", "motion.composite");
+  ASSERT_EQ(members.size(), 2u);
+  EXPECT_EQ(members[0]->id, "motion.composite");
+  EXPECT_EQ(members[1]->id, "motion.composite.views8");
+  for (auto [steps, folds] : {std::pair{1u, 1u}, {8u, 1u}, {9u, 2u}, {24u, 3u}}) {
+    SCOPED_TRACE(steps);
+    PlanContext pc;
+    pc.shutter_steps = steps;
+    NodeShape node;
+    node.inputs = {std::vector<InputShape>(steps), {InputShape{}}};
+    const auto f = members[1]->exec.plan({&node, 1}, pc);
+    ASSERT_EQ(f.passes.size(), 2 * folds);
+    EXPECT_EQ(std::ranges::count(f.slots, "runs", &SlotTemplate::role), folds > 1);
+    // Each batch's views are read in its own two passes alone, so the next batch's could take their storage.
+    for (U step = 0; step < steps; ++step)
+      for (U p = 0; p < f.passes.size(); ++p)
+        EXPECT_EQ(std::ranges::count(f.passes[p].uses, SlotRef::input(0, step, 0), &UseTemplate::slot), p / 2 == step / 8);
   }
 }
 
