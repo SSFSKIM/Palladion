@@ -48,10 +48,13 @@ class Unread(Exception):
 # -- the values ------------------------------------------------------------------------------
 
 class Reads:
-    """The values the scene's expressions read, `known` once a compile has written the timeline's clips."""
+    """The values the scene's expressions read, `known` once a compile has written the timeline's clips.
+    With `state`, the script's (`ScriptState`), each is the number the plays so far left it at, and
+    `at_line` holds the properties of nodes that were read so."""
 
-    def __init__(self, compiler=None):
-        self.known = compiler is not None
+    def __init__(self, compiler=None, state=None):
+        self.known, self._state, self._now, self._rests = compiler is not None, state, {}, {}
+        self.at_line: dict[tuple, tuple] = {}
         self._compiler, self._spans = compiler, {}
         self._items = {} if compiler is None else {
             id(iv): item for item in compiler.items if (iv := compiler.intervals.get(id(item))) is not None}
@@ -69,6 +72,9 @@ class Reads:
                 if id(leaf) in seen or leaf.op not in (Op.Read, Op.Time):
                     continue
                 seen.add(id(leaf))
+                if self._state is not None:
+                    self._hold(leaf)
+                    continue
                 if not self.known:
                     raise Later
                 if leaf.op == Op.Time:
@@ -79,6 +85,24 @@ class Reads:
                 elif isinstance(v := _base(*key), Expr):
                     stack.append(v)
         return list(found.values())
+
+    def _hold(self, leaf) -> None:
+        """Takes the number a value has at the script's line."""
+        from palladion.mobject.values import fold
+
+        v = fold(self._state.resolve_controls((leaf,))[0])
+        if isinstance(v, Expr):
+            raise Unread("a value it follows has no number that is known at this line")
+        node, prop, k = _source(leaf.owner)
+        self._now[id(node), prop, k] = v
+        stack = [(node, prop)]
+        while stack:  # it changes with the values it is worked out from
+            node, prop = key = stack.pop()
+            if (id(node), prop) not in self.at_line:
+                self.at_line[id(node), prop] = key
+                base = node.base(prop)
+                stack += [_source(e.owner)[:2] for v in (base if isinstance(base, tuple) else (base,)) if isinstance(v, Expr)
+                          for e in X.leaves(v) if e.op == Op.Read]
 
     def span(self, key) -> tuple[float, float]:
         """The least and greatest value one of them takes."""
@@ -92,6 +116,18 @@ class Reads:
         if spans is None:
             raise Unread("a value it follows is worked out from itself")
         return spans[k]
+
+    def rest(self, node, prop):
+        """The value a property comes to rest at, after every clip of it; what it is given where it has
+        none, an expression of other values perhaps."""
+        if not node.clips(prop):
+            return node.base(prop)
+        n = getattr(type(node), prop).components
+        self.span((node, prop, 0))
+        ends = self._rests[id(node), prop]
+        if any(high - low > 1e-9 * max(1., abs(low)) for low, high in ends):
+            raise Unread("a value it follows does not come to rest at one number")
+        return ends[0][0] if n == 1 else tuple(low for low, _ in ends)
 
     def _swept(self, node, prop, n) -> list[tuple[float, float]]:
         """All it takes, `now`. `rest` is what it can be as a clip starts: what the clip before
@@ -123,6 +159,7 @@ class Reads:
                 got = [self.over([e], p, starts, held) for e in clip.expr[:n]]
                 now = [_hull(np.append(v, now[k])) for k, v in enumerate(got)]
                 rest = [_hull(v[:, -1]) for v in got]
+        self._rests[id(node), prop] = rest
         return now
 
     def swept(self, exprs, along=None, room=(-math.inf, -math.inf, math.inf, math.inf)) -> tuple[np.ndarray, float]:
@@ -161,7 +198,7 @@ class Reads:
         n = len(next(iter(grid.values()))) if grid else 1
         lead = 1 if along is None else np.ndim(along)
         shaped = {k: v.reshape(-1, *[1] * lead) for k, v in grid.items()}
-        ev = _Over([along, *starts], {**shaped, **held})
+        ev = _Over([along, *starts], {**self._now, **shaped, **held})
         with np.errstate(all="ignore"):
             out = [np.asarray(ev.value(e, None) if isinstance(e, Expr) else float(e), dtype=float) for e in exprs]
         shape = np.broadcast_shapes((n, *[1] * lead), *(() if along is None else (np.shape(along),)), *(v.shape for v in out))
@@ -263,9 +300,14 @@ def _hull(values) -> tuple[float, float]:
 
 # -- the points ------------------------------------------------------------------------------
 
+def is_box(part) -> bool:
+    """Whether what a part draws is kept clear of as one box: a text, an equation, a `Readout`."""
+    return isinstance(part, Typeset) or getattr(part, "KEEPS_ROOM", False)
+
+
 def pieces(mob) -> list:
-    """The parts of `mob` that draw, each text or equation whole."""
-    if isinstance(mob, Typeset):
+    """The parts of `mob` that draw, each `is_box` whole."""
+    if is_box(mob):
         return [mob]
     return ([mob] if mob._reads_own(False) else []) + [p for m in mob.submobjects for p in pieces(m)]
 
@@ -378,7 +420,7 @@ def line_of(mob, reads: Reads, room) -> tuple[list[np.ndarray], bool]:
 
     shapes: list = []
     parts = pieces(mob)
-    open_ = [p for p in parts if not isinstance(p, Typeset) and not _filled(p)]
+    open_ = [p for p in parts if not is_box(p) and not _filled(p)]
     for part in open_ or parts:
         if isinstance(part, ParametricFunction) and isinstance(part.node, CoreCurve):
             got = [[q for run in runs for q in _unjoined(run, room)] for runs in _formula(part, reads)]
@@ -401,7 +443,7 @@ def reach_of(mob, reads: Reads) -> float:
 
 
 def _reach(part, reads: Reads) -> float:
-    if isinstance(part, Typeset) or not hasattr(part, "get_stroke_width"):
+    if is_box(part) or not hasattr(part, "get_stroke_width"):
         return 0.
     widest = float(reads.over([part.get_stroke_width()]).max()) * STROKE_WIDTH_UNIT
     if reads.known and part.node is not None and hasattr(type(part.node), "stroke_width") and part.node.clips("stroke_width"):
@@ -443,14 +485,11 @@ def _cloud(a, b, room) -> np.ndarray:
     step = np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n)
     points = a[k] + d[k] * (enter[k] + (leave - enter)[k] * step / (n[k] - 1))[:, None]
     i, j = np.floor((points - low) / NEAR).astype(int).T + 1
-    size = np.ceil((high - low) / NEAR).astype(int) + 3
-    first = np.full(size, -1)
-    first[i, j] = np.arange(len(points))
-    met = first >= 0
-    inner = np.zeros_like(met)
-    inner[1:-1, 1:-1] = np.all([met[1 + x:size[0] - 1 + x, 1 + y:size[1] - 1 + y] for x in (-1, 0, 1) for y in (-1, 0, 1)], axis=0)
-    inner[::3, ::3] = False
-    return points[first[met & ~inner]]
+    row = int(math.ceil((high[1] - low[1]) / NEAR)) + 3
+    met, last = np.unique((i * row + j)[::-1], return_index=True)  # by square, not a grid of them: a room can be vast
+    inner = np.all([np.isin(met + x * row + y, met, assume_unique=True) for x in (-1, 0, 1) for y in (-1, 0, 1)], axis=0)
+    inner &= (met // row % 3 != 0) | (met % row % 3 != 0)
+    return points[len(points) - 1 - last[~inner]]
 
 
 def _flat(points: np.ndarray, corners: bool) -> tuple[np.ndarray, np.ndarray]:
@@ -477,7 +516,7 @@ def mark_of(name: str, parts, reads: Reads, room) -> Mark:
 
     points, fills, boxes, reach = [], [], [], 0.
     for part in parts:
-        if isinstance(part, Typeset):
+        if is_box(part):
             at, _, slack = _swept(part, reads, room)
             at = at.reshape(-1, 2)
             if len(at):

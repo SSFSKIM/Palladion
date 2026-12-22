@@ -78,6 +78,7 @@ from palladion.mobject.frame import add, affine_vector
 from palladion.mobject.handle import _guard_edit, guard_family, is_taken, is_view, settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject import manim_math as mm
+from palladion.theme.colors import _live
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _one_value, _paint_color, apply_style
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.typeset import Typeset
@@ -1162,6 +1163,12 @@ class GlyphTypeset(Typeset):
             raise ValueError(f"{what}: {missing[0]!r} is no longer a member of it, " + self._KEEP_ALL)
         if extra:
             raise ValueError(f"{what}: its node holds a Glyph that is not one of its own items (C3 AD9)")
+        for name, call in (("fill_color", "set_color"), ("stroke_color", "set_stroke")):
+            if self._glyphs and _live(self.node.base(name)) \
+                    and not any(_live(g.node.base(name)) for g in self._glyphs):
+                raise ValueError(f"{type(self).__name__}: its node's {name} follows a value, but the node draws "
+                                 f"nothing: each of its glyphs has a colour of its own. Write `mob.{call}(...)`, which gives the colour to "
+                                 "them, in place of setting it on `mob.node`")
 
 
 
