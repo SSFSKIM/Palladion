@@ -77,6 +77,15 @@ TEST(Jumps, ThePartsOfOneThingAreOneFinding) {
   EXPECT_EQ(said(p), "JUMPS: Square and 2 more jump 1.00 units from frame 29 to the next, with no motion between\n");
 }
 
+TEST(Jumps, HowFarIsMeasuredByTheFrame) {
+  for (const double far : {20., 25.}) {  // a fortieth of 900 is 22.5
+    et::Package p;
+    p.pkg->composition->frame_size = std::make_unique<S::Vec2>(1600, 900);
+    go(p, square(p, 50), {0, 0, far, far}, {30, 0, 30});
+    EXPECT_EQ(said(p), far < 22.5 ? "" : "JUMPS: Square jumps 25.00 units from frame 29 to the next, with no motion between\n");
+  }
+}
+
 TEST(Jumps, MotionIsNone) {
   for (const auto& [places, frames] : {std::pair{std::vector<double>{0, 0, 3, 3}, std::vector<int>{30, 4, 30}},  // 3 units in 4 frames
                                        std::pair{std::vector<double>{0, 0, 0.15, 0.15}, std::vector<int>{30, 0, 30}},  // a nudge

@@ -114,7 +114,7 @@ class Counted final : public loop::JobSource {
     std::lock_guard l(m_);
     const auto frame = frames_.extract(position->second);
     if (!frame) return;
-    tiles_.compare(rows_.extract(position->second).mapped(), bytes, 4 * std::size_t(width));
+    given_.compare(rows_.extract(position->second).mapped(), bytes, 4 * std::size_t(width));
     if (const auto& d = *frame.mapped()->description; rows_asked() == source::Rows::Hashed && d.overlay.size() == 1) {
       const auto start = std::chrono::steady_clock::now();
       const auto& s = frame.mapped()->settings;
@@ -129,10 +129,11 @@ class Counted final : public loop::JobSource {
         builds_ += (made.overlay && made.overlay->find(step->hash)) || (made.coverage && (made.coverage->find(step->hash) || made.coverage->find_front(step->hash)));
   }
   std::uint64_t builds() const { return builds_; }
+  // Of the lists the source gave, and of lists from the draws alone.
   std::string rows_json() const {
-    return "{\"tiles\":" + tiles_.json() + ",\"draws\":" + draws_.json() + ",\"draws_ns\":" + std::to_string(draws_ns_) + "}";
+    return "{\"given\":" + given_.json() + ",\"draws\":" + draws_.json() + ",\"draws_ns\":" + std::to_string(draws_ns_) + "}";
   }
-  std::uint64_t missed() const { return tiles_.missed + draws_.missed; }
+  std::uint64_t missed() const { return given_.missed + draws_.missed; }
 
  private:
   std::shared_ptr<loop::JobSource> source_;
@@ -141,7 +142,7 @@ class Counted final : public loop::JobSource {
   std::map<U, std::shared_ptr<const regions::FrameContext>> frames_;
   std::uint64_t builds_ = 0;
 
-  RowCheck tiles_, draws_;
+  RowCheck given_, draws_;
   std::uint64_t draws_ns_ = 0;
   std::map<U, std::shared_ptr<const loop::RowHashes>> rows_;  // of the frames not delivered yet
 };

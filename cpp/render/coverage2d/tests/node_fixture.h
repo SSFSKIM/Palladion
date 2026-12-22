@@ -414,6 +414,12 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     open = UINT32_MAX;
   }
   release();
+  // The thread that delivers a completion may hold the recording a little longer, and a test closes its device next.
+  try {
+    f.device.wait(f.device.mark());
+  } catch (const std::exception& e) {
+    if (error.empty()) error = std::string("not settled: ") + e.what();
+  }
   return p;
 }
 inline Pixels run(NodeFrame& f, std::string& error) {

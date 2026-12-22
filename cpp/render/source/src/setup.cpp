@@ -1,7 +1,9 @@
 #include "palladion/render/source/setup.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "palladion/gpu/gpu.h"
@@ -14,6 +16,7 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
 
@@ -60,6 +63,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   } else {
     loop::register_output_kinds(r);
     loop::register_fused_outputs(r);
+    view3d::register_raster_outputs(r);
   }
   return r.freeze();
 }
@@ -87,10 +91,13 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   return std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
 }
 
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry, gpu::Device& device,
-                                                       const graph::Pipelines* base) {
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry,
+                                                       const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                       const graph::Pipelines* base, std::uint32_t threads) {
+  // On Metal two pipelines of one module wait for each other's compile, and nobody has timed it.
+  if (!threads) threads = device.deviceClass() == gpu::DeviceClass::AppleTile ? 1 : std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
   std::string why;
-  auto pipelines = graph::Pipelines::warm(registry, device, base, &why);
+  auto pipelines = graph::Pipelines::warm(registry, device, base, &why, threads, &preset);
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
 }
@@ -105,7 +112,7 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   loop::EngineJob job;
   job.registry = make_registry(device.deviceClass(), parts);
   job.preset = make_preset(preset, *job.registry, device, change);
-  job.pipelines = warm_pipelines(*job.registry, device);
+  job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);
   return job;
 }

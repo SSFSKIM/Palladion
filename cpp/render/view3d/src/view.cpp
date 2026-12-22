@@ -15,6 +15,8 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/raster_step.h"
+#include "palladion/shaders/pld_view3d_exact_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "pool_bounds.h"
 
@@ -177,8 +179,29 @@ enum Slot : U {
 enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools };
 constexpr std::array opaque_passes{Opaque, InitCounters, Resolve, ReportPools};
 
-// The surfaces' products follow an opaque or a build pass's own uses, each product once.
-constexpr U kSurfacePort = 0, kOpaqueUses = 5, kBuildUses = 11;
+// Provisional envelopes, not measured kernel rates. W-3d at 4K, eight
+// steps (motion findings, full redraw): mini ~152 ms for all Step3D,
+// L4 ~34 ms for the resolve alone, i.e. 2.29 / 0.51 ns per step-pixel.
+// Round up for the fixed pixel work and charge a list walk separately.
+// The mini reference uses tiles, not this compute implementation: check
+// both slopes with native timestamps before tuning the dispatch bound.
+constexpr U pixel_fs(bool apple) { return apple ? 2'400'000 : 600'000; }
+// Raster is reported, never divided. Charge the same pixel envelope
+// plus the rounded whole Step3D per triangle (~1M triangles per step).
+Cost raster_cost(bool apple, const char* triangles) {
+  using Price = Cost::Fs;
+  return {Price::fs(1'000 * tail::rates(apple).fixed), {},
+          {{"pixels", Price::fs(pixel_fs(apple))}, {triangles, Price::fs(apple ? 20'000'000 : 9'000'000)}}};
+}
+
+// The products of the surfaces given as a formula follow a drawing pass's own uses, each product once.
+constexpr U kSurfacePort = 0, kOpaqueUses = 5, kBuildUses = 11, kStepUses = 4;
+void use_surfaces(PassTemplate& pass, const NodeShape& view) {
+  const auto& surfaces = view.inputs.at(kSurfacePort);
+  for (U e = 0; e < surfaces.size(); ++e)
+    if (surfaces[e].first_same == e)
+      pass.uses.push_back({SlotRef::input(kSurfacePort, std::int32_t(e)), Read, gpu::kStageVertex});
+}
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
@@ -226,11 +249,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       {own(Counters, Read, cs), own(Indirect, Write, cs)}, {}, {}},
     {"tail", Compute, 0, Axis::Band, {}, {}, {}},
     {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
-  const auto& surfaces = nodes.front().inputs.at(kSurfacePort);
-  for (const auto pass : {Opaque, Build})
-    for (U e = 0; e < surfaces.size(); ++e)
-      if (surfaces[e].first_same == e)
-        f.passes[pass].uses.push_back({SlotRef::input(kSurfacePort, std::int32_t(e)), Read, gpu::kStageVertex});
+  for (const auto pass : {Opaque, Build}) use_surfaces(f.passes[pass], nodes.front());
   if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
@@ -243,15 +262,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   uses[8].access = ReadWrite;
   if (nodes.front().ids) uses[10].access = ReadWrite;
   uses.push_back(own(Indirect, Read, gpu::kStageIndirect));
-  // Provisional envelopes, not measured kernel rates. W-3d at 4K, eight
-  // steps (motion findings, full redraw): mini ~152 ms for all Step3D,
-  // L4 ~34 ms for the resolve alone, i.e. 2.29 / 0.51 ns per step-pixel.
-  // Round up for the fixed pixel work and charge a list walk separately.
-  // The mini reference uses tiles, not this compute implementation: check
-  // both slopes with native timestamps before tuning the dispatch bound.
   using Price = Cost::Fs;
   const auto fixed = Price::fs(1'000 * tail::rates(apple).fixed);
-  const U pixel = apple ? 2'400'000 : 600'000;
+  const U pixel = pixel_fs(apple);
   const U visit = apple ? 3'000'000 : 600'000;
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
@@ -262,11 +275,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   f.passes[Arguments].cost = Cost{apple ? Price::fs(16'000'000'000ull) : fixed, Price::fs(pixel), {}};
   // The reservation already priced a page in ps. Convert only its coefficient.
   f.passes[Tail].cost = Cost{fixed, {}, {{"peak page work ps", Price::fs(1'000)}}};
-  // Raster is reported, never divided. Charge the same pixel envelope
-  // plus the rounded whole Step3D per triangle (~1M triangles per step).
-  const auto triangle = Price::fs(apple ? 20'000'000 : 9'000'000);
-  f.passes[Opaque].cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}, {"opaque", triangle}}};
-  f.passes[Build].cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}, {"transparent", triangle}}};
+  f.passes[Opaque].cost = raster_cost(apple, "opaque");
+  f.passes[Build].cost = raster_cost(apple, "transparent");
   f.judged = {{"view pools", {Slot::Readback}}};
   if (lists) {
     f.capacities = {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"};
@@ -325,20 +335,21 @@ std::span<const U> listed_tiles(const void* context, TileResolve choice) {
 constexpr Bytes listed_bytes(std::size_t tiles) { return tiles ? (tiles + abi::kTilesPerRow - 1) * sizeof(U) : 0; }
 
 bool opaque_fits(const FitContext& c) {
-  const FrameData* data;
-  try {
-    data = &frame(c.frame);
-  } catch (const std::invalid_argument&) {
-    // The general member diagnoses bad input if this is not a cache hit.
-    return c.within("missing or mismatched view", 1, 0);
-  }
-  // These are exactly the two draw ranges of Build, common to all steps.
-  const auto& v = data->view3d;
-  if (!c.within("translucent draws and card glyphs", v.translucent.size() + v.glyphs.size(), 0)) return false;
+  if (!raster_step::fits(c)) return false;
   if (!c.hard_ceiling_ps) return true;
-  const Count counts[]{{"rows", c.height, 1}, {"pixels", Bytes(c.width) * c.height, c.width},
-                       {"opaque", triangles(*data, v.opaque), std::nullopt}};
+  auto counts = raster_step::counts(c.frame, c.width, c.height);
+  counts.push_back({"rows", c.height, 1});
   return c.within(counts);
+}
+
+// Why the view's node is not the one that this frame's data was prepared for, or "".
+std::string mismatch(const SizeContext& c, const FrameData& f) {
+  const auto& p = c.nodes.front()->params;
+  if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps3d &&
+      f.width == c.width && f.height == c.height)
+    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surfaces.size()
+               ? "" : "the view's list of surfaces does not match the prepared description";
+  return "view does not match the prepared description, step or preset";
 }
 
 Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
@@ -352,17 +363,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
   }
   const auto& f = *data;
   const auto& v = f.view3d;
-  const auto& p = c.nodes.front()->params;
-  if (p[0].hash != f.source->view->hash ||
-      p[1].hash != f.source->scene3->hash || p[2].u >= v.steps3d ||
-      f.width != c.width || f.height != c.height) {
-    s.error = "view does not match the prepared description, step or preset";
-    return s;
-  }
-  if (c.nodes.front()->inputs.at(kSurfacePort).size() != v.surfaces.size()) {
-    s.error = "the view's list of surfaces does not match the prepared description";
-    return s;
-  }
+  s.error = mismatch(c, f);
+  if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
@@ -513,9 +515,54 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   return j;
 }
 
+void count_draw(U vertices) {
+  if (auto* counts = regions::CounterScope::current()) {
+    ++counts->view_draws;
+    counts->view_triangles += vertices / 3;
+  }
+}
+// The meshes and the surfaces of `draws`, the surfaces' products being the pass's uses from `first` on (use_surfaces).
+// False where a mesh cannot be pinned: the recording is refused and the pass is not ended.
+bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, abi::Raster push, const FrameData& f,
+                 std::span<const U> draws, U first) {
+  const auto& v = f.view3d;
+  const auto& list = c.nodes.front()->inputs.at(kSurfacePort);
+  std::vector<U> use(list.size());
+  for (U i = 0; i < list.size(); ++i) {
+    U same = 0;
+    while (list[same].node != list[i].node) ++same;
+    use[i] = same == i ? first++ : use[same];
+  }
+  const U k = c.nodes.front()->params[2].u;
+  for (U draw : draws) {
+    push.draw = draw;
+    push.double_sided = v.double_sided[draw];
+    if (const auto* s = v.surface(draw)) {
+      const auto streams = e.address(c.uses[use[std::size_t(s - v.surfaces.data())]][0]);
+      const U step = std::min(k, s->layout.steps - 1);
+      push.vertices = streams + s->layout.draw_offset(step);
+      push.indices = streams + s->layout.index_offset(step);
+    } else {
+      const auto& mesh = f.mesh(draw);
+      const auto pin = mesh.entry->pin(c);
+      if (!pin.ok()) return false;
+      push.vertices = pin.address;
+      push.indices = pin.address + mesh.index_offset;
+    }
+    const U indices = f.index_count(draw);
+    e.draw(pipeline, &push, sizeof push, indices);
+    count_draw(indices);
+  }
+  return true;
+}
+
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4, ListedResolve };
 
-void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
+// How the opaque member starts its resolve: by class, since only an L4 has been timed.
+enum class Threads : U { Samples, Pixels };
+constexpr Threads opaque_threads(bool apple) { return apple ? Threads::Samples : Threads::Pixels; }
+
+void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Threads threads) {
   const U pass = lists ? c.template_index : opaque_passes.at(c.template_index);
   switch (pass) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
@@ -607,11 +654,18 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
         if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
         e->dispatch(c.pipelines[lists ? U(ListedResolve) : 3u], &push, sizeof push,
-                    8 * std::min(count, abi::kTilesPerRow), (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
+                    (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
+                    (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         e->end();
         return;
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
+      if (threads == Threads::Pixels && !limited) {
+        x1 = std::min(8 * x1, c.width), x0 *= 8;
+        push.width = x1 | y1 << 16;
+        x1 = x0 + (x1 - x0 + abi::kPixelsSide - 1) / abi::kPixelsSide;
+        y1 = y0 + (y1 - y0 + abi::kPixelsSide - 1) / abi::kPixelsSide;
+      }
       const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
                   std::min(x1 - x0, limit), std::min(y1 - y0, limit));
@@ -640,50 +694,110 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
     e->end();
     return;
   }
-  auto emit = [&](Pipeline pipeline, U vertices) {
-    e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
-    if (counts) {
-      ++counts->view_draws;
-      counts->view_triangles += vertices / 3;
-    }
-  };
-  // Each surface's use: the plan declared one per distinct product, in the list's order.
-  const auto& list = c.nodes.front()->inputs.at(kSurfacePort);
-  std::vector<U> use(list.size());
-  for (U i = 0, next = build ? kBuildUses : kOpaqueUses; i < list.size(); ++i) {
-    U same = 0;
-    while (list[same].node != list[i].node) ++same;
-    use[i] = same == i ? next++ : use[same];
-  }
-  const U k = c.nodes.front()->params[2].u;
-  for (U draw : build ? v.translucent : v.opaque) {
-    push.draw = draw;
-    push.double_sided = v.double_sided[draw];
-    if (const auto* s = v.surface(draw)) {
-      const auto streams = addr(use[std::size_t(s - v.surfaces.data())]);
-      const U step = std::min(k, s->layout.steps - 1);
-      push.vertices = streams + s->layout.draw_offset(step);
-      push.indices = streams + s->layout.index_offset(step);
-    } else {
-      const auto& mesh = f.mesh(draw);
-      const auto pin = mesh.entry->pin(c);
-      if (!pin.ok()) return;
-      push.vertices = pin.address;
-      push.indices = pin.address + mesh.index_offset;
-    }
-    emit(build ? BuildMesh : OpaqueMesh, f.index_count(draw));
-  }
+  if (!draw_meshes(c, *e, c.pipelines[build ? BuildMesh : OpaqueMesh], push, f, build ? v.translucent : v.opaque,
+                   build ? kBuildUses : kOpaqueUses)) return;
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
     push.draw = 0;
-    emit(BuildCards, U(v.glyphs.size() * 6));
+    e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
+    count_draw(U(v.glyphs.size() * 6));
   }
   e->end();
 }
 
 }  // namespace
+
+namespace raster_step {
+
+std::vector<SlotTemplate> slots() {
+  using enum gpu::SlotKind;
+  using enum gpu::Memory;
+  // Ordinary memory for the depth on Apple too, though nothing stores it: a tile GPU whose geometry outgrows its
+  // buffer ends the pass part-way and loads the targets again, which a memoryless one cannot do (the command fails).
+  return {{"step", Bytes, Stream}, {"draws", Bytes, Stream},
+          {"color", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
+          {"depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}};
+}
+
+PassTemplate pass(gpu::DeviceClass c, const NodeShape& view) {
+  constexpr U vf = gpu::kStageVertex | gpu::kStageFragment;
+  PassTemplate p{"opaque", Render, 0, Axis::None,
+                 {{SlotRef::own(0), Read, vf}, {SlotRef::own(1), Read, vf},
+                  {SlotRef::own(kColor), Write, gpu::kStageColorTarget}, {SlotRef::own(3), Write, gpu::kStageDepthTarget}}, {}, {}};
+  p.cost = raster_cost(c == gpu::DeviceClass::AppleTile, "opaque");
+  use_surfaces(p, view);
+  return p;
+}
+
+gpu::RenderPipelineDesc pipeline(std::string label) {
+  gpu::RenderPipelineDesc p;
+  p.module = shaders::view_opaque();
+  p.vertex = "vsMesh";
+  p.fragment = "fsOpaque";
+  p.label = std::move(label);
+  p.samples = 4;
+  p.depth = gpu::Format::Depth32Float;
+  p.depthCompare = gpu::CompareOp::GreaterEqual;
+  p.depthWrite = true;
+  p.colors = {{gpu::Format::RGBA16Float}};
+  return p;
+}
+
+bool fits(const FitContext& c) {
+  const FrameData* data;
+  try {
+    data = &frame(c.frame);
+  } catch (const std::invalid_argument&) {
+    // The general member diagnoses bad input if this is not a cache hit.
+    return c.within("missing or mismatched view", 1, 0);
+  }
+  // These are exactly the two draw ranges of Build, common to all steps.
+  const auto& v = data->view3d;
+  return c.within("translucent draws and card glyphs", v.translucent.size() + v.glyphs.size(), 0);
+}
+
+std::vector<Count> counts(const void* context, U width, U height) {
+  const auto& f = frame(context);
+  return {{"pixels", Bytes(width) * height, width}, {"opaque", triangles(f, f.view3d.opaque), std::nullopt}};
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  try {
+    const auto& f = frame(c.frame);
+    s.error = mismatch(c, f);
+    s.slots = {sizeof(StepUniforms), f.view3d.record_count * sizeof(DrawRecord), 0, 0};
+  } catch (const std::invalid_argument& error) {
+    s.error = error.what();
+  }
+  return s;
+}
+
+void upload(const CpuContext& c) {
+  const auto& v = frame(c.frame).view3d;
+  const U k = c.nodes.front()->params[2].u;
+  std::memcpy(c.stream[0].data(), &v.steps[k], sizeof(StepUniforms));
+  const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
+  if (!records.empty()) std::memcpy(c.stream[1].data(), records.data(), records.size());
+  if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof(StepUniforms) + records.size();
+}
+
+void record(RecordContext& c, gpu::Pipeline* pipeline) {
+  const auto& f = frame(c.frame);
+  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  std::ranges::copy(std::span(f.view3d.steps[c.nodes.front()->params[2].u].background).first(3), targets[0].clear);
+  auto* e = c.list.render(c.pass, targets, {});
+  if (!e) return;
+  if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
+  abi::Raster push{};
+  push.step = e->address(c.uses[0][0]);
+  push.draws = e->address(c.uses[1][0]);
+  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses)) e->end();
+}
+
+}  // namespace raster_step
 
 static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort) {
   if (sort == TailSort::Parallel) return {shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
@@ -722,16 +836,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
   }
-  gpu::RenderPipelineDesc p;
-  p.module = x.modules[0];
-  p.vertex = "vsMesh";
-  p.fragment = "fsOpaque";
-  p.label = "view3d.opaque";
-  p.samples = 4;
-  p.depth = gpu::Format::Depth32Float;
-  p.depthCompare = gpu::CompareOp::GreaterEqual;
-  p.depthWrite = true;
-  p.colors = {{gpu::Format::RGBA16Float}, {gpu::Format::R32Uint}};
+  auto p = raster_step::pipeline("view3d.opaque");
+  p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
   p.colors.clear();
   p.depthCompare = gpu::CompareOp::Always;
@@ -764,7 +870,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     };
     exec.sizes = [metal, lists, tiles](const SizeContext& c) { return sizes(c, metal, lists, tiles); };
     exec.cpu = [lists, tiles](const CpuContext& c) { prepare_step(c, lists, tiles); };
-    exec.record = [requested, lists, tiles](RecordContext& c) { record(c, requested, lists, tiles); };
+    const auto threads = lists ? Threads::Samples : opaque_threads(metal);
+    exec.record = [requested, lists, tiles, threads](RecordContext& c) { record(c, requested, lists, tiles, threads); };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
         return judge_pools(requested, metal, words);
@@ -777,9 +884,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       const auto resolve = shaders::view_opaque_resolve();
       exec.modules = {x.modules[0], resolve};
       exec.pipelines = {x.pipelines[OpaqueMesh],
-          gpu::ComputePipelineDesc{resolve, "csResolve", "view3d.resolve.opaque"},
+          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, "csLimited", "view3d.resolve.opaque.limited"},
-          gpu::ComputePipelineDesc{resolve, "csTiles", "view3d.resolve.opaque.tiles"}};
+          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}};
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };

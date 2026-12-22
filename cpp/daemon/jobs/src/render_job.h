@@ -54,7 +54,8 @@ bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
 void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
-void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg);
+std::string overlay_name(const W::RenderSettings* s);  // empty: today's 2D function
+void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);

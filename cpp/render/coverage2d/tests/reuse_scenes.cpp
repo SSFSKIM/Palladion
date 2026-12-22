@@ -10,7 +10,10 @@
 //          the time of the first
 //   choice what the group's choice between its members goes by (node.h): a
 //          line a frame, "frame points records_ns front_ns count_ns
-//          describe_ns", in order
+//          describe_ns rows_from_tiles_ns rows_from_draws_ns", in order
+//   reopen the front passes' input of the scene's fullest frame after an edit:
+//          with nothing kept, and in the package opened again beside what
+//          the frame ten before it left
 // The two before it also hold the node's streams of each frame to a plain walk of
 // its records.
 // The time is a thread's own CPU time, for direction and not as a result.
@@ -50,6 +53,43 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   ir::Diagnostics diag;
   const auto opened = scene::OpenedScene::open_file(file, diag);
   require(opened != nullptr, "cannot open the package");
+  if (mode == "reopen") {
+    const auto again = scene::OpenedScene::open_file(file, diag);
+    require(again != nullptr, "cannot open the package");
+    const auto lay_out = [&](const std::shared_ptr<const scene::OpenedScene>& in, int64_t frame, OutlineStore& outlines, bin::PathStore& paths) {
+      scene::Worker worker(in);
+      const auto f = worker.describe(frame, 1, diag);
+      require(f && !diag.has_errors(), "cannot describe a frame");
+      const CpuResources resources = [&](const ir::Hash& hash) { return in->evaluator().resource(hash).value(); };
+      const auto start = cpu_ns();
+      const auto u = bin::build(*f, 0, w, h, outlines, resources, .05f, &paths);
+      std::vector<uint32_t> words(size_t(u.path_words) + 1);
+      write_paths(u, std::as_writable_bytes(std::span(words)));
+      return std::pair{cpu_ns() - start, words};
+    };
+    int64_t fullest = 0;
+    uint64_t most = 0;
+    scene::Worker worker(opened);
+    for (int64_t i = 0; i < opened->duration(); i += 10) {
+      const auto f = worker.describe(i, 1, diag);
+      const auto points = bin::drawn_points(*f, 0, [&](const ir::Hash& hash) { return opened->evaluator().resource(hash).value(); });
+      if (points > most) most = points, fullest = i;
+    }
+    std::vector<uint64_t> fresh, warm;
+    for (int k = 0; k < 9; ++k) {
+      OutlineStore none, outlines;
+      bin::PathStore empty, paths;
+      const auto a = lay_out(again, fullest, none, empty);
+      lay_out(opened, std::max<int64_t>(fullest - 10, 0), outlines, paths);
+      const auto b = lay_out(again, fullest, outlines, paths);
+      require(a.second == b.second, "what was kept changed the input");
+      fresh.push_back(a.first), warm.push_back(b.first);
+    }
+    std::ranges::sort(fresh), std::ranges::sort(warm);
+    std::cout << "scene=" << file << " mode=reopen height=" << h << " frame=" << fullest << " points=" << most
+              << " fresh_ns=" << fresh[4] << " kept_ns=" << warm[4] << '\n';
+    return;
+  }
   std::vector<int64_t> changed;
   {
     scene::Worker worker(opened);
@@ -179,10 +219,10 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc >= 5, "usage: copy|evict|check|front|choice HEIGHT WORKERS PACKAGE...");
+  require(argc >= 5, "usage: copy|evict|check|front|choice|reopen HEIGHT WORKERS PACKAGE...");
   const std::string mode = argv[1];
   const int h = std::atoi(argv[2]), workers = std::atoi(argv[3]);
-  require((mode == "copy" || mode == "evict" || mode == "check" || mode == "front" || mode == "choice") && h > 0 && workers > 0, "a mode, a positive height and worker count");
+  require((mode == "copy" || mode == "evict" || mode == "check" || mode == "front" || mode == "choice" || mode == "reopen") && h > 0 && workers > 0, "a mode, a positive height and worker count");
   for (int i = 4; i < argc; ++i) measure(argv[i], mode, h * 16 / 9, h, workers);
 } catch (const std::exception& e) {
   std::cerr << "n5-reuse: " << e.what() << '\n';

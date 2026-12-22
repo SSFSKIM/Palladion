@@ -850,8 +850,9 @@ struct Executable {
   /// between them (a separable pair inside one node, say) keeps that halo inside the node, or does not declare itself
   /// regional.
   bool regional = false;
-  /// Every shader module its passes use; a fused form, and every member of each group it replaces, must carry the
-  /// layer's noContract mark (fusion's fourth condition, checked when the fused form is registered).
+  /// Every shader module its passes use. A fused form's, and those of every member a link may stand for (the one it
+  /// names, or any of the group), must carry the layer's noContract mark (fusion's fourth condition, checked when the
+  /// form is registered), but for one that both run: see FusedForm.
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
   /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). They are made
   /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
@@ -889,11 +890,21 @@ struct ChainLink {
   std::string member = {};
   bool operator==(const ChainLink&) const = default;
 };
+/// A fused form's bits are the chain's, because no module on either side contracts (the noContract mark). A module
+/// without the mark is admitted where the form and the member a link names both run it: the same code, compared by its
+/// content and never by its name, from the same entry points. That work is not fused, only its product is read by
+/// another kernel. A driver may still compile it otherwise for other render state around it (a target less), and
+/// Vulkan promises no equal positions across pipelines but for outputs marked Invariant: so the claim rests on the
+/// form's byte test against the chain, which a gate job runs on each driver.
 struct FusedForm {
   std::string id;
   std::vector<ChainLink> chain;  // two or more
   std::vector<gpu::DeviceClass> classes;
   bool ids = false;  // writes the ids port of each link that has one, when it is demanded
+  /// Matches only where the ids of no link are demanded. For a form without `ids` whose first links do much of a frame's
+  /// work: their ids would be made beside it by running that work again (instance.h), where the chain does it once.
+  /// Not with `ids`.
+  bool without_ids = false;
   Executable exec;
   /// Nonzero: an ordered reduction, not a chain. Two declarations (producer, consumer);
   /// the port is the consumer's same-frame list. Only this exact arity (>=2) matches.
@@ -905,6 +916,7 @@ struct FusedForm {
 
 class RegistrySnapshot;      // registry.h
 struct Implementation;       // registry.h
+struct ResolvedPreset;       // preset.h
 
 /// The pipelines of a device's implementations: an immutable value, made by an Owner before the frames that use it
 /// (the layer's threading model: Recording creates and frees nothing, so a kind's pipelines are made when its
@@ -926,8 +938,17 @@ class Pipelines {
   /// of its own. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
   /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
   /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
+  /// `threads`, the caller's among them, create the pipelines side by side: a driver that has none of them cached can
+  /// take a good part of a second over each. Where the host has no more threads to give, fewer make them all. The set is
+  /// the one a single thread makes. A refusal still names the first in the registry's order; once it is seen no more are
+  /// started, but those under way are finished, so the device may have counted more than one incident. What a creation
+  /// throws comes out of this call.
+  /// `preset`, resolved against this registry: only what it can choose, the members of its groups and the fused forms of
+  /// them. An instance of another preset may then lack a set's pipelines, and is refused by name. So is, by this call, a
+  /// preset resolved for another device class.
   static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
-                                               const Pipelines* base = nullptr, std::string* error = nullptr);
+                                               const Pipelines* base = nullptr, std::string* error = nullptr,
+                                               std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
   /// An implementation's pipelines in its declared order, or null when the set does not hold it, by name: the set's
   /// own entry for the kind and id. A fused form is named by kind "" and its id.
   const std::vector<gpu::Pipeline*>* of(std::string_view kind, std::string_view id) const;

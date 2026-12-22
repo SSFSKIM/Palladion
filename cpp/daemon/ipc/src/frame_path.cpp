@@ -6,6 +6,11 @@
 
 namespace palladion::daemon::ipc {
 
+std::string overlay_from_env() {
+  const char* v = std::getenv(kOverlayVar);
+  return v ? v : "";
+}
+
 FramePath frame_path_from_env() {
   const char* v = std::getenv(kFramePathVar);
   const std::string_view text = v ? v : "";

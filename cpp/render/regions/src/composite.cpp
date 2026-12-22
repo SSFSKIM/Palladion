@@ -144,14 +144,15 @@ constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
 constexpr U kStepComponents[] = {0, 1, 2, 4};
 
 // A step's overlay, by component: a use of all of them would bind a tiled overlay's two slots as one split product.
-void overlay_uses(std::vector<UseTemplate>& to, const NodeShape& node, U element) {
-  to.push_back({SlotRef::input(1, element, OverlayPixels), gpu::Access::Read, gpu::kStageCompute});
+void overlay_uses(std::vector<UseTemplate>& to, const NodeShape& node, U element, U link = 0) {
+  to.push_back({SlotRef::input(1, element, OverlayPixels, Port::Main, link), gpu::Access::Read, gpu::kStageCompute});
   const auto& port = node.inputs[1];
   if (element < port.size() && port[element].form == kOverlayTiled)
-    to.push_back({SlotRef::input(1, element, OverlayTiles), gpu::Access::Read, gpu::kStageCompute});
+    to.push_back({SlotRef::input(1, element, OverlayTiles, Port::Main, link), gpu::Access::Read, gpu::kStageCompute});
 }
 bool reads_tiles(const UseTemplate& use) {
-  return use.slot.space == SlotRef::Space::Input && use.slot.link == 0 && use.slot.index == 1 &&
+  // Of any link: a form with links before the composite has none whose second port has such a component.
+  return use.slot.space == SlotRef::Space::Input && use.slot.index == 1 &&
          use.slot.component == OverlayTiles && use.slot.product == Port::Main;
 }
 // Whether the pass's overlay whose pixels are use `pixels` is tiled. Its tiles are the next use.
@@ -509,6 +510,13 @@ std::vector<UseTemplate> uses(U slot, const NodeShape& composite) {
   return out;
 }
 
+std::vector<UseTemplate> raster_uses(U slot, SlotRef raster, const NodeShape& composite, U link) {
+  std::vector<UseTemplate> out{{SlotRef::own(slot), gpu::Access::Read, gpu::kStageCompute},
+                               {raster, gpu::Access::Read, gpu::kStageCompute}};
+  overlay_uses(out, composite, 0, link);
+  return out;
+}
+
 Sizes sizes(const SizeContext& c) {
   const auto* frame = static_cast<const CompositeFrame*>(c.frame);
   Sizes s;
@@ -536,6 +544,21 @@ Inputs inputs(const RecordContext& c, const gpu::PassEncoder& e) {
     p.samples = e.address(c.uses[Store][0]);
     p.records = store_records(c, Store);
   }
+  if (!c.uses[Overlay].empty()) {
+    const auto ink = overlay_address(c, e, Overlay);
+    p.flags |= HasOverlay;
+    p.overlay = ink.pixels;
+    p.overlay_tiles = ink.tiles;
+  }
+  return p;
+}
+
+Inputs raster_inputs(const RecordContext& c, const gpu::PassEncoder& e) {
+  enum : U { Tables, Raster, Overlay };
+  Inputs p;
+  p.tables = e.address(c.uses[Tables][0]);
+  p.flags = static_cast<const CompositeFrame*>(c.frame)->view() << kViewShift | HasView;
+  p.ow = e.handle(c.uses[Raster][0]);
   if (!c.uses[Overlay].empty()) {
     const auto ink = overlay_address(c, e, Overlay);
     p.flags |= HasOverlay;
