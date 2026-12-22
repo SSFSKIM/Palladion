@@ -180,8 +180,9 @@ struct Slot {
     // Its place in each of the encoder's sessions, from its first picture there on.
     struct Place {
         NV_ENC_REGISTERED_PTR registered = nullptr;
+        // While a picture of it is with the session:
         NV_ENC_OUTPUT_PTR bitstream = nullptr;
-        NV_ENC_INPUT_PTR mapped = nullptr;  // while a picture of it is with the session
+        NV_ENC_INPUT_PTR mapped = nullptr;
     };
     std::vector<Place> places;
     // Its bitstream or its input did not come back: the encoder may still read it, so nothing writes it again. The
@@ -198,6 +199,8 @@ struct Session {
     NV_ENC_INITIALIZE_PARAMS init{};  // names config, so a Session stays where it is
     std::vector<uint8_t> sets;        // the parameter sets it states
     bool used = false;                // since it was opened or reset
+    std::vector<NV_ENC_OUTPUT_PTR> buffers;  // for bitstreams, every one; the committer's own
+    std::vector<NV_ENC_OUTPUT_PTR> free;     // of them, those no picture has; under the encoder's buffersM_
 };
 
 // The strips of a picture this high, from the top down: eight of whole rows of 32, the taller ones first and the last one
@@ -231,8 +234,8 @@ public:
                 for (Slot& s : slots) {
                     if (s.places[i].mapped) fl_.nvEncUnmapInputResource(enc, s.places[i].mapped);
                     if (s.places[i].registered) fl_.nvEncUnregisterResource(enc, s.places[i].registered);
-                    if (s.places[i].bitstream) fl_.nvEncDestroyBitstreamBuffer(enc, s.places[i].bitstream);
                 }
+                for (NV_ENC_OUTPUT_PTR b : sessions_[i].buffers) fl_.nvEncDestroyBitstreamBuffer(enc, b);
                 fl_.nvEncDestroyEncoder(enc);
             }
             for (Slot& s : slots) {
@@ -367,7 +370,7 @@ public:
         return first;
     }
 
-    uint64_t slotsNs = 0;     // the committer's own: opening the slots, over the encoder's life
+    uint64_t slotsNs = 0;     // the committer's own: opening the slots and making buffers, over the encoder's life
     std::vector<Slot> slots;  // their number and surfaces are fixed from open()
     // Read only after opened():
     uint32_t interval = 0;  // frames between key frames
@@ -384,14 +387,18 @@ public:
 
 private:
     std::string submit(Session& e, Slot& s, Slot::Place& at, uint64_t frame, bool key) {
-        if (!at.bitstream) {  // its first picture there
+        if (!at.registered) {  // its first picture there
             const auto t = Clock::now();
             if (std::string why = openPlace(e, s, at); !why.empty()) return why;
             slotsNs += since(t);
         }
+        if (std::string why = takeBuffer(e, at); !why.empty()) return why;
         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
         m.registeredResource = at.registered;
-        if (std::string why = nv(e, "nvEncMapInputResource", fl_.nvEncMapInputResource(e.enc, &m)); !why.empty()) return why;
+        if (std::string why = nv(e, "nvEncMapInputResource", fl_.nvEncMapInputResource(e.enc, &m)); !why.empty()) {
+            giveBuffer(e, at);
+            return why;
+        }
         at.mapped = m.mappedResource;
         NV_ENC_PIC_PARAMS p{NV_ENC_PIC_PARAMS_VER};
         p.inputBuffer = m.mappedResource;
@@ -406,7 +413,10 @@ private:
         if (e.strip) p.codecPicParams.hevcPicParams.constrainedFrame = 1;
         e.used = true;
         std::string why = nv(e, "nvEncEncodePicture", fl_.nvEncEncodePicture(e.enc, &p));
-        if (!why.empty()) unmap(e, s, at);
+        if (!why.empty()) {
+            unmap(e, s, at);
+            giveBuffer(e, at);
+        }
         return why;
     }
     std::string collect(Session& e, Slot& s, Slot::Place& at, std::vector<uint8_t>& out) {
@@ -420,8 +430,33 @@ private:
         const auto* p = static_cast<const uint8_t*>(b.bitstreamBufferPtr);
         out.assign(p, p + b.bitstreamSizeInBytes);
         why = nv(e, "nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(e.enc, at.bitstream));
+        if (why.empty()) giveBuffer(e, at);
         const std::string freed = unmap(e, s, at);
         return why.empty() ? freed : why;
+    }
+    // A picture's bitstream buffer: one that an earlier picture is done with, or a new one. Making one takes the driver
+    // most of a millisecond, longer than a picture at 1080p, so a stream makes as many as pictures wait at once and not
+    // one for each surface.
+    std::string takeBuffer(Session& e, Slot::Place& at) {
+        {
+            std::lock_guard l(buffersM_);
+            if (!e.free.empty()) {
+                at.bitstream = e.free.back();
+                e.free.pop_back();
+                return {};
+            }
+        }
+        const auto t = Clock::now();
+        NV_ENC_CREATE_BITSTREAM_BUFFER b{NV_ENC_CREATE_BITSTREAM_BUFFER_VER};
+        std::string why = nv(e, "nvEncCreateBitstreamBuffer", fl_.nvEncCreateBitstreamBuffer(e.enc, &b));
+        slotsNs += since(t);
+        if (!why.empty()) return why;
+        e.buffers.push_back(at.bitstream = b.bitstreamBuffer);
+        return {};
+    }
+    void giveBuffer(Session& e, Slot::Place& at) {
+        std::lock_guard l(buffersM_);
+        e.free.push_back(std::exchange(at.bitstream, nullptr));
     }
     std::string unmap(Session& e, Slot& s, Slot::Place& at) {
         if (!at.mapped) return {};
@@ -580,7 +615,7 @@ private:
         return {};
     }
 
-    // A surface's place in a session, and its bitstream buffer: at its first picture there, since one thread submits.
+    // A surface's place in a session: at its first picture there, since one thread submits.
     std::string openPlace(Session& e, Slot& s, Slot::Place& at) {
         if (std::string why = import(s); !why.empty()) return why;
         const uint32_t pitch = render::loop::surface_pitch(o_.format.width);
@@ -596,10 +631,6 @@ private:
         r.bufferUsage = NV_ENC_INPUT_IMAGE;
         if (std::string why = nv(e, "nvEncRegisterResource", fl_.nvEncRegisterResource(e.enc, &r)); !why.empty()) return why;
         at.registered = r.registeredResource;
-        NV_ENC_CREATE_BITSTREAM_BUFFER bb{NV_ENC_CREATE_BITSTREAM_BUFFER_VER};
-        if (std::string why = nv(e, "nvEncCreateBitstreamBuffer", fl_.nvEncCreateBitstreamBuffer(e.enc, &bb)); !why.empty())
-            return why;
-        at.bitstream = bb.bitstreamBuffer;
         return {};
     }
 
@@ -618,6 +649,7 @@ private:
     bool stripsOpen_ = false;     // the strips' opening thread is done, well or not
     std::string stripsFailure_;
     uint64_t stripsNs_ = 0;
+    std::mutex buffersM_;
     std::mutex importM_;
     std::condition_variable imported_;
     std::atomic<bool> leaving_ = false;
@@ -755,7 +787,7 @@ private:
     // The committer's own, with every picture in order: gives one to the encoder. Whatever becomes of it, its surface
     // comes back with the last picture of its commit.
     void encode(Queued q, bool key, bool strips, uint32_t changed) {
-        // The slot has one bitstream buffer; and a surface must not go back while the encoder reads it.
+        // A slot has one picture with the encoder at a time; and a surface must not go back while the encoder reads it.
         bool ok = q.again ? collected() : true;
         if (!q.again) {
             std::lock_guard l(m_);

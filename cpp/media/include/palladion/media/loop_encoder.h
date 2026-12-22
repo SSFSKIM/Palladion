@@ -6,7 +6,7 @@
 //                 A process that will encode makes one beside its device and keeps it; an encoder without one makes its own.
 //   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time. Only the ring is
 //                 there when createLoopEncoder returns: the session opens on a thread of its own, beside the job's first
-//                 frames, and the first commit waits for it.
+//                 frames, and the first commit waits for it. Another thread imports the surfaces into CUDA meanwhile.
 //   its sink      one job's stream into one file, made with createLoopEncoderSink.
 //
 // Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface, on Vulkan
@@ -102,7 +102,7 @@ struct LoopEncoderStats {
     uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
-    uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder at its first picture
+    uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder and making bitstream buffers
     uint64_t waitNs = 0;          // the collecting thread, waiting for the encoder
     uint64_t writeNs = 0;         // the collecting thread, writing to the file (the muxer's back-pressure included)
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
