@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <vector>
 
 #include "palladion/graph/today.h"
@@ -16,7 +17,8 @@
 namespace palladion::render::source {
 
 enum class ViewBounds { Whole, Swept };
-// Runs: neighbours the scene proves equal are one position, drawn once.
+// Runs: neighbours the scene proves equal, or whose keys are equal where the
+// caller has them, are one position, drawn once.
 // Frames: each frame is a position of its own (what a run is checked against).
 enum class Positions { Runs, Frames };
 
@@ -38,13 +40,19 @@ class SceneWorkers final {
 // Supply the same frozen registry and resolved preset as the EngineJob.
 // The store must serve all mesh requests synchronously. It owns their
 // budget charges; no RangeNeed is emitted for an already resident range.
+// `keys`: one for each of `frames`, equal only where the pictures are, such as
+// the descriptions' digests. They join more than the scene can prove: one that
+// reads its clock could change at any frame. No key says which entity a pixel
+// shows, since two like objects may trade places, so with entity ids asked for
+// only the scene's proof joins.
 class PackageSource final : public loop::JobSource {
  public:
   PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                 std::shared_ptr<const graph::RegistrySnapshot> registry,
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
-                ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs);
+                ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
+                std::span<const ir::Hash> keys = {});
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;

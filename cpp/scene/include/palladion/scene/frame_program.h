@@ -70,6 +70,7 @@ struct OpenStages {
   double resident_ms = 0;  // the resident evaluation (Impl::evaluate at the first instant)
   double records_ms = 0;   // the paint order, which records are resident, and their scene maps (the records
                            // themselves are realized at first use)
+  double presence_ms = 0;  // what each frame needs (N1's presence row), the walk's part counted in records_ms
 };
 
 /// What an opened scene holds, counted.
@@ -104,6 +105,12 @@ struct OpenCounts {
   /// An Opacity or Visible step can vary on the view group or above (the nodes under it then own
   /// a paint step that varies: D19's "not gained", counted for a later ruling).
   bool group_opacity_varies = false;
+  /// N1's presence row: whether a frame runs and walks only what something present at it needs, and
+  /// when not, why; the epochs (runs of frames that need the same steps) and their stretches of steps;
+  /// and the walk's epochs and stretches of items.
+  bool presence = false;
+  std::string presence_off;
+  std::uint32_t presence_epochs = 0, presence_ranges = 0, walk_epochs = 0, walk_ranges = 0;
 };
 /// The reason's name as `pld-scene cost` prints it.
 const char* carry_name(OpenCounts::Carry c);
