@@ -52,6 +52,9 @@ class Item {
     text(f.id).text(f.rounding).u8(f.surface).u32(std::uint32_t(f.components.size()));
     for (const Component& c : f.components)
       text(c.name).u8(std::uint8_t(c.kind)).u32(std::uint32_t(c.format)).u32(c.usage).u32(c.record_bytes).u8(std::uint8_t(c.memory));
+    // What defines a component, only where one does, after everything else, so that a form with none keeps its item.
+    for (std::size_t k = 0; k < f.components.size(); ++k)
+      if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
     return *this;
   }
   Item& raster(const Raster& r) {
@@ -135,6 +138,12 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   if (!form_known(*this, i.forms.main) || !form_known(*this, i.forms.ids))
     return fail(error, who + " writes a form that is not registered");
   if (!i.forms.ids.empty() && !k.ids) return fail(error, who + " names an ids form, and the kind has no ids port");
+  if (const Form* ids = form(i.forms.ids))
+    for (const Component& c : ids->components)
+      if (!c.defined_by.empty())
+        return fail(error, who + " writes its ids in form '" + ids->id + "', whose component '" + c.name +
+                               "' is defined only where '" + c.defined_by +
+                               "' says so (Component::defined_by): the lowering checks no reader of ids for that");
   if (!i.forms.inputs.empty() && i.forms.inputs.size() != k.inputs.size())
     return fail(error, who + " names forms for " + std::to_string(i.forms.inputs.size()) + " input ports of " +
                            std::to_string(k.inputs.size()));
@@ -231,6 +240,19 @@ bool Registry::add_form(Form f, std::string* error) {
       return fail(error, "form '" + f.id + "': byte component '" + c.name + "' in stream memory, which only the CPU writes");
     if (f.surface && c.kind != gpu::SlotKind::Texture)
       return fail(error, "form '" + f.id + "': a surface's component '" + c.name + "' is no texture plane");
+    if (c.defined_by.empty()) continue;
+    const std::string where = "form '" + f.id + "': component '" + c.name + "' is defined by '" + c.defined_by + "', ";
+    const auto named = [&](const Component& x) { return x.name == c.defined_by; };
+    const auto by = std::find_if(f.components.begin(), f.components.end(), named);
+    if (by == f.components.end()) return fail(error, where + "which is no component of the form");
+    if (std::count_if(f.components.begin(), f.components.end(), named) > 1)
+      return fail(error, where + "a name several components of the form have");
+    if (&*by == &c) return fail(error, where + "itself");
+    if (!by->defined_by.empty())
+      return fail(error, where + "which is itself defined by '" + by->defined_by + "': what defines another is written whole");
+    if (f.surface) return fail(error, where + "and an encoder reads a surface whole");
+    if (c.memory == gpu::Memory::Readback)
+      return fail(error, where + "and the CPU reads Readback memory whole");
   }
   extend(Item(4).form(f).b);
   std::string id = f.id;
