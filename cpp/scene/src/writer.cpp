@@ -1620,6 +1620,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   for (const OpenedScene::Impl::WalkRange& present : o_.movers_at(walk_epoch))
     for (std::uint32_t m = present.begin; m < present.end; ++m) {
       const OpenedScene::Impl::Mover& mv = o_.movers[m];
+      if (!o_.varies->present_at(mv.node, ctx_.frame)) continue;  // what the epochs leave in (their cap)
       // Placed when its rank's step ran (D6's settled steps): where the mover is present.
       Clock::Placed& pl = clock.movers[m];
       if (pl.dirty) {
@@ -1965,6 +1966,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
   for (const OpenedScene::Impl::WalkRange& present : o_.movers_at(walk_epoch))
     for (std::uint32_t m = present.begin; m < present.end; ++m) {
       const OpenedScene::Impl::Mover& mv = o_.movers[m];
+      if (!o_.varies->present_at(mv.node, ctx_.frame)) continue;  // what the epochs leave in (their cap)
       // Placed when its rank's step ran (D6's settled steps): where the mover is present.
       Clock::Placed& pl = clock.movers[m];
       if (pl.dirty) {

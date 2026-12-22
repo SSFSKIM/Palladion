@@ -137,6 +137,26 @@ TEST(ScenePresence, AReadOfANodeOffScreenRunsItsSourceWhileItsReaderIsPresent) {
   EXPECT_EQ(runs[5].length, 5);
 }
 
+/// A Visible that reads what its source's step makes of its value besides evaluating it: a rotation, which the step
+/// normalizes. Its expression's w is 2, its normalized w at most 1, so a square shown where w < 1.5 is shown at every
+/// instant; it is not taken as hidden on the expression's own enclosure.
+TEST(ScenePresence, AVisibleReadingARotationIsNotEnclosedOnItsExpression) {
+  Package s;
+  Spans span{s, {}};
+  const auto turning = square(s, 0, 0, 0);
+  const E zero = s.b.constant(0.0);
+  s.base(turning, P::Rotation, expr({zero.id, zero.id, (2.0 * sin(s.b.time() * 3.0)).id, s.b.constant(2.0).id}));
+  const auto shown_by = square(s, 0, 1, 0);
+  s.base(shown_by, P::Visible, expr({lt(read(s, turning, C::Property, 3, P::Rotation), s.b.constant(1.5)).id}));
+  span.finish(12);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  expect_same("visible-reading-a-rotation", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  for (std::int64_t f = 0; f < 12; ++f) EXPECT_TRUE(o->impl().varies->present_at(shown_by, f)) << "frame " << f;
+}
+
 /// Where what a step reads cannot be known at open (a read N1 has no rule for, OpenOptions::unknown_read), or every
 /// step is taken as varying, presence is off: every step is needed at every frame, as before it.
 TEST(ScenePresence, WhatCannotBeKnownAtOpenRunsEverything) {

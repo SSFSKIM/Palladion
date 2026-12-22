@@ -470,6 +470,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     };
     o.walk_epoch_first.assign(1, kMin);
     emit(kMin);
+    constexpr std::size_t kMostRanges = std::size_t(1) << 24;  // as Varies' stretches: one epoch beyond it
     for (std::size_t k = 0; k < events.size();) {
       const std::int64_t frame = events[k].frame;
       for (; k < events.size() && events[k].frame == frame; ++k)
@@ -478,6 +479,14 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
         else
           present.erase(events[k].item);
       emit(frame);
+      if (o.walk_ranges.size() + o.walk_movers.size() > kMostRanges) {  // every item and mover, asked of present()
+        o.walk_epoch_first.assign(1, kMin);
+        o.walk_ranges.assign(o.walk.empty() ? 0 : 1, Range{0, std::uint32_t(o.walk.size())});
+        o.walk_movers.assign(movers ? 1 : 0, Range{0, movers});
+        o.walk_epoch_at = {0, std::uint32_t(o.walk_ranges.size())};
+        o.walk_mover_at = {0, std::uint32_t(o.walk_movers.size())};
+        break;
+      }
     }
   }
   // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node

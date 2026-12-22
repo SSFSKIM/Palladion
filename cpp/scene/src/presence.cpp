@@ -97,10 +97,12 @@ Spans frames_of(const Spans& t, const eval::FrameGrid& grid) {
 }
 
 /// A Tween between two equal constants: from + (to - from) * r is `from` at every instant of its run (r is its linear
-/// progress there, finite; properties.cpp tween_value, any property but Rotation).
-bool constant_tween(const eval::ClipEval& c, std::uint32_t dims) {
-  if (c.kind != S::ClipContent::Tween || c.from_current || c.reads || c.rate || c.from.program || c.to.program)
+/// progress there, finite; properties.cpp tween_value, any property but Rotation, which it blends and normalizes).
+bool constant_tween(const eval::ClipEval& c, const eval::TrackEval& tr) {
+  if (tr.property == P::Rotation || c.kind != S::ClipContent::Tween || c.from_current || c.reads || c.rate ||
+      c.from.program || c.to.program)
     return false;
+  const std::uint32_t dims = tr.components;
   for (std::uint32_t j = 0; j < dims && j < c.from.values.size(); ++j)
     if (std::bit_cast<std::uint64_t>(c.from.values[j]) != std::bit_cast<std::uint64_t>(c.to.values[j])) return false;
   return true;
@@ -164,7 +166,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
     std::vector<std::pair<std::int64_t, std::int64_t>> runs;
     for (std::size_t c = 0; c < tr.clips.size(); ++c) {
       const eval::ClipEval& ce = tr.clips[c];
-      if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr.components))
+      if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr))
         runs.emplace_back(ce.start, ce.end);
     }
     std::sort(runs.begin(), runs.end());
@@ -211,8 +213,8 @@ void Varies::index_presence(const EvaluatedScene& resident) {
   // property whose step cannot vary reads its resident value; one that is a function of time alone, its value on the
   // piece (the pieces are cut at the clip bounds of every such property reached, and one that a clip which can change
   // it runs over is not known); one with no track whose base value reads or reads time, its program over the piece
-  // likewise; anything else (another channel, a tracked property that reads, a morph's style), every value and NaN.
-  // Hidden over a piece where 0 is all its Visible can be.
+  // likewise; anything else (another channel, a tracked property that reads, a rotation, a morph's style), every value
+  // and NaN. Hidden over a piece where 0 is all its Visible can be.
   if (!reading.empty()) {
     constexpr double kInf = std::numeric_limits<double>::infinity();
     const eval::Interval anything{-kInf, kInf, true, true};
@@ -227,11 +229,16 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       const eval::NodePrep& q = e_.nodes[re.node];
       const eval::ValueSource& base = q.base[std::size_t(re.property)];
       const std::int32_t t = q.track[std::size_t(re.property)];
+      // What the step makes of its source besides: a rotation normalized (scene.cpp run_step), a morph's style its
+      // bake's at its progress (base_value_of): neither is enclosed here.
+      const bool made = re.property == P::Rotation || (q.morph && eval::is_morph_style(re.property));
       if (st < 0 || !ever_flag_[std::size_t(st)])
         source[r] = Source::Constant;
+      else if (made)
+        continue;
       else if (e_.order[std::size_t(st)].reads.empty() && !base_time_[k] && !base.time && !base.reads && t >= 0)
         source[r] = Source::Pieces;
-      else if (t < 0 && base.program && !(q.morph && eval::is_morph_style(re.property)))
+      else if (t < 0 && base.program)
         source[r] = Source::Program;
     }
     auto step_reads = [&](std::uint32_t r) -> const std::vector<std::uint32_t>& {
@@ -249,7 +256,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         std::vector<std::pair<std::int64_t, std::int64_t>> runs;
         for (std::size_t c = 0; c < tr.clips.size(); ++c) {
           const eval::ClipEval& ce = tr.clips[c];
-          if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr.components))
+          if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr))
             runs.emplace_back(ce.start, ce.end);
         }
         std::sort(runs.begin(), runs.end());
