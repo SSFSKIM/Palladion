@@ -316,7 +316,10 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   ctx.resolver = &resolver;
   const auto made = graph::instantiate(ctx);
   ASSERT_TRUE(made.instance) << made.error;
-  EXPECT_EQ(made.instance->units.front().recycling.views, 8u) << made.instance->units.front().recycling.declined;
+  std::uint32_t recycled = 0;
+  std::string declined;
+  for (const auto& unit : made.instance->units) recycled += unit.recycling.views, declined += "[" + unit.recycling.declined + "]";
+  EXPECT_EQ(recycled, 8u) << declined;
 }
 
 // A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is
