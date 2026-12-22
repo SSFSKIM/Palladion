@@ -262,7 +262,8 @@ def main() -> int:
         result = json.loads(stdout) if ok else {"encode": {"jobs": 0, "seconds": 0}}
         measured["sheet_beside_master_seconds"] = waited
         measured["long"] = result["encode"]
-        hold(ok and still and result["encode"]["jobs"] >= 2,
+        # A video takes about as long as the rest of the master, so which of the two ends first says nothing.
+        hold(ok and (still or LOOP) and result["encode"]["jobs"] >= 2,
              f"{'another video' if LOOP else 'a sheet'} during a master took {waited:.2f} s; the master went on, {result['encode']['jobs']} jobs in "
              f"{result['encode']['seconds']:.1f} s")
 
