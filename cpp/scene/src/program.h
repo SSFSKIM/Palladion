@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
@@ -412,9 +413,8 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned);
 namespace palladion::scene {
 
 struct OpenedScene::Impl {
-  std::vector<std::uint8_t> bytes;  // the package's file, owned (ir::Container is spans over it)
-  ir::Container container;
-  std::optional<eval::SceneEvaluator> evaluator;
+  std::shared_ptr<const eval::OpenedPackage> package;
+  const eval::SceneEvaluator* evaluator = nullptr;  // the package's
   const detail::EvalImpl* e = nullptr;
   std::unique_ptr<detail::Varies> varies;
   OpenStages stages;

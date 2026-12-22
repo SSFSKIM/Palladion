@@ -37,6 +37,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "hang_report.h"
+#include "opened_packages.h"
 
 namespace palladion::daemon::jobs {
 
@@ -317,15 +318,14 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
       throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + why);
     }
     write_seconds = seconds_since(write_start);
-    ir::Diagnostics dd;
-    if (std::optional<ir::Container> c = ir::parse_container(built->file, ir::Verify::Structure, dd)) {
-      if (c->package()->frame_rate()) {
-        num = c->package()->frame_rate()->num();
-        den = c->package()->frame_rate()->den();
+    if (const auto opened = opened_packages().built(std::move(built->file))) {
+      const schema::ScenePackage& package = *opened->container().package();
+      if (package.frame_rate()) {
+        num = package.frame_rate()->num();
+        den = package.frame_rate()->den();
       }
-      if (const auto* b = c->package()->baked(); b && b->solved() && c->package()->composition() &&
-                                                 c->package()->composition()->timing()) {
-        const std::uint32_t root = c->package()->composition()->timing()->root();
+      if (const auto* b = package.baked(); b && b->solved() && package.composition() && package.composition()->timing()) {
+        const std::uint32_t root = package.composition()->timing()->root();
         if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
       }
     }
