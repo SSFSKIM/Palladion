@@ -13,13 +13,13 @@ from __future__ import annotations
 import math
 import numbers
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from palladion.animation.fading import FadeIn, FadeOut
 from palladion.ir import schema_fb as fb
 from palladion.mobject import VGroup, VMobject
-from palladion.mobject.vmobject import VectorizedPoint
 from palladion.morph.transform import Transform
 from palladion.rate import smooth
 from palladion.tex.matrix import KeyedGroup
@@ -50,17 +50,84 @@ def _ring() -> tuple[np.ndarray, np.ndarray]:
 CIRCLE, SQUARE = _ring()
 
 
+@dataclass(frozen=True, eq=False)
+class _Stand:
+    """Where the marks of one group are, a row a person: their middles (n, 3) and the (column, row) of
+    each; the spacing and the width they were laid out with, `fine` for squares; and `axes` (3, 2),
+    what has become of a unit to the right and of one up since, 1 and 1 unless the author turned them,
+    stretched them or made them larger."""
+
+    at: np.ndarray
+    cell: np.ndarray
+    spacing: float
+    width: float
+    fine: bool
+    axes: np.ndarray
+
+    def points(self) -> np.ndarray:
+        shape = self.width * (SQUARE if self.fine else CIRCLE) @ self.axes.T
+        return (self.at[:, None] + shape).reshape(-1, 3)
+
+    def read(self, member: "Marks") -> "_Stand":
+        """This one as `member` has it at this line, from the first mark's own points."""
+        p = member.points
+        at = (p[0::16] + p[8::16]) / 2
+        right, up = p[0] - at[0], p[4] - at[0]
+        if self.fine:  # corners
+            right, up = (right - up) / 2, (right + up) / 2
+        return replace(self, at=at, axes=np.column_stack([right, up]) * 2 / self.width)
+
+    def moved(self, way) -> "_Stand":
+        return replace(self, at=self.at + self.way(way))
+
+    def way(self, way) -> np.ndarray:
+        """A way in the block as it was laid out, in the scene."""
+        return self.axes @ np.asarray(way, float)
+
+    def sizes(self) -> tuple[float, float]:
+        """The least and the greatest that `axes` makes of a unit."""
+        least, most = np.linalg.svd(self.axes, compute_uv=False)[::-1]
+        return max(float(least), 1e-6), float(most)
+
+    def upright(self) -> np.ndarray:
+        """The marks in rows and columns, turned by the quarters nearest to how they stand."""
+        (a, b), (c, d) = self.axes[:2]
+        turned = np.diag(np.sign([a, d])) if abs(a) + abs(d) >= abs(b) + abs(c) else np.fliplr(np.diag(np.sign([b, c])))
+        return self.cell * (self.spacing, -self.spacing) @ turned.T
+
+
+@dataclass(frozen=True, eq=False)
+class _Picture:
+    """A crowd at rest: how those last gathered are laid out, `here` their leaves and `split` the
+    groups that are open, and where everyone stands who has not left."""
+
+    arrangement: layout.Arrangement
+    split: frozenset
+    here: tuple[int, ...]
+    stands: dict[int, _Stand]
+
+
+class _Score:
+    """The picture that is drawn, and the one that each action not yet played leaves."""
+
+    def __init__(self, picture: _Picture):
+        self.steps = [(None, picture)]
+
+    def drawn(self) -> _Picture:
+        played = [k for k, (action, _) in enumerate(self.steps) if hasattr(action, "_play_site")]
+        del self.steps[:max(played, default=0)]
+        self.steps[0] = None, self.steps[0][1]
+        return self.steps[0][1]
+
+
 class Marks(VMobject):
     """The marks of one group of a `Crowd`, as one path: discs, or, a few pixels wide, squares, which no
     one can tell and which cost a third."""
 
-    def __init__(self, centres, width: float, square: bool = False, **style):
+    def __init__(self, stand: _Stand, **style):
         super().__init__(fill_opacity=1, stroke_width=0, **style)
-        self.count = len(centres)
-        self._straight = square
-        points = np.zeros((16 * self.count, 3))
-        points[:, :2] = (np.asarray(centres)[:, None, :2] + width * (SQUARE if square else CIRCLE)).reshape(-1, 2)
-        self._set_points(points)
+        self.count = len(stand.at)
+        self._set_points(stand.points())
 
     def centres(self) -> np.ndarray:
         """The middle of each mark where it stands, (n, 3)."""
@@ -69,14 +136,29 @@ class Marks(VMobject):
 
     def _lower(self):
         verbs, points = super()._lower()
-        if not self._straight or len(verbs) != 5 * self.count:
+        p = self._pts
+        if p.dtype == object or len(p) != 16 * self.count or len(verbs) != 5 * self.count \
+                or np.abs(3 * p[1::4] - 2 * p[::4] - p[3::4]).max() > 1e-7:
             return verbs, points
-        ends = points.reshape(self.count, 13, 2)[:, ::3]
+        ends = points.reshape(self.count, 13, 2)[:, ::3]  # straight sides
         return np.tile(np.array([fb.PathVerb.MoveTo] + 4 * [fb.PathVerb.LineTo], dtype=np.uint8), self.count), \
             ends.reshape(-1)
 
     def __repr__(self) -> str:
         return f"<{self.count} marks>" if self.key is None else f"<{self.count} marks {self.key!r}>"
+
+
+class Nobody(VMobject):
+    """A group of a `Crowd` with nobody in it: a curve from a point to itself, which draws nothing and
+    which a label may go beside. (A `VectorizedPoint` has no geometry for the engine, which takes it to
+    be at the origin when the whole crowd is turned or made larger.)"""
+
+    def __init__(self, at, **style):
+        super().__init__(fill_opacity=0, stroke_width=0, **style)
+        self._set_points(np.tile(np.asarray(at, float), (4, 1)))
+
+    def __repr__(self) -> str:
+        return "<nobody>" if self.key is None else f"<nobody {self.key!r}>"
 
 
 # -- the counts ----------------------------------------------------------------------------
@@ -148,14 +230,18 @@ class Crowd(KeyedGroup):
     - `split()` sets the first level's groups apart, and `split("ill")` the parts of a group. The
       rectangle they were cut from stays where it is.
     - `gather(names, within=area)` moves the groups named into the area, side by side, at the size
-      that fits it, and the rest fades first. With `rest="stay"` it stays where it is, out of sight
+      that fits it, and the rest fades first. With `width=` and `height=` in place of an area they
+      stay about the middle of the crowd. With `rest="stay"` the rest stays where it is, out of sight
       only while others have to pass it. All marks leave and arrive together, whatever their number,
       and those of groups set apart before pass without touching. Gather again to go on:
       `gather("positive", "again", ...)`.
     - Both know where they end before they are played: `move.target["ill"]` is the group there, for a
       label placed in the same play.
 
-    Each action follows on the one made before it, so make them in the order they are played."""
+    An action starts from where the marks are at its line, so the crowd may be moved, turned or made
+    larger between plays. Actions made ahead, for one `scene.timeline`, follow on each other in the
+    order they are made. A group that shares a line of marks with the one beside it cannot be opened
+    alone: `split("ill")` then sets the ill apart from the well as well."""
 
     ONE_OBJECT = True  # a layout container places it whole
 
@@ -173,18 +259,21 @@ class Crowd(KeyedGroup):
         leaves = self._root.leaves()
         if not self._root.count:
             raise ValueError("Crowd: every count is 0")
-        place = _Place("Crowd", within, width, height, spacing)
-        self._stand(place.arrange(self._root, range(len(leaves)), apart, self._axis), {()} if apart else ())
+        a = _Place("Crowd", within, width, height, spacing).arrange(self._root, range(len(leaves)), apart, self._axis)
+        split = frozenset({a.root.path} if apart else ())
+        self._score = _Score(_Picture(a, split, tuple(range(len(leaves))),
+                                      {i: self._stand(a, i, split, a.cells[i]) for i in a.cells}))
         self._draw(range(len(leaves)), color)
 
-    def _stand(self, arrangement, split) -> None:
-        self._arrangement, self._split = arrangement, frozenset(split)
-        self._stands = {i: arrangement.marks(i, self._split) for i in arrangement.cells}
-        a = arrangement
-        self._sizes = {i: (a.spacing, a.side if a.fine else 2 * RADIUS * a.spacing, a.fine) for i in a.cells}
+    @staticmethod
+    def _stand(a: layout.Arrangement, leaf: int, split, cell) -> _Stand:
+        """The marks of a leaf as `a` lays them out, each in its row of `cell`."""
+        at = a.corner() + cell * a.spacing * (1, -1) + a.moved(split)[leaf]
+        return _Stand(np.column_stack([at, np.zeros(len(at))]), cell, a.spacing,
+                      a.side if a.fine else 2 * RADIUS * a.spacing, a.fine, np.eye(3)[:, :2])
 
     def _draw(self, leaves, color=None) -> None:
-        names = self._root.leaves()
+        names, picture = self._root.leaves(), self._score.steps[-1][1]
         self._place = {leaf: i for i, leaf in enumerate(leaves)}  # a leaf's place among the members
         self._groups: dict = {}
         for leaf in leaves:
@@ -194,23 +283,29 @@ class Crowd(KeyedGroup):
                 named = [n for n in path if n in color] if isinstance(color, Mapping) else None
                 if named is None or named:
                     style["color"] = color if named is None else color[named[-1]]
-            at = self._stands.get(leaf)
-            self.add(self._nobody(leaf, **style) if at is None else Marks(at, *self._sizes[leaf][1:], **style))
+            self.add(Marks(picture.stands[leaf], **style) if leaf in picture.stands else
+                     Nobody(self._edge(picture, leaf), **style))
 
-    def _nobody(self, leaf: int, **style):
-        """A point where a group with nobody in it would stand: a label may still go beside it."""
-        return VectorizedPoint((*self._edge(leaf), 0), **style)
-
-    def _edge(self, leaf: int) -> np.ndarray:
-        """The corner towards it of the nearest group with people in it, its own sister if it has one."""
+    def _edge(self, picture: _Picture, leaf: int) -> np.ndarray:
+        """Where a group with nobody in it would stand: the corner towards it of the nearest group of
+        this picture with people in it, its own sister if it has one."""
         path = [p.path for p in self._root.leaves()]
 
         def far(i):
             return -next((k for k, (m, n) in enumerate(zip(path[i], path[leaf])) if m != n), 0), abs(i - leaf)
 
-        at = min(self._stands, key=far)
-        low, high = self._stands[at].min(axis=0), self._stands[at].max(axis=0)
-        return np.array([low[0], high[1]] if at > leaf else [high[0], low[1]])
+        at = min(picture.arrangement.cells, key=far)
+        stand = picture.stands[at]
+        corner = stand.cell.min(axis=0) if at > leaf else stand.cell.max(axis=0)
+        return stand.at[0] + stand.way((corner - stand.cell[0]) * (stand.spacing, -stand.spacing))
+
+    def _present(self) -> _Picture:
+        """The crowd at this line: as the marks stand, or, while an action is made and not yet played, as
+        the last one leaves them."""
+        drawn = self._score.drawn()
+        if len(self._score.steps) > 1:
+            return self._score.steps[-1][1]
+        return replace(drawn, stands={i: s.read(self.submobjects[self._place[i]]) for i, s in drawn.stands.items()})
 
     # -- by name ---------------------------------------------------------------------------
     def _leaves(self, names) -> list[int]:
@@ -247,32 +342,40 @@ class Crowd(KeyedGroup):
     def _copied(self) -> None:
         super()._copied()
         self._groups = {}
+        self._score = _Score(self._score.drawn())  # what the original goes on to do is not the copy's
 
     # -- actions ---------------------------------------------------------------------------
     def split(self, *names, run_time=1., rate_func=smooth) -> Parallel:
-        """Sets the groups of the first level apart, or with names the parts of each group named."""
-        if names:
-            self._leaves(names)
+        """Sets the groups of the first level apart, or with names the parts of each group named, and
+        the groups round them that share a line of marks with them."""
+        for n in names:
+            self._leaves((n,))
         opened = [p for p in _all(self._root) if p.parts and (p.path and p.name in names if names else not p.path)]
         for n in names:
             if all(p.name != n for p in opened):
                 raise ValueError(f"crowd.split({n!r}): this group has no parts. Give them with the counts, "
                                  f'{{{n!r}: {{"...": ..., "...": ...}}}}')
-        here = self._arrangement.cells.keys()
+        old = self._present()
+        a = old.arrangement
         for p in opened:
-            if p.count and here.isdisjoint(x.leaf for x in p.leaves()):
+            if p.count and a.cells.keys().isdisjoint(x.leaf for x in p.leaves()):
                 raise ValueError(f"crowd.split({p.name!r}): this group is not among those last gathered: split it before")
-        before, stands = self._stands, dict(self._stands)
-        ways = self._arrangement.moved(self._split)
-        self._split |= {p.path for p in opened}
-        after = self._arrangement.moved(self._split)
-        stands.update({leaf: before[leaf] + way - ways[leaf] for leaf, way in after.items()})
-        nobody = {i: self._edge(i) for i in self._place if not self._root.leaves()[i].count}
-        self._stands = stands
-        steps = {**{i: after[i] - ways[i] for i in after}, **{i: self._edge(i) - at for i, at in nobody.items()}}
-        moves = [self.submobjects[self._place[i]].animate(run_time=run_time, rate_func=rate_func).shift((*step, 0))
+        split = a.opened(old.split | {p.path for p in opened})
+        ways, after = a.moved(old.split), a.moved(split)
+        new = replace(old, split=split, stands={**old.stands, **{i: old.stands[i].moved(after[i] - ways[i]) for i in after}})
+        for i, j in ((i, j) for i in a.cells for j in new.stands if j not in a.cells):
+            if (after[i] - ways[i]).any() and _crowds(new.stands[i], new.stands[j]):
+                raise ValueError(f"crowd.split({', '.join(map(repr, names))}): {self._called(i)} would come on or too near "
+                                 f"to {self._called(j)}, which stayed: gather with more room between them")
+        steps = {i: new.stands[i].way(after[i] - ways[i]) if i in after else self._edge(new, i) - self._edge(old, i)
+                 for i in old.here}
+        moves = [self.submobjects[self._place[i]].animate(run_time=run_time, rate_func=rate_func).shift(step)
                  for i, step in steps.items() if step.any()]
-        return Split(self, moves or [Wait(run_time)])
+        return self._scored(Split(self, new, moves or [Wait(run_time)]), new)
+
+    def _scored(self, action, picture: _Picture):
+        self._score.steps.append((action, picture))
+        return action
 
     def gather(self, *names, within=None, width: float | None = None, height: float | None = None,
                spacing: float | None = None, rest: str = "leave", apart: bool = True, run_time=2.,
@@ -280,37 +383,37 @@ class Crowd(KeyedGroup):
         """Moves the groups named, or everyone, into another place, in blocks of their own at the size
         that fits it. `rest` is what the others do: "leave", they fade first, or "stay", and are out of
         sight only while marks have to pass where they stand. All of it takes `run_time`. `apart=False`
-        puts those who come into one rectangle."""
+        puts those who come into one rectangle, with no group in it open."""
         if rest not in ("leave", "stay"):
             raise ValueError(f'crowd.gather(rest={rest!r}): "leave" or "stay"')
-        parts = self._root.leaves()
-        chosen = self._leaves(names)
-        gone = [parts[i] for i in chosen if parts[i].count and i not in self._stands]
+        parts, chosen, old = self._root.leaves(), self._leaves(names), self._present()
+        gone = [parts[i] for i in chosen if parts[i].count and i not in old.stands]
         if gone:
             raise ValueError(f"crowd.gather: {' '.join(map(str, gone[0].path))!r} left with an earlier gathering, so it is "
                              'not there to move: name those that stayed, or keep it then with rest="stay"')
         if not any(parts[i].count for i in chosen):
             raise ValueError(f"crowd.gather({', '.join(map(repr, names))}): nobody is in these groups")
-        place = _Place("crowd.gather", within, width, height, spacing)
-        others = [i for i in self._stands if i not in chosen]
-        old, sizes = self._stands, self._sizes
-        new = place.arrange(self._root, chosen, apart, self._axis)
-        self._stand(new, (self._split - {new.root.path}) | ({new.root.path} if apart else set()))
-        moved = {i: self._stands[i][pairs(old[i], self._stands[i], (sizes[i][0], new.spacing))] for i in self._stands}
-        self._stands = moved
+        ends = [end(s.at[:, :2], axis=0) for s in old.stands.values() for end in (np.min, np.max)]
+        a = _Place("crowd.gather", within, width, height, spacing, (np.min(ends, axis=0) + np.max(ends, axis=0)) / 2) \
+            .arrange(self._root, chosen, apart, self._axis)
+        split = a.opened(old.split | {a.root.path}) if apart else frozenset()
+        come = {}
+        for i, cell in a.cells.items():
+            s, to = old.stands[i], self._stand(a, i, split, a.cells[i])
+            row = pairs(s.at[:, :2], to.at[:, :2], (s.spacing * s.sizes()[0], a.spacing), s.upright())
+            come[i] = replace(to, at=to.at[row], cell=cell[row])
+        stay = {i: s for i, s in old.stands.items() if i not in come}
         if rest == "leave":
-            return Gathering(self, chosen, others, False, run_time, rate_func)
-        hidden = False
-        for i, j in ((i, j) for i in moved for j in others):
-            half = sizes[j][1] / 2
-            if meets(moved[i], moved[i], old[j], half + self._sizes[i][1] / 2):
+            new = _Picture(a, split, tuple(chosen), come)
+            return self._scored(Gathering(self, new, tuple(stay), False, run_time, rate_func), new)
+        for i, j in ((i, j) for i in come for j in stay):
+            if _crowds(come[i], stay[j]):
                 raise ValueError(f"crowd.gather({', '.join(map(repr, names))}, rest=\"stay\"): the new place of "
-                                 f"{self._called(i)} covers {self._called(j)}, which stays: give a place beside it, or let "
-                                 'the rest leave, rest="leave"')
-            hidden = hidden or meets(old[i], moved[i], old[j], half + sizes[i][1] / 2)
-        self._stands = {**{i: old[i] for i in others}, **moved}
-        self._sizes = {**sizes, **self._sizes}
-        return Gathering(self, chosen, others if hidden else [], True, run_time, rate_func)
+                                 f"{self._called(i)} is on {self._called(j)}, which stays, or nearer than their marks are to "
+                                 'each other: give a place beside it, or let the rest leave, rest="leave"')
+        hidden = any(_meets(old.stands[i], come[i], stay[j]) for i in come for j in stay)
+        new = _Picture(a, split, tuple(chosen), {**stay, **come})
+        return self._scored(Gathering(self, new, tuple(stay) if hidden else (), True, run_time, rate_func), new)
 
     def _called(self, leaf: int) -> str:
         return " ".join(map(str, self._root.leaves()[leaf].path)).join("''")
@@ -322,35 +425,47 @@ def _all(part):
         yield from _all(p)
 
 
-class _After:
-    """The groups `leaves` as the action just made leaves them."""
+def _meets(old: _Stand, new: _Stand, still: _Stand) -> bool:
+    """Whether marks on the way from `old` to `new` touch those of `still`."""
+    return _within(old, new, still, *((still.width * still.sizes()[1] + s.width * s.sizes()[1]) / 2 for s in (old, new)))
 
-    def __init__(self, crowd: Crowd, leaves):
-        self.leaves, self.crowd = leaves, None
-        self.state = {name: getattr(crowd, name) for name in (
-            "_root", "_axis", "_arrangement", "_split", "_stands", "_sizes", "_levels")}
 
-    def drawn(self) -> Crowd:
-        """A crowd of them, on no scene, made when it is first asked for."""
-        if self.crowd is None:
-            self.crowd = there = object.__new__(Crowd)
-            KeyedGroup.__init__(there)
-            vars(there).update(self.state)
-            there._draw(self.leaves)
-        return self.crowd
+def _crowds(one: _Stand, still: _Stand) -> bool:
+    """Whether marks of the two are nearer to each other than those of the closer are among themselves."""
+    return _within(one, one, still, min(s.spacing * s.sizes()[0] for s in (one, still)) * (1 - 1e-6))
+
+
+def _within(old: _Stand, new: _Stand, still: _Stand, *reach) -> bool:
+    """`meets`, asked in the rows of `still`, which may have been turned or stretched."""
+    back = np.linalg.pinv(still.axes[:2]).T
+    return meets(old.at[:, :2] @ back, new.at[:, :2] @ back, still.at[:, :2] @ back,
+                 *(r * np.linalg.norm(back, 2) for r in reach))
+
+
+def _there(crowd: Crowd, picture: _Picture, leaves) -> Crowd:
+    """A crowd of its own on no scene: the groups `leaves` as `picture` has them."""
+    there = object.__new__(Crowd)
+    KeyedGroup.__init__(there)
+    there._root, there._levels, there._axis = crowd._root, crowd._levels, crowd._axis
+    there._score = _Score(replace(picture, stands={i: s for i, s in picture.stands.items() if i in leaves}))
+    there._draw(leaves)
+    return there
 
 
 class Split(Parallel):
     """`crowd.split(...)`. `target` is the crowd as it ends."""
 
-    def __init__(self, crowd: Crowd, moves):
+    def __init__(self, crowd: Crowd, picture: _Picture, moves):
         super().__init__(*moves)
-        parts = crowd._root.leaves()
-        self._after = _After(crowd, [i for i in crowd._place if i in crowd._stands or not parts[i].count])
+        self._made = crowd, picture
+        self._target = None
 
     @property
     def target(self) -> Crowd:
-        return self._after.drawn()
+        if self._target is None:  # drawn when it is first asked for
+            crowd, picture = self._made
+            self._target = _there(crowd, picture, sorted({*picture.here, *picture.stands}))
+        return self._target
 
 
 class Regroup(Transform):
@@ -377,8 +492,9 @@ class Regroup(Transform):
 class Gathering(Sequential):
     """`crowd.gather(...)`. `target` is a crowd of those who came, as it ends."""
 
-    def __init__(self, crowd: Crowd, chosen, fading, back: bool, run_time, rate_func):
-        self.target = _After(crowd, chosen).drawn()
+    def __init__(self, crowd: Crowd, picture: _Picture, fading, back: bool, run_time, rate_func):
+        chosen = picture.here
+        self.target = _there(crowd, picture, chosen)
         members = {i: crowd.submobjects[crowd._place[i]] for i in (*chosen, *fading)}
 
         def share(of):
@@ -386,7 +502,7 @@ class Gathering(Sequential):
 
         moving = share(1 - LEAVING - BACK * back) if fading else run_time
         moves = [Regroup(m, t, run_time=moving, rate_func=rate_func) if isinstance(m, Marks) else
-                 m.animate(run_time=moving, rate_func=rate_func).move_to(t.get_location())
+                 m.animate(run_time=moving, rate_func=rate_func).move_to(t.get_center())
                  for m, t in ((members[i], self.target.submobjects[self.target._place[i]]) for i in chosen)]
         rest = VGroup(*(members[i] for i in fading))
         super().__init__(*([FadeOut(rest, run_time=share(LEAVING))] if fading else []), Parallel(*moves),
@@ -396,7 +512,7 @@ class Gathering(Sequential):
 class _Place:
     """The area or the size an author gives, with what it says when the marks do not fit it."""
 
-    def __init__(self, says: str, within, width, height, spacing):
+    def __init__(self, says: str, within, width, height, spacing, middle=(0., 0.)):
         from palladion.layout.areas import Area
 
         if (within is None) == (width is None and height is None) or (width is None) != (height is None):
@@ -409,7 +525,7 @@ class _Place:
                 raise ValueError(f"{says}({what}={v!r}): a length in units, above 0")
         self.says, self.spacing = says, spacing
         self.room = (within.width, within.height) if within is not None else (float(width), float(height))
-        self.middle = ((within.x0 + within.x1) / 2, (within.y0 + within.y1) / 2) if within is not None else (0., 0.)
+        self.middle = ((within.x0 + within.x1) / 2, (within.y0 + within.y1) / 2) if within is not None else tuple(middle)
         self.name = within._label() if within is not None else f"a place {width:g} by {height:g}"
 
     def arrange(self, root, chosen, apart: bool, axis: int):

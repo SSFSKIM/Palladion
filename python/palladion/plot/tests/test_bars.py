@@ -398,6 +398,27 @@ def test_labels_of_bars_that_grow_are_compared_where_the_values_come_to_rest(cas
         s.to_wire()
 
 
+@pytest.mark.parametrize("case, said", [("meet", "2 touch"), ("wider", "2 touch"), ("gone", None), ("apart", None)])
+def test_labels_that_start_apart_are_compared_at_rest_as_wide_as_they_are_then(case, said, tool) -> None:
+    v = P.ValueTracker(1.)
+    given = {"meet": ({1: 3 * v.value, 2: 9.}, 3, 3), "gone": ({1: 3 * v.value, 2: 9.}, 3, 3),
+             "wider": ({1: v.value, 2: v.value}, 0, 2000), "apart": ({1: 3 * v.value, 2: 9.}, 2, 3)}[case]
+    values, places, end = given
+    ax = P.Axes((.5, 2.5), (0, max(12, 1.2 * end)), within=Area(-6, -3, -4.4, 3))
+    bars = ax.plot_bars(values)
+    labels = bars.get_bar_labels(num_decimal_places=places if case != "apart" else 0)
+    s = P.Scene(fps=10)
+    s.add(ax, v, bars, labels)
+    if case == "gone":
+        s.play(P.FadeOut(labels))
+    s.play(v.animate.set_value(float(end)))
+    if said is None:
+        s.to_wire()
+        return
+    with pytest.raises(ValueError, match=said):
+        s.to_wire()
+
+
 def test_a_top_and_a_label_go_where_the_bar_has_gone(tool) -> None:
     d = {1: 3., 2: -2.}
     v = P.ValueTracker(3.)
@@ -433,6 +454,25 @@ def test_the_label_of_a_moving_value_is_on_the_side_its_bar_goes(tool) -> None:
         a, b = (at_base([*m.get_corner(P.DL)[:2], *m.get_corner(P.UR)[:2]], "") for m in (
             moving.get_bar_labels(num_decimal_places=1)[0], fixed.get_bar_labels(num_decimal_places=1)[0]))
         assert (a[1], a[3]) == pytest.approx((b[1], b[3]), abs=1e-6)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_label_under_a_bar_that_goes_below_the_line_is_as_far_from_it_as_its_size_then(turned, release, pld_ir, tmp_path) -> None:
+    v = P.ValueTracker(2500.)  # with a comma, which hangs lower, and more digits than it comes to
+    ax = P.Axes((.5, 1.5), (-3000, 3000), within=AREA)
+    bars = ax.plot_bars({1: v.value})
+    if turned:
+        P.VGroup(ax, bars).rotate(-P.PI / 2)
+    label, = bars.get_bar_labels(num_decimal_places=0, buff=.1)
+    low, high = P.Dot(label.live.get_corner(P.DL), key="low"), P.Dot(label.live.get_corner(P.UR), key="high")
+    bars[1].node.key = "bar"
+    s = Scene(fps=10)
+    s.add(v, ax, bars, label, low, high)
+    s.play(v.animate(run_time=.5).set_value(-75.))
+    ev, k = _built(s, tmp_path, pld_ir), 0 if turned else 1
+    for f, side in ((0, 1), (5, -1)):
+        bar, near = _extent(ev, "bar", f), ev.points("low" if side > 0 else "high", f).mean(0)
+        assert side * (near[k] - bar[k + 2 if side > 0 else k]) == pytest.approx(.1, abs=1e-3)
 
 
 def test_the_places_asked_for_are_the_places_shown(tool) -> None:

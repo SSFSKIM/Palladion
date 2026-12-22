@@ -300,9 +300,14 @@ def _hull(values) -> tuple[float, float]:
 
 # -- the points ------------------------------------------------------------------------------
 
+def is_box(part) -> bool:
+    """Whether what a part draws is kept clear of as one box: a text, an equation, a `Readout`."""
+    return isinstance(part, Typeset) or getattr(part, "KEEPS_ROOM", False)
+
+
 def pieces(mob) -> list:
-    """The parts of `mob` that draw, each text or equation, and each `Readout`, whole."""
-    if isinstance(mob, Typeset) or getattr(mob, "KEEPS_ROOM", False):
+    """The parts of `mob` that draw, each `is_box` whole."""
+    if is_box(mob):
         return [mob]
     return ([mob] if mob._reads_own(False) else []) + [p for m in mob.submobjects for p in pieces(m)]
 
@@ -415,7 +420,7 @@ def line_of(mob, reads: Reads, room) -> tuple[list[np.ndarray], bool]:
 
     shapes: list = []
     parts = pieces(mob)
-    open_ = [p for p in parts if not isinstance(p, Typeset) and not _filled(p)]
+    open_ = [p for p in parts if not is_box(p) and not _filled(p)]
     for part in open_ or parts:
         if isinstance(part, ParametricFunction) and isinstance(part.node, CoreCurve):
             got = [[q for run in runs for q in _unjoined(run, room)] for runs in _formula(part, reads)]
@@ -438,7 +443,7 @@ def reach_of(mob, reads: Reads) -> float:
 
 
 def _reach(part, reads: Reads) -> float:
-    if isinstance(part, Typeset) or not hasattr(part, "get_stroke_width"):
+    if is_box(part) or not hasattr(part, "get_stroke_width"):
         return 0.
     widest = float(reads.over([part.get_stroke_width()]).max()) * STROKE_WIDTH_UNIT
     if reads.known and part.node is not None and hasattr(type(part.node), "stroke_width") and part.node.clips("stroke_width"):
@@ -511,7 +516,7 @@ def mark_of(name: str, parts, reads: Reads, room) -> Mark:
 
     points, fills, boxes, reach = [], [], [], 0.
     for part in parts:
-        if isinstance(part, Typeset):
+        if is_box(part):
             at, _, slack = _swept(part, reads, room)
             at = at.reshape(-1, 2)
             if len(at):

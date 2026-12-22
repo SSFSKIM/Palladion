@@ -9,7 +9,8 @@ and `a e`: at least `1/sqrt(2)` of the smaller of the two spacings, so marks of 
 with `d . e < 0` shortens that total, which is why the swaps end.
 
 Each group is paired by itself, so this holds within one. Of two groups still in one rectangle a
-mark or two may touch where they share a column; set apart first, they do not.
+mark or two may touch where they share a column; set apart first, they do not. A block that was turned
+by less than a quarter comes near it too: a pair in it may graze, by a few hundredths of a width.
 
 Many such marks move as one cloth that is stretched: there are no stripes and no parties, and ten
 times the marks make the same picture."""
@@ -20,17 +21,19 @@ import numpy as np
 
 CLEAR = .5 ** 1.5      # the largest radius, as a share of the spacing, at which moving marks stay apart
 _MOMENTS = np.arange(1, 16) / 16
-_REACH = .7            # of the spacing at a moment: two marks nearer than this may touch
+_REACH = .9            # of the spacing at a moment: two marks nearer than this may touch before the next
 _ROUNDS = 200
 
 
-def pairs(old: np.ndarray, new: np.ndarray, fine: tuple[float, float]) -> np.ndarray:
+def pairs(old: np.ndarray, new: np.ndarray, fine: tuple[float, float], laid: np.ndarray | None = None) -> np.ndarray:
     """For each mark at `old` (n, 2) the row of `new` (n, 2) it goes to. `fine` is the spacing of the
-    marks before and after."""
+    marks before and after. `laid` are the marks of `old` in upright rows and columns, for a block
+    that has been turned."""
+    laid = _centred(old if laid is None else laid) / fine[0]
     old, new = _centred(old) / fine[0], _centred(new) / fine[1]  # in spacings
     if len(old) < 2:
         return np.arange(len(old))
-    to = min((_by_lines(old, new, axis) for axis in (0, 1)), key=lambda t: _travel(_fitted(old, new), new, t))
+    to = min((_by_lines(laid, new, axis) for axis in (0, 1)), key=lambda t: _travel(_fitted(laid, new), new, t))
     return _apart(old, new, to, fine)
 
 
@@ -133,16 +136,19 @@ def _near(p, reach):
     return np.concatenate(out_i), np.concatenate(out_j)
 
 
-def meets(old: np.ndarray, new: np.ndarray, block: np.ndarray, reach: float) -> bool:
+def meets(old: np.ndarray, new: np.ndarray, block: np.ndarray, reach: float, grown: float | None = None) -> bool:
     """Whether a mark on its straight way from its row of `old` to that of `new` comes within `reach` of
-    one of `block`, marks in rows that stand still. With `old` equal to `new`, whether one stands there."""
-    at, d = old, new - old
+    one of `block`, marks in upright rows that stand still; `grown` is the reach where it arrives. With
+    `old` equal to `new`, whether one stands there."""
+    more = 0. if grown is None else grown - reach
     for low, high in _boxes(block):
+        # Inside while each of these, a + b t, is above 0.
+        a = np.hstack([old - low + reach, high + reach - old])
+        b = np.hstack([new - old + more, old - new + more])
         with np.errstate(all="ignore"):
-            first, last = (low - reach - at) / d, (high + reach - at) / d
-        inside = (at > low - reach) & (at < high + reach)
-        enter = np.where(d == 0, np.where(inside, -np.inf, np.inf), np.minimum(first, last)).max(axis=1)
-        leave = np.where(d == 0, np.where(inside, np.inf, -np.inf), np.maximum(first, last)).min(axis=1)
+            at = -a / b
+        enter = np.where(b > 0, at, np.where((b == 0) & (a <= 0), np.inf, 0)).max(axis=1)
+        leave = np.where(b < 0, at, 1).min(axis=1)
         if (np.maximum(enter, 0) < np.minimum(leave, 1)).any():
             return True
     return False
@@ -150,11 +156,10 @@ def meets(old: np.ndarray, new: np.ndarray, block: np.ndarray, reach: float) -> 
 
 def _boxes(block):
     """`block` as few boxes, each the rows that reach from one column to one other."""
-    order = np.lexsort((block[:, 0], block[:, 1]))
+    order = np.argsort(block[:, 1])
     x, y = block[order, 0], block[order, 1]
-    ends = np.append(np.flatnonzero(np.diff(y) > 1e-6), len(y) - 1)
-    starts = np.append(0, ends[:-1] + 1)
-    spans = np.column_stack([x[starts], x[ends]])
+    starts = np.append(0, np.flatnonzero(np.diff(y) > 1e-6) + 1)  # of a row; its marks are level but for rounding
+    spans = np.column_stack([np.minimum.reduceat(x, starts), np.maximum.reduceat(x, starts)])
     changes = np.append(0, np.flatnonzero((np.abs(np.diff(spans, axis=0)) > 1e-6).any(axis=1)) + 1)
     for a, b in zip(changes, np.append(changes[1:], len(spans))):
         yield np.array([spans[a, 0], y[starts[a]]]), np.array([spans[a, 1], y[starts[b - 1]]])
