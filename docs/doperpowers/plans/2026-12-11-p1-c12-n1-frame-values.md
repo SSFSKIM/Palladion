@@ -141,7 +141,7 @@ A worker's state and work follow the nodes that can vary in what a draw writes o
 - **What a cut reads.** Every reuse of a clipped curve's cut holds `drawn_path`'s whole read set by its bits: the path, the world, the local bounds, the box's half extents and the draw's scene map. The cut's seams are kept wherever the cut is, and never in a resident record. On a memo hit they are copied into the frame's cut, which owns them, since the memo can evict its entry; the decision only borrows them. An input `cpp/eval` adds joins the memo's key.
 - **The step clip.** Playback is inherited by linking; `N1` carries its class (`D5`), with the evaluator's own sample index, `clamp(t − start, 0, end − start) / F`.
 - **A traced trail** (`StepTrail`) varies over a span exactly when the span overlaps a clip of its track. It is written as the plain resource when whole with no head, and through `materialise_trail` as a generated path otherwise. The switch takes the node's whole local bounds.
-- **A range of a constant resource as a draw's geometry** is not built, by ruling, with two ways back (Outcomes, "Ranged geometry"). If it is built, the form is the composite's 4.4: a third kind of geometry reference under its own tag, so no existing record moves; the resource's hash, a first and a last segment in the resource's own verb order, and an optional explicit piece at either end, never a parameter on a segment. `trail_range` gives a trail's (segment j joins point j − 1 to point j, inclusive; a head piece only, a line narrowed by `narrowed_point`), and its returning nothing is the whole rule for an omitted draw. The proof is the comparison with production after expanding the range through `materialise_trail`.
+- **A range of a constant resource as a draw's geometry** is not built, by ruling, with one way back (Outcomes, "Ranged geometry"). If it is built, the form is the composite's 4.4: a third kind of geometry reference under its own tag, so no existing record moves; the resource's hash, a first and a last segment in the resource's own verb order, and an optional explicit piece at either end, never a parameter on a segment. `trail_range` gives a trail's (segment j joins point j − 1 to point j, inclusive; a head piece only, a line narrowed by `narrowed_point`), and its returning nothing is the whole rule for an omitted draw. The proof is the comparison with production after expanding the range through `materialise_trail`.
 
 ### D12: the math library
 
@@ -324,9 +324,7 @@ Ruled by `C12`'s writer, 2026-12-22, on an untimed count on `palladion-eng1`. No
 
 Segments of a single-open-subpath trim equal bit for bit to the same node's previous frame are 92% on linearity, 76% on recap, 70 to 72% on projectile, and 50 to 85% in the corpus. Those are the strips a range would let `N5` keep.
 
-Two ways back, each with the record agreed with light-transport first:
-- the first scene that calls `plot.trail` or an exported `TracedPath`;
-- `N5` keeping binned geometry between frames. Light-transport counted `N5`'s side (2026-12-22): a range would save it at most 0.03 ms a frame on linearity, projectile and recap, and tile reuse already catches the unchanged tiles, since a tile's key is made from the segments in it.
+One way back, with the record agreed with light-transport first: the first scene that calls `plot.trail` or an exported `TracedPath`. `N5`'s CPU executor keeping tiles and per-draw geometry between frames is not a reason: light-transport counted it (2026-12-22, 1080p), and with both kept, all strokes that grow or are trimmed cost 0.01 to 0.02 ms a frame on linearity, projectile and recap.
 
 ### The redraw carry: a gated gap
 
@@ -349,7 +347,7 @@ Ruled by `C12`'s writer, 2026-12-20, on `N1`'s finding. No emitter writes the ca
 
 - **The carry**, above (`C12`).
 - **The `mini`'s order-file check**, rerun once #631 is on `main` (`C12`'s writer).
-- **The ranged geometry**, not built, with its two ways back (above).
+- **The ranged geometry**, not built, with its one way back (above).
 - **The `kSanitized` line** (`c12/n1-tsan-sanitized`, kept on `origin`): the scene tests' sanitizer constant. It is held by `C12`'s writer. The TSan false positives it met, from the uninstrumented typeset pool, went to the Phase 1 writer's sequential-typeset row (#547, in the thirty-sixth).
 - Entry 16 of "For the composite's writer" (`cpp/ir`'s verifier) was fixed in `cpp/ir` (`kVerifierMaxTables`, the report's `M4` section). The known shortfalls above stand as logged.
 
