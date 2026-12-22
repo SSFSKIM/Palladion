@@ -428,3 +428,43 @@ def test_reciprocal_lane_survives_a_common_reflection(run):
     first = f.edges[AB].points
     ev = run(f, f.vertices["B"].animate.shift(P.UP))
     np.testing.assert_allclose(ev.points(f.edges[AB].node.key, 0), first, atol=1e-6)
+
+
+@pytest.mark.parametrize("tip", [False, True])
+def test_split_mark_keeps_authored_subpaths(tip, run):
+    f = diagram("down")
+    mark = (f.tips if tip else f.edges)[AB]
+    path = mark.points.copy()
+    path[4] += .25*P.UP
+    mark.set_anchors_and_handles(*(path[i::4] for i in range(4)))
+    ev = run(f, f.vertices["B"].animate.shift(P.UP))
+    for frame in (0, 5, 10):
+        np.testing.assert_allclose(ev.points(mark.node.key, frame), path, atol=1e-6)
+
+
+@pytest.mark.parametrize("how", [P.TransformFromCopy, P.TransformMatchingShapes])
+def test_morph_onto_vertex_keeps_authored_links(how, monkeypatch):
+    f = diagram("down")
+    b = f.vertices["B"].shift(P.RIGHT)
+    other = b.copy().shift(P.UP)
+    s = P.Scene(fps=10)
+    s.add(f, other)
+    s.timeline = how(other, b)
+    unchanged(s, monkeypatch)
+
+
+@pytest.mark.parametrize("fade", [P.FadeIn, P.FadeOut])
+def test_ordinary_fade_is_placement(fade, run):
+    f = diagram("chord")
+    b = f.vertices["B"]
+    ev = run(f, b.animate.shift(P.UP), fade(b, shift=P.RIGHT))
+    for frame in (0, 5, 10, 13, 17, 19):
+        attached(ev, f, frame)
+
+
+def test_an_unrelated_follower_does_not_pin_the_link(run):
+    f = DiGraph({"A": ["B"], "B": ["C"], "C": []}, layout=ROUND, key="f")
+    f.vertices["C"].always.move_to(f.edges[AB])
+    ev = run(f, f.vertices["B"].animate.shift(P.UP))
+    for frame in (0, 3, 6, 10):
+        attached(ev, f, frame)

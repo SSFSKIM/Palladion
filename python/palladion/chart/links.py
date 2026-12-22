@@ -112,7 +112,7 @@ def _layout(n):
 
 def _draw(mark, bodies, live):
     path = mark._pts[:, :2]
-    if len(path) != len(mark._original):
+    if len(path) != len(mark._original) or not np.array_equal(mark.node.verbs, mark._verbs):
         return None
     if all(not _placed(h.node) and np.array_equal(h._pts, h._original) for h in bodies):
         return None  # explicit edits of the link alone
@@ -178,36 +178,43 @@ def remember(graph, positions, layered):
             mark._ends = tuple(graph.vertices[k] for k in edge)
             mark._route = shaft._pts[:, :2].copy()
             mark._original = mark._pts[:, :2].copy()
+            mark._verbs = mark.node.verbs.copy()
             mark._lane = LANE if graph.directed and edge[::-1] in graph.edges else 0.
             mark._head = mark is not shaft
             mark._layered = layered
 
 
 def _morphs(items):
-    from palladion.morph import FadeTransform, ReplacementTransform, Transform
+    from palladion.morph import FadeTransform
+    from palladion.timeline import replacements
 
-    return {id(h) for item in items if isinstance(item, (Transform, ReplacementTransform, FadeTransform))
+    return {id(h) for item in items if isinstance(item, FadeTransform) or replacements.judge(item)[0] == "morph"
             for group in (item.mobject, item.target_mobject) for h in group.get_family()}
 
 
-def _feedback(marks):
-    """A body may itself follow a link, even through another follower.
-    Don't turn that authored one-way dependency into a cycle."""
+def _feedback(mark, links):
+    """Does this route drive its own placement? A downstream vertex can
+    follow it freely. Trace through other followers, including other routes."""
     from palladion.timeline.presence import _reads_in_scene, _subtree
 
-    stack = [h.node for m in marks for h in (*m._ends, m) if _placed(h.node)]
-    seen, inputs = set(), set()
+    stack = [h.node for h in (*mark._ends, mark) if _placed(h.node)]
+    seen = set()
     while stack:
         n = stack.pop()
         if id(n) in seen:
             continue
         seen.add(id(n))
         for read in _reads_in_scene(n, ()):
-            if not read.captured:
-                stack.append(read.node)
-                if read.channel in ("anchor_box", "points_box", "path_point"):
-                    inputs.update(id(x) for x in _subtree(read.node))
-    return {m._ends for m in marks if id(m.node) in inputs}
+            if read.captured:
+                continue
+            stack.append(read.node)
+            if read.channel in ("anchor_box", "points_box"):
+                for x in _subtree(read.node):
+                    if (other := links.get(id(x))) is not None:
+                        if other._ends == mark._ends:
+                            return True
+                        stack.extend(body.node for body in other._ends)
+    return False
 
 
 class Attachment:
@@ -237,7 +244,8 @@ class Attachment:
         morphed = _morphs(compiler.items)
         reached -= morphed
         eligible = [m for m in marks if all(id(h) in reached for h in m._ends)]
-        fixed = _feedback(eligible)
+        links = {id(m.node): m for m in eligible}
+        fixed = {m._ends for m in eligible if _feedback(m, links)}
         for mark in eligible:
             if mark._ends not in fixed:
                 settle(compiler, mark)
