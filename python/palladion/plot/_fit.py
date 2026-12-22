@@ -94,9 +94,9 @@ def _show(*terms) -> str:
     return "(" + ", ".join(map(_num, terms)) + ")"
 
 
-def words(label, font_size: float) -> Mobject:
+def words(label, font_size: float, **style) -> Mobject:
     """A label the author gave, for an axis whose numbers have `font_size`: an object as it
-    is, words as `Text`, and a string with a `$` or a backslash as `Tex`."""
+    is, words as `Text`, and a string with a `$` or a backslash as `Tex`, both in `style`."""
     if isinstance(label, Mobject):
         return label
     if not isinstance(label, str):
@@ -104,16 +104,21 @@ def words(label, font_size: float) -> Mobject:
     if "$" in label or "\\" in label:
         from palladion.tex import Tex
 
-        return Tex(label, font_size=font_size)
+        return Tex(label, font_size=font_size, **style)
     from palladion.text import Text
 
-    return Text(label, font_size=WORDS * font_size)
+    return Text(label, font_size=WORDS * font_size, **style)
 
 
-def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", "")) -> AxesFit:
+def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", ""),
+            equal: bool = False) -> AxesFit:
     """The fit of `Axes(within=, names=, numbers=)`, each argument the x axis's and the y
     axis's. An axis's `include_numbers` and `numbers_to_include` ask for numbers as
-    `numbers=` does, which is read first. `units` is written after each axis's numbers."""
+    `numbers=` does, which is read first. `units` is written after each axis's numbers.
+    `equal` draws one unit of x as long as one of y."""
+    if equal and area is None:
+        raise TypeError(f"{says}: equal_units= shares the room of an area between the axes: give within= too, or lengths "
+                        "in the proportion of the ranges")
     if area is not None:
         check_area(area, says)
         if any(v is not None for v in lengths):
@@ -135,7 +140,11 @@ def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers,
                           length=length, unit=units[i]))
     made = [None if n is None else words(n, config.get("font_size", 36))
             for n, config in zip(_pair(names, "names", says), configs)]
-    return AxesFit(says, plans, made, area)
+    if equal:
+        for p in plans:
+            if type(p.scaling) is not LinearBase:
+                raise ValueError(f"{says}: equal_units= compares lengths, and {p.name} is not a linear axis: leave it out")
+    return AxesFit(says, plans, made, area, equal)
 
 
 def _pair(given, what: str, says: str):
@@ -275,7 +284,8 @@ class Plan:
         point = line.number_to_point(v)
         if self.named:
             given = next(m for k, m in self.numbers.items() if float(k) == v)
-            mob = words(given, line.font_size)
+            color = (self.config.get("decimal_number_config") or {}).get("color")
+            mob = words(given, line.font_size, **({} if color is None else {"color": color}))
             text = repr(given) if isinstance(given, str) else f"at {text}"
         elif self.scaling.custom_labels:
             at = float(self.scaling.inverse_function(v))
@@ -452,10 +462,14 @@ class AxesFit(_Fit):
 
     The x name stands at the right end: under the numbers where the axis runs along the
     bottom of the plot, else past the tip, clear of what is plotted. The y name stands over
-    the top of its axis, and slides sideways to stay in the area."""
+    the top of its axis, and slides sideways to stay in the area.
 
-    def __init__(self, says: str, plans: list[Plan], names, area):
+    With `equal`, the axis with room to spare is drawn shorter, so that a unit is as long on
+    both, and the axes stand in the middle of what that leaves."""
+
+    def __init__(self, says: str, plans: list[Plan], names, area, equal: bool = False):
         self.names = names  # an object or None for each axis
+        self.equal = equal
         self.sizes = [None if n is None else (float(n.width), float(n.height)) for n in names]
         self.crossing = [p.fraction(_crossing(p)) for p in plans]
         super().__init__(says, plans, area)
@@ -505,6 +519,7 @@ class AxesFit(_Fit):
     def _faults(self):
         x, y = self.plans
         if self.area is not None:
+            hung = []
             for p in self.plans:
                 i, parts = p.dim, p.along()
                 parts.append(self.plans[1 - i].aside(self.crossing[i]))
@@ -521,6 +536,11 @@ class AxesFit(_Fit):
                 wrong = self._place(p, parts)
                 if wrong:
                     yield [y, x], wrong
+                hung.append(parts)
+            if self.equal:
+                wrong = self._even_out(hung)
+                if wrong:
+                    yield [], wrong
         for p in self.plans:
             yield from p.crowding()
         boxes = self._boxes()
@@ -544,6 +564,19 @@ class AxesFit(_Fit):
                                 "shorter name, or the axes more room")
         if len(names) == 2 and _near(names[0][1], names[1][1], TOUCH):
             yield [], "the names of the two axes touch: give shorter names, or the axes more room"
+
+    def _even_out(self, hung: list[list[_Part]]) -> str | None:
+        """Shortens the axis whose unit is the longer; what to say where nothing is left of it."""
+        unit, scarce = min((p.length / (p.high - p.low), p.dim) for p in self.plans)
+        p, parts = self.plans[1 - scarce], hung[1 - scarce]
+        length = unit * (p.high - p.low)
+        if length < LEAST:
+            q = self.plans[scarce]
+            return (f"with equal units {p.name}={_show(p.low, p.high)} is only {length:.2f} long beside "
+                    f"{q.name}={_show(q.low, q.high)}: leave out equal_units=, or bring the two ranges closer")
+        p.length = length
+        p.start = max(a.before - a.at * length for a in parts) + (self.room[p.dim] - _need(parts, length)) / 2
+        return None
 
     def _boxes(self):
         return [(p, l, _moved(l.box, *self._at(p.dim, l.at))) for p in self.plans for l in p.labels]

@@ -257,12 +257,16 @@ class Axes(Owner, CoordinateSystem):
       numbers and names, in place of `x_length` and `y_length`. The lines run on a little
       past the ranges to carry the tips, so the last number shows. What needs room is asked
       for here: such axes refuse `add_coordinates` and `get_axis_labels`.
+    - `equal_units=True`, with `within=`, draws one unit of x as long as one of y: a throw's
+      path in metres, a circle, a slope that must look as steep as it is. The axis with room
+      to spare is drawn shorter.
     - `names=("year", "grams")` names the axes: words, a string with a `$` for TeX, an
       object, or None. The names are members, `ax.x_name` and `ax.y_name`.
     - `numbers=True` numbers both axes; `numbers=(xs, ys)` says it for each: True, False,
       the values to number, or labels by value, `{1: "1 year", 2: "2 years"}`. They are
-      `ax.x_axis.numbers` (labels by value: `ax.x_axis.labels`). `axis_config` still
-      styles them (`font_size`, `decimal_number_config`, `label_direction`).
+      `ax.x_axis.numbers` (labels by value: `ax.x_axis.labels`). `axis_config` still styles
+      them: `font_size`, `label_direction`, `decimal_number_config={"color": ...}`. A label by
+      value may also be an object, `{1: P.Text("1 year", color=P.BLUE)}`, drawn as it is.
 
     With `within=` or `numbers=`, a range of two numbers, or `data_range`'s, has its step
     chosen: round, and with numbers that keep apart at the size they are drawn. A step given
@@ -282,7 +286,7 @@ class Axes(Owner, CoordinateSystem):
     def __init__(self, x_range=_X_RANGE, y_range=_Y_RANGE, *, x_length: float | None = _X_LENGTH,
                  y_length: float | None = _Y_LENGTH, tips: bool = True, axis_config: dict | None = None,
                  x_axis_config: dict | None = None, y_axis_config: dict | None = None, key: str | None = None,
-                 within=None, names=None, numbers=None):
+                 within=None, names=None, numbers=None, equal_units: bool = False):
         Owner.__init__(self, Group(key=key, type_name=type(self).__name__))
         fit = None
         CoordinateSystem.__init__(self, x_range, y_range, x_length, y_length)
@@ -298,8 +302,9 @@ class Axes(Owner, CoordinateSystem):
         for config in (self.x_axis_config, self.y_axis_config):
             config["exclude_origin_tick"] = (config.get("scaling") is None
                                              or isinstance(config.get("scaling"), LinearBase))
-        if within is not None or names is not None or numbers is not None:
-            fit = self._settle_fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
+        if within is not None or names is not None or numbers is not None or equal_units:
+            fit = self._settle_fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config),
+                                   equal_units)
         self.x_axis = self._create_axis(self.x_range, self.x_axis_config, self.x_length, "x_axis")
         self.y_axis = self._create_axis(self.y_range, self.y_axis_config, self.y_length, "y_axis")
         self.axes = VGroup(self.x_axis, self.y_axis)
@@ -309,7 +314,7 @@ class Axes(Owner, CoordinateSystem):
         if fit is not None:
             self._finish_fit(fit, within is not None)
 
-    def _settle_fit(self, within, names, numbers_, ranges, configs) -> _fit.AxesFit:
+    def _settle_fit(self, within, names, numbers_, ranges, configs, equal: bool = False) -> _fit.AxesFit:
         """Has the fit (`_fit.py`) settle the ranges, lengths and labels, and gives them to
         the parts about to be made."""
         given = [r is not None and r is not default for r, default in zip(ranges, (_X_RANGE, _Y_RANGE))]
@@ -327,7 +332,8 @@ class Axes(Owner, CoordinateSystem):
         excluded = [next((c["numbers_to_exclude"] for c in (own, configs[0]) if c and "numbers_to_exclude" in c), ())
                     for own in configs[1:]]
         fit = _fit.of_axes(f"{type(self).__name__}(within=...)" if within is not None else type(self).__name__,
-                           ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_, self._UNITS)
+                           ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_, self._UNITS,
+                           equal)
         for plan, name in zip(fit.plans, "xy"):
             if within is not None or plan.numbers is not False:
                 setattr(self, f"{name}_range", plan.terms)

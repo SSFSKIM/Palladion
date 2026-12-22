@@ -93,6 +93,39 @@ def test_any_ranges_that_fit_are_clear_and_inside(seed) -> None:
         assert 1 <= len(axis.numbers) <= 11 and len(axis.ticks) >= 1
 
 
+@pytest.mark.parametrize("ranges", [((0, 40.8), (0, 19.1)), ((0, 10), (0, 40)), ((-3, 3), (-3, 3))])
+def test_equal_units_draw_both_axes_at_one_scale_in_the_middle_of_the_area(ranges) -> None:
+    free = P.Axes(*ranges, within=AREA, names=("across", "up"), numbers=True)
+    ax = P.Axes(*ranges, within=AREA, names=("across", "up"), numbers=True, equal_units=True)
+    o = ax.c2p(0, 0)
+    unit = np.linalg.norm(ax.c2p(1, 0) - o)
+    assert np.linalg.norm(ax.c2p(0, 1) - o) == pytest.approx(unit)
+    # The scarcer axis is as long as it was.
+    assert unit == pytest.approx(min(np.linalg.norm(free.c2p(*e) - free.c2p(0, 0)) for e in ((1, 0), (0, 1))))
+    for m in (ax, *labels(ax)):
+        inside(m, AREA)
+    clear(ax)
+    x0, y0, x1, y1 = box(ax)
+    left = (x0 - AREA.x0, AREA.x1 - x1, y0 - AREA.y0, AREA.y1 - y1)
+    assert left[0] == pytest.approx(left[1], abs=.02) and left[2] == pytest.approx(left[3], abs=.02), left
+
+
+@pytest.mark.parametrize("args, words", [
+    (dict(x_range=(0, 5), y_range=(0, 5)), "give within= too"),
+    (dict(x_range=(0, 1000), y_range=(0, 5), within=AREA), r"y_range=\(0, 5\) is only 0\.0"),
+    (dict(x_range=(0, 3), y_range=(0, 5), within=AREA, x_axis_config={"scaling": P.LogBase()}), "x_range is not a linear"),
+])
+def test_equal_units_that_cannot_be_are_said(args, words) -> None:
+    with pytest.raises((TypeError, ValueError), match=words):
+        P.Axes(**args, equal_units=True)
+
+
+def test_labels_written_as_strings_take_the_numbers_color() -> None:
+    ax = P.Axes((0, 2), (0, 4), within=AREA, axis_config={"decimal_number_config": {"color": "#ff0000"}},
+                numbers=({1: "one", 2: P.Text("two", color="#00ff00")}, True))
+    assert [m.get_color() for m in ax.x_axis.labels] == [P.Text("a", color=c).get_color() for c in ("#ff0000", "#00ff00")]
+
+
 def test_a_range_of_two_numbers_takes_coarser_steps_as_the_area_narrows() -> None:
     steps = [P.Axes((0, 100), (0, 1), within=Area(0, 0, w, 4), numbers=True).x_range[2] for w in (13, 6, 3.4)]
     assert steps == sorted(steps) and steps[0] < steps[-1]
