@@ -9,14 +9,17 @@ from palladion.core import Camera, Light, Scene, Surface, Tracker
 from palladion.rate import smoothstep
 
 
-def classroom(*, revised):
+def classroom(*, revised, move_seconds=8, smallest=None):
+    """`move_seconds` and `smallest` (keep that many meshes) make the long, light variant of cpp/render/source's rate.py."""
     s = Scene(fps=30, key="classroom", background=(.64, .78, 1.))
     opening = s.beat(1, label="back row")
-    move = s.beat(8, label="rise and push in")
+    move = s.beat(move_seconds, label="rise and push in")
     close = s.beat(1, label="eraser")
     s.timeline = s.seq(opening, move, close)
 
     meshes = json.loads(gzip.decompress(Path(__file__).with_name("geometry.json.gz").read_bytes()))
+    if smallest is not None:
+        meshes = sorted(meshes, key=lambda mesh: len(mesh["indices"]))[:smallest]
     for mesh in meshes:
         obj = Surface(positions=mesh["positions"], indices=mesh["indices"],
                       double_sided=True, key=mesh["name"])
