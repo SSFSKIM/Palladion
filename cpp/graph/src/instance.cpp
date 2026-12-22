@@ -1804,6 +1804,7 @@ class Build {
       });
       u.runs = take_runs(u, want.id);
       if (std::string e = assemble(u, want.id); !e.empty()) return where + e;
+      if (std::string e = hosted_unwritten(u); !e.empty()) return where + e;
       if (u.graph.passes.empty() && u.graph.slots.empty()) continue;
       std::uint32_t read_at = kNone;
       if (std::string e = check_unit_at(u, cls_, &read_at); !e.empty()) {
@@ -1815,6 +1816,31 @@ class Build {
       }
       for (std::uint32_t q : u.products) I_.answers[q].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
+    }
+    return {};
+  }
+
+  /// A product the frame's unit hosts is written by its own node's work alone. A reader may update an input it is handed
+  /// in place where that is the frame's (a kept product); one published it would change under its key for every frame
+  /// that reads it. In another unit than the producer's the pass graph's own rule refuses that reader (a product read
+  /// has no writing use); here its producer's writes are in the same graph, so this does.
+  std::string hosted_unwritten(const Unit& u) {
+    const Plan& P = *ctx_.plan;
+    if (u.kind != Unit::Kind::Frame || u.products.empty()) return {};
+    for (std::size_t p = 0; p < u.passes.size(); ++p) {
+      if (u.passes[p].kind != PassSite::Kind::Work) continue;
+      const Work& w = I_.works[u.passes[p].work];
+      const gpu::PassDecl& d = u.graph.passes[p];
+      for (std::uint32_t i = d.firstUse; i < d.firstUse + d.useCount; ++i) {
+        const gpu::UseDecl& x = u.graph.uses[i];
+        if (x.access == gpu::Access::Read || !u.graph.slots[x.slot].produced) continue;
+        const std::uint32_t q = u.slots[x.slot].index, node = P.products[q].node;
+        if (std::find(w.links.begin(), w.links.end(), node) != w.links.end()) continue;
+        return refuse(Refusal::Kind::Defect, w.node,
+                      who(w.node) + ", implementation '" + w.implementation + "', writes its input, product " +
+                          std::to_string(q) + " of " + who(node) + ", which this unit publishes (Resolution::own_unit): " +
+                          "every frame that reads it would read what this one left");
+      }
     }
     return {};
   }
@@ -3386,15 +3412,17 @@ class Build {
       std::set<std::uint32_t> caps;
       for (const JudgedSegment& k : u.judged)
         if (k.segment == j.segment) caps.insert(I_.works[k.work].capacities.begin(), I_.works[k.work].capacities.end());
-      if (caps.size() > kMaxCapacitiesPerSegment)
-        return refuse(Refusal::Kind::Defect, Refusal::kUnknown,
-                      "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
-                          std::to_string(caps.size()) + " capacities, past the " +
-                          std::to_string(kMaxCapacitiesPerSegment) +
-                          " a verdict holds without allocating (kMaxCapacitiesPerSegment)" +
-                          (hosts ? "; the unit hosts products, so it is one segment (Resolution::own_unit), where units of "
-                                   "their own would each have a verdict"
-                                 : ""));
+      if (caps.size() > kMaxCapacitiesPerSegment) {
+        const std::string e = "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
+                              std::to_string(caps.size()) + " capacities, past the " +
+                              std::to_string(kMaxCapacitiesPerSegment) +
+                              " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
+        // Hosting made it one segment: the resolver's answer, and no work's defect, so untyped as cannot_host is.
+        if (hosts)
+          return e + "; the unit hosts products, so it is one segment (Resolution::own_unit), where units of their own "
+                     "would each have a verdict";
+        return refuse(Refusal::Kind::Defect, Refusal::kUnknown, e);
+      }
     }
     // Lifetime-local slots (SlotTemplate::lifetime_local): each lifetime begins with a whole Write, checked here on the
     // unit's own slots before reuse merges any, since after it an earlier lifetime's Write would stand for a later

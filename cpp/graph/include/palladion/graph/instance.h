@@ -178,7 +178,9 @@ struct Resolution {
   /// scratch with its producer's. Another frame that reads it then waits for the whole of this one. Whatever it is, the
   /// product is a published one to everything but its unit: no match elides it, it is neither recycled nor granted a
   /// region, and no run of regional nodes goes through it. An instance refuses, by name, one it cannot host: a product a
-  /// producer unit of its own reads (that unit comes before the frame's), or any in a retry whose frame unit completed.
+  /// producer unit of its own reads (that unit comes before the frame's); any in a retry whose frame unit completed; and
+  /// any of a frame whose judged works, kept ones included, can report more capacities than one verdict holds
+  /// (kMaxCapacitiesPerSegment), since a unit that hosts is one judged segment.
   bool own_unit = true;
 };
 
@@ -744,7 +746,7 @@ struct Instantiated {
   /// The refusal's type, by which the loop routes it; none on success, and on a refusal of none of the kinds (the
   /// caller's own wiring: a context lacking a field or mismatched with its plan, pipelines not warmed for it, the
   /// resolver's or chooser's answer out of contract (a Read whose split does not describe its product, a product to
-  /// publish into other than the request's), a root with no surface bound; a frame past the slot key's room).
+  /// publish into other than the request's, one published with no unit of its own that the frame's cannot host), a root with no surface bound; a frame past the slot key's room).
   std::optional<Refusal> refusal;
 };
 

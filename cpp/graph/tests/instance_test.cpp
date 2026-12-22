@@ -7191,11 +7191,47 @@ TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreRefusedSayingTheUnitHosts
       continue;
     }
     EXPECT_FALSE(in.instance);
-    ASSERT_TRUE(in.refusal) << in.error;
-    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_FALSE(in.refusal) << "the resolver's answer, not a defect: with units of their own the frame is made";
     for (const std::string part : {"L5.readback", "can report 17 capacities", "the unit hosts products, so it is one segment"})
       EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
   }
+}
+
+// A reader may update an input it is handed in place, which a kept product allows. One published is every reader's: the
+// reader is refused whether the product has a unit of its own or the frame's unit hosts it.
+TEST(HostedProducts, AReaderThatWritesItsInputIsRefusedWhereTheInputIsPublished) {
+  ExecOptions o;
+  o.fusions = false;
+  o.replace = [](const std::string& k) -> std::optional<Implementation> {
+    if (k != "t.offset") return std::nullopt;
+    return impl(k, k, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("update", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), gpu::Access::ReadWrite, kC), use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated kept = instantiate(ctx);
+  ASSERT_TRUE(kept.instance) << kept.error;
+  res.answer = Answer::Publish;
+  const Instantiated separate = instantiate(ctx);
+  EXPECT_FALSE(separate.instance);
+  EXPECT_NE(separate.error.find("is a product read here and has a writing use"), std::string::npos) << separate.error;
+  res.own_unit = [](const ProductRequest&) { return false; };
+  const Instantiated hosted = instantiate(ctx);
+  EXPECT_FALSE(hosted.instance);
+  ASSERT_TRUE(hosted.refusal) << hosted.error;
+  EXPECT_EQ(hosted.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_EQ(hosted.refusal->node, node_of(p, "t.offset"));
+  for (const std::string part : {"t.offset", "writes its input", "t.tint_shared", "which this unit publishes"})
+    EXPECT_NE(hosted.error.find(part), std::string::npos) << part << ": " << hosted.error;
 }
 
 // A frame that hosts a product and writes an encoder surface overflows once: its verdict comes after the surface's last

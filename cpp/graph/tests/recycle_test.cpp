@@ -3382,6 +3382,7 @@ Attempts until_it_fits(const RWorld& w, Made& m, const std::array<std::uint32_t,
   Runner run(*w.td);
   const Instance* cur = &*m.in.instance;
   for (;;) {
+    run.pipelined = cur->units.size() > 1;  // a reader is in flight when its producer is judged
     run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
       for (const JudgedSegment& j : cur->units[ui].judged) {
         if (j.segment != seg) continue;
@@ -3456,6 +3457,67 @@ TEST(Hosted, EightViewsWithRisingDemandsNeedOneRetry) {
       once.execute(*kept->in.instance, 0);
       EXPECT_EQ(model.result, once.result);
     }
+}
+
+// A retry may host what an earlier attempt did not. After an attempt that kept its views in segments of their own and was
+// cut off at the fourth's, the frame's unit carries what the attempt left, hosts the views it makes again, and passes the
+// carry on through a second overflow, which rejects those views alone. After one that published each view from its own
+// unit, it hosts the one that failed and reads the rest. Either way the picture is that of a frame that fitted at once.
+TEST(Hosted, ARetryMayHostWhatTheAttemptBeforeDidNot) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool ids : {false, true})
+      for (const How before : {How::Kept, How::Separate}) {
+        SCOPED_TRACE(std::string(gpu::className(cls)) + (ids ? ", ids" : "") + (before == How::Kept ? ", kept" : ", separate") + " before");
+        Options o;
+        o.judged = true, o.declare = false;  // a kept view is carried, not made again as a recycled one is
+        RWorld w(cls, o);
+        Shape sh;
+        sh.ids = ids;
+        const auto fit = make_how(w, sh, How::Kept, {});
+        ASSERT_TRUE(fit->in.instance) << fit->in.error;
+        Model once;
+        once.execute(*fit->in.instance, 0);
+        const auto m = make_how(w, sh, before, kEveryView);
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        const Instance& first = *m->in.instance;
+        std::set<ir::Hash> keys;
+        for (const std::uint32_t q : products_of(*m->planned.plan, 8, kEveryView)) keys.insert(first.answers[q].key);
+        m->resolver->by = [&](const ProductRequest& r) {
+          if (!keys.count(r.key)) return Answer::Keep;
+          const std::shared_ptr<gpu::Product> p = m->resolver->find(r.key);
+          return p && p->state() == gpu::ProductState::Complete ? Answer::Read : Answer::Publish;
+        };
+        m->resolver->own_unit = [](const ProductRequest&) { return false; };
+        std::array<std::uint32_t, 8> demand{};
+        demand[3] = 500;
+        if (before == How::Kept) demand[6] = 700;  // seen only once the retry comes to it
+        Model model;
+        const Attempts a = until_it_fits(w, *m, demand, &model);
+        EXPECT_TRUE(a.fits);
+        ASSERT_EQ(a.retries, before == How::Kept ? 2u : 1u);
+        for (const Instantiated& x : a.made) {
+          const Instance& I = *x.instance;
+          ASSERT_EQ(I.units.size(), 1u);
+          const Unit& u = I.units[0];
+          EXPECT_EQ(check_unit(u, cls), "");
+          EXPECT_EQ(u.graph.segments.size(), 1u);
+          if (before == How::Separate) {
+            EXPECT_EQ(u.products, products_of(*m->planned.plan, 8, {3}));
+            continue;
+          }
+          EXPECT_EQ(u.products, a.made[0].instance->units[0].products);
+          EXPECT_FALSE(u.products.empty());
+          EXPECT_LT(u.products.size(), 8u) << "a view carried is hosted";
+          std::set<std::uint32_t> carry[2];
+          const Unit& v = a.made[0].instance->units[0];
+          for (const Unit* y : {&v, &u})
+            for (const gpu::SlotDecl& d : y->graph.slots)
+              if (d.carried) carry[y == &u].insert(d.key);
+          EXPECT_FALSE(carry[1].empty());
+          if (&u != &v) EXPECT_EQ(carry[0], carry[1]) << "what the first retry carried the second carries";
+        }
+        EXPECT_EQ(model.result, once.result);
+      }
 }
 
 // A product a rejected frame hosted is read by no other frame. One described while it is being produced is told to read
