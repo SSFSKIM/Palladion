@@ -522,7 +522,7 @@ def _takes_dt(fn) -> bool:
 
 # The read refusals a call at the line can meet where its reads need values only the scene's
 # run gives (a box, a world transform): such a call is left pending for the bake (`_call_now`).
-_PENDING_CODES = frozenset({"TIME_VARYING_READ", "RUNTIME_INPUT_READ"})
+_PENDING_CODES = frozenset({"TIME_VARYING_READ"})
 _PENDING = "_pending_calls"  # on a handle: its calls at the line left for the bake (`Pending`)
 _MADE = "_calls_made_at_the_line"  # on a handle: `(n, fn)` of its calls at the line made there
 _UNSET = object()
@@ -1164,7 +1164,7 @@ def _reached(t: Trace, run) -> Trace:
 def _reads(w: Write) -> list:
     """`(node, channel, property)` of each Read leaf of `w`'s traced step (the core's
     `ReadTarget`; the property's name on the property channel, else None)."""
-    from palladion.core.nodes import Components, Prop, StepState
+    from palladion.core.nodes import Components, StepState
     from palladion.expr import param
     from palladion.ir.schema_fb import ExprOp as Op
 
@@ -1179,12 +1179,7 @@ def _reads(w: Write) -> list:
         seen.add(id(e))
         t = e.owner
         if e.op == Op.Read and getattr(t, "node", None) is not None:
-            # The property's name as the core's own lookup gives it (`_prop_names().get(pid)`): the
-            # attribute a `Prop` with that pid is bound to, the node's own class first up its MRO and
-            # each class's last binding first, so a subclass's wins as there and an alias does not
-            # rename it (`Prop.name` is shared); None for an id no class defines.
-            prop = next((name for k in type(t.node).__mro__ for name, v in reversed(vars(k).items())
-                         if isinstance(v, Prop) and v.pid == t.property), None) if t.channel == "property" else None
+            prop = t.node.property_names().get(t.property) if t.channel == "property" else None
             found.setdefault((id(t.node), t.channel, prop), (t.node, t.channel, prop))
         stack.extend(x for x in e.args if isinstance(x, Expr))
     return list(found.values())
