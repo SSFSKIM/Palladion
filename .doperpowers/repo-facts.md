@@ -70,8 +70,9 @@ requirements and never relaxes a plan.
     renderer; unset or empty is the present one, and any other value is refused. A daemon has
     one of the two devices for its life, and its socket's name carries which, so one build can
     have a daemon of each in one runtime directory: `palladion daemon status` and `stop` reach
-    the one the variable names. So far only `palladion master` (and `scene.py --encode`) runs
-    on it. `PALLADION_GPU_ADAPTER` picks its device by a part of the name; Mesa's CPU driver is
+    the one the variable names. `master` (and `scene.py --encode`), `render`, `sheet`, `frame`
+    and `keys` run on it; `pick`, `encode` and `render --entity` are refused there so far, and
+    it keeps no frames in the frame cache. `PALLADION_GPU_ADAPTER` picks its device by a part of the name; Mesa's CPU driver is
     taken only so (`llvmpipe`, with `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,

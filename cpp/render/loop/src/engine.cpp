@@ -862,6 +862,7 @@ bool Engine::settle(std::chrono::milliseconds bound) {
     if (done) done = streamBusy_.load() == 0 && inbox_->callbacks.load() == 0 && inbox_->idle();
     quiet = done ? quiet + 1 : 0;
     if (quiet == 2) return true;
+    if (quiet) continue;
     if (std::chrono::steady_clock::now() >= until) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
@@ -1361,16 +1362,20 @@ void Engine::schedulerLoop() {
     readCharge(e);
     learnTiming(e);
     std::vector<Effect> out;
-    bool editDone = false;
+    bool editDone = false, guard = false, held = false;
     {
       std::lock_guard l(coreM_);
+      const bool was = core_.loadPaused();
       core_.step(e, out);
+      held = core_.loadPaused();
+      guard = held != was;
       if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
         std::lock_guard el(eM_);
         const JobId job = streams_[e.stream]->job;
         editDone = core_.jobDone(job) && jobs_.at(job)->job.spec.cls == Class::Edit;
       }
     }
+    if (guard && options_.onLoadGuard) options_.onLoadGuard(held, double(e.value) / 100);
     if (editDone) editEnded();
     if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s
     for (Effect& f : out) dispatch(std::move(f));

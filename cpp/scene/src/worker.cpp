@@ -589,11 +589,11 @@ Worker::StateParts Worker::state_parts() const {
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
-                                                                std::uint32_t shutter_steps) const {
+                                                                const eval::Shutter& shutter) const {
   const OpenedScene::Impl& o = s_->o;
   const eval::SceneEvaluator& ev = *o.evaluator;
-  if (shutter_steps == 0 || !ev.grid().frame_in_range(frame)) return nullptr;
-  const std::vector<std::int64_t> times = ev.step_times(frame, shutter_steps);
+  if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
+  const std::vector<std::int64_t> times = ev.step_times(frame, shutter);
   std::vector<EvaluatedScene> full;
   full.reserve(times.size());
   for (std::int64_t t : times) full.push_back(o.e->evaluate(t));
@@ -602,14 +602,14 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   WorkerCounts counts;
   detail::FrameContext ctx;
   ctx.frame = frame;
-  ctx.steps = shutter_steps;
+  ctx.steps = shutter.steps;
   ctx.counts = &counts;
   ctx.oracle = true;
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   return w.run(s_->scene);
 }
 
-std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std::uint32_t shutter_steps,
+std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                          ir::Diagnostics& diagnostics) {
   State& s = *s_;
   const OpenedScene::Impl& o = s.o;
@@ -619,15 +619,15 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   std::vector<std::int64_t> times;
   const Scene& resident = *s.resident_view.view;
   // SceneEvaluator::snapshot's refusals before any evaluation, with its messages (D15).
-  if (shutter_steps == 0) {
-    own.add(ir::code("SNAPSHOT_INVALID"), "shutter_steps: 0; a preset has at least one shutter step");
+  if (const std::string fault = shutter.fault(); !fault.empty()) {
+    own.add(ir::code("SNAPSHOT_INVALID"), fault);
   } else if (!ev.grid().frame_in_range(frame)) {
     own.add(ir::code("SNAPSHOT_INVALID"),
             "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
   } else {
     ++s.counts.frames;
     s.frame = frame;
-    s.steps = shutter_steps;
+    s.steps = shutter.steps;
     // The resident slots' generation, through this worker's hold on it: a new hold when the control
     // has emptied them (D7). The hold is the description's one pin (of the generation it was made
     // from, and of the opened scene).
@@ -637,7 +637,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       hold = o.hold(s.scene, s.epoch);
       s.hold = hold;
     }
-    times = ev.step_times(frame, shutter_steps);
+    times = ev.step_times(frame, shutter);
     const bool held = times.size() == 1 || !o.varies->any(frame, detail::Span{times.front(), times.back()}, s.scratch);
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
@@ -660,14 +660,14 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
         if (const std::string d =
                 scene_difference(*sc, o.resident.nodes.size(), full[k], sc == &resident, o.inexact, stale);
             !d.empty())
-          defect(frame, shutter_steps,
+          defect(frame, shutter.steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +
                      std::to_string(times[k]) + " Flicks: " + d);
       return sc;
     };
     detail::FrameContext ctx;
     ctx.frame = frame;
-    ctx.steps = shutter_steps;
+    ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
     ctx.resident_view = &resident;
     ctx.kept = kept;
@@ -701,7 +701,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
-        const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps, ir::producer_snapshot_checks());
+        const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
         for (const ir::Diagnostic& x : invalid.items())
           own.add(*x.code, "frame " + std::to_string(frame) + ": " + x.message);
       }
@@ -711,22 +711,22 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     ir::Diagnostics want_d;
-    const auto want = ev.snapshot(frame, shutter_steps, want_d);
+    const auto want = ev.snapshot(frame, shutter, want_d);
     if (!want != !out || messages(want_d) != messages(own))
-      defect(frame, shutter_steps,
+      defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
     if (out && want) {
       // Against production: byte for byte, or after composing where a draw is in view (D18).
-      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter_steps, o.view_depth);
-      if (!c.difference.empty()) defect(frame, shutter_steps, c.difference);
+      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);
+      if (!c.difference.empty()) defect(frame, shutter.steps, c.difference);
       s_->counts.composed_values += c.composed;
       s_->counts.largest_composed_ratio = std::max(s_->counts.largest_composed_ratio, c.largest_ratio);
       // Against the description's oracle (D4, D18): the same writer over the full evaluations with
       // nothing kept, equal byte for byte (its digest) and entity for entity.
-      const auto oracle = describe_oracle(frame, shutter_steps);
-      if (!oracle) defect(frame, shutter_steps, "the description's oracle refused a frame the worker described");
-      if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter_steps, d);
+      const auto oracle = describe_oracle(frame, shutter);
+      if (!oracle) defect(frame, shutter.steps, "the description's oracle refused a frame the worker described");
+      if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);

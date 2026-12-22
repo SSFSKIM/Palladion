@@ -10,11 +10,11 @@
 #include <thread>
 
 #include "chunk_path.h"
+#include "frame_keys.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/store.h"
-#include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
 namespace palladion::daemon::jobs {
@@ -22,7 +22,6 @@ namespace palladion::daemon::jobs {
 namespace S = palladion::schema;
 namespace media = palladion::media;
 namespace fs = std::filesystem;
-namespace scene = palladion::scene;
 using namespace detail;
 
 namespace {
@@ -48,84 +47,6 @@ std::unique_ptr<ChunkPath> path_of(const ChunkAsk& a) {
   if (a.bits == 10 && !loop)
     throw JobError(job + ": the present renderer writes samples of 8 bits; " + ipc::kFramePathVar + "=loop writes them of 10");
   return loop ? loop_chunks(a) : present_chunks(a);
-}
-
-// What every frame shows: its description's digest (scene/description.h). Frames share one when their pictures are the
-// same; their snapshots then differ at most in the last place of a product (scene/compose.h). Shared out among threads in
-// blocks, since a shot's frames cost many times another's; a worker describes a frame by what changed since its last
-// one, so a block is long. Nothing when a frame has none.
-std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, const ir::Hash& hash, std::uint32_t steps,
-                                                     ir::Diagnostics& d) {
-  constexpr std::int64_t kBlock = 128;
-  const std::shared_ptr<const scene::OpenedScene> opened = scene::OpenedScene::open_file(package, d);
-  if (!opened) return std::nullopt;
-  if (opened->package_hash() != hash) throw JobError("the package at " + package.string() + " changed while it was read");
-  const std::int64_t count = opened->duration();
-  std::vector<ir::Hash> keys(static_cast<std::size_t>(count));
-  const std::size_t n = std::size_t(std::clamp<std::int64_t>((count + kBlock - 1) / kBlock, 1,
-                                                             std::max(1u, std::thread::hardware_concurrency())));
-  std::vector<std::exception_ptr> thrown(n);
-  std::vector<ir::Diagnostics> said(n);
-  std::atomic<std::int64_t> next{0};
-  std::atomic<bool> failed{false};
-  std::vector<std::thread> threads;
-  for (std::size_t t = 0; t < n; ++t)
-    threads.emplace_back([&, t] {
-      try {
-        scene::Worker worker(opened, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
-        for (std::int64_t first; !failed && (first = next.fetch_add(kBlock)) < count;)
-          for (std::int64_t f = first; f < std::min(first + kBlock, count) && !failed; ++f) {
-            ir::Hash& key = keys[std::size_t(f)];
-            if (f > first && opened->holds_between(f - 1, f, steps))
-              key = keys[std::size_t(f) - 1];
-            else if (const auto shown = worker.describe(f, steps, said[t]))
-              key = scene::sections_digest(*shown);
-            else
-              failed = true;
-          }
-      } catch (...) {
-        thrown[t] = std::current_exception();
-        failed = true;
-      }
-    });
-  for (std::thread& t : threads) t.join();
-  for (const std::exception_ptr& e : thrown)
-    if (e) std::rethrow_exception(e);
-  if (!failed) return keys;
-  for (const ir::Diagnostics& x : said)
-    for (const ir::Diagnostic& i : x.items()) d.add(*i.code, i.message);
-  return std::nullopt;
-}
-
-using FrameKeys = std::shared_ptr<const std::vector<ir::Hash>>;
-
-// The same, those of the last few packages remembered: they follow from the package and the shutter's steps alone, so a
-// master run again, resumed, or made at another size does not describe a long video twice.
-FrameKeys frame_keys(const fs::path& path, const ir::Hash& package, std::uint32_t steps, ir::Diagnostics& d) {
-  struct Kept {
-    ir::Hash package;
-    std::uint32_t steps;
-    FrameKeys keys;  // 32 bytes a frame
-  };
-  static std::mutex m;
-  static std::vector<Kept> kept;  // the last used first
-  const auto find = [&]() -> FrameKeys {
-    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.steps == steps; });
-    if (it == kept.end()) return nullptr;
-    std::rotate(kept.begin(), it, it + 1);
-    return kept.front().keys;
-  };
-  {
-    std::lock_guard lock(m);
-    if (FrameKeys keys = find()) return keys;
-  }
-  std::optional<std::vector<ir::Hash>> all = describe_frames(path, package, steps, d);
-  if (!all) return nullptr;
-  std::lock_guard lock(m);
-  if (FrameKeys keys = find()) return keys;
-  kept.insert(kept.begin(), {package, steps, std::make_shared<const std::vector<ir::Hash>>(std::move(*all))});
-  if (kept.size() > 8) kept.pop_back();
-  return kept.front().keys;
 }
 
 // The frames where a beat starts or ends: the solved edges of the intervals that hold no others.
@@ -159,11 +80,10 @@ JobReply chunk_plan_job(const JobRequest& q) {
   require_frames(*pkg, "chunk_plan");
   const std::string sink = sink_of(r.sink(), "chunk_plan");
   require_drawable(r.settings(), *pkg);
-  const fs::path file = resolve(q, r.package(), "package");
-  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, file, r.settings(), sink, r.bits()});
+  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, r.settings(), sink, r.bits()});
   const ChunkMaker& maker = path->maker();
   const media::VideoFormat& format = maker.format;
-  const FrameKeys keys = frame_keys(file, pkg->container().package_hash, maker.shutter_steps, d);
+  const FrameKeys keys = frame_keys(*pkg, maker.shutter, d);
   if (!keys) return refused();
   const std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
@@ -231,8 +151,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
         !ir::Hash::from_hex(chunks.back().key))
       throw JobError("chunk_encode: chunk " + std::to_string(i) + " is not of this package's plan");
   }
-  const fs::path package = resolve(q, r.package(), "package");
-  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_encode", *pkg, package, r.settings(), sink_kind, r.bits()});
+  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_encode", *pkg, r.settings(), sink_kind, r.bits()});
   const ChunkMaker& maker = path->maker();
   const std::string epoch = maker.render_epoch.hex();
   if (!r.render_epoch() || r.render_epoch()->str() != epoch)
@@ -273,7 +192,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
 
   ChunkCounts counts;
   if (!todo.empty()) {
-    const FrameKeys keys = frame_keys(package, pkg->container().package_hash, maker.shutter_steps, d);
+    const FrameKeys keys = frame_keys(*pkg, maker.shutter, d);
     if (!keys) throw JobError("chunk_encode: the package has a frame that cannot be drawn");
     const auto keys_of = [&](const Chunk& c) { return std::span(*keys).subspan(std::size_t(c.first), std::size_t(c.count)); };
     // A chunk under a key its frames do not have is never made.

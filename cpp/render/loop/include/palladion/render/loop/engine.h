@@ -170,6 +170,9 @@ struct EngineOptions {
   // process's environment (which only tools/env gives the daemon); while one is set, the load is sampled this often on
   // a thread of the engine's (0: never; a test injects samples with sampleLoad).
   std::uint32_t loadSampleMs = 1000;
+  // Told when the guard begins to hold the master jobs back, and when it lets them go on, with the load that decided it: on
+  // the scheduler's thread, so it returns at once.
+  std::function<void(bool held, double load)> onLoadGuard;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little

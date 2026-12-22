@@ -2,12 +2,14 @@
 // first those the scene proves and then those the descriptions' digests show, as the daemon passes them. The bytes and
 // the frame key of every frame have to be the same. Prints the positions, the frames and the time of each, and how many
 // frames equal the one before, by their bytes, that no run of either kind covers.
-//   pld-source-runs PACKAGE WIDTH HEIGHT STEPS [FIRST COUNT [RGBA]]
+//   pld-source-runs PACKAGE WIDTH HEIGHT STEPS[/ANGLE] [FIRST COUNT [RGBA]]
+// ANGLE: the shutter's length in degrees, 360 when not given.
 // RGBA: a file for the bytes of the first drawing, one frame after another. On Mesa's CPU driver, or the device that
 // $PALLADION_GPU_ADAPTER names.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <numeric>
 #include <span>
@@ -33,11 +35,12 @@ void require(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Hash& build) {
+loop::EngineJob prepare(gpu::Device& d, U width, U height, const eval::Shutter& shutter, const ir::Hash& build) {
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     preset.settings->output_width = width;
     preset.settings->output_height = height;
-    preset.settings->shutter_steps = steps;
+    preset.settings->shutter_steps = shutter.steps;
+    preset.settings->shutter_angle = shutter.angle;
   });
 }
 
@@ -114,7 +117,7 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 5 || argc == 7 || argc == 8, "usage: pld-source-runs PACKAGE WIDTH HEIGHT STEPS [FIRST COUNT [RGBA]]");
+  require(argc == 5 || argc == 7 || argc == 8, "usage: pld-source-runs PACKAGE WIDTH HEIGHT STEPS[/ANGLE] [FIRST COUNT [RGBA]]");
   const auto number = [&](int i) { return std::stol(argv[i]); };
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
@@ -122,6 +125,8 @@ int main(int argc, char** argv) try {
   require(scene != nullptr, "the package does not open");
   const std::int64_t first = argc > 5 ? number(5) : 0;
   const U count = U(argc > 5 ? number(6) : scene->duration());
+  const char* slash = std::strchr(argv[4], '/');
+  const eval::Shutter shutter{U(number(4)), slash ? U(std::stoul(slash + 1)) : 360};
   const U width = U(number(2)), height = U(number(3));
   std::string why;
   gpu::DeviceOptions options;
@@ -131,7 +136,7 @@ int main(int argc, char** argv) try {
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
-  const loop::EngineJob base = prepare(*device, width, height, U(number(4)), build);
+  const loop::EngineJob base = prepare(*device, width, height, shutter, build);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   using enum source::Positions;
   std::FILE* rgba = argc == 8 ? std::fopen(argv[7], "wb") : nullptr;
@@ -139,7 +144,7 @@ int main(int argc, char** argv) try {
   U drawn = 0, proved = 0, keyed = 0, bytes = 0, keys = 0, same = 0;
   const auto frames = draw(*device, base, workers, first, count, width, height, Frames, "frames", drawn, {}, rgba);
   require(!rgba || std::fclose(rgba) == 0, "cannot write the frames");
-  const auto digest = source::digests(*workers, first, count, U(number(4)));
+  const auto digest = source::digests(*workers, first, count, shutter);
   for (const auto& runs : {draw(*device, base, workers, first, count, width, height, Runs, "runs", proved),
                            draw(*device, base, workers, first, count, width, height, Runs, "keyed", keyed, digest)})
     for (U k = 0; k < count; ++k) bytes += frames[k].bytes != runs[k].bytes, keys += frames[k].key != runs[k].key;
