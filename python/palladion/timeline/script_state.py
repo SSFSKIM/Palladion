@@ -131,6 +131,7 @@ class _Chains:
 
     def __init__(self, uses, before):
         self.before = before
+        self.across: dict[tuple, list] = {}
         self.of: dict[int, tuple] = {}  # an object's id -> (its chains, {leaf: (chain, place in it)})
         writers: dict[int, list] = {}
         for i, u in enumerate(uses):
@@ -165,7 +166,16 @@ class _Chains:
         chains, places = self.of.get(k, ((), {}))
         c, n = places.get(i, (None, 0))
         for at, chain in enumerate(chains):
-            lo, hi = (n, n + 1) if at == c else self._place(chain, i)
+            if at == c:
+                lo, hi = n, n + 1
+            elif c is None or len(chains[c]) <= len(chain):
+                lo, hi = self._place(chain, i)
+            else:  # the fewer placed in the longer, once for all of it
+                pair = id(chains), c, at
+                if pair not in self.across:
+                    self.across[pair] = list(zip(*(self._place(chains[c], j) for j in chain)))
+                last_before, first_after = self.across[pair]
+                lo, hi = bisect.bisect_right(first_after, n), bisect.bisect_right(last_before, n)
             yield (chain[lo - 1] if lo else None, () if at == c else chain[lo:hi],
                    chain[hi] if hi < len(chain) else None)
 

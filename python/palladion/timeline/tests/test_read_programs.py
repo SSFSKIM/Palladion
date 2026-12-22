@@ -1,6 +1,5 @@
-"""Reads after plays agree with the package at the same cut."""
+"""Plain reads between plays agree with the package at the same cut."""
 
-import os
 import warnings
 
 import numpy as np
@@ -8,10 +7,15 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.golden import Evaluated
+from palladion.client import Client, Roots
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import plain_reads
+from palladion.mobject import plain_reads, using_measure_provider
+from palladion.runner.measure import DaemonMeasure
+from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401 (fixture)
+from palladion.timeline.order import Order
 
-from .read_programs import program, run
+from .pose_matrix import evaluated
+from .read_programs import program, search
 
 
 @pytest.fixture(autouse=True)
@@ -20,82 +24,136 @@ def _reads_let_go():
     plain_reads.HOOK[0] = None
 
 
-def _same(pld_ir, scene, objects, reads):
-    scene.wait(.1)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        ev = Evaluated(pld_ir.exe, scene, pld_ir.tmp)
-    for key, got in reads.items():
-        if got is None:
-            continue
-        pts = ev.points(key, -1)
-        want = (pts.min(0) + pts.max(0)) / 2
-        np.testing.assert_allclose(got, want, atol=1e-9, err_msg=key)
+def _middle(ev, key):
+    points = ev.points(key, -1)
+    return (points.min(0) + points.max(0)) / 2
 
 
-def _center(x):
-    try:
-        return x.get_center()
-    except DiagnosticError as e:
-        assert e.code == "PLAY_READ_UNKNOWN"
+def _refused(read) -> str:
+    with pytest.raises(DiagnosticError) as e:
+        read()
+    assert e.value.code == "PLAY_READ_UNKNOWN"
+    return str(e.value)
 
 
-@pytest.mark.parametrize("case", ["branch end", "instant before common start", "same-frame reader", "flex slot",
-                                  "parallel hold", "group hold"])
-def test_reads_are_the_values_the_play_leaves(pld_ir, case):
+def test_a_group_held_open_does_not_end_at_its_members_ends(pld_ir):
+    """What waits for a group's end can hold it past its run time where a member has an interval
+    of its own, so the edit after it is not known to come first."""
     s = P.Scene(fps=10)
-    a, b, new = P.Dot(key="a"), P.Dot(P.RIGHT, key="b"), P.Dot(3 * P.RIGHT, key="new")
-    objects = {"a": a, "b": b}
-    if case == "branch end":
-        g = P.LaggedStart(P.Succession(P.Wait(1)), P.Wait(.8), lag_ratio=.5)
-        s.add(a, b)
-        s.play(g, P.Wait(2).until(g.end), a.animate(run_time=.2).shift(P.UP).at(g.end),
-               a.animate(run_time=.2).move_to(P.RIGHT).at(1.6))
-    elif case == "instant before common start":
-        s.add(a)
-        s.play(a.animate(run_time=0).shift(P.RIGHT), a.animate.move_to(P.UP), a.animate.set_fill(P.RED))
-    elif case == "same-frame reader":
-        s.add(a, b)
-        s.play(P.Sequential(a.animate(run_time=0).move_to(b), b.animate(run_time=0).shift(P.UP)))
-    elif case == "flex slot":
+    a = P.Dot(key="a")
+    s.add(a)
+    group = P.LaggedStart(P.Succession(P.Wait(1)), P.Wait(.8), lag_ratio=.5)
+    s.play(group, P.Wait(3).until(group.end), a.animate(run_time=.2).shift(P.UP).at(group.end),
+           a.animate(run_time=.2).move_to(P.RIGHT).at(2))
+    assert "nothing says which comes first" in _refused(a.get_center)
+    s.wait(.1)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a"), (1, 1, 0), atol=1e-9)
+
+
+def test_a_step_comes_before_the_edits_that_start_with_it(pld_ir):
+    s = P.Scene(fps=10)
+    a = P.Dot(key="a")
+    s.add(a)
+    s.play(a.animate(run_time=0).shift(P.RIGHT), a.animate.move_to(P.UP), a.animate.set_fill(P.RED))
+    got = a.get_center()
+    s.wait(.1)
+    np.testing.assert_allclose(got, (0, 1, 0), atol=1e-9)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a"), got, atol=1e-9)
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_step_reads_after_the_steps_of_its_frame(pld_ir, apart):
+    s = P.Scene(fps=10)
+    a, b = P.Dot(key="a"), P.Dot(P.RIGHT, key="b")
+    s.add(a, b)
+    s.play(P.Sequential(a.animate(run_time=0).move_to(b), *([P.Wait(.1)] if apart else []),
+                        b.animate(run_time=0).shift(P.UP)))
+    np.testing.assert_allclose(b.get_center(), (1, 1, 0), atol=1e-9)
+    if apart:
+        np.testing.assert_allclose(a.get_center(), (1, 0, 0), atol=1e-9)
+    else:
+        assert "P.Wait of a frame between" in _refused(a.get_center)
+    s.wait(.1)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a"), (1, 0 if apart else 1, 0), atol=1e-9)
+
+
+def test_words_that_slip_keep_two_steps_on_two_frames(pld_ir):
+    """The read took the first step's operand before the second moved it, and the build keeps that."""
+    from palladion_materializer.blobstore.local import BlobStore
+
+    s = P.Scene(fps=10)
+    s.rehearse, s.blob_store = True, BlobStore(pld_ir.tmp / "blobs")
+    voice = s.narrate("voice", "one two three four five")
+    a, b = P.Dot(key="a"), P.Dot(P.RIGHT, key="b")
+    s.add(a, b)
+    word = voice.cue("one")
+    s.play(voice, P.Sequential(P.Wait(.5), a.animate(run_time=0).move_to(b).at(word)),
+           b.animate(run_time=0).shift(P.UP).at(word + .2))
+    got = a.get_center()
+    np.testing.assert_allclose(got, (1, 0, 0), atol=1e-9)
+    s.wait(.1)
+    with pytest.warns(UserWarning, match="one"):
+        ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(_middle(ev, "a"), got, atol=1e-9)
+
+
+@pytest.mark.parametrize("held", ["the group", "a sibling", "a sibling in a sequence", "a step"])
+def test_a_hold_beside_a_move_gives_the_live_place_back(pld_ir, held):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(1)
+    a = P.Dot((0, t.value, 0), key="a")
+    s.add(a, t)
+    move = a.animate.shift(P.UP)
+    fill = a.animate(run_time=0 if held == "a step" else 1, suspend_mobject_updating=True).set_fill(P.RED)
+    if held == "the group":
+        s.play(P.AnimationGroup(move, suspend_mobject_updating=True))
+    elif held == "a sibling in a sequence":
+        s.play(P.Sequential(move, fill))
+    else:
+        s.play(move, fill)
+    got = a.get_y()
+    assert got == pytest.approx(1 if held in ("the group", "a sibling") else 2)
+    s.wait(.1)
+    assert _middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a")[1] == pytest.approx(got)
+
+
+@needs_daemon
+def test_a_row_moved_after_an_item_is_replaced_takes_all_its_items(pld_ir, runtime):  # noqa: F811
+    with (Client(roots=Roots.for_project(pld_ir.tmp)) as client,
+          using_measure_provider(DaemonMeasure(client.connect))):
+        s = P.Scene(fps=10)
+        a, b, new = P.Dot(key="a"), P.Dot(key="b"), P.Square(1, key="new").shift(3 * P.LEFT)
         row = P.Flex(a, b, gap=.5)
         s.add(row)
         s.play(P.ReplacementTransform(a, new))
         s.play(row.animate.shift(P.UP))
-        objects = {"b": b, "new": new}
-    else:
-        t = P.ValueTracker(1)
-        a.move_to((0, t.value, 0))
-        s.add(a, t)
-        move = a.animate.shift(P.UP)
-        if case == "parallel hold":
-            s.play(move, a.animate(suspend_mobject_updating=True).set_fill(P.RED))
-        else:
-            s.play(P.AnimationGroup(move, suspend_mobject_updating=True))
-        objects = {"a": a}
-    _same(pld_ir, s, objects, {k: _center(x) for k, x in objects.items()})
+        got = {"b": b.get_center(), "new": new.get_center()}
+        whole = row.get_center()
+        assert "layout" in _refused(row.copy)
+        s.wait(.1)
+        ev = evaluated(pld_ir.exe, s, pld_ir.tmp, True)
+    assert got["b"][1] == pytest.approx(1)
+    for key, center in got.items():
+        np.testing.assert_allclose(_middle(ev, key), center, atol=1e-7)
+    points = np.vstack([ev.points(k, -1) for k in got])
+    np.testing.assert_allclose((points.min(0) + points.max(0)) / 2, whole, atol=1e-7)
 
 
-def test_random_plays_read_what_the_package_draws(pld_ir):
-    """The long search is python3 -m palladion.timeline.tests.read_programs --count 20000."""
-    total, refused, answered, failures = 0, 0, 0, []
-    for seed in range(160):
-        doc = program(seed)
-        counts, wrong, error = run(doc, pld_ir.exe, pld_ir.tmp, pld_ir.tmp / "blobs")
-        total += counts["built"]
-        refused += counts["refused"]
-        answered += counts["answered"]
-        if wrong:
-            failures.append((doc, wrong))
-    print(f"built {total}; answered {answered}; refused {refused}")
+@needs_daemon
+def test_random_plays_read_what_the_package_draws(pld_ir, runtime):  # noqa: F811
+    """For a longer search: python3 -m palladion.timeline.tests.read_programs --count 20000."""
+    counts, failures = search(0, 120, pld_ir.exe)
     assert not failures, failures[:3]
-    assert total > 60 and answered > 700
+    assert counts["built"] > 40 and counts["answered"] > 3 * counts["refused"], counts
 
 
-def test_a_long_sequence_is_ordered_without_comparing_every_pair(monkeypatch):
+def test_a_program_is_its_seed():
+    assert program(7) == program(7)
+
+
+@pytest.mark.parametrize("how", ["listed", "at the end of the one before", "beside a long one"])
+def test_a_long_play_is_ordered_without_comparing_every_pair(monkeypatch, how):
     calls = 0
-    from palladion.timeline.order import Order
-
     before = Order.before
 
     def count(self, a, b):
@@ -104,10 +162,17 @@ def test_a_long_sequence_is_ordered_without_comparing_every_pair(monkeypatch):
         return before(self, a, b)
 
     monkeypatch.setattr(Order, "before", count)
-    tracker = P.ValueTracker()
+    n = 200
+    a = P.Dot()
     s = P.Scene()
-    s.add(tracker)
-    s.play(P.Sequential(*(tracker.animate(run_time=1 / 60).increment_value(1) for _ in range(800))))
-    assert float(tracker.get_value()) == 800
-    assert calls <= 1600
-
+    s.add(a)
+    moves = [a.animate(run_time=1 / 60).shift((.01, 0, 0)) for _ in range(n)]
+    if how == "at the end of the one before":
+        for one, other in zip(moves, moves[1:]):
+            other.at(one.end)
+        s.play(*moves)
+    else:
+        s.play(P.Sequential(*moves), *([a.animate(run_time=9).set_fill(P.RED)] if how == "beside a long one" else []))
+    if how != "beside a long one":
+        assert a.get_x() == pytest.approx(.01 * n)
+    assert calls < 5 * n

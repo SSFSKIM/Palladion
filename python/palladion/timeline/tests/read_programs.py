@@ -314,8 +314,8 @@ def _run(doc, exe, tmp, blobs):
     return counts, wrong, None
 
 
-def _worker(work):
-    start, count, exe, every_instant = work
+def search(start, count, exe, every_instant=False):
+    """The outcomes of the programs of `count` seeds from `start`, and those with a wrong read."""
     counts, failures = Counter(), []
     with (tempfile.TemporaryDirectory(prefix="pld-read-programs-") as tmp,
           Client(roots=Roots.for_project(Path(tmp))) as client, using_measure_provider(DaemonMeasure(client.connect))):
@@ -394,7 +394,7 @@ if __name__ == "__main__":
             for seed in range(args.seed, args.seed + args.count, chunk)]
     counts, failures = Counter(), []
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        for seen, wrong in pool.map(_worker, work):
+        for seen, wrong in pool.map(search, *zip(*work, strict=True)):
             counts.update(seen)
             failures += wrong
     print(dict(counts), "bad", len(failures))
