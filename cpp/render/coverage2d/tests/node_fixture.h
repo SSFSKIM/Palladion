@@ -206,8 +206,8 @@ inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u,
     }
     r.frame = a.frame;
   }
-  if (!graph::prepare(in, u, *a.frame, f.ic, &r.error)) return r;
-  r.recording = f.device.record(a.frame, unit.graph, unit.bindings, unit.labels);
+  if (!graph::prepare(in, u, *r.frame, f.ic, &r.error)) return r;
+  r.recording = f.device.record(r.frame, unit.graph, unit.bindings, unit.labels);
   if (r.recording->state() != gpu::RecordingState::Recording) r.error = "refused: " + r.recording->refusal();
   else graph::record(in, u, *r.recording, f.device, f.ic, &r.error);
   return r;
