@@ -21,3 +21,12 @@ name = "c9-geometry-xbackend"
 hosts = ["cross"]
 consumes = [{ job = "c9-geometry", hosts = ["mac", "l4"] }]
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && build/release/bin/pld-compare dir "$PALLADION_GATE_INPUTS/c9-geometry/mac/c9-geometry/frames" "$PALLADION_GATE_INPUTS/c9-geometry/l4/c9-geometry/frames" --profile within-1 --json "$PALLADION_ARTIFACTS/c9-geometry-xbackend.json"'
+
+# The fuzz search of tests/fuzz, ten minutes; by hand, at a landing that touches a parser, the build
+# stages or the evaluator. Premerge replays its regressions in unit-sanitize.
+[[job]]
+name = "c9-fuzz"
+hosts = ["linux"]
+needs = ["build"]
+run = 'tests/fuzz/run_fuzz.sh --gate "$PALLADION_ARTIFACTS"'
+timeout = 60
