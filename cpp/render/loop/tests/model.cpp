@@ -841,12 +841,15 @@ void World::leaveProduct(Generation kg) {
   products.erase(kg);
   moved(Derived);
   moved(Device);
+  witness_.leftBesideDeviceWait +=
+      !deviceAdmits.empty() || std::ranges::any_of(frames, [](const auto& f) { return f.second.placement && !f.second.onRoot; });
   for (Req req : std::exchange(productWaiters, {})) {
     Event x;
     x.kind = Event::Kind::Room;
     x.req = req;
     post(x);
   }
+  memoryReturned(true);
 }
 
 bool World::workerPin(Generation kg) const {
@@ -1687,6 +1690,7 @@ void World::execPool(Core& core, const Effect& e) {
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
+      inst.learned = false;
       insts[e.att] = inst;
       post(d);
       break;
@@ -4135,7 +4139,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   }
   for (const Commit& c : commits) w.push_back(hk(pk(c.job, c.stream, c.pos)) ^ std::uint64_t(c.att) << 50);
   for (const auto& [a, i] : insts) {
-    w.push_back(a | std::uint64_t(i.cold) << 60);
+    w.push_back(a | std::uint64_t(i.cold) << 60 | std::uint64_t(i.learned) << 61);
     for (const auto& [k, g] : i.reads) w.push_back(k << 32 | g);
     for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.overflow) << 60);
   }

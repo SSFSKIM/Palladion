@@ -4024,6 +4024,35 @@ TEST(Layout, Resized) {
     EXPECT_GT(r.witness.generationsResized, 0u);
   }
 }
+// The size of the walk's second product is learned while the walk stands between the two: it goes on at the sizes it
+// began with.
+TEST(Layout, LearnedInsideAWalk) {
+  WorldConfig w = resized(false);
+  w.name = "layout/inside-a-walk";
+  w.splitProducts = true;
+  w.learnedSizes = {{kK + 2, 2}};
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+// The generation left was the device's memory too, and its return calls whoever waits on the device.
+TEST(Layout, LeftBesideADeviceWait) {
+  WorldConfig w = deviceAdmit("left-product", 6);
+  w.name = "layout/beside-device-wait";
+  w.initialPending = 1;
+  w.learnedSizes[kK + 1] = 2;
+  w.jobs = {job(1, 2, 4)};
+  w.jobs[0].positions[0].frame.bindCharge = 2;  // its placement waits; the second product's creation is refused too
+  for (Key k : {kK + 1, kK + 2}) w.products[k] = UnitPlan{};
+  w.jobs[0].positions[1].reads = {kK + 1, kK + 2};
+  w.jobs[0].positions[1].frame.bytes = 1;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.leftBesideDeviceWait, 0u);
+}
 TEST(Layout, EndsJob) {
   expectRed(resized(false), Mutation::LayoutEndsJob, "progress: a job failed");
   expectRed(resized(true), Mutation::LayoutEndsJob, "progress: a job failed");
@@ -4637,11 +4666,9 @@ TEST(Credit, ReadbackHoldBesideItsOwnRetry) {
     EXPECT_GT(r.witness.holdsDiscarded, 0u) << "the winner's own hold was never in its way";
   }
 }
-// Neither judgement that ends such a wait can do without the hold: the Device one, and the pool fallback's.
+// The pool fallback, which ends such a wait at the frame budget, cannot do without the hold. (The Device judgement unwinds
+// a warm attempt whatever it holds.)
 TEST(Mutant, HoldNoSibling) {
-  expectRed(ownHoldBesideARetry(RetryNeeds::DevicePlacement), Mutation::HoldNoSibling, "return: stranded Device ticket");
-}
-TEST(Mutant, HoldNoSiblingAtTheRoot) {
   expectRed(ownHoldBesideARetry(RetryNeeds::RootPlacement), Mutation::HoldNoSibling, "return: stranded frame ticket");
 }
 
@@ -4697,7 +4724,7 @@ TEST(DeviceRoom, ReadbackHoldInItsSink) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 TEST(Mutant, HoldForgottenAtCommit) {
-  expectRed(holdInItsSink(), Mutation::HoldForgottenAtCommit, "return: false Device finality");
+  expectRed(holdInItsSink(), Mutation::HoldForgottenAtCommit, "return: false Device judgement");
 }
 
 // ... and its drop is fresh evidence: position 1 waits for the whole pool, which holds that chunk, of another size, and

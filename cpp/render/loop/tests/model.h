@@ -251,6 +251,7 @@ struct Witness {
                 // creation's, a creation's at the derived budget.
                 leadPassedInPlacement = 0, leadPassedInAdmission = 0, leadPassedInDeviceCreation = 0, leadPassedInCreation = 0,
                 generationsResized = 0,  // left for another layout (the core's)
+                leftBesideDeviceWait = 0,  // ... while an admission or a placement waited on the device
                 // Device turns begun; positions held out after losing on the device, by how they lost; how holds
                 // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
                 // products a served winner had made anew; and, with countRevocations, a position revoked twice for one
@@ -418,7 +419,7 @@ class World {
   };
   struct Inst {  // what the world instantiated for an attempt's round
     bool cold = false;
-    bool learned = false;  // its walk reads the learned sizes
+    bool learned = false;  // its walk, not over yet, reads the learned sizes
     std::vector<std::optional<Key>> publishes;
     std::vector<UnitPlan> plans;
     std::vector<std::int32_t> continues;

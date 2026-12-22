@@ -1864,7 +1864,7 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
     if ((f.att != w.id || f.releasing) && config_.mutation != Mutation::JudgeBesideReturns) return;
   if (holdReturning()) return;  // a kept hold on its way back; one that is not is revoked below
   // What it keeps for its output out of a frame its retry no longer needs is a sibling holding too.
-  const bool ownHold = holds_.count(w.id) && config_.mutation != Mutation::HoldNoSibling;
+  const bool ownHold = holds_.count(w.id);
   const bool joint = frames_.size() > (placement ? 1u : 0u) || ownHold;
   if (config_.mutation == Mutation::ReturnOwnHoldings && (joint || room.pinnedProducts)) return;
   if (config_.mutation == Mutation::BareDeviceWait) return;
@@ -2868,6 +2868,8 @@ void Core::onRecorded(const Event& e) {
   if (a->leases) --a->leases;
   Unit& u = a->rounds[pd.round].units[pd.unit];
   u.recording = false;
+  // The turn of another unit's admission may end here before its answer. Nothing is lost: that ask ran in the very step
+  // its ticket was called, so the memory was the admission's, or refused again, before this event.
   if (lead_.deviceTurn == a->id && (e.refusal != Refusal::Bind || config_.mutation != Mutation::DeviceTurnUntilService))
     lead_.deviceTurn = 0;
   // A replacement product may itself have been refused. It made no recording and has no onDone.
