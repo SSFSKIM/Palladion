@@ -705,7 +705,8 @@ Engine::~Engine() {
 }
 
 void Engine::add(EngineJob job) {
-  if (const std::string why = immediateTransferRefusal(dev_); !why.empty()) {
+  if (const std::string why = job.spec.streams.empty() ? "the job has no stream" : immediateTransferRefusal(dev_);
+      !why.empty()) {
     std::lock_guard l(eM_);
     refused_[job.spec.id] = why;  // never reaches the core: no effect of it runs
     return;
