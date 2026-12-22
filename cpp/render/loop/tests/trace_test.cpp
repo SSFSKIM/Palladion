@@ -93,6 +93,7 @@ struct EngineTestPeer {
     e.pCv_.notify_one();
     if (here) e.destroy(std::move(o));
   }
+  static void evict(Engine& e) { e.evictProducts(); }
   static std::uint64_t schedulerCpuNs(Engine& e) {  // 0 where the platform has no clock for another thread's time
 #ifdef __linux__
     clockid_t clock;
@@ -2713,6 +2714,27 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     outside.join();
     w.delivered(2, *sink, 1);
     EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
+  }
+  {
+    // The scheduler's own eviction, which a refused device allocation asks for: what is being destroyed still pins the
+    // store, and is waited for.
+    SCOPED_TRACE("under the scheduler's eviction");
+    std::atomic<bool> going{false}, go{false};
+    ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true; });
+    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *first, 1);
+    EngineTestPeer::queueOver(*w.r.engine, [&] {
+      going = true;
+      within(20s, [&] { return go.load(); });
+    });
+    EXPECT_TRUE(within(10s, [&] { return going.load(); }));
+    std::thread later([&] {
+      std::this_thread::sleep_for(50ms);
+      go = true;
+    });
+    EngineTestPeer::evict(*w.r.engine);
+    EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), 0u);
+    later.join();
   }
 }
 
