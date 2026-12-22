@@ -145,6 +145,7 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
   went, and `opening_wait_ms` is how long the first finished frame waited for it.
 - `--two` adds `...-two`: two sessions, each on a segment with half of the pictures to draw, into one file.
   Each is one encoder engine at 1080p. At 4K one session already uses both of the L4's engines.
+  `--cold-two` opens both inside the clock, as `--cold` does.
 - `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
   encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
   video, and `fps` for a run of videos, over which the new core keeps its session open.

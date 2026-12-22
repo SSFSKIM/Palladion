@@ -392,9 +392,9 @@ int main(int argc, char** argv) try {
   const std::string_view last = argc == 12 ? argv[11] : "";
   require((argc == 11 || argc == 12) &&
               (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes" || encoding) &&
-              (executor == "hardware" || executor == "cpu") && (argc == 11 || mode == "verify" || (encoding && (last == "frames" || last == "cold" || last == "two"))),
+              (executor == "hardware" || executor == "cpu") && (argc == 11 || mode == "verify" || (encoding && (last == "frames" || last == "cold" || last == "two" || last == "cold-two"))),
           "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes|encode|encode-verify hardware|cpu POOL_THREADS WINDOW QUEUE_MS "
-          "[write:FD|compare:FD, or when encoding: frames|cold|two]");
+          "[write:FD|compare:FD, or when encoding: frames|cold|two|cold-two]");
   std::optional<rate::Pixels> pixels;
   if (argc == 12 && !encoding) pixels.emplace(argv[11]);
   const U pool = number(argv[8]), window = number(argv[9]), queueMs = number(argv[10]);
@@ -425,7 +425,7 @@ int main(int argc, char** argv) try {
   try {
     if (encoding)  // held frames are drawn once and repeated by the writer, unless every frame is asked for
       encode(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs,
-             last == "frames" ? source::Positions::Frames : source::Positions::Runs, last == "cold", last == "two");
+             last == "frames" ? source::Positions::Frames : source::Positions::Runs, last.starts_with("cold"), last.ends_with("two"));
     else run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, pixels ? &*pixels : nullptr);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");

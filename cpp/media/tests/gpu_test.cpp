@@ -12,6 +12,7 @@
 #include "palladion/media/process.h"
 #ifdef PLD_LOOP_ENCODER
 #include "loop_feed.h"
+#include "palladion/gpu/gpu.h"
 #endif
 #include "palladion/media/sink.h"
 #include "palladion/media/testing.h"
@@ -994,6 +995,30 @@ TEST_F(Encode, TheLoopsSinkFailsByNameWhenTheEncoderDoesNotOpen) {
     EXPECT_EQ(feeder.run(nv12, g.out + "/loop-not-open.mp4", loopfeed::Fault::None, &failure), 0u);
     EXPECT_NE(failure.find("an earlier stream of this encoder failed"), std::string::npos) << failure;
     EXPECT_EQ(feeder.errors(), 0u);
+}
+
+// One host serves encoders side by side, and says how many are worth having.
+TEST_F(Encode, TheLoopsEncodersShareAHost) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    gpu::DeviceOptions d;
+    d.validation = g.validation;
+    std::string why;
+    const auto device = gpu::Device::create(d, &why);
+    ASSERT_TRUE(device) << why;
+    LoopEncoderOptions o;
+    o.format = kHardware;
+    o.ring = 2;
+    o.host = createLoopEncoderHost(*device, &why);
+    ASSERT_TRUE(o.host) << why;
+    auto one = createLoopEncoder(*device, o, &why), two = createLoopEncoder(*device, o, &why);
+    ASSERT_TRUE(one && two) << why;
+    EXPECT_EQ(one->opened(), "");
+    EXPECT_EQ(two->opened(), "");
+    VideoFormat uhd = kHardware;
+    uhd.width = 3840, uhd.height = 2160;
+    EXPECT_GE(o.host->sessions(kHardware), 1u);
+    EXPECT_EQ(o.host->sessions(uhd), 1u) << "one session splits its pictures over the engines";
+    record("{\"case\": \"loop-host\", \"sessions\": " + std::to_string(o.host->sessions(kHardware)) + "}");
 }
 
 TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {

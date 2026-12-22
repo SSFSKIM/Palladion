@@ -46,6 +46,9 @@ class LoopEncoderHost {
 public:
     virtual ~LoopEncoderHost() = default;
     virtual std::string opened() = 0;  // waits; empty, or why there is none
+    // How many encoders side by side, each on a segment of one video of this format, make it faster than one: 1 where one
+    // session already uses every engine of the card. Waits for the host.
+    virtual uint32_t sessions(const VideoFormat&) = 0;
 };
 // Returns at once and opens on a thread of its own. Null, with the reason in *error, where the device hands no surface to
 // an encoder.
