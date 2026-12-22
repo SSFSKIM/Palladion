@@ -1,7 +1,8 @@
 // One finished file from either renderer: encoded.py's rows. The encoder is each renderer's own hardware sink, at the
 // same settings, and both write through the pinned ffmpeg. Three spans, so that neither is charged for what the other
 // hides: opening the encoder, the stream (from the first frame asked for to the closed file), and closing the encoder.
-// Today's sink opens and closes a session with every file; the loop's encoder outlives its files.
+// Today's sink opens and closes a session with every file; the loop's encoder outlives its files. A cold row opens the
+// encoder inside the stream's span, and its open_ns is zero.
 #pragma once
 
 #include <chrono>

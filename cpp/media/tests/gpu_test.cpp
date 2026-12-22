@@ -811,6 +811,24 @@ TEST_F(Encode, TheLoopsSinkWithoutAPictureLeavesTheSessionUsable) {
     EXPECT_TRUE(judge(sources(), decode(g.out + "/loop-after-none.mp4"), "decode").pass);
 }
 
+// What the encoder refuses while it opens beside the frames fails the stream by name, and every surface comes back: with a
+// ring of one, the feeder would wait for it.
+TEST_F(Encode, TheLoopsSinkFailsByNameWhenTheEncoderDoesNotOpen) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    VideoFormat tiny = kHardware;
+    tiny.width = tiny.height = 16;  // under the hardware's smallest picture
+    loopfeed::Feeder feeder(tiny, 1, g.validation);
+    ASSERT_EQ(feeder.why(), "") << "the ring itself is fine";
+    const std::vector<uint8_t> nv12(3 * 16 * 16 * 3 / 2, 128);
+    std::string failure;
+    EXPECT_EQ(feeder.run(nv12, g.out + "/loop-not-open.mp4", loopfeed::Fault::None, &failure), 0u);
+    EXPECT_NE(failure.find("the encoder did not open: "), std::string::npos) << failure;
+    EXPECT_NE(feeder.encoder()->opened(), "");
+    EXPECT_EQ(feeder.run(nv12, g.out + "/loop-not-open.mp4", loopfeed::Fault::None, &failure), 0u);
+    EXPECT_NE(failure.find("an earlier stream of this encoder failed"), std::string::npos) << failure;
+    EXPECT_EQ(feeder.errors(), 0u);
+}
+
 TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     loopfeed::Feeder feeder(kHardware, 2, g.validation);

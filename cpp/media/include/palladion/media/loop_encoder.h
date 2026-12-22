@@ -3,7 +3,9 @@
 //
 // Two objects, because opening an encoder session costs more than a short chunk takes to render (0.22 s to open and
 // 0.09 s to close on an L4) and because a job's sink ends with its job:
-//   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time.
+//   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time. Only the ring is
+//                 there when createLoopEncoder returns: the session opens on a thread of its own, beside the job's first
+//                 frames, and the first commit waits for it.
 //   its sink      one job's stream into one file, made with createLoopEncoderSink.
 //
 // Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface, on Vulkan
@@ -14,6 +16,9 @@
 //
 // A run of equal frames comes as one commit with its length. It is encoded once, and its repeats are pictures the writer
 // constructs (hevc_repeats.h): they take no surface and no encoder time.
+//
+// A file is finished when finish() returns. Destroying the encoder takes about as long as opening it and changes no file,
+// so whoever waits for the file is told first.
 //
 // The ring must hold the job's window and what the encoder keeps beside it: with fewer surfaces the ring, not the
 // encoder, bounds the loop.
@@ -44,13 +49,26 @@ struct LoopEncoderOptions {
     bool repeats = true;
 };
 
+// Where the time of opening went. All zero until opened() returns.
+struct LoopEncoderOpening {
+    uint64_t surfacesNs = 0;  // the ring's surfaces, inside createLoopEncoder
+    uint64_t cudaNs = 0;      // on the opening thread: the driver's libraries and a context
+    uint64_t sessionNs = 0;   // the encoder session
+    uint64_t slotsNs = 0;     // each surface imported and registered, and its bitstream buffer
+    uint64_t readyNs = 0;     // from createLoopEncoder's start to the end of all of it
+};
+
 class LoopEncoder {
 public:
     virtual ~LoopEncoder() = default;  // after every sink of it, and before the device
+    // Waits until the session is open. Empty, or why it is not: every stream of this encoder then fails with that text.
+    virtual std::string opened() = 0;
+    virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
     virtual uint32_t ring() const = 0;
 };
-// Null, with the reason in *error, where the device or the host has no encoder for the loop.
+// Null, with the reason in *error, where the device hands no surface to an encoder or the ring's do not fit. What the
+// host's encoder refuses is known only at opened(): ask there before choosing between this and another sink.
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device&, const LoopEncoderOptions&, std::string* error = nullptr);
 
 // What a sink did, from finish() on.
@@ -59,6 +77,7 @@ struct LoopEncoderStats {
     uint64_t coded = 0;           // of them, the encoder's own
     std::string repeatsRefused;   // why the writer takes none of this session's streams: every frame was encoded instead
     uint64_t bitstreamBytes = 0;
+    uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
     uint64_t waitNs = 0;          // the collecting thread, waiting for the encoder
@@ -77,7 +96,7 @@ struct LoopEncoderSinkOptions {
     std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
 };
 // The stream starts with a key frame and refers to nothing before it. Null, with the reason in *error, when the encoder
-// serves another sink, NVENC itself failed in an earlier stream (the encoder is then to be made anew), or ffmpeg cannot be
+// serves another sink or did not open, NVENC itself failed in an earlier stream (the encoder is then to be made anew), or ffmpeg cannot be
 // started. A job that was stopped, or a file that could not be written, leaves the encoder usable.
 std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncoder>, const LoopEncoderSinkOptions&,
                                                        std::string* error = nullptr);

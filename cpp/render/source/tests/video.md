@@ -140,10 +140,14 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
   repeat pictures that the writer makes (`media/hevc_repeats.h`), so its file is smaller than today's and not
   equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
   today's file byte for byte wherever the two renderers' pixels agree.
-- `fps` runs from the first frame asked for to the closed file. `fps_with_session` adds opening
-  and closing the encoder. Today's sink opens and closes a session with every file, and part of
-  its closing lies inside `fps`; the new core keeps one session open over many files. The second
-  figure is the fair one for a single video, the first for a run of them.
+- `--cold` adds `...-cold`: the renderer is warm, but the video opens an encoder of its own inside the
+  clock, and the session opens while the first frames are made. `opening_*` says where that time went, and
+  `opening_wait_ms` is how long the first finished frame waited for it.
+- `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
+  encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
+  video, and `fps` for a run of videos, over which the new core keeps its session open.
+  `fps_with_session` also adds closing the encoder after the file was finished. Part of today's closing
+  lies inside `fps`, since its sink closes the session before the file.
 - A validated file of each row comes first. It must hold every picture and carry the same stream
   properties as today's, and no decoded picture may be further than 35 dB from today's. Every
   timed file must equal its row's validated file byte for byte, and is then deleted.
