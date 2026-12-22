@@ -20,10 +20,16 @@ using namespace palladion::rhi;
 
 namespace {
 
+// What the GPU writes: the renderer's pictures have 8 bits whatever the video's samples have.
+VideoFormat eightBits(VideoFormat f) {
+    f.bits = 8;
+    return f;
+}
+
 class NvencSink final : public FrameSink {
 public:
     NvencSink(Device& dev, const HardwareSinkOptions& o)
-        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, o.format, pitch_) {
+        : dev_(dev), o_(o), pitch_((o.format.width + 255) / 256 * 256), convert_(dev, eightBits(o.format), pitch_) {
         if (!convert_.ok()) {
             fail(convert_.error);
             return;
@@ -210,7 +216,9 @@ private:
             return false;
         const uint32_t gop = o_.keyframeInterval ? o_.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
         NV_ENC_CONFIG& c = pc.presetCfg;
-        c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        // A video of 10 bits: NVENC reads the NV12 and codes each sample as four times its value.
+        const bool ten = f.bits == 10;
+        c.profileGUID = ten ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: frames leave in presentation order
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
@@ -220,7 +228,8 @@ private:
         h.idrPeriod = gop;
         h.repeatSPSPPS = 1;  // parameter sets before every IDR: the elementary stream stands alone
         h.chromaFormatIDC = 1;
-        h.inputBitDepth = h.outputBitDepth = NV_ENC_BIT_DEPTH_8;
+        h.inputBitDepth = NV_ENC_BIT_DEPTH_8;
+        h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;

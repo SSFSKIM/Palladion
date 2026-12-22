@@ -15,7 +15,7 @@ std::string validate(const VideoFormat& f) {
 
 std::string validateEightBits(const VideoFormat& f) {
     std::string why = validate(f);
-    if (why.empty() && f.bits != 8) why = "this sink writes 8 bits a sample; 10 are the frame loop's encoder's";
+    if (why.empty() && f.bits != 8) why = "this sink writes 8 bits a sample, not 10";
     return why;
 }
 
