@@ -89,6 +89,8 @@ def check_core(refs, package, distinct_runs):
             raise ValueError("device or video differs between renderers")
         if row["hash"] != hashes.setdefault(row["overlay"], row["hash"]):
             raise ValueError("the new core's settings changed its pixels")
+        if row["drawn"] + row["reused"] != row["count"]:
+            raise ValueError("drawn and reused frames do not add up")
     every = [row for name, row in refs.items() if row["arm"] == "core" and "runs" not in name.split("-")]
     if any(row["drawn"] != row["count"] for row in every):
         raise ValueError("the new core left out frames")
@@ -117,13 +119,18 @@ def default_window():
 
 
 def nodes(row, kind):
-    """GPU ms of each node, for a new and for a held frame, and over all delivered frames."""
+    """GPU ms of each node, for a new and for a held frame, and over all delivered frames; and what the rules estimate
+    for it in a new frame, which only the new core's have."""
     result = {}
+    rules = rate.node_ns(row, "node_estimate_ns") if "node_estimate_ns" in row else {}
     for name, spent in rate.node_ns(row).items():
         result[name] = {"every frame": sum(spent) / len(spent) / 1e6}
         for which in KINDS:
             ours = [ns for ns, k in zip(spent, kind, strict=True) if k == which]
             result[name][which] = median(ours) / 1e6 if ours else None
+        if name in rules:
+            ours = [ns for ns, k in zip(rules[name], kind, strict=True) if k == "new"]
+            result[name]["rules, new"] = median(ours) / 1e6 if ours else None
     return result
 
 
@@ -217,21 +224,25 @@ def main():
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
+    parser.add_argument("--no-passes", action="store_true", help="leave out the runs that time each node")
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
     parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d"], default=["tier0"],
                         help="the new core's rows by 2D function: today's, N5's (rows named coverage-...) or both")
     parser.add_argument("--runs", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
-                        default=[(os.cpu_count() or 4, window, rate.QUEUE_MS, rate.AHEAD) for window in default_window()],
-                        help="the new core's rows that draw a run of equal frames once, as it does by default (needs a "
-                             "--settings row)")
+                        help="the new core's rows that draw a run of equal frames once, as it does by default (one, "
+                             "with the loop's default window)")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
                              "copy only the last 16")
     parser.add_argument("--cpu", action="store_true",
                         help="only the new core, on lavapipe: a check of the program and its stability, never a rate")
     args = parser.parse_args()
+    if args.runs and not args.settings:
+        parser.error("a --runs row is checked against a --settings row")
+    if args.runs is None:
+        args.runs = [(os.cpu_count() or 4, window, rate.QUEUE_MS, rate.AHEAD) for window in default_window()]
     core = {}  # a row's name: its family, then its settings
     for name, (function, positions) in FAMILIES.items():
         if args.settings and function in args.functions:
@@ -242,6 +253,8 @@ def main():
     rows = [*([] if args.cpu else TODAY), *core]
     if len(rows) < 2:
         parser.error("need two rows")
+    if args.cpu and "coverage2d" in args.functions and "core" not in firsts:
+        parser.error("on lavapipe N5's function is compared with today's: --functions tier0 coverage2d")
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else SIZES
     if args.blocks < 1 or (args.frames is not None and args.frames < 60):
         parser.error("need a block and at least 60 frames")
@@ -277,8 +290,11 @@ def main():
         if (got["row"], got["mode"], got["count"], got["width"], got["height"]) != (
                 "core" if row in core else row, "profile" if mode == "passes" else mode, len(packages[shot]["keys"]), width, height):
             raise ValueError(f"{path.name}: wrong sample identity")
-        if row in core and got["overlay"] != FAMILIES[core[row][0]][0]:
-            raise ValueError(f"{path.name}: drawn by {got['overlay']}")
+        if row in core:
+            family, *settings = core[row]
+            ran = [got[k] for k in ("arm", "workers", "slots", "queue_ms", "ahead", "overlay", "positions")]
+            if ran != ["core", *settings, *FAMILIES[family]]:
+                raise ValueError(f"{path.name}: ran with other settings: {ran}")
         return dict(got, row=row)
 
     def launch(shot, row, mode, width, height, index=0):
@@ -375,7 +391,8 @@ def main():
         profiles = {shot: {row: sample(shot, row, "profile", 0) for row in rows} for shot in packages}
         data["nodes"] = {shot: {} for shot in packages}
         for shot in packages:
-            for row in dict.fromkeys((rows[0], *(firsts[name] for name in ("core", "coverage") if name in firsts))):  # where the time goes does not depend on the settings
+            timed = [rows[0], *(firsts[name] for name in ("core", "coverage") if name in firsts)]
+            for row in [] if args.no_passes else dict.fromkeys(timed):  # where the time goes does not depend on the settings
                 got = launch(shot, row, "passes", width, height)
                 match(refs[shot][row], got)
                 data["nodes"][shot][row] = by_node = nodes(got, kinds(packages[shot]["keys"]))
