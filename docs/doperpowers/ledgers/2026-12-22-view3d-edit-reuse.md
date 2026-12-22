@@ -279,8 +279,9 @@ moved into one word to make room for the count.
 
 **Checked on validated software Vulkan.** Colour and IDs match the whole
 fold. The same holds in a scratch merge with 7358fed46 with every granted
-view filled first (`lifetime_fill` 1 and 2); a resolve one group too
-narrow fails there. A fixture that leaves indices one past the store,
+view filled first (`lifetime_fill` 1 and 2). A resolve one group too
+narrow fails there on its missing sort tickets, before colour is compared,
+so this did not show the fill itself catching a fault. A fixture that leaves indices one past the store,
 2^31 − 1 and 2^32 − 1 on every even pixel matches the clean picture, and
 fails without the compare. #636's poisoned exterior no longer reaches
 outside the grant, since the resolve that wrote it does not go there; its
