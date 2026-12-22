@@ -82,6 +82,13 @@ bool one_light(const void* frame) {
                               [](const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
 }
 
+// The views' textures have one of two sizes, whatever the frame's margin is, so that a shot whose motion changes keeps
+// taking the ones it has.
+raster_step::Target target(U width, U height, U margin) {
+  const U room = margin <= usual_margin(height) ? usual_margin(height) : most_margin(height);
+  return {width + 2 * room, height + 2 * room, margin};
+}
+
 // A view in the middle of its half of the shutter. Step s opens at s / steps, so the shutter's end lies one past the last
 // step: what moves goes on for that long as it went since the middle.
 struct Part {
@@ -234,16 +241,17 @@ Sizes sizes(const SizeContext& c) {
   const auto& f = regions::FrameContext::from(c.frame);
   const U margin = f.producers.shutter->margin, width = c.width + 2 * margin, height = c.height + 2 * margin;
   const Address n = Address(tiles(width)) * tiles(height), lists = n * kViews * kLists;
+  const auto room = target(c.width, c.height, margin);
   s.slots.assign(kSlots, 0);
   s.extents.assign(kSlots, {0, 0});
   for (U v = 0; v < kViews; ++v) {
     s.slots[slot(v, Uniforms)] = sizeof(StepUniforms);
     s.slots[slot(v, Records)] = std::max<Address>(1, f.producers.view->view3d.record_count) * sizeof(DrawRecord);
     s.slots[slot(v, Motions)] = std::max<Address>(1, f.description->scene3->draws.size()) * sizeof(DrawMotion);
-    for (ViewSlot t : {Ow, S, Motion, Near}) s.extents[slot(v, t)] = {width, height};
+    for (ViewSlot t : {Ow, S, Motion, Near}) s.extents[slot(v, t)] = {room.width, room.height};
     if (one_light(c.frame)) s.extents[slot(v, S)] = {1, 1};
   }
-  s.extents[Color] = s.extents[Depth] = {width, height};
+  s.extents[Color] = s.extents[Depth] = {room.width, room.height};
   s.slots[Tables] = regions::composite_step::table_bytes(f);
   s.slots[Values] = sizeof(Params);
   s.slots[Refs] = kViews * kRef;
@@ -264,7 +272,7 @@ void upload(const CpuContext& c, U fits) {
   const U steps = c.nodes.front()->params[Steps].u, margin = f.producers.shutter->margin;
   for (U v = 0; v < kViews; ++v) {
     const Part p = part(v, steps);
-    raster_step::upload(c.frame, p.step, margin, c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
+    raster_step::upload(c.frame, p.step, target(f.width(), f.height(), margin), c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
     const auto& motions = f.producers.shutter->motions[v];
     if (!motions.empty()) std::memcpy(c.stream[slot(v, Motions)].data(), motions.data(), motions.size() * sizeof(DrawMotion));
   }
@@ -281,8 +289,8 @@ void record(RecordContext& c) {
   const U width = c.width + 2 * margin, height = c.height + 2 * margin;
   const bool one = one_light(c.frame);
   switch (pass) {
-    case Raster1: return raster_step::record(c, c.pipelines[DrawView], part(1, steps).step, true);
-    case Raster0: return raster_step::record(c, c.pipelines[DrawView], part(0, steps).step, true);
+    case Raster1: return raster_step::record(c, c.pipelines[DrawView], part(1, steps).step, target(c.width, c.height, margin));
+    case Raster0: return raster_step::record(c, c.pipelines[DrawView], part(0, steps).step, target(c.width, c.height, margin));
     case ClearCounts: c.list.fill(c.pass, 0, c.sizes.slots[Counts], 0); return;
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
     case ClearKinds: c.list.fill(c.pass, 0, c.sizes.slots[Kinds], 0); return;

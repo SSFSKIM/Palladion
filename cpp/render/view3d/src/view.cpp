@@ -764,40 +764,49 @@ Sizes sizes(const SizeContext& c) {
 }
 
 void upload(const CpuContext& c) {
-  upload(c.frame, c.nodes.front()->params[2].u, 0, c.stream[0], c.stream[1]);
+  const auto& f = frame(c.frame);
+  upload(c.frame, c.nodes.front()->params[2].u, {f.width, f.height, 0}, c.stream[0], c.stream[1]);
 }
 
-void upload(const void* context, U k, U margin, std::span<std::byte> uniforms, std::span<std::byte> to) {
+void upload(const void* context, U k, const Target& t, std::span<std::byte> uniforms, std::span<std::byte> to) {
   const auto& f = frame(context);
   const auto& v = f.view3d;
   std::memcpy(uniforms.data(), &v.steps[k], sizeof(StepUniforms));
   const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
   if (!records.empty()) std::memcpy(to.data(), records.data(), records.size());
-  if (margin) {
-    const float across = float(double(f.width) / (f.width + 2 * margin)), down = float(double(f.height) / (f.height + 2 * margin));
+  if (t.width != f.width || t.height != f.height) {
+    // The viewport is the target's: the frame's box in it, `margin` px in from the upper left.
+    const float across = float(double(f.width) / t.width), down = float(double(f.height) / t.height);
+    const float right = float(double(f.width + 2 * t.margin) / t.width - 1), up = float(1 - double(f.height + 2 * t.margin) / t.height);
     for (std::size_t i = 0; i < v.record_count; ++i) {
       float mvp[16];
       std::memcpy(mvp, &v.records[std::size_t(k) * v.record_count + i].mvp, sizeof mvp);
-      for (int c = 0; c < 4; ++c) mvp[c * 4] *= across, mvp[c * 4 + 1] *= down;
+      for (int c = 0; c < 4; ++c) mvp[c * 4] = mvp[c * 4] * across + mvp[c * 4 + 3] * right, mvp[c * 4 + 1] = mvp[c * 4 + 1] * down + mvp[c * 4 + 3] * up;
       std::memcpy(to.data() + i * sizeof(DrawRecord) + offsetof(DrawRecord, mvp), mvp, sizeof mvp);
     }
   }
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof(StepUniforms) + records.size();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline) { record(c, pipeline, c.nodes.front()->params[2].u, false); }
-
-void record(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth) {
+static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth, const gpu::RenderArea& area) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), targets[0].clear);
-  auto* e = c.list.render(c.pass, targets, {});
+  auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
-  if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
+  if (auto* counts = regions::CounterScope::current())
+    counts->view_raster_pixels += area.width ? Bytes(area.width) * area.height : Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
   if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, k)) e->end();
+}
+
+void record(RecordContext& c, gpu::Pipeline* pipeline) { draw(c, pipeline, c.nodes.front()->params[2].u, false, {}); }
+
+void record(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t) {
+  const U width = c.width + 2 * t.margin, height = c.height + 2 * t.margin;
+  draw(c, pipeline, step, true, width == t.width && height == t.height ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
 }
 
 }  // namespace raster_step

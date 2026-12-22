@@ -31,10 +31,12 @@ void upload(const graph::CpuContext&);
 void record(graph::RecordContext&, gpu::Pipeline* pipeline);
 
 /// The same for a node that draws several views of a frame, each with slots like these, in passes whose first uses are
-/// pass()'s: the bytes of one view's two streams, and its drawing. `step` is the view's. `margin`: px that the view has on
-/// each side beyond the frame, whose place in it stays as it is. `keep_depth`: for a later pass to read.
-void upload(const void* frame, std::uint32_t step, std::uint32_t margin, std::span<std::byte> uniforms,
-            std::span<std::byte> records);
-void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, bool keep_depth);
+/// pass()'s: the bytes of one view's two streams, and its drawing. `step` is the view's. The depth is kept for a later pass.
+struct Target {
+  std::uint32_t width, height;  // of the textures; what is past the view's own corner in them is not drawn
+  std::uint32_t margin;         // px that the view has on each side beyond the frame, whose place in it stays as it is
+};
+void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
+void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&);
 
 }  // namespace palladion::render::view3d::raster_step
