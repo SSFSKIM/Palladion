@@ -178,6 +178,11 @@ enum Slot : U {
 enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools };
 constexpr std::array opaque_passes{Opaque, InitCounters, Resolve, ReportPools};
 
+// Prototype switches: 1 the raster read by the output's pass, 2 cull in fixed function, 4 a fragment entry for the light count.
+U trial() {
+  static const U bits = [] { const char* e = std::getenv("PLD_ONESTEP"); return e ? U(std::atoi(e)) : 0u; }();
+  return bits;
+}
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
@@ -268,6 +273,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     f.slots.resize(RasterExtent);
     // Remove the two list bindings; every other operand stays in order.
     resolve.uses.erase(resolve.uses.begin() + 2, resolve.uses.begin() + 4);
+    if (trial() & 32) std::erase_if(resolve.uses, [&](const auto& u) { return u.slot == SlotRef::own(Depth); });
+    if (trial() & 64) {
+      auto drawn = [&](const auto& u) { return u.slot == SlotRef::own(DrawId); };
+      std::erase_if(resolve.uses, drawn), std::erase_if(f.passes[Opaque].uses, drawn);
+    }
     std::vector<PassTemplate> selected;
     for (auto index : opaque_passes) selected.push_back(std::move(f.passes[index]));
     f.passes = std::move(selected);
@@ -502,11 +512,6 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   return j;
 }
 
-// Prototype switches: 1 the raster read by the output's pass, 2 cull in fixed function, 4 a fragment entry for the light count.
-U trial() {
-  static const U bits = [] { const char* e = std::getenv("PLD_ONESTEP"); return e ? U(std::atoi(e)) : 0u; }();
-  return bits;
-}
 // The opaque raster's pipelines: for each cull (none with the shader's test, none, back, front), any lights, 0, 1, 2.
 std::vector<gpu::RenderPipelineDesc> opaque_pipelines(gpu::RenderPipelineDesc p, bool ids) {
   using Cull = gpu::RenderPipelineDesc::Cull;
@@ -572,8 +577,11 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
                                                    : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};
+  const bool noDraw = opaque && !lists && trial() & 64;
+  gpu::Attachment fewer[] = {{.use = 2}, {.use = 3}};
+  std::copy_n(v.steps[c.nodes.front()->params[2].u].background, 3, fewer[0].clear);
   auto* e = build ? c.list.render(c.pass, {&extent, 1}, area)
-                  : opaque ? c.list.render(c.pass, targets, area) : c.open();
+                  : noDraw ? c.list.render(c.pass, fewer, area) : opaque ? c.list.render(c.pass, targets, area) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   auto tex = [&](U i) { return e->handle(c.uses[i][0]); };
@@ -589,7 +597,8 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
   auto* counts = regions::CounterScope::current();
   if (pass == Resolve || pass == Tail) {
     const U counter = lists ? 4 : 2;
-    const U output = counter + 4;
+    const bool noDepth = !lists && trial() & 32, noDraw = !lists && trial() & 64;
+    const U output = counter + 4 - noDepth - noDraw;
     const auto& y = c.uses[output];
     const bool deep = pass == Tail;
     const bool ids = c.uses.size() == output + (deep ? 4 : 3);
@@ -606,7 +615,7 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
     abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
                             addr(counter) + offset, e->address(y[4]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
-                            tex(counter + 1), tex(counter + 2), tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
+                            tex(counter + 1), noDraw ? 0 : tex(counter + 2), noDepth ? 0 : tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : 0, e->handle(y[3])};
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
@@ -798,14 +807,14 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       member.id += ".opaque";
       exec.fits = opaque_fits;
       exec.judge = judge_samples;
-      const auto resolve = shaders::view_opaque_resolve();
+      const auto resolve = trial() & 64 ? shaders::view_opaque_resolve_nn() : trial() & 32 ? shaders::view_opaque_resolve_nd() : shaders::view_opaque_resolve();
       exec.modules = {x.modules[0], resolve};
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, "csTiles", "view3d.resolve.opaque.tiles"}};
       exec.modules.push_back(shaders::view_opaque_culled());
-      for (auto& one : opaque_pipelines(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh]), true)) exec.pipelines.push_back(one);
+      for (auto& one : opaque_pipelines(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh]), !(trial() & 64))) exec.pipelines.push_back(one);
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };

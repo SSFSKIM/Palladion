@@ -15,16 +15,16 @@ foreach(name opaque build card_build resolve card card_map depth list scene geom
 endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 # Contraction off: a form that reads the samples itself (shaders/loop/raster_picture.slang) gives the same bits.
-set(_exact "${_gen}/view_opaque_resolve.slang")
+set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_resolve_nd.slang" "${_gen}/view_opaque_resolve_nn.slang")
 set(_poison "${_gen}/view_poison.slang")
-add_custom_command(OUTPUT ${_modules} "${_exact}" "${_poison}"
+add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang shallow.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules.
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang)
 
-pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES "${_exact}")
+pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check
   SOURCES control.slang "${_poison}")

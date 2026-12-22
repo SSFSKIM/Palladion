@@ -3,7 +3,11 @@
 // and sample order whether this group owns one pixel or eight.
 uint finishSample(uint start, int2 p, uint s, Acc a, uint layers) {
     Acc acc = a;
+#ifdef VIEW_NO_DRAW
+    uint od = 1u;
+#else
     uint od = loadMS(gRes.opaqueDraw, p, int(s));
+#endif
     float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
     uint4 w = endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step[0].background.rgb);
     for (uint k = 0; k < 4; ++k) groupWords[start + 4 * s + k] = w[k];
@@ -37,5 +41,7 @@ void finishPixel(uint start, int2 p, uint front) {
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr)
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+#ifndef VIEW_NO_DEPTH
     gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
+#endif
 }
