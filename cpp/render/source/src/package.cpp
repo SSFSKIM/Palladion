@@ -121,9 +121,12 @@ std::shared_ptr<const loop::RowHashes> PackageSource::rows_of(const graph::Graph
   }
   const auto& step = context.description->overlay.front()->hash;
   const auto& data = *context.producers.coverage;
+  const auto& settings = context.settings;
   const auto cls = preset_->table.device_class;
-  for (const auto& row : coverage2d::cost_rows())
-    if (graph::schema_class(row.device_class) == cls && row.front_from && data.points(step, context) >= row.front_from) return nullptr;
+  for (const auto& row : coverage2d::cost_rows())  // a step that its front passes draw has no coverage here
+    if (graph::schema_class(row.device_class) == cls && row.front_from && data.points(step, context) >= row.front_from)
+      return std::make_shared<const loop::RowHashes>(coverage2d::row_hashes(
+          *context.description, 0, int(settings.output_width), int(settings.output_height), context.resources, rest));
   const auto* drawn = data.build(step, context);
   if (!drawn || !drawn->drawn) return nullptr;  // the node will say why
   return std::make_shared<const loop::RowHashes>(coverage2d::row_hashes(drawn->lists, *drawn->drawn, rest));

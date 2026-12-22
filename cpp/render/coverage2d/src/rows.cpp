@@ -19,6 +19,14 @@ std::array<uint64_t, 2> hash(std::span<const uint32_t> words) {
   return {uint64_t(k[1]) << 32 | k[0], uint64_t(k[3]) << 32 | k[2]};
 }
 
+// splitmix64's: one to one.
+uint64_t mixed(uint64_t v) {
+  v += 0x9e3779b97f4a7c15u;
+  v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9u;
+  v = (v ^ (v >> 27)) * 0x94d049bb133111ebu;
+  return v ^ (v >> 31);
+}
+
 struct Words {
   std::vector<uint32_t>& to;
   void add(uint32_t v) { to.push_back(v); }
@@ -70,18 +78,29 @@ std::array<double, 2> reach(const scene::Draw2& d, const std::optional<scene::Ov
   if (d.place == scene::Place::InView && header) m = scene::composed_affine(header->transform, d.placement);
   else std::ranges::copy(d.transform, m.begin());
   const double b = -px * m[1], c = -px * m[3], at = .5 * height - px * m[5];
-  double low = INFINITY, high = -INFINITY, far = 0;
-  const auto point = [&](double x, double y) {
-    const double u = b * x, v = c * y, to = u + v;
-    low = std::min(low, to), high = std::max(high, to);
-    far = std::max(far, std::fabs(u) + std::fabs(v));
+  std::array<double, 4> lows, highs, fars{};  // four points at once
+  lows.fill(INFINITY), highs.fill(-INFINITY);
+  const auto over = [&](const auto* xy, size_t points) {
+    const auto point = [&](size_t i, size_t lane) {
+      const double u = b * double(xy[2 * i]), v = c * double(xy[2 * i + 1]), to = u + v, size = std::fabs(u) + std::fabs(v);
+      lows[lane] = to < lows[lane] ? to : lows[lane];
+      highs[lane] = to > highs[lane] ? to : highs[lane];
+      fars[lane] = size > fars[lane] ? size : fars[lane];
+    };
+    size_t i = 0;
+    for (; i + 4 <= points; i += 4)
+      for (size_t lane = 0; lane < 4; ++lane) point(i + lane, lane);
+    for (; i < points; ++i) point(i, i % 4);
   };
   if (d.geometry.path) {
-    for (const auto& [x, y] : d.geometry.path->points) point(x, y);
+    static_assert(sizeof(scene::Vec2) == 2 * sizeof(float));
+    if (!d.geometry.path->points.empty()) over(d.geometry.path->points.front().data(), d.geometry.path->points.size());
   } else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->points()) {
-    const auto& p = *data->points();
-    for (uint32_t i = 0; i + 1 < p.size(); i += 2) point(p[i], p[i + 1]);
+    static_assert(std::endian::native == std::endian::little);  // as the package holds them
+    over(data->points()->data(), data->points()->size() / 2);
   }
+  double low = std::ranges::min(lows), high = std::ranges::max(highs);
+  const double far = std::ranges::max(fars);
   if (low > high) return {1, 0};  // no point: it draws nothing
   double out = .125 + 0x1p-18 * (far + std::fabs(at));  // the grid, the flattening, and binary32 on the way there
   if (d.stroke) {
@@ -99,19 +118,19 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const scene::FrameDescription& f
                                                 const CpuResources& resources, std::span<const uint32_t> rest) {
   const auto& s = *frame.overlay.at(step);
   const float px = float(width) / frame.view->frame_size[0];
-  std::vector<std::vector<uint32_t>> rows(size_t((height + kTile - 1) / kTile), std::vector<uint32_t>(rest.begin(), rest.end()));
-  std::vector<uint32_t> scratch;
+  std::vector<uint32_t> scratch(rest.begin(), rest.end());
+  scratch.push_back(2);  // the tiles' words end in 1
+  std::vector<std::array<uint64_t, 2>> rows(size_t((height + kTile - 1) / kTile), hash(scratch));
   for (const auto* d : s.draws) {
     if (!(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
     const auto [low, high] = reach(*d, s.header, px, height, resources);
     if (low > high || high < 0 || low >= height) continue;
-    const auto id = std::bit_cast<std::array<uint32_t, 4>>(digest(*d, s.header, scratch));
-    const size_t last = std::min(size_t(high) / kTile, rows.size() - 1);
-    for (size_t r = size_t(std::max(low, 0.)) / kTile; r <= last; ++r) rows[r].insert(rows[r].end(), id.begin(), id.end());
+    const auto id = digest(*d, s.header, scratch);
+    const size_t last = std::min(size_t(std::min(high, double(height))) / kTile, rows.size() - 1);
+    for (size_t r = size_t(std::max(low, 0.)) / kTile; r <= last; ++r)
+      for (size_t k = 0; k < 2; ++k) rows[r][k] = mixed(rows[r][k] ^ id[k]);  // in paint order
   }
-  std::vector<std::array<uint64_t, 2>> out;
-  for (auto& words : rows) words.push_back(1), out.push_back(hash(words));
-  return out;
+  return rows;
 }
 
 std::vector<std::array<uint64_t, 2>> row_hashes(size_t rows, std::span<const uint32_t> rest) {

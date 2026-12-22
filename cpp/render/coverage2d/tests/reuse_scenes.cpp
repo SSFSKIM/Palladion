@@ -23,6 +23,7 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/scene/frame_program.h"
 #include "streams_check.h"
@@ -66,7 +67,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   const auto paths = std::make_shared<bin::PathStore>();
   std::atomic<size_t> next{0};
   std::vector<Sum> sums(size_t(workers), Sum{});
-  std::vector<std::array<uint64_t, 5>> lines(mode == "choice" ? changed.size() : 0);
+  std::vector<std::array<uint64_t, 7>> lines(mode == "choice" ? changed.size() : 0);
   std::vector<std::string> errors(sums.size());
   std::vector<std::thread> team;
   for (size_t id = 0; id < sums.size(); ++id)
@@ -114,7 +115,11 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
             });
             CpuFrame records(f, w, h, resources, .05f, Keys::Write, reuse);
             const auto drawn = time([&] { tile_lists(records.sizes(0, a)); });
-            lines[i] = {points, drawn, front, counted, described};
+            const auto& step = records.prepared(0);
+            const auto lists = tile_lists(step);
+            const auto by_tiles = time([&] { row_hashes(lists, step, {}); });
+            const auto by_draws = time([&] { row_hashes(*f, 0, w, h, resources, {}); });
+            lines[i] = {points, drawn, front, counted, described, by_tiles, by_draws};
             continue;
           }
           const bool evict = mode == "evict" && i % 5 == 0;
@@ -153,7 +158,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   if (mode == "choice") {
     std::cout << "scene=" << file << " mode=choice height=" << h << '\n';
     for (size_t i = 0; i < lines.size(); ++i)
-      std::cout << changed[i] << ' ' << lines[i][0] << ' ' << lines[i][1] << ' ' << lines[i][2] << ' ' << lines[i][3] << ' ' << lines[i][4] << '\n';
+      std::cout << changed[i] << ' ' << lines[i][0] << ' ' << lines[i][1] << ' ' << lines[i][2] << ' ' << lines[i][3] << ' ' << lines[i][4] << ' ' << lines[i][5] << ' ' << lines[i][6] << '\n';
     return;
   }
   Sum all;

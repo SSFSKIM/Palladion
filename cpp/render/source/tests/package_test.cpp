@@ -569,15 +569,26 @@ TEST_F(PackageTest, RowsHoldTheBackground) {
   }
 }
 
-// Such a step is the front passes' to draw, for the coverage would cost the CPU more. A Mac has none.
-TEST_F(PackageTest, RowsEndWhereTheFrontPassesBegin) {
-  const auto few = disc_scene(11'000, .1), many = disc_scene(12'500, .1);
-  ASSERT_TRUE(few && many);
-  EXPECT_TRUE(with_rows(few, {0})[0]->rows);
-  const auto front = with_rows(many, {0})[0];
-  EXPECT_FALSE(front->rows);
-  EXPECT_FALSE(front->context->producers.coverage->find(front->context->description->overlay[0]->hash));  // nor drawn for it
-  EXPECT_TRUE(with_rows(many, {0}, {.cls = gpu::DeviceClass::AppleTile})[0]->rows);
+// Such a step is the front passes' to draw, for the coverage would cost the CPU more: its draws say what the rows show.
+// A Mac has no front passes.
+TEST_F(PackageTest, RowsOfAStepForTheFrontPassesComeOfItsDraws) {
+  const auto few = disc_scene(11'000, .1), many = disc_scene(12'500, .1), other = disc_scene(12'500, .2);
+  ASSERT_TRUE(few && many && other);
+  const auto drawn = [](const loop::Described& f) {
+    return f.context->producers.coverage->find(f.context->description->overlay[0]->hash) != nullptr;
+  };
+  EXPECT_TRUE(drawn(*with_rows(few, {0})[0]));
+  const auto front = with_rows(many, {0, 1});
+  EXPECT_FALSE(drawn(*front[0]));
+  ASSERT_TRUE(front[0]->rows && front[1]->rows);
+  EXPECT_EQ(*front[0]->rows, *front[1]->rows);
+  const auto mac = with_rows(many, {0}, {.cls = gpu::DeviceClass::AppleTile})[0], light = with_rows(other, {0})[0];
+  EXPECT_TRUE(drawn(*mac));
+  ASSERT_TRUE(mac->rows && light->rows && mac->rows->size() == front[0]->rows->size());
+  for (std::size_t r = 0; r < mac->rows->size(); ++r) {
+    EXPECT_NE((*mac->rows)[r], (*front[0]->rows)[r]) << r;
+    EXPECT_NE((*light->rows)[r], (*front[0]->rows)[r]) << r;  // another background
+  }
 }
 
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an

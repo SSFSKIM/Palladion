@@ -29,10 +29,11 @@ enum class ViewBounds { Whole, Swept };
 // Frames: each frame is a position of its own (what a run is checked against).
 enum class Positions { Runs, Frames };
 // Hashed: with a picture goes what each of its rows shows (Described::rows), for a sink that can leave out the rows
-// that did not change. It has the overlay drawn as the frame is described, also where its section is already published.
-// Only where N5's group draws the overlay, over a plain background in one step, without ids, and only with fewer path
-// points than its front passes take (coverage2d::CostRow::front_from): the description alone says which pictures have
-// them. All others have none.
+// that did not change. Only where N5's group draws the overlay, over a plain background in one step and without ids.
+// Of a step with fewer path points than its front passes take (coverage2d::CostRow::front_from) the coverage is then
+// drawn as the frame is described, also where its section is already published, and a row is named when a tile of it
+// changed. Of any other step the draws alone say it: a row is named when a draw that reaches into it changed. Which of
+// the two it is follows from the description, and the hashes of one never equal the other's.
 enum class Rows { None, Hashed };
 
 // Share one of these between jobs using the same opened scene. Workers
