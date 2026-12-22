@@ -459,6 +459,8 @@ says two members or three passes, it is the plan.
 - **No preset names the group.** A kind has one line per class, and #535
   writes it as `{tier0}`. Only test registries register `tier0` without a
   line and prefer `coverage2d`. S changes the real line.
+  Since the 45th landing a caller asks for the group with one name,
+  `source::Parts::overlay` (`setup.h`), and only that registry holds it.
   The name is light-transport's constant `coverage2d::kGroup` in
   `frame_data.h` (branch `c12/n5-g1-source`). The package source makes the
   frame data when the preset resolves to it, so the node only calls
@@ -800,6 +802,19 @@ a changed frame at 1080p on `palladion-cpu`, in order with reuse:
 | recap, to frame 861 | 0 to 11,974 | 0.36–0.6 ms | 0.18–0.40 ms |
 | recap, from 862 | 12,029 to 16,267 | 1.9–2.3 ms, a stretch of 40 at 5–8 | 0.5–0.6 ms |
 | illustration | 44,647 | 24–34 ms | 2.9–3.7 ms |
+
+**With the choice in place no video loses.** Finished files at 1080p on
+`palladion-l4` (`6490a2e64`, before the host-time cut above; two
+encoder sessions opened beside the first frames, 10 blocks), pictures a
+second from the start to the finished file, the median with the least and the
+most. Today's renderer has one session:
+
+| | Today | Chosen for each frame | CPU's records everywhere |
+|---|---|---|---|
+| linearity | 718 | 2,553 (2,318–2,658) | 2,517 (2,395–2,676) |
+| recap | 423 | 2,364 (2,164–2,530) | 2,310 (2,071–2,401) |
+| projectile | 400 | 2,308 (2,262–2,369) | 2,323 (2,244–2,359) |
+| illustration | 43 | 833 (778–872) | 234 (230–237) |
 
 Points only add up over a maths scene, so none of the four alternates: recap
 changes member once, the others never. A video that did would pay the full
