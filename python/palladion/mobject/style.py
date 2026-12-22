@@ -103,6 +103,13 @@ def _pending(what: str, who: str):
     raise NotImplementedError(f"{what} is not in the package yet ({who})")
 
 
+def undrawn_field(handle, prop):
+    """Storage for a script-visible paint which has no clip."""
+    if prop.startswith("background_stroke_"):
+        return handle._background, prop.removeprefix("background_stroke_")
+    return handle._style, prop
+
+
 class StyleMixin:
     def _style_init(self) -> None:
         from palladion.theme.default import current_theme
@@ -219,13 +226,12 @@ class StyleMixin:
             for s in self._submobjects:
                 s.set_stroke(color, width, opacity, background, family)
         if background:
-            record = self._background_record()
             if color is not None:
-                record["color"] = _paint_color(color)
+                self._set_background("color", _paint_color(color))
             if width is not None:
-                record["width"] = float(width)
+                self._set_background("width", float(width))
             if opacity is not None:
-                record["opacity"] = _one_value(opacity, "background stroke opacity")
+                self._set_background("opacity", _one_value(opacity, "background stroke opacity"))
             return self
         if color is not None:
             self._set_paint("stroke_color", color)
@@ -234,6 +240,9 @@ class StyleMixin:
         if opacity is not None:
             self._set_paint("stroke_opacity", opacity)
         return self
+
+    def _set_background(self, key, value):
+        self._background_record()[key] = value
 
     def set_background_stroke(self, **kwargs):
         kwargs["background"] = True

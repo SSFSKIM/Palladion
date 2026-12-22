@@ -238,7 +238,8 @@ def _at_line(state, value):
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
-        there = _there(self, name, 2)
+        background = name.startswith("get_stroke_") and (args[0] if args else kwargs.get("background", False))
+        there = _there(self, name.replace("get_", "get_background_") if background else name, 2)
         if there is not None:
             state = HOOK[0]
             if state.reading:

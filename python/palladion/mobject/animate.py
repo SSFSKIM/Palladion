@@ -70,7 +70,7 @@ from .edits import name as _named
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .placement import OWN_READS_LIVE
-from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
+from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -759,7 +759,7 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
 # -- views --------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class _StyleRead:
-    """A collection's own opacity at the start of an edit. No node or clip."""
+    """An undrawn opacity at the start of an edit. No node or clip."""
     handle: object
     name: str
 
@@ -1555,13 +1555,21 @@ class _View:
         v = self._real.node.read(MATERIAL_PAINT[name] if material else name, 0, captured=self._vs.captured)
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
 
+    def _set_background(self, key, value):
+        super()._set_background(key, value)
+        self.__dict__.setdefault("_undrawn_paint", set()).add("background_stroke_" + key)
+
     def fade(self, darkness=.5, family=True):
-        # Drawn opacity already captures the starting property. A collection
-        # has no node, but its own style needs exactly the same semantics.
-        if self._vs.builder is not None and not self._paints() and not self._material():
-            for name in ("fill_opacity", "stroke_opacity"):
+        # The background stroke and a collection's own style have no clips.
+        # Read their starting record unless already written in this chain.
+        if self._vs.builder is not None and (family or not self._own_alone()):
+            props = ["background_stroke_opacity"]
+            if not self._paints() and not self._material():
+                props.extend(("fill_opacity", "stroke_opacity"))
+            for name in props:
                 if name not in self.__dict__.get("_undrawn_paint", ()):
-                    self._style[name] = X.read(_StyleRead(self._real, name))
+                    record, key = undrawn_field(self, name)
+                    record[key] = X.read(_StyleRead(self._real, name))
         return super().fade(darkness, family)
 
     def fade_to(self, color, alpha, family: bool = True):

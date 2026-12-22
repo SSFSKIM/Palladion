@@ -730,3 +730,15 @@ def test_an_implicit_control_cannot_rewrite_the_base_used_for_a_snapshot():
         t.set_value(.8)
     s.play(t.animate.set_value(.8))
     assert a.get_x() == pytest.approx(.8)
+
+
+def test_unknown_background_paint_refuses_only_its_own_opacity():
+    a = P.Dot().set_stroke(opacity=.65)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.play(a.animate.set_background_stroke(opacity=.2 * P.expr.time()))
+    assert a.get_stroke_opacity() == pytest.approx(.65)
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        a.get_stroke_opacity(background=True)
+    s.play(a.animate.set_background_stroke(opacity=1.).fade(.5))
+    assert a.copy().get_stroke_opacity(True) == pytest.approx(.5)

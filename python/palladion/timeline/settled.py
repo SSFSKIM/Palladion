@@ -16,6 +16,7 @@ from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
 from palladion.mobject.frame import add, linear_of, mul
 from palladion.mobject.membership import reachable, scene_affine, scene_linear
+from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
@@ -68,7 +69,8 @@ class Cut:
             mark = self.state.unknown.get(id(t.handle))
             if mark and t.name in mark.fields:
                 raise _UNKNOWN
-            return self.state.state(t.handle)._style[t.name]
+            record, key = undrawn_field(self.state.state(t.handle), t.name)
+            return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
         h = self.handles.get(id(t.node))
@@ -160,7 +162,8 @@ class Cut:
                 if h.node is not None:
                     self.handles[id(h.node)] = h
                 for prop in v.__dict__.get("_undrawn_paint", ()):
-                    yield h, prop, tuple(map(self._number, _components(v._style[prop]))), True
+                    record, key = undrawn_field(v, prop)
+                    yield h, prop, tuple(map(self._number, _components(record[key]))), True
         historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             if resumes_binding(change.node, change.prop, historical=historical):

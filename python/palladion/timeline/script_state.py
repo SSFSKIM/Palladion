@@ -54,7 +54,7 @@ _TRANSLATION_FREE = frozenset({
 
 
 def _category(name: str) -> str:
-    if name in _PAINT_READS:
+    if name in _PAINT_READS or name.startswith("get_background_stroke_"):
         return "paint"
     if name in _BOX_READS:
         return "box"
@@ -293,9 +293,10 @@ class _Unknown:
             prop = prop.replace("opacities", "opacity").removesuffix("s")
             if prop in ("fill_opacity", "fill_color") and "opacity" in self.fields:
                 return True
-            if prop in ("fill_opacity", "stroke_opacity", "stroke_width"):
+            if prop in ("fill_opacity", "stroke_opacity", "stroke_width", "background_stroke_opacity",
+                        "background_stroke_width"):
                 return prop in self.fields
-            if prop in ("fill_color", "stroke_color"):
+            if prop in ("fill_color", "stroke_color", "background_stroke_color"):
                 return prop in self.fields or prop.replace("color", "opacity") in self.fields or (
                     prop == "fill_color" and "base_color" in self.fields)
         return kind == "whole" or kind in self.reads
@@ -1015,9 +1016,11 @@ class ScriptState:
         shadow = self.touch(h)
         missing = {i for i, v in enumerate(result) if v is None}
         if style and not missing:
+            from palladion.mobject.style import undrawn_field
             from palladion.theme.colors import _computed
 
-            shadow._style[prop] = _computed(result) if prop.endswith("color") else result[0]
+            record, key = undrawn_field(shadow, prop)
+            record[key] = _computed(result) if prop.endswith("color") else result[0]
         elif not style and len(missing) < len(result):
             if missing:
                 old = shadow.node.base(prop)
@@ -1292,6 +1295,8 @@ def _where(site) -> str:
 def _read(name: str) -> str:
     from palladion.mobject.plain_reads import PROPERTIES, PROPERTY_READS
 
+    if name.startswith("get_background_stroke_"):
+        return name.replace("get_background_", "get_") + "(background=True)"
     if name == "_plot_data":
         return "plot data"
     if name == "_plot_pose":
