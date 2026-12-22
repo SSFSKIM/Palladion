@@ -2233,13 +2233,13 @@ class Compiler(PresenceMixin):
                                      "write the members in a Sequential or Parallel")
                 raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline: put the item in "
                                  "the timeline, or anchor to one that is")
-            return (iv.start if p.which == "start" else iv.end), T.Flicks(0)
+            return (iv.start if p.which == "start" else iv.end), self.core.frame_offset(T.to_flicks(p.later))
         if isinstance(p, NarrationCue):
             n = self.own(p.narration)
             if id(n) not in self.intervals:
                 raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
                                  "so the speech plays where its words are cued")
-            return self.intervals[id(n)].start, self.core.frame_offset(p.offset)
+            return self.intervals[id(n)].start, self.core.frame_offset(p.offset + T.to_flicks(p.later))
         return self.cue(f"t={p}", T.to_flicks(p), site), T.Flicks(0)
 
     def anchor_key(self, p, site=None) -> tuple:
@@ -3485,7 +3485,7 @@ class Compiler(PresenceMixin):
             writers = self.absolute_writers.get((id(node), prop), [])
             mine = sum(1 for w in writers if w is m)
             for w in [m] * (mine - 1) + [w for w in writers if w is not m]:
-                if w is m or not (self._before(w, g) or self._before(g, w)):
+                if w is m or not (self.before(w, g) or self.before(g, w)):
                     raise NotImplementedError(
                         f"{type(m).__name__} writes {_name(node)}'s {prop} on its lagged group's clock, a clip over "
                         f"the group's whole interval whatever its window, and {type(w).__name__} writes it too while "
@@ -3517,11 +3517,21 @@ class Compiler(PresenceMixin):
     def _hooks(self, name: str) -> None:
         """Asks every animation of the tree, each lagged group and each of its members, in
         authored order, its hook `name` with this compiler."""
+        if name == "_plan":
+            self._planned: set[int] = set()
         for it in self.items:
             if isinstance(it, Animation):
-                if name == "_plan" and (it.__dict__.get("_deferred") or getattr(it, "_result_source", None) is not None):
-                    self.lens.prepare(it)
-                getattr(it, name)(self)
+                self.plan(it) if name == "_plan" else getattr(it, name)(self)
+
+    def plan(self, item) -> None:
+        """`item`'s `_plan`, once: at its turn, or when one listed before it but played after it
+        needs what it gives (`Lens._version`)."""
+        if id(item) in self._planned:
+            return
+        self._planned.add(id(item))
+        if item.__dict__.get("_deferred") or getattr(item, "_result_source", None) is not None:
+            self.lens.prepare(item)
+        item._plan(self)
 
     def _updaters(self, name: str) -> None:
         """Hands the updater emitter every handle the scene and its timeline reach, in
@@ -3579,10 +3589,40 @@ class Compiler(PresenceMixin):
             write_records(self)
 
     def before(self, a: Item, b: Item) -> bool:
-        """Whether `a` is proved to end no later than `b` starts by the timeline's structure
-        alone (see `_before`): what an animation's check orders two items by. Both are
-        items of this timeline."""
-        return self._before(a, b)
+        """Whether `a` ends no later than `b` starts: by the timeline's structure (`_before`),
+        else by the solve this compile read, so an anchor (`b.at(a.end)`, two cues) orders two
+        animations of one play as a Sequential does. A member of a lagged group is where its
+        group is. Two instants on one frame are in no order but the structure's."""
+        if self._before(a, b):
+            return True
+        if self._before(b, a) or self._holds(a, b) or self._holds(b, a):
+            return False
+        first, second = self._timed(a), self._timed(b)
+        frames = None if first is second else self._solved_pair(first, second)
+        return frames is not None and frames[0][1] <= frames[1][0] and frames[1][1] > frames[0][0]
+
+    def put_in_order(self, a: Item, b: Item) -> str:
+        """What to write where `a` and `b` play at the same time and may not: a sentence for a
+        refusal, with their times where the solve gave them."""
+        spans = self._solved_pair(self._timed(a), self._timed(b))
+        first, second, said = a, b, ""
+        if spans is not None:
+            f = self.core.frame / T.FLICKS_PER_SECOND
+            said = "; ".join(f"{_written(x)} plays from {s * f:.2f} to {e * f:.2f} s"
+                             for x, (s, e) in zip((a, b), spans)) + ". "
+            if spans[1][0] < spans[0][0]:
+                first, second = b, a
+        return (f"{said}Put the two in a Sequential, in the order they should play, or write "
+                f"`{_written(second)}.at(first.end)`, `first` being the {_written(first)}")
+
+    def _timed(self, item: Item) -> T.Interval | None:
+        """`item`'s interval, or that of the innermost group holding it that has one."""
+        while item is not None:
+            iv = self.intervals.get(id(item))
+            if iv is not None:
+                return iv
+            item = self.places[id(item)].parent
+        return None
 
     def clock(self, item: Item) -> Clock:
         """The clock `item`'s own clips run on (`Clock`): for a member of a lagged group
@@ -3662,9 +3702,9 @@ class Compiler(PresenceMixin):
     def held(self, node: Node, prop: str, *, at: Item, base=_current,
              alongside: tuple = ()) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
-        (in `Animation._check`): the base, then the end of each clip the tree proves to end
-        before `at` starts, in that order. None when that is not a number known at compile:
-        an expression, a clip the tree does not order against `at` or against another one
+        (in `Animation._check`): the base, then the end of each clip that ends
+        before `at` starts (`before`), in that order. None when that is not a number known at compile:
+        an expression, a clip in no order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
         `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
@@ -3689,15 +3729,15 @@ class Compiler(PresenceMixin):
             if leaf is at or by == (at,) or (alongside and (any(leaf is x for x in own) or
                                                             all(any(b is x for x in own) for b in by))):
                 continue
-            if self._before(leaf, at):
+            if self.before(leaf, at):
                 before.append((k, leaf, end))
-            elif not self._before(at, leaf):
+            elif not self.before(at, leaf):
                 return None
         for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
             for j, b, _ in before[i + 1:]:
-                if a is not b and not self._before(a, b) and not self._before(b, a):
+                if a is not b and not self.before(a, b) and not self.before(b, a):
                     return None
-        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self._before(o[1], r[1])))
+        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
         for _, _, end in before:
             if end is None:
                 return None
@@ -3728,7 +3768,7 @@ class Compiler(PresenceMixin):
                 return None  # a value that needs the engine's state, or the current value that is not known
 
         for leaf, by, end, begin in self.written.get((id(node), prop), []):
-            if leaf is at or by == (at,) or self._before(leaf, at) or self._before(at, leaf):
+            if leaf is at or by == (at,) or self.before(leaf, at) or self.before(at, leaf):
                 continue
             cur = self.held(node, prop, at=leaf)
             out.append((by, known(begin, cur), known(end, cur)))
@@ -3820,13 +3860,14 @@ class Compiler(PresenceMixin):
         under any other parent the order is left to the solve, and refused)."""
         for nid, writers in self.stretchers.items():
             for node, a in writers:
-                others = [t for t in self.turners.get(nid, ()) if t is not a and not self._before(a, t)]
+                others = [t for t in self.turners.get(nid, ()) if t is not a and not self.before(a, t)]
                 if others:
+                    beside = "" if self.before(others[0], a) else " Or, to stretch it first: " + self.put_in_order(a, others[0])
                     raise NotImplementedError(
                         f"{type(a).__name__} stretches {_name(node)} unevenly, and {type(others[0]).__name__} turns "
                         "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
                         "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
-                        "(ApplyMatrix, V5)")
+                        f"(ApplyMatrix, V5).{beside}")
         self._check_member_turns()
 
     def _check_tilts(self) -> None:
@@ -3849,7 +3890,7 @@ class Compiler(PresenceMixin):
             node = self.touched[nid][0]
             for n in (node, *_chain(node)):
                 later = [t for _, t, t_chain in self.tilters.get(id(n), ())
-                         if not _one_chain(a_chain, t_chain) and not self._before(a, t)]
+                         if not _one_chain(a_chain, t_chain) and not self.before(a, t)]
                 if later:
                     whose = "its rotation" if n is node else f"the rotation of {_name(n)}, which draws it"
                     raise NotImplementedError(
@@ -3883,13 +3924,13 @@ class Compiler(PresenceMixin):
             for owner in _chain(node):
                 for _, s, s_chain in self.frame_stretchers.get(id(owner), ()):
                     for t, t_chain in turns:
-                        if not self._before(t, s) and not _one_chain(t_chain, s_chain):
+                        if not self.before(t, s) and not _one_chain(t_chain, s_chain):
                             refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
         for nid, writers in self.frame_stretchers.items():
             for node, a, a_chain in writers:
                 for owner in _chain(node):
                     for t, t_chain in self.frame_turners.get(id(owner), ()):
-                        if not self._before(a, t) and not _one_chain(a_chain, t_chain):
+                        if not self.before(a, t) and not _one_chain(a_chain, t_chain):
                             refuse(a, node, t, owner, ("stretches {} unevenly", "turns {}"))
 
     def _check_member_targets(self) -> None:

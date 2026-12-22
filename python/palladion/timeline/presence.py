@@ -33,7 +33,7 @@ from palladion.core import Node
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 
-from .animation import Item, Parallel, Sequential, played
+from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _written
 
 
@@ -58,6 +58,10 @@ class NeverOnScreen(DiagnosticError, ValueError):
     (MANIM_FORM_UNSUPPORTED), at the animation's line."""
 
 
+class OffScreenWarning(UserWarning):
+    """An animation takes away or changes an object that is not on screen, so nothing is seen."""
+
+
 class ReadRefused(DiagnosticError, ValueError):
     """A read of a node the scene cannot hold (MANIM_FORM_UNSUPPORTED): another scene's, or
     one nothing puts on screen whose family follows something, at the node's line."""
@@ -73,6 +77,36 @@ def _site(item) -> tuple:
 
 def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def _spoken(h) -> str:
+    """An object for a message: its repr, with what a text or an equation says."""
+    text = next((t for k in ("tex_string", "text") if isinstance(t := getattr(h, k, None), str)), None)
+    if text is None:
+        return repr(h)
+    return f"{repr(h)[:-1]} {text if len(text) <= 40 else text[:37] + '...'!r}>"
+
+
+def _warn_off(item, h, rewrite=None, here=None) -> None:
+    """`item` acts on `h`, which is off screen: never shown, or left by `rewrite`, after which
+    `here` is what is on screen."""
+    import warnings
+
+    what = _written(item)
+    if rewrite is None:
+        said = (f"{what} takes away {_spoken(h)}, which nothing showed before, so no change is seen. Show it first "
+                "(`FadeIn(x)`, `scene.add(x)`), or leave this animation out")
+    else:
+        name = type(rewrite).__name__
+        if here is rewrite.mobject:
+            how = f"kept its first argument, {_spoken(here)}, on screen in the form of the second"
+            then = f". A chain of rewrites is `{name}(a, b)`, then `{name}(a, c)`" if type(item) is type(rewrite) else ""
+        else:
+            how, then = f"put its second argument, {_spoken(here)}, in the place of the first", ""
+        said = (f"{what} acts on {_spoken(h)}, which is not on screen: the {name} at line {rewrite.site[1]} {how}. "
+                f"Give this animation the {'first' if here is rewrite.mobject else 'second'}, which else stays "
+                f"there{then}")
+    warnings.warn_explicit(OffScreenWarning(said), OffScreenWarning, *_site(item))
 
 
 def _on_a_copy(item, node: Node, play) -> str:
@@ -380,12 +414,12 @@ class PresenceMixin:
             container, and no pose between them put it back. A release the tree does not
             order against the introduction is refused: which comes first is the solve's."""
             for r in released_by.get(nid, ()):
-                if r is not item and not self._before(r, item) and not self._before(item, r):
+                if r is not item and not self.before(r, item) and not self.before(item, r):
                     raise NotImplementedError(f"{r!r} takes a member out of its container, and {item!r} brings the "
                                               "container on at a time the timeline's structure does not order against "
                                               "it: write the two in a Sequential, so the introduction knows which "
                                               "members the container has")
-            return any(self._before(r, item) and not any(self._before(r, j) and self._before(j, item)
+            return any(self.before(r, item) and not any(self.before(r, j) and self.before(j, item)
                                                          for j in joined_by.get(nid, ()))
                        for r in released_by.get(nid, ()))
 
@@ -583,6 +617,7 @@ class PresenceMixin:
                     # one the item brings on there folds into its introduction (`place_again`)
                     place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
+        self._warn_off_screen(events, of)
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
         # introduction or its owner's whole one). The rest follow their parent.
@@ -630,6 +665,83 @@ class PresenceMixin:
                     departures[nid] = self.item_of.get(id(kept[0][0].interval))
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _warn_off_screen(self, events: dict, of) -> None:
+        """Warns of an animation whose object is not on screen when it starts: one that a
+        rewrite left for another (`Transform(a, b)` keeps `a`, `ReplacementTransform(a, b)` puts
+        `b` in its place) while the other stays there, or a fade of one that was never shown."""
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.morph.fade import FadeTransform
+        from palladion.morph.matching import TransformMatchingShapes
+        from palladion.morph.transform import ReplacementTransform, Transform
+
+        if self._manim_clock():
+            return
+        rewrites = (Transform, ReplacementTransform, TransformMatchingShapes, FadeTransform)
+        left: dict[int, list] = {}  # node id -> (a rewrite after which it is off, what it is of, what is on instead)
+        leaving: dict[int, list] = {}  # node id -> the animations that take it off
+        for item, *_ in self.presence_items:
+            if isinstance(item, rewrites):
+                here, off = item.mobject, item.target_mobject
+                if not isinstance(item, Transform):
+                    here, off = off, here
+                for n in self._nodes_at(item, off):
+                    left.setdefault(id(n), []).append((item, off, here))
+            for h in of(item, "removes"):
+                for n in self._nodes_at(item, h):
+                    leaving.setdefault(id(n), []).append(item)
+
+        def together(x, y) -> bool:
+            return not self.before(x, y) and not self.before(y, x)
+
+        for item, start_iv, _, order, _ in self.presence_items:
+            if not isinstance(item, Animation):
+                continue
+            now = ("out", self.item_of[id(start_iv)], "start", order)
+            for h in item.mobjects:
+                rewritten = isinstance(item, rewrites)
+                fades = not rewritten and any(x is h for x in of(item, "removes"))
+                if not (fades or rewritten or isinstance(item, AnimationBuilder) and item.length[1] > 0):
+                    continue
+                nodes = self._nodes_at(item, h)
+                after = [r for n in nodes for r in left.get(id(n), ()) if self.before(r[0], item)]
+                if not (fades or after):
+                    continue
+                states = {id(n): self._shown(events, n, now) for n in nodes}
+                if not fades and "on" in states.values():
+                    continue  # a group moved with what is on screen in it
+                for rewrite, off, here in reversed(after):
+                    stays = self._nodes_at(item, here)
+                    if all(states.get(id(n)) != "on" for n in self._nodes_at(rewrite, off)) \
+                            and any(self._shown(events, n, now) == "on" for n in stays) \
+                            and not any(together(x, item) for n in stays for x in leaving.get(id(n), ())):
+                        _warn_off(item, off, rewrite, here)
+                        break
+                else:
+                    if fades and nodes and set(states.values()) == {"never"}:
+                        _warn_off(item, h)
+
+    def _shown(self, events: dict, node: Node, now: tuple) -> str:
+        """Whether `node`, or one it holds or is held by, is "on" screen at `now`, "off" after it
+        was, or "never" was. One whose order is not known counts as on."""
+        near = _subtree(node)
+        while (node := node.parent) is not None and node is not self.core.root:
+            near.append(node)
+        said = "never"
+        for x in near:
+            on, latest = id(x) in self.present, None
+            for ev in events[id(x)].events if id(x) in events else ():
+                e = ("in" if ev.value else "out", self.item_of[id(ev.interval)], ev.which, ev.order)
+                first = self._instant_order(e, now)
+                if first == 0 and ev.value:
+                    return "on"
+                if first < 0:
+                    said = "off"
+                    if latest is None or self._instant_order(latest, e) <= 0:
+                        latest, on = e, bool(ev.value)
+            if on:
+                return "on"
+        return said
 
     def _keep_copied_sources(self) -> None:
         """A morph's source that nothing puts on screen (`TransformFromCopy(x, t)` of an `x`

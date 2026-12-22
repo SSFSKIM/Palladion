@@ -1,0 +1,360 @@
+"""A narrated scene plays a section at a time: the voice, and whatever starts on its words, in
+one `scene.play`. What a read answers after such a play, which two animations of one object it
+takes, points before and after a word, and the warning for an object that is not on screen.
+Every place and time is checked against the built package."""
+
+from __future__ import annotations
+
+import random
+import re
+import warnings
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.golden import Evaluated
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import plain_reads
+from palladion.timeline import compile as C
+from palladion.timeline.order import Order
+from palladion.timeline.presence import OffScreenWarning
+from palladion_materializer.blobstore.local import BlobStore
+
+TEXT = "one two three four five six seven eight nine ten"
+
+
+@pytest.fixture(autouse=True)
+def _reads_let_go():
+    yield
+    plain_reads.HOOK[0] = None
+
+
+@pytest.fixture
+def narrated(tmp_path):
+    def make(fps=10):
+        s = P.Scene(fps=fps)
+        s.rehearse, s.blob_store = True, BlobStore(tmp_path / "blobs")
+        return s, s.narrate("voice", TEXT)
+    return make
+
+
+def _middle(points) -> np.ndarray:
+    return (points.min(0) + points.max(0)) / 2
+
+
+def _refused(read) -> str:
+    with pytest.raises(DiagnosticError) as e:
+        read()
+    assert e.value.code == "PLAY_READ_UNKNOWN"
+    return str(e.value)
+
+
+# -- reads after a play that holds a narration ------------------------------------------------
+def test_a_narration_makes_nothing_unknown(narrated, pld_ir):
+    s, voice = narrated()
+    ax = P.Axes(x_range=(0, 2), y_range=(0, 2), x_length=4, y_length=4)
+    a, b, c = P.Square(key="a"), P.Circle(key="b"), P.Triangle(key="c").shift(P.LEFT)
+    s.add(a, b)
+    corner = ax.c2p(1, 1)
+    s.play(voice, P.FadeIn(ax), a.animate.shift(2 * P.UP), P.ReplacementTransform(b, c), P.Wait(3))
+    np.testing.assert_allclose(ax.c2p(1, 1), corner)
+    np.testing.assert_allclose(P.Dot().move_to(a).get_center(), (0, 2, 0))
+    np.testing.assert_allclose(c.get_center()[0], -1)
+    s.wait(.2)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp).points("a", -1)), (0, 2, 0), atol=1e-9)
+
+
+def test_a_group_reads_the_member_a_narrated_replacement_put_in_it(narrated, pld_ir):
+    s, voice = narrated()
+    old, new = P.Dot(), P.Dot(P.RIGHT, key="new")
+    row = P.VGroup(old, P.Dot(P.LEFT))
+    s.add(row)
+    s.play(voice, P.Sequential(P.ReplacementTransform(old, new).at(voice.cue("two")), row.animate.shift(P.UP)))
+    np.testing.assert_allclose(new.get_center(), (1, 1, 0))
+    s.wait(.2)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp).points("new", -1)), (1, 1, 0), atol=1e-9)
+
+
+ORDERS = {
+    "a Sequential": lambda v, x, y: [P.Sequential(x.at(v.cue("two")), y.at(v.cue("six")))],
+    "an end": lambda v, x, y: [x.at(v.cue("two")), y.at(x.end)],
+    "listed late": lambda v, x, y: [y.at(x.end), x.at(v.cue("two"))],
+    "a pause after the end": lambda v, x, y: [x.at(v.cue("two")), y.at(x.end + .5)],
+    "two words": lambda v, x, y: [x.at(v.cue("two")), y.at(v.cue("six"))],
+    "after the voice": lambda v, x, y: [x.at(v.cue("two")), y.at(v.end)],
+    "a Succession": lambda v, x, y: [P.Succession(x, y)],
+    "inside groups": lambda v, x, y: [P.Sequential(P.Wait(.2), x), P.Parallel(y).at(x.end)],
+}
+
+
+@pytest.mark.parametrize("how", ORDERS)
+def test_two_animations_of_one_object_in_an_order_the_script_gives_answer(narrated, pld_ir, how):
+    s, voice = narrated()
+    a = P.Square(side_length=1, key="a")
+    s.add(a)
+    s.play(voice, *ORDERS[how](voice, a.animate(run_time=.5).shift(P.RIGHT), a.animate(run_time=.5).next_to((0, 2, 0), P.UP)))
+    got = a.get_center()
+    np.testing.assert_allclose(got[0], 0)
+    s.wait(.2)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp).points("a", -1)), got, atol=1e-9)
+
+
+@pytest.mark.parametrize("items", [
+    lambda v, x, y: [x.at(v.cue("two")), y.at(v.cue("three"))],  # the words are closer than the first is long
+    lambda v, x, y: [x.at(v.cue("two")), y.at(x.end - .2)],
+    lambda v, x, y: [x.at(v.cue("two")), y.at(x.start)],
+], ids=["close words", "before the end", "one start"])
+def test_two_that_may_overlap_leave_their_object_alone_unknown_and_say_what_to_write(narrated, items):
+    s, voice = narrated()
+    a, b = P.Square(), P.Circle()
+    s.add(a, b)
+    s.play(voice, *items(voice, a.animate(run_time=2).shift(P.RIGHT), a.animate(run_time=.5).shift(P.UP)),
+           b.animate.shift(P.DOWN))
+    np.testing.assert_allclose(b.get_center(), (0, -1, 0))
+    said = _refused(a.get_center)
+    assert "both change one object" in said and "one `P.Sequential(...)` inside the play" in said, said
+    assert "`.at(first.end)`" in said
+
+
+def test_a_lagged_group_whose_members_follow_one_another_answers_as_the_package(pld_ir):
+    s = P.Scene(fps=10)
+    dot, path = P.Dot(key="dot"), P.Line(P.LEFT, 2 * P.RIGHT + P.UP)
+    s.add(dot, path)
+    s.play(P.AnimationGroup(P.FadeIn(dot), P.MoveAlongPath(dot, path), P.FadeOut(dot), lag_ratio=1))
+    got = dot.get_center()
+    np.testing.assert_allclose(got, (2, 1, 0), atol=1e-9)
+    s.wait(.2)
+    np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp).points("dot", -1)), got, atol=1e-9)
+
+
+def _random_play(r, voice, objects):
+    made: list = []
+
+    def leaf(group):
+        x, t = r.choice(objects), r.choice([0, .3, .37, .5, 1])
+        a = r.choice([lambda: x.animate(run_time=t).shift(P.UP), lambda: P.FadeOut(x, run_time=t),
+                      lambda: x.animate(run_time=t).move_to((1., 2., 0.))])()
+        way = r.random()
+        if not group and way < .4:
+            a.at(voice.cue(r.choice(TEXT.split())) + r.choice([0, .1, -.2]))
+        elif not group and way < .7 and made:
+            a.at(getattr(r.choice(made), r.choice(["start", "end"])))
+        if not group:
+            made.append(a)
+        return a
+
+    def items(depth):
+        out = []
+        for _ in range(r.randrange(1, 4)):
+            kind = r.choice([P.Sequential, P.Parallel, P.Succession, P.LaggedStart]) if depth and r.random() < .5 else None
+            if kind is None:
+                out.append(leaf(False))
+                continue
+            out.append(kind(*items(depth - 1)) if kind in (P.Sequential, P.Parallel) else
+                       kind(leaf(True), leaf(True), **({"lag_ratio": r.choice([.5, 1, 1.5])} if kind is P.LaggedStart else {})))
+            made.append(out[-1])
+        return out
+
+    return items(2)
+
+
+def test_an_order_taken_from_the_script_is_the_solves(narrated, needs_solver, monkeypatch):
+    """`Order` against the frames the build's solve gives, over random narrated plays."""
+    seen = []
+    read = C.Compiler._solve_now
+    monkeypatch.setattr(C.Compiler, "_solve_now", lambda self: (read(self), seen.append(self))[0])
+    proved = 0
+    for seed in range(60):
+        s, voice = narrated(fps=random.Random(seed).choice([10, 24, 30]))
+        s.play(voice, *_random_play(random.Random(seed), voice, [P.Square(key=k) for k in "abc"]))
+        play = s._plays[-1]
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                s.to_wire()
+        except (DiagnosticError, NotImplementedError, ValueError):
+            pass  # two that overlap, or a schedule with no solution: what the solve gave still holds
+        c = seen.pop() if seen else None
+        if c is None or "_solved" not in vars(c):
+            continue
+        order = Order(play, s.core)
+        spans = {id(x): (x, c._interval_frames(c.intervals[id(x)], c._solved)) for x in c.items
+                 if id(x) in c.intervals and id(x) in order.places}
+        for x, (_, end) in spans.values():
+            for y, (start, _) in spans.values():
+                if x is not y and order.before(x, y):
+                    proved += 1
+                    assert end <= start, (seed, x, y)
+    assert proved > 100
+
+
+# -- two animations of one object, one after the other, in one play ---------------------------
+def _pair(name):
+    a, b = P.Square(key="a").shift(P.LEFT), P.Circle(radius=.5, key="b").shift(P.RIGHT)
+    c = P.Triangle(key="c")
+    if name == "replacement":
+        first = P.ReplacementTransform(a, b, run_time=.8)
+        return a, first, P.FadeOut(b, run_time=.3)
+    if name == "transform":
+        return a, P.Transform(a, b, run_time=.8), P.Transform(a, c, run_time=.3)
+    if name == "copy":
+        return a, P.TransformFromCopy(a, b, run_time=.8), P.ReplacementTransform(b, c, run_time=.3)
+    if name == "fade transform":
+        return a, P.FadeTransform(a, b, run_time=.8), b.animate(run_time=.3).shift(P.UP)
+    if name == "reveal":
+        return None, P.Create(b, run_time=.8), P.Uncreate(b, run_time=.3)
+    if name == "stretch then turn":
+        return b, b.animate(run_time=.8).stretch(2, 0), P.Rotate(b, 1., run_time=.3)
+    raise AssertionError(name)
+
+
+PAIRS = ["replacement", "transform", "copy", "fade transform", "reveal", "stretch then turn"]
+
+
+def _pictures(pld_ir, name, items) -> list:
+    """What each frame draws: the outlines, places and paint, bottom first."""
+    s = P.Scene(fps=10)
+    on, first, second = _pair(name)
+    if on is not None:
+        s.add(on)
+    s.play(*items(first, second))
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    parent = {str(n["id"]): n["parent"] for n in ev.nodes}
+    ids = [str(n["id"]) for n in ev.nodes]
+    out = []
+    for frame in ev.frames:
+        def on_screen(i):
+            return frame[i]["visible"] and (parent[i] < 0 or on_screen(ids[parent[i]]))
+        out.append(sorted(repr((n["geometry"], n["world"], n["opacity"], sorted(
+            (k, v) for k, v in n["properties"].items() if k not in ("paint_rank", "z_index"))))
+            for i, n in frame.items() if n.get("geometry", {}).get("kind") not in (None, "None") and on_screen(i)))
+    return out
+
+
+@pytest.mark.parametrize("name", PAIRS)
+def test_an_anchor_orders_two_animations_as_a_sequential_does(pld_ir, needs_solver, name):
+    want = _pictures(pld_ir, name, lambda x, y: [P.Sequential(x, y)])
+    assert _pictures(pld_ir, name, lambda x, y: [x, y.at(x.end)]) == want
+    assert _pictures(pld_ir, name, lambda x, y: [y.at(x.end), x]) == want
+
+
+def test_words_far_enough_apart_order_two_animations(narrated, pld_ir, needs_solver):
+    s, voice = narrated()
+    a, b = P.Square(), P.Circle()
+    s.add(a)
+    s.play(voice, P.ReplacementTransform(a, b, run_time=.8).at(voice.cue("two")),
+           P.FadeOut(b, run_time=.25).at(voice.cue("nine")))
+    r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("name", [name for name in PAIRS if name != "copy"])
+def test_two_that_overlap_are_refused_with_their_times_and_the_way_out(needs_solver, name):
+    s = P.Scene(fps=10)
+    on, first, second = _pair(name)
+    if on is not None:
+        s.add(on)
+    s.play(first, second.at(first.end - .3))
+    with pytest.raises((NotImplementedError, DiagnosticError)) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert "Sequential" in said and ".at(first.end)" in said, said
+    if name != "transform":  # met before the solve is asked for these two
+        assert re.search(r"plays from 0\.00 to 0\.80 s", said) and "plays from 0.50 to 0.80 s" in said, said
+
+
+# -- a point some seconds from a word or an edge ------------------------------------------------
+def test_seconds_are_added_to_a_word_and_taken_from_an_end(narrated, pld_ir):
+    s, voice = narrated()
+    a, b, c, d = (P.Square(key=k) for k in "abcd")
+    word = voice.cue("three")
+    one = P.FadeIn(a, run_time=1, key="one").at(word)
+    s.play(voice, one, P.FadeIn(b, run_time=.5, key="two").at(word + .5), P.FadeIn(c, key="three").at(one.end - .4),
+           P.Sequential(P.Hold(), P.FadeIn(d, run_time=.5, key="four").until(1 + one.end + .5)))
+    r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
+    at = {name: (start, end) for name, start, end in pld_ir.spans()}
+    start = at["one"][0]
+    assert at["two"][0] == start + 5 and at["three"][0] == start + 6 and at["four"][1] == start + 25
+
+
+def test_a_moved_point_keeps_its_distance_in_a_copy_and_says_it():
+    a, b = P.FadeIn(P.Square()), P.FadeIn(P.Circle())
+    group = P.Parallel(a, b.at(a.end - .5)).copy()
+    first, second = group.items
+    assert second._at.item is first and second._at.later == -.5
+    assert repr(a.end + .25) == "FadeIn.end + 0.25" and repr(a.end - .5) == "FadeIn.end - 0.5"
+
+
+def test_points_do_not_add_and_an_animation_is_no_point(narrated):
+    _, voice = narrated()
+    a = P.FadeIn(P.Square())
+    with pytest.raises(TypeError, match=r"NarrationCue.*- NarrationCue.*only seconds.*\.at\(one\)\.until\(other\)"):
+        voice.cue("two") - voice.cue("one")
+    with pytest.raises(TypeError, match="only a number of seconds"):
+        a.end + "1"
+    with pytest.raises(TypeError, match=r"FadeIn\.at: a FadeIn is not a point in time; write its `\.start` or its `\.end`"):
+        P.FadeIn(P.Circle()).at(a)
+
+
+# -- an animation of an object that is not on screen --------------------------------------------
+def _warned(play) -> list[str]:
+    s = P.Scene(fps=10)
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        play(s)
+        s.to_wire()
+    return [str(w.message) for w in got if w.category is OffScreenWarning]
+
+
+def _after(rewrite, then):
+    def play(s):
+        a, b, c = P.Square(key="a"), P.Circle(key="b"), P.Triangle(key="c")
+        s.add(a)
+        s.play(rewrite(a, b))
+        s.play(*then(a, b, c))
+    return play
+
+
+@pytest.mark.parametrize("rewrite, then, acts, stays", [
+    (P.Transform, lambda a, b, c: [P.FadeOut(b)], "b", "a"),
+    (P.Transform, lambda a, b, c: [P.Transform(b, c)], "b", "a"),
+    (P.Transform, lambda a, b, c: [P.ReplacementTransform(b, c)], "b", "a"),
+    (P.Transform, lambda a, b, c: [b.animate.shift(P.UP)], "b", "a"),
+    (P.Transform, lambda a, b, c: [P.FadeOut(P.VGroup(b, c))], "b", "a"),
+    (P.ReplacementTransform, lambda a, b, c: [P.FadeOut(a)], "a", "b"),
+    (P.FadeTransform, lambda a, b, c: [P.FadeOut(a)], "a", "b"),
+], ids=["fade", "transform", "replace", "move", "fade in a group", "fade the replaced", "fade the faded"])
+def test_acting_on_the_object_a_rewrite_did_not_leave_is_warned_of(rewrite, then, acts, stays):
+    (said,) = _warned(_after(rewrite, then))
+    assert f"key='{acts}'>, which is not on screen" in said and f"<{'Square' if stays == 'a' else 'Circle'}" in said, said
+    assert f"the {rewrite.__name__} at line " in said
+
+
+@pytest.mark.parametrize("play", [
+    _after(P.Transform, lambda a, b, c: [P.FadeOut(a)]),
+    _after(P.Transform, lambda a, b, c: [P.Transform(a, c)]),
+    _after(P.Transform, lambda a, b, c: [P.FadeOut(a, b)]),
+    _after(P.Transform, lambda a, b, c: [P.FadeOut(a), P.FadeOut(b)]),
+    _after(P.Transform, lambda a, b, c: [P.FadeIn(b)]),
+    _after(P.Transform, lambda a, b, c: [P.VGroup(a, b).animate.shift(P.UP)]),
+    _after(P.ReplacementTransform, lambda a, b, c: [P.FadeOut(b)]),
+    _after(P.TransformFromCopy, lambda a, b, c: [P.FadeOut(a, b)]),
+    lambda s: (lambda a: (s.play(P.FadeIn(a)), s.play(P.FadeOut(a)), s.play(P.FadeOut(a))))(P.Square()),
+    lambda s: (lambda t: (s.add(t), s.play(P.FadeOut(t[0]))))(P.VGroup(P.Square(), P.Circle())),
+    lambda s: (lambda g: (s.play(P.LaggedStart(*map(P.FadeIn, g))), s.play(P.FadeOut(g))))(P.VGroup(P.Dot(), P.Dot())),
+], ids=range(11))
+def test_no_warning_where_the_object_is_there_or_both_go(play):
+    assert _warned(play) == []
+
+
+def test_fading_an_object_nothing_showed_is_warned_of():
+    def play(s):
+        a, b = P.Square(key="a"), P.Circle()
+        s.add(b)
+        s.play(P.FadeOut(a), b.animate.shift(P.UP))
+
+    (said,) = _warned(play)
+    assert "takes away <Square key='a'>, which nothing showed before" in said and "scene.add(x)" in said, said

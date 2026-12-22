@@ -1,9 +1,8 @@
 """The play form's proved list (C3 V3, `timeline/script_state.py`): a plain read after a play
 of one animation answers Manim's end state where that animation is on the list, and is
 refused by name (`PLAY_READ_UNKNOWN`) where it is not; a read after a play of several
-animations answers each one's end where they stand apart (each on the list of ends known
-beside others, no shared object, none reading another), and is otherwise refused for every
-object they touch, but where each writes paint alone (its geometry answers). Each case against the pinned release's own end state
+animations answers each one's end, and is refused only for an object that two of them share
+in no order, but where each writes paint alone (its geometry answers). Each case against the pinned release's own end state
 (`play_ends_manim.json`, written by `play_ends_manim.py` under CE 0.20.1).
 
 A case that answers: every object's reads after the plays are the release's, as a change
@@ -218,31 +217,27 @@ REFUSED = {
     "create_there_and_back": ("line",),
     "stale_operand": ("a", "b"),  # a ends partway; b reads a's state at its line, not known here
     "transform_from_copy_reversed": ("b",),  # the target left at the source; the source as it was
+    "together_unknown_end": ("a",),  # its own rate; what plays beside it answers
 }
-# Plays of several animations that do not stand apart (`ScriptState._apart`), by case: the
-# objects they touch. Each read of one is refused, or (where every animation touching it writes
-# paint alone) its geometry answers the release's. A play whose animations stand apart answers
-# ("apart_*", "siblings_in_one_owner").
+# Plays of several animations where two share an object and nothing orders them
+# (`ScriptState._in_order`), by case: the objects left unknown. Each read of one is refused, or
+# (where every animation touching it writes paint alone) its geometry answers the release's.
+# Everything else in the play answers.
 SEVERAL = {
-    "move_along_moving_path": ("dot", "path"),
-    "parallel_operand": ("a", "b", "c"),
-    "parallel_operand_after": ("a", "b", "c"),
+    "move_along_moving_path": ("dot",),  # the path's own end is its edit's
+    "parallel_operand": ("c",),  # c's target reads a, which the play moves
+    "parallel_operand_after": ("c",),
     "two_writers": ("a",),
-    "succession_replacement": ("a", "c"),
     "race_fade_then_edit": ("a",),
     "race_edit_then_fade": ("a",),
     "two_writers_last_finishes_first": ("a",),
     "two_paint_writers": ("a",),
     "two_paint_writers_keys_differ": ("f",),
-    "succession_fade_after_move": ("dot",),
-    "lagged_group_fade_after_move": ("dot",),
-    "together_operand": ("a", "b"),  # b's target reads a at its line, which the play moves
-    "together_mobject_operand": ("a", "c"),  # a mobject argument is an operand, a point read at the line is not
+    "together_operand": ("b",),
+    "together_mobject_operand": ("a",),  # a mobject argument is an operand, a point read at the line is not
     "together_nested": ("a", "b"),  # the fade's family holds a: Manim's fade, listed later, undoes the shift
-    "together_off_list": ("a", "b"),  # a replacement is off the list of ends known beside others
-    "together_unknown_end": ("a", "b"),  # the fade's end is not proved
-    "tfc_source_faded_in": ("a", "b"),  # another animation touches the source the copy is taken from
-    "tfc_source_written": ("a", "b"),
+    "tfc_source_faded_in": ("b",),  # another animation touches the source the copy is taken from
+    "tfc_source_written": ("b",),
 }
 PAINT_ONLY = {"two_paint_writers", "two_paint_writers_keys_differ"}
 PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
@@ -250,7 +245,10 @@ PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
 # ChangeSpeed under smooth (whose value at 1 is the int 1) leaves `a` where it began; under
 # linear (a float) it ends at 1 ("speed_linear", "speed_linear_short": answered).
 UNDONE = {"speed_animate": ("a",)}
-ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(UNDONE))
+# A group with lag_ratio=1 plays its members one after another here; the release's begins them
+# all at its start. Its end is checked against the package in test_narrated_reads.py.
+NATIVE = {"lagged_group_fade_after_move"}
+ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(UNDONE) - NATIVE)
 
 
 def _play(case: str):
@@ -337,9 +335,10 @@ def test_a_read_after_a_play_off_the_list_is_refused_where_the_read_is_wrong(cas
 
 @pytest.mark.parametrize("case", sorted(SEVERAL))
 def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_plays(case):
-    """A play of several animations: each read of an object they touch is refused by name with
-    the separate-plays remedy, or answers the release's value; where every animation touching
-    it writes paint alone, its geometry answers and only its paint is refused."""
+    """A play of several animations: each read of an object two of them share in no order is
+    refused by name with the remedies (an order, separate plays), or answers the release's value;
+    where every animation touching it writes paint alone, its geometry answers and only its paint
+    is refused."""
     s, o, before = _play(case)
     for n in NAMES:
         got = _each_read(getattr(o, n), n)
@@ -350,6 +349,7 @@ def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_pl
         assert refused, (case, n)
         for k in refused:
             assert "separate s.play calls" in got[k][1] and "changes the timing" in got[k][1], got[k][1]
+            assert "P.Sequential(...)" in got[k][1], got[k][1]
         for k, v in got.items():
             if k not in refused:
                 assert _matches(case, n, k, before[n][k], v), (case, n, k, v)
@@ -463,15 +463,16 @@ def test_a_transform_from_copy_reversed_marks_its_target_not_its_source():
 
 
 def test_a_read_after_a_play_of_several_animations_names_separate_plays_which_answer(pld_ir):
-    """`s.play(a.animate.shift(...), b.animate.next_to(a, ...))` then a read of `a`: refused (b
+    """`s.play(a.animate.shift(...), b.animate.next_to(a, ...))` then a read of `b`: refused (b
     reads a, which the play moves), naming separate plays and that the timing changes; the
-    remedy as worded (one play each) answers both reads and builds."""
+    remedy as worded (one play each) answers both reads and builds. `a` answers."""
     s = Scene(fps=10)
     a, b = P.Square(), P.Circle()
     s.add(a, b)
     s.play(a.animate.shift(P.RIGHT), b.animate.next_to(a, P.UP))
+    assert _close(a.get_center(), (1.0, 0.0, 0.0))
     with pytest.raises(DiagnosticError) as e:
-        a.get_center()
+        b.get_center()
     said = str(e.value)
     assert e.value.code == "PLAY_READ_UNKNOWN" and "separate s.play calls" in said and "timing" in said, said
     assert "reads" in said, said
@@ -603,9 +604,7 @@ def test_each_live_form_a_refusal_offers_builds(pld_ir, name):
     assert r.returncode == 0, r.stderr
 
 
-# -- the refusals of the classes a play of several animations leaves to the boundary-execution
-# design (C3's ruling of 2026-12-17: classes 2, 3, 5 and 6 stay refused, each by its own name and
-# fix line), and each fix as worded building and answering.
+# -- what a play of several animations refuses by name, each fix as worded building and answering
 
 def _refusal(read) -> str:
     with pytest.raises(DiagnosticError) as e:
@@ -614,52 +613,39 @@ def _refusal(read) -> str:
     return str(e.value)
 
 
-def _end_frame(pld_ir, scene, name: str) -> int:
-    r = pld_ir.build(scene, name)
-    assert r.returncode == 0, r.stderr
-    return max(end for _label, _start, end in pld_ir.spans(name))
-
-
-def test_class_2_a_replacement_beside_others_is_refused_and_separate_plays_answer_later(pld_ir):
-    """`s.play(ReplacementTransform(b, c), FadeIn(a))`, then a read of `a`: refused as a
-    replacement beside others, naming separate plays and that the timing changes. The fix as
-    worded answers, and the second animation then begins where the first ends: the scene is
-    one play longer."""
+def test_a_replacement_beside_others_leaves_them_answering(pld_ir):
+    """`s.play(ReplacementTransform(b, c), FadeIn(a))`: `a` and `c` answer where they stand."""
     s = Scene(fps=10)
     a, b, c = P.Square().shift(P.LEFT), P.Circle(radius=0.5), P.Triangle().shift(2 * P.DOWN)
     s.add(a, b)
+    before = c.get_center()
     s.play(P.ReplacementTransform(b, c), P.FadeIn(a))
-    said = _refusal(a.get_center)
-    assert "the ReplacementTransform is a replacement beside other animations" in said, said
-    assert "separate s.play calls" in said and "changes the timing" in said, said
-    together = _end_frame(pld_ir, s, "together")
-    s2 = Scene(fps=10)
-    a2, b2, c2 = P.Square().shift(P.LEFT), P.Circle(radius=0.5), P.Triangle().shift(2 * P.DOWN)
-    s2.add(a2, b2)
-    s2.play(P.ReplacementTransform(b2, c2))
-    s2.play(P.FadeIn(a2))
-    assert _close(a2.get_center(), (-1.0, 0.0, 0.0))
-    assert _end_frame(pld_ir, s2, "apart") >= together + 9  # one more one-second play at 10 fps
-
-
-def test_class_3_an_object_operand_is_refused_and_the_point_it_reads_answers(pld_ir):
-    """`s.play(a.animate.next_to(b, UP), FadeIn(c))`, then a read of `a`: refused as an
-    animation with an object operand, naming the point form. The point form as worded
-    (`.next_to(b.get_top(), UP)`) stands apart, answers and builds."""
-    s = Scene(fps=10)
-    a, b, c = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT), P.Triangle().shift(2 * P.DOWN)
-    s.add(a, b, c)
-    s.play(a.animate.next_to(b, P.UP), P.FadeIn(c))
-    said = _refusal(a.get_center)
-    assert "is given an object, <Circle>" in said and "an animation with an object operand" in said, said
-    assert "Or pass the point it reads, taken at this line" in said, said
-    s2 = Scene(fps=10)
-    a2, b2, c2 = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT), P.Triangle().shift(2 * P.DOWN)
-    s2.add(a2, b2, c2)
-    s2.play(a2.animate.next_to(b2.get_top(), P.UP), P.FadeIn(c2))
-    assert _close(a2.get_center(), (2.0, 1.75, 0.0))
-    r = pld_ir.build(s2)
+    assert _close(a.get_center(), (-1.0, 0.0, 0.0)) and _close(c.get_center(), before)
+    r = pld_ir.build(s)
     assert r.returncode == 0, r.stderr
+
+
+def test_an_object_operand_no_other_animation_changes_answers(pld_ir):
+    """`s.play(a.animate.next_to(b, UP), FadeIn(c))`: nothing moves `b`, so `a` answers beside
+    it. With `b` moving, `a` is refused, naming the point form, which answers."""
+    def made():
+        s = Scene(fps=10)
+        a, b, c = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT), P.Triangle().shift(2 * P.DOWN)
+        s.add(a, b, c)
+        return s, a, b, c
+
+    s, a, b, c = made()
+    s.play(a.animate.next_to(b, P.UP), P.FadeIn(c))
+    assert _close(a.get_center(), (2.0, 1.75, 0.0))
+    r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
+    s, a, b, c = made()
+    s.play(a.animate.next_to(b, P.UP), b.animate.shift(P.LEFT))
+    said = _refusal(a.get_center)
+    assert "it is given an object, <Circle>" in said and "Or pass the point it reads, taken at this line" in said, said
+    s, a, b, c = made()
+    s.play(a.animate.next_to(b.get_top(), P.UP), b.animate.shift(P.LEFT))
+    assert _close(a.get_center(), (2.0, 1.75, 0.0)) and _close(b.get_center(), (1.0, 0.0, 0.0))
 
 
 def test_class_5_a_read_of_state_an_earlier_play_left_unknown_answers_once_that_end_is_known(pld_ir):

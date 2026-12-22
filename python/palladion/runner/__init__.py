@@ -633,8 +633,10 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
         print(f"palladion: rehearsal: silence stands in for {why}", file=sys.stderr)
         runner.report["rehearsal"] = [{"id": n.asset_id, "seconds": n.duration, "words": n.rehearsed} for n in played]
         return True
+    then = ("run again: --rehearse has no silence for " + ", ".join(sorted(set(unbound) - {n.asset_id for n in played}))
+            if rehearse else "run again; or look at the scene first with --rehearse")
     print(f"palladion: speech not bound by its lock directory: {why or ', '.join(unbound)}. Materialize "
-          f"{out / 'requests.json'}, then run again; or look at the scene first with --rehearse", file=sys.stderr)
+          f"{out / 'requests.json'}, then {then}", file=sys.stderr)
     return False
 
 
@@ -796,7 +798,8 @@ def exit_on_diagnostic(error: Exception, scenes: list) -> NoReturn:
     joined = _Joined(scenes, script_path.with_name(script_path.stem + ".lock"))
     try:
         with _builder_diagnostics(runner):
-            _requests(runner, joined, script_path, out, _other_store(flags, joined), complete=False)
+            _requests(runner, joined, script_path, out, _other_store(flags, joined), complete=False,
+                      rehearse=flags.rehearse)
     except _Stop as e:  # a --blob-root that would bind the speech differently: run's usage status
         status, refused = e.status, True
     except _materializer_error() as e:
@@ -913,7 +916,7 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
         return _construct(scene)
     except (DiagnosticError, TypesetMeasureError):
         try:
-            _requests(runner, scene, script, out, _other_store(flags, scene), complete=False)
+            _requests(runner, scene, script, out, _other_store(flags, scene), complete=False, rehearse=flags.rehearse)
         except _Stop as e:  # a --blob-root that would bind the speech differently
             runner.refused = e.status
         except _materializer_error() as e:

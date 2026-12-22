@@ -91,22 +91,46 @@ _NOOP_DECISION = _Decision(_NOOP)
 
 
 class _Leaf:
-    __slots__ = ("item", "decision")
+    """One animation of a play. `place`: the item of the play whose times are its own (itself,
+    or the outermost group or wrapper that gives it none). `written`: the animation as the
+    script wrote it, where `item` acts on what now stands in its groups' slots, and `end` the
+    progress a ChangeSpeed leaves it at."""
 
-    def __init__(self, item, decision: _Decision):
-        self.item, self.decision = item, decision
+    __slots__ = ("item", "decision", "place", "written", "end")
+
+    def __init__(self, item, decision: _Decision, place, written=None, end=None):
+        self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
+
+
+class _Uses:
+    """The ids of what a leaf writes, of the owners above that, and of what it reads. Two
+    leaves meet where one writes what the other writes or reads."""
+
+    __slots__ = ("writes", "above", "reads")
+
+    def __init__(self, writes: set, above: set, reads: set):
+        self.writes, self.above, self.reads = writes, above, reads
+
+    def both_write(self, other) -> bool:
+        return not (self.writes.isdisjoint(other.writes) and self.writes.isdisjoint(other.above)
+                    and self.above.isdisjoint(other.writes))
+
+    def reads_from(self, other) -> bool:
+        return not self.reads.isdisjoint(other.writes)
 
 
 def _bystander(item) -> bool:
-    """Whether a leaf never writes what it names (a wait, an add, its own shapes or copies),
-    so it does not make a play one of several animations (`ScriptState._several`)."""
+    """Whether a leaf never writes what it names (a narration, a wait, an add, its own shapes
+    or copies), so nothing else in its play is affected by it."""
     from palladion.animation import add as _add
     from palladion.animation.indication import Circumscribe, Flash, FocusOn, ShowPassingFlashWithThinningStrokeWidth
     from palladion.animation.specialized import Broadcast
+    from palladion.layout.avoidance import Rechoose
+    from palladion.narration.narration import Narration
 
     from .animation import Hold, Wait
 
-    return isinstance(item, (Wait, Hold, _add.Add, Flash, Circumscribe, Broadcast,
+    return isinstance(item, (Narration, Wait, Hold, _add.Add, Flash, Circumscribe, Broadcast, Rechoose,
                              ShowPassingFlashWithThinningStrokeWidth, FocusOn))
 
 
@@ -133,37 +157,6 @@ def _touched(item) -> list:
         return [*item.mobjects, *joins, *leaves]
     grouped = getattr(item, "_grouped_mobjects", None)
     return list(grouped()) if callable(grouped) else list(getattr(item, "mobjects", ()) or ())
-
-
-def _beside() -> frozenset:
-    """The classes whose proved end (`ScriptState._decide`) holds beside other animations
-    that touch nothing of theirs (`ScriptState._apart`), by class identity: each writes only
-    its own family, from its own begin, and its end is the one it has alone. Their cases:
-    "apart_moves" (AnimationBuilder), "apart_turns_and_paint" (Rotate, FadeToColor,
-    ScaleInPlace), "apart_fade_ins" and "apart_fade_out_grow" (FadeIn, FadeOut,
-    GrowFromCenter, SpinInFromNothing), "apart_reveals" (Create, DrawBorderThenFill, Write),
-    "apart_indications" (Indicate, Wiggle, ApplyWave), "apart_succession", and the
-    single-animation cases of each other class, whose leaves read nothing beside their own
-    family: Rotating ("rotating"), GrowFromPoint, GrowFromEdge, GrowArrow ("grow_from_point",
-    "grow_from_edge", "grow_arrow"), ShowPassingFlash ("apart_flash_fade_out"). TransformFromCopy
-    (C3's ruling of 2026-12-17) at its partial end, its source counted with its target
-    ("tfc_beside_fade_in", "tfc_beside_write"). Off it: the morphs that leave their source
-    wearing a target (ReplacementTransform, FadeTransform), ShowIncreasingSubsets (a partial
-    end), and `Do`. A move along a path stands apart in `ScriptState._apart` with its path counted
-    in its family (C3's class 4, "apart_move_along_path"; "move_along_moving_path" refused)."""
-    from palladion.animation.creation import Create, DrawBorderThenFill, Write
-    from palladion.animation.fading import FadeIn, FadeOut
-    from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
-    from palladion.animation.homotopies import ApplyWave
-    from palladion.animation.indication import Indicate, ShowPassingFlash, Wiggle
-    from palladion.animation.rotation import Rotate, Rotating
-    from palladion.animation.transform import FadeToColor, ScaleInPlace
-    from palladion.mobject.animate import AnimationBuilder
-    from palladion.morph.kin import TransformFromCopy
-
-    return frozenset({AnimationBuilder, Rotate, Rotating, FadeToColor, ScaleInPlace, Indicate, GrowFromPoint,
-                      GrowFromCenter, GrowFromEdge, GrowArrow, SpinInFromNothing, FadeIn, FadeOut, Create, Write,
-                      DrawBorderThenFill, Wiggle, ApplyWave, ShowPassingFlash, TransformFromCopy})
 
 
 def _written(item) -> str:
@@ -265,9 +258,9 @@ _EARLIER = ("This is a read of state an earlier play left unknown: make that pla
 _COPIED_POINTS = ("This is a read of a TransformFromCopy's points: its box and paint answer as Manim's (get_center, width, "
                   "get_color), so read those instead; a read of its points or a copy (whose points Manim aligns to the "
                   "source's) is served when the boundary-execution design lands. ")
-_SPLIT = ("To read it here, play those animations in separate s.play calls: a read after a play of one animation "
-          "answers where that play leaves the object, wherever this build knows its end, but the animations then run "
-          "one after another instead of together, which changes the timing. ")
+_SPLIT = ("To read it here, say which comes first: put them in one `P.Sequential(...)` inside the play, in their order "
+          "(`.at(...)` still works in it), or start the later one `.at(first.end)`; or play them in separate s.play "
+          "calls, which run one after another and so changes the timing. ")
 
 
 class _Unknown:
@@ -495,9 +488,12 @@ class ScriptState:
         self.pinned.append(real)
 
     # -- a play ------------------------------------------------------------------------
-    def _slots(self, play, leaves) -> None:
-        """Apply ordered structural changes; fall back to possible occupants
-        where determining the order would require solving the timeline.
+    def _introduced(self, item) -> None:
+        self._introductions.extend(getattr(item, "_subjects_given", item.mobjects))
+
+    def _slots(self, leaf, ordered: bool) -> None:
+        """Apply one leaf's structural change; fall back to possible occupants where its
+        place among the changes of the same play is not known (`ordered`).
 
         A replacement may edit one of several lists holding the same member,
         or remove the target from a different list. Never pick a list here.
@@ -511,69 +507,66 @@ class ScriptState:
         from .owners import SequentialSlots
         from .scenelist import ManimRaises, Unmodelled
 
-        for leaf in leaves:
-            item = leaf.item
-            if getattr(item, "introducer", False):
-                self._introductions.extend(getattr(item, "_subjects_given", item.mobjects))
+        item = leaf.item
+        if getattr(item, "introducer", False):
+            self._introduced(item)
         scene = self._scene()
-        if (type(play) is ReplacementTransform and not self._replacements and scene.frame_clock != "manim"
-                and not scene._manim.members):
+        if (type(item) is ReplacementTransform and ordered and not self._replacements
+                and scene.frame_clock != "manim" and not scene._manim.members):
             if self._occupants is None:
                 self._occupants = SequentialSlots(scene._manim, self)
             try:
-                self._occupants.change(play, self._introductions)
+                self._occupants.change(item, self._introductions)
             except (ManimRaises, Unmodelled):
                 pass  # the compile gives the list-order diagnostic
             else:
                 self._introductions.clear()
                 return
 
-        for leaf in leaves:
-            item = leaf.item
-            if isinstance(item, ReplacementTransform):
-                source, target = item.mobject, item.target_mobject
-                self._replacements.setdefault(id(source), []).append(target)
-                mark = _Unknown(item, "can change this collection's slots",
-                                remedy="Read a fresh Group of the intended members instead. ")
-                for h in (source, target):
-                    for ref in h._parents.values():
-                        if (parent := ref()) is not None:
-                            self._mark(parent, mark)
-        if not self._replacements:
+        if isinstance(item, ReplacementTransform):
+            source, target = item.mobject, item.target_mobject
+            self._replacements.setdefault(id(source), []).append(target)
+            mark = _Unknown(item, "can change this collection's slots",
+                            remedy="Read a fresh Group of the intended members instead. ")
+            for h in (source, target):
+                for ref in h._parents.values():
+                    if (parent := ref()) is not None:
+                        self._mark(parent, mark)
+        if not self._replacements or leaf.decision.kind == _NOOP or not can_project_slots(item):
             return
-        for leaf in leaves:
-            item = leaf.item
-            if leaf.decision.kind == _NOOP or not can_project_slots(item):
-                continue
-            seen = set()
-            for subject in _touched(item):
-                pending = list(slot_sources(subject, self._replacements))
-                while pending:
-                    source = pending.pop()
-                    if id(source) in seen:
-                        continue
-                    seen.add(id(source))
-                    for target in self._replacements[id(source)]:
-                        self.mark_unknown(target, item, f"may reach {target!r} through a replaced slot of {subject!r}",
-                                          reads=_PAINT if _paints_only(item) else None,
-                                          remedy="Animate a fresh Group of the intended members instead. ")
-                        if id(target) in self._replacements:
-                            pending.append(target)
-                        pending.extend(slot_sources(target, self._replacements))
+        seen = set()
+        for subject in _touched(item):
+            pending = list(slot_sources(subject, self._replacements))
+            while pending:
+                source = pending.pop()
+                if id(source) in seen:
+                    continue
+                seen.add(id(source))
+                for target in self._replacements[id(source)]:
+                    self.mark_unknown(target, item, f"may reach {target!r} through a replaced slot of {subject!r}",
+                                      reads=_PAINT if _paints_only(item) else None,
+                                      remedy="Animate a fresh Group of the intended members instead. ")
+                    if id(target) in self._replacements:
+                        pending.append(target)
+                    pending.extend(slot_sources(target, self._replacements))
 
     def played(self, item) -> None:
-        """Apply a proved leaf, or a set of proved leaves with disjoint dependencies."""
+        """Take one play: each of its animations at the end it has alone, in the order the
+        script puts them. Two that write one object with no order between them leave it unknown."""
         self.plays += 1
         self._play = item
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
-        compiled = []
+        acting = []
         for leaf in leaves:
             # Follow the same handles the timeline takes. A replacement
             # target can carry an updater even when only the source moves.
             reach = self._include(leaf.item._handles())
             if reach is None:
-                compiled.append(leaf)
+                if not _bystander(leaf.item):
+                    acting.append(leaf)
+                elif getattr(leaf.item, "introducer", False):
+                    self._introduced(leaf.item)
                 continue
             # The build compiles the TeX; until then nothing says which glyphs the part has.
             mark = _Unknown(leaf.item, "moves a part of an external equation that is not compiled yet",
@@ -581,13 +574,6 @@ class ScriptState:
             for h in reach:
                 for real in (h, *_owners_above(h)):
                     self._mark(real, mark)
-        if leaves and not compiled:
-            self._answers.clear()
-            return
-        leaves = compiled
-        self._slots(item, leaves)
-        why = None
-        acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
         # Record the actual source family before a parallel play can
         # conservatively mark *everyone's* endpoint pose unknown.
         from palladion.mobject.membership import reachable
@@ -599,131 +585,165 @@ class ScriptState:
                 for h in reachable([leaf.item.mobject]):
                     self.replaced.setdefault(id(h), mark)
                     self.pinned.append(h)
-        if len(acting) > 1:
-            why = self._apart(acting)
-            if why is not None and not self._common_start(item, acting):
-                self._several(acting, *why)
-                return
+        acting, tangled = self._in_order(item, acting)
         # A control read in a lowered expression is live, not necessarily
         # captured at this leaf's start. Use its held literal only if the
         # entire play leaves it alone (irrespective of argument order).
         writing = set()
         if self.controls and len(acting) > 1:
-            from palladion.mobject.membership import reachable
-
             writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
-        pending = []
+        if tangled and self._common_start(item, acting) and self._from_one_start(acting, writing):
+            self._answers.clear()
+            return
+        filled = self._filled()
         for leaf in acting:
-            if self._settle(leaf):
-                try:
-                    cut = self._prepare(leaf, writing)
-                    if cut is not None:
-                        pending.append(cut)
-                except _ShadowUnavailable as e:
-                    self.mark_unknown(leaf.decision.subject, leaf.item,
-                                      f"has no independent snapshot at the script's line ({e})")
-        if why is not None:
-            # A shared carrier need not be a shared write. Only publish
-            # if *all* the edits were lowered and the channels are disjoint.
-            keys = [(id(h) if style else id(h.node), prop) for cut in pending for h, prop, _, style in cut.writes]
-            if len(pending) != len(acting) or len(keys) != len(set(keys)):
-                self._several(acting, *why)
-                return
-        for cut in pending:
-            cut.publish()
+            tangle = tangled.get(id(leaf))
+            if self._filled() != filled and leaf.written is not None:  # an earlier leaf filled a slot
+                leaf = self._leaf(leaf.written, leaf.end, leaf.place)
+            self._slots(leaf, tangle is None)
+            if tangle is not None:
+                self._tangle(leaf, *tangle)
+            elif self._settle(leaf):
+                cut = self._prepared(leaf, writing)
+                if cut is not None:
+                    cut.publish()
         self._answers.clear()
+
+    def _filled(self) -> int:
+        return 0 if self._occupants is None else len(self._occupants.owners.edges)
+
+    def _prepared(self, leaf, writing):
+        try:
+            return self._prepare(leaf, writing)
+        except _ShadowUnavailable as e:
+            self.mark_unknown(leaf.decision.subject, leaf.item,
+                              f"has no independent snapshot at the script's line ({e})")
+        return None
+
+    def _from_one_start(self, leaves, writing) -> bool:
+        """Edits of one object that start together, taken where each was lowered and no two
+        write one channel. A shared carrier need not be a shared write."""
+        cuts = []
+        for leaf in leaves:
+            if self._marked(leaf.decision.subject, whole=False):
+                return False
+            cuts.append(self._prepared(leaf, writing))
+        writes = [(id(h) if style else id(h.node), prop) for cut in cuts if cut for h, prop, _, style in cut.writes]
+        if None in cuts or len(writes) != len(set(writes)):
+            return False
+        for leaf, cut in zip(leaves, cuts):
+            self._slots(leaf, True)
+            cut.publish()
+        return True
 
     def _common_start(self, play, leaves):
         """Direct, unanchored positive-length edits capture the same start.
         An instant, wrapper or operand can require the solve's ordering."""
         from .animation import Parallel
 
-        return (self._scene().frame_clock != "manim" and type(play) is Parallel and len(leaves) == len(play.items)
-                and all(leaf.decision.kind == _EDIT and not leaf.decision.operands and leaf.item is member
-                        and member._at is None and member._until is None and member.length[1] > 0
-                        for leaf, member in zip(leaves, play.items, strict=True)))
+        return (self._scene().frame_clock != "manim" and type(play) is Parallel
+                and all(leaf.decision.kind == _EDIT and not leaf.decision.operands and leaf.place._at is None
+                        and leaf.place._until is None and leaf.item.length[1] > 0 and leaf.written is leaf.place
+                        and any(leaf.place is member for member in play.items) for leaf in leaves))
 
-    def _apart(self, leaves: list) -> tuple[str, str] | None:
-        """Why a play of several animations is not answered leaf by leaf, with a remedy of its
-        own (or ""), or None where its
-        animations stand apart (C3's ruling of 2026-12-17, option 1): each is on the list of
-        those proved beside others (`_beside`, by class identity) and at an end the proved list
-        knows (a noop or an edit; a TransformFromCopy's partial end, its target's points refused),
-        no edit reads another object, and no two touch a shared object: neither one's family
-        (as identities, at the play's line; a TransformFromCopy's source with its target) meets
-        the other's or an owner above it. Manim then begins and finishes each on objects no other one writes or
-        reads, so each ends as it would alone (play_ends_manim.json["apart_moves"],
-        ["apart_fade_ins"], ["apart_reveals"], ["apart_indications"], ["apart_turns_and_paint"],
-        ["apart_fade_out_grow"], ["apart_succession"], ["apart_flash_fade_out"],
-        ["apart_owner_edit_after"], ["apart_constant_point"], ["apart_move_along_path"], ["siblings_in_one_owner"],
-        ["tfc_beside_fade_in"], ["tfc_beside_write"]): each leaf
-        is then carried out as alone, so what it leaves visible (a fade's clean-up, a flash's
-        remover) is its own end's. A point read at the script's line (`move_to(c.get_center())`)
-        is a constant, not an operand; a mobject argument is one. Two siblings share only an
-        owner above both, whose reads span ends each proved. Refused cases: "together_operand", "together_nested",
-        "together_mobject_operand", "together_off_list", "together_unknown_end",
-        "tfc_source_faded_in", "tfc_source_written" and the other plays of several."""
+    def _uses(self, leaf, given: dict) -> _Uses:
+        """What `leaf` writes and reads. An object that takes a member's slot in this play
+        (`given`) is written with what holds that member."""
         from palladion.mobject.membership import reachable
-
-        from palladion.animation.movement import MoveAlongPath
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.transform import ReplacementTransform
 
-        beside = _beside()
-        seen: list[tuple[str, set, set]] = []
+        item, d = leaf.item, leaf.decision
+        touched, read = _touched(item), []
+        if type(item) in (ReplacementTransform, FadeTransform, FadeTransformPieces):
+            touched.append(item.target_mobject)
+        elif type(item) is TransformFromCopy:
+            read = [item.mobject]
+        elif d.kind == _EDIT:
+            read = d.operands
+        elif d.kind == _UNKNOWN:
+            read = item._handles()
+        writes, stack = set(), reachable(touched)
+        while stack:
+            h = stack.pop()
+            if id(h) not in writes:
+                writes.add(id(h))
+                stack.extend(reachable(given.get(id(h), ())))
+        return _Uses(writes, {id(x) for h in touched for x in _owners_above(h)},
+                     {id(x) for x in _contributors(reachable(read))} - writes)
+
+    def _in_order(self, play, leaves: list) -> tuple[list, dict]:
+        """`leaves` with each after what it follows in time, and those that share an object
+        with another and have no order against it: `{id(leaf): (the other, why, a remedy)}`."""
+        if len(leaves) < 2:
+            return leaves, {}
+        from palladion.mobject.membership import reachable
+        from palladion.morph.transform import ReplacementTransform
+
+        from .order import Order
+
+        given: dict[int, list] = {}
         for leaf in leaves:
-            item, d = leaf.item, leaf.decision
-            name = _written(item)
-            copies = type(item) is TransformFromCopy  # its target's points stay refused (a partial end)
-            along = type(item) is MoveAlongPath  # its path is read at its finish: counted with its mover
-            if type(item) in (ReplacementTransform, FadeTransform, FadeTransformPieces):
-                return (f"the {name} is a replacement beside other animations (it leaves its source wearing another "
-                        "object's state, whose end this build follows only where it plays alone)", "")
-            if type(item) not in beside and not along:
-                return f"the {name} is not among the animations whose end this build knows beside others", ""
-            if d.kind not in (_NOOP, _EDIT) and not (copies and d.kind == _PARTIAL):
-                return (f"the {name} {d.why}" if d.why else f"the {name}'s end is not known here"), ""
-            if d.kind == _EDIT and d.operands and not along:
-                return (f"the {name} is given an object, {d.operands[0]!r}, whose state it reads when the play builds "
-                        "its target, while another animation of the same play may change that object (an animation "
-                        "with an object operand)", _CONSTANT)
-            try:
-                touched = _touched(item) + ([item.mobject] if copies else []) + ([item.path] if along else [])
-                family = {id(x) for x in reachable(touched)}
-            except ValueError:
-                return f"the {name}'s objects are not known here", ""
-            above = {id(x) for h in touched for x in _owners_above(h)}
-            for other, fam, own in seen:
-                if family & fam or family & own or fam & above:
-                    return f"the {name} and the {other} touch a shared object", ""
-            seen.append((name, family, above))
-        return None
+            if isinstance(leaf.item, ReplacementTransform):
+                given.setdefault(id(leaf.item.mobject), []).append(leaf.item.target_mobject)
+        try:
+            uses = [self._uses(leaf, given) for leaf in leaves]
+        except ValueError:  # a family that cannot be walked: what is written is not known
+            return leaves, {id(leaf): (leaves[i - 1], "the objects of one of them are not known", "")
+                            for i, leaf in enumerate(leaves)}
+        writers: dict[int, list] = {}
+        for i, u in enumerate(uses):
+            for k in u.writes:
+                writers.setdefault(k, []).append(i)
+        order = Order(play, self._scene().core)
+        after: list[set] = [set() for _ in leaves]  # the leaves each one follows
+        tangled: dict = {}
+        for i, (x, ux) in enumerate(zip(leaves, uses)):
+            for j in sorted({j for k in ux.writes | ux.above | ux.reads for j in writers.get(k, ()) if j != i}):
+                y, uy = leaves[j], uses[j]
+                if order.before(x.place, y.place):
+                    after[j].add(i)
+                elif order.before(y.place, x.place):
+                    after[i].add(j)
+                elif ux.both_write(uy):
+                    tangled.setdefault(id(x), (y, "both change one object and nothing says which comes first", ""))
+                else:
+                    read = next(h for h in (*x.decision.operands, *x.item._handles())
+                                if any(id(m) in uy.writes for m in _contributors(reachable([h]))))
+                    tangled.setdefault(id(x), (y, f"it is given an object, {read!r}, whose state it reads while the "
+                                                  "other changes it", _CONSTANT))
+        out, left = [], list(range(len(leaves)))
+        while left:  # as listed, but each after what it follows
+            waiting = set(left)
+            k = next((k for k in left if not after[k] & waiting), left[0])
+            left.remove(k)
+            out.append(leaves[k])
+        return out, tangled
 
-    def _several(self, leaves: list, reason: str, remedy: str = "") -> None:
-        """A play of several animations that do not stand apart (`_apart`, `reason`): every
-        object they touch is unknown, but where every animation touching it writes paint alone
-        (`_paints_only`), whose geometry stays known. What Manim leaves there depends on the
-        order each one begins and finishes in over the objects they share (a fade copies what an
-        earlier animation left at its begin, the last `.animate` chain listed overwrites the
-        others), which this build does not follow at the script's line."""
-        names = [_written(leaf.item) for leaf in leaves]
-        for i, leaf in enumerate(leaves):
-            others = names[:i] + names[i + 1:]
-            beside = (f"the {others[0]}" if len(others) == 1 else f"{len(others)} other animations "
-                      f"({', '.join(sorted(set(others)))})")
-            why = (f"plays beside {beside} in one play, where {reason}; this build answers a read after a play of "
-                   "several animations only where each is one whose end it knows beside others and none touches an "
-                   "object another writes or reads (what Manim leaves on shared objects depends on the order the "
-                   "animations begin and finish in)")
-            d = leaf.decision
-            paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
-            for h in _touched(leaf.item):
-                self.mark_unknown(h, leaf.item, why, reads=_PAINT if paint else None, remedy=_SPLIT + remedy)
+    def _tangle(self, leaf, other, why: str, remedy: str) -> None:
+        """A leaf that shares an object with `other` and no order: what it writes is unknown,
+        but for the geometry of an object only painted."""
+        what = _written(other.item)
+        d = leaf.decision
+        paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
+        said = (f"plays beside the {what} at {_where(getattr(other.item, 'site', None))} in one play, where {why}")
+        for h in _touched(leaf.item):
+            self.mark_unknown(h, leaf.item, said, reads=_PAINT if paint else None, remedy=_SPLIT + remedy)
 
-    def _leaves(self, item, out: list, *, end) -> None:
+    def _leaf(self, item, end, place) -> _Leaf:
+        """`item` on what now stands in its groups' slots, and what it does there."""
+        now = item
+        if self._occupants is not None:
+            from .lens import at_script_cut
+
+            now = at_script_cut(item, self._occupants)
+        return _Leaf(now, self._decide(now, end), place, item, end)
+
+    def _leaves(self, item, out: list, *, end, place=None) -> None:
         """`item`'s leaves in Manim's order, each with its decision. `end`: the progress a
-        `ChangeSpeed` holding the leaf leaves it at (its own rate function remapped)."""
+        `ChangeSpeed` holding the leaf leaves it at (its own rate function remapped).
+        `place`: the group or wrapper whose clock `item` is on, where it has none of its own."""
         from palladion.animation import updaters as _updaters
         from palladion.animation.indication import (Circumscribe, Flash, ShowPassingFlashWithThinningStrokeWidth)
         from palladion.animation.specialized import Broadcast
@@ -731,26 +751,30 @@ class ScriptState:
         from palladion.mobject.animate import AnimationBuilder
 
         from .animation import Parallel, Sequential
-        from .composition import AnimationGroup
+        from .composition import AnimationGroup, Succession
+
+        here = item if place is None else place
 
         if isinstance(item, (Sequential, Parallel)):
             for it in item.items:
                 self._leaves(it, out, end=None)
             return
         if isinstance(item, (Flash, Circumscribe, Broadcast, ShowPassingFlashWithThinningStrokeWidth)):
-            out.append(_Leaf(item, self._decide(item, end)))
+            out.append(_Leaf(item, self._decide(item, end), here))
             return
         if isinstance(item, AnimationGroup):
             # Manim's group begins every member at its own begin (a Succession each when it
             # is reached) and finishes each at its own end, whatever the group's rate
             # function (`AnimationGroup.finish`): play_ends_manim.json["group_there_and_back"].
+            own = place is None and (isinstance(item, Succession) or
+                                     item.lag_ratio >= 1 and self._scene().frame_clock != "manim")
             for a in item.animations:
-                self._leaves(a, out, end=None)
+                self._leaves(a, out, end=None, place=None if own else here)
             return
         if isinstance(item, ChangeSpeed):
             held = item.anim
             if isinstance(held, AnimationGroup):  # its members finish at their own ends ("speed_group")
-                self._leaves(held, out, end=None)
+                self._leaves(held, out, end=None, place=here)
                 return
             # Manim's ChangeSpeed gives the held animation its own rate function remapped
             # (`set_rate_func`), which `finish` reads at 1: `numpy.piecewise(rate_func(t), ...)`
@@ -767,26 +791,26 @@ class ScriptState:
                 given = f" with lag_ratio={lag!r}" if type(held) is AnimationBuilder else ""
                 out.append(_Leaf(held, _Decision.unknown(
                     f"is held by a ChangeSpeed, and the end of a {type(held).__name__} held so{given} is not proved "
-                    "here")))
+                    "here"), here))
                 return
             from palladion import rate as _rate
 
             if item.rate_func is _rate.linear:
-                self._leaves(held, out, end=1.0)
+                self._leaves(held, out, end=1.0, place=here)
                 return
             try:
                 r = _number(item._stand_in_rate(item.rate_func)(1.0))
             except Exception:  # noqa: BLE001 - a rate that cannot be read here: not known
                 r = None
             if r is None:
-                out.append(_Leaf(held, _Decision.unknown(_NO_NUMBER)))
+                out.append(_Leaf(held, _Decision.unknown(_NO_NUMBER), here))
                 return
             if _snap(r) != 0.0:
                 out.append(_Leaf(held, _Decision.unknown(
                     "is held by a ChangeSpeed whose remapped rate ends short of 0, where the release's end is not "
-                    "proved here (its remap keeps the type of the rate's value, and an int 1 there ends it at 0)")))
+                    "proved here (its remap keeps the type of the rate's value, and an int 1 there ends it at 0)"), here))
                 return
-            self._leaves(held, out, end=0.0)
+            self._leaves(held, out, end=0.0, place=here)
             return
         if isinstance(item, _updaters._UpdaterItem):
             if isinstance(item, _updaters._AddUpdater):
@@ -796,11 +820,7 @@ class ScriptState:
                     self.updated.setdefault(id(real), self.plays)
                     self.pinned.append(real)
             return
-        if self._occupants is not None:
-            from .lens import at_script_cut
-
-            item = at_script_cut(item, self._occupants)
-        out.append(_Leaf(item, self._decide(item, end)))
+        out.append(self._leaf(item, end, here))
 
     def _decide(self, item, end) -> "_Decision":
         """The proved list, for the leaf of a play of one animation. Each entry is a class

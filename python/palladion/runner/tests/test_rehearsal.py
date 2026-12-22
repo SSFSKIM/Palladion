@@ -138,3 +138,34 @@ def test_the_same_script_rehearses_from_its_command_line(tmp_path, runtime):  # 
     assert (tmp_path / "scene.rehearsal.out" / "scene.pldn").exists()
     assert not (tmp_path / "scene.out" / "scene.pldn").exists()
     assert report(tmp_path / "scene.rehearsal.out")["rehearsal"][0]["words"] == "estimated"
+
+
+READ_AFTER = SCRIPT.replace("P.run(s)", "") .replace("s.timeline =", "s.timeline = None\ns.play(") \
+    .replace('n.cue("diagonal"))))', 'n.cue("diagonal")))))\ns.play(square.animate(rate_func=lambda t: t / 2).shift(P.UP))'
+                                     "\nsquare.get_center()\n")
+IN_CONSTRUCT = """
+import palladion as P
+
+class Lesson(P.Scene):
+    def construct(self):
+        voice = self.narrate("narr/area", "Draw one square.", provider="elevenlabs",
+                             model="eleven_multilingual_v2", voice="JBFqnCBsd6RMkjVDRZzb")
+        square = P.Square()
+        self.play(voice, square.animate(rate_func=lambda t: t / 2).shift(P.UP))
+        square.get_center()
+
+P.run(Lesson(fps=30))
+"""
+
+
+@pytest.mark.parametrize("text", [READ_AFTER, IN_CONSTRUCT], ids=["module", "construct"])
+def test_an_error_in_a_rehearsal_does_not_ask_for_the_speech(tmp_path, text):
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    script.write_text(text)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (
+        ROOT / "python", ROOT / "python/palladion_materializer/src"))),
+           "PALLADION_BLOB_ROOT": str(tmp_path / "blobs")}
+    done = subprocess.run([sys.executable, str(script), "--rehearse"], env=env, capture_output=True, text=True)
+    assert done.returncode == runner.EXIT_ERROR and "PLAY_READ_UNKNOWN" in done.stderr, done.stderr
+    assert "speech not bound" not in done.stderr and "rehearsal: silence stands in" in done.stderr, done.stderr

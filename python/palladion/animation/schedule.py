@@ -155,7 +155,7 @@ START, END = _Pt(None, "start"), _Pt(None, "end")
 
 
 class _Clock:
-    """The timeline's points as the tree orders them (`compiler.before`), for one compile."""
+    """The timeline's points as the tree orders them (`Compiler._before`), for one compile."""
 
     def __init__(self, compiler):
         from palladion.timeline.animation import played
@@ -420,7 +420,7 @@ class _Clock:
         A, B = a.item, b.item
         if A is B:
             return a.which == "start"
-        if self.c.before(A, B):
+        if self.c._before(A, B):
             return True
         if self.within(A, B):
             return b.which == "end"
