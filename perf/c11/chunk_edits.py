@@ -11,6 +11,7 @@ from . import native_panel, suite
 from .evidence import require
 
 TOOL = suite.BIN/"pld-chunk-ranges"
+SCENE = suite.BIN/"pld-scene"
 HOLD = 10  # frames: the length one of the owner's real chapter repairs added
 
 
@@ -67,9 +68,21 @@ def _beats(package):
     return sorted({f for s in spans for f in (s.Start(), s.End())})
 
 
+def shown(package, frames, jobs=1):
+    """What every frame shows, as chunks.cpp's describe_frames: its description's digest. A stretch to a process."""
+    edges = sorted({frames*i//(4*jobs) for i in range(4*jobs + 1)})
+    def stretch(at):
+        out = subprocess.run([SCENE, "keys", package, "--frames", f"{at[0]}:{at[1]}"], capture_output=True, text=True, check=True).stdout
+        return [line.split()[:2] for line in out.splitlines()]
+    with ThreadPoolExecutor(jobs) as pool:
+        rows = [r for part in pool.map(stretch, zip(edges, edges[1:])) for r in part]
+    require([r[0] for r in rows] == [str(i) for i in range(frames)] and all(len(r[1]) == 64 for r in rows), "a frame has no digest")
+    return [r[1] for r in rows]
+
+
 def _video(shot, script, out, env):
     info, keys = suite._build(shot, script, out, env)
-    return dict(keys=keys, beats=_beats(out/"scene.pldn"), fps=shot["fps"], package=info["package_hash"])
+    return dict(keys=shown(out/"scene.pldn", len(keys)), beats=_beats(out/"scene.pldn"), fps=shot["fps"], package=info["package_hash"])
 
 
 def _library(name):

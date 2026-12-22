@@ -236,7 +236,7 @@ def hold(longer=10, jobs=8, clock="scene"):
     for more in (0, longer):
         with Built(SHOTS, alone=False, longer=more, clock=clock) as built:
             spans = list(built.spans())
-            videos.append(dict(keys=keys(built.film, sum(n for *_, n in spans), jobs), beats=chunk_edits._beats(built.film), fps=FPS))
+            videos.append(dict(keys=chunk_edits.shown(built.film, sum(n for *_, n in spans), jobs), beats=chunk_edits._beats(built.film), fps=FPS))
     before, after = videos
     old = set(before["keys"])
     return dict({rule.__name__: chunk_edits.cost(before, after, rule) for rule in (chunk_edits.shipped, chunk_edits.fixed)},
