@@ -121,7 +121,7 @@ impl Writer<'_> {
         let node = &doc.nodes[id];
         // Nothing passes a mask of no size.
         let mask = match &node.mask {
-            Some(u) => match doc.mask_chain(u, id) {
+            Some(u) => match doc.masks(u, id) {
                 Some(chain) => Some(chain),
                 None => return,
             },
@@ -144,8 +144,10 @@ impl Writer<'_> {
             self.attr("filter", asked.join(" "));
         }
         if let Some(u) = &node.clip {
-            let chain = doc.clip_chain(u, id);
-            self.refer("clip-path", Def::Clip(chain));
+            let clips = doc.clips(u, id);
+            if !clips.is_empty() {
+                self.refer("clip-path", Def::Clip(clips));
+            }
         }
         if let Some(chain) = mask {
             self.refer("mask", Def::Mask(chain));
@@ -365,40 +367,26 @@ impl Writer<'_> {
         let _ = writeln!(self.out, "</{tag}>");
     }
 
-    /// SVG takes no group inside a clip, so each outline stands by itself, with the clips of the groups
-    /// around it.
+    /// SVG takes no group inside a clip, so each outline stands by itself.
     fn clip_parts(&mut self, clip: NodeId) {
         let doc = self.doc;
-        type Chain = Vec<(NodeId, Affine)>;
-        let children = |id: NodeId, map: Affine, chain: &Chain| {
-            doc.nodes[id].children.iter().rev().map(|&c| (c, map, chain.clone())).collect::<Vec<_>>()
-        };
-        let mut stack: Vec<(NodeId, Affine, Chain)> = children(clip, Affine::IDENTITY, &Vec::new());
-        while let Some((id, map, mut chain)) = stack.pop() {
-            let node = &doc.nodes[id];
-            let map = map * node.place;
-            if let Some(u) = &node.clip {
-                chain.extend(doc.clip_chain(u, id).into_iter().map(|(n, m)| (n, map * m)));
-            }
-            let Kind::Path(p) = &node.kind else {
-                stack.extend(children(id, map, &chain));
-                continue;
-            };
-            if !p.visible || map.determinant() == 0.0 {
+        for part in doc.clip_parts(clip) {
+            let Kind::Path(p) = &doc.nodes[part.node].kind else { continue };
+            if part.place.determinant() == 0.0 {
                 continue;
             }
             self.out.push_str("<path");
             self.attr("d", p.outline.to_svg());
-            self.matrix("transform", map);
+            self.matrix("transform", part.place);
             if p.fill.as_ref().is_some_and(|f| f.even_odd) {
                 self.attr("clip-rule", "evenodd");
             }
             if !p.antialias {
                 self.attr("shape-rendering", "crispEdges");
             }
-            if !chain.is_empty() {
-                let back = map.inverse();
-                self.refer("clip-path", Def::Clip(chain.iter().map(|&(n, m)| (n, back * m)).collect()));
+            if !part.clips.is_empty() {
+                let back = part.place.inverse();
+                self.refer("clip-path", Def::Clip(part.clips.iter().map(|&(n, m)| (n, back * m)).collect()));
             }
             self.out.push_str("/>\n");
         }

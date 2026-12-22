@@ -128,7 +128,8 @@ fn parse<'input>(
     let mut links = HashMap::new();
     for node in doc.descendants() {
         if let Some(id) = node.attribute::<&str>(AId::Id) {
-            links.insert(id.to_string(), node.id);
+            // An id on two elements means the first, as it does for `use` above and in browsers.
+            links.entry(id.to_string()).or_insert(node.id);
         }
     }
     doc.links = links;

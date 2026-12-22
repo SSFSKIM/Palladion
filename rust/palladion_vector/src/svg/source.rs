@@ -111,7 +111,8 @@ struct Account<'a, 'input> {
     lines: Vec<usize>,
     /// Elements some reference names.
     referred: HashSet<&'a str>,
-    ids: HashSet<&'a str>,
+    /// The kind of element each id names.
+    ids: HashMap<&'a str, &'a str>,
     sheets: Vec<simplecss::StyleSheet<'a>>,
     reports: Reports,
 }
@@ -242,11 +243,12 @@ pub(super) fn account<'a>(
         xml,
         lines: line_starts(xml.input_text()),
         referred: HashSet::new(),
-        ids: xml.descendants().filter_map(|n| n.attribute("id")).collect(),
+        ids: HashMap::new(),
         sheets: styles.iter().map(|(_, text)| simplecss::StyleSheet::parse(text)).collect(),
         reports,
     };
     account.collect_references(styles);
+    account.collect_ids();
     for (start, text) in styles {
         account.sheet(*start, text);
     }
@@ -266,6 +268,19 @@ pub(super) fn account<'a>(
 impl<'a, 'input> Account<'a, 'input> {
     fn line(&self, node: Node) -> u32 {
         line_at(&self.lines, node.range().start)
+    }
+
+    /// An id on two elements means the first.
+    fn collect_ids(&mut self) {
+        for n in self.xml.descendants().filter(is_svg) {
+            let Some(id) = n.attribute("id") else { continue };
+            if !self.ids.contains_key(id) {
+                self.ids.insert(id, n.tag_name().name());
+            } else if self.referred.contains(id) {
+                let line = self.line(n);
+                self.reports.add("SVG_ID_REPEATED", "id", format!("#{}", shorten(id)), line);
+            }
+        }
     }
 
     fn collect_references(&mut self, styles: &'a [(usize, String)]) {
@@ -504,8 +519,21 @@ impl<'a, 'input> Account<'a, 'input> {
     }
 
     fn reference(&mut self, name: &str, target: &str, line: u32) {
+        let fits = |kind: &str| match name {
+            "clip-path" => kind == "clipPath",
+            "mask" | "filter" => kind == name,
+            "fill" | "stroke" => matches!(kind, "linearGradient" | "radialGradient" | "pattern"),
+            "href" => true,
+            _ => kind == "marker",
+        };
         match target.strip_prefix('#') {
-            Some(id) if self.ids.contains(id) => {}
+            Some(id) if self.ids.contains_key(id) => {
+                let kind = self.ids[id];
+                if !fits(kind) {
+                    let text = format!("#{} is a <{kind}>", shorten(id));
+                    self.reports.add("SVG_REFERENCE_MISSING", name, text, line);
+                }
+            }
             Some(id) => self.reports.add("SVG_REFERENCE_MISSING", name, format!("#{}", shorten(id)), line),
             None if target.starts_with("data:") => {}
             None if target.is_empty() => self.reports.add("SVG_REFERENCE_MISSING", name, "an empty address", line),

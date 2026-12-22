@@ -57,6 +57,12 @@ pub(super) fn sweep(mut doc: Document) -> Document {
     for node in &mut nodes {
         references(node, &mut |r| *r = place[*r]);
     }
+    // Children come after what holds them.
+    let mut blends = vec![false; nodes.len()];
+    for id in (0..nodes.len()).rev() {
+        blends[id] = nodes[id].children.iter().any(|&c| blends[c] || nodes[c].blend != Blend::Normal);
+        nodes[id].isolate |= blends[id] && nodes[id].clip.is_some() && !matches!(nodes[id].kind, Kind::Clip);
+    }
     let mut definitions: Vec<NodeId> = doc.definitions.iter().map(|&d| place[d]).filter(|&d| d != usize::MAX).collect();
     definitions.sort_unstable();
     Document { size: doc.size, nodes, root: place[doc.root], definitions }

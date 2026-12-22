@@ -65,7 +65,7 @@ pub struct Cache<'a> {
 
 impl<'a> Cache<'a> {
     const MAX_DEPTH: u32 = 1024;
-    const MAX_CONVERTED: u32 = 4_000_000;
+    const MAX_CONVERTED: u32 = 1_000_000;
 
     /// Converts something that can contain or use others of its kind. Definitions that each use the next
     /// twice double the work at every step, and a chain of them is as deep as it is long, so both are

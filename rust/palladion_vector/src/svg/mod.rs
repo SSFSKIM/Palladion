@@ -4,6 +4,7 @@
 //! `usvg` reads the file (`vendor/usvg/PATCHES.md` says what is added to it); `import.rs` builds the document
 //! from its tree; `source.rs` holds the file to account. Nothing outside the file is read: an address of
 //! another file or a site is reported.
+mod clip;
 pub mod document;
 mod import;
 mod print;
@@ -14,6 +15,7 @@ mod write;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+pub use clip::{ClipPart, Clips};
 pub use document::*;
 use usvg::fontdb;
 

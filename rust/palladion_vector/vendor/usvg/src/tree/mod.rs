@@ -1820,7 +1820,7 @@ impl Tree {
     }
 
     pub(crate) fn collect_paint_servers(&mut self) {
-        loop_over_paint_servers(&self.root, &mut |paint| match paint {
+        loop_over_paint_servers(&self.root, &mut Seen::default(), &mut |paint| match paint {
             Paint::Color(_) => {}
             Paint::LinearGradient(lg) => {
                 if !self
@@ -1891,7 +1891,18 @@ fn has_text_nodes(root: &Group) -> bool {
     false
 }
 
-fn loop_over_paint_servers(parent: &Group, f: &mut dyn FnMut(&Paint)) {
+/// Roots a walk has been in. Definitions share others, and a walk through every path to one would double
+/// with each step of a chain where each uses the next twice.
+#[derive(Default)]
+struct Seen(std::collections::HashSet<*const Group>);
+
+impl Seen {
+    fn first(&mut self, root: &Group) -> bool {
+        self.0.insert(root)
+    }
+}
+
+fn loop_over_paint_servers(parent: &Group, seen: &mut Seen, f: &mut dyn FnMut(&Paint)) {
     fn push(paint: Option<&Paint>, f: &mut dyn FnMut(&Paint)) {
         if let Some(paint) = paint {
             f(paint);
@@ -1900,7 +1911,7 @@ fn loop_over_paint_servers(parent: &Group, f: &mut dyn FnMut(&Paint)) {
 
     for node in &parent.children {
         match node {
-            Node::Group(group) => loop_over_paint_servers(group, f),
+            Node::Group(group) => loop_over_paint_servers(group, seen, f),
             Node::Path(path) => {
                 push(path.fill.as_ref().map(|f| &f.paint), f);
                 push(path.stroke.as_ref().map(|f| &f.paint), f);
@@ -1910,12 +1921,20 @@ fn loop_over_paint_servers(parent: &Group, f: &mut dyn FnMut(&Paint)) {
             Node::Text(_) => {}
         }
 
-        node.subroots(|subroot| loop_over_paint_servers(subroot, f));
+        node.subroots(|subroot| {
+            if seen.first(subroot) {
+                loop_over_paint_servers(subroot, seen, f);
+            }
+        });
     }
 }
 
 impl Group {
     pub(crate) fn collect_clip_paths(&self, clip_paths: &mut Vec<Arc<ClipPath>>) {
+        self.collect_clip_paths_in(clip_paths, &mut Seen::default());
+    }
+
+    fn collect_clip_paths_in(&self, clip_paths: &mut Vec<Arc<ClipPath>>, seen: &mut Seen) {
         for node in self.children() {
             if let Node::Group(g) = node {
                 if let Some(clip) = &g.clip_path {
@@ -1931,15 +1950,23 @@ impl Group {
                 }
             }
 
-            node.subroots(|subroot| subroot.collect_clip_paths(clip_paths));
+            node.subroots(|subroot| {
+                if seen.first(subroot) {
+                    subroot.collect_clip_paths_in(clip_paths, seen);
+                }
+            });
 
             if let Node::Group(g) = node {
-                g.collect_clip_paths(clip_paths);
+                g.collect_clip_paths_in(clip_paths, seen);
             }
         }
     }
 
     pub(crate) fn collect_masks(&self, masks: &mut Vec<Arc<Mask>>) {
+        self.collect_masks_in(masks, &mut Seen::default());
+    }
+
+    fn collect_masks_in(&self, masks: &mut Vec<Arc<Mask>>, seen: &mut Seen) {
         for node in self.children() {
             if let Node::Group(g) = node {
                 if let Some(mask) = &g.mask {
@@ -1955,15 +1982,23 @@ impl Group {
                 }
             }
 
-            node.subroots(|subroot| subroot.collect_masks(masks));
+            node.subroots(|subroot| {
+                if seen.first(subroot) {
+                    subroot.collect_masks_in(masks, seen);
+                }
+            });
 
             if let Node::Group(g) = node {
-                g.collect_masks(masks);
+                g.collect_masks_in(masks, seen);
             }
         }
     }
 
     pub(crate) fn collect_filters(&self, filters: &mut Vec<Arc<filter::Filter>>) {
+        self.collect_filters_in(filters, &mut Seen::default());
+    }
+
+    fn collect_filters_in(&self, filters: &mut Vec<Arc<filter::Filter>>, seen: &mut Seen) {
         for node in self.children() {
             if let Node::Group(g) = node {
                 for filter in g.filters() {
@@ -1973,10 +2008,14 @@ impl Group {
                 }
             }
 
-            node.subroots(|subroot| subroot.collect_filters(filters));
+            node.subroots(|subroot| {
+                if seen.first(subroot) {
+                    subroot.collect_filters_in(filters, seen);
+                }
+            });
 
             if let Node::Group(g) = node {
-                g.collect_filters(filters);
+                g.collect_filters_in(filters, seen);
             }
         }
     }

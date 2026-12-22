@@ -1,0 +1,328 @@
+//! What the import promises: names on the right nodes, definitions shared and edited in one place, and a
+//! report of everything left behind.
+use kurbo::{Affine, Point, Rect, Shape as _};
+use palladion_vector::svg::{Document, Ends, Fonts, Import, Kind, NodeId, Paint, Ramp, Unit, Use, import};
+
+const HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+ xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="100" height="100">"#;
+
+fn read(body: &str) -> Import {
+    import(format!("{HEAD}{body}</svg>").as_bytes(), &Fonts::new([])).unwrap()
+}
+
+fn node(doc: &Document, id: &str) -> NodeId {
+    doc.find(id).unwrap_or_else(|| panic!("no node {id}"))
+}
+
+fn fill(doc: &Document, id: &str) -> Use {
+    match &doc.nodes[node(doc, id)].kind {
+        Kind::Path(p) => match p.fill.as_ref().unwrap().paint {
+            Paint::Server(u) => u,
+            c => panic!("{id} has {c:?}"),
+        },
+        k => panic!("{id} is {k:?}"),
+    }
+}
+
+/// A linear gradient as its user sees it.
+fn look(doc: &Document, id: &str) -> (Point, Point, Ramp) {
+    let u = fill(doc, id);
+    let Kind::Gradient(g) = &doc.nodes[u.node].kind else { panic!() };
+    let Ends::Linear(a, b) = g.ends else { panic!() };
+    let map = doc.gradient_map(&u, node(doc, id)).unwrap();
+    (map * a, map * b, doc.ramp(u.node))
+}
+
+fn reports(i: &Import) -> Vec<String> {
+    i.reports.iter().map(|r| format!("{} {}: {} {:?}", r.code, r.name, r.text, r.lines)).collect()
+}
+
+const GRADIENTS: &str = r##"
+<linearGradient id="a"><stop id="s" offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>
+<linearGradient id="b" xlink:href="#a" x1="0" y1="0" x2="0" y2="50" gradientUnits="userSpaceOnUse"/>
+<linearGradient id="one"><stop id="only" offset="0.5" stop-color="#0f0" stop-opacity="0.5"/></linearGradient>
+<linearGradient id="other"><stop offset="0" stop-color="#111"/><stop offset="1" stop-color="#222"/></linearGradient>
+<rect id="wide" width="80" height="10" fill="url(#a)"/>
+<rect id="tall" x="10" y="20" width="10" height="40" fill="url(#a)"/>
+<rect id="through" width="10" height="10" fill="url(#b)"/>
+<rect id="single" width="10" height="10" fill="url(#one)" fill-opacity="0.5"/>
+<rect id="apart" width="10" height="10" fill="url(#other)"/>"##;
+
+#[test]
+fn a_definition_is_one_node_for_all_its_users() {
+    let i = read(GRADIENTS);
+    let doc = &i.document;
+    assert_eq!(fill(doc, "wide"), fill(doc, "tall"));
+    assert_eq!(fill(doc, "wide").unit, Unit::Box);
+    let id = |n: NodeId| doc.nodes[n].source.as_ref().unwrap().id.clone().unwrap();
+    assert_eq!(id(fill(doc, "wide").node), "a");
+    assert_eq!(id(fill(doc, "through").node), "b");
+    let (a, b, _) = look(doc, "wide");
+    assert_eq!((a, b), (Point::new(0.0, 0.0), Point::new(80.0, 0.0)));
+    let (a, b, _) = look(doc, "tall");
+    assert_eq!((a, b), (Point::new(10.0, 20.0), Point::new(20.0, 20.0)));
+    assert!(i.reports.is_empty(), "{:?}", i.reports);
+}
+
+#[test]
+fn a_moved_stop_reaches_its_users_and_no_others() {
+    let before = read(GRADIENTS).document;
+    let named = |doc: &Document, id: &str| {
+        (0..doc.nodes.len())
+            .find(|&n| doc.nodes[n].source.as_ref().and_then(|s| s.id.as_deref()) == Some(id))
+            .unwrap()
+    };
+    let mut doc = before.clone();
+    let s = named(&doc, "s");
+    let Kind::Stop(stop) = &mut doc.nodes[s].kind else { panic!() };
+    stop.offset = 0.25;
+    for id in ["wide", "tall", "through"] {
+        assert_eq!(look(&doc, id).2[0].offset, 0.25, "{id}");
+        assert_eq!((look(&doc, id).0, look(&doc, id).1), (look(&before, id).0, look(&before, id).1));
+    }
+    for id in ["single", "apart"] {
+        assert_eq!(look(&doc, id), look(&before, id));
+    }
+
+    // One stop paints as a color, and is still a stop: a second one makes a gradient of it.
+    let mut doc = before.clone();
+    let only = named(&doc, "only");
+    let Kind::Stop(stop) = &mut doc.nodes[only].kind else { panic!() };
+    assert_eq!((stop.offset, stop.opacity), (0.5, 0.5));
+    stop.color.r = 9;
+    assert_eq!(look(&doc, "single").2[0].color.r, 9);
+    let Kind::Path(p) = &doc.nodes[node(&doc, "single")].kind else { panic!() };
+    assert_eq!(p.fill.as_ref().unwrap().opacity, 0.5);
+    assert_eq!(look(&doc, "wide"), look(&before, "wide"));
+}
+
+#[test]
+fn a_resized_user_changes_its_own_mapping_only() {
+    let before = read(GRADIENTS).document;
+    let mut doc = before.clone();
+    let wide = node(&doc, "wide");
+    let Kind::Path(p) = &mut doc.nodes[wide].kind else { panic!() };
+    p.outline = Rect::new(0.0, 0.0, 40.0, 10.0).to_path(0.1);
+    assert_eq!(look(&doc, "wide").1, Point::new(40.0, 0.0));
+    assert_eq!(look(&doc, "tall"), look(&before, "tall"));
+}
+
+#[test]
+fn nodes_carry_the_names_of_their_elements() {
+    let doc = read(
+        r##"
+<g id="body" class="one two" inkscape:groupmode="layer" inkscape:label="Body">
+  <g id="arm" transform="translate(5 0)"><path id="hand" class="skin" d="M0 0H10V10Z" transform="scale(2)" opacity="0.5"/></g>
+  <use id="copy" xlink:href="#arm" x="20"/>
+  <g data-name="Left leg"><rect width="5" height="5"/></g>
+</g>"##,
+    )
+    .document;
+    let source = |n: NodeId| doc.nodes[n].source.clone().unwrap();
+    let body = source(node(&doc, "body"));
+    assert_eq!((body.classes, body.label, body.layer), (vec!["one".into(), "two".into()], Some("Body".into()), true));
+    // An element's transform and opacity stand on its own node, not on one around it.
+    let hand = &doc.nodes[node(&doc, "hand")];
+    assert!(matches!(hand.kind, Kind::Path(_)));
+    assert_eq!((hand.place, hand.opacity, hand.source.as_ref().unwrap().line), (Affine::scale(2.0), 0.5, 4));
+    // The copy has the same names below its own.
+    let under: Vec<_> = doc
+        .descendants(node(&doc, "copy"))
+        .into_iter()
+        .filter_map(|n| doc.nodes[n].source.as_ref()?.id.clone())
+        .collect();
+    assert_eq!(under, ["copy", "arm", "hand"]);
+    let labels = doc.nodes.iter().filter_map(|n| n.source.as_ref()?.label.clone()).collect::<Vec<_>>();
+    assert_eq!(labels, ["Body", "Left leg"]);
+}
+
+#[test]
+fn clips_masks_and_patterns_keep_both_mappings() {
+    let doc = read(
+        r##"
+<clipPath id="c" clipPathUnits="objectBoundingBox" transform="translate(1 0)"><circle r=".5" transform="translate(.5 .5)"/></clipPath>
+<mask id="m" maskContentUnits="objectBoundingBox" mask-type="alpha"><rect width="1" height="1"/></mask>
+<pattern id="p" width="0.5" height="4" patternUnits="userSpaceOnUse" viewBox="0 0 1 1" patternTransform="scale(3)"><rect width="1" height="1"/></pattern>
+<g id="g" clip-path="url(#c)"><rect id="r" x="10" y="10" width="20" height="40" fill="url(#p)" mask="url(#m)"/></g>"##,
+    )
+    .document;
+    let g = node(&doc, "g");
+    let u = doc.nodes[g].clip.unwrap();
+    assert_eq!((u.unit, u.place), (Unit::Box, Affine::translate((1.0, 0.0))));
+    let region = doc.clip_region(&doc.clips(&u, g)).unwrap().unwrap();
+    let b = region.path.bounding_box();
+    assert!((b.x0 - 11.0).abs() < 1e-3 && (b.y1 - 50.0).abs() < 1e-3, "{b}");
+    let r = node(&doc, "r");
+    let u = doc.nodes[r].mask.unwrap();
+    assert_eq!((u.unit, u.content), (Unit::Box, Unit::Box));
+    let [(_, region, content)] = doc.masks(&u, r).unwrap()[..] else { panic!() };
+    assert_eq!(region, Rect::new(8.0, 6.0, 32.0, 54.0));
+    assert_eq!(content, Affine::new([20.0, 0.0, 0.0, 40.0, 10.0, 10.0]));
+    let (tile, place, content) = doc.pattern_in(&fill(&doc, "r"), r).unwrap();
+    assert_eq!((tile, place), (Rect::new(0.0, 0.0, 0.5, 4.0), Affine::scale(3.0)));
+    assert_eq!(content, Affine::new([0.5, 0.0, 0.0, 0.5, 0.0, 1.75]));
+}
+
+#[test]
+fn a_clip_of_clips_is_one_region() {
+    let doc = read(
+        r##"
+<clipPath id="outer"><rect x="0" width="30" height="10"/></clipPath>
+<clipPath id="half"><rect x="0" width="10" height="5"/></clipPath>
+<clipPath id="c" clip-path="url(#outer)"><rect x="0" width="10" height="10" clip-path="url(#half)"/><rect x="20" width="20" height="10"/></clipPath>
+<rect id="r" width="100" height="100" clip-path="url(#c)"/>"##,
+    )
+    .document;
+    let r = node(&doc, "r");
+    let clips = doc.clips(&doc.nodes[r].clip.unwrap(), r);
+    assert_eq!(clips.len(), 2);
+    let region = doc.clip_region(&clips).unwrap().unwrap();
+    // 10 by 5, and 10 by 10 of the second rectangle.
+    assert!((region.path.area() - 150.0).abs() < 1e-6, "{}", region.path.area());
+}
+
+#[test]
+fn a_clip_isolates_what_blends_in_it() {
+    let doc = read(
+        r##"<clipPath id="c"><rect width="9" height="9"/></clipPath>
+<g id="blends" clip-path="url(#c)"><g><rect width="9" height="9" style="mix-blend-mode:screen"/></g></g>
+<g id="plain" clip-path="url(#c)"><rect width="9" height="9"/></g>"##,
+    )
+    .document;
+    assert_eq!(["blends", "plain"].map(|id| doc.nodes[node(&doc, id)].isolate), [true, false]);
+}
+
+#[test]
+fn a_filter_is_a_record_with_its_users_lengths() {
+    use palladion_vector::svg::filter::Primitive;
+    let doc = read(
+        r##"
+<filter id="f" primitiveUnits="objectBoundingBox"><feGaussianBlur stdDeviation="0.1 0.2"/><feOffset dx="0.5"/></filter>
+<rect id="r" x="10" width="20" height="10" filter="url(#f) blur(3px)"/>"##,
+    )
+    .document;
+    let r = node(&doc, "r");
+    let filters: Vec<_> = doc.nodes[r].filters.iter().map(|u| doc.filter_in(u, r).unwrap()).collect();
+    assert_eq!(filters.len(), 2);
+    assert_eq!(filters[0].region, Rect::new(8.0, -1.0, 32.0, 11.0));
+    let Primitive::GaussianBlur(b) = &filters[0].primitives[0].primitive else { panic!() };
+    assert_eq!((b.std_dev_x, b.std_dev_y), (2.0, 2.0));
+    let Primitive::Offset(o) = &filters[0].primitives[1].primitive else { panic!() };
+    assert_eq!((o.dx, o.dy), (10.0, 0.0));
+    let Primitive::GaussianBlur(b) = &filters[1].primitives[0].primitive else { panic!() };
+    assert_eq!(b.std_dev_x, 3.0);
+}
+
+#[test]
+fn what_is_left_behind_is_reported() {
+    let i = read(
+        r##"
+<style>.a { fill: red; wibble: 3 } .b:hover { fill: blue } @media print { .a { fill: blue } }</style>
+<rect id="r" class="a" width="10" height="10" stroke="red" stroke-width="wide" d3="4"/>
+<rect width="10" height="10" fill="url(#gone)" clip-path="url(#r)" filter="url(other.svg#f)"/>
+<image width="10" height="10" xlink:href="photo.png"/>
+<foreignObject width="10" height="10"/>
+<animate attributeName="x"/>
+<g display="none"><blink/></g>
+<defs><blink/></defs>
+<g style="fill:red;3: 4;stroke:blue"><rect width="10" height="10" fill="nocolor"/></g>
+<g id="r"/>"##,
+    );
+    let expected = [
+        "SVG_ID_REPEATED id: #r [12]",
+        "SVG_NOT_DRAWN image: an image that is not in the file, or in no known format [6]",
+        "SVG_REFERENCE_EXTERNAL filter: other.svg#f [5]",
+        "SVG_REFERENCE_EXTERNAL href: photo.png [6]",
+        "SVG_REFERENCE_MISSING clip-path: #r is a <rect> [5]",
+        "SVG_REFERENCE_MISSING fill: #gone [5]",
+        "SVG_UNSUPPORTED @media: @media print [3]",
+        "SVG_UNSUPPORTED animate: an element [8]",
+        "SVG_UNSUPPORTED d3: 4 [4]",
+        "SVG_UNSUPPORTED foreignObject: an element [7]",
+        "SVG_UNSUPPORTED wibble: 3 [4]",
+        "SVG_VALUE_INVALID fill: nocolor [11]",
+        "SVG_VALUE_INVALID filter: url(other.svg#f) (expected '#' not 'o' at position 5) [5]",
+        "SVG_VALUE_INVALID stroke-width: wide [4]",
+        "SVG_VALUE_INVALID style: not read from 3: 4;stroke:blue [11]",
+    ];
+    assert_eq!(reports(&i), expected);
+}
+
+#[test]
+fn what_is_no_svg_is_an_error() {
+    let fonts = Fonts::new([]);
+    for text in [
+        "",
+        "hello",
+        "<svg",
+        "<html/>",
+        "<svg xmlns='http://www.w3.org/2000/svg' width='0' height='3'/>",
+        "\u{1f}\u{8b}",
+    ] {
+        assert!(import(text.as_bytes(), &fonts).is_err(), "{text:?}");
+    }
+    assert!(import(&[0x1f, 0x8b, 8, 0, 0], &fonts).is_err());
+    assert!(import(&[0xff, 0xfe, 0x3c], &fonts).is_err());
+}
+
+#[test]
+fn a_file_of_deep_or_doubling_references_is_bounded() {
+    let fonts = Fonts::new([]);
+    let start = std::time::Instant::now();
+    let read = |body: String| import(format!("{HEAD}{body}</svg>").as_bytes(), &fonts);
+    // Each level uses the one below it twice.
+    let mut body = String::from(r##"<g id="g0"><path d="M0 0H1V1Z"/></g>"##);
+    for i in 1..60 {
+        body += &format!(r##"<g id="g{i}"><use xlink:href="#g{0}"/><use xlink:href="#g{0}"/></g>"##, i - 1);
+    }
+    assert!(read(body).is_err());
+    // Definitions that each use the next one twice.
+    for (tag, name) in [("pattern", "fill"), ("mask", "mask"), ("clipPath", "clip-path"), ("marker", "marker-start")] {
+        let shape = |i: usize| format!(r##"<path d="M0 0H1V1Z" {name}="url(#p{i})"/>"##);
+        let body: String = (0..60)
+            .map(|i| format!(r#"<{tag} id="p{i}" width="1" height="1">{0}{0}</{tag}>"#, shape(i + 1)))
+            .collect();
+        let _ = read(body + &shape(0));
+    }
+    let _ = read("<g>".repeat(100_000) + &"</g>".repeat(100_000));
+    // A mask that uses itself.
+    let cycle = r##"<mask id="m"><rect width="1" height="1" mask="url(#m)"/></mask><rect width="9" height="9" mask="url(#m)"/>"##;
+    let i = read(cycle.into()).unwrap();
+    assert!(i.reports.iter().any(|r| r.code == "SVG_NOT_DRAWN"), "{:?}", i.reports);
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+/// The document written back as SVG says the same as the file: importing that gives the same outlines, in
+/// the same places, with the same paints.
+#[test]
+fn written_back_it_reads_the_same() {
+    let files = [
+        GRADIENTS.to_string(),
+        r##"<symbol id="s" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="none" stroke="red" stroke-dasharray="1 2"/></symbol>
+<use xlink:href="#s" width="50" height="50"/><rect transform="rotate(30)" width="9" height="4" style="paint-order:stroke" stroke="blue"/>"##
+            .to_string(),
+    ];
+    for body in files {
+        let doc = read(&body).document;
+        let again = import(doc.to_svg().as_bytes(), &Fonts::new([])).unwrap().document;
+        assert_eq!(drawn(&doc), drawn(&again));
+    }
+}
+
+fn drawn(doc: &Document) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![(doc.root, Affine::IDENTITY)];
+    while let Some((id, place)) = stack.pop() {
+        let node = &doc.nodes[id];
+        let place = place * node.place;
+        if let Kind::Path(p) = &node.kind {
+            let paint = match &p.fill.as_ref().map(|f| f.paint) {
+                Some(Paint::Server(u)) => format!("{:?} {:?}", doc.gradient_map(u, id), doc.ramp(u.node)),
+                other => format!("{other:?}"),
+            };
+            out.push(format!("{} {place:?} {paint} {:?}", p.outline.to_svg(), p.stroke));
+        }
+        stack.extend(node.children.iter().rev().map(|&c| (c, place)));
+    }
+    out
+}

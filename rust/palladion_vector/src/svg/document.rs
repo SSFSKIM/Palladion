@@ -39,6 +39,9 @@ pub struct Node {
     pub mask: Option<Use>,
     pub opacity: f64,
     pub blend: Blend,
+    /// What blends inside it sees nothing outside it. Filters, a mask and an opacity mean that by
+    /// themselves; in SVG a clip does too, so the import sets this on a clipped node that something in it
+    /// blends.
     pub isolate: bool,
 }
 
@@ -293,21 +296,9 @@ impl Document {
         Some((tile, u.place * p.transform, content))
     }
 
-    /// The clips a use brings, all of which apply: the one it names, that one's own, and so on, each with
-    /// the map from its space to the user's. Empty where a box has no extent: nothing is left to clip.
-    pub fn clip_chain(&self, u: &Use, user: NodeId) -> Vec<(NodeId, Affine)> {
-        let mut chain = Vec::new();
-        let mut next = Some(u);
-        while let Some(u) = next {
-            chain.extend(self.box_map(u.unit, u.frame, user).map(|b| (u.node, u.place * b)));
-            next = self.nodes[u.node].clip.as_ref();
-        }
-        chain
-    }
-
-    /// The masks a use brings, as [`Document::clip_chain`]: each with its region in the user's space and the
-    /// map of its content. `None` where one lets nothing through.
-    pub fn mask_chain(&self, u: &Use, user: NodeId) -> Option<Vec<(NodeId, Rect, Affine)>> {
+    /// The masks a use brings, as [`Document::clips`]: each with its region in the user's space and the map of
+    /// its content. `None` where one lets nothing through.
+    pub fn masks(&self, u: &Use, user: NodeId) -> Option<Vec<(NodeId, Rect, Affine)>> {
         let mut chain = Vec::new();
         let mut next = Some(u);
         while let Some(u) = next {
