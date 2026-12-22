@@ -467,10 +467,9 @@ private:
         }
         uint64_t next;
         {
+            // The frames before a failed one may still come out after it failed: they are written. No frame is after a
+            // lost one, so none completes a part in its place.
             std::lock_guard lock(m_);
-            // Once the stream has failed nothing more is written or counted: the output is the frames before it, and a
-            // frame that came in place of a lost one never completes a part.
-            if (!error_.empty()) return;
             next = stats_.frames;
         }
         if (frame != next) {

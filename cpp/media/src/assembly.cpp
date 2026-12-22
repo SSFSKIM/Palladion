@@ -112,20 +112,27 @@ RunResult parametersOf(const std::string& ffprobe, const std::string& file) {
                          "stream=codec_name,width,height,pix_fmt,extradata_hash", "-of", "csv=p=0", "file:" + file});
 }
 
-// The same of an elementary stream, whose parameter sets are its first bytes: no process per chunk. Empty when the
-// file does not open with them.
+// The same of an elementary stream, whose parameter sets come before its first picture: no process per chunk. Only the
+// parameter sets: what an encoder puts beside them (VideoToolbox a supplemental message) may differ from chunk to chunk.
+// Empty when the file does not open with them.
 std::string parameterSetsOf(const std::string& file) {
     std::ifstream in(file, std::ios::binary);
     std::string b(4096, '\0');
     in.read(b.data(), std::streamsize(b.size()));
     b.resize(size_t(in.gcount()));
-    // Up to the start code of the first NAL unit that is not a VPS, SPS or PPS (32 to 34).
     static constexpr char kStart[] = "\0\0\1";
+    std::string sets;
     int seen = 0;
-    for (size_t at = b.find(kStart, 0, 3); at != std::string::npos && at + 3 < b.size(); at = b.find(kStart, at + 3, 3)) {
+    for (size_t at = b.find(kStart, 0, 3); at != std::string::npos && at + 3 < b.size();) {
         const int type = (static_cast<unsigned char>(b[at + 3]) >> 1) & 63;
-        if (type >= 32 && type <= 34) seen |= 1 << (type - 32);
-        else if (type < 32) return seen == 7 ? b.substr(0, at) : std::string();
+        if (type < 32) return seen == 7 ? sets : std::string();  // a picture
+        const size_t next = b.find(kStart, at + 3, 3);
+        if (type <= 34 && next != std::string::npos) {  // a VPS, SPS or PPS
+            seen |= 1 << (type - 32);
+            // A start code may be one zero byte longer: it is the next unit's, not this one's.
+            sets.append(b, at, (b[next - 1] == 0 ? next - 1 : next) - at);
+        }
+        at = next;
     }
     return {};
 }
