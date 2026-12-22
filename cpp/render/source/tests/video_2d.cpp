@@ -69,12 +69,10 @@ class Counted final : public loop::JobSource {
     const auto frame = frames_.extract(pos);
     if (!frame) return;
     const auto& made = frame.mapped()->producers;
-    if (made.overlay) builds_ += made.overlay->counters().strip_builds;
-    if (made.coverage) {  // one entry per distinct step
-      std::set<ir::Hash> steps;
-      for (const auto& step : frame.mapped()->description->overlay)
-        if (step && steps.insert(step->hash).second) builds_ += made.coverage->find(step->hash) != nullptr;
-    }
+    std::set<ir::Hash> steps;  // equal ones are one section
+    for (const auto& step : frame.mapped()->description->overlay)
+      if (step && steps.insert(step->hash).second)
+        builds_ += (made.overlay && made.overlay->find(step->hash)) || (made.coverage && made.coverage->find(step->hash));
   }
   std::uint64_t builds() const { return builds_; }
 

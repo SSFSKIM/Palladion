@@ -169,8 +169,8 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
     EXPECT_FALSE(data.view);
     EXPECT_FALSE(data.coverage);
     ASSERT_TRUE(data.overlay);
-    EXPECT_GE(data.overlay->sections(), 1u);
-    EXPECT_EQ(data.overlay->counters().strip_builds, 0u);
+    ASSERT_EQ(data.overlay->sections(), 1u);
+    EXPECT_FALSE(data.overlay->find(frame->context->description->overlay[0]->hash));
   }
   EXPECT_NE(moving->frameKey, held->frameKey);
   EXPECT_EQ(held->frameKey, again->frameKey);
