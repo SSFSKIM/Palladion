@@ -195,7 +195,7 @@ TEST_F(PackageTest, NeighboursTheSceneCannotProveEqualJoinByTheirKeys) {
     p.camera();
     const auto mesh = p.mesh(0), other = p.mesh(0);
     p.base(other, PropertyId::Translation, constant({0, 2, 0}));
-    const auto at = p.b.constant(6.25 / 30);
+    const auto at = p.b.constant(6.25 * double(p.frame) / double(eval::kFlicksPerSecond));
     p.base(mesh, PropertyId::Translation,
            eval::test::expr({eval::select(eval::lt(p.b.time(), at), p.b.constant(0), p.b.constant(1)).id, p.b.constant(0).id,
                              p.b.constant(0).id}));
