@@ -3,7 +3,8 @@
 # run: binding-time validation, Flicks and the frame grid, the timing solve, track
 # resolution and stateful bakes (FD3, FD4, FD6, FD11); scene evaluation and FrameSnapshot (K1.d).
 pld_library(pld_eval
-  SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/expr_line.cpp src/plot.cpp src/validate.cpp
+  SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/expr_line.cpp
+          src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
           src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp

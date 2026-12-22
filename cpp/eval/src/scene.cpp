@@ -23,6 +23,7 @@
 #include "equal_steps.h"
 #include "node_marks.h"
 #include "polyline.h"
+#include "formulas.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -1907,7 +1908,7 @@ void SceneEvaluator::Impl::base_value(std::uint32_t node, S::PropertyId property
 }
 
 void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::int64_t t,
-                                    const Activation& activation) const {
+                                    const Activation& activation, FormulaTable* formulas) const {
   const EvalStep& step = order[s];
   const std::size_t i = step.node;
   const NodePrep& p = nodes[i];
@@ -1922,7 +1923,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
       if (step.property == S::PropertyId::Geometry) break;  // no value: run_geometry applies its warps
       if (p.track[k] >= 0)
         track_value(*this, tracks[std::size_t(p.track[k])], t, scene, activation, n.properties[k]);
-      else
+      else if (!formulas || !formulas->property(std::uint32_t(s), t, n.properties[k]))
         base_value_of(*this, std::uint32_t(i), step.property, t, n, scene.reads, n.properties[k]);
       // A rotation is a unit quaternion whatever its source (an expression, a
       // spring, an additive clip, an authored value off unit length).
@@ -1948,9 +1949,12 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
     }
-    case EvalStep::Kind::Geometry:
-      run_geometry(scene, std::uint32_t(i), t, activation, true);
+    case EvalStep::Kind::Geometry: {
+      Bounds box;
+      const std::shared_ptr<EvaluatedPath>* points = formulas ? formulas->path(std::uint32_t(s), t, box) : nullptr;
+      run_geometry(scene, std::uint32_t(i), t, activation, true, points, &box);
       break;
+    }
   }
   if (!masked.empty() && masked[i]) {
     // It reaches a Spring or a Morph without its bake (EvaluatorOptions::defer_missing_bakes):
@@ -1969,7 +1973,8 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
 }
 
 void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t,
-                                        const Activation& activation, bool ops) const {
+                                        const Activation& activation, bool ops,
+                                        const std::shared_ptr<EvaluatedPath>* points, const Bounds* box) const {
   const NodePrep& p = nodes[i];
   EvaluatedNode& n = scene.write(i);
   const double seconds = FrameGrid::seconds(t);
@@ -2101,8 +2106,8 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads);
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
-    n.geometry.path = realize_expr_path(p.expr_path, seconds, scene.reads);
-    local_bounds = path_bounds(*n.geometry.path);
+    n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
+    local_bounds = points ? *box : path_bounds(*n.geometry.path);
   } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
     set_trail_geometry(*p.trail, trail_range(*p.trail, t), n.geometry);
   }
