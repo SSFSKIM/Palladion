@@ -764,7 +764,7 @@ JobReply sheet_job(const JobRequest& q) {
     fs::remove(sidecar, ec);
     if (ec) throw JobError("removing the old " + sidecar.string() + ": " + ec.message());
   }
-  write(out, encode_png(sheet, sw, sh, 3));
+  write(out, encode_png(sheet, sw, sh, 3, &delegate.workers()));
   std::string cells_json;
   const auto& grid = pkg->evaluator().grid();
   for (std::uint32_t k = 0; k < cells; ++k) {
@@ -1014,7 +1014,7 @@ JobReply frame_job(const JobRequest& q) {
       const render::frame::CpuFrame& px = f.pixels();
       width = px.width;
       height = px.height;
-      png = encode_png(px.rgba8, px.width, px.height, 4);
+      png = encode_png(px.rgba8, px.width, px.height, 4, &delegate.workers());
       frame_key = f.frame_key;
       render_key = f.render_key;
       source = source_name(f);
