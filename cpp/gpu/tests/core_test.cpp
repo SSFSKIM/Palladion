@@ -2863,6 +2863,57 @@ TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     EXPECT_DEATH(closeWithARecordingAlive(), "closed with 1 recordings still alive");
 }
 
+// One submission on `d`, waited for, whose onComplete callback is `then`: registered before the device can deliver it, so
+// that it runs on the delivering thread. Every handle but the submission's own is gone on return.
+void deliverThen(Device& d, std::function<void()> then) {
+    std::atomic<bool> registered{false};
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(frame, g);
+    r->onSegment([&](SegmentEvent&) {
+        while (!registered) std::this_thread::yield();
+    });
+    Fixture::recordAll(*r, g);
+    const SegmentRef ref{r, 0};
+    const Serial s = d.submit({&ref, 1});
+    d.onComplete(s, [then = std::move(then)](const Completion&) { then(); });
+    registered = true;
+    d.wait(s);
+}
+
+// wait returns once a submission is delivered, and only then does the delivering thread run its onComplete callbacks and
+// let go of the submission, which may hold a recording's last handle. A close waits for that.
+TEST(Submit, ACloseWaitsForTheLastDeliveryToLetGo) {
+    auto d = TraceDevice::running(DeviceClass::VulkanCore);
+    std::atomic<bool> over{false};
+    deliverThen(*d, [&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        over = true;
+    });
+    d.reset();
+    EXPECT_TRUE(over);
+}
+
+// It waits on a thread that is delivering for another device too: only a device's own delivery is never waited for there.
+TEST(Submit, ACloseInAnotherDevicesCallbackWaitsForTheLastDelivery) {
+    auto a = TraceDevice::running(DeviceClass::VulkanCore), b = TraceDevice::running(DeviceClass::VulkanCore);
+    std::atomic<bool> closing{false}, over{false}, waited{false};
+    deliverThen(*b, [&] {
+        while (!closing) std::this_thread::yield();  // under way when the close begins
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        over = true;
+    });
+    deliverThen(*a, [&] {
+        closing = true;
+        b.reset();
+        waited = over.load();
+    });
+    a.reset();
+    EXPECT_TRUE(waited);
+}
+
 // A submission's outcome is the worst of its segments' after their hooks, Failed over Invalidated: here one segment
 // Invalidated (it reads a product whose producer failed) and one rejected in its hook, in either order.
 TEST(Submit, ASubmissionIsFailedWhenAnySegmentFailsAndAnotherIsInvalidated) {

@@ -182,6 +182,36 @@ TEST(CacheJobsGpu, TheFrameJobReportsTheRequestsRenderKeyOnAHitAndAMiss) {
   EXPECT_FALSE(fs::exists(s.daemon.dir / "d.png"));
 }
 
+// An author waits for the picture and not for the cache's entry, so the picture comes first. Shown by asking for it at the
+// path of the directory the entry goes into: written first, it is a file in the entry's way; written second, it finds the
+// directory there and cannot replace it.
+TEST(CacheJobsGpu, TheFrameJobWritesThePictureBeforeTheCachesEntry) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const auto* first = s.frame(0, s.daemon.dir / "0.png");
+  ASSERT_TRUE(first->outcome()->ok()) << diagnostics(first->outcome());
+  ASSERT_EQ(first->source()->str(), "rendered");
+  ASSERT_EQ(s.entries(), 1u);  // committed by the time of the reply
+  fs::path epoch;              // <cache>/frames/<epoch>/<the key's first two digits>/<key>.frame
+  for (const auto& e : fs::recursive_directory_iterator(s.daemon.roots.cache))
+    if (e.is_regular_file()) epoch = e.path().parent_path().parent_path();
+  for (std::int64_t f = 1; f < 8; ++f) {
+    const auto* k = s.keys({f});
+    ASSERT_TRUE(k->outcome()->ok());
+    const fs::path in_the_way = epoch / k->render_keys()->Get(0)->str().substr(0, 2);
+    if (fs::exists(in_the_way)) continue;  // another frame's key begins the same
+    const auto* r = s.frame(f, in_the_way);
+    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->source()->str(), "rendered");
+    EXPECT_TRUE(has_code(r->outcome(), "FRAME_CACHE_WRITE_FAILED")) << diagnostics(r->outcome());
+    const auto* plain = s.frame(f, s.daemon.dir / "plain.png", false);
+    ASSERT_TRUE(plain->outcome()->ok()) << diagnostics(plain->outcome());
+    EXPECT_EQ(bytes_of(in_the_way), bytes_of(s.daemon.dir / "plain.png"));
+    return;
+  }
+  FAIL() << "every frame's key begins as frame 0's";
+}
+
 // Each keys row carries the index its descriptor resolved to and the generated clips whose solved
 // span holds it, for a frame before, at each edge of, inside and after the clip [10, 20); an
 // anchor and the index it reaches have one render key, which the frame job reports too.

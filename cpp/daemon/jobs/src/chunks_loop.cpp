@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <future>
 #include <map>
 #include <mutex>
@@ -55,6 +56,7 @@ struct Drawing {
 
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
+  std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
   std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
@@ -67,8 +69,34 @@ std::string setting(const char* name) {
   return v ? v : "";
 }
 
+// The folder under the first request's cache root for the pipelines of the daemons to come, made here. Every build's are in
+// it, since most of one build's are the last one's too; past the bound all go, and the next daemon compiles once more.
+// They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less.
+std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
+#ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
+  constexpr std::uintmax_t kBound = 32u << 20;  // a preset's are 5 MB, and the driver reads all at a daemon's start
+  if (cache_root.empty()) return {};
+  namespace fs = std::filesystem;
+  const fs::path dir = cache_root / "pipelines";
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  if (ec) return {};
+  std::uintmax_t bytes = 0;
+  std::vector<fs::path> files;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code gone;  // another daemon's, moved to its place meanwhile
+    if (const auto size = it->file_size(gone); !gone) bytes += size, files.push_back(it->path());
+  }
+  if (bytes > kBound)
+    for (const fs::path& f : files) fs::remove(f, ec);
+  return dir.string();
+#else
+  return {};
+#endif
+}
+
 // The daemon's one device on this path. Never destroyed, as gpu()'s is not: the process's end releases it.
-LoopGpu& loop_gpu() {
+LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   static LoopGpu& g = *new LoopGpu;
   if (g.device) return g;
   gpu::DeviceOptions o;
@@ -79,6 +107,7 @@ LoopGpu& loop_gpu() {
 #endif
   // Part of a device's name. For the checks: the CPU's driver is taken only when it is asked for ("llvmpipe").
   o.adapter = setting("PALLADION_GPU_ADAPTER");
+  o.pipelineCache = pipelines_folder(cache_root);
   std::string why;
   std::unique_ptr<gpu::Device> device = gpu::Device::create(o, &why);
   if (!device) throw JobError("the frame loop has no device on this host: " + why);
@@ -89,6 +118,7 @@ LoopGpu& loop_gpu() {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
+  g.kept_in = o.pipelineCache;
   return g;
 }
 
@@ -140,6 +170,8 @@ Drawing::Pipelines warm(LoopGpu& g, Drawing& by, const std::shared_ptr<const gra
       std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
                    seconds_since(start), made->created());
       tell_errors(*g.device, before);
+      if (!g.kept_in.empty() && !g.device->savePipelines())
+        std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
       return made;
     } catch (...) {
       tell_errors(*g.device, before);
@@ -229,7 +261,7 @@ class PartFiles {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), g_(loop_gpu()), by_(drawing_of(g_, overlay_name(a.settings))),
+  explicit LoopChunks(const ChunkAsk& a) : a_(a), g_(loop_gpu(a.q.roots.cache)), by_(drawing_of(g_, overlay_name(a.settings))),
                                        errors_(g_.device->errorCount()) {
     preset_ = preset_on(*by_.plain);
     if (const std::string overlay = overlay_name(a.settings); !overlay.empty() && preset_->group("engine.overlay2d") != overlay)

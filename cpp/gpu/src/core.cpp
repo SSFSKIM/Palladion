@@ -1874,6 +1874,7 @@ public:
     bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total);
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
+    bool savePipelines() override { return backend_->savePipelines(); }
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
@@ -2957,6 +2958,7 @@ public:
     Serial nextSerial_ = 1;
     Serial delivered_ = 0;  // every serial up to it has been delivered
     bool delivering_ = false;
+    std::thread::id deliverer_;  // the thread that delivers, while delivering_
     std::atomic<uint64_t> errors_{0};
     uint64_t memIds_ = 0;
     uint64_t recordingIds_ = 0;
@@ -5668,6 +5670,13 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
 DeviceImpl::~DeviceImpl() {
     std::vector<Upload> queued;
     {
+        // wait returns as soon as its submission is delivered, and the delivering thread lets go of the submission after
+        // that: the last handle of a recording, or of its frame, may still be that thread's. This device's own delivery
+        // alone is not waited for on its own thread; a callback of another device's waits as any thread does.
+        DeviceUniqueLock l(m_);
+        l.waitOn(cv_, [&] { return !delivering_ || deliverer_ == std::this_thread::get_id(); });
+    }
+    {
         DeviceLock l(m_);
         const char* what = nullptr;
         size_t n = 0;
@@ -7579,6 +7588,7 @@ void DeviceImpl::pump() {
     DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
+    deliverer_ = std::this_thread::get_id();
     for (;;) {
         auto it = subs_.find(delivered_ + 1);
         if (it == subs_.end() || !it->second->finished) break;
@@ -7781,6 +7791,7 @@ void DeviceImpl::pump() {
         lastDeliveredAtNs_ = nowNs();
     }
     delivering_ = false;
+    cv_.notify_all();  // a close waits for it
 }
 
 void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {

@@ -230,6 +230,9 @@ requirements and never relaxes a plan.
     their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the
     shard's slice and record it for the check; anything else on their lines runs whole in every
     shard.
+  - `mac-hosted`: GitHub's hosted macOS runner, without the GPU tests, an advisory check no landing
+    waits for (`ci_advisory`). It runs on landing pull requests and on `main`; on any other branch,
+    `gh workflow run mac-hosted --ref <branch>`. It has TeX. A gate run given no `--host` leaves it out.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
     of the mini's quiet file (`~/.local/state/ci-quiet`).

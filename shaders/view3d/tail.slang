@@ -19,6 +19,7 @@ groupshared uint tailKeys[5 * TAIL_LIMIT];
 #endif
 #endif
 #include "tail_order.slang"
+#include "resolve_pixel.slang"
 #include "resolve_store.slang"
 
 [shader("compute")]

@@ -1,10 +1,10 @@
 # The strokes' outlines, for both executors and the checks.
 pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve pld_scene)
-pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp
+pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/rows.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context)
-pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp
+pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp tests/rows_test.cpp
   DEPS pld_coverage2d_frame pld_render_tier0_overlay pld_motion_composite)
 # The node: engine.overlay2d's group coverage2d.
 pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders

@@ -832,6 +832,12 @@ struct StripsVideo {
     }
     uint32_t frames() const { return uint32_t(nv12.size() / kSize); }
 };
+// VideoToolbox's encoder has no strips: asked for them, it says so and encodes whole pictures.
+#ifdef __APPLE__
+constexpr bool kStrips = false;
+#else
+constexpr bool kStrips = true;
+#endif
 struct StripsRun {
     std::string failure;
     uint32_t written = 0;
@@ -852,7 +858,7 @@ StripsRun stripsRun(const StripsVideo& v, const LoopEncoderOptions& o, const std
     EXPECT_EQ(feeder.wokenEarly(), 0u);
     EXPECT_EQ(feeder.errors(), 0u) << "the layer's errors";
     r.stats = feeder.stats();
-    EXPECT_EQ(r.stats.stripsRefused, "");
+    EXPECT_EQ(r.stats.stripsRefused, kStrips || !o.strips ? "" : "VideoToolbox: whole pictures only");
     return r;
 }
 // The luma's and the colours' lowest PSNR in each of the picture's eight strips, for each picture of the file against
@@ -888,6 +894,7 @@ std::vector<std::array<double, 8>> stripsPsnr(const std::string& file, const Str
 
 TEST_F(Encode, TheLoopsSinkEncodesOnlyTheStripsThatChange) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (!kStrips) GTEST_SKIP() << "this encoder has no strips";
     StripsVideo v;
     std::vector<uint32_t> counts;
     const auto add = [&](uint32_t from, uint32_t to, uint32_t times, uint32_t count = 1) {
@@ -947,7 +954,7 @@ TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
     size_t more = 0;
     for (size_t i = 0; i < 20; ++i) {
         const auto &a = off.pictures[i], &b = on.pictures[i];
-        if (i % 12) {
+        if (i % 12 || !kStrips) {
             EXPECT_TRUE(a == b) << "picture " << i;
             continue;
         }
@@ -967,6 +974,10 @@ TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
     EXPECT_EQ(unknown.stats.stripsOpenNs, 0u);
 
     LoopEncoderOptions o = StripsVideo::options(true);
+    if (!kStrips) {
+        EXPECT_EQ(streamSettings(o), streamSettings(StripsVideo::options(false))) << "the bytes are the same";
+        return;
+    }
     EXPECT_NE(streamSettings(o), streamSettings(StripsVideo::options(false)));
     LoopEncoderOptions shorter = o;
     shorter.ring = 16;
