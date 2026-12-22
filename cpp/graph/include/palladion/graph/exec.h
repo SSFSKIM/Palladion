@@ -850,8 +850,9 @@ struct Executable {
   /// between them (a separable pair inside one node, say) keeps that halo inside the node, or does not declare itself
   /// regional.
   bool regional = false;
-  /// Every shader module its passes use; a fused form, and every member of each group it replaces, must carry the
-  /// layer's noContract mark (fusion's fourth condition, checked when the fused form is registered).
+  /// Every shader module its passes use. A fused form's, and those of every member a link may stand for (the one it
+  /// names, or any of the group), must carry the layer's noContract mark (fusion's fourth condition, checked when the
+  /// form is registered), but for one that both run: see FusedForm.
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
   /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). They are made
   /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
@@ -889,11 +890,20 @@ struct ChainLink {
   std::string member = {};
   bool operator==(const ChainLink&) const = default;
 };
+///
+/// Its bits are the chain's because no module on either side contracts (the noContract mark). A module without the mark
+/// is admitted where the form and the member a link names both run it: the same code, compared by its content and never
+/// by its name, from the same entry points. That work is not fused, only its product is read by another kernel, and
+/// what the driver made of it stands. The state around it may differ (a target less), so the form's own byte test
+/// against the chain covers it on each device.
 struct FusedForm {
   std::string id;
   std::vector<ChainLink> chain;  // two or more
   std::vector<gpu::DeviceClass> classes;
   bool ids = false;  // writes the ids port of each link that has one, when it is demanded
+  /// Matches only where the ids of no link are demanded. For a form without `ids` whose first links do much of a frame's
+  /// work: their ids would be made beside it by running that work again (instance.h), where the chain does it once.
+  bool without_ids = false;
   Executable exec;
   /// Nonzero: an ordered reduction, not a chain. Two declarations (producer, consumer);
   /// the port is the consumer's same-frame list. Only this exact arity (>=2) matches.

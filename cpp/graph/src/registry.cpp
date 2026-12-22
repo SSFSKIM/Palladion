@@ -29,6 +29,36 @@ std::optional<std::size_t> stray_pipeline(const Executable& e) {
   return std::nullopt;
 }
 
+/// Whether two modules hold the same code, on both targets, whatever they are called. One with no code is only itself.
+bool same_code(const std::shared_ptr<const gpu::ShaderModule>& a, const std::shared_ptr<const gpu::ShaderModule>& b) {
+  if (a == b) return true;
+  return a && b && !(a->spirv.empty() && a->msl.empty()) && a->spirv == b->spirv && a->msl == b->msl;
+}
+
+/// Whether all that `a` runs of its module `m` runs in `b` too: the same code, from the same entry points.
+bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule>& m, const Executable& b) {
+  if (std::none_of(b.modules.begin(), b.modules.end(), [&](const auto& x) { return same_code(m, x); })) return false;
+  const auto module = [](const auto& p) { return std::visit([](const auto& d) { return d.module; }, p); };
+  const auto entries = [](const auto& p) -> std::pair<std::string, std::string> {
+    if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return {c->entry, {}};
+    const auto& r = std::get<gpu::RenderPipelineDesc>(p);
+    return {r.vertex, r.fragment};
+  };
+  return std::all_of(a.pipelines.begin(), a.pipelines.end(), [&](const auto& p) {
+    return module(p) != m || std::any_of(b.pipelines.begin(), b.pipelines.end(), [&](const auto& q) {
+      return p.index() == q.index() && entries(p) == entries(q) && same_code(m, module(q));
+    });
+  });
+}
+
+/// A module of `e` without the noContract mark that `shared` does not excuse, by name, or "".
+template <class Shared>
+std::string unmarked(const Executable& e, const Shared& shared) {
+  for (const auto& m : e.modules)
+    if (!m || (!m->noContract && !shared(m))) return m ? m->id : std::string("(null)");
+  return {};
+}
+
 const char* class_name(gpu::DeviceClass c) { return gpu::className(c); }
 
 /// The bytes one registered item adds to the registry's content hash.
@@ -168,12 +198,11 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
                                fid + "', which replaces the group, has none: it would count as always fitting");
   for (const auto& [fid, f] : fused_)
     for (const ChainLink& link : f->chain)
-      if (link.kind == i.kind && link.group == i.group_id())
-        for (const auto& m : i.exec.modules)
-          if (!m || !m->noContract)
-            return fail(error, who + " joins group '" + link.group + "', which fused form '" + fid +
-                                   "' replaces, and its module '" + (m ? m->id : std::string("(null)")) +
-                                   "' lacks the noContract mark");
+      if (link.kind == i.kind && link.group == i.group_id() && (link.member.empty() || link.member == i.id))
+        if (const std::string m = unmarked(i.exec, [&](const auto& x) { return !link.member.empty() && runs_too(i.exec, x, f->exec); });
+            !m.empty())
+          return fail(error, who + " joins group '" + link.group + "', which fused form '" + fid +
+                                 "' replaces, and its module '" + m + "' lacks the noContract mark");
   Item item(2);
   item.text(i.kind).text(i.id).text(i.group_id()).u32(std::uint32_t(i.classes.size()));
   for (gpu::DeviceClass c : i.classes) item.u32(std::uint32_t(c));
@@ -267,16 +296,17 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     return fail(error, who + ": a reduction needs a producer, a consumer and at least two steps");
   if (f.classes.empty()) return fail(error, who + " runs on no class");
   if (!f.exec.plan) return fail(error, who + " has no plan fragment");
-  const auto unmarked = [](const Executable& e) -> std::string {
-    for (const auto& m : e.modules)
-      if (!m || !m->noContract) return m ? m->id : std::string("(null)");
-    return {};
+  const auto named_runs = [&](const std::shared_ptr<const gpu::ShaderModule>& m) {
+    return std::any_of(f.chain.begin(), f.chain.end(), [&](const ChainLink& link) {
+      const Implementation* named = link.member.empty() ? nullptr : implementation(link.kind, link.member);
+      return named && runs_too(f.exec, m, named->exec);
+    });
   };
   if (auto k = stray_pipeline(f.exec))
     return fail(error, who + " declares pipeline " + std::to_string(*k) + " from a module that is not one of its modules");
-  if (std::string m = unmarked(f.exec); !m.empty())
-    return fail(error, who + ": its module '" + m + "' lacks the noContract mark, so equal bits with the chain unfused "
-                                 "are not claimed");
+  if (std::string m = unmarked(f.exec, named_runs); !m.empty())
+    return fail(error, who + ": its module '" + m + "' lacks the noContract mark and is not one that a member its links "
+                                 "name runs too, so equal bits with the chain unfused are not claimed");
   for (std::size_t l = 0; l < f.chain.size(); ++l) {
     const ChainLink& link = f.chain[l];
     const NodeKind* k = kind(link.kind);
@@ -305,7 +335,9 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
                              " steps, and kind '" + link.kind + "' has one step always (no list port, no composite "
                              "exposure)");
     for (const Implementation* m : ms)
-      if (std::string u = unmarked(m->exec); !u.empty())
+      if (!link.member.empty() && link.member != m->id) continue;
+      else if (std::string u = unmarked(m->exec, [&](const auto& x) { return !link.member.empty() && runs_too(m->exec, x, f.exec); });
+               !u.empty())
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
     for (const Implementation* m : ms)
@@ -331,6 +363,7 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   // The member a link names, only where it names one, after a word that is neither of those above.
   for (std::size_t l = 0; l < f.chain.size(); ++l)
     if (const std::string& m = f.chain[l].member; !m.empty()) item.u32(~1u).u32(std::uint32_t(l)).text(m);
+  if (f.without_ids) item.u32(~2u);  // only where it is set, a word that is none of those above
   extend(item.b);
   std::string id = f.id;
   fused_.emplace(std::move(id), std::make_shared<const FusedForm>(std::move(f)));

@@ -24,8 +24,9 @@
 // Fusion. The plan holds every match of a fused form where these, the shape's conditions, hold: every product it
 // elides has one read in the graph (through any port), is no root, is reached through no port with an offset (the
 // condition "is read by no other frame" in graph terms), and has a form with a rounding function; tuning `unfused` is
-// off; every module carries the noContract mark (checked by the registry); the resolved group of each link's kind is
-// the one the fused form replaces; and every input port a link needs absent has no product (ChainLink::absent). A match
+// off; no module contracts but one that the chain runs too (FusedForm, checked by the registry); the resolved group of
+// each link's kind is the one the fused form replaces; every input port a link needs absent has no product
+// (ChainLink::absent); and no link's ids are demanded where the form is without them (FusedForm::without_ids). A match
 // whose fragment names no use of a present input from outside its chain is a refusal of the lowering, by name: the form
 // would ignore that input and report nothing. Matches are ordered longest first, then by the lexically first id, then by the chain
 // whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match
