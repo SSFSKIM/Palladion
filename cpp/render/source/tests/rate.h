@@ -98,7 +98,9 @@ class Capture {
       << ",\"package\":" << std::quoted(package) << ",\"adapter\":" << std::quoted(adapter)
       << ",\"slots\":" << slots << ",\"workers\":" << workers << ",\"width\":" << width_
       << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << digest()
-      << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"copy_cpu_ns\":" << copy_ << ",\"gpu_ns\":" << gpuNs
+      << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"copy_cpu_ns\":" << copy_
+      << ",\"began_ns\":" << std::chrono::nanoseconds(start_.time_since_epoch()).count()  // the clock of perf -k mono
+      << ",\"gpu_ns\":" << gpuNs
       << ",\"retries\":" << retries;
     if (ring_) f << ",\"kept\":" << kept_ << ",\"tail\":\"" << tail() << "\",\"sampled\":\"" << sampled_ << '"';
     f << extra << ",\"delivered_ns\":[";
