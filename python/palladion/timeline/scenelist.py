@@ -2617,7 +2617,7 @@ _WINDOW_LEAVES = frozenset({"FadeIn", "FadeOut", "ReplacementTransform", "Transf
                             "FadeTransformPieces", "TransformMatchingShapes", "Indicate", "Wait",
                             "AnimationBuilder", "Create", "Uncreate", "DrawBorderThenFill", "Write",
                             "ShowPassingFlash", "GrowArrow", "GrowFromCenter", "GrowFromEdge", "GrowFromPoint",
-                            "Rotate", "Wiggle", "MoveAlongPath", "ApplyMatrix"})
+                            "GrowBars", "Rotate", "Wiggle", "MoveAlongPath", "ApplyMatrix"})
 # The animation groups it covered, each with its defaults only (lag ratio, a linear rate
 # function, its members' run time, no `group`), over members that are allowed.
 _WINDOW_GROUPS = {"AnimationGroup": 0, "LaggedStart": 0.05, "Succession": 1}
