@@ -308,11 +308,17 @@ struct Engine::AttRt {
   std::set<FrameId> noLoan;  // of those, the ones admitted without a loan
 };
 
+Engine::Over::Over() = default;
+Engine::Over::~Over() = default;
+Engine::Over::Over(Over&&) noexcept = default;
+Engine::Over& Engine::Over::operator=(Over&&) noexcept = default;
+
 // A job let go of (reapJob) leaves its JobRt, empty but for its lock and marks: a late effect can still name it.
 struct Engine::JobRt {
   EngineJob job;
   bool ended = false;  // under eM_: every stream of it has finished
   std::uint32_t describing = 0;  // under eM_: pool tasks inside its source, which it must outlive
+  std::size_t dropping = 0;      // under eM_: of it, what was taken out (Over) and is not destroyed yet
   std::uint32_t firstStream = 0;
   // By the core's stream index and the position: two streams of a job describe the same positions.
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const Described>> described;
@@ -396,7 +402,7 @@ class Engine::Resolver final : public graph::Resolver {
     // does. A destroyed product's charge is back at once, so a round that still finds no room lost it to another thread's
     // ask, and evicts for what is short now.
     for (bool letGo = true;; letGo = false) {
-      std::vector<std::unique_ptr<AttRt>> gone;
+      Over over;
       std::vector<std::shared_ptr<gpu::Product>> evicted;
       std::shared_ptr<gpu::Product> left;  // one held at another layout, left for a new generation
       {
@@ -418,28 +424,23 @@ class Engine::Resolver final : public graph::Resolver {
           }
           const std::uint64_t want = store.used() + charge;
           if (want > limit && !(standing && e_.products_.contains({k, c->second.gen}))) {
-            if (letGo) gone = e_.takeGone();
-            if (gone.empty()) {
+            if (letGo) over = e_.takeOver();
+            if (!over.size()) {
               Room room = e_.makeRoom(want - limit, {a.job, a.stream, a.pos});
               evicted = std::move(room.out);
-              // Nothing to evict, and nothing in flight whose end could change that: a wait here might never end.
-              if (evicted.empty() && !again && !(room.later && e_.inbox_->inFlight()) && e_.keeps(a, k, r, false)) return {};
+              // Nothing to evict, and nothing in flight or being destroyed whose end could change that: a wait here might
+              // never end.
+              const bool later = room.later && (e_.dropping_ || e_.inbox_->inFlight());
+              if (evicted.empty() && !again && !later && e_.keeps(a, k, r, false)) return {};
             }
-            e_.dropping_ += !gone.empty();
           }
         }
-        if (gone.empty() && evicted.empty())
+        if (!over.size() && evicted.empty())
           if (auto answer = ask(r, k, again, left)) return *std::move(answer);
       }
       // Destroyed outside both locks; the ask is then decided afresh. A reader that still holds the one left was woken and
       // lets it go; the wait for room, if any, ends by that return.
-      if (gone.empty()) continue;
-      gone.clear();
-      {
-        std::lock_guard el(e_.eM_);
-        --e_.dropping_;
-      }
-      e_.reapDue();
+      if (over.size()) e_.destroy(std::move(over));
     }
   }
 
@@ -692,8 +693,10 @@ Engine::~Engine() {
   std::map<FrameId, std::shared_ptr<gpu::Frame>> frames;
   decltype(products_) products;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges;
+  std::deque<Over> over;
   {
     std::lock_guard l(eM_);
+    over.swap(over_);  // the pool is joined
     atts.swap(atts_);
     frames.swap(frames_);
     products.swap(products_);
@@ -1173,22 +1176,33 @@ void Engine::dispatch(Effect e) {
 void Engine::poolLoop() {
   for (;;) {
     Effect e;
+    Over over;
     {
       std::unique_lock l(pM_);
       requireNonWorker("pool queue");
       pCv_.wait(l, [&] { return poolStop_ || !poolEmpty(); });
       if (poolStop_) return;
-      std::deque<Effect>& q = pq_[pq_[0].empty() ? 1 : 0];
-      std::size_t i = 0;
-      if (options_.shuffleSeed) {
-        rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
-        i = std::size_t((rng_ >> 33) % q.size());
+      if (pq_[0].empty() && !over_.empty()) {
+        over = std::move(over_.front());
+        over_.pop_front();
+      } else {
+        std::deque<Effect>& q = pq_[pq_[0].empty() ? 1 : 0];
+        std::size_t i = 0;
+        if (options_.shuffleSeed) {
+          rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
+          i = std::size_t((rng_ >> 33) % q.size());
+        }
+        e = std::move(q[i]);
+        q.erase(q.begin() + std::ptrdiff_t(i));
       }
-      e = std::move(q[i]);
-      q.erase(q.begin() + std::ptrdiff_t(i));
       ++poolBusy_;
     }
-    execPool(e);
+    if (over.size()) {
+      PoolTaskScope scope;
+      destroy(std::move(over));
+    } else {
+      execPool(e);
+    }
     std::lock_guard l(pM_);
     --poolBusy_;
   }
@@ -1306,14 +1320,12 @@ std::vector<ir::Hash> sharedKeys(const Described& d, const graph::ResolvedPreset
 // Its cost follows what the engine holds, never what the core remembers: the claims looked at are the held products'.
 void Engine::reclaim() {
   bool ended = false;  // a job the reaper has not let go of
-  std::vector<std::unique_ptr<AttRt>> drop;
-  std::vector<std::shared_ptr<gpu::Product>> dropProducts;
-  std::vector<std::shared_ptr<const Described>> dropDescribed;
+  Over over;
   {
     // Both locks, in the resolver's order: a product enters the store under them, so none here is newer than its claim.
     std::lock_guard cl(coreM_);
     std::lock_guard l(eM_);
-    drop = takeGone();
+    over = takeGone();
     claimsLooked_ = 0;
     for (auto it = products_.begin(); it != products_.end();) {
       const auto& [key, gen] = it->first;
@@ -1325,7 +1337,8 @@ void Engine::reclaim() {
       if (!passed) {
         ++it;
       } else {
-        dropProducts.push_back(std::move(it->second.product));
+        over.products.push_back(std::move(it->second.product));
+        ++dropping_;
         it = products_.erase(it);
       }
     }
@@ -1339,27 +1352,29 @@ void Engine::reclaim() {
         const auto first = j.described.lower_bound({stream, 0}), last = j.described.lower_bound({stream, committed});
         for (auto it = first; it != last; ++it) {
           dropWants(j, {id, stream, it->first.second});
-          dropDescribed.push_back(std::move(it->second));
+          over.described.emplace_back(id, std::move(it->second));
+          ++dropping_, ++j.dropping;
         }
         j.described.erase(first, last);
       }
     }
-    ++dropping_;
   }
-  // Destroyed here, outside the engine's lock, and before the reaper may let go of a job: what an attempt shares with
-  // its job is then destroyed on the reaper's thread, not on this one.
-  drop.clear();
-  dropProducts.clear();
-  dropDescribed.clear();
-  {
-    std::lock_guard l(eM_);
-    --dropping_;
+  if (over.size()) {
+    if (pool_.empty()) {  // a test's engine without threads
+      destroy(std::move(over));
+    } else {
+      {
+        std::lock_guard l(pM_);
+        over_.push_back(std::move(over));
+      }
+      pCv_.notify_one();
+    }
   }
   if (ended) reapDue();
 }
 
-std::vector<std::unique_ptr<Engine::AttRt>> Engine::takeGone() {
-  std::vector<std::unique_ptr<AttRt>> gone;
+Engine::Over Engine::takeGone() {
+  Over over;
   for (auto it = atts_.begin(); it != atts_.end();) {
     const AttemptId id = it->first;
     if (core_.needsInstance(id)) {
@@ -1367,11 +1382,56 @@ std::vector<std::unique_ptr<Engine::AttRt>> Engine::takeGone() {
       continue;
     }
     keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
-    gone.push_back(std::move(it->second));
+    ++dropping_, ++jobs_.at(it->second->job)->dropping;
+    over.attempts.push_back(std::move(it->second));
     it = atts_.erase(it);
     admitLineage_.erase(admitLineage_.lower_bound({id, 0, 0}), admitLineage_.lower_bound({id + 1, 0, 0}));
   }
-  return gone;
+  return over;
+}
+
+Engine::Over Engine::takeOver() {
+  Over over = takeGone();
+  std::lock_guard l(pM_);
+  for (Over& o : over_) {
+    std::ranges::move(o.attempts, std::back_inserter(over.attempts));
+    std::ranges::move(o.products, std::back_inserter(over.products));
+    std::ranges::move(o.described, std::back_inserter(over.described));
+  }
+  over_.clear();
+  return over;
+}
+
+void Engine::destroy(Over over) {
+  const std::size_t n = over.size();
+  std::vector<JobId> jobs;  // one entry a thing that was a job's
+  for (const auto& a : over.attempts) jobs.push_back(a->job);
+  for (const auto& [job, d] : over.described) jobs.push_back(job);
+  over = {};
+  bool ended = false, last = false;
+  {
+    std::lock_guard l(eM_);
+    for (const JobId id : jobs) {
+      JobRt& j = *jobs_.at(id);
+      --j.dropping;
+      ended |= j.ended && !j.dropping;
+    }
+    last = !(dropping_ -= n);
+  }
+  if (last) dropped_.notify_all();
+  if (ended) reapDue();
+}
+
+void Engine::settleOver() {
+  Over over;
+  {
+    std::lock_guard cl(coreM_);
+    std::lock_guard l(eM_);
+    over = takeOver();
+  }
+  if (over.size()) destroy(std::move(over));
+  std::unique_lock l(eM_);
+  dropped_.wait(l, [&] { return !dropping_; });
 }
 
 void Engine::reapDue() {
@@ -1415,7 +1475,7 @@ void Engine::reapJob(JobId job) {
   {
     std::lock_guard jl(j->lock);  // the job's lock before the engine's
     std::lock_guard l(eM_);
-    if (dropping_ || j->describing) return;
+    if (j->dropping || j->describing) return;
     for (const auto& [id, a] : atts_)
       if (a->job == job) return;
     for (const auto& [id, k] : kept_)
@@ -1477,6 +1537,7 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
 
 void Engine::evictProducts() {
   reclaim();  // drop gone instances and passed generations before checking what is still pinned
+  settleOver();
   decltype(products_) retired;
   {
     // Same critical section and order as Resolver::resolve: no new reader can acquire the generation
@@ -1883,7 +1944,9 @@ void Engine::execSched(const Effect& e) {
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
+      // Nothing is in flight. What waits to be destroyed can hold the room somebody waits for, so the answer comes after.
       if (e.flag || e.productPressure) evictProducts();
+      else settleOver();
       r.flag = reclaimFreed(dev_.reclaim());
       // The callback and detach serialize on the same inbox lock. If
       // Room won, it is already queued; otherwise acknowledge the detach
