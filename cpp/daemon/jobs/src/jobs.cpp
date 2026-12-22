@@ -29,6 +29,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "box_filter.h"
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
@@ -618,26 +619,6 @@ JobReply render_job(const JobRequest& q) {
 constexpr std::uint32_t kSheetCells = 1024, kSheetSide = 16384;
 constexpr std::uint64_t kSheetPixels = std::uint64_t(1) << 26;  // 64 Mpx, 192 MiB of RGB
 
-// The cell's pixels: the frame box-filtered down to cw x ch (sRGB-encoded values averaged as
-// they are stored; a review artifact).
-void downscale(const render::frame::CpuFrame& f, std::uint32_t cw, std::uint32_t ch, std::vector<std::uint8_t>& sheet,
-               std::uint32_t sheet_w, std::uint32_t x0, std::uint32_t y0) {
-  for (std::uint32_t y = 0; y < ch; ++y) {
-    const std::uint32_t sy0 = std::uint32_t(std::uint64_t(y) * f.height / ch);
-    const std::uint32_t sy1 = std::max(sy0 + 1, std::uint32_t(std::uint64_t(y + 1) * f.height / ch));
-    for (std::uint32_t x = 0; x < cw; ++x) {
-      const std::uint32_t sx0 = std::uint32_t(std::uint64_t(x) * f.width / cw);
-      const std::uint32_t sx1 = std::max(sx0 + 1, std::uint32_t(std::uint64_t(x + 1) * f.width / cw));
-      std::uint32_t acc[3] = {0, 0, 0}, n = 0;
-      for (std::uint32_t sy = sy0; sy < sy1; ++sy)
-        for (std::uint32_t sx = sx0; sx < sx1; ++sx, ++n)
-          for (int c = 0; c < 3; ++c) acc[c] += f.rgba8[(std::size_t(sy) * f.width + sx) * 4 + c];
-      std::uint8_t* dst = &sheet[(std::size_t(y0 + y) * sheet_w + x0 + x) * 3];
-      for (int c = 0; c < 3; ++c) dst[c] = std::uint8_t((acc[c] + n / 2) / n);
-    }
-  }
-}
-
 JobReply sheet_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
@@ -686,7 +667,9 @@ JobReply sheet_job(const JobRequest& q) {
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       const std::uint32_t col = index % columns, row = index / columns;
-      downscale(f.pixels(), cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)), std::uint32_t(gap + row * (ch + gap)));
+      const render::frame::CpuFrame& p = f.pixels();
+      box_filter(p.rgba8, p.width, p.height, cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)),
+                 std::uint32_t(gap + row * (ch + gap)));
       ++index;
     }, render_options(g, errors, epoch, cache));
   } catch (const render::frame::Refused& e) {
