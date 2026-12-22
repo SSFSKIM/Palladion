@@ -6,6 +6,7 @@
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
 #include "distinct.slang"
+#include "palladion/light32.slang"
 
 // Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
 // / (1 + dot(dw, p)) with dx, dy as x' - x: all zero for one that stands still.
@@ -20,7 +21,8 @@ struct MotionPush {
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
-    DescriptorHandle<WTexture2D<float4>> s;  // not bound with one light (regions/shutter.slang's ONE_LIGHT)
+    DescriptorHandle<WTexture2D<float4>> s;
+    DescriptorHandle<WTexture2D<uint>> light;  // in place of both with one light (regions/shutter.slang's ONE_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
 };
@@ -59,9 +61,11 @@ float2 resolve<let one : bool>(int2 xy) {
         const float4 p = float4(float2(xy) + 0.5, near, 1.0);
         motion = clamp((shift(d.to, p) - shift(d.from, p)) * g.scale, -8192.0, 8192.0);
     }
-    if (one) ow.rgb = s;
-    g.ow.Store(xy, roundHalf4(ow * 0.25));
-    if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
+    if (one) g.light.Store(xy, packLight(s * 0.25, ow.w * 0.25));
+    else {
+        g.ow.Store(xy, roundHalf4(ow * 0.25));
+        g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
+    }
     g.motion.Store(xy, motion);
     g.near.Store(xy, float2(code != 0.0 ? near : -1.0, abs(code)));  // -1: farther than any surface
     return motion;

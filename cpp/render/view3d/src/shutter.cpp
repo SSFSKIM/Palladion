@@ -34,13 +34,13 @@ struct MotionPush {
   U width, height;
   float scale, tolerance;
   Address own;
-  Address color, depth, ow, s, motion, near;
+  Address color, depth, ow, s, light, motion, near;
 };
 static_assert(sizeof(MotionPush) == shaders::push::view_motion::g::size);
 
 // regions/shutter.slang's.
 constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 4, kLists = 2 * 2;  // lists a tile and view: layer, near and far
-constexpr Address kList = 8 + 4 * kMost, kRef = 80;
+constexpr Address kList = 8 + 4 * kMost, kRef = 96;
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
@@ -57,7 +57,7 @@ struct Push {
 static_assert(sizeof(Push) == regions::shaders::push::shutter::g::size && sizeof(Push) <= gpu::kPushBytes);
 struct RefPush {
   Address to = 0, pad = 0;
-  Address ow = 0, s = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, raster = 0;
+  Address ow = 0, s = 0, light = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, raster = 0, unused = 0;
   float at = 0, from = 0, until = 0, none = 0;
 };
 static_assert(sizeof(RefPush) == regions::shaders::push::shutter::ref::size);
@@ -65,9 +65,9 @@ static_assert(sizeof(RefPush) == regions::shaders::push::shutter::ref::size);
 enum Param : U { Background, FrameSize, View, Scene, Steps };
 enum Port : U { Surfaces, Overlay };
 // Each view's own, twice; then one raster for both, and the lookup's.
-enum ViewSlot : U { Uniforms, Records, Motions, Ow, S, Motion, Near, kViewSlots };
+enum ViewSlot : U { Uniforms, Records, Motions, Ow, S, Light, Motion, Near, kViewSlots };
 enum Slot : U { Color = kViews * kViewSlots, Depth, Tables, Values, Refs, Own, Counts, Over, Given, Lists, Kinds, Queue, kSlots,
-                Opened = kSlots, Hidden, UnderOw, UnderS, UnderMotion, UnderNear, kUnderSlots };
+                Opened = kSlots, Hidden, UnderOw, UnderS, UnderLight, UnderMotion, UnderNear, kUnderSlots };
 constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 enum Pass : U { Raster1, Motion1, Raster0, Motion0, Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Sweep, Clear, Again, Distinct, Sort, Shade,
                 // With the layer under the nearest surfaces, over the samples that the still tiles have been copied from.
@@ -178,7 +178,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
   };
   for (U v = 0; v < kViews; ++v)
     f.slots.insert(f.slots.end(), {raster[0], raster[1], {"motions", Bytes, Stream}, texture("ow", gpu::Format::RGBA16Float),
-                                   texture("s", gpu::Format::RGBA16Float), texture("motion", gpu::Format::RG16Float),
+                                   texture("s", gpu::Format::RGBA16Float), texture("light", gpu::Format::R32Uint), texture("motion", gpu::Format::RG16Float),
                                    texture("near", gpu::Format::RG16Float)});
   f.slots.push_back(raster[raster_step::kColor]);
   f.slots.push_back(raster[raster_step::kDepth]);
@@ -187,7 +187,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
                                  {"over"}, {"given"}, {"lists"}, {"kinds"}, {"queue"}});
   if (under)
     f.slots.insert(f.slots.end(), {{"opened"}, {"hidden"}, texture("under.ow", gpu::Format::RGBA16Float),
-                                   texture("under.s", gpu::Format::RGBA16Float), texture("under.motion", gpu::Format::RG16Float),
+                                   texture("under.s", gpu::Format::RGBA16Float), texture("under.light", gpu::Format::R32Uint), texture("under.motion", gpu::Format::RG16Float),
                                    texture("under.near", gpu::Format::RG16Float)});
   const auto fixed = Cost::Fs::fs(8'000'000'000ull);
   // The first view last: its samples stay in the raster for the tiles that are copied.
@@ -200,7 +200,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
     f.passes.push_back(std::move(draw));
     PassTemplate motion{"shutter.motion" + std::to_string(v), gpu::PassKind::Compute, 0, Axis::None,
                         {own(slot(v, Motions), Read, cs), own(Color, Read, cs), own(Depth, Read, cs), own(slot(v, Ow), Write, cs),
-                         own(slot(v, S), Write, cs), own(slot(v, Motion), Write, cs), own(slot(v, Near), Write, cs), own(Own, v ? Write : ReadWrite, cs)}, {}, {}};
+                         own(slot(v, S), Write, cs), own(slot(v, Light), Write, cs), own(slot(v, Motion), Write, cs), own(slot(v, Near), Write, cs), own(Own, v ? Write : ReadWrite, cs)}, {}, {}};
     motion.cost = Cost{fixed, {}, {{"pixels", Cost::Fs::fs(200'000)}}};
     f.passes.push_back(std::move(motion));
   }
@@ -214,7 +214,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
     uses.push_back(own(Values, Read, cs));
     uses.push_back(own(Refs, Read, cs));
     for (U v = 0; views && v < kViews; ++v)
-      for (ViewSlot s : {Ow, S, Motion, Near}) uses.push_back(own(slot(v, s), Read, cs));
+      for (ViewSlot s : {Ow, S, Light, Motion, Near}) uses.push_back(own(slot(v, s), Read, cs));
     return uses;
   };
   using enum gpu::PassKind;
@@ -258,8 +258,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool unde
   draw.name = "shutter.view0.under";
   f.passes.push_back(std::move(draw));
   add("shutter.motion0.under", Compute, {own(slot(0, Motions), Read, cs), own(Color, Read, cs), own(Depth, Read, cs), own(Opened, Read, indirect),
-                                         own(UnderOw, Write, cs), own(UnderS, Write, cs), own(UnderMotion, Write, cs), own(UnderNear, Write, cs)}, 1, 50'000);
-  const std::vector<UseTemplate> layer{own(UnderOw, Read, cs), own(UnderS, Read, cs), own(UnderMotion, Read, cs), own(UnderNear, Read, cs)};
+                                         own(UnderOw, Write, cs), own(UnderS, Write, cs), own(UnderLight, Write, cs), own(UnderMotion, Write, cs), own(UnderNear, Write, cs)}, 1, 50'000);
+  const std::vector<UseTemplate> layer{own(UnderOw, Read, cs), own(UnderS, Read, cs), own(UnderLight, Read, cs), own(UnderMotion, Read, cs), own(UnderNear, Read, cs)};
   add("shutter.views.under", Compute, {own(Refs, ReadWrite, cs)});
   f.passes.back().uses.insert(f.passes.back().uses.end(), layer.begin(), layer.end());
   picture("shutter.hidden", 1, ReadWrite);
@@ -293,12 +293,14 @@ Sizes sizes(const SizeContext& c, bool under) {
   const auto room = target(c.width, c.height, margin);
   s.slots.assign(under ? kUnderSlots : kSlots, 0);
   s.extents.assign(s.slots.size(), {0, 0});
+  const bool one = one_light(c.frame);
   for (U v = 0; v < kViews; ++v) {
     s.slots[slot(v, Uniforms)] = sizeof(StepUniforms);
     s.slots[slot(v, Records)] = std::max<Address>(1, f.producers.view->view3d.record_count) * sizeof(DrawRecord);
     s.slots[slot(v, Motions)] = std::max<Address>(1, f.description->scene3->draws.size()) * sizeof(DrawMotion);
-    for (ViewSlot t : {Ow, S, Motion, Near}) s.extents[slot(v, t)] = {room.width, room.height};
-    if (one_light(c.frame)) s.extents[slot(v, S)] = {1, 1};
+    for (ViewSlot t : {Ow, S, Light, Motion, Near}) s.extents[slot(v, t)] = {room.width, room.height};
+    if (one) s.extents[slot(v, Ow)] = s.extents[slot(v, S)] = {1, 1};
+    else s.extents[slot(v, Light)] = {1, 1};
   }
   s.extents[Color] = s.extents[Depth] = {room.width, room.height};
   s.slots[Tables] = regions::composite_step::table_bytes(f);
@@ -307,8 +309,9 @@ Sizes sizes(const SizeContext& c, bool under) {
   if (under) {
     s.slots[Opened] = 32 + n * 4;
     s.slots[Hidden] = 16 + Address(c.width) * c.height * 4;
-    for (U t : {UnderOw, UnderS, UnderMotion, UnderNear}) s.extents[t] = {room.width, room.height};
-    if (one_light(c.frame)) s.extents[UnderS] = {1, 1};
+    for (U t : {UnderOw, UnderS, UnderLight, UnderMotion, UnderNear}) s.extents[t] = {room.width, room.height};
+    if (one) s.extents[UnderOw] = s.extents[UnderS] = {1, 1};
+    else s.extents[UnderLight] = {1, 1};
   }
   s.slots[Own] = n * kViews * 2 * kList;
   s.slots[Counts] = lists * 4;
@@ -375,14 +378,14 @@ void record(RecordContext& c, bool under) {
     const U v = pass == Motion1;
     const Address own = address(SlotRef::own(Own)) + Address(v) * 2 * tiles(width) * tiles(height) * kList;
     const MotionPush p{address(SlotRef::own(slot(v, Motions))), width, height, part(v, steps).scale, tolerance(c.height), own, handle(Color),
-                       handle(Depth), handle(slot(v, Ow)), one ? 0 : handle(slot(v, S)), handle(slot(v, Motion)), handle(slot(v, Near))};
+                       handle(Depth), handle(slot(v, Ow)), handle(slot(v, S)), handle(slot(v, Light)), handle(slot(v, Motion)), handle(slot(v, Near))};
     e->dispatch(c.pipelines[one ? CsMotionOne : CsMotion], &p, sizeof p, tiles(width), tiles(height));
     e->end();
     return;
   }
   if (pass == MotionUnder) {
     const MotionPush p{address(SlotRef::own(slot(0, Motions))), width, height, part(0, steps).scale, tolerance(c.height), address(SlotRef::own(Opened)) + 32,
-                       handle(Color), handle(Depth), handle(UnderOw), one ? 0 : handle(UnderS), handle(UnderMotion), handle(UnderNear)};
+                       handle(Color), handle(Depth), handle(UnderOw), handle(UnderS), handle(UnderLight), handle(UnderMotion), handle(UnderNear)};
     e->dispatchIndirect(c.pipelines[one ? CsUnderOne : CsUnder], &p, sizeof p, use(SlotRef::own(Opened)), 16);
     e->end();
     return;
@@ -391,7 +394,7 @@ void record(RecordContext& c, bool under) {
     const Part q = part(0, steps);
     RefPush p;
     p.to = address(SlotRef::own(Refs)) + kViews * kRef;
-    p.ow = handle(UnderOw), p.s = handle(UnderS), p.motion = handle(UnderMotion), p.near = handle(UnderNear);
+    p.ow = handle(UnderOw), p.s = handle(UnderS), p.light = handle(UnderLight), p.motion = handle(UnderMotion), p.near = handle(UnderNear);
     p.at = q.at, p.from = q.begin, p.until = q.end;
     e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
     e->end();
@@ -402,7 +405,7 @@ void record(RecordContext& c, bool under) {
       const Part q = part(v, steps);
       RefPush p;
       p.to = address(SlotRef::own(Refs)) + v * kRef;
-      p.ow = handle(slot(v, Ow)), p.s = handle(slot(v, S)), p.motion = handle(slot(v, Motion)), p.near = handle(slot(v, Near));
+      p.ow = handle(slot(v, Ow)), p.s = handle(slot(v, S)), p.light = handle(slot(v, Light)), p.motion = handle(slot(v, Motion)), p.near = handle(slot(v, Near));
       p.raster = handle(Color);
       p.at = q.at, p.from = q.begin, p.until = q.end;
       e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);

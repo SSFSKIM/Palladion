@@ -14,6 +14,7 @@
 //   csStill, csPlain, csGeneral, csGlass   the picture, tone-mapped
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
+#include "../common/palladion/light32.slang"
 #include "distinct.slang"
 
 static const uint kTile = 16u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
@@ -23,6 +24,7 @@ struct ViewRef {
     float4 time;  // at, from, to
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<uint>> light;     // in place of both with ONE_LIGHT
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
     DescriptorHandle<Texture2D<float2>> motion1;  // of the transparent ones
     DescriptorHandle<Texture2D<float2>> near0;    // nearness, kFar where the layer has nothing; and the draw
@@ -60,7 +62,7 @@ struct LookupPush {
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
-struct RefPush { uint4* to; uint2 pad; uint4 a; uint4 b; uint4 c; uint4 d; float4 time; };
+struct RefPush { uint4* to; uint2 pad; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; float4 time; };
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -70,6 +72,7 @@ void csRefs() {
     ref.to[2] = ref.b;
     ref.to[3] = ref.c;
     ref.to[4] = ref.d;
+    ref.to[5] = ref.e;
 }
 
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
@@ -297,6 +300,10 @@ float4 read(DescriptorHandle<Texture2D<float4>> t, Bilinear b) {
     return lerp(lerp(t.Load(int3(b.a, 0)), t.Load(int3(b.b.x, b.a.y, 0)), b.f.x),
                 lerp(t.Load(int3(b.a.x, b.b.y, 0)), t.Load(int3(b.b, 0)), b.f.x), b.f.y);
 }
+float4 read(DescriptorHandle<Texture2D<uint>> t, Bilinear b) {
+    return lerp(lerp(unpackLight(t.Load(int3(b.a, 0))), unpackLight(t.Load(int3(b.b.x, b.a.y, 0))), b.f.x),
+                lerp(unpackLight(t.Load(int3(b.a.x, b.b.y, 0))), unpackLight(t.Load(int3(b.b, 0))), b.f.x), b.f.y);
+}
 float past(ViewRef r, float t) { return (t - r.time.x) / (r.time.z - r.time.y); }
 bool inside(float2 p) { return all(p >= 0.0) && all(p < float2(g.p->size)); }
 
@@ -435,7 +442,8 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                 } else ow.xyz += q[j] * c.xyz;
             }
         } else {
-            ow = r.ow.Load(int3(xy, 0));
+            if (oneLight()) ow = unpackLight(r.light.Load(int3(xy, 0)));
+            else ow = r.ow.Load(int3(xy, 0));
             if (!oneLight()) s = r.s.Load(int3(xy, 0)).xyz;
             apart(ow, s);
         }
@@ -468,7 +476,8 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             const float t = r.time.y + share * (float(i) + 0.5) / float(n);
             if (kind == PLAIN) {
                 const Bilinear p = bilinear(at - past(r, t) * here);
-                a += read(r.ow, p);
+                if (oneLight()) a += read(r.light, p);
+                else a += read(r.ow, p);
                 if (!oneLight()) b += read(r.s, p).xyz;
                 continue;
             }
@@ -483,14 +492,17 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             }
             // A branch for each view: a texture's handle has to be the same for every thread that uses it.
             if (from == k) {
-                c = read(r.ow, p);
+                if (oneLight()) c = read(r.light, p);
+                else c = read(r.ow, p);
                 if (!oneLight()) d = read(r.s, p).xyz;
             } else if (!again || from != 2u) {
-                c = read(other.ow, p);
+                if (oneLight()) c = read(other.light, p);
+                else c = read(other.ow, p);
                 if (!oneLight()) d = read(other.s, p).xyz;
             } else {
                 const ViewRef under = g.views[2];
-                c = read(under.ow, p);
+                if (oneLight()) c = read(under.light, p);
+                else c = read(under.ow, p);
                 if (!oneLight()) d = read(under.s, p).xyz;
             }
             if (kind == GLASS) {
