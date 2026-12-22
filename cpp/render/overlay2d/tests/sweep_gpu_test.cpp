@@ -45,7 +45,7 @@
 #include "calibrate_fit.h"
 #include "calibrate_plan.h"
 #include "check_corpus.h"
-#include "frame_admit.h"  // graph/check: HeldOthers
+#include "frame_admit.h"  // graph/check: HeldOthers, the room-waits line
 #include "harness.h"      // graph/check: timed_waits
 #include "plan_charge.h"
 #include "palladion/graph/check/calibrate.h"
@@ -512,7 +512,10 @@ void sweep(bool timed) {
           const check::SweepPoint p = check::measure_point(
               *d, once, hs.cpu.extent, hs.cpu.chunks, 0,
               check::PointShape{hs.shape, false, check::RunGranularity::Pass, row_run(wr, hs.row)});
-          if (!p.median_ps) return std::nullopt;
+          if (!p.median_ps) {
+            std::printf("%s: no median: %s\n", wname.c_str(), p.refusal.c_str());
+            return std::nullopt;
+          }
           return double(*p.median_ps);
         },
         [&](std::uint32_t r, const WarmUp& s) {
@@ -1003,6 +1006,7 @@ void sweep(bool timed) {
               d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds,
               warm_settled ? "true" : "false", warm_up_s, since(start));
   std::fflush(stdout);
+  std::printf("%s\n", check::roomWaitsLine(check::takeRoomWaits(*d)).c_str());
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -1122,6 +1126,7 @@ void judge(bool timed) {
               (unsigned long long)breaches, judged ? "true" : "false", opt(kOverlay2dBracketNs).c_str(),
               awake ? "true" : "false", (unsigned long long)max_commits, since(start));
   std::fflush(stdout);
+  std::printf("%s\n", check::roomWaitsLine(check::takeRoomWaits(*d)).c_str());
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
