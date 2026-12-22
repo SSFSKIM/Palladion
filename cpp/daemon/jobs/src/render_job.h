@@ -44,9 +44,14 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
-/// The present renderer's device, the daemon's one, created by the first job that needs it. JobError where the daemon
-/// draws through the frame loop: its device is chunks_loop.cpp's, and no job of the present renderer runs there.
+/// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
+/// whose device is chunks_loop.cpp's.
 Gpu& gpu();
+/// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it. False where it
+/// keeps none.
+bool drop_present_renderers();
+/// The other way round (chunks_loop.cpp): before the present renderer draws.
+void drop_loop_memory();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
@@ -54,8 +59,8 @@ bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
 void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
-std::string overlay_name(const W::RenderSettings* s);  // empty: today's 2D function
-void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg);
+std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
+void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);

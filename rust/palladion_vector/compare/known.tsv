@@ -1,0 +1,6 @@
+# Files whose picture differs from the original's, and why. Paths are the suite's or the illustration set's.
+commons/Saltwater_Limpet_Diagram-en.svg	Repeats ids; the import takes the first element for all references, as browsers do, and resvg the last for url().
+commons/Scaphopoda.svg	Repeats ids, as above.
+suite/filters/feTurbulence/complex-transform.svg	The filter's region ends on a pixel boundary at this size; equal at others.
+suite/painting/context/with-pattern-on-marker.svg	The pattern's tile ends on a pixel boundary at this size; equal at others.
+suite/painting/context/with-viewbox.svg	The pattern's tile ends on a pixel boundary at this size; equal at others.

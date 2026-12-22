@@ -1,0 +1,42 @@
+# The published manifest without its binary, tests and examples (PATCHES.md).
+[package]
+edition = "2024"
+rust-version = "1.89.0"
+name = "usvg"
+version = "0.51.0"
+description = "An SVG simplification library."
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/linebender/resvg"
+publish = false
+
+[features]
+default = ["svgz", "text", "system-fonts", "memmap-fonts", "writer"]
+fontdb = ["text", "dep:fontdb"]
+memmap-fonts = ["fontdb", "fontdb/memmap"]
+svgz = ["flate2"]
+system-fonts = ["fontdb", "fontdb/fs", "fontdb/fontconfig"]
+text = ["harfrust", "skrifa", "unicode-bidi", "unicode-script", "unicode-vo", "writer"]
+writer = ["xmlwriter", "base64"]
+
+[dependencies]
+base64 = { version = "0.23", optional = true }
+data-url = "0.3"
+filtra_types = "0.1.0"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
+fontdb = { version = "0.24", default-features = false, optional = true }
+harfrust = { version = "0.16.1", optional = true }
+imagesize = "0.15.0"
+kurbo = "0.13.0"
+libm = "0.2"
+log = "0.4"
+roxmltree = "0.21.1"
+simplecss = "0.2"
+siphasher = "1.0"
+skrifa = { version = "0.50.0", default-features = false, features = ["std"], optional = true }
+strict-num = "0.1.1"
+svgtypes = "0.16.2"
+tiny-skia-path = "0.12.0"
+unicode-bidi = { version = "0.3", optional = true }
+unicode-script = { version = "0.5", optional = true }
+unicode-vo = { version = "0.1", optional = true }
+xmlwriter = { version = "0.1", optional = true }

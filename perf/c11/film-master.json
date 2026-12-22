@@ -1,0 +1,56 @@
+{
+ "master": {
+  "commit": "c135a5271",
+  "size": "1920x1080",
+  "frames": 20271,
+  "drawn": {
+   "present": 12952,
+   "loop": 12925,
+   "n5": 12925
+  },
+  "wall_s": {
+   "present": {
+    "first": [
+     183.02,
+     183.37
+    ],
+    "again": [
+     182.37,
+     181.49
+    ]
+   },
+   "loop": {
+    "first": [
+     28.01,
+     27.82
+    ],
+    "again": [
+     26.07,
+     26.11
+    ]
+   },
+   "n5": {
+    "first": [
+     21.66,
+     21.56
+    ],
+    "again": [
+     19.59,
+     19.54
+    ]
+   }
+  }
+ },
+ "pictures": {
+  "commit": "ee693b418",
+  "size": "1920x1080",
+  "renderer": "the loop, today's 2D",
+  "compared": 20271,
+  "least_db": 50.31,
+  "median_db": 66.15,
+  "bytes": {
+   "today": 73764890,
+   "loop": 70558277
+  }
+ }
+}

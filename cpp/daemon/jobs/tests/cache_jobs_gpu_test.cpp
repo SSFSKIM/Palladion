@@ -418,15 +418,17 @@ std::vector<std::uint8_t> two_beats() {
 }
 
 // The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes
-// only the rest; a request that is not of this daemon's plan is refused and publishes nothing.
+// only the rest; a request that is not of this daemon's plan is refused and publishes nothing. By the present renderer,
+// whose sink the seam wraps.
 TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   if (!have_device()) GTEST_SKIP();
   Scene s(two_beats());
   flatbuffers::FlatBufferBuilder pb;
   pb.Finish(W::CreateChunkPlanRequestDirect(pb, schema_id(), s.pkg.c_str(), s.hash.c_str(),
-                                            W::CreateRenderSettingsDirect(pb, "preview", kW, kH), "readback"));
+                                            W::CreateRenderSettingsDirect(pb, "preview", kW, kH), "readback", "present"));
   const auto* plan = s.daemon.call<W::ChunkPlanReply>("chunk_plan", pb);
   ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  EXPECT_EQ(plan->renderer()->str(), "present");
   ASSERT_EQ(plan->frame_keys()->size(), 110u * 32);
   ASSERT_EQ(plan->chunks()->size(), 2u);
   struct Spec {
@@ -444,7 +446,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
         W::CreateChunkSpecDirect(b, specs[0].first, specs[0].count, specs[0].key.c_str())};
     b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
                                                W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
-                                               epoch.c_str(), &v, out.c_str(), nullptr, false));
+                                               epoch.c_str(), &v, out.c_str(), nullptr, false, false, "present"));
     s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   }, "cannot create");  // a directory that is gone is not made again
   fs::create_directories(out);
@@ -454,7 +456,7 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
     for (const Spec& c : chunks) v.push_back(W::CreateChunkSpecDirect(b, c.first, c.count, c.key.c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
                                                W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
-                                               under.c_str(), &v, out.c_str(), store.c_str(), false));
+                                               under.c_str(), &v, out.c_str(), store.c_str(), false, false, "present"));
     return s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   };
   const auto count = [](const fs::path& dir) {

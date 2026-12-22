@@ -1,4 +1,5 @@
-# Diagnostic codes of C2 (2D illustration): shape operations, in rust/palladion_vector; gradients and blend modes.
+# Diagnostic codes of C2 (2D illustration): shape operations and SVG import, in rust/palladion_vector; gradients and
+# blend modes.
 
 [SHAPE_OP_FAILED]
 severity = "error"
@@ -19,3 +20,51 @@ fix = "Give the node a plain colour, or move it off the in-world card."
 severity = "error"
 summary = "A blend mode is used where it cannot be drawn yet."
 fix = "Blend a path that shows a fill or a stroke, not both, and beside 3D content use Normal or Plus alone."
+
+# SVG import (rust/palladion_vector/src/svg/). Each report names the element, attribute or property, and every
+# line it stands on. Only SVG_UNREADABLE gives no picture.
+
+[SVG_UNREADABLE]
+severity = "error"
+summary = "The file is no SVG that can be read: broken XML, no size, a number no float holds, or definitions that expand without end."
+fix = "Open it in a drawing program and save it again as plain SVG; the message says what stopped the reader."
+
+[SVG_UNSUPPORTED]
+severity = "warning"
+summary = "An element, attribute, property, selector or rule that the import doesn't carry; the rest of the file is drawn without it."
+fix = "Export the drawing without it (a flattened effect, an outlined shape), or make the effect in the scene."
+
+[SVG_VALUE_INVALID]
+severity = "warning"
+summary = "A value that can't be read; its default is used, or the part before the fault."
+fix = "Correct the value on the lines named."
+
+[SVG_REFERENCE_MISSING]
+severity = "warning"
+summary = "A reference to an id the file doesn't have, or that names an element of the wrong kind for its place."
+fix = "Restore the definition, often lost when part of a drawing was copied, or point to the right one."
+
+[SVG_REFERENCE_EXTERNAL]
+severity = "warning"
+summary = "A reference to another file or a site. The import never reads outside the file."
+fix = "Embed what it refers to in the SVG file."
+
+[SVG_ID_REPEATED]
+severity = "warning"
+summary = "An id on more than one element, and something refers to it. The first element is used, as browsers do."
+fix = "Give each its own id; files joined from several drawings often repeat them."
+
+[SVG_NOT_DRAWN]
+severity = "warning"
+summary = "Something in the file isn't drawn or isn't applied; the text says why."
+fix = "Correct it in the file if it should be seen."
+
+[SVG_FONT_SUBSTITUTED]
+severity = "warning"
+summary = "A text's fonts are not among those given; it is set in the default font, so its width differs."
+fix = "Add the font, or convert the text to outlines before exporting."
+
+[SVG_CHARACTER_MISSING]
+severity = "warning"
+summary = "A character that none of the fonts given has; an empty box may stand for it."
+fix = "Add a font that has it, or convert the text to outlines before exporting."
