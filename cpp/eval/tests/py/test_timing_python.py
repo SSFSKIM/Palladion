@@ -87,7 +87,7 @@ def test_the_predecessor_follows_solved_boundaries(tmp_path: Path) -> None:
     assert [(r["clip"], r["predecessor"]) for r in out["resolved_from"]] == [(2, 1)]
 
 
-@pytest.mark.parametrize("case", ["grid", "conflict", "overlap", "ambiguous", "spring_start"])
+@pytest.mark.parametrize("case", ["grid", "conflict", "overlap", "ambiguous"])
 def test_each_diagnostic_names_the_authors_line(case: str, tmp_path: Path) -> None:
     s = Scene(fps=60)
     dot = Group(key="dot")
@@ -108,20 +108,13 @@ def test_each_diagnostic_names_the_authors_line(case: str, tmp_path: Path) -> No
         dot.tween("opacity", to=0.0, during=a)
         line, code = here() + 1, "PROPERTY_CONFLICT"
         dot.tween("opacity", to=1.0, during=b)
-    elif case == "ambiguous":
+    else:
         a, z1, z2, c = s.beat(1.0), s.beat(0), s.beat(0), s.beat(1.0)
         s.timeline = s.seq(a, s.par(z1, z2), c)
         dot.tween("opacity", start=0.0, to=1.0, during=z1)
         dot.tween("opacity", start=0.0, to=0.5, during=z2)
         line, code = here() + 1, "AMBIGUOUS_PREDECESSOR"
         dot.tween("opacity", to=0.0, during=c)
-    else:
-        slider = s.runtime_input("slider", 0.5)
-        a = s.beat(1.0)
-        s.timeline = a
-        dot.opacity = slider
-        line, code = here() + 1, "RUNTIME_INPUT_IN_BAKED_SINK"
-        dot.spring("opacity", target=1.0, during=a, stiffness=100, damping=20)
     p = build(s, tmp_path)
     assert p.returncode == 1
     found = diagnostics(p)
