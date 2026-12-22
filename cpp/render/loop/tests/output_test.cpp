@@ -158,11 +158,11 @@ std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width,
 }
 
 // The surface engine.out.surface writes on a class: the two planes, or on vulkan_core NVENC's one padded buffer.
-std::shared_ptr<gpu::Surface> encoder_surface(gpu::trace::TraceDevice& td, U width, U height) {
+std::shared_ptr<gpu::Surface> encoder_surface(gpu::trace::TraceDevice& td, U width, U height, U bits = 8) {
   if (td.device().deviceClass() == gpu::DeviceClass::AppleTile) return nv12_surface(td, width, height);
   gpu::PlaneDesc p;
   p.kind = gpu::SlotKind::Bytes;
-  p.bytes = linear_surface_bytes(width, height);
+  p.bytes = linear_surface_bytes(width, height, bits);
   auto a = td.surface({p}, "linear nv12 surface");
   EXPECT_TRUE(a.surface) << a.what;
   return a.surface;
@@ -176,7 +176,7 @@ TEST(OutputKinds, ModuleIsPinned) {
   const auto m = shaders::outputs();
   ASSERT_TRUE(m);
   EXPECT_TRUE(m->noContract) << "shaders/loop/outputs.slang must be built with NO_CONTRACT";
-  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPlanes"}) {
+  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPlanes"}) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
   }
@@ -190,6 +190,7 @@ TEST(OutputKinds, GroupSizesAreTheKernels) {
   const struct { const gpu::ShaderModule* module; const char* name; const U* group; } kernels[] = {
       {outputs.get(), "csRgba8", abi::kRgba8Group},           {outputs.get(), "csRgba32", abi::kWideGroup},
       {outputs.get(), "csNv12", abi::kNv12Group},             {outputs.get(), "csPack32", abi::kWideGroup},
+      {outputs.get(), "csPack10", abi::kWideGroup},          {bytes.get(), "csFusedBlocks10", abi::kFusedWideGroup},
       {outputs.get(), "csPlanes", abi::kPlanesGroup},         {bytes.get(), "csFusedRgba8", abi::kFusedRgba8Group},
       {bytes.get(), "csFusedRgba32", abi::kFusedWideGroup},   {bytes.get(), "csFusedBlocks", abi::kFusedBlocksGroup},
       {bytes.get(), "csFusedBlocks32", abi::kFusedWideGroup}, {bytes.get(), "csFusedWords", abi::kFusedWordsGroup},
@@ -352,7 +353,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
     std::lock_guard l(m);
     counted[pass].push_back(n);
   };
-  if (c.kind == OutputKind::Surface) ctx.surfaces = {encoder_surface(*w.td, c.width, c.height)};
+  const bool ten = c.kind == OutputKind::Surface10;
+  if (ten || c.kind == OutputKind::Surface) ctx.surfaces = {encoder_surface(*w.td, c.width, c.height, ten ? 10 : 8)};
   graph::Instantiated inst = graph::instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   const graph::Instance& I = *inst.instance;
@@ -360,14 +362,14 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   const graph::Unit& unit = I.units[0];
 
   // Its work, and the Cost it declared on this class. On vulkan_core engine.out.surface is the linear buffer.
-  const bool linear = cls == gpu::DeviceClass::VulkanCore && c.kind == OutputKind::Surface;
+  const bool eight = cls == gpu::DeviceClass::VulkanCore && c.kind == OutputKind::Surface, linear = ten || eight;
   const graph::Work* work = nullptr;
   for (U wi : unit.works)
-    if (I.works[wi].implementation == (linear ? kLinearSurfaceImplementation : output_implementation(c.kind))) work = &I.works[wi];
+    if (I.works[wi].implementation == (eight ? kLinearSurfaceImplementation : output_implementation(c.kind))) work = &I.works[wi];
   ASSERT_TRUE(work);
   ASSERT_EQ(work->fragment->passes.size(), 1u);
   const graph::PassTemplate& tmpl = work->fragment->passes[0];
-  const graph::Cost declared = linear ? linear_surface_cost() : output_cost(c.kind, cls);
+  const graph::Cost declared = eight ? linear_surface_cost() : output_cost(c.kind, cls);
   ASSERT_TRUE(tmpl.cost);
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
@@ -447,7 +449,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       EXPECT_EQ(d.y, vk ? (count + 1) / 2 : (count + 7) / 8);
     } else if (c.kind == OutputKind::Nv12 || linear) {
       const abi::Nv12 q = push_of<abi::Nv12>(d);
-      if (packed || linear) EXPECT_EQ(q.pitch, linear ? surface_pitch(c.width) : even.width);
+      if (packed || linear) EXPECT_EQ(q.pitch, linear ? surface_pitch(c.width, ten ? 10 : 8) : even.width);
       EXPECT_EQ(q.pair0, s.chunk.begin);
       EXPECT_EQ(q.pairs, count);
       EXPECT_EQ(q.width, even.width);
@@ -496,10 +498,11 @@ void drift(gpu::DeviceClass cls, const Case& c) {
 // (a fixed term past the bound: over-bound chunks, one unit each) and of several, the last chunk short.
 TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
   for (gpu::DeviceClass cls : kClasses)
-    for (OutputKind k : kKinds)
+    for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10})
       for (const auto& [wd, ht] : std::vector<std::pair<U, U>>{{64, 48}, {1366, 11}, {1367, 13}, {1368, 11},
                                                                {65, 33}, {1, 1}, {130, 7}})
         for (std::uint64_t ns : {0, 7'000, 9'000, 20'000}) {
+          if (k == OutputKind::Surface10 && cls != gpu::DeviceClass::VulkanCore) continue;
           drift(cls, {k, wd, ht, ns});
           if (HasFatalFailure()) return;
         }
@@ -1063,6 +1066,27 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
   }
 }
 
+// An encoder of 10-bit samples: a job in 10 bits has its surfaces, and neither depth takes the other's ring.
+TEST(OutputKinds, AnotherDepthsSurfaceFailsByName) {
+  const auto ring = [](U bits) -> MakeSurface {
+    return [bits](gpu::trace::TraceDevice& td, U width, U height) { return encoder_surface(td, width, height, bits); };
+  };
+  for (U kind : {8u, 10u})
+    for (U surface : {8u, 10u}) {
+      SCOPED_TRACE(std::to_string(kind) + " bits into a ring of " + std::to_string(surface));
+      const EngineRun r = run_engine(World(gpu::DeviceClass::VulkanCore), {kind == 10 ? OutputKind::Surface10 : OutputKind::Surface},
+                                     2, false, 3, ring(surface));
+      if (kind == surface) {
+        EXPECT_EQ(r.failure, Failure::None) << r.text;
+        EXPECT_EQ(r.given, 3u);
+        continue;
+      }
+      EXPECT_NE(r.failure, Failure::None);
+      EXPECT_NE(r.text.find("of rows " + std::string(kind == 10 ? "512" : "256") + " bytes apart"), std::string::npos) << r.text;
+      EXPECT_TRUE(r.committed.empty());
+    }
+}
+
 // ---- The composite and an output kind in one pass (fused_outputs.h) -------------------------------------------------
 
 // Production's composite, output kinds and fused forms, counting how often each one's record callback runs.
@@ -1090,7 +1114,7 @@ struct FusedWorld {
       for (auto c : i.classes) ASSERT_TRUE(r.prefer(i.kind, c, {i.id}, &e)) << e;
     };
     add(*production.implementation("engine.composite", "motion.composite"), counts->composite);
-    for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12}) add(output_implementation_of(k), counts->output);
+    for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface10}) add(output_implementation_of(k), counts->output);
     for (graph::Implementation i : {linear_surface_implementation(), output_implementation_of(OutputKind::Surface)}) {
       counted(i.exec, counts->output);
       ASSERT_TRUE(r.add_implementation(i, &e)) << e;
@@ -1208,8 +1232,8 @@ TEST(OutputReference, RoundingWitnesses) {
 // ---- engine.out.rgba8's threshold table, proved against the reference ---------------------------------------------
 
 // The table the shader compiles (shaders/loop/srgb_thresholds.slang), read from the file.
-std::vector<std::uint32_t> table() {
-  std::ifstream in(PLD_LOOP_SRGB_THRESHOLDS);
+std::vector<std::uint32_t> table(const char* path = PLD_LOOP_SRGB_THRESHOLDS) {
+  std::ifstream in(path);
   std::stringstream ss;
   ss << in.rdbuf();
   const std::string text = ss.str();
@@ -1296,6 +1320,45 @@ TEST(OutputReference, RuleEqualsReferenceAtEveryFloat) {
               (unsigned long long)walked.load(), kStride, s, threads, (unsigned long long)wrong.load());
   EXPECT_EQ(wrong.load(), 0u) << "first at bits 0x" << std::hex << first_wrong.load();
   EXPECT_EQ(walked.load(), (std::uint64_t(kLast) + kStride) / kStride);
+}
+
+// ---- engine.out.surface10's encoding ------------------------------------------------------------------------------
+
+// The table the shader compiles is the reference's chords, by the reference's own values at each one's two ends; and the
+// encoding is the sRGB curve to 0.025 of a 10-bit code, rising everywhere, with both ends exact.
+TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
+  const std::vector<std::uint32_t> t = table(PLD_LOOP_SRGB_SEGMENTS);
+  ASSERT_EQ(t.size(), 2u * 9 * 32);
+  const std::uint32_t first = std::bit_cast<std::uint32_t>(std::ldexp(1.0f, -9)) >> 18;
+  const auto rule = [&](float v) {
+    const float x = v > 0.0f ? std::min(v, 1.0f) : 0.0f;
+    const int i = std::clamp(int(std::bit_cast<std::uint32_t>(x) >> 18) - int(first), 0, 9 * 32 - 1);
+    return x * as_float(t[2 * std::size_t(i)]) + as_float(t[2 * std::size_t(i) + 1]);
+  };
+  double most = 0;
+  float before = 0;
+  constexpr std::uint32_t kStep = 1021;
+  for (std::uint32_t b = 0; b <= 0x3F800000u; b += kStep) {
+    const float x = as_float(b), y = rule(x);
+    ASSERT_EQ(y, reference::srgb_value(x)) << x;
+    ASSERT_GE(y, before - 1.2e-7f) << x;
+    before = y;
+    const double curve = x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(double(x), 1.0 / 2.4) - 0.055;
+    most = std::max(most, std::abs(double(y) - curve));
+  }
+  std::printf("[outputs] the chords against the sRGB curve: at most %.2e, %.3f of a 10-bit code\n", most, most * 1023);
+  EXPECT_LT(most * 1023, 0.025);
+  for (float x : {-0.0f, -1.0f, -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    EXPECT_EQ(rule(x), 0.0f);
+    EXPECT_EQ(reference::srgb_value(x), 0.0f);
+  }
+  for (float x : {1.0f, 2.0f, std::numeric_limits<float>::infinity()}) {
+    EXPECT_NEAR(rule(x), 1.0f, 1.2e-7f);
+    EXPECT_EQ(rule(x), reference::srgb_value(x));
+  }
+  reference::Picture white{2, 2, std::vector<float>(16, 1.0f)}, black{2, 2, std::vector<float>(16, 0.0f)};
+  EXPECT_EQ(reference::p010(white), (std::vector<std::uint16_t>{940 << 6, 940 << 6, 940 << 6, 940 << 6, 512 << 6, 512 << 6}));
+  EXPECT_EQ(reference::p010(black), (std::vector<std::uint16_t>{64 << 6, 64 << 6, 64 << 6, 64 << 6, 512 << 6, 512 << 6}));
 }
 
 }  // namespace

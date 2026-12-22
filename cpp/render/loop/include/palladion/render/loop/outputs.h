@@ -15,10 +15,14 @@
 //                   reads one buffer through CUDA: gpu/export.h). A second implementation of engine.out.surface, on
 //                   vulkan_core only and preferred there. Its bytes are loop.nv12.v1's, not the two-plane form's, whose
 //                   chroma sums in another order; what a row holds past the picture's width is unspecified.
+//   loop.p010-linear.v1  engine.out.surface10's, on vulkan_core only: the same planes with a 10-bit sample in the high
+//                   bits of 16, so its rows are twice as long. Its samples come from the picture's own values and not
+//                   from an 8-bit code of them.
 //
 // The bytes: writeFinal's code (shaders/frame/composite_common.slang) decided exactly by thresholds, then the
 // conversion's BT.709 limited-range matrix (kVideoTags, cpp/media) on those codes as k / 255, in binary32 in a fixed
-// order with contraction pinned off; chroma the mean of each 2x2 block, sited at its centre. Each kind's bytes equal the
+// order with contraction pinned off (engine.out.surface10 has the sRGB encoding by a table of 288 straight segments,
+// within 0.02 of its code, in the place of the 8-bit code); chroma the mean of each 2x2 block, sited at its centre. Each kind's bytes equal the
 // independent CPU reference's on every device (cpp/render/loop/tests/output_reference.h; the coordinator's gate).
 //
 // The cut (S16, M2's "the output kinds' costs"): not regional, so no output kind joins an L8 run with the picture's
@@ -42,8 +46,10 @@ inline constexpr char kNv12Form[] = "loop.nv12.v1";
 inline constexpr char kSurfaceForm[] = "loop.nv12-surface.v1";
 inline constexpr char kLinearSurfaceForm[] = "loop.nv12-linear.v1";
 inline constexpr char kLinearSurfaceImplementation[] = "loop.out.surface-linear";
+inline constexpr char kLinearSurface10Form[] = "loop.p010-linear.v1";
 
-/// The implementation of an output kind ("loop.out.rgba8", "loop.out.nv12", "loop.out.surface"), on both classes.
+/// The implementation of an output kind ("loop.out.rgba8", "loop.out.nv12", "loop.out.surface"), on both classes; and
+/// "loop.out.surface10-linear", on vulkan_core.
 const char* output_implementation(graph::OutputKind k);
 /// The form it writes.
 const char* output_form(graph::OutputKind k);
@@ -68,16 +74,17 @@ std::uint64_t nv12_bytes(std::uint32_t width, std::uint32_t height);
 /// words a pair owns (a CbCr row of an even width starts at a word boundary or two bytes into one).
 constexpr std::uint64_t nv12_threads(std::uint32_t width) { return width / 2 + (width + 3) / 4; }
 /// The linear surface form's row pitch (256-byte aligned, as today's NVENC sink lays its buffer out) and its plane's bytes.
-std::uint32_t surface_pitch(std::uint32_t width);
-std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height);
+/// `bits` of a sample: 8, or 10, which take two bytes.
+std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits = 8);
+std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits = 8);
 
 /// The matrix's rows in codes, as the present Converter's rows() makes them from kVideoTags (BT.709, limited range):
-/// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255. The loop cannot include
+/// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The loop cannot include
 /// media's header until R7's split lands; a baseline test holds these equal to kVideoTags' derivation.
 struct VideoRows {
   float y[4], cb[4], cr[4];
 };
-VideoRows video_rows();
+VideoRows video_rows(std::uint32_t bits = 8);
 
 /// Each kind's pass's declared Cost on a class (what its fragment declares).
 graph::Cost output_cost(graph::OutputKind k, gpu::DeviceClass c);
@@ -106,19 +113,19 @@ struct alignas(16) Planes {
   std::uint32_t width, height, src_width, src_height, pair0, pairs, pad0, pad1;
   std::uint64_t picture, luma, chroma;
 };
-/// video_rows() as the blocks hold them.
-Rows video_rows_block();
+/// video_rows as the blocks hold them.
+Rows video_rows_block(std::uint32_t bits = 8);
 /// The threads of one group of each kernel (x, y).
 inline constexpr std::uint32_t kRgba8Group[2] = {8, 8};
-inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32 and csPack32
+inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32, csPack32 and csPack10
 inline constexpr std::uint32_t kNv12Group[2] = {64, 1};
 inline constexpr std::uint32_t kPlanesGroup[2] = {8, 8};
 }  // namespace abi
 
-/// Registers the four forms. On a registry with register_today_kinds and the picture's form
+/// Registers the five forms. On a registry with register_today_kinds and the picture's form
 /// (regions::register_composite).
 void register_output_forms(graph::Registry& r);
-/// A kind's implementation, on both classes, as register_output_kinds registers it (a test wraps it).
+/// A kind's implementation, on the classes it has, as register_output_kinds registers it (a test wraps it).
 graph::Implementation output_implementation_of(graph::OutputKind k);
 /// engine.out.surface's linear implementation, on vulkan_core.
 graph::Implementation linear_surface_implementation();

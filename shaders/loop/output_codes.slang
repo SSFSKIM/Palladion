@@ -138,6 +138,56 @@ void nv12Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma,
     bytes[chroma + p * stride + t] = (cc.x | (cc.y << 8)) * 0x00010001u;
 }
 
+// ---- 10-bit samples in words ----------------------------------------------------------------------------------------
+
+#include "srgb_segments.slang"
+
+// The sRGB encoding of a display-linear channel, unrounded: the picture has more than 8 bits, and a code between would take
+// them. By a table of straight segments, 32 between each power of two and the next (srgb_segments.py), since pow is the
+// driver's: a product and a sum, so every device gives the same value, below the curve by 2.4e-5 at most, 0.02 of a code.
+// Below 0 (and -0, and NaN) 0, above 1 the end of the last segment; the first one's law holds from 0 on.
+float srgbValue(float x) {
+    const float v = x > 0.0 ? min(x, 1.0) : 0.0;
+    const int at = int(asuint(v) >> 18) - kSrgbSegmentFirst;
+    const uint i = uint(clamp(at, 0, kSrgbSegments - 1));
+    return v * asfloat(kSrgbSegment[2u * i]) + asfloat(kSrgbSegment[2u * i + 1u]);
+}
+float3 paddedEncoded<P : IPicture>(P picture, uint2 source, uint x, uint y) {
+    const float3 lin = picture.linearAt(min(uint2(x, y), source - 1u));
+    return float3(srgbValue(lin.x), srgbValue(lin.y), srgbValue(lin.z));
+}
+// A sample as P010 stores it: ten bits at the top of sixteen.
+uint sample10(float v) { return uint(clamp(floor(v + 0.5), 0.0, 1023.0)) << 6; }
+uint luma10(VideoRows m, float3 c) { return sample10(rowOf(c, m.yRow)); }
+uint chroma10(VideoRows m, float3 sum4) {
+    const float3 m4 = sum4 * 0.25;
+    return sample10(rowOf(m4, m.cbRow)) | (sample10(rowOf(m4, m.crRow)) << 16);
+}
+
+// nv12Block for them: block t owns four luma words and two CbCr words.
+void p010Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+    for (uint i = 0; i < 2; ++i) {
+        const uint x = t * 4u + i * 2u, y = p * 2u, at = t * 2u + i;
+        const float3 a = paddedEncoded(picture, source, x, y), b = paddedEncoded(picture, source, x, y + 1u);
+        const float3 c = paddedEncoded(picture, source, x + 1u, y), d = paddedEncoded(picture, source, x + 1u, y + 1u);
+        bytes[y * stride + at] = luma10(m, a) | (luma10(m, c) << 16);
+        bytes[(y + 1u) * stride + at] = luma10(m, b) | (luma10(m, d) << 16);
+        bytes[chroma + p * stride + at] = chroma10(m, (a + b) + (c + d));
+    }
+}
+
+// p010Block where its eight texels have the one display-linear value.
+void p010Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+    const float3 v = float3(srgbValue(linear.x), srgbValue(linear.y), srgbValue(linear.z));
+    const uint y = luma10(m, v) * 0x00010001u, cc = chroma10(m, (v + v) + (v + v));
+    for (uint i = 0; i < 2; ++i) {
+        const uint at = t * 2u + i;
+        bytes[2u * p * stride + at] = y;
+        bytes[(2u * p + 1u) * stride + at] = y;
+        bytes[chroma + p * stride + at] = cc;
+    }
+}
+
 // ---- NV12 in planes -----------------------------------------------------------------------------------------------
 
 // The 2x2 block (bx, by): four luma samples and one CbCr pair, summed as csPlanes sums them (row by row). Each code is

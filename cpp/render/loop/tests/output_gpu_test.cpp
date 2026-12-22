@@ -119,6 +119,10 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
     }
+    if (which != World::Linear) return;
+    const Implementation ten = linear_check(OutputKind::Surface10);
+    ASSERT_TRUE(r.add_implementation(ten, &error)) << error;
+    for (auto cls : ten.classes) ASSERT_TRUE(r.prefer(ten.kind, cls, {ten.id}, &error)) << error;
   });
   return r.freeze();
 }
@@ -190,8 +194,9 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   std::string why;
   const auto preset = resolve_preset(*p, *reg, dev.deviceClass(), dev.facts(), &why);
   ASSERT_TRUE(preset) << why;
-  const BuildResult built =
-      test::picture_graph(*reg, {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface}, pic.width, pic.height);
+  std::set<OutputKind> kinds{OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface};
+  if (!reg->members(output_kind_id(OutputKind::Surface10), "check.out.surface10.linear").empty()) kinds.insert(OutputKind::Surface10);
+  const BuildResult built = test::picture_graph(*reg, kinds, pic.width, pic.height);
   ASSERT_TRUE(built.graph) << built.errors.at(0).message;
   const Canonical canon = canonical(*built.graph);
   const Lowered lowered = lower(canon.shape, *preset, *reg);
@@ -332,6 +337,12 @@ TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
       EXPECT_EQ(first_difference(rows(linear, e.width, e.height, surface_pitch(x.width)),
                                  rows(reference::nv12(pic), e.width, e.height, e.width)),
                 "");
+      const auto& ten = got.bytes["engine.out.surface10"];
+      ASSERT_EQ(ten.size(), linear_surface_bytes(x.width, x.height, 10));
+      const std::vector<std::uint16_t> samples = reference::p010(pic);
+      std::vector<std::uint8_t> want(samples.size() * 2);
+      std::memcpy(want.data(), samples.data(), want.size());
+      EXPECT_EQ(first_difference(rows(ten, 2 * e.width, e.height, surface_pitch(x.width, 10)), want), "") << "10 bits";
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

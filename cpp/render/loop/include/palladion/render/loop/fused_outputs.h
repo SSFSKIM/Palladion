@@ -16,10 +16,11 @@
 namespace palladion::render::loop {
 
 /// One for each output implementation: engine.out.rgba8's, engine.out.nv12's, and engine.out.surface's two planes and
-/// its one linear plane.
-enum class FusedOutput : std::uint8_t { Rgba8, Nv12, Planes, Linear };
-inline constexpr FusedOutput kFusedOutputs[] = {FusedOutput::Rgba8, FusedOutput::Nv12, FusedOutput::Planes, FusedOutput::Linear};
-/// "loop.fused.rgba8", "loop.fused.nv12", "loop.fused.planes", "loop.fused.linear".
+/// its one linear plane, and engine.out.surface10's.
+enum class FusedOutput : std::uint8_t { Rgba8, Nv12, Planes, Linear, Linear10 };
+inline constexpr FusedOutput kFusedOutputs[] = {FusedOutput::Rgba8, FusedOutput::Nv12, FusedOutput::Planes, FusedOutput::Linear,
+                                                FusedOutput::Linear10};
+/// "loop.fused.rgba8", "loop.fused.nv12", "loop.fused.planes", "loop.fused.linear", "loop.fused.linear10".
 const char* name(FusedOutput o);
 graph::OutputKind kind_of(FusedOutput o);
 
@@ -38,12 +39,12 @@ namespace abi {
 /// Two 16-bit halves in a word: an extent, or a chunk's first unit and count.
 constexpr std::uint32_t halves(std::uint32_t low, std::uint32_t high) { return low | high << 16; }
 inline constexpr std::uint32_t kMostHalf = 0xffff;
-/// The conversion's rows (video_rows_block) without the chroma rows' last elements, which the kernels hold to be 128:
+/// The conversion's rows (video_rows_block) without the chroma rows' last elements, which the kernels hold to be 128 (512 for 10 bits):
 /// the block throws std::logic_error on a matrix with another.
 struct FusedRows {
   float y[4], cb[3], cr[3];
 };
-FusedRows fused_rows();
+FusedRows fused_rows(std::uint32_t bits = 8);
 struct alignas(16) FusedBytes {
   std::uint64_t bytes, tables, samples, overlay;
   FusedRows rows;
@@ -58,7 +59,7 @@ struct alignas(16) FusedPlanes {
   std::uint32_t extent, chunk, flags, records;
   std::uint64_t ow, s, edge, luma, chroma;
 };
-/// csFusedRgba32 and csFusedBlocks32, for Vulkan. On L4 (n4-view3d-fusedtime-time at ef120270e, natural clocks, 4K, a 3D
+/// csFusedRgba32, csFusedBlocks32 and csFusedBlocks10, for Vulkan. On L4 (n4-view3d-fusedtime-time at ef120270e, natural clocks, 4K, a 3D
 /// scene) 32x2 against the narrow groups below took 2.52 ms against 6.55 for RGBA8 into host memory, 0.97 against 2.47
 /// for NV12 there, and 0.43 against 0.40 for the linear plane in device memory.
 inline constexpr std::uint32_t kFusedWideGroup[2] = {32, 2};

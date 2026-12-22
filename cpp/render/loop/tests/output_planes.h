@@ -109,12 +109,13 @@ inline graph::Implementation planes_check() {
   return i;
 }
 
-/// engine.out.surface's linear implementation writing its padded buffer into Readback memory, on both classes: the
+/// A linear implementation of a surface kind (engine.out.surface's, or engine.out.surface10's) writing its padded buffer into Readback memory, on both classes: the
 /// kernel and its record are the production ones, only where the bytes live differs (a sink's surface on a real device
 /// is the encoder sink's test).
-inline graph::Implementation linear_check() {
-  graph::Implementation i = linear_surface_implementation();
-  i.id = "check.out.surface.linear";
+inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKind::Surface) {
+  const bool ten = k == graph::OutputKind::Surface10;
+  graph::Implementation i = ten ? output_implementation_of(k) : linear_surface_implementation();
+  i.id = ten ? "check.out.surface10.linear" : "check.out.surface.linear";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms.main = kLinearForm;
   return i;

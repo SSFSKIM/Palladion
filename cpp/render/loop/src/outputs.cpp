@@ -39,12 +39,14 @@ static_assert(offsetof(abi::Planes, luma) == push::gPlanes::offset::luma);
 static_assert(offsetof(abi::Planes, chroma) == push::gPlanes::offset::chroma);
 
 // The passes: each output kind's, and engine.out.surface's linear one.
-enum class Out : std::uint8_t { Rgba8, Nv12, Planes, Linear };
+enum class Out : std::uint8_t { Rgba8, Nv12, Planes, Linear, Linear10 };
+constexpr bool linear(Out o) { return o == Out::Linear || o == Out::Linear10; }
+constexpr U bits_of(Out o) { return o == Out::Linear10 ? 10 : 8; }
 constexpr Out out_of(OutputKind k) {
-  return k == OutputKind::Rgba8 ? Out::Rgba8 : k == OutputKind::Nv12 ? Out::Nv12 : Out::Planes;
+  return k == OutputKind::Rgba8 ? Out::Rgba8 : k == OutputKind::Nv12 ? Out::Nv12 : k == OutputKind::Surface10 ? Out::Linear10 : Out::Planes;
 }
 constexpr OutputKind kind_of(Out o) {
-  return o == Out::Rgba8 ? OutputKind::Rgba8 : o == Out::Nv12 ? OutputKind::Nv12 : OutputKind::Surface;
+  return o == Out::Rgba8 ? OutputKind::Rgba8 : o == Out::Nv12 ? OutputKind::Nv12 : o == Out::Linear10 ? OutputKind::Surface10 : OutputKind::Surface;
 }
 const char* implementation_of(Out o) {
   return o == Out::Linear ? kLinearSurfaceImplementation : output_implementation(kind_of(o));
@@ -61,7 +63,7 @@ Cost cost_of(Out k, gpu::DeviceClass c);
 Fragment plan(Out k, const PlanContext& pc) {
   using enum gpu::Access;
   PassTemplate p;
-  p.name = k == Out::Rgba8 ? "rgba8" : k == Out::Nv12 ? "nv12" : k == Out::Linear ? "linear" : "planes";
+  p.name = k == Out::Rgba8 ? "rgba8" : k == Out::Nv12 ? "nv12" : linear(k) ? "linear" : "planes";
   p.uses.push_back({SlotRef::input(0), Read, gpu::kStageCompute});
   if (k == Out::Planes) {
     p.uses.push_back({SlotRef::output(Port::Main, 0), Write, gpu::kStageCompute});
@@ -94,12 +96,13 @@ Sizes sizes(Out k, const SizeContext& c) {
   const Extent e = even_extent(c.width, c.height);
   s.counts = {{kPairsAxis, e.height / 2, 1}, {kPixelsCount, std::uint64_t(e.width) * e.height, 2ull * e.width}};
   // Padded rows are packed at any width: each texel coded once, the last block's repeated columns included.
-  if (k == Out::Linear) {
+  if (linear(k)) {
     const std::uint64_t codes_per_pair = 2ull * ((e.width + 3) / 4 * 4);
     s.counts.push_back({kVulkanCodes, codes_per_pair * (e.height / 2), codes_per_pair});
-    if (c.slot_bytes_limit && linear_surface_bytes(c.width, c.height) > c.slot_bytes_limit)
-      s.error = "engine.out.surface needs one contiguous plane of " +
-                std::to_string(linear_surface_bytes(c.width, c.height)) + " bytes, past the slot limit";
+    const std::uint64_t bytes = linear_surface_bytes(c.width, c.height, bits_of(k));
+    if (c.slot_bytes_limit && bytes > c.slot_bytes_limit)
+      s.error = std::string(output_kind_id(kind_of(k))) + " needs one contiguous plane of " + std::to_string(bytes) +
+                " bytes, past the slot limit";
   }
   if (k == Out::Nv12) {
     const std::uint64_t codes_per_pair = (packable(e.width) ? 2ull : 4ull) * e.width;
@@ -116,7 +119,7 @@ Sizes sizes(Out k, const SizeContext& c) {
 std::vector<std::vector<std::uint64_t>> outputs(Out k, const SizeContext& c) {
   if (k == Out::Rgba8) return {{rgba8_bytes(c.width, c.height)}, {}};
   if (k == Out::Nv12) return {{nv12_bytes(c.width, c.height)}, {}};
-  if (k == Out::Linear) return {{linear_surface_bytes(c.width, c.height)}, {}};
+  if (linear(k)) return {{linear_surface_bytes(c.width, c.height, bits_of(k))}, {}};
   return {{0, 0}, {}};  // the surface's planes are textures
 }
 
@@ -138,8 +141,8 @@ void record(Out k, RecordContext& c) {
     e->dispatch(c.pipelines[vk ? 1 : 0], &p, sizeof p, groups(c.width, group[0]), groups(units, group[1]));
   } else {
     const Extent x = even_extent(c.width, c.height);
-    const abi::Rows rows = abi::video_rows_block();
-    if (k == Out::Nv12 || k == Out::Linear) {
+    const abi::Rows rows = abi::video_rows_block(bits_of(k));
+    if (k == Out::Nv12 || linear(k)) {
       // The linear plane's bytes are the slot's, which the layer holds equal to the surface's (gpu.h, Bindings).
       abi::Nv12 p{};
       p.bytes = e->address(c.uses[1][0]);
@@ -151,8 +154,8 @@ void record(Out k, RecordContext& c) {
       p.pair0 = U(begin);
       p.pairs = units;
       p.picture = e->handle(c.uses[0][0]);
-      p.pitch = k == Out::Linear ? surface_pitch(c.width) : x.width;
-      const bool packed = k == Out::Linear || (vk && packable(x.width));
+      p.pitch = linear(k) ? surface_pitch(c.width, bits_of(k)) : x.width;
+      const bool packed = linear(k) || (vk && packable(x.width));
       const auto& group = packed ? abi::kWideGroup : abi::kNv12Group;
       const auto threads = packed ? (x.width + 3) / 4 : nv12_threads(x.width);
       e->dispatch(c.pipelines[packed && k == Out::Nv12 ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
@@ -200,6 +203,7 @@ const char* output_implementation(OutputKind k) {
     case OutputKind::Rgba8: return "loop.out.rgba8";
     case OutputKind::Nv12: return "loop.out.nv12";
     case OutputKind::Surface: return "loop.out.surface";
+    case OutputKind::Surface10: return "loop.out.surface10-linear";
   }
   return "?";
 }
@@ -209,6 +213,7 @@ const char* output_form(OutputKind k) {
     case OutputKind::Rgba8: return kRgba8Form;
     case OutputKind::Nv12: return kNv12Form;
     case OutputKind::Surface: return kSurfaceForm;
+    case OutputKind::Surface10: return kLinearSurface10Form;
   }
   return "?";
 }
@@ -226,18 +231,21 @@ std::uint64_t nv12_bytes(std::uint32_t width, std::uint32_t height) {
   return (bytes + 3) / 4 * 4;
 }
 
-std::uint32_t surface_pitch(std::uint32_t width) { return (even_extent(width, 0).width + 255) / 256 * 256; }
-
-std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height) {
-  return std::uint64_t(surface_pitch(width)) * even_extent(width, height).height * 3 / 2;
+std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits) {
+  return (even_extent(width, 0).width * (bits > 8 ? 2 : 1) + 255) / 256 * 256;
 }
 
-VideoRows video_rows() {
+std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits) {
+  return std::uint64_t(surface_pitch(width, bits)) * even_extent(width, height).height * 3 / 2;
+}
+
+VideoRows video_rows(std::uint32_t bits) {
   // kVideoTags (cpp/media/include/palladion/media/video.h): BT.709's luma weights Kr = 0.2126 and Kb = 0.0722, limited
   // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. The rows as the present
   // Converter's rows() makes them (cpp/media/src/convert.cpp): each coefficient in binary64, then rounded to binary32.
   constexpr double kr = 0.2126, kb = 0.0722, kg = 1.0 - kr - kb;
-  constexpr double ys = 219.0, yo = 16.0, cs = 224.0;
+  // A limited range of n bits is the one of 8 with every code times 2^(n - 8) (BT.709-6, item 4.6).
+  const double unit = double(1u << (bits - 8)), ys = 219.0 * unit, yo = 16.0 * unit, cs = 224.0 * unit;
   // Cb = (B' - Y') / (2 (1 - kb)), Cr = (R' - Y') / (2 (1 - kr)), each in [-1/2, 1/2].
   const double y[3] = {kr, kg, kb};
   const double cb[3] = {-kr / (2 * (1 - kb)), -kg / (2 * (1 - kb)), 0.5};
@@ -249,12 +257,12 @@ VideoRows video_rows() {
     r.cr[i] = float(cr[i] * cs);
   }
   r.y[3] = float(yo);
-  r.cb[3] = r.cr[3] = 128.0f;
+  r.cb[3] = r.cr[3] = float(128.0 * unit);
   return r;
 }
 
-abi::Rows abi::video_rows_block() {
-  const VideoRows v = video_rows();
+abi::Rows abi::video_rows_block(std::uint32_t bits) {
+  const VideoRows v = video_rows(bits);
   Rows r{};
   for (int i = 0; i < 4; ++i) r.y[i] = v.y[i], r.cb[i] = v.cb[i], r.cr[i] = v.cr[i];
   return r;
@@ -281,7 +289,7 @@ abi::Rows abi::video_rows_block() {
 //     For non-word-aligned rows charge 280 ps per texel (word64 0.559 / 2.148 on aligned rows; the
 //     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
-//       linear   pack32's work into device memory instead of Readback: charged as pack32.
+//       linear   pack32's work into device memory instead of Readback: charged as pack32, and so are the 10-bit samples.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) { return cost_of(out_of(k), c); }
 Cost linear_surface_cost() { return cost_of(Out::Linear, gpu::DeviceClass::VulkanCore); }
 
@@ -292,12 +300,13 @@ Cost cost_of(Out k, gpu::DeviceClass c) {
   switch (k) {
     case Out::Rgba8: pixel_fs = apple ? 300'000 : 310'000; break;
     case Out::Nv12:
-    case Out::Linear: pixel_fs = apple ? 500'000 : 140'000; break;
+    case Out::Linear:
+    case Out::Linear10: pixel_fs = apple ? 500'000 : 140'000; break;
     case Out::Planes: pixel_fs = apple ? 300'000 : 140'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);
-  cost.counts = {{!apple && (k == Out::Nv12 || k == Out::Linear) ? kVulkanCodes : kPixelsCount, fs(pixel_fs)}};
+  cost.counts = {{!apple && (k == Out::Nv12 || linear(k)) ? kVulkanCodes : kPixelsCount, fs(pixel_fs)}};
   cost.dispatches = 1;
   cost.provenance = Cost::Provenance::Provisional;
   return cost;
@@ -329,6 +338,8 @@ void register_output_forms(Registry& r) {
   Component linear = nv12;
   linear.memory = gpu::Memory::Scratch;  // the surface's own device memory: nothing reads this for a surface form
   require(r.add_form({kLinearSurfaceForm, {linear}, "", true}, &error));
+  linear.name = "p010";
+  require(r.add_form({kLinearSurface10Form, {linear}, "", true}, &error));
 }
 
 namespace {
@@ -338,10 +349,10 @@ Implementation make_implementation(Out k) {
   i.kind = output_kind_id(kind_of(k));
   i.id = implementation_of(k);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  if (k == Out::Linear) i.classes = {gpu::DeviceClass::VulkanCore};
+  if (linear(k)) i.classes = {gpu::DeviceClass::VulkanCore};
   i.forms = {k == Out::Linear ? kLinearSurfaceForm : output_form(kind_of(k)), "", {{regions::kPicture}}};
   i.exec.modules = {module};
-  const char* entry = k == Out::Rgba8 ? "csRgba8" : k == Out::Nv12 ? "csNv12" : k == Out::Linear ? "csPack32" : "csPlanes";
+  const char* entry = k == Out::Rgba8 ? "csRgba8" : k == Out::Nv12 ? "csNv12" : k == Out::Linear ? "csPack32" : k == Out::Linear10 ? "csPack10" : "csPlanes";
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, i.id}};
   if (k == Out::Rgba8 || k == Out::Nv12) {
     const char* wide = k == Out::Rgba8 ? "csRgba32" : "csPack32";
@@ -369,11 +380,13 @@ std::string surface_refusal(const Form& form, const gpu::Surface& surface, U wid
     const std::string plane = what + "'s plane " + std::to_string(i) + " ('" + c.name + "')";
     if (p.kind != c.kind) return plane + " is not of the component's kind";
     if (c.kind != gpu::SlotKind::Texture) {
-      // The one linear form: its bytes fix its pitch, since the height is the picture's.
-      const std::uint64_t want = form.id == kLinearSurfaceForm ? linear_surface_bytes(width, height) : p.bytes;
+      // The linear forms: a plane's bytes fix its pitch, since the height is the picture's.
+      const U bits = form.id == kLinearSurface10Form ? 10 : 8;
+      const std::uint64_t want =
+          bits == 10 || form.id == kLinearSurfaceForm ? linear_surface_bytes(width, height, bits) : p.bytes;
       if (p.bytes != want)
         return plane + " is of " + std::to_string(p.bytes) + " bytes, not the " + std::to_string(want) + " of rows " +
-               std::to_string(surface_pitch(width)) + " bytes apart";
+               std::to_string(surface_pitch(width, bits)) + " bytes apart";
       continue;
     }
     if (p.texture.format != c.format)
@@ -401,7 +414,7 @@ std::string surface_refusal(const Form& form, const gpu::Surface& surface, U wid
 void register_output_kinds(Registry& r) {
   register_output_forms(r);
   std::string error;
-  for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface}) {
+  for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10}) {
     Implementation i = output_implementation_of(k);
     bool ok = r.add_implementation(i, &error);
     if (k == OutputKind::Surface) {

@@ -196,7 +196,8 @@ pld_test(pld_loop_output_test SOURCES tests/output_test.cpp
 target_include_directories(pld_loop_output_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_output_test PRIVATE ${_pld_loop_prefix_map})
 target_compile_definitions(pld_loop_output_test PRIVATE
-  PLD_LOOP_SRGB_THRESHOLDS="${CMAKE_SOURCE_DIR}/shaders/loop/srgb_thresholds.slang")
+  PLD_LOOP_SRGB_THRESHOLDS="${CMAKE_SOURCE_DIR}/shaders/loop/srgb_thresholds.slang"
+  PLD_LOOP_SRGB_SEGMENTS="${CMAKE_SOURCE_DIR}/shaders/loop/srgb_segments.slang")
 if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
   target_compile_definitions(pld_loop_output_test PRIVATE PLD_LOOP_OUTPUT_WALK_STRIDE=97)
 endif()
