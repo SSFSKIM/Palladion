@@ -189,6 +189,7 @@ struct Recycled {
   std::vector<std::uint32_t> joined;                  // per attempt: the frame unit's runs of two or more stages
   std::vector<std::vector<NeededInput>> needed;       // per attempt: the frame unit's
   std::vector<std::uint32_t> fills;                   // per attempt: the frame unit's per-lifetime fills
+  std::vector<std::uint32_t> view_fills;              // per attempt: of those, the ones of a view's product
 };
 /// `before_retry`, when given, may change an attempt's outcomes before retry() reads them: a test's seam (one that drops
 /// the verdicts' demands retries on a store that did not grow).

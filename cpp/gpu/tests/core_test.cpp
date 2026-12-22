@@ -2863,6 +2863,34 @@ TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     EXPECT_DEATH(closeWithARecordingAlive(), "closed with 1 recordings still alive");
 }
 
+// wait returns once a submission is delivered, and only then does the delivering thread run its onComplete callbacks and
+// let go of the submission, which may hold a recording's last handle. A close waits for that.
+TEST(Submit, ACloseWaitsForTheLastDeliveryToLetGo) {
+    auto d = TraceDevice::running(DeviceClass::VulkanCore);
+    std::atomic<bool> registered{false}, over{false};
+    {
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        const PassGraph g = b.build();
+        auto frame = d->admit(d->frameBudget(), d->need(g)).frame;
+        auto r = d->record(frame, g);
+        r->onSegment([&](SegmentEvent&) {
+            while (!registered) std::this_thread::yield();
+        });
+        Fixture::recordAll(*r, g);
+        const SegmentRef ref{r, 0};
+        const Serial s = d->submit({&ref, 1});
+        d->onComplete(s, [&](const Completion&) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            over = true;
+        });
+        registered = true;
+        d->wait(s);
+    }
+    d.reset();
+    EXPECT_TRUE(over);
+}
+
 // A submission's outcome is the worst of its segments' after their hooks, Failed over Invalidated: here one segment
 // Invalidated (it reads a product whose producer failed) and one rejected in its hook, in either order.
 TEST(Submit, ASubmissionIsFailedWhenAnySegmentFailsAndAnotherIsInvalidated) {

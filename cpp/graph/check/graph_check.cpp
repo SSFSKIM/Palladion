@@ -462,12 +462,13 @@ TEST(GraphCheck, TheWholeJobUnderTheOracle) {
   EXPECT_TRUE(pinnedDerivedEqualsOracle(whole_job()));
 }
 
-// Poison at bind reaches only a slot's first lifetime. Compare separate slots across both patterns, and require pooled
-// captures to match the separate ones byte for byte under each pattern (comparison b). The pooled job runs under the
-// per-lifetime fill (InstanceContext::lifetime_fill), which fills each lifetime of a reused slot before its first
-// Write, twice with different fills, and its bytes must not depend on the fill (comparison a): a pass that reads a word
-// its own lifetime never wrote (a false lifetime-local declaration, or a Write-first pass that writes fewer words than
-// it declares) shows there, where the bind poison sees only the first lifetime.
+// Poison at bind reaches only a byte slot's first lifetime, and no texture. Compare separate slots across both patterns,
+// and require pooled captures to match the separate ones byte for byte under each pattern (comparison b). The pooled job
+// runs under the per-lifetime fill (InstanceContext::lifetime_fill), which fills each lifetime of a reused slot and of a
+// frame-local texture before its first Write, twice with different fills, and its bytes must not depend on the fill
+// (comparison a): a pass that reads a word its own lifetime never wrote (a false lifetime-local declaration, or a
+// Write-first pass that writes fewer words or texels than it declares) shows there, where the bind poison does not see
+// it.
 TEST(GraphCheck, TheWholeJobUnderThePoison) {
   { PLD_GRAPH_OPEN(probe, graphCheckOptions()); }  // a device opens, or the case skips (fails where one is required)
   bool equal = false;
