@@ -1,14 +1,20 @@
 #include "master.h"
 
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <future>
 #include <iterator>
 #include <optional>
 #include <random>
 #include <vector>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include "job_io.h"
 #include "palladion/curve/shape_key.h"
@@ -104,22 +110,50 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
   return p;
 }
 
-// The picture alone while the finished file is made, and its list of frames; both go at the end.
+// What is made before anything is published, beside `out`; whatever is left goes at the end.
 struct Work {
-  fs::path video, list;
+  fs::path picture, list, finished, captions;
   explicit Work(const fs::path& out) {
     std::random_device rd;
     char b[20];
     std::snprintf(b, sizeof b, "%08x%08x", rd(), rd());
-    video = out.parent_path() / ("." + out.stem().string() + "." + b + ".tmp" + out.extension().string());
-    list = video.string() + ".json";
+    const std::string base = (out.parent_path() / ("." + out.stem().string() + "." + b)).string();
+    picture = base + ".picture" + out.extension().string();
+    list = picture.string() + ".json";  // the encode job's
+    finished = base + ".finished" + out.extension().string();
+    captions = base + ".vtt";
   }
   ~Work() {
     std::error_code e;
-    fs::remove(video, e);
-    fs::remove(list, e);
+    for (const fs::path& p : {picture, list, finished, captions}) fs::remove(p, e);
   }
 };
+
+// Gives the finished files their names, as one step to every other master writing in this directory (a lock on the
+// directory itself, which goes with the process). The old captions and frame list go first and the new ones come last, so
+// that a kill between two steps leaves a video without them and never one beside another's.
+bool publish(const fs::path& out, const fs::path& video, const fs::path& list, const fs::path* captions,
+             const fs::path& captions_path) {
+  const fs::path dir = out.parent_path(), list_path(out.string() + ".json");
+  struct Lock {
+    int fd;
+    ~Lock() {
+      if (fd >= 0) ::close(fd);
+    }
+  } lock{::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
+  int locked = -1;
+  do locked = lock.fd < 0 ? -1 : ::flock(lock.fd, LOCK_EX);
+  while (locked != 0 && lock.fd >= 0 && errno == EINTR);
+  if (locked != 0) return say("locking " + dir.string() + ": " + std::strerror(errno));
+  std::error_code ec;
+  for (const fs::path& old : {captions_path, list_path})
+    if (fs::remove(old, ec); ec) return say("removing the old " + old.string() + ": " + ec.message());
+  const auto rename = [&](const fs::path& from, const fs::path& to) {
+    fs::rename(from, to, ec);
+    return !ec || say("renaming a finished file to " + to.string() + ": " + ec.message());
+  };
+  return rename(video, out) && rename(list, list_path) && (!captions || rename(*captions, captions_path));
+}
 
 double seconds_since(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -139,6 +173,10 @@ bool master(Client& client, const MasterOptions& o) {
   // Everything the package can be refused for comes before the render.
   const std::optional<Plan> plan = plan_of(o);
   if (!plan) return false;
+  if (!o.build_id.empty() && client.build_id() != o.build_id)
+    throw DaemonError(DaemonError::Kind::BuildMismatch,
+                      "this palladiond is build " + client.build_id() + ", and the caller built the package with " +
+                      o.build_id + ": the binary was replaced meanwhile, so run again");
   const bool sound = !plan->stems.empty();
   std::error_code ec;
   fs::create_directories(o.out.parent_path(), ec);
@@ -163,7 +201,7 @@ bool master(Client& client, const MasterOptions& o) {
   const std::vector<std::int64_t> every;
   b.Finish(W::CreateEncodeRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), plan->package_hash.c_str(),
                                         W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height),
-                                        work.video.c_str(), o.sink.c_str(), &every, o.cache, o.cache_write));
+                                        work.picture.c_str(), o.sink.c_str(), &every, o.cache, o.cache_write));
   const auto call_start = std::chrono::steady_clock::now();
   const Reply reply = client.call("encode", bytes(b));
   const double encode_seconds = seconds_since(call_start);
@@ -171,45 +209,35 @@ bool master(Client& client, const MasterOptions& o) {
   bool ok = print_outcome(r->outcome()) && r->backend_errors() == 0;
   if (sound && !mixed.get()) ok = say(mix_error);
 
-  // The old captions go first and the new come last, so a video never stands beside another's.
-  const fs::path captions_path = fs::path(o.out).replace_extension(".vtt");
   std::string captions;
   double join_seconds = 0;
   if (ok) {
-    fs::remove(captions_path, ec);
-    if (ec) ok = say("removing the old " + captions_path.string() + ": " + ec.message());
-  }
-  if (ok) {
     const auto t0 = std::chrono::steady_clock::now();
-    const fs::path list(o.out.string() + ".json");
-    fs::remove(list, ec);
+    std::string error;
     if (sound) {
       media::AssemblyRequest q;
-      q.chunks = {work.video.string()};
+      q.chunks = {work.picture.string()};
       q.frames = plan->frames;
       q.rate = plan->rate;
       q.audio = &mix;
-      q.output = o.out.string();
-      std::string error;
+      q.output = work.finished.string();
       if (!media::assemble(q, &error)) ok = say(error);
-    } else {
-      fs::rename(work.video, o.out, ec);
-      if (ec) ok = say("renaming the video to " + o.out.string() + ": " + ec.message());
+    }
+    const bool words = !plan->utterances.empty();
+    if (ok && words) {
+      const std::string vtt = media::webVtt(media::captionsOf(plan->utterances, plan->length));
+      if (!ir::write_file_atomic(work.captions,
+                                 std::span(reinterpret_cast<const std::uint8_t*>(vtt.data()), vtt.size()), error))
+        ok = say("writing the captions: " + error);
     }
     if (ok) {
-      fs::rename(work.list, list, ec);
-      if (ec) ok = say("renaming the frame list to " + list.string() + ": " + ec.message());
+      const fs::path captions_path = fs::path(o.out).replace_extension(".vtt");
+      ok = publish(o.out, sound ? work.finished : work.picture, work.list, words ? &work.captions : nullptr, captions_path);
+      if (ok && words) captions = captions_path.string();
     }
     join_seconds = seconds_since(t0);
-  }
-  if (ok && !plan->utterances.empty()) {
-    const std::string vtt = media::webVtt(media::captionsOf(plan->utterances, plan->length));
-    std::string error;
-    if (ir::write_file_atomic(captions_path, std::span(reinterpret_cast<const std::uint8_t*>(vtt.data()), vtt.size()),
-                              error))
-      captions = captions_path.string();
-    else
-      ok = say("writing " + captions_path.string() + ": " + error);
+    if (sound && mix.loudness < -1e8)
+      std::fprintf(stderr, "palladion: master: the narration is silent: is this a rehearsal's package?\n");
   }
 
   const auto str = [](const flatbuffers::String* s) { return s ? s->str() : std::string(); };

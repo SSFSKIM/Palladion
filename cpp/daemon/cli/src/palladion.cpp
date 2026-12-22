@@ -9,7 +9,7 @@
 //                    [--frames LIST] [--no-cache] [--cache-write]
 //   palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
 //                    [--loudness LUFS] [--no-cache] [--cache-write] [--json]
-//                    [--project DIR] [--package-hash HEX]
+//                    [--project DIR] [--package-hash HEX] [--build-id HEX]
 //   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
@@ -29,7 +29,8 @@
 // mixed in at -14 LUFS (or --loudness), and FILE's name with .vtt beside it, the captions, when
 // the narration has words. It needs the package's narration in the blob store. --json prints
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
-// package's); --package-hash refuses a file that holds another package than the caller built.
+// package's); --package-hash refuses a file that holds another package than the caller built, and
+// --build-id a palladiond of another build.
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
@@ -94,7 +95,7 @@ const char* kUsageText =
     "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
-    "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX]\n"
+    "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
@@ -121,6 +122,7 @@ struct Args {
   std::vector<std::uint32_t> at;  // x, y pairs
   fs::path project;               // master
   std::string expected_hash;      // master
+  std::string expected_build;     // master
   double loudness = -14;          // master
   bool json = false;              // master
 };
@@ -146,6 +148,7 @@ Args parse(int argc, char** argv) {
     else if (s == "--png") a.png = value();
     else if (s == "--project") a.project = fs::absolute(value()).lexically_normal();
     else if (s == "--package-hash") a.expected_hash = value();
+    else if (s == "--build-id") a.expected_build = value();
     else if (s == "--json") a.json = true;
     else if (s == "--loudness") {
       const std::string v = value();
@@ -547,6 +550,7 @@ int main(int argc, char** argv) {
                             : fs::absolute(a.out).lexically_normal();
       m.blobs = o.roots.blobs;
       m.package_hash = a.expected_hash;
+      m.build_id = a.expected_build;
       m.preset = a.preset, m.width = a.width, m.height = a.height;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json;

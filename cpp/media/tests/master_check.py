@@ -7,8 +7,9 @@ Builds a 60 fps scene whose narration is the repository's two locked takes in tu
 - the loudness: -14 LUFS within 1, true peak at most -0.5 dBTP after the codec;
 - the captions: every spoken word once and in order, each caption at its first word's time;
 - `palladion master` alone, with no Python on the path, gives the same captions and as many frames;
-- a master killed while it works leaves the previous video as it was;
-- a caption-only change of the package is refused where the caller asked for the old one.
+- a master killed while it joins leaves the previous video and captions as they were, and nothing writes them later;
+- a word spoken a little later, and nothing else, makes another package: refused where the caller asked for the old one,
+  and mastered with the captions moved.
 
     python3 cpp/media/tests/master_check.py --out DIR [--minutes 8.2] [--preset preview] [--size 640x360]
 
@@ -99,6 +100,20 @@ def lag(sound: np.ndarray, take: np.ndarray, start: int) -> int:
     return int(np.argmax(np.correlate(b, a, "valid"))) - reach
 
 
+def write_scene(where: Path, count: int) -> None:
+    """A scene of `count` takes, the two locked ones in turn, with its project and its lock directory."""
+    lock = where / "scene.lock"
+    (lock / "assets/narr").mkdir(parents=True)
+    (where / "palladion.json").write_text('{"format": "palladion.project/1", "project": "palladion-master-check"}\n')
+    (lock / "lock.json").write_text(
+        '{"format": "palladion.lock/1", "project": "palladion-master-check", "scene": "scene"}\n')
+    for i in range(count):
+        shutil.copyfile(TAKES[i % 2], lock / f"assets/narr/s{i:02d}.json")
+    specs = [json.loads(TAKES[i % 2].read_text())["request"]["spec"] for i in range(count)]
+    (where / "plan.json").write_text(json.dumps(specs))
+    (where / "scene.py").write_text(SCENE)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, type=Path)
@@ -108,7 +123,9 @@ def main() -> int:
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="pld-master-"))
-    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(scratch / "run"), "PALLADION_CACHE_DIR": str(scratch / "cache"),
+    # Under /tmp: a socket's path has little room, and macOS's own temporary directory takes most of it.
+    runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
+    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(scratch / "cache"),
            "PALLADION_DAEMON": str(BIN / "palladiond")}
     failed: list[str] = []
 
@@ -118,27 +135,21 @@ def main() -> int:
             failed.append(what)
 
     try:
-        (scratch / "run").mkdir(mode=0o700)
-        entries = [json.loads(t.read_text()) for t in TAKES]
-        plan, length = [], 0.0
-        while length < a.minutes * 60:
-            e = entries[len(plan) % 2]
-            plan.append(e["request"]["spec"])
-            length += e["media"]["duration_flicks"] / FLICKS + 0.35
-        (scratch / "palladion.json").write_text('{"format": "palladion.project/1", "project": "palladion-master-check"}\n')
-        lock = scratch / "scene.lock"
-        (lock / "assets/narr").mkdir(parents=True)
-        (lock / "lock.json").write_text('{"format": "palladion.lock/1", "project": "palladion-master-check", "scene": "scene"}\n')
-        for i in range(len(plan)):
-            shutil.copy(TAKES[i % 2], lock / f"assets/narr/s{i:02d}.json")
-        (scratch / "plan.json").write_text(json.dumps(plan))
-        (scratch / "scene.py").write_text(SCENE)
+        seconds_of = [json.loads(t.read_text())["media"]["duration_flicks"] / FLICKS + 0.35 for t in TAKES]
+        count = 1
+        while sum(seconds_of[i % 2] for i in range(count)) < a.minutes * 60:
+            count += 1
+        write_scene(scratch, count)
         out = scratch / "out"
+
+        def encode(scene: Path, to: Path) -> None:
+            p = subprocess.run([sys.executable, str(scene / "scene.py"), "--encode", "--out", str(to), "--preset",
+                                a.preset, "--size", a.size], env=env, capture_output=True, text=True)
+            if p.returncode:
+                sys.exit(f"scene.py --encode exited {p.returncode}:\n{p.stderr[-4000:]}")
+
         t0 = time.perf_counter()
-        p = subprocess.run([sys.executable, str(scratch / "scene.py"), "--encode", "--out", str(out), "--preset", a.preset,
-                            "--size", a.size], env=env, capture_output=True, text=True)
-        if p.returncode:
-            sys.exit(f"scene.py --encode exited {p.returncode}:\n{p.stderr[-4000:]}")
+        encode(scratch, out)
         report = json.loads((out / "report.json").read_text())
         jobs = {j["job"]: j for j in report["jobs"]}
         video, vtt, package = out / "scene.mp4", out / "scene.vtt", out / "scene.pldn"
@@ -190,18 +201,47 @@ def main() -> int:
         hold(again["ok"] and again["encode"]["frames"] == frames and (alone / "again.vtt").read_bytes() == vtt.read_bytes(),
              "palladion master with no Python: the same captions, as many frames")
 
-        before = video.read_bytes()
+        # Killed once the join is writing its file: the previous video, and still so when its ffmpeg has ended.
+        before, words_before = video.read_bytes(), vtt.read_bytes()
         q = subprocess.Popen([str(BIN / "palladion"), "master", str(package), "--preset", a.preset, "--size", a.size,
                               "--out", str(video)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.0)
+        joining = False
+        while q.poll() is None and not joining:
+            joining = any(f.stat().st_size > 0 for f in out.glob(".*.finished.*.mp4"))
+            time.sleep(0.005)
         q.send_signal(signal.SIGKILL)
         killed = q.wait() == -signal.SIGKILL
-        hold(killed and video.read_bytes() == before and vtt.exists(), "a master killed at work leaves the previous video")
+        time.sleep(3)
+        hold(joining and killed and video.read_bytes() == before and vtt.read_bytes() == words_before,
+             "a master killed while it joins leaves the previous video and captions")
 
-        r = subprocess.run([str(BIN / "palladion"), "master", str(package), "--out", str(video), "--package-hash",
-                            "0" * 64], env=env, capture_output=True, text=True)
-        hold(r.returncode == 1 and "PACKAGE_CHANGED" in r.stderr and video.read_bytes() == before,
-             "another package than the caller's is refused")
+        # One take; then the word its second caption opens with, a hundredth of a second later.
+        short, short_out = scratch / "short", scratch / "short-out"
+        write_scene(short, 1)
+        encode(short, short_out)
+        old = json.loads((short_out / "report.json").read_text())["jobs"][0]["package_hash"]
+        first, video_before = (short_out / "scene.vtt").read_text(), (short_out / "scene.mp4").read_bytes()
+        entry_file = short / "scene.lock/assets/narr/s00.json"
+        entry = json.loads(entry_file.read_text())
+        spoken_words = entry["speech"]["words"]
+        # The word that opens the second caption: how many words the first one has.
+        opening = len(re.findall(r"-->[^\n]*\n((?:.+\n)+)", first)[0].split())
+        later = spoken_words[opening]
+        later["t0"] += FLICKS // 100
+        later["t1"] = max(later["t1"], later["t0"])
+        entry_file.write_text(json.dumps(entry))
+        subprocess.run([sys.executable, str(short / "scene.py"), "--build", "--out", str(short_out)], env=env,
+                       capture_output=True, text=True, check=True)
+        command = [str(BIN / "palladion"), "master", str(short_out / "scene.pldn"), "--preset", a.preset, "--size", a.size,
+                   "--out", str(short_out / "scene.mp4")]
+        r = subprocess.run([*command, "--package-hash", old], env=env, capture_output=True, text=True)
+        hold(r.returncode == 1 and "PACKAGE_CHANGED" in r.stderr and (short_out / "scene.mp4").read_bytes() == video_before and
+             (short_out / "scene.vtt").read_text() == first, "a package whose words changed is not the caller's")
+        out_of(command, env=env)
+        moved = (short_out / "scene.vtt").read_text()
+        words_only = re.compile(r"^.*-->.*$", re.M)
+        hold(moved != first and words_only.sub("", moved) == words_only.sub("", first),
+             "mastered again, the same captions at their new time")
 
         measured = {"minutes": seconds / 60, "frames": frames, "wall_seconds": time.perf_counter() - t0,
                     "encode": jobs["encode"], "master": jobs["master"], "video_bytes": len(before), "failed": failed}
@@ -213,6 +253,7 @@ def main() -> int:
     finally:
         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
+        shutil.rmtree(runtime, ignore_errors=True)
     print("failed: " + "; ".join(failed) if failed else "master-check: all held")
     return 1 if failed else 0
 

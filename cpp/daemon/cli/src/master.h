@@ -14,6 +14,7 @@ struct MasterOptions {
   std::filesystem::path package, out;  // absolute; `out` ends in .mp4 (hardware) or .mkv (readback)
   std::filesystem::path blobs;         // the blob store's root
   std::string package_hash;            // refused unless the file holds this package; empty: whatever it holds
+  std::string build_id;                // refused through a daemon of another build; empty: any
   std::string preset, sink;
   std::uint32_t width = 0, height = 0;
   bool cache = true, cache_write = false;

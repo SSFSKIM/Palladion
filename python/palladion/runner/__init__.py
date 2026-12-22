@@ -522,8 +522,8 @@ class Runner:
         captions). Its `encode` part is recorded as the encode job is."""
         c = self.connect()
         cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
-               "--package-hash", self.package_hash, "--project", str(self.project), "--blob-root", str(c.roots.blobs),
-               "--preset", preset, "--sink", sink]
+               "--package-hash", self.package_hash, "--build-id", c.build_id, "--project", str(self.project),
+               "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
         cmd += [] if cache else ["--no-cache"]
