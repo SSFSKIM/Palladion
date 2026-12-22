@@ -428,7 +428,7 @@ table ChunkPlanRequest {
   renderer: string;
   cache_write: bool = false;  // the encode request's
   // Of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink). 0: the daemon's choice, 10 for
-  // a finished preset where the loop's hardware sink makes the video, else 8.
+  // the hardware video of a finished preset, else 8. The present renderer's pictures have 8 bits in a stream of 10 too.
   bits: ubyte = 0;
 }
 table ChunkPlanReply {

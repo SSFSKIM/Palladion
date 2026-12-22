@@ -28,6 +28,7 @@ class PresentChunks final : public ChunkPath {
   explicit PresentChunks(const ChunkAsk& a)
       : a_(a), g_(gpu()), errors_(backend_errors(g_)), preset_(resolve_preset(g_, a.settings)) {
     m_.format = video_format(a.package, *preset_.table.settings, a.job);
+    m_.format.bits = a.bits;  // the stream's: its pictures have 8
     m_.stream = a.sink == "hardware" ? media::streamSettings(g_.device->caps().backend, hardware(m_.format))
                                      : media::streamSettings(lossless(m_.format));
     m_.render_epoch = dl::render_epoch(build_id(a.q), g_.device->caps());

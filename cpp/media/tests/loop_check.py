@@ -486,12 +486,12 @@ def main() -> int:
                     hold(kind == ("yuv420p10le" if e["bits"] == 10 else "yuv420p"), f"{e['bits']} bits said, {kind} made")
                     return e["bits"], e["renderer"], e["bits_refused"], e["loop_refused"] or ""
                 chosen = of_depth(unset), of_depth(unset, "--bits", "8"), of_depth(unset, "--cache-write"), of_depth(unset, preset="preview")
-                hold([c[:2] for c in chosen] == [(10, "loop"), (8, "loop"), (8, "present"), (8, "loop")] and
+                hold([c[:2] for c in chosen] == [(10, "loop"), (8, "loop"), (10, "present"), (8, "loop")] and
                      not any(c[2] or c[3] for c in chosen),
-                     f"a finished preset has 10 bits by default, and none that is a quick look or asks for 8: {chosen}")
+                     f"a finished preset has 10 bits by default, whoever draws it, and none that is a quick look or asks for 8: {chosen}")
                 small_loop = of_depth({**unset, "PALLADION_RUNTIME_DIR": its["PALLADION_RUNTIME_DIR"], "PALLADION_LOOP_FRAMES_MB": "8"})
-                hold(small_loop[:3] == (8, "present", None) and "budget" in small_loop[3],
-                     "a scene that the loop refuses is the present renderer's, of 8 bits")
+                hold(small_loop[:3] == (10, "present", None) and "budget" in small_loop[3],
+                     "a scene that the loop refuses is the present renderer's, in a stream of 10 bits")
                 for mb in (2, 4, 8, 16, 32, 64, 128, 256, 512):  # one of them has room for the rings of 8 bits and not of 10
                     own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
                     its_own.append(own)

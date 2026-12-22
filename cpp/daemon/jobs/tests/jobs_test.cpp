@@ -65,7 +65,7 @@ TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
   ::unsetenv("PALLADION_FRAME_PATH");
 }
 
-// Samples of 10 bits are the loop's hardware sink's alone: asked of another, refused by name before a device is opened.
+// Samples of 10 bits are the loop's hardware sink's alone: asked of another by name, refused before a device is opened.
 TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
@@ -75,7 +75,7 @@ TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
     b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, sink, renderer, false, bits));
     daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   };
-  expect_refused([&] { plan("hardware", 10, "present"); }, "the present renderer writes samples of 8 bits");
+  expect_refused([&] { plan("hardware", 10, "present"); }, "the present renderer draws samples of 8 bits");
   expect_refused([&] { plan("readback", 10, "loop"); }, "only the hardware sink");
   expect_refused([&] { plan("hardware", 12, ""); }, "8 or 10 bits, not 12");
 }

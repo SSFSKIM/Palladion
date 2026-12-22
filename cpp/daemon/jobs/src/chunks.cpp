@@ -46,6 +46,14 @@ constexpr const char* kPresent = "present";
 // quick look's have 8.
 bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
 
+// Whether the present renderer's encoder writes its pictures, which have 8 bits, into a stream of 10. So every shot of a
+// film has one depth, whoever draws it, and one that the loop refuses costs the others nothing.
+#ifdef __APPLE__
+constexpr bool kPresentStreamsTen = false;
+#else
+constexpr bool kPresentStreamsTen = true;
+#endif
+
 // Who draws a request's chunks, by jobs.fbs's `renderer`, and with how many bits a sample, by its `bits`.
 struct Drawn {
   std::unique_ptr<ChunkPath> path;
@@ -70,13 +78,13 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write) {
   const bool deep = a.bits == 10, chosen_here = a.bits == 0;
   if (deep && a.sink != "hardware") throw JobError(std::string(a.job) + ": only the hardware sink writes samples of 10 bits");
   if (deep && by == kPresent)
-    throw JobError(std::string(a.job) + ": the present renderer writes samples of 8 bits; the frame loop writes them of 10");
+    throw JobError(std::string(a.job) + ": the present renderer draws samples of 8 bits; the frame loop draws them of 10");
   Drawn out;
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   // The frame cache is the present renderer's.
   const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kVideosByLoop && !cache_write)));
-  if (chosen_here) a.bits = by_loop && a.sink == "hardware" && finished(a.settings) ? 10 : 8;
+  if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
   if (by_loop) {
     require_drawable(a.settings, a.package, true);
     out.by = kLoop, out.bits = a.bits;
@@ -90,9 +98,9 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write) {
       if (!out.may_refuse) throw;
       tell_refusal(out.refused = e.what());
     }
-    a.bits = 8;
+    if (!kPresentStreamsTen) a.bits = 8;
   }
-  out.by = kPresent, out.bits = 8, out.may_refuse = out.may_shorten = false;
+  out.by = kPresent, out.bits = a.bits, out.may_refuse = out.may_shorten = false;
   require_drawable(a.settings, a.package);
   try {
     out.path = present_chunks(a);

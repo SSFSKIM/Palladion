@@ -48,9 +48,10 @@
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
-// the frame loop's hardware sink's alone. Without the option a video of preset master-1080p or master-4k has 10 where that
-// sink makes it, and every other one 8; TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it
-// has. --bits 10 is never made with 8: what refuses it fails.
+// drawn so by the frame loop alone. Without the option a hardware video of preset master-1080p or master-4k has 10, and
+// every other one 8. What the loop refuses then has the present renderer's pictures of 8 bits in a stream of 10, and on a
+// Mac 8. TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it has. Asked for by name, 10 bits
+// are the loop's or fail.
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.

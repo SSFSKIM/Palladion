@@ -46,8 +46,7 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
                        listing each frame's render key and the chunks they are in. Presets
                        master-1080p and master-4k write HEVC Main 10, whose slow gradients show no
-                       bands, where the frame loop's hardware sink makes it, and others 8 bits;
-                       --bits says which
+                       bands, and others 8 bits; --bits says which
     <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one

@@ -242,7 +242,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
       return p;
     }
     if (refused.bits && bits != 8) ten = refused, bits = 8;
-    else if (renderer != "present") loop = refused, renderer = "present", bits = 8;
+    else if (renderer != "present") loop = refused, renderer = "present";
     else throw DaemonError("the daemon refuses the renderer that it chose: " + refused.why);
   }
 }
