@@ -246,7 +246,7 @@ class LoopChunks final : public ChunkPath {
       const std::shared_ptr<loop::Sink> sink = media::createLoopReadbackSink(o, &why);
       if (!sink) throw JobError("no readback sink: " + why);
       const auto s = source_of(by, run.engine, order.files.subspan(i, 1), graph::OutputKind::Rgba8);
-      const loop::JobId id = run.add(by_.job_of(by, s, sink));
+      run.add(by_.job_of(by, s, sink));
       run.wait();
       run.refuse_failure();
       if (sink->finish() != order.files[i].count || !sink->failure().empty())
