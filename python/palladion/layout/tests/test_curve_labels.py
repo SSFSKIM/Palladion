@@ -395,13 +395,61 @@ def test_a_value_that_goes_and_comes_back_by_steps_draws_no_more_than_it_drew():
 
 @pytest.mark.parametrize("turn", [lambda c: c.animate.rotate(P.PI / 2, about_point=P.ORIGIN), lambda c: P.Rotate(c, P.PI / 2),
                                   lambda c: c.animate.flip(P.UP)])
-def test_labels_made_after_their_curve_was_turned_are_refused(turn):
+def test_labels_made_after_their_curve_was_turned_stand_beside_it(turn):
     c = P.Line((-2, -2, 0), (2, 2, 0), key="c")  # as wide and as high as before
     s = scene_of(c)
     s.play(turn(c))
-    with pytest.raises(ValueError, match="the curve 'c'.*was scaled, turned or bent by a play before"):
-        s.play(P.FadeIn(P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), at="end")))
-        s.to_wire()
+    names = P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), at="end")
+    s.play(P.FadeIn(names))
+    s.to_wire()
+    x, y = names[c].get_center()[:2]
+    assert abs(x + y) / 2**.5 < .7 < abs(x - y) / 2**.5  # beside the line from the upper left to the lower right
+
+
+def plot_that(opens):
+    """A plot whose view a play has changed, its two curves, and how to change it again."""
+    if opens == "closes in":
+        view = P.LiveRange((0, 8), (2, 4))
+        ax, again = axes(x=view), view.to(0)
+        curves = {k: ax.plot(lambda x, k=k: 1 + .8 * x / k, x_range=(0, 8), key=f"c{k}") for k in (1, 2)}
+        return ax, curves, [view.to(1)], again
+    slope = P.ValueTracker(.5)
+    ax = axes()
+    curves = {k: ax.plot(lambda x, k=k: 1 + slope.value * x / k, key=f"c{k}") for k in (1, 2)}
+    plot = P.VGroup(ax, *curves.values())
+    return ax, curves, [plot.animate.scale(.6, about_point=P.ORIGIN).shift(P.RIGHT)], slope.animate.set_value(.2)
+
+
+@pytest.mark.parametrize("opens", ["closes in", "large"])
+def test_labels_made_after_a_play_stand_by_the_plot_as_it_left_it(opens, tmp_path, pld_ir):  # noqa: F811
+    ax, curves, plays, again = plot_that(opens)
+    s = scene_of(ax, *curves.values())
+    s.play(*plays)
+    names = P.CurveLabels({c: tag(k) for k, c in curves.items()}, within=ax)
+    s.play(P.FadeIn(names))
+    low, high, rise = (2, 4, .8) if opens == "closes in" else (0, 8, .5)
+    shapes = {f"l{k}": points(ax, lambda x, k=k: 1 + rise * x / k, low, high) for k in curves}
+    s.play(P.FadeIn(P.VGroup(*(d for n in names for d in corners(n)))))
+    ev = _run(s, tmp_path, pld_ir)
+    check(boxes(ev, shapes, -1), shapes)
+
+
+@pytest.mark.parametrize("opens", ["closes in", "large"])
+def test_labels_made_after_a_play_are_for_that_view(opens):
+    for gone in (False, True):
+        ax, curves, plays, again = plot_that(opens)
+        s = scene_of(ax, *curves.values())
+        s.play(*plays)
+        names = P.CurveLabels({c: tag(k) for k, c in curves.items()}, within=ax)
+        s.play(P.FadeIn(names))
+        if gone:
+            s.play(P.FadeOut(names))
+        s.play(again)
+        if gone:
+            s.to_wire()
+            continue
+        with pytest.raises(ValueError, match=r"changes a value the plot is drawn from.*Fade the label out by then"):
+            s.to_wire()
 
 
 def test_a_label_is_gone_when_its_last_part_is():
