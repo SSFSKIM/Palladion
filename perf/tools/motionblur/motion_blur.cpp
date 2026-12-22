@@ -155,6 +155,7 @@ struct View {
   std::vector<Motion> front;     // the nearest solid surface
   std::vector<Motion> glassy;    // the nearest transparent one, kFar where there is none
   bool has_glass = false;
+  int pad = 0;  // px of margin round the picture, in whole tiles
   float at = 0, from = 0, to = 1;  // of the shutter: the view's instant, and the interval of its motion, which it stands for
   float past(float t) const { return (t - at) / (to - from); }  // in intervals, from the view's instant
 };
@@ -169,7 +170,9 @@ struct World {
   std::map<ir::Hash, std::shared_ptr<Mesh>> meshes;
   std::shared_ptr<const scene::FrameDescription> f;
   std::vector<std::shared_ptr<Mesh>> of_draw;
-  int w = 0, h = 0;
+  int w = 0, h = 0, pad = 0;  // the picture drawn, `pad` px of margin on each side included
+  double dx = 0, dy = 0;      // px the picture is moved by, to put the samples elsewhere in their pixels
+  void margin(int to) { w += 2 * (to - pad), h += 2 * (to - pad), pad = to; }
 
   void frame(int64_t i) {
     ir::Diagnostics diag;
@@ -209,9 +212,9 @@ struct World {
 struct Lens {  // view space to pixels, nearness included
   bool perspective;
   double sx, sy, cx, cy;
-  Lens(const scene::CameraStep& c, int w, int h) : perspective(c.projection == schema::Projection::Perspective), cx(w * .5), cy(h * .5) {
+  Lens(const scene::CameraStep& c, int w, int h, int pad) : perspective(c.projection == schema::Projection::Perspective), cx(w * .5), cy(h * .5) {
     const double half = perspective ? std::tan(double(c.vertical_fov) / 2) : c.ortho_height * .5;
-    sx = sy = h * .5 / half;
+    sx = sy = (h * .5 - pad) / half;
   }
   // x, y in px; z the nearness, which is linear over a flat surface in the picture
   V3 px(V3 v) const {
@@ -248,7 +251,8 @@ class Renderer {
   // The view at instant `i`, its motion that of the interval [a, b].
   void draw(int i, int a, int b, View& out, bool samples = false, bool second = false) const {
     const auto& cam = W.camera(i);
-    const Lens lens(cam, W.w, W.h);
+    Lens lens(cam, W.w, W.h, W.pad);
+    lens.cx += W.dx, lens.cy += W.dy;
     const M4 view = of(cam.view_from_world), world = inverse(view);
     const V3 back_axis = unit({world.r[0][2], world.r[1][2], world.r[2][2]});
     const auto& draws = W.f->scene3->draws;
@@ -257,9 +261,9 @@ class Renderer {
     std::vector<std::vector<uint32_t>> solid(static_cast<size_t>(bands)), glass(static_cast<size_t>(bands));
     std::vector<std::vector<Triangle>> made(draws.size());
     std::vector<std::array<M4, 2>> to_ends(draws.size());
-    const Lens ends[2] = {Lens(W.camera(a), W.w, W.h), Lens(W.camera(b), W.w, W.h)};
+    const Lens ends[2] = {Lens(W.camera(a), W.w, W.h, W.pad), Lens(W.camera(b), W.w, W.h, W.pad)};
     parallel(int(draws.size()), [&](int k) { setup(size_t(k), i, a, b, lens, view, world, back_axis, cam.near, made[size_t(k)], to_ends[size_t(k)]); });
-    out.has_glass = false;
+    out.has_glass = false, out.pad = W.pad;
     for (size_t k = 0; k < draws.size(); ++k)
       for (const auto& t : made[k]) {
         const int lo = std::max(0, int(t.lo) / 16), hi = std::min(bands - 1, int(t.hi) / 16);
@@ -605,8 +609,12 @@ struct Knobs {
   float apart = 2.5f;     // px of the longest motion between two sub-instants
   int most = 4;           // motions a tile lists
   float tolerance = 1;    // px: motions nearer than this to one another are one
+  bool filtered = true;   // colour read between four pixels, or the one pixel found
+  int samples = 4;        // a view's, a pixel: 4, 8 or 16
+  float still = .02f;     // px: a tile that moves less in every view is view 0's, as in a frame where nothing moves
+  int margin = 48;        // px round a view at 1080p, for what comes in from outside the picture
   float jitter = 0;       // of a sub-instant, from pixel to pixel: 0 to 1 of the distance between two
-  int least = 4;          // sub-instants, where a motion is as many px long
+  int least = 4;          // sub-instants where anything moves
   int ends = 1;           // views at the shutter's ends and evenly between, or 0: in the middle of equal parts
 } g_knobs;
 std::vector<int> g_arms{1, 2, 4, 8, 16, 32};
@@ -707,6 +715,10 @@ struct Field {
   const Motion& motion(float x, float y) const {
     return m[size_t(std::clamp(int(std::floor(y)), 0, c->h - 1)) * c->w + size_t(std::clamp(int(std::floor(x)), 0, c->w - 1))];
   }
+  void colour(float x, float y, float* out) const {
+    if (g_knobs.filtered) return sample(*c, x, y, out);
+    std::copy_n(c->at(std::clamp(int(std::floor(x)), 0, c->w - 1), std::clamp(int(std::floor(y)), 0, c->h - 1)), c->n, out);
+  }
 
   struct Hit {
     float x, y, near;
@@ -766,17 +778,18 @@ void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const st
     std::ranges::sort(by_time[k], [&](size_t i, size_t j) { return std::fabs(views[i].at - views[k].at) < std::fabs(views[j].at - views[k].at); });
   }
   std::vector<Reads> spent(size_t(tw) * th);
+  const int pad = views[0].pad;
   parallel(th, [&](int row) {
-    for (int y = row * kTile; y < std::min((row + 1) * kTile, h); ++y)
-      for (int x = 0; x < w; ++x) {
+    for (int y = std::max(row * kTile, pad); y < std::min((row + 1) * kTile, h - pad); ++y)
+      for (int x = pad; x < w - pad; ++x) {
         const size_t t = solid[0].tile(x, y);
         Reads& reads = spent[t];
         const float X = x + .5f, Y = y + .5f;
         // The layer's place at t of the shutter, in view k: where it is seen, else beside what hides it.
-        const auto place = [&](const std::vector<Field>& a, size_t k, float t01, List& own, const Motion& here, const Field* last, const Image*& from) {
+        const auto place = [&](const std::vector<Field>& a, size_t k, float t01, List& own, const Motion& here, const Field* last, const Field*& from) {
           const float f = views[k].past(t01);
           Field::Hit hit{X, Y, kFar};
-          from = a[k].c;
+          from = &a[k];
           if (a[k].alike[t]) {
             hit.x = X - f * here.vx, hit.y = Y - f * here.vy, hit.near = here.near;
             if (hit.x >= 0 && hit.y >= 0 && hit.x < w && hit.y < h) return hit;
@@ -788,7 +801,7 @@ void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const st
           if (neighbours)
             for (size_t j : by_time[k]) {
               List l = a[j].far[t];
-              if (a[j].look(X, Y, views[j].past(t01), a[j].far[t], l, hit, reads)) { from = a[j].c; return hit; }
+              if (a[j].look(X, Y, views[j].past(t01), a[j].far[t], l, hit, reads)) { from = &a[j]; return hit; }
             }
           // Hidden in every view. Beside the object that hides it here: more of that object, which is turning, or what lies
           // behind it, which the second layer then has at the place itself.
@@ -797,22 +810,28 @@ void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const st
           ++reads.motion;
           if (last && Blur::behind(beside.near, here.near) > 0.999f) {
             List l = last->far[t];
-            if (last->look(X, Y, views[0].past(t01), last->far[t], l, hit, reads)) { from = last->c; return hit; }
+            if (last->look(X, Y, views[0].past(t01), last->far[t], l, hit, reads)) { from = last; return hit; }
           }
           ++reads.guessed;
           hit = {bx, by, beside.near};
           return hit;
         };
+        const bool see = any && [&] { for (const auto& g : glass) if (g.reached[t]) return true; return false; }();
+        float moves = 0;
+        for (size_t k = 0; k < views.size(); ++k) moves = std::max({moves, solid[k].near[t].longest, see ? glass[k].near[t].longest : 0});
+        if (moves < g_knobs.still) {
+          const int n = overlay.empty() ? 1 : std::max(1, int(std::ceil(overlay[t] / g_knobs.apart)));
+          for (int i = 0; i < n; ++i) {
+            const float f = (i + .5f) / n;
+            sink(x - pad, y - pad, size_t(f * views.size()), f, 1.f / n, views[0].all.at(x, y));
+          }
+          reads.colour += 1 + see, reads.copied += views.size();
+          continue;
+        }
         for (size_t k = 0; k < views.size(); ++k) {
-          const bool see = any && [&] { for (const auto& g : glass) if (g.reached[t]) return true; return false; }();
           const float share = views[k].to - views[k].from;
           const float longest = std::max({solid[k].near[t].longest, see ? glass[k].near[t].longest : 0, overlay.empty() ? 0 : overlay[t] * share});
-          if (longest < 1) {
-            sink(x, y, k, (views[k].from + views[k].to) / 2, share, views[k].all.at(x, y));
-            reads.colour += 1 + see, ++reads.copied;
-            continue;
-          }
-          const int n = std::max(int(std::ceil(longest / g_knobs.apart)), std::min(int(std::ceil(longest)), g_knobs.least));
+          const int n = std::max(int(std::ceil(longest / g_knobs.apart)), g_knobs.least);
           const float jitter = .5f + g_knobs.jitter * (Blur::noise(x, y, int(k)) - .5f);
           List ls = solid[k].near[t], lg = see ? glass[k].near[t] : List{};
           const Motion &hs = solid[k].motion(X, Y), &hg = see ? glass[k].motion(X, Y) : hs;
@@ -820,16 +839,16 @@ void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const st
           ++(solid[k].alike[t] && (!see || glass[k].alike[t]) ? reads.straight : reads.searched);
           for (int i = 0; i < n; ++i) {
             const float f = views[k].from + share * (i + jitter) / n;
-            const Image* from;
+            const Field* from;
             const auto at = place(solid, k, f, ls, hs, second.get(), from);
             float c[7]{}, g[4]{};
-            sample(*from, at.x, at.y, c), ++reads.colour;
+            from->colour(at.x, at.y, c), ++reads.colour;
             if (see) {
               const auto on = place(glass, k, f, lg, hg, nullptr, from);
-              if (on.near >= at.near) sample(*from, on.x, on.y, g), ++reads.colour;
+              if (on.near >= at.near) from->colour(on.x, on.y, g), ++reads.colour;
             }
             for (int q = 0; q < 7; ++q) c[q] = c[q] * (1 - g[3]) + (q > 3 ? g[q - 4] : q == 3 ? g[3] : 0);
-            sink(x, y, k, f, share / n, c);
+            sink(x - pad, y - pad, k, f, share / n, c);
           }
         }
       }
@@ -838,13 +857,15 @@ void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const st
   for (int t = 0; t < tw * th; ++t) {
     const Reads& q = spent[size_t(t)];
     cost.sum.copied += q.copied, cost.sum.straight += q.straight, cost.sum.searched += q.searched, cost.sum.looks += q.looks, cost.sum.hidden += q.hidden, cost.sum.guessed += q.guessed;
-    const int px = (std::min((t % tw + 1) * kTile, w) - t % tw * kTile) * (std::min((t / tw + 1) * kTile, h) - t / tw * kTile);
+    const auto inside = [&](int u, int size) { return std::min((u + 1) * kTile, size - pad) - std::max(u * kTile, pad); };
+    const int across = inside(t % tw, w), down = inside(t / tw, h), px = across * down;
+    if (across <= 0 || down <= 0) continue;
     cost.motion.push_back(float(spent[size_t(t)].motion) / px), cost.colour.push_back(float(spent[size_t(t)].colour) / px);
   }
 }
 Image trace(const std::vector<View>& views, Cost& cost, bool neighbours) {
   Image out;
-  out.reset(views[0].solid.w, views[0].solid.h, 7);
+  out.reset(views[0].solid.w - 2 * views[0].pad, views[0].solid.h - 2 * views[0].pad, 7);
   trace(views, cost, neighbours, {}, [&](int x, int y, size_t, float, float share, const float* c) {
     float* o = out.at(x, y);
     for (int q = 0; q < 7; ++q) o[q] += c[q] * share;
@@ -998,7 +1019,7 @@ void labels(const World& world, const Renderer& renderer, size_t draw, int span,
   float travel = 0;
   for (int i = 0; i <= span; ++i) {
     const auto& cam = world.camera(std::min(i, kSteps - 1));
-    const Lens lens(cam, w, h);
+    const Lens lens(cam, w, h, world.pad);
     const M4 m = of(cam.view_from_world) * world.model(draw, std::min(i, kSteps - 1));
     float right = -1e9f;
     for (const V3& p : world.of_draw[draw]->points) right = std::max(right, float(lens.px(m.point(p)).x));
@@ -1052,90 +1073,6 @@ void labels(const World& world, const Renderer& renderer, size_t draw, int span,
   for (int j = 0; j < 32; ++j) rows([&](int x, int y) { c.add(x, y, label.state(x, y, (j + .5f) / 32), 1.f / 32, blurred[size_t(j * K / 32)].at(x, y)); });
   arm("blurred2-32-states", c.finish());
 }
-// A still white overlay (`mask`: per pixel its area's coverage, 0 to 255, then 0 or 1 at each 3D sample). What becomes of its
-// edges where it is laid over the pixel's mean, as over a looked-up picture, and not over the samples that it leaves open.
-void still_overlay(const Renderer& renderer, const World& world, const char* mask, int span, const std::string& path, const std::string& row) {
-  const int w = world.w, h = world.h;
-  std::vector<uint8_t> ink(size_t(w) * h * 5);
-  if (!std::ifstream(mask, std::ios::binary).read(reinterpret_cast<char*>(ink.data()), std::streamsize(ink.size()))) throw std::runtime_error("the mask has another size");
-  const auto state = [&](int x, int y) {
-    const uint8_t* i = &ink[(size_t(y) * w + x) * 5];
-    State s;
-    s.a = float(i[0]) / 255;
-    std::fill_n(s.o, 3, .95f * s.a);
-    for (int k = 0; k < 4; ++k) s.b[k] = i[k + 1];
-    return s;
-  };
-  const auto rows = [&](const auto& f) { parallel(h, [&](int y) { for (int x = 0; x < w; ++x) f(x, y); }); };
-  View v;
-  const auto plain = [&](int n, Composer& by_sample, Composer* by_pixel) {
-    for (int j = 0; j < n; ++j) {
-      renderer.draw((2 * j + 1) * span / (2 * n), 0, 0, v, true);
-      rows([&](int x, int y) {
-        by_sample.add(x, y, state(x, y), 1.f / n, v.all.at(x, y), v.samples.at(x, y));
-        if (by_pixel) by_pixel->add(x, y, state(x, y), 1.f / n, v.all.at(x, y));
-      });
-    }
-  };
-  Composer reference(w, h), kept(w, h), meant(w, h), looked(w, h), mixed(w, h);
-  plain(64, reference, nullptr), plain(8, kept, &meant);
-  std::vector<View> views(2);
-  for (int k = 0; k < 2; ++k) {
-    auto& q = views[size_t(k)];
-    renderer.draw((2 * k + 1) * span / 4, k * span / 2, std::min((k + 1) * span / 2, kSteps - 1), q, true);
-    q.at = (k + .5f) / 2, q.from = float(k) / 2, q.to = float(k + 1) / 2;
-  }
-  Cost cost;
-  trace(views, cost, true, {}, [&](int x, int y, size_t k, float, float share, const float* light) {
-    looked.add(x, y, state(x, y), share, light);
-    // A pixel that is copied still has its samples.
-    mixed.add(x, y, state(x, y), share, light, light == views[k].all.at(x, y) ? views[k].samples.at(x, y) : nullptr);
-  });
-  const Codes truth = reference.finish(), today = kept.finish();
-  std::vector<uint8_t> edge(size_t(w) * h);
-  for (size_t p = 0; p < edge.size(); ++p) edge[p] = ink[p * 5] > 0 && ink[p * 5] < 255;
-  write(truth, path + "ink-steps64.ppm"), write(today, path + "ink-steps8.ppm");
-  score("steps8 from steps64", today, truth, edge, row);
-  for (const auto& [name, c] : {std::pair{"steps8-mean", &meant}, {"lookup", &looked}, {"lookup-copies-kept", &mixed}}) {
-    const Codes made = c->finish();
-    write(made, path + "ink-" + name + ".ppm");
-    if (c == &meant) score(std::string(name) + " from steps8", made, today, edge, row);
-    score(std::string(name) + " from steps64", made, truth, edge, row);
-  }
-}
-// What the GPU's pass is timed on (tests/shutter_lookup.cpp reads it, and says the layout): the views as an engine would
-// store them, then this program's picture and its reads. In rows, nothing padded.
-void dump(const std::vector<View>& views, const Codes& picture, const Cost& cost, const std::string& path) {
-  std::ofstream out(path, std::ios::binary);
-  const auto put = [&](const auto& v) { out.write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size() * sizeof v[0])); };
-  const size_t n = size_t(picture.w) * picture.h;
-  bool glass = false;
-  for (const auto& v : views) glass |= v.has_glass;
-  put(std::array<uint32_t, 6>{0x4c425348u, uint32_t(picture.w), uint32_t(picture.h), uint32_t(views.size()), glass, uint32_t(cost.motion.size())});
-  put(std::array<float, 4>{g_knobs.apart, float(g_knobs.most), g_knobs.tolerance, float(g_knobs.least)});
-  std::vector<_Float16> half;
-  std::vector<float> near(n);
-  const auto image = [&](const Image& i, int first, int count, auto&& last) {
-    half.resize(n * 4);
-    for (size_t p = 0; p < n; ++p) {
-      for (int k = 0; k < count; ++k) half[p * 4 + size_t(k)] = _Float16(i.v[p * size_t(i.n) + size_t(first + k)]);
-      if (count < 4) half[p * 4 + 3] = _Float16(last);
-    }
-    put(half);
-  };
-  const auto motion = [&](const std::vector<Motion>& m) {
-    half.resize(n * 2);
-    for (size_t p = 0; p < n; ++p) half[p * 2] = _Float16(m[p].vx), half[p * 2 + 1] = _Float16(m[p].vy), near[p] = m[p].near;
-    put(half), put(near);
-  };
-  for (const auto& v : views) {
-    put(std::array<float, 3>{v.at, v.from, v.to});
-    image(v.solid, 0, 4, 0), image(v.solid, 4, 3, 1), motion(v.front);
-    if (glass) image(v.glass, 0, 4, 0), motion(v.glassy);
-  }
-  put(picture.v), put(cost.motion), put(cost.colour);
-  if (!out.flush()) throw std::runtime_error("cannot write " + path);
-}
 void add(Image& sum, const Image& v) { for (size_t i = 0; i < sum.v.size(); ++i) sum.v[i] += v.v[i]; }
 }  // namespace
 
@@ -1149,8 +1086,11 @@ int main(int argc, char** argv) try {
   world.w = std::atoi(argv[2]), world.h = std::atoi(argv[3]), g_threads = std::atoi(argv[4]);
   if (std::sscanf(argv[5], "%f,%d,%f,%f,%d,%d", &g_knobs.apart, &g_knobs.most, &g_knobs.tolerance, &g_knobs.jitter, &g_knobs.least, &g_knobs.ends) != 6 || g_knobs.most > 8) throw std::invalid_argument("APART,MOST,TOLERANCE,JITTER,LEAST,ENDS");
   std::vector<int> counts{1, 2, 3, 4};
-  if (std::getenv("DUMP") && g_knobs.ends) throw std::invalid_argument("DUMP takes the views in the middle of each half: ENDS 0");
-  if (std::getenv("CLIP")) g_arms = {8}, counts = {2};  // only what a clip shows
+  if (std::getenv("CLIP")) g_arms = {1, 2, 8}, counts = {2};  // only what a clip shows
+  if (const char* m = std::getenv("MARGIN")) g_knobs.margin = std::atoi(m);
+  g_knobs.filtered = !std::getenv("NEAREST");
+  if (const char* m = std::getenv("SAMPLES")) g_knobs.samples = std::atoi(m);
+  if (const char* m = std::getenv("STILL")) g_knobs.still = float(std::atof(m));
   const int span = std::atof(argv[6]) == 1 ? kSteps : kSteps / 2;
   const std::string prefix = argv[7];
   const Renderer renderer(world);
@@ -1164,33 +1104,17 @@ int main(int argc, char** argv) try {
       labels(world, renderer, size_t(std::atoi(draw)), span, path, row);
       continue;
     }
-    if (const char* mask = std::getenv("STILL_OVERLAY")) {
-      still_overlay(renderer, world, mask, span, path, row);
-      continue;
-    }
-    if (std::getenv("DUMP")) {  // only the two views and what the lookup makes of them
-      std::vector<View> views(2);
-      for (int k = 0; k < 2; ++k) {
-        auto& q = views[size_t(k)];
-        renderer.draw((2 * k + 1) * span / 4, k * span / 2, end((k + 1) * span / 2), q);
-        // As they are stored, so that a difference between the two pictures is one of the lookup.
-        for (auto* image : {&q.all, &q.solid, &q.glass}) for (float& x : image->v) x = float(_Float16(x));
-        for (auto* layer : {&q.front, &q.glassy}) for (Motion& x : *layer) x.vx = float(_Float16(x.vx)), x.vy = float(_Float16(x.vy));
-        q.at = .25f + .5f * float(k), q.from = .5f * float(k), q.to = q.from + .5f;
-      }
-      Cost cost;
-      const Codes made = finish(trace(views, cost, true), 1);
-      report("trace2", cost, row), dump(views, made, cost, path + "views.bin"), write(made, path + "trace2.ppm");
-      continue;
-    }
     const bool clip = std::getenv("CLIP");
+    const bool fine = !std::getenv("FOUR_PLACES");  // the truth's samples fill their pixels, or lie at 4 places of each as a step's do
     View v;
     const auto plain = [&](int n, bool centred, int span) {
       Image sum;
       sum.reset(world.w, world.h, 7);
       for (int j = 0; j < n; ++j) {
         const int i = centred ? (2 * j + 1) * span / (2 * n) : j * span / n;
+        if (n > 32 && fine) world.dx = (std::fmod((j + .5) * .7548776662466927, 1.) - .5) / 4, world.dy = (std::fmod((j + .5) * .5698402909980532, 1.) - .5) / 4;
         renderer.draw(i, i, i, v), add(sum, v.all);
+        world.dx = world.dy = 0;
       }
       return finish(sum, float(n));
     };
@@ -1203,31 +1127,48 @@ int main(int argc, char** argv) try {
     const auto arm = [&](const std::string& name, const Codes& c) { score(name, c, truth, moving, row), write(c, path + name + ".ppm"); };
     for (int n : g_arms) arm("steps" + std::to_string(n), plain(n, true, span));
     if (clip) write(plain(8, false, kSteps), path + "today.ppm");  // the engine's eight steps over the whole frame
+    // A view with more samples: draws of 4 at other places of each pixel, together.
+    const auto drawn = [&](int i, int a, int b, View& out, bool second) {
+      static constexpr double kPlaces[7][2] = {{0, 0}, {-1, -1}, {1, 1}, {-1.5, -.5}, {-.5, 1.5}, {.5, -1.5}, {1.5, .5}};
+      const int n = g_knobs.samples / 4, first = n - 1;  // 0, 1 to 2, or 3 to 6
+      View more;
+      for (int k = 0; k < n; ++k) {
+        world.dx = kPlaces[first + k][0] / 16, world.dy = kPlaces[first + k][1] / 16;
+        renderer.draw(i, a, b, k ? more : out, false, second);
+        if (k) add(out.all, more.all), add(out.solid, more.solid), add(out.glass, more.glass), add(out.second, more.second);
+      }
+      for (Image* m : {&out.all, &out.solid, &out.glass, &out.second}) for (float& v : m->v) v /= float(n);
+      world.dx = world.dy = 0;
+    };
     for (int K : counts) {
       std::vector<View> views(static_cast<size_t>(K));
       float longest = 0;
+      world.margin((g_knobs.margin * world.h / 1080 + kTile - 1) / kTile * kTile);
       std::unique_ptr<View> seconds;  // view 0 with what its nearest objects hide
       for (int k = 0; k < K; ++k) {
         auto& q = views[size_t(k)];
         const int parts = g_knobs.ends && K > 1 ? 2 * K - 2 : 2 * K, i = g_knobs.ends && K > 1 ? 2 * k : 2 * k + 1;  // in `parts` of the shutter
         const int lo = std::max(i - 1, 0), hi = std::min(i + 1, parts);
-        renderer.draw(end(i * span / parts), lo * span / parts, end(hi * span / parts), q);
+        drawn(end(i * span / parts), lo * span / parts, end(hi * span / parts), q, false);
         q.at = float(i) / parts, q.from = float(lo) / parts, q.to = float(hi) / parts;
-        if (k == 0 && K < 3) seconds = std::make_unique<View>(), renderer.draw(end(i * span / parts), lo * span / parts, end(hi * span / parts), *seconds, false, true);
+        if (k == 0 && K < 3) seconds = std::make_unique<View>(), drawn(end(i * span / parts), lo * span / parts, end(hi * span / parts), *seconds, true);
         for (const auto* m : {&q.front, &q.glassy}) for (const auto& s : *m) longest = std::max(longest, std::sqrt(s.vx * s.vx + s.vy * s.vy));
       }
-      const int reach = int(std::ceil(longest * .5f));
+      const Image padded = [&] { Image a; a.reset(world.w, world.h, 7); return a; }();
+      const int pad = world.pad, reach = int(std::ceil(longest * .5f));
+      world.margin(0);
       std::cout << row << ",\"views\":" << K << ",\"longest_px\":" << longest << "}" << std::endl;
       const std::string tag = std::to_string(K);
       if (K == 2 && g_arms.size() > 2 && !g_knobs.ends) {  // the game filter, everything as one picture that moves as the nearest surface does
-        Image a;
-        a.reset(world.w, world.h, 7);
+        Image a = padded, picture;
+        picture.reset(world.w, world.h, 7);
         for (int k = 0; k < K; ++k) {
           auto nearest = views[size_t(k)].front;
           for (size_t p = 0; p < nearest.size(); ++p) if (views[size_t(k)].glassy[p].near != kFar) nearest[p] = views[size_t(k)].glassy[p];
           Blur(views[size_t(k)].all, nearest, reach).gather(24, k, a);
         }
-        arm("gather" + tag, finish(a, float(K)));
+        for (int y = 0; y < world.h; ++y) std::copy_n(a.at(pad, y + pad), size_t(world.w) * 7, picture.at(0, y));
+        arm("gather" + tag, finish(picture, float(K)));
       }
       Cost cost;
       arm("trace" + tag, finish(trace(views, cost, true), 1));
