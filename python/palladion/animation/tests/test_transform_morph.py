@@ -488,6 +488,9 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
         def before(self, x, y):
             return (x, y) in ((before, morph), (morph, after))
 
+        def put_in_order(self, x, y):
+            return "in a Sequential"
+
         def held(self, node, prop, *, at):  # both ends whole: the opacity check passes
             return (1.0,)
 
@@ -532,6 +535,9 @@ def test_the_check_admits_a_paint_writer_before_a_faded_copy_where_the_timeline_
         def before(self, x, y):
             return (x, y) in ((before, morph), (morph, after))
 
+        def put_in_order(self, x, y):
+            return "in a Sequential"
+
         def held(self, node, prop, *, at):
             return self.fill if prop == "fill_opacity" else (1.0,)
 
@@ -543,7 +549,7 @@ def test_the_check_admits_a_paint_writer_before_a_faded_copy_where_the_timeline_
     morph._check(Compiler(before))  # the Write ends at the authored 0.5, which the morph read
     morph._check(Compiler(after))  # the remedy of the refusals below
     with pytest.raises(NotImplementedError, match=r"Write changes the fill opacity of .* while the morph plays.*: "
-                                                  r"play the Write after the morph$"):
+                                                  r"play the Write after the morph: in a Sequential$"):
         morph._check(Compiler(beside))
     with pytest.raises(NotImplementedError, match=r"Write changes the fill opacity of .* before the morph, to a value "
                                                   r"the build cannot read as a number .*: play the Write after the "

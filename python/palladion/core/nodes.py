@@ -22,7 +22,7 @@ import re
 import weakref
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import FunctionType, MappingProxyType
 
 import numpy as np
@@ -338,12 +338,14 @@ class Node:
 
         return lambda memo: deepcopy(owner, memo).node
 
-    def copy(self) -> Node:
+    def copy(self, *, keep_clip: Callable[[Clip], bool] | None = None) -> Node:
         """A new, detached node of the same class (Manim's `mob.copy()`): every authored
         property base and what the node owns (path verbs and points, a typeset request, a
         mesh) copied, containers and arrays new and Exprs shared; its children copied the
         same way, in order. A copy is a new entity: it has no key (every node of it has
-        `key=None`), no parent and no clips, and its site is where `copy()` was called.
+        `key=None`), no parent and by default no clips. Its site is where `copy()` was called.
+        For a capture in the same scene, `keep_clip` selects clips to copy throughout
+        the subtree. They keep their intervals and reads but have new clip records.
         Nodes it only names (a Morph's source and target) are shared, not copied, and a
         base that reads another node still reads that node.
 
@@ -363,6 +365,8 @@ class Node:
                 if k not in ("parent", "children", "_clips"):
                     setattr(c, k, _copied_value(v))
             c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
+            if keep_clip is not None:
+                c._clips = [replace(clip) for clip in n._clips if keep_clip(clip)]
             if parent is None:
                 out = c
             else:
@@ -850,7 +854,7 @@ class StepTrail(_Path2D):
     written and gives `keep` in its place: a count in frames from a duration in seconds.
 
     The holder's `prop` has 2 or more components and only step clips; the holder may be a child
-    of the trail (a hidden Tracker, as `palladion.plot.trail` makes). Not built for a trail yet,
+    of the trail (a hidden Tracker, as `TracedPath` makes: `timeline/trails.py`). Not built for a trail yet,
     and refused at build: a trim, a dash or a warp of it, a morph from or to it, and a step or
     spring that reads its geometry or box."""
 
@@ -1059,6 +1063,9 @@ class Tracker(Node):
 
     KIND = fb.NodeKind.Tracker
     value = Prop(P.Value, 2)
+    # True of one that holds a constant which only the compile can find, and that nothing
+    # moves: what reads it is not bound to it, and an animation of that stays where it ends.
+    found_at_build = False
 
 
 class _Container(Node):

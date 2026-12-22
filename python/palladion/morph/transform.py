@@ -173,16 +173,19 @@ class Transform(Morphing):
 
     def _refuse_inner(self, source) -> None:
         """A drawable of the source drawn inside an owner that has a node of its own (a
-        part or letter of an equation or text, a member of a card, a layout container or
-        axes) is refused: that node does not parent the results. A plain group has no node,
-        so its members are the scene's; the source's own nodes (a text's, over its glyphs)
-        are its own."""
-        from palladion.mobject.membership import _is_root
+        part or letter of an equation or text, a member of a card or axes) is refused: that
+        node does not parent the results. A plain group has no node, so its members are the
+        scene's; the source's own nodes (a text's, over its glyphs) are its own. A layout
+        container draws nothing, so an item's results stand on the scene, and what later names
+        the container reaches them with its other items (the lens)."""
+        from palladion.mobject.membership import _OWNER, _is_root
 
         nodes = [m.handle.node for m in _walk(source) if getattr(m.handle, "node", None) is not None]
         ids = {id(n) for n in nodes}
         for n in nodes:
             p = n.parent
+            while p is not None and getattr(getattr(p, _OWNER, None), "LAYS_OUT", False):
+                p = p.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
                 raise DiagnosticError(
                     "MORPH_OWNED_SOURCE",
@@ -282,7 +285,8 @@ class Transform(Morphing):
                     raise NotImplementedError(
                         f"TRANSFORM_TARGET_MOVES: {type(writer).__name__}{at(writer)} changes {_name(n)} "
                         f"({prop}) while Transform{at(self)} plays. Manim copies its target "
-                        f"{self.target_mobject!r} when the play begins. Change it before the Transform in a Sequential.")
+                        f"{self.target_mobject!r} when the play begins. Change it before the Transform: "
+                        f"{compiler.put_in_order(writer, self)}")
 
     def _refuse_reshaped_padding(self, compiler):
         """A faded copy carries its member's authored outline under the member's evaluated

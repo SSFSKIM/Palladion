@@ -737,7 +737,7 @@ def _node_name(n) -> str:
 
 def _reads_live(exprs) -> bool:
     """Whether any of `exprs` reads live state: a read not captured at a clip's start, or
-    the scene's time."""
+    the scene's time. A constant the compile finds (`Tracker.found_at_build`) is not live."""
     from palladion.ir.schema_fb import ExprOp
 
     stack, seen = list(exprs), set()
@@ -746,7 +746,8 @@ def _reads_live(exprs) -> bool:
         if id(e) in seen:
             continue
         seen.add(id(e))
-        if e.op == ExprOp.Time or (e.op == ExprOp.Read and not e.owner.captured):
+        if e.op == ExprOp.Time or (
+                e.op == ExprOp.Read and not e.owner.captured and not getattr(e.owner.node, "found_at_build", False)):
             return True
         stack.extend(e.args)
     return False

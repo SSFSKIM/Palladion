@@ -39,6 +39,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("timeline/compile.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
     # Presence's check of an object kept off: where a pose of the layout may move a node it reads.
     ("timeline/presence.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # A text written on its own lines for the wire: the poses that name it name its group.
+    ("layout/lettered.py", "_layout_poses"): "a public way to name another node in the scene's layout poses (C1)",
 }
 
 # Private names of one C3 lane read from another, pinned so that a rename fails here, with

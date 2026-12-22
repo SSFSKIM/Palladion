@@ -44,11 +44,23 @@ longer = math.place(P.MathTex(...), align=P.UL)     # replaces it later, at the 
 P.LabelColumn({dot: label, ...}, side=P.RIGHT, within=page.area("ends"))
 ```
 
-Each label stands level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. The order is the marks' order at the start, and the given order where they coincide. A change of order during the scene stops the build unless the author allows crossed leaders. The ranked charts contain a private version of this rule; both should share one.
+Each label stands level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. The order is the marks' order when the labels first show, and the given order where they coincide or can't be known. If marks change places later, the labels keep their order and the leaders cross. (The draft stopped the build there; that needed a second evaluation of the timeline in Python, which kept producing wrong answers.) Once one label has to move, every label gets a leader, so a column never shows some and not others. The ranked charts contain a private version of this rule; both should share one.
 
 `Axes` checks its own labels: numbers never touch each other or the axis name.
 
 Choosing a clear side for a single label stays with the existing `avoid`. A label riding a moving point is not in this design: one side rarely stays clear for a whole sweep.
+
+### 2b. Labels beside curves
+
+```python
+P.CurveLabels({curve: label, ...}, within=ax)
+```
+
+Asked for by the lesson trials: a projectile film searched for places by hand, and one more path broke the search. Each label stands beside its own curve, nearer to it than to any other, off everything drawn and the axes' numbers and names, near the crest or the end, on one side for the family. The search is over places along the curves, on numbers. No clear place: the labels get smaller, down to 85%, then the build stops.
+
+- **It does not use the engine's `Avoid`.** `Avoid` refuses a curve whose formula reads a value, and that is how these films draw curves; and nearer-than-any-other is not a clearance.
+- **A curve that a value draws** is known only once the timeline says how far the value goes. The places are then found at the compile, against everything the curve draws over all the values it is ever given, in no order: no evaluation of the timeline.
+- **A label does not move.** A curve that bends, or is moved or morphed without its label, stops the build while the label is on screen.
 
 ### 3. Second stage: ranges that follow a value
 
