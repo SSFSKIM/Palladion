@@ -24,7 +24,7 @@ Operations on filled shapes whose results are curves, and SVG import, for the 2D
   --release --test svg_set`), compared with the import element by element.
 - `compare/`: a tool of its own, on the unpatched `resvg`: draws files and what the import wrote back from them, and
   compares the pictures. `compare/check.sh` runs it and the reading above on the illustration set and resvg's
-  suite (the job `svg-import`); `known.tsv` lists the files that differ, with reasons.
+  suite (the job `svg-import`; run it as `svg-import-identity`, which also compares the hosts' bytes); `known.tsv` lists the files that differ, with reasons.
 - `tests/fixtures/results.tsv`: results that `cpp/curve/tests/shape_ops_test.cpp` trims, dashes, morphs
   and strokes. After a change that means to alter them, rewrite it with
   `PLD_VECTOR_REWRITE=1 cargo test --release --test fixtures`.

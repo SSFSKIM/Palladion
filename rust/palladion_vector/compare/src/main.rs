@@ -2,8 +2,8 @@
 //! of the same path under WRITTEN with the unpatched resvg, and compares the pictures.
 //!
 //! A file passes when at most 20 pixels differ by more than 2 codes in any premultiplied channel. KNOWN lists
-//! files that don't, a path and a reason on each line; the run fails on any other, and on a listed file
-//! that passes. Prints the failures, then the share that passed in each directory.
+//! files whose pixels differ more, a path and a reason on each line; the run fails on any other, on a listed file
+//! that passes, and on every picture that is missing or of another size. Prints the failures, then the share that passed in each directory.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,7 +24,8 @@ enum Verdict {
     Wrong(String),
 }
 
-fn draw(data: &[u8], fonts: &usvg::FontdbResolver) -> Result<tiny_skia::Pixmap, String> {
+/// The picture, drawn `SIDE` long, and the size the file gives it.
+fn draw(data: &[u8], fonts: &usvg::FontdbResolver) -> Result<(tiny_skia::Pixmap, [f32; 2]), String> {
     let resolvers = usvg::Resolvers {
         image_href: usvg::ImageHrefResolver {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
@@ -38,17 +39,17 @@ fn draw(data: &[u8], fonts: &usvg::FontdbResolver) -> Result<tiny_skia::Pixmap, 
     let side = |v: f32| ((v * scale).ceil() as u32).max(1);
     let mut picture = tiny_skia::Pixmap::new(side(w), side(h)).ok_or("no picture of that size")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut picture.as_mut());
-    Ok(picture)
+    Ok((picture, [w, h]))
 }
 
 fn compare(original: &Path, written: &Path, fonts: &usvg::FontdbResolver) -> Verdict {
     let read = |p: &Path| std::fs::read(p).map_err(|e| e.to_string()).and_then(|d| draw(&d, fonts));
     match (read(original), read(written)) {
-        (Ok(a), Ok(b)) if (a.width(), a.height()) == (b.width(), b.height()) => {
+        (Ok((a, m)), Ok((b, n))) if a.data().len() == b.data().len() && (0..2).all(|i| (m[i] - n[i]).abs() <= 1e-4 * m[i]) => {
             let far = |(p, q): (&[u8], &[u8])| p.iter().zip(q).any(|(a, b)| a.abs_diff(*b) > CODES);
             Verdict::Differs(a.data().chunks(4).zip(b.data().chunks(4)).filter(|&pair| far(pair)).count())
         }
-        (Ok(_), Ok(_)) => Verdict::Wrong("another size".into()),
+        (Ok((_, m)), Ok((_, n))) => Verdict::Wrong(format!("another size: {n:?}, not {m:?}")),
         (Err(_), Err(_)) => Verdict::Unreadable,
         (Err(e), Ok(_)) => Verdict::Wrong(format!("only the original can't be drawn: {e}")),
         (Ok(_), Err(e)) => Verdict::Wrong(format!("nothing to draw: {e}")),
@@ -118,6 +119,7 @@ fn main() -> ExitCode {
     let mut failed = false;
     let verdicts = verdicts.into_inner().unwrap();
     for (file, verdict) in &verdicts {
+        let missing = matches!(verdict, Verdict::Wrong(_));
         let says = match verdict {
             Verdict::Unreadable => continue,
             Verdict::Differs(n) if *n <= PIXELS => None,
@@ -127,7 +129,7 @@ fn main() -> ExitCode {
         let group = groups.entry(file.rsplit_once('/').map_or("", |(dir, _)| dir)).or_default();
         group.1 += 1;
         group.0 += usize::from(says.is_none());
-        let listed = known.contains(&file.as_str());
+        let listed = known.contains(&file.as_str()) && !missing;
         match (says, listed) {
             (Some(says), true) => println!("known   {file}: {says}"),
             (Some(says), false) => {

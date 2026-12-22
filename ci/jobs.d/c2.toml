@@ -5,8 +5,8 @@
 # suite. Each is imported and written back as plain SVG, and the unpatched resvg draws both: at most 20 pixels may
 # differ by more than 2 codes, except in the files compare/known.tsv lists with their reasons. The illustrations
 # are read a second time too, and every element and use must be where that reading puts it. Under two minutes, most
-# of it compiling. In no group: nothing links the import yet, so it is run by name for a change to
-# rust/palladion_vector/src/svg or vendor/usvg.
+# of it compiling. In no group: nothing links the import yet, so for a change to
+# rust/palladion_vector/src/svg or vendor/usvg run `svg-import-identity` by name, which runs this one first.
 name = "svg-import"
 hosts = ["mac", "l4"]
 blobs = "ci/blobs/c2.json"
