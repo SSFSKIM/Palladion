@@ -523,6 +523,7 @@ Config configFor(gpu::Device& d, Config c) {
   // device's would turn the guard off and leave the job waiting for ever.
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
   c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
+  c.firstAlone = true;       // a wide window doesn't delay a job's first frame
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)

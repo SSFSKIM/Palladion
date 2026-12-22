@@ -2582,6 +2582,18 @@ void World::apply(Core& core, const Action& a) {
           else if (violation.empty()) violation = "device turn: a standing Wait kept the revoked candidate out";
         }
       }
+      if (cfg.core.firstAlone && violation.empty())
+        for (const Effect& x : out) {
+          if (x.kind != Effect::Kind::Describe) continue;
+          const auto [head, phase] = core.head(x.stream);
+          std::uint32_t& begun = begunTo[x.stream];
+          if (x.pos > head && begun <= head && (phase < Phase::Submitted || phase > Phase::Committed)) {
+            violation = "window: position " + std::to_string(x.pos) + " begins before the round of position " +
+                        std::to_string(head) + ", the first of its stream, is submitted";
+            break;
+          }
+          begun = std::max(begun, x.pos);
+        }
       absorb(out);
       // A cancel counts as first only if it came before its job's stop; after it, the stop decides.
       if (e.kind == Event::Kind::CancelAttempt && !deadBefore && !committedBefore) {

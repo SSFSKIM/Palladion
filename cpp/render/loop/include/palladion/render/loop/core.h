@@ -236,6 +236,7 @@ enum class Mutation : std::uint8_t {
   GpuDoneOfDead,             // a dead attempt's late GPU completion is stamped on its position's record -> record
   LastCauseWins,             // an attempt's record keeps its last cause, not its first                  -> cause
   CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
+  WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
 };
 const char* name(Mutation);
 
@@ -752,6 +753,10 @@ struct Config {
   // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
   // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
   std::uint64_t loadCeiling = 0;
+  // A stream starts with one position, which so gets the pool's and the GPU's first turn, and its window opens once that
+  // position's round is submitted; from then on it stays open. On in the engine; off in the model's worlds that need
+  // several positions to start together.
+  bool firstAlone = false;
   // The conservative scheduler (M2's baseline): one attempt at a time on the device, windows of one, no packs.
   bool conservative = false;
   // S5's edit reserve: memory master frames may not take, by lowering the master class's frame budget (its child of
@@ -871,6 +876,8 @@ class Core {
   // The progress winner's position, if any open stream has a head.
   std::optional<std::pair<JobId, std::uint32_t>> winnerHead() const;
   AttemptId winnerAttempt() const;
+  // A stream's head, and its attempt's phase (Candidate without one): the model's check of when a window opens.
+  std::pair<std::uint32_t, Phase> head(std::uint32_t stream) const;
   using Counters = CoreCounters;
   // What the step recorded (the counters, each job's counts, the cover rule's bookkeeping): write-only here; the
   // record side reads it through TallyView (tally_view.h).
@@ -1161,6 +1168,7 @@ class Core {
   void finalCheck(Attempt& a);
   void commitHeads();
   void startAttempts();
+  bool windowOpen(const Stream& st, std::uint32_t end) const;  // Config::firstAlone
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   bool residentCover(Attempt& w, std::uint64_t need);  // the same for resident memory
   void coverWinner();  // the winner's outstanding waits, judged again

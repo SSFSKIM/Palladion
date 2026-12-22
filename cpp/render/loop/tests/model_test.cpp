@@ -324,6 +324,32 @@ TEST(Model, TwoJobsShareOneDevice) {
   expectComplete(r);
 }
 
+// first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
+// others of its window begin once its round is submitted. Its overflow, whose retry comes when the window is already
+// open, and an edit that arrives at any point, before that submission too, find the same end.
+WorldConfig firstAlone() {
+  WorldConfig w = world("first-alone", 3);
+  w.core.firstAlone = true;
+  JobPlan m = job(1, 3, 1, 0, 3);
+  m.positions[0].frame.overflow = true;
+  m.positions[0].frame.demand = 2;
+  w.jobs.push_back(std::move(m));
+  JobPlan e = job(2, 1);
+  e.spec.cls = Class::Edit;
+  e.late = true;
+  w.jobs.push_back(std::move(e));
+  return w;
+}
+TEST(Model, AStreamsFirstPositionStartsAlone) {
+  const Result r = run(firstAlone());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.retries, 0u);
+  EXPECT_GT(r.witness.lateJobs, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(), Mutation::WindowOpensAtOnce, "window:"); }
+
 // ---- The named cases (M1) ----------------------------------------------------------------------------------------
 
 // count-before-delivery (first read, 1): an older position ready, a later submission's error counted before its

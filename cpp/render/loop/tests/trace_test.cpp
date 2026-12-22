@@ -2513,6 +2513,47 @@ TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
   }
 }
 
+// At any window a job's first position goes alone until its round is submitted: every task of it before that runs before
+// any of a later one, and its submission is the first.
+TEST(TraceLoop, AWideWindowDoesNotDelayTheFirstFrame) {
+  struct Logged final : JobSource {
+    std::shared_ptr<JobSource> of;
+    std::function<void(std::uint32_t)> on;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      on(pos);
+      return of->describe(s, pos);
+    }
+  };
+  for (const std::uint32_t window : {4u, 16u, 26u}) {
+    SCOPED_TRACE(window);
+    std::mutex m;
+    std::vector<std::uint32_t> began;  // positions, by task: described, made, and submitted (from 100)
+    const auto on = [&](std::uint32_t what) {
+      std::lock_guard l(m);
+      began.push_back(what);
+    };
+    ShotRig w(false, {}, [&](EngineOptions& o) {
+      o.onInstance = [&](JobId, std::uint32_t pos, bool, const graph::Instance&) { on(pos); };
+      o.onSubmitted = [&, submitted = std::move(o.onSubmitted)](gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
+        for (const SubmittedSegment& x : segs) on(100 + x.pos);
+        submitted(s, segs);
+      };
+    });
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, 40, window, sink);
+    auto source = std::make_shared<Logged>();
+    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 40, kMoving, kStill);
+    source->on = on;
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    w.delivered(1, *sink, 40);
+    std::lock_guard l(m);
+    const auto submitted = std::ranges::find(began, 100u);
+    ASSERT_NE(submitted, began.end());
+    for (auto it = began.begin(); it != submitted; ++it) EXPECT_EQ(*it, 0u) << "before the first frame was submitted";
+  }
+}
+
 // A window wider than the frame budget holds: every frame is delivered, nothing is drawn again for it, and what asks for
 // room in vain holds none.
 TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {

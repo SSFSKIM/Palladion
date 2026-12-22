@@ -142,6 +142,7 @@ const char* name(Mutation m) {
     case Mutation::GpuDoneOfDead: return "gpu-done-of-dead";
     case Mutation::LastCauseWins: return "last-cause-wins";
     case Mutation::CreationUnreported: return "creation-unreported";
+    case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
   }
   return "?";
 }
@@ -4415,6 +4416,22 @@ bool Core::advance(Attempt& a, bool winner) {
   }
 }
 
+std::pair<std::uint32_t, Phase> Core::head(std::uint32_t stream) const {
+  const Stream& st = streams_.at(stream);
+  const Attempt* a = st.head < st.positions.size() ? attempt(st.positions[st.head].current) : nullptr;
+  return {st.head, a && a->death == Death::None ? a->phase : Phase::Candidate};
+}
+
+// Read from what is there: the head's units are submitted, or a later position has begun (so the window was open).
+bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
+  if (!config_.firstAlone || config_.mutation == Mutation::WindowOpensAtOnce) return true;
+  const Attempt* a = attempt(st.positions[st.head].current);
+  if (a && a->death == Death::None && a->phase >= Phase::Submitted) return true;
+  for (std::uint32_t p = st.head + 1; p < end; ++p)
+    if (const Position& later = st.positions[p]; later.describing || later.described) return true;
+  return false;
+}
+
 void Core::startAttempts() {
   // One position: described first, then given an attempt.
   const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
@@ -4473,7 +4490,8 @@ void Core::startAttempts() {
     for (std::uint32_t si : j.streams) {
       Stream& st = streams_[si];
       if (st.finishing || st.finished) continue;
-      const std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+      std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+      if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
       for (std::uint32_t p = st.head; p < end; ++p) startAt(jid, si, p);
     }
   }
