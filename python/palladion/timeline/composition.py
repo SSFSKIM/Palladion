@@ -375,7 +375,7 @@ class AnimationGroup(Animation):
         a rate function that never turns back) is asked throughout. The scene's time is
         live state too."""
         s, e = (_exact(x) for x in self.timings[k])
-        if (s == 0 and e == self.max_end_time and (self._linear() or _inside(self.rate_func))) or not _live(c):
+        if (s == 0 and e == self.max_end_time and (self._linear() or self._keeps_inside())) or not _live(c):
             return
         from palladion.expr import call_site
 
@@ -418,6 +418,13 @@ class AnimationGroup(Animation):
             "MANIM_FORM_UNSUPPORTED",
             f"{why} Put the member beside the group in a Parallel: `Parallel({group}({others}), {member})` in place "
             f"of the {group}, the member as written", file, line)
+
+    def _keeps_inside(self) -> bool:
+        """`_inside` of its rate function, asked for every change of every member."""
+        known = self.__dict__.get("_inside_of")
+        if known is None or known[0] is not self.rate_func:
+            known = self.__dict__["_inside_of"] = self.rate_func, _inside(self.rate_func)
+        return known[1]
 
     def _composed(self, ws: list):
         """A single writer on the group's clock. Only the explicit legacy clock
