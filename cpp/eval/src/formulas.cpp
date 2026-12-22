@@ -107,7 +107,13 @@ Formulas::Formulas(const SceneEvaluator::Impl& e, std::span<const EvaluatedNode>
         at = std::int32_t(prelude_nodes_.size());
         prelude_nodes_.push_back(e.order[s].node);
       }
+    prelude_steps_.insert(prelude_steps_.end(), out.begin(), out.end());
   }
+  std::sort(prelude_steps_.begin(), prelude_steps_.end());
+  prelude_steps_.erase(std::unique(prelude_steps_.begin(), prelude_steps_.end()), prelude_steps_.end());
+  for (const auto& g : groups_)
+    for (std::uint32_t& s : g->prelude)
+      s = std::uint32_t(std::lower_bound(prelude_steps_.begin(), prelude_steps_.end(), s) - prelude_steps_.begin());
 }
 
 struct Formulas::Resolve final : FormulaProgram::Resolver {
@@ -175,19 +181,23 @@ void FormulaTable::use(std::shared_ptr<const Formulas> f) {
 void FormulaTable::expect(std::span<const std::int64_t> times) { expected_.assign(times.begin(), times.end()); }
 
 /// Makes the window hold `t`: the instants expected from it on, or it alone.
-bool FormulaTable::place_window(std::int64_t t) {
-  if (lane_ < window_.size() && window_[lane_] == t) return true;
+void FormulaTable::place_window(std::int64_t t) {
+  if (lane_ < window_.size() && window_[lane_] == t) return;
   if (const auto it = std::find(window_.begin(), window_.end(), t); it != window_.end()) {
     lane_ = std::uint32_t(it - window_.begin());
-    return true;
+    return;
   }
   const auto from = std::find(expected_.begin(), expected_.end(), t);
+  // Programs change where the film moves on to another scene: what one holds that no instant has asked for a
+  // while goes (its paths, above all), so a table is as large as what a stretch of the film needs.
+  if (window_id_ % 8 == 0)
+    for (Values& v : values_)
+      if (!v.at.empty() && v.window + 8 < window_id_) v = Values{};
   window_.clear();
   for (auto it = from; it != expected_.end() && window_.size() < kLanes; ++it) window_.push_back(*it);
   if (window_.empty()) window_.push_back(t);
   lane_ = 0;
   ++window_id_;
-  return true;
 }
 
 bool FormulaTable::find(std::uint32_t s, std::int64_t t, Found& out) {
@@ -236,7 +246,7 @@ void FormulaTable::evaluate(const Formulas::Group& g, Values& v) {
       for (std::uint32_t i : f.prelude_nodes_) scene.nodes.push_back(f.base_[i]);
       scene.reads.assign(e.read_entries.size(), 0.0);
       scene.has_read.assign(e.read_entries.size(), 0);
-      held->ran.assign(e.order.size(), 0);
+      held->ran.assign(f.prelude_steps_.size(), 0);
       held->view = std::make_unique<StepScene>(scene, f.base_, f.prelude_place_);
     }
     Prelude& p = *held;
@@ -246,10 +256,10 @@ void FormulaTable::evaluate(const Formulas::Group& g, Values& v) {
       p.scene.in_frame.clear();
       std::fill(p.scene.has_read.begin(), p.scene.has_read.end(), 0);
     }
-    for (std::uint32_t s : g.prelude) {
-      if (p.ran[s] == window_id_) continue;
-      p.ran[s] = window_id_;
-      e.run_step(*p.view, s, t, {});
+    for (std::uint32_t k : g.prelude) {
+      if (p.ran[k] == window_id_) continue;
+      p.ran[k] = window_id_;
+      e.run_step(*p.view, f.prelude_steps_[k], t, {});
     }
     for (std::size_t i = 0; i < g.inputs.size(); ++i) {
       const auto& x = e.read_entries[g.inputs[i]];
@@ -259,10 +269,6 @@ void FormulaTable::evaluate(const Formulas::Group& g, Values& v) {
 
   const FormulaProgram& program = g.program;
   if (v.at.empty()) {
-    // Programs change where the film moves on to another scene: what the last one's hold (their paths,
-    // above all) goes, so a table is as large as what a stretch of the film needs.
-    for (Values& other : values_)
-      if (!other.at.empty() && other.window + 1 < window_id_) other = Values{};
     v.at.resize(program.formulas());
     std::uint32_t rows = 0;
     std::size_t longest = 0;
@@ -294,7 +300,7 @@ void FormulaTable::evaluate(const Formulas::Group& g, Values& v) {
         continue;
       }
       // Written over where nobody else holds it (a scene's node, a memo): its allocations are kept.
-      std::shared_ptr<EvaluatedPath>& path = v.paths[std::size_t(formula) * kLanes + l];
+      std::shared_ptr<EvaluatedPath>& path = v.paths[path_at(formula, l)];
       if (!path || path.use_count() != 1) {
         path = std::make_shared<EvaluatedPath>();
         path->verbs = prep.verbs;
@@ -332,7 +338,7 @@ const std::shared_ptr<EvaluatedPath>* FormulaTable::path(std::uint32_t s, std::i
     box.min = {rows[0], rows[W], 0};
     box.max = {rows[2 * W], rows[3 * W], 0};
   }
-  return &x.values->paths[std::size_t(x.formula) * kLanes + x.lane];
+  return &x.values->paths[path_at(x.formula, x.lane)];
 }
 
 std::size_t FormulaTable::bytes() const {

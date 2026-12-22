@@ -49,7 +49,7 @@ class Formulas {
 
   struct Group {
     std::vector<std::uint32_t> steps;    // its formulas, in the order of evaluation
-    std::vector<std::uint32_t> prelude;  // the steps its inputs are read from, dependencies first
+    std::vector<std::uint32_t> prelude;  // into prelude_steps_: the steps its inputs are read from, dependencies first
     std::vector<std::uint32_t> inputs;   // the reads it takes as inputs; input 0 is time, input k + 1 inputs[k]
     mutable std::once_flag once;
     mutable std::atomic<std::uint32_t> alone{0};  // instants asked alone of it before it was made
@@ -71,6 +71,7 @@ class Formulas {
   std::vector<char> wired_;            // per step: a formula whose value a reader takes from its program
   std::vector<Place> place_;           // per step
   std::vector<std::unique_ptr<Group>> groups_;
+  std::vector<std::uint32_t> prelude_steps_;  // the steps some group's inputs are read from, ascending
   std::vector<std::int32_t> prelude_place_;  // per node: its place among prelude_nodes_, or -1
   std::vector<std::uint32_t> prelude_nodes_;
 };
@@ -110,7 +111,12 @@ class FormulaTable {
     std::uint32_t formula, lane;
   };
   bool find(std::uint32_t s, std::int64_t t, Found& out);
-  bool place_window(std::int64_t t);
+  void place_window(std::int64_t t);
+  /// Where the path of a formula at a lane is kept. An instant alone takes two in turn: the scene still
+  /// holds the last one's when the next is written.
+  std::size_t path_at(std::uint32_t formula, std::size_t lane) const {
+    return std::size_t(formula) * kLanes + (window_.size() > 1 ? lane : window_id_ & 1);
+  }
   void evaluate(const Formulas::Group& g, Values& v);
 
   std::shared_ptr<const Formulas> f_;
@@ -127,7 +133,7 @@ class FormulaTable {
     EvaluatedScene scene;
     std::unique_ptr<StepScene> view;
     std::uint64_t window = 0;
-    std::vector<std::uint64_t> ran;   // per step of e.order: the window it last ran in
+    std::vector<std::uint64_t> ran;   // per step of prelude_steps_: the window it last ran in
   };
   std::vector<std::unique_ptr<Prelude>> preludes_;  // per lane
 };
