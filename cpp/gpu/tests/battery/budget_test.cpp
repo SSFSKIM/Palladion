@@ -16,6 +16,10 @@
 #include <mutex>
 #include <thread>
 
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
 namespace palladion::gpu::battery {
 namespace {
 
@@ -547,6 +551,73 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     // readback.
     add("a 4K frame", 3840ull * 2160 * 4, 2 * kMiB + 3, 4 * kKiB, 3840ull * 2160 * 8);
     return t;
+}
+
+// A Metal device follows the system's memory level from its opening (gpu.h, "Release"); no other backend hears one.
+TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const auto heard = [&] { return detail::coreOf(*d).systemMemoryHeard(); };
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d)) {
+        EXPECT_FALSE(heard());
+        return;
+    }
+#if defined(__APPLE__)
+    const auto system = [] {
+        int level = 0;
+        size_t size = sizeof level;
+        EXPECT_EQ(sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0), 0);
+        return level == 4   ? detail::SystemMemory::Critical
+               : level == 2 ? detail::SystemMemory::Warning
+                            : detail::SystemMemory::Normal;
+    };
+    // The system may change its level between the two reads: they agree within the time it takes to say so.
+    bool agree = false;
+    for (int i = 0; i < 500 && !agree; ++i) {
+        agree = heard() == system();  // none heard is no level of the system's
+        if (!agree) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(agree) << "the device's level is not the system's";
+#endif
+}
+
+// A Vulkan device whose driver has VK_EXT_memory_budget reads the budget at a reclaim step, and memory it makes shows in
+// what the process holds; no other backend says one. What a reading does to the pool is the trace device's to show
+// (core_test.cpp, FramePool.ItsBound...), where the case says what the system gives.
+TEST(Budget, AReclaimStepReadsWhatTheSystemLetsTheProcessHold) {
+    PLD_GPU_OPEN(d, testkit::options());
+    auto read = [&] {
+        EXPECT_TRUE(d->reclaim());
+        const auto s = detail::coreOf(*d).reclaimStats();
+        return std::pair(s.systemBudget, s.systemUsed);
+    };
+    const auto [budget, used] = read();
+    // The manifest's word for the extension is the driver's list, not what the backend made of it.
+    const bool told = d->facts().backend == Backend::Vulkan && testkit::runsKernels(*d) &&
+                      testkit::manifest(*d).find("\"VK_EXT_memory_budget\":true") != std::string::npos;
+    if (!told) {
+        EXPECT_EQ(budget + used, 0u);
+        return;
+    }
+    ASSERT_GT(budget, 0u) << "the driver has the extension and the step read nothing";
+    constexpr uint64_t kHeld = 64 * kMiB, kGrain = 4 * kMiB;  // a driver counts in its own blocks
+    auto held = d->product(d->derivedBudget(), {{SlotKind::Bytes, kHeld, {}, "a"}}, "held");
+    ASSERT_NE(held->state(), ProductState::Refused);
+    const auto [later, more] = read();
+    std::printf("[ budget   ] %s: %.1f of %.1f MiB held, then with 64 MiB made %.1f of %.1f MiB\n",
+                d->facts().adapter.c_str(), double(used) / double(kMiB), double(budget) / double(kMiB),
+                double(more) / double(kMiB), double(later) / double(kMiB));
+    // What a warning is read from: how much the budget leaves, beside the default's sixteenth of the heap.
+    const uint64_t heap = detail::coreOf(*d).reclaimStats().systemHeap;
+    std::printf("[ budget   ] %.1f MiB left of a heap of %.1f MiB; under %.1f MiB is a warning\n",
+                double(later - std::min(later, more)) / double(kMiB), double(heap) / double(kMiB),
+                double(heap / 16) / double(kMiB));
+    EXPECT_GE(heap, later) << "a budget larger than its heap";
+    EXPECT_GT(later, 0u);
+    // lavapipe reports the whole machine's memory in use, and memory no page of which is touched is not in use yet: an
+    // allocation need not show there, and others' do.
+    if (d->facts().executor == Executor::Cpu) std::printf("[ budget   ] a CPU driver: its use is the machine's, not compared\n");
+    else EXPECT_GE(more + kGrain, used + kHeld) << "memory the device made is not in what the process holds";
+    EXPECT_EQ(d->errorCount(), 0u);
 }
 
 // The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread

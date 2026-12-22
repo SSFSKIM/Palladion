@@ -57,7 +57,7 @@ TEST(Composite, AppleDispatchBudgetChargesEveryStepAndPossibleRunClose) {
   }
 }
 
-TEST(Composite, TheFoldOfSeveralViewsJoinsTheGroupAfterItsDefault) {
+TEST(Composite, TheFoldsOfSeveralViewsJoinTheGroupAfterItsDefault) {
   using namespace graph;
   Registry r;
   register_today_kinds(r);
@@ -66,22 +66,24 @@ TEST(Composite, TheFoldOfSeveralViewsJoinsTheGroupAfterItsDefault) {
   register_composite(r);
   register_composite_views(r);
   const auto members = r.members("engine.composite", "motion.composite");
-  ASSERT_EQ(members.size(), 2u);
+  ASSERT_EQ(members.size(), 3u);
   EXPECT_EQ(members[0]->id, "motion.composite");
   EXPECT_EQ(members[1]->id, "motion.composite.views8");
-  for (auto [steps, folds] : {std::pair{1u, 1u}, {8u, 1u}, {9u, 2u}, {24u, 3u}}) {
-    SCOPED_TRACE(steps);
+  EXPECT_EQ(members[2]->id, "motion.composite.views4");
+  for (auto [member, views, steps, folds] : {std::array{1u, 8u, 1u, 1u}, {1u, 8u, 8u, 1u}, {1u, 8u, 9u, 2u}, {1u, 8u, 24u, 3u},
+                                             {2u, 4u, 1u, 1u}, {2u, 4u, 4u, 1u}, {2u, 4u, 8u, 2u}, {2u, 4u, 9u, 3u}}) {
+    SCOPED_TRACE(::testing::Message() << views << " views, " << steps << " steps");
     PlanContext pc;
     pc.shutter_steps = steps;
     NodeShape node;
     node.inputs = {std::vector<InputShape>(steps), {InputShape{}}};
-    const auto f = members[1]->exec.plan({&node, 1}, pc);
+    const auto f = members[member]->exec.plan({&node, 1}, pc);
     ASSERT_EQ(f.passes.size(), 2 * folds);
     EXPECT_EQ(std::ranges::count(f.slots, "runs", &SlotTemplate::role), folds > 1);
     // Each batch's views are read in its own two passes alone, so the next batch's could take their storage.
     for (U step = 0; step < steps; ++step)
       for (U p = 0; p < f.passes.size(); ++p)
-        EXPECT_EQ(std::ranges::count(f.passes[p].uses, SlotRef::input(0, step, 0), &UseTemplate::slot), p / 2 == step / 8);
+        EXPECT_EQ(std::ranges::count(f.passes[p].uses, SlotRef::input(0, step, 0), &UseTemplate::slot), p / 2 == step / views);
   }
 }
 
@@ -310,7 +312,7 @@ std::shared_ptr<const graph::RegistrySnapshot> world(std::optional<Cost> composi
   register_graph_tuning(r);
   for (const char* id : {kOverlay, kPicture, kPicking}) EXPECT_TRUE(r.add_form(*scratch.form(id)));
   std::string e;
-  for (const char* id : {"motion.composite", "motion.composite.views8"}) {
+  for (const char* id : {"motion.composite", "motion.composite.views8", "motion.composite.views4"}) {
     Implementation c = *scratch.implementation("engine.composite", id);
     c.exec.pipelines.clear();
     c.exec.modules.clear();
@@ -468,7 +470,7 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
                  << probe.error;
   for (const auto [w, h, steps, member] : [&] {
          std::vector<std::tuple<U, U, U, U>> all;
-         for (const auto [w, h] : sizes) for (const U steps : {1u, 8u}) for (const U member : {0u, 1u}) all.push_back({w, h, steps, member});
+         for (const auto [w, h] : sizes) for (const U steps : {1u, 8u}) for (const U member : {0u, 1u, 2u}) all.push_back({w, h, steps, member});
          return all;
        }()) {
       const std::string where = std::to_string(w) + "x" + std::to_string(h) + " steps " + std::to_string(steps) +

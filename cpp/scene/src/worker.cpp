@@ -144,14 +144,60 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
   std::abort();
 }
 
+/// What a worker's scene leaves stale at a frame under presence (Varies::needed_at): the values of the
+/// steps nothing present there needs, which no step runs until something does. Per node, the
+/// properties whose steps are not needed (a bit per PropertyId) and whether its transform, paint and
+/// geometry steps are not; per read, whether a step not needed takes it and none needed does.
+struct Stale {
+  std::vector<std::uint32_t> properties;
+  std::vector<char> transform, paint, opacity, geometry, read;
+};
+
+Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
+  Stale st;
+  const std::size_t count = o.e->nodes.size(), reads = o.resident.reads.size();
+  st.properties.assign(count, 0);
+  st.transform.assign(count, 0);
+  st.paint.assign(count, 0);
+  st.opacity.assign(count, 0);
+  st.geometry.assign(count, 0);
+  st.read.assign(reads, 0);
+  if (!o.varies->presence()) return st;
+  std::vector<char> taken(reads, 0);
+  for (std::uint32_t s : o.varies->ever()) {
+    const eval::EvalStep& step = o.e->order[s];
+    const bool needed = o.varies->needed_at(s, frame);
+    for (std::uint32_t r : step.reads)
+      if (r < reads) (needed ? taken[r] : st.read[r]) = 1;
+    if (needed) {
+      // A paint step needed for its node's visibility alone: its opacity and stroke scale are stale.
+      if (step.kind == eval::EvalStep::Kind::Paint) {
+        bool in = false;
+        for (const auto& [a, b] : o.varies->opacity_needed(step.node)) in = in || (a <= frame && frame < b);
+        st.opacity[step.node] = !in;
+      }
+      continue;
+    }
+    switch (step.kind) {
+      case eval::EvalStep::Kind::Property: st.properties[step.node] |= 1u << std::uint32_t(step.property); break;
+      case eval::EvalStep::Kind::Transform: st.transform[step.node] = 1; break;
+      case eval::EvalStep::Kind::Paint: st.paint[step.node] = 1; break;
+      case eval::EvalStep::Kind::Geometry: st.geometry[step.node] = 1; break;
+    }
+  }
+  for (std::size_t r = 0; r < reads; ++r) st.read[r] = st.read[r] && !taken[r];
+  return st;
+}
+
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
 /// full at its instant (`b`), every value by its bits (read_varies_test.cpp's scene_difference,
 /// with every read the full evaluation took compared, taken again or not: a kernel reads them). The
 /// resident scene, which a worker of a package where nothing varies uses at every instant, holds
 /// the first instant's time. Row W10 of D19's table: a node `inexact` names (under a moving view
-/// group, no read node) is exempt in exactly its world, world bounds and stroke scale.
+/// group, no read node) is exempt in exactly its world, world bounds and stroke scale. Presence: what
+/// `stale` names is exempt (its world bounds with its transform's or geometry's).
 std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedScene& b, bool resident,
-                             const std::vector<char>& inexact) {
+                             const std::vector<char>& inexact, const Stale& stale) {
   auto bits = [](const auto& x, const auto& y) {
     return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
   };
@@ -163,13 +209,18 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     const eval::EvaluatedNode &x = a.node(std::uint32_t(i)), &y = b.nodes[i];
     const std::string at = "node " + std::to_string(i) + ": ";
     const bool exempt = !inexact.empty() && inexact[i];
+    const bool transform_stale = stale.transform[i] != 0, paint_stale = stale.paint[i] != 0,
+               opacity_stale = paint_stale || stale.opacity[i] != 0, geometry_stale = stale.geometry[i] != 0;
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k)
-      if (!bits(x.properties[k], y.properties[k])) return at + "property " + std::to_string(k);
-    if ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local)) return at + "transform";
-    if (x.visible != y.visible || !same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))
+      if (!(stale.properties[i] & (1u << k)) && !bits(x.properties[k], y.properties[k]))
+        return at + "property " + std::to_string(k);
+    if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
+    if ((!paint_stale && x.visible != y.visible) ||
+        (!opacity_stale && (!same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
+    if (geometry_stale) continue;
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
-    if ((!exempt && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
+    if ((!exempt && !transform_stale && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
       return at + "bounds";
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
@@ -187,7 +238,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
   }
   if (a.reads.size() != b.reads.size()) return "read count";
   for (std::size_t r = 0; r < b.reads.size(); ++r)
-    if (b.has_read[r] && !same(a.reads[r], b.reads[r])) return "read " + std::to_string(r);
+    if (b.has_read[r] && !stale.read[r] && !same(a.reads[r], b.reads[r])) return "read " + std::to_string(r);
   return {};
 }
 
@@ -219,6 +270,7 @@ struct Worker::State {
   detail::Kept none;  // a package in which nothing varies: no node to keep
   std::vector<std::uint32_t> inline_guess;  // the resources under path operations the last frame drew inline
   std::vector<std::uint32_t> rerun;
+  std::vector<std::uint32_t> fresh;  // the steps a scene copied from the resident scene runs
   // A frame's hops between its instants and what each runs again, asked of Varies back to back
   // before the writer moves the scene through them (plan()), by the step each reaches: the first
   // `hops_planned` hold this frame's, and one with nothing to ask (`asked` clear) is not taken.
@@ -370,7 +422,7 @@ struct Worker::State {
       h.from = from;
       h.to = times[k];
       h.asked = times[k] != from;
-      if (h.asked) o.varies->steps(detail::Span::between(from, times[k]), scratch, h.run);
+      if (h.asked) o.varies->steps(from, times[k], scratch, h.run);
       from = times[k];
     }
     hops_planned = times.size();
@@ -393,7 +445,8 @@ struct Worker::State {
       clock.local_at.assign(o.owned.size(), 0);
       clock.movers.assign(o.movers.size(), {});
       ++counts.scene_copies;
-      run_list = &o.varies->ever();
+      o.varies->needed(t, fresh);  // every step something present at t needs
+      run_list = &fresh;
     } else if (own->time == t) {
       return view.get();
     }
@@ -401,7 +454,7 @@ struct Worker::State {
     const auto v0 = Clock::now();
     if (run_list == &rerun) {
       if (k < hops_planned && hops[k].asked && hops[k].from == own->time && hops[k].to == t) run_list = &hops[k].run;
-      if (run_list == &rerun) o.varies->steps(detail::Span::between(own->time, t), scratch, rerun);
+      if (run_list == &rerun) o.varies->steps(own->time, t, scratch, rerun);
     }
     EvaluatedScene& sc = *own;
     sc.time = t;
@@ -527,7 +580,8 @@ Worker::StateParts Worker::state_parts() const {
   const detail::Varies::Scratch& x = s_->scratch;
   out.fixed += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
-               s_->rerun.capacity() * sizeof(std::uint32_t) + s_->hops.capacity() * sizeof(State::Hop);
+               (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
+               s_->hops.capacity() * sizeof(State::Hop);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
@@ -584,7 +638,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       s.hold = hold;
     }
     times = ev.step_times(frame, shutter_steps);
-    const bool held = times.size() == 1 || !o.varies->any(detail::Span{times.front(), times.back()}, s.scratch);
+    const bool held = times.size() == 1 || !o.varies->any(frame, detail::Span{times.front(), times.back()}, s.scratch);
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
     // reaches it (Stepper).
@@ -594,13 +648,17 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     for (std::size_t k = 0; k < m; ++k) kept.push_back(varies ? &s.kept_at(k) : &s.none);
     s.plan(std::span<const std::int64_t>(times).first(m));
     std::vector<EvaluatedScene> full;  // under the self-check: each step's full evaluation
-    if (ir::self_check())
+    Stale stale;                       // and what presence leaves stale at the frame
+    if (ir::self_check()) {
       for (std::size_t k = 0; k < m; ++k) full.push_back(o.e->evaluate(times[k]));
+      stale = stale_at(o, frame);
+    }
     const auto step = [&](std::size_t k) -> const Scene* {
       const Scene* sc = s.advance(times[k], k);
       if (!sc) sc = &resident;
       if (ir::self_check())
-        if (const std::string d = scene_difference(*sc, o.resident.nodes.size(), full[k], sc == &resident, o.inexact);
+        if (const std::string d =
+                scene_difference(*sc, o.resident.nodes.size(), full[k], sc == &resident, o.inexact, stale);
             !d.empty())
           defect(frame, shutter_steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +

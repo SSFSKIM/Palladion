@@ -1,33 +1,42 @@
 // pld-overlay2d-frames: frame-level identity through the graph (the plan's D13b and D13c) and N3's reuse property on
-// engine.overlay2d. Built only beside #402's test-only control (pld_motion_reference); nothing of it lands before #402
-// is on main.
+// engine.overlay2d. The production chain is the loop's: this node, the production composite and the loop's own
+// engine.out.rgba8, so what is compared is the frame a cache or a raw sink stores.
 //
 // Every frame of the corpus (check_corpus.h: the fixtures, the packages, the W-math capture; the covering subset under
 // PLD_OVERLAY2D_FRAMES=cover) is rendered as its overlay-only projection (its 3D section emptied on both sides: the
 // plan's frames without 3D) four ways on one physical device:
 // - today's FrameRenderer on cpp/rhi (the legacy picture: RGBA8 and the entity buffer), with a preset of the same
 //   settings;
-// - the graph with #402's control (regions::testing::default_contraction: motion.composite compiled with default
-//   contraction) and this node, read through a test-only engine.out.rgba8 that stores today's code per channel and the
-//   display-linear words (overlay2d_frame_encode.slang);
-// - the graph with the production composite (contraction pinned off), twice.
+// - the graph with N4's one control, which restores both things production changes: the composite compiled with default
+//   contraction (regions::testing::default_contraction) and engine.out.rgba8 with today's transfer (writeFinal's pow,
+//   shaders/loop/present.slang). Neither alone gives today's frame;
+// - the graph as production has it (contraction pinned off in both), twice.
+// Each new chain also roots a test-only engine.out.nv12 that reads the display-linear words back
+// (overlay2d_frame_words.slang).
 // D13b (binding): the control's RGBA8 equals the legacy picture in every channel, and its ids equal the legacy entity
 // buffer. D13c (binding): the production chain equals itself run to run in every code, display-linear word and id, and
 // its ids equal the legacy entity buffer; each channel where it differs from the legacy picture is printed with its
-// location, the three codes and the production and control display-linear words, and classed: "contraction" where the
-// codes are adjacent and the control equals the legacy picture at that pixel (the one toggle between them); anything
-// else is unexplained, goes to the coordinator and the advisor, and fails the case. Counts per class per entry.
+// location, the three codes and the production and control display-linear words, and classed where the codes are
+// adjacent, the control equals the legacy picture at that pixel, and production's code is the one the specification
+// gives its word (the loop's CPU reference, output_reference.h): "contraction" where the display-linear words differ,
+// else "transfer" (equal words given another code). Anything else, alpha included, is unexplained, goes to the
+// coordinator and the advisor, and fails the case. Counts per class per entry.
 // On a device that runs no kernels the flows run and nothing is compared. PLD_OVERLAY2D_REFERENCE=determinism, and only
 // it, makes the control chain run again the reference (the determinism fallback, said on a line; Frames).
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 
 #include "check_corpus.h"
 #include "closedform_render.h"
+#include "output_reference.h"
 #include "palladion/render/frame/frame.h"
+#include "palladion/render/loop/outputs.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/reference.h"
+#include "palladion/shaders/pld_loop_present_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
 
 namespace palladion::render::overlay2d::test {
@@ -35,49 +44,58 @@ namespace {
 
 using namespace graph;
 namespace tk = gpu::testkit;
-namespace enc = controls::push::overlay2d_frame_encode;
+namespace words = controls::push::overlay2d_frame_words;
 
-constexpr char kEncoded[] = "check.overlay2d.rgba8-and-linear.v1";
+constexpr char kWordsForm[] = "check.overlay2d.linear-words.v1";
 
-struct EncodePush {
-  std::uint64_t pixels;
+struct WordsPush {
+  std::uint64_t words;
   std::uint32_t width, height;
   std::uint64_t picture;
 };
-static_assert(sizeof(EncodePush) == enc::gE::size && offsetof(EncodePush, pixels) == enc::gE::offset::pixels &&
-              offsetof(EncodePush, width) == enc::gE::offset::width &&
-              offsetof(EncodePush, height) == enc::gE::offset::height &&
-              offsetof(EncodePush, picture) == enc::gE::offset::picture);
+static_assert(sizeof(WordsPush) == words::gW::size && offsetof(WordsPush, words) == words::gW::offset::words &&
+              offsetof(WordsPush, width) == words::gW::offset::width &&
+              offsetof(WordsPush, height) == words::gW::offset::height &&
+              offsetof(WordsPush, picture) == words::gW::offset::picture);
 
-/// engine.out.rgba8 as the harness's fixture: the picture's codes and display-linear words into one Readback product.
-void register_encode(Registry& r) {
+/// The frame's outputs: engine.out.rgba8 as the loop implements it, or with today's transfer in place of its thresholds
+/// (the same recording and cut); and engine.out.nv12 as a fixture that reads the display-linear words back.
+void register_outputs(Registry& r, bool control) {
   using enum gpu::Access;
   std::string error;
   const auto require = [&](bool ok) {
     if (!ok) throw std::logic_error(error);
   };
+  loop::register_output_forms(r);
   Component c;
-  c.name = "rgba8-and-linear";
+  c.name = "linear-words";
   c.kind = gpu::SlotKind::Bytes;
   c.memory = gpu::Memory::Readback;
-  c.record_bytes = 20;  // a code word per pixel, then four display-linear words per pixel
-  require(r.add_form({kEncoded, {c}, "exact"}, &error));
+  c.record_bytes = 16;
+  require(r.add_form({kWordsForm, {c}, "exact"}, &error));
+  Implementation codes = loop::output_implementation_of(OutputKind::Rgba8);
+  if (control) {
+    const auto module = loop::present::present();
+    codes.id = "check.overlay2d.present-transfer";
+    codes.exec.modules = {module};
+    codes.exec.pipelines = {gpu::ComputePipelineDesc{module, "csWriteFinal", codes.id}};
+  }
   Implementation i;
-  i.kind = "engine.out.rgba8";
-  i.id = "check.overlay2d.encode";
+  i.kind = output_kind_id(OutputKind::Nv12);
+  i.id = "check.overlay2d.words";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kEncoded, "", {{regions::kPicture}}};
-  const auto module = controls::overlay2d_frame_encode();
+  i.forms = {kWordsForm, "", {{regions::kPicture}}};
+  const auto module = controls::overlay2d_frame_words();
   i.exec.modules = {module};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "encode_frame", i.id}};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "frame_words", i.id}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     PassTemplate p;
-    p.name = "check.encode";
+    p.name = "check.words";
     p.kind = gpu::PassKind::Compute;
     p.uses.push_back({SlotRef::input(0), Read, gpu::kStageCompute});
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
-    // A test pass's estimate, generous for one encode a texel, so apple_tile's lowering admits it (a 4K frame, 1.7 ms).
+    // A test pass's estimate, generous for one copy a texel, so apple_tile's lowering admits it (a 4K frame, 1.7 ms).
     p.cost = Cost{Cost::Fs::fs(6'500'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(200'000)}}};
     f.passes.push_back(std::move(p));
     return f;
@@ -85,15 +103,17 @@ void register_encode(Registry& r) {
   i.exec.record = [](RecordContext& c) {
     gpu::PassEncoder* e = c.open();
     if (!e) return;
-    EncodePush p{e->address(c.uses[1][0]), c.width, c.height, e->handle(c.uses[0][0])};
+    WordsPush p{e->address(c.uses[1][0]), c.width, c.height, e->handle(c.uses[0][0])};
     e->dispatch(c.pipelines.front(), &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };
-  require(r.add_implementation(i, &error));
-  for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
+  for (const Implementation& x : {codes, i}) {
+    require(r.add_implementation(x, &error));
+    for (auto cls : x.classes) require(r.prefer(x.kind, cls, {x.id}, &error));
+  }
 }
 
-/// The frame registry: this node and the production composite, or #402's control in its place.
+/// The frame registry: this node with the production composite and output, or with N4's control in their place.
 std::shared_ptr<const RegistrySnapshot> frame_registry(bool control) {
   Registry r;
   register_today_kinds(r);
@@ -109,7 +129,7 @@ std::shared_ptr<const RegistrySnapshot> frame_registry(bool control) {
     regions::register_composite(r);
     register_overlay2d(r);
   }
-  register_encode(r);
+  register_outputs(r, control);
   return r.freeze();
 }
 
@@ -165,7 +185,7 @@ struct FrameRun {
     if (!preset) return out;
     data = FrameData::make(*d);
     regions::FrameContext ctx(d, settings, resources, regions::Producers{data, nullptr, nullptr});
-    auto built = build_today(*d, *reg, {{OutputKind::Rgba8}, false, true});
+    auto built = build_today(*d, *reg, {{OutputKind::Rgba8, OutputKind::Nv12}, false, true});
     if (!built.graph) return fail(built.errors.at(0).to_string()), out;
     const Canonical canon = canonical(*built.graph);
     auto lowered = lower(canon.shape, *preset, *reg);
@@ -184,8 +204,6 @@ struct FrameRun {
     const Instantiated in = instantiate(ic);
     if (!in.instance) return fail(in.error), out;
     const std::uint64_t plane = std::uint64_t(width) * height;
-    std::vector<std::uint32_t> encoded;
-    int captured = 0;
     std::vector<std::shared_ptr<gpu::Frame>> frames;
     gpu::Serial last = 0;
     for (std::uint32_t ui = 0; ui < in.instance->units.size(); ++ui) {
@@ -201,15 +219,17 @@ struct FrameRun {
         for (std::uint32_t i = 0; i < unit->graph.slots.size(); ++i) {
           if (unit->graph.slots[i].memory != gpu::Memory::Readback) continue;
           const auto bytes = raw->readback(i);
-          if (bytes.size() == plane * 20) {
-            encoded.resize(plane * 5);
-            std::memcpy(encoded.data(), bytes.data(), bytes.size());
-            captured |= 1;
-          } else if (bytes.size() == plane * 4) {
-            out.ids.resize(plane);
-            std::memcpy(out.ids.data(), bytes.data(), bytes.size());
-            captured |= 2;
-          }
+          const std::string& label = unit->labels.slots[i];
+          const auto take = [&](auto& into, std::uint64_t elements) {
+            if (bytes.size() != elements * sizeof into[0]) return fail(label + ": read back at another size");
+            if (!into.empty()) return fail(label + ": read back twice");
+            into.resize(elements);
+            std::memcpy(into.data(), bytes.data(), bytes.size());
+          };
+          if (label.starts_with("engine.out.rgba8#")) take(out.rgba8, plane * 4);
+          else if (label.starts_with("engine.out.nv12#")) take(out.linear, plane * 4);
+          else if (label.starts_with("engine.composite#")) take(out.ids, plane);  // its ids root
+          else fail(label + ": a root this frame does not ask for");
         }
       });
       for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
@@ -226,10 +246,7 @@ struct FrameRun {
     }
     release(frames);
     if (!error.empty()) return out;
-    if (captured != 3) return fail("not captured"), out;
-    out.rgba8.resize(plane * 4);
-    std::memcpy(out.rgba8.data(), encoded.data(), plane * 4);
-    out.linear.assign(encoded.begin() + std::ptrdiff_t(plane), encoded.end());
+    if (out.rgba8.empty() || out.linear.empty() || out.ids.empty()) return fail("not captured"), out;
     return out;
   }
 
@@ -276,11 +293,12 @@ struct FrameTotals {
   std::uint64_t control_channels = 0, control_ids = 0;           // D13b: differing from legacy
   std::uint64_t repeat_codes = 0, repeat_words = 0, repeat_ids = 0;  // D13c: run to run
   std::uint64_t production_ids = 0;                              // D13c: ids against legacy
-  std::uint64_t contraction = 0, adjacent_control_differs = 0, not_adjacent = 0;  // D13c classes (channels)
+  std::uint64_t contraction = 0, transfer = 0;                    // D13c classes (channels), explained
+  std::uint64_t adjacent_control_differs = 0, not_adjacent = 0, miscoded = 0;  // and not
   std::uint64_t words_same_code = 0;  // production words that differ from the control's under an equal code
   std::uint64_t most_contraction = 0, most_words_same_code = 0;  // the largest of each in one frame
   std::vector<ChannelMiss> control_first, production_first;
-  std::uint64_t unexplained() const { return adjacent_control_differs + not_adjacent; }
+  std::uint64_t unexplained() const { return adjacent_control_differs + not_adjacent + miscoded; }
 };
 
 void compare_frame(const frame::CpuFrame& legacy, const Picture& control, const Picture& production,
@@ -306,12 +324,14 @@ void compare_frame(const frame::CpuFrame& legacy, const Picture& control, const 
     }
     const bool adjacent = std::abs(p - l) == 1;
     const bool control_equal = std::memcmp(&control.rgba8[px * 4], &legacy.rgba8[px * 4], 4) == 0;
-    const char* why = adjacent && control_equal && production.linear[j] != control.linear[j] ? "contraction"
-                      : adjacent                                                             ? "adjacent, control differs"
-                                                                                             : "not adjacent";
-    if (why[0] == 'c') ++t.contraction;
-    else if (adjacent) ++t.adjacent_control_differs;
-    else ++t.not_adjacent;
+    // Production's code is the one the specification gives its own word (the loop's reference; alpha is never explained).
+    const bool coded = ch < 3 && p == loop::reference::srgb_code(std::bit_cast<float>(production.linear[j]));
+    const char* why = "not adjacent";
+    if (!adjacent) ++t.not_adjacent;
+    else if (!control_equal) why = "adjacent, control differs", ++t.adjacent_control_differs;
+    else if (!coded) why = "not its word's code", ++t.miscoded;
+    else if (production.linear[j] != control.linear[j]) why = "contraction", ++t.contraction;
+    else why = "transfer", ++t.transfer;
     if (t.production_first.size() < kMisses)
       t.production_first.push_back({frame, x, y, ch, l, p, c, production.linear[j], control.linear[j], why});
   }
@@ -329,16 +349,18 @@ void print_frames(const std::string& entry, const FrameTotals& t, std::uint64_t 
   std::printf("{\"arm\": \"frames\", \"entry\": \"%s\", \"frames\": %llu, \"frames_expected\": %llu, \"pixels\": %llu, "
               "\"pixels_expected\": %llu, \"control_channels_differing\": %llu, \"control_ids_differing\": %llu, "
               "\"repeat_codes_differing\": %llu, \"repeat_words_differing\": %llu, \"repeat_ids_differing\": %llu, "
-              "\"production_ids_differing\": %llu, \"production_channels\": {\"contraction\": %llu, "
-              "\"adjacent, control differs\": %llu, \"not adjacent\": %llu}, \"contraction_most_in_one_frame\": %llu, "
+              "\"production_ids_differing\": %llu, \"production_channels\": {\"contraction\": %llu, \"transfer\": %llu, "
+              "\"adjacent, control differs\": %llu, \"not adjacent\": %llu, \"not its word's code\": %llu}, "
+              "\"contraction_most_in_one_frame\": %llu, "
               "\"production_words_differing_same_code\": %llu, \"production_words_differing_same_code_most_in_one_frame\": "
               "%llu, \"seconds\": %.1f}\n",
               entry.c_str(), (unsigned long long)t.frames, (unsigned long long)expected_frames,
               (unsigned long long)t.pixels, (unsigned long long)expected_pixels,
               (unsigned long long)t.control_channels, (unsigned long long)t.control_ids,
               (unsigned long long)t.repeat_codes, (unsigned long long)t.repeat_words, (unsigned long long)t.repeat_ids,
-              (unsigned long long)t.production_ids, (unsigned long long)t.contraction,
+              (unsigned long long)t.production_ids, (unsigned long long)t.contraction, (unsigned long long)t.transfer,
               (unsigned long long)t.adjacent_control_differs, (unsigned long long)t.not_adjacent,
+              (unsigned long long)t.miscoded,
               (unsigned long long)t.most_contraction, (unsigned long long)t.words_same_code,
               (unsigned long long)t.most_words_same_code, seconds);
   for (const auto* list : {&t.control_first, &t.production_first})
@@ -455,7 +477,7 @@ TEST(Overlay2dFrames, TheControlEqualsTodaysFrameAndTheProductionChainIsClassifi
   std::printf("{\"arm\": \"frames\", \"frames_run\": %llu, \"compared\": %s, \"unexplained_channels\": %llu}\n",
               (unsigned long long)frames_run, f.compares() ? "true" : "false", (unsigned long long)unexplained);
   std::fflush(stdout);
-  EXPECT_EQ(unexplained, 0u) << "production channels no contraction explains: to the coordinator and the advisor";
+  EXPECT_EQ(unexplained, 0u) << "production channels neither switch explains: to the coordinator and the advisor";
   EXPECT_TRUE(tk::noErrors(*f.dev));
 }
 
@@ -513,9 +535,11 @@ TEST(Overlay2dFrames, AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKe
     const std::uint32_t w = 160, h = 90;
     const auto run = [&](const std::shared_ptr<const scene::FrameDescription>& d, LocalResolver& r) {
       FrameRun fr;
+      regions::ProducerCounts counts;
+      regions::CounterScope scope(&counts);
       Picture p = fr.run(*f.dev, f.production, f.production_pipes, d, res, steps, w, h, r);
       EXPECT_TRUE(fr.error.empty()) << fr.error;
-      EXPECT_EQ(fr.data->counters().strip_builds, 1u) << "one section, built once";
+      EXPECT_EQ(counts.strip_builds, 1u) << "one section, built once";
       return p;
     };
     LocalResolver kept(*f.dev, f.dev->derivedBudget());

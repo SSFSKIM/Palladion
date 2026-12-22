@@ -17,28 +17,18 @@
 #include <thread>
 #include <utility>
 
-#include "fixed_store.h"
 #include "loop_threads.h"
 #include "rate.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 
 namespace palladion::render::source::rate {
 
 inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
-
-// #636 makes register_composite take a second, defaulted ViewReads.
-// Refuse the opt-in arm on older builds instead of reporting a no-op.
-template<class... Args>
-void active_tiles(graph::Registry& r, void (*registration)(graph::Registry&, Args...)) {
-  if constexpr (sizeof...(Args) == 1)
-    registration(r, Args::ActiveTiles...);
-  else
-    throw std::runtime_error("regions requires the #636 composite and graph support");
-}
 
 // Every submission's GPU interval, by frame, for a profile. Read as the job goes: the layer keeps the last few thousand.
 class GpuTimes {
@@ -111,109 +101,105 @@ class GpuTimes {
 };
 
 // GPU time by node, from the graph's own timestamps (its tuning `timed`, which runs each unit in program order, so the
-// total is not a production frame's). The unit with the output is named by its passes' labels; one that publishes a
-// product has only that product's node in it.
+// total is not a production frame's), beside what the rules estimate for the node's passes (their Costs, summed). The
+// unit with the output is named by its passes' labels; one that publishes a product has only that product's node in it.
 class PassTimes {
  public:
   explicit PassTimes(gpu::Device& device) : device_(device) {}
-  // After Facts, whose hooks it calls.
+  // After the other hooks, which it calls.
   void hook(loop::EngineOptions& options) {
-    options.heldSlotOf = [this, before = std::move(options.heldSlotOf)](const graph::Unit& unit, std::uint32_t chosen) {
-      std::vector<Bracket> found;
-      std::optional<std::uint32_t> open;
-      std::string name;
-      for (std::uint32_t p = 0; p < unit.passes.size(); ++p) {
-        if (unit.passes[p].kind == graph::PassSite::Kind::Work) {
-          if (open && name.empty()) name = unit.labels.passes.at(p);
-        } else if (unit.passes[p].kind == graph::PassSite::Kind::Timestamp) {
-          if (open) found.push_back({*std::exchange(open, std::nullopt), p, std::exchange(name, {})});
-          else open = p;
-        }
-      }
-      {
-        std::lock_guard l(m_);
-        shown_[std::this_thread::get_id()] = std::move(found);
-      }
-      return before(unit, chosen);
-    };
-    options.onOutputSlots = [this, before = std::move(options.onOutputSlots)](loop::AttemptId att, std::uint32_t round, const auto& s) {
-      {
-        std::lock_guard l(m_);
-        if (auto shown = shown_.extract(std::this_thread::get_id())) brackets_[att] = std::move(shown.mapped());
-      }
-      before(att, round, s);
+    options.onInstance = [this, before = std::move(options.onInstance)](loop::JobId job, std::uint32_t pos, bool retry,
+                                                                        const graph::Instance& instance) {
+      if (before) before(job, pos, retry, instance);
+      std::vector<std::vector<Bracket>> units;
+      for (const auto& unit : instance.units) units.push_back(brackets(unit));
+      std::lock_guard l(m_);
+      made_[{job, pos}] = std::move(units);  // a retry's, once there is one: only its units are submitted after it
     };
     options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
-      before(serial, segments);
+      if (before) before(serial, segments);
       std::lock_guard l(m_);
-      for (const auto& s : segments) {
-        if (s.segment) continue;
-        auto named = s.producer ? decltype(brackets_)::node_type{} : brackets_.extract(s.att);
-        waiting_.push_back({serial, s.pos, s.recording, named ? std::move(named.mapped()) : std::vector<Bracket>{}});
-      }
+      for (const auto& s : segments)
+        if (!s.segment) waiting_.push_back({serial, s.pos, s.recording, made_.at({s.job, s.pos}).at(s.unit)});
       if (waiting_.size() >= 256) read(128);
     };
   }
   void clear() {
     std::lock_guard l(m_);
-    waiting_.clear(), spent_.clear();
+    made_.clear(), waiting_.clear(), spent_.clear();
   }
-  // Once settled: per node, each frame's nanoseconds, 0 where it did not run.
+  // Once settled: per node, each frame's nanoseconds and its rules' estimate, 0 where it did not run.
   std::string json(std::uint32_t count) {
     std::lock_guard l(m_);
     read(0);
     if (spent_.empty()) throw std::runtime_error("no node was timed");
-    std::string out = ",\"node_ns\":{";
-    for (const auto& [name, frames] : spent_) {
-      if (out.back() != '{') out += ',';
-      out += "\"" + name + "\":[";
-      for (std::uint32_t i = 0; i < count; ++i) {
-        const auto it = frames.find(i);
-        out += (i ? "," : "") + std::to_string(it == frames.end() ? 0 : it->second);
-      }
-      out += ']';
-    }
-    return out + "}";
+    return list("node_ns", count, [](const Spent& s) { return s.ns; }) +
+           list("node_estimate_ns", count, [](const Spent& s) { return s.estimate_ps / 1000; });
   }
 
  private:
   struct Bracket {
     std::uint32_t open = 0, close = 0;
     std::string name;
+    std::uint64_t estimate_ps = 0;
   };
   struct Waiting {
     gpu::Serial serial;
     std::uint32_t pos;
     std::shared_ptr<gpu::Recording> recording;
-    std::vector<Bracket> brackets;  // empty: a unit that publishes a product
+    std::vector<Bracket> brackets;
   };
+  struct Spent {
+    std::uint64_t ns = 0, estimate_ps = 0;
+  };
+  static std::vector<Bracket> brackets(const graph::Unit& unit) {
+    std::vector<Bracket> found;
+    std::optional<Bracket> open;
+    for (std::uint32_t p = 0; p < unit.passes.size(); ++p) {
+      const auto& site = unit.passes[p];
+      if (site.kind == graph::PassSite::Kind::Work && open) {
+        if (open->name.empty())
+          open->name = unit.kind == graph::Unit::Kind::Producer ? "published product" : unit.labels.passes.at(p);
+        open->estimate_ps += site.estimate_ps;
+      } else if (site.kind == graph::PassSite::Kind::Timestamp) {
+        if (open) open->close = p, found.push_back(*std::exchange(open, std::nullopt));
+        else open.emplace().open = p;
+      }
+    }
+    return found;
+  }
+  std::string list(const char* key, std::uint32_t count, auto value) const {
+    std::string out = std::string(",\"") + key + "\":{";
+    for (const auto& [name, frames] : spent_) {
+      if (out.back() != '{') out += ',';
+      out += "\"" + name + "\":[";
+      for (std::uint32_t i = 0; i < count; ++i) {
+        const auto it = frames.find(i);
+        out += (i ? "," : "") + std::to_string(it == frames.end() ? 0 : value(it->second));
+      }
+      out += ']';
+    }
+    return out + "}";
+  }
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
       device_.wait(w.serial);
-      if (w.brackets.empty()) {
-        std::optional<std::uint32_t> open;
-        for (std::uint32_t p = 0; p < 256; ++p)
-          if (w.recording->timestamp(p)) {
-            if (open) w.brackets.push_back({*std::exchange(open, std::nullopt), p, "published product"});
-            else open = p;
-          }
-      }
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
         if (!from || !to || *to == gpu::kTimestampNotYet || *to < *from)
           throw std::runtime_error("a node's timestamps are missing");
-        spent_[b.name][w.pos] += *to - *from;
+        auto& spent = spent_[b.name][w.pos];
+        spent.ns += *to - *from, spent.estimate_ps += b.estimate_ps;
       }
     }
   }
 
   gpu::Device& device_;
   std::mutex m_;
-  std::map<std::thread::id, std::vector<Bracket>> shown_;
-  std::map<loop::AttemptId, std::vector<Bracket>> brackets_;
+  std::map<std::pair<loop::JobId, std::uint32_t>, std::vector<std::vector<Bracket>>> made_;  // by unit
   std::deque<Waiting> waiting_;
-  std::map<std::string, std::map<std::uint32_t, std::uint64_t>> spent_;
+  std::map<std::string, std::map<std::uint32_t, Spent>> spent_;
 };
 
 // For PassTimes: the preset with the graph's node timestamps on.
@@ -234,7 +220,7 @@ class Facts {
     // is made again, so an attempt keeps its last.
     options.heldSlotOf = [this](const graph::Unit& unit, std::uint32_t chosen) {
       std::lock_guard l(m_);
-      shown_[std::this_thread::get_id()] = Output{unit.recycling.views, unit.recycling.declined, needed(unit)};
+      shown_[std::this_thread::get_id()] = Output{unit.recycling.views, folds(unit), unit.recycling.declined, needed(unit)};
       return chosen;
     };
     options.onOutputSlots = [this](loop::AttemptId att, std::uint32_t round, const auto&) {
@@ -270,7 +256,8 @@ class Facts {
   std::uint64_t peakFrame() const { return frame_; }
   std::string json(std::uint32_t count, std::uint64_t alone) const {
     std::size_t fewest = SIZE_MAX, most = 0;
-    std::uint32_t leastViews = UINT32_MAX, mostViews = 0;
+    std::uint32_t leastViews = UINT32_MAX, mostViews = 0, leastFolds = UINT32_MAX, mostFolds = 0;
+    std::uint32_t stepwise = UINT32_MAX;  // the fewest views recycled by a frame that folds in several passes
     std::string declined;
     std::map<std::string, std::uint64_t> verdicts;
     for (const auto& [pos, attempts] : units_) {
@@ -279,13 +266,16 @@ class Facts {
       const auto output = outputs_.find(att);
       if (output == outputs_.end()) throw std::runtime_error("a delivered frame's output unit was not observed");
       leastViews = std::min(leastViews, output->second.views), mostViews = std::max(mostViews, output->second.views);
+      leastFolds = std::min(leastFolds, output->second.folds), mostFolds = std::max(mostFolds, output->second.folds);
+      if (output->second.folds > 1) stepwise = std::min(stepwise, output->second.views);
       if (declined.empty()) declined = output->second.declined;
       for (const auto& [verdict, n] : output->second.needed) verdicts[verdict] += n;
     }
     if (units_.size() != count) throw std::runtime_error("a delivered frame was not observed");
     std::ostringstream o;
     o << ",\"units\":[" << fewest << ',' << most << "],\"recycled_views\":[" << leastViews << ',' << mostViews
-      << "],\"recycling_declined\":" << std::quoted(declined) << ",\"needed\":{";
+      << "],\"fold_passes\":[" << leastFolds << ',' << mostFolds
+      << "],\"stepwise_recycled\":" << (stepwise == UINT32_MAX ? "null" : std::to_string(stepwise)) << ",\"recycling_declined\":" << std::quoted(declined) << ",\"needed\":{";
     const char* comma = "";
     for (const auto& [verdict, n] : verdicts) o << std::exchange(comma, ",") << std::quoted(verdict) << ':' << n;
     o << "},\"live_frames\":{\"peak\":" << live_ << ",\"mean\":" << double(liveSum_) / double(submissions_)
@@ -304,8 +294,17 @@ class Facts {
       for (const auto& in : unit.needed) ++verdicts[name(in.verdict)];
     return verdicts;
   }
+  // The passes in which the composite adds up the shutter steps' views: one a step, or one for several steps. A pass
+  // cut into row bands counts once.
+  static std::uint32_t folds(const graph::Unit& unit) {
+    std::set<std::string> found;
+    for (const auto& label : unit.labels.passes)
+      if (const auto at = label.find("compose."); at != std::string::npos)
+        found.insert(label.substr(at, label.find_first_not_of("0123456789", at + 8) - at));
+    return std::uint32_t(found.size());
+  }
   struct Output {
-    std::uint32_t views = 0;
+    std::uint32_t views = 0, folds = 0;
     std::string declined;
     std::map<std::string, std::uint64_t> needed;
   };
@@ -357,20 +356,21 @@ class EngineThreads {
 inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr<const scene::OpenedScene>& scene,
                 std::uint32_t first, const media::VideoFormat& format, const std::filesystem::path& output,
                 std::string_view asked, std::string_view arm, std::uint32_t pool,
-                std::uint32_t window, std::uint32_t queueMs) {
+                std::uint32_t window, std::uint32_t queueMs, std::uint32_t ahead) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string_view mode = passes ? "profile" : asked;
   // Twice what a job holds at once, so that no measured frame is the first to ask for its memory.
   const std::uint32_t warm = std::max(6u, 2 * window);
   if (first < warm) throw std::invalid_argument("need " + std::to_string(warm) + " preceding warm frames");
   const auto count = base.spec.streams.at(0).positions;
-  auto store = std::make_shared<test::FixedStore>(device);
+  auto store = std::make_shared<PreloadedStore>(device);
   auto workers = std::make_shared<SceneWorkers>(scene);
   auto source = [&](std::uint32_t start, std::uint32_t n) {
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
-        graph::TodayRoots{{graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole);
+        graph::TodayRoots{{graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        Positions::Frames);
   };
   {
     auto preload = source(first - warm, warm + count);
@@ -390,6 +390,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   options.core.residentLimit = store->seal();
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
+  options.mastersAhead = ahead;
   std::optional<Facts> facts;
   if (mode == "verify" || mode == "profile") facts.emplace(device, options);
   std::optional<GpuTimes> gpu;
@@ -402,7 +403,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   LoopThreads names;
   Used used;
   loop::Engine engine(device, options);
-  names.engine_made(options.poolThreads);
+  names.engine_made(engine.poolThreads());
   if (facts) facts->attach(engine);
   auto submit = [&](std::uint32_t id, std::uint32_t start, std::uint32_t n, Capture& capture, std::uint32_t inFlight) {
     loop::EngineJob job = base;
@@ -468,7 +469,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   submit(2, first, count, measured, window);
   const auto after = counts();
   if (after.loadPauses) throw std::runtime_error("load guard interrupted measurement");
-  std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs);
+  std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead);
   if (facts) extra += facts->json(count, alone);
   if (gpu) gpu->finish(), extra += gpu->json();
   if (nodes) extra += nodes->json(count);
@@ -478,7 +479,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     o << ",\"engine_cpu_ns\":[" << cpuAt[0] << ',' << cpuAt[1] << ',' << cpuAt[2] << ',' << cpuAt[3] << ']';
     extra += o.str();
   }
-  measured.write(output, mode, arm, scene->package_hash().hex(), device.facts().adapter, window, options.poolThreads,
+  measured.write(output, mode, arm, scene->package_hash().hex(), device.facts().adapter, window, engine.poolThreads(),
                  gpu ? gpu->busy() : 0, after.retries - before.retries, extra);
 }
 

@@ -243,7 +243,7 @@ bool read_at_start(std::string_view entry) {
   static constexpr std::string_view kPrefixes[] = {
       "PYTHON", "_PYTHON", "__PYVENV", "LD_",   "DYLD_", "GLIBC_", "MALLOC_", "LANG=", "LANGUAGE=", "LC_",  "TZ=",      "HOME=",
       "OPENBLAS_", "GOTO_", "OMP_", "MKL_",  "BLIS_",  "VECLIB_", "NPY_",  "NUMPY_",    "KMP_", "COVERAGE_",
-      "ARCHFLAGS="};  // sysconfig, on macOS
+      "PALLADION_EXPR_NODES=", "ARCHFLAGS="};  // the last is sysconfig's, on macOS
   return std::ranges::any_of(kPrefixes, [&](std::string_view p) { return entry.starts_with(p); });
 }
 
@@ -797,7 +797,8 @@ int preview(int argc, char** argv) {
     Client client(ClientOptions{});
     client.prepare_runtime_dir();
     const fs::path& daemon = client.socket();
-    const std::string socket = daemon.parent_path() / ("spare-" + client.build_id().substr(0, 32) + ".sock");
+    // One beside each daemon, whose name after "palladiond-" it shares.
+    const std::string socket = daemon.parent_path() / ("spare-" + daemon.filename().string().substr(sizeof "palladiond-" - 1));
     bool leave = false;
     if (const std::optional<int> status = run_in_spare(socket, key, cwd, args, leave)) {
       if (!WIFSIGNALED(*status)) return WEXITSTATUS(*status);

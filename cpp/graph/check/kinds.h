@@ -133,7 +133,13 @@ inline constexpr std::uint64_t kFitOwnPs = 25'000'000'000;
 ///                     reads, so its output depends on what the slot held before its lifetime (the negative control)
 ///   g.cutstage        {in}: a picture through undeclared own scratch written by one whole Write the time rule cuts
 ///                     into chunks (CutAxis "records"), read back whole: reuse shares it under the cut-Write rule
+///   g.ink             {seed}: 16x16 tiles, one in eight stored, over shaders/graph/defined.slang; the pixels of the
+///                     others are left unwritten, as the form says (Component::defined_by)
+///   g.inked           {in, ink}: in + ink where the ink's tile is stored, in elsewhere
+///   g.inked.false     the same without the test (the negative control)
 void register_lifetime(Registry& r);
+/// What g.ink {seed} says of a texel of a picture `width` wide: the ink of a stored tile, zeros in an empty one.
+std::array<float, 4> ink_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed);
 
 /// The recycle arm's kinds (recycle_arm.h), an extension of the world like the lifetime's, over shaders/graph/
 /// recycle.slang, with y10.v1 (register_engine_forms):

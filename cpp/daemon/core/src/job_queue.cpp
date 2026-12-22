@@ -366,8 +366,12 @@ JobEvent JobQueue::run_job(QueuedJob& job) {
   done.conn = job.conn;
   done.request = job.request;
   const std::function<void(std::string)> report = [&](std::string why) { hung(job.conn, job.request, std::move(why)); };
+  const std::function<bool()> waiting = [&] {
+    std::lock_guard lock(m_);
+    return !queue_.empty();
+  };
   try {
-    const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get(), &report};
+    const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get(), &report, &waiting};
     done.reply = job.job->run(request);
   } catch (const JobError& e) {
     done.status = wire::JobStatus::Failed;
