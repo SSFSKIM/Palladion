@@ -238,14 +238,17 @@ class Engine {
   // joined: wait() does not wait for that), the core is quiescent (every attempt drained), every counted layer callback
   // has run and the engine's queues are idle, at most `bound`.
   bool settle(std::chrono::milliseconds bound);
+  // The same of one job, whatever others do: it has ended, its attempts are drained (so an error of theirs is counted by
+  // now), and it is let go of.
+  bool settle(JobId job, std::chrono::milliseconds bound);
   // How a job ended: the core's, or a refusal at add() (a device the engine cannot run jobs on yet: then
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
-  // The errors so far of the kind that can end a job as Impossible or Instantiation: an answer the layer's contract rules
-  // out, state the engine should have had, or a source or a loader that threw. Where none came since a job was added, what
-  // it asked for is what ended it, and another renderer may well draw it.
-  std::uint64_t faults() const { return faults_.load(); }
+  // Whether an error of the kind that can end a job as Impossible or Instantiation came up in it: an answer the layer's
+  // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
+  // asked for is what ended it, and another renderer may well draw it.
+  bool faulted(JobId job) const;
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -277,7 +280,7 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
-  std::atomic<std::uint64_t> faults_{0};
+  void fault(JobId job);
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
@@ -501,6 +504,7 @@ class Engine {
   std::uint64_t destroyed_ = 0;  // under eM_: batches of it destroyed
   std::condition_variable dropped_;  // on eM_: one more is
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
+  std::set<JobId> faulted_;
 
   std::shared_ptr<Capacities> capacities_;
   std::atomic<std::uint64_t> attributed_{0};

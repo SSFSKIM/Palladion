@@ -909,7 +909,7 @@ TEST(TraceLoop, RefusedProductFailsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("refused"), std::string::npos) << r.failureText();
-  EXPECT_EQ(r.engine->faults(), 0u);  // what the job asked for ended it
+  EXPECT_FALSE(r.engine->faulted(kJob));  // what the job asked for ended it
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
@@ -928,7 +928,7 @@ TEST(TraceLoop, TooLargeAdmissionEndsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Impossible);
   EXPECT_NE(r.failureText().find("ever hold"), std::string::npos) << r.failureText();
-  EXPECT_EQ(r.engine->faults(), 0u);
+  EXPECT_FALSE(r.engine->faulted(kJob));
   EXPECT_TRUE(r.sink->committed().empty());
 }
 TEST(TraceLoop, TooLargeAllocationEndsByName) {
@@ -1286,7 +1286,7 @@ TEST(TraceLoop, MissingPlanFailsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("no graph, canonical form or plan"), std::string::npos) << r.failureText();
-  EXPECT_GT(r.engine->faults(), 0u);
+  EXPECT_TRUE(r.engine->faulted(kJob));
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
@@ -1469,7 +1469,7 @@ TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
   r.start(1, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_EQ(r.failureText(), "position 0: the source gave up");
-  EXPECT_GT(r.engine->faults(), 0u);  // it threw, where a refusal is an answer
+  EXPECT_TRUE(r.engine->faulted(kJob));  // it threw, where a refusal is an answer
   auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
   EngineJob next = jobAt(r, kJob + 1, Class::Master, 64, 2, 1, sink);
   next.source = std::make_shared<LeasingSource>(log, today);
@@ -1481,6 +1481,48 @@ TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
   checkLeases(log);
   EXPECT_EQ(log.threads.size(), 1u);
   EXPECT_EQ(log.count("source", LeaseLog::Call::Describe, 0), 2u);
+}
+
+// What a job is asked about is its own, whatever others do meanwhile: here an edit whose source throws, and one after it
+// that ends well, beside a master that cannot go on.
+TEST(TraceLoop, AJobIsLetGoOfAndAnsweredForBesideAnother) {
+  struct Source final : JobSource {
+    std::shared_ptr<JobSource> of;
+    std::shared_future<void> until;  // position 1's
+    bool throws = false;
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      if (throws) throw std::runtime_error("the source gave up");
+      if (pos == 1 && until.valid()) until.wait();
+      return of->describe(stream, pos);
+    }
+  };
+  Rig r;
+  std::promise<void> go;
+  const auto add = [&](JobId id, Class cls, std::shared_future<void> until, bool throws) {
+    const auto from = std::make_shared<Source>();
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, id, cls, 64, 4, 2, sink);
+    from->of = std::exchange(j.source, from), from->until = std::move(until), from->throws = throws;
+    r.engine->add(std::move(j));
+    return sink;
+  };
+  constexpr JobId kThrows = kJob + 1, kWell = kJob + 2;
+  const auto film = add(kJob, Class::Master, go.get_future().share(), false);
+  add(kThrows, Class::Edit, {}, true);
+  EXPECT_TRUE(r.engine->settle(kThrows, 10s));
+  EXPECT_EQ(r.engine->failure(kThrows), Failure::Instantiation);
+  EXPECT_TRUE(r.engine->faulted(kThrows));
+  const auto picture = add(kWell, Class::Edit, {}, false);
+  EXPECT_TRUE(r.engine->settle(kWell, 10s));
+  EXPECT_EQ(r.engine->failure(kWell), Failure::None) << r.engine->failureText(kWell);
+  EXPECT_EQ(picture->committed().size(), 4u);
+  EXPECT_FALSE(r.engine->faulted(kWell));
+  EXPECT_FALSE(r.engine->settle(kJob, 0ms));
+  go.set_value();
+  EXPECT_TRUE(r.engine->settle(kJob, 10s));
+  EXPECT_EQ(r.engine->failure(kJob), Failure::None) << r.engine->failureText(kJob);
+  EXPECT_FALSE(r.engine->faulted(kJob));
+  EXPECT_EQ(film->committed().size(), 4u);
 }
 
 // A refusal ends its job when it arrives, not when its position could be attempted: here the position before it holds

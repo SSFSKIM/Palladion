@@ -922,6 +922,7 @@ void Core::kill(Attempt& a, Death d) {
     // Reuse the finished output's last frame instead of instantiating a fresh successor.
     Effect x;
     x.kind = Effect::Kind::Record;
+    x.job = a.job;
     x.att = a.id;
     x.frame = round(a).units.back().frame;
     x.waitOnRefusal = true;
@@ -4801,6 +4802,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       tally_.add(effClass(a) == Class::Edit ? &CoreCounters::editAdmits : &CoreCounters::masterAdmits);
       Effect x;
       x.kind = Effect::Kind::Admit;
+      x.job = a.job;
       x.att = a.id;
       x.req = u.req;
       x.unit = i;
@@ -4911,6 +4913,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.kind = Effect::Kind::Record;
       x.waitOnRefusal = winner && u.kept;
       x.remake = u.remake;
+      x.job = a.job;
       x.att = a.id;
       x.req = next();
       x.unit = i;
