@@ -47,6 +47,12 @@ TEST_P(Trace, ReuseEqualsRenderingAgain) {
   }
 }
 
+// Under the per-lifetime fill, as the whole job runs under the poison (graph_check.cpp).
+TEST_P(Trace, ReuseEqualsRenderingAgainUnderTheFill) {
+  ex_.lifetime_fill = 1;
+  reuse_arm(ex_);
+}
+
 TEST_P(Trace, OtherFrames) {
   std::vector<std::vector<std::uint8_t>> captures;
   other_frames_arm(ex_, false, &captures);

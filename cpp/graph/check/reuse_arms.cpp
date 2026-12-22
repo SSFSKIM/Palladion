@@ -246,11 +246,14 @@ void hosted_ids(const Exec& base, const ReuseWorld& w, std::vector<std::vector<s
     ASSERT_EQ(o.error, "");
     EXPECT_EQ(o.units, h == "separate" ? 3u : 1u) << r.name;
     // Both shared kinds are drawn once by the frame's unit in every form: hosted for the picture and the ids at once,
-    // separate for the ids alone.
-    EXPECT_EQ(o.count(".shapes"), 1u) << r.name;
-    EXPECT_EQ(o.count(".blur"), 1u) << r.name;
-    if (h == "kept") passes = o.all_passes;
-    EXPECT_EQ(o.all_passes, passes + (h == "separate" ? 2 : 0)) << r.name << ": the shared two are drawn again only where separate";
+    // separate for the ids alone. A per-lifetime fill is a pass too, named for what it fills, and a stored product has none.
+    if (!ex.lifetime_fill) {
+      EXPECT_EQ(o.count(".shapes"), 1u) << r.name;
+      EXPECT_EQ(o.count(".blur"), 1u) << r.name;
+      if (h == "kept") passes = o.all_passes;
+      EXPECT_EQ(o.all_passes, passes + (h == "separate" ? 2 : 0))
+          << r.name << ": the shared two are drawn again only where separate";
+    }
     ASSERT_EQ(o.captures.size(), 4u) << r.name;
     for (std::size_t k = 0; k < 4; ++k) {
       const Capture& c = o.captures[k];
