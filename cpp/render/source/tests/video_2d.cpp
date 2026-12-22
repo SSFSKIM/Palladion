@@ -16,6 +16,7 @@
 #include "encoded.h"
 #include "loop_rate.h"
 #include "loop_threads.h"
+#include "timeline.h"
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
@@ -270,6 +271,8 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
     options.poolThreads = pool;
     options.core.tq = std::uint64_t(queueMs) * 1'000'000;
     options.mastersAhead = ahead;
+    rate::Timeline line(device);
+    if (rate::Timeline::wanted()) line.hook(options, 3);
     rate::LoopThreads threads;
     loop::Engine engine(device, options);
     threads.engine_made(engine.poolThreads());
@@ -317,6 +320,11 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
         job.spec.streams.push_back({sources[i]->positions(), 0});
         job.source = sources[i];
         job.sinks.push_back(sinks[i]);
+        if (measured && rate::Timeline::wanted()) {
+          job.source = std::make_shared<rate::Timeline::Source>(line, sources[i]);
+          job.sinks.back() = std::make_shared<rate::Timeline::Sink>(line, sinks[i]);
+          line.mark("begin", 0);
+        }
         engine.add(std::move(job));
       }
       bool done = true;
@@ -356,6 +364,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
     if (cold) encoders.assign(encoders.size(), nullptr), clock.open = 0;  // the measured job opens its own, inside the clock
     const auto before = counters();
     submit(3, count, movie, true);
+    if (rate::Timeline::wanted()) line.mark("end", 0), line.write();
     const auto after = counters();
     require(!after.loadPauses, "load guard interrupted measurement");
     retries = after.retries - before.retries;
@@ -425,7 +434,7 @@ int main(int argc, char** argv) try {
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
   options.validation = validated;
-  options.submissionTiming = mode == "profile" || mode == "passes";
+  options.submissionTiming = mode == "profile" || mode == "passes" || rate::Timeline::wanted();
   if (executor == "cpu") options.adapter = "llvmpipe";
   rate::name_this_thread("gpu layer");
   auto d = gpu::Device::create(options, &why);
