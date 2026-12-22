@@ -96,6 +96,18 @@ const FusedForm* fused_form(const RegistrySnapshot& r, const std::string& id) {
   return nullptr;
 }
 
+/// A picture of the arms' size computed here, `texel(x, y)` its four words.
+template <class F>
+std::vector<std::uint8_t> model(F texel) {
+  std::vector<std::uint8_t> out(std::size_t(kSide) * kSide * 16);
+  for (std::uint32_t y = 0; y < kSide; ++y)
+    for (std::uint32_t x = 0; x < kSide; ++x) {
+      const std::array<float, 4> v = texel(x, y);
+      std::memcpy(&out[(std::size_t(y) * kSide + x) * 16], v.data(), 16);
+    }
+  return out;
+}
+
 std::uint64_t words_apart(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { return differing(a, b); }
 
 void keep(std::vector<std::vector<std::uint8_t>>* captures, const std::vector<std::uint8_t>& picture) {
@@ -133,12 +145,6 @@ void fit_side(const Bench& bench, std::vector<std::vector<std::uint8_t>>* captur
 /// One product stored at two splits: by the split size, two keys; and by a capacity, one key, where the reader would
 /// have cut the product otherwise than its publisher did.
 void two_splits(const Bench& bench, std::vector<std::vector<std::uint8_t>>* captures) {
-  Graphs g;
-  GraphBuilder b(*bench.registry);
-  const NodeRef src = b.add("g.source", {Value::u32(7)});
-  const NodeRef records = b.add("g.part.records", {}, {{Input::of(src)}});
-  Subject plain = g.add("two splits", encoded(b, b.add("g.part.picture", {}, {{Input::of(records)}})));
-  ASSERT_TRUE(plain.graph);
   std::string e;
   const std::optional<ResolvedPreset> preset = bench.preset({}, &e);
   ASSERT_TRUE(preset) << e;
@@ -146,28 +152,42 @@ void two_splits(const Bench& bench, std::vector<std::vector<std::uint8_t>>* capt
   constexpr std::uint64_t kPicture = std::uint64_t(kSide) * kSide * 16;
   LocalCapacityTable larger;
   larger.learn(id, kSide * kSide + kSide * kSide * 3 / 8);  // 5.5 parts of a quarter of the picture
-  Subject roomy = plain;
-  roomy.capacities = &larger;
-  roomy.name += ", a larger capacity";
+  Graphs g;
+  const auto frame = [&](std::uint32_t seed, bool roomy) {
+    GraphBuilder b(*bench.registry);
+    const NodeRef records = b.add("g.part.records", {}, {{Input::of(b.add("g.source", {Value::u32(seed)}))}});
+    Subject s = g.add("two splits, seed " + std::to_string(seed) + (roomy ? ", a larger capacity" : ""),
+                      encoded(b, b.add("g.part.picture", {}, {{Input::of(records)}})));
+    if (roomy) s.capacities = &larger;
+    return s;
+  };
 
   gpu::Device& d = *bench.device;
-  std::vector<std::uint8_t> want;
   struct Row {
     const char* name;
     std::uint64_t limit;
-    const Subject *publisher, *reader;
+    bool publisher, reader;        // at the larger capacity
     std::uint32_t stored, wanted;  // parts
   };
-  const Row rows[] = {{"one part", kPicture, &plain, &plain, 1, 1},
-                      {"four parts", kPicture / 4, &plain, &plain, 4, 4},
-                      {"six parts, a reader of four", kPicture / 4, &roomy, &plain, 6, 4},
-                      {"four parts, a reader of six", kPicture / 4, &plain, &roomy, 4, 6}};
-  std::map<std::uint64_t, std::set<ir::Hash>> keys;  // by the split size
+  const Row rows[] = {{"one part", kPicture, false, false, 1, 1},
+                      {"four parts", kPicture / 4, false, false, 4, 4},
+                      {"six parts, a reader of four", kPicture / 4, true, false, 6, 4},
+                      {"four parts, a reader of six", kPicture / 4, false, true, 4, 6}};
+  const Subject first = frame(7, false);
+  ASSERT_TRUE(first.graph);
+  std::map<std::uint64_t, std::set<ir::Hash>> keys;  // the first row's product's, by the split size
+  std::uint32_t seed = 7;
   for (const Row& row : rows) {
+    // A picture of its own, and another frame between the two, so that a part nobody wrote or read never holds, from an
+    // earlier frame in the same storage, the bytes it should have.
     const Tuning t{{"slot_bytes_limit", row.limit}};
-    LocalResolver store(d, d.derivedBudget());
-    Flight publisher(bench, *row.publisher, store, t), reader(bench, *row.reader, store, t);
+    const Subject published = frame(seed, row.publisher), read = frame(seed, row.reader), other = frame(seed + 100, row.reader);
+    ASSERT_TRUE(published.graph && read.graph && other.graph);
+    LocalResolver store(d, d.derivedBudget()), none(d, d.derivedBudget());
+    none.policy = [](const ProductRequest&) { return Answer::Keep; };
+    Flight publisher(bench, published, store, t), between(bench, other, none, t), reader(bench, read, store, t);
     ASSERT_TRUE(publisher.run()) << row.name << ": " << publisher.error();
+    ASSERT_TRUE(between.run()) << row.name << ": " << between.error();
     ASSERT_TRUE(reader.run()) << row.name << ": " << reader.error();
     ASSERT_EQ(publisher.answered().size(), 1u) << row.name;
     ASSERT_EQ(reader.answered().size(), 1u) << row.name;
@@ -179,12 +199,16 @@ void two_splits(const Bench& bench, std::vector<std::vector<std::uint8_t>>* capt
     EXPECT_EQ(q.stored_split, std::vector<std::uint32_t>{row.stored}) << row.name;
     EXPECT_EQ(q.asked_split, std::vector<std::uint32_t>{row.wanted}) << row.name;
     EXPECT_TRUE(p.key == q.key) << row.name << ": one product, two keys";
-    keys[row.limit].insert(p.key);
-    if (want.empty()) want = publisher.picture();
+    EXPECT_TRUE(p.key == reuse::key_of(bench, published, publisher, p.product)) << row.name;
+    keys[row.limit].insert(reuse::key_of(bench, first, publisher, p.product));
+    const std::vector<std::uint8_t> want = model([seed](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, seed); });
     for (const Flight* f : {&publisher, &reader}) {
       keep(captures, f->picture());
-      if (bench.kernels) EXPECT_EQ(words_apart(want, f->picture()), 0u) << row.name << (f == &reader ? ", the reader" : ", the publisher");
+      if (bench.kernels)
+        EXPECT_EQ(words_apart(want, f->picture()), 0u)
+            << row.name << (f == &reader ? ", the reader" : ", the publisher") << ": not the CPU's picture";
     }
+    ++seed;
   }
   EXPECT_EQ(keys[kPicture].size(), 1u);
   EXPECT_EQ(keys[kPicture / 4].size(), 1u) << "a capacity moved the product's key";
@@ -220,23 +244,20 @@ BuildResult window_frame(const RegistrySnapshot& r, std::int64_t f, std::int64_t
 std::vector<std::uint8_t> window_model(std::int64_t f, std::int64_t changed) {
   static const Chain place{"g.src.shared", {"g.mad.h16"}, "", ""};
   constexpr std::pair<std::int32_t, float> kWeights[] = {{0, 0.375f}, {-2, 0.0625f}, {-1, 0.1875f}, {1, 0.25f}, {2, 0.125f}};
-  std::vector<std::uint8_t> out(std::size_t(kSide) * kSide * 16);
-  for (std::uint32_t y = 0; y < kSide; ++y)
-    for (std::uint32_t x = 0; x < kSide; ++x) {
-      std::array<float, 4> v{};
-      for (const auto& [o, weight] : kWeights) {
-        const std::int64_t g = f + o;
-        if (g < 0 || g >= kWindowFrames) continue;
-        const std::array<float, 8> p = link_params("g.mad.h16", 70 + std::uint32_t(g));
-        const std::array<float, 4> t = chain_texel(place, {&p, 1}, x, y, source_seed(g, changed));
-        for (int c = 0; c < 4; ++c) {
-          const float part = t[c] * weight;
-          v[c] = o ? v[c] + part : part;
-        }
+  return model([&](std::uint32_t x, std::uint32_t y) {
+    std::array<float, 4> v{};
+    for (const auto& [o, weight] : kWeights) {
+      const std::int64_t g = f + o;
+      if (g < 0 || g >= kWindowFrames) continue;
+      const std::array<float, 8> p = link_params("g.mad.h16", 70 + std::uint32_t(g));
+      const std::array<float, 4> t = chain_texel(place, {&p, 1}, x, y, source_seed(g, changed));
+      for (int c = 0; c < 4; ++c) {
+        const float part = t[c] * weight;
+        v[c] = o ? v[c] + part : part;
       }
-      std::memcpy(&out[(std::size_t(y) * kSide + x) * 16], v.data(), 16);
     }
-  return out;
+    return v;
+  });
 }
 
 /// The scene's frames a frame's window reaches.
