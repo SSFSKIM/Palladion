@@ -1499,6 +1499,7 @@ TEST(TraceLoop, AJobIsLetGoOfAndAnsweredForBesideAnother) {
     }
   };
   Rig r;
+  r.gpu->start();
   std::promise<void> go;
   const auto add = [&](JobId id, Class cls, std::shared_future<void> until, bool throws) {
     const auto from = std::make_shared<Source>();
