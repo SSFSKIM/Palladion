@@ -12,13 +12,19 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <thread>
 
+#include "frame_context.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/tally_view.h"
+#include "palladion/render/regions/worker.h"
+#include "palladion/render/tier0/strips.h"
+#include "palladion/render/view3d/prepare.h"
 #include "support.h"
 
 namespace palladion::render::loop {
@@ -100,6 +106,7 @@ class TestSink final : public Sink {
     {
       std::lock_guard l(m_);
       committed_.push_back(o.position);
+      keys_.push_back(o.frameKey);
       if (o.surface >= 0) {
         if (consumer_ == Consumer::Eager) wake = wake_;
         else held_.push_back(std::uint32_t(o.surface));
@@ -133,6 +140,10 @@ class TestSink final : public Sink {
     std::lock_guard l(m_);
     return committed_;
   }
+  std::vector<std::uint64_t> keys() const {
+    std::lock_guard l(m_);
+    return keys_;
+  }
   bool finished() const {
     std::lock_guard l(m_);
     return finished_;
@@ -149,6 +160,7 @@ class TestSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::function<void(const Output&)> during_;
   std::vector<std::uint32_t> committed_, held_;
+  std::vector<std::uint64_t> keys_;
   std::uint32_t drains_ = 0;
   bool finished_ = false;
 };
@@ -164,7 +176,7 @@ class TodaySource final : public JobSource {
       : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)), ranges_(std::move(ranges)) {}
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     auto d = std::make_shared<Described>();
-    d->context = std::make_shared<standin::FrameContext>();
+    d->context = test::frame_context(pos);
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;
@@ -264,7 +276,7 @@ bool carries(const std::vector<SubmittedSegment>& segs, std::uint32_t pos) {
 // ---- The rig --------------------------------------------------------------------------------------------------------
 
 struct Rig {
-  World w{true};
+  World w;
   std::shared_ptr<const graph::ResolvedPreset> preset;
   std::shared_ptr<const graph::Graph> g;
   std::shared_ptr<const graph::Canonical> canonical;
@@ -277,9 +289,11 @@ struct Rig {
   // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
   // step when unset).
   // `device`: the device's options (its budgets and reclaim thread) when they are not the default.
+  // `exec`: how the stand-in kinds are registered (a test wraps their calls).
   explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
                std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false,
-               std::optional<gpu::DeviceOptions> device = {}) {
+               std::optional<gpu::DeviceOptions> device = {}, const graph::test::ExecOptions& exec = {})
+      : w(true, gpu::DeviceClass::VulkanCore, exec) {
     if (derived || transferQueue || device) {
       gpu::DeviceOptions o = device.value_or(gpu::DeviceOptions{});
       o.budgets.derived = derived ? derived : o.budgets.derived;
@@ -977,7 +991,7 @@ TEST(TraceLoop, MissingPlanFailsByName) {
     std::shared_ptr<const graph::Canonical> c;
     std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
       auto d = std::make_shared<Described>();
-      d->context = std::make_shared<standin::FrameContext>();
+      d->context = test::frame_context(pos);
       d->graph = g;
       d->canonical = c;
       d->frameKey = 1000 + pos;
@@ -993,6 +1007,267 @@ TEST(TraceLoop, MissingPlanFailsByName) {
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("no graph, canonical form or plan"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
+}
+
+EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t positions, std::uint32_t window,
+                std::shared_ptr<TestSink> sink);
+
+// ---- The frame context and the worker's scratch (S11, S12) ---------------------------------------------------------
+
+// A kind that takes a lease in each of its calls and reads its frame's context back: what each call saw, in order.
+struct LeaseLog {
+  enum class Call { Describe, Sizes, Cpu, Record };
+  struct Seen {
+    std::string implementation;
+    Call call;
+    std::uint32_t pos;  // the position its frame's context names
+    std::thread::id thread;
+    const tier0::StripBuilder* strips;
+    const view3d::ShapeCache* shapes;
+  };
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<Seen> seen;
+  std::set<std::thread::id> threads;  // that prepared
+  std::size_t want = 1;               // a preparing call waits, at most 10 s in all, until this many threads prepared
+
+  void take(const std::string& id, Call call, const void* frame) {
+    const regions::WorkerLease lease;
+    const std::uint32_t pos = test::position_of(regions::FrameContext::from(frame));
+    // The builder is used, so that ThreadSanitizer sees one that two threads share.
+    if (tier0::StripBuilder* strips = lease.strips()) {
+      curve::Path p;
+      p.move_to({8, 8}).line_to({40, 12}).line_to({20, 50}).close();
+      tier0::DisplayList list{64, 64, {}};
+      list.draws.push_back({&p, {}, {1, 1, 1, 1}});
+      tier0::StripBuffer out;
+      strips->build(list, {}, out);
+      EXPECT_FALSE(out.commands.empty());
+    }
+    std::unique_lock l(m);
+    seen.push_back({id, call, pos, std::this_thread::get_id(), lease.strips(), lease.shapes()});
+    if (call == Call::Record) return;
+    threads.insert(std::this_thread::get_id());
+    cv.notify_all();
+    if (!cv.wait_until(l, deadline, [&] { return threads.size() >= want; })) want = 0;  // the test reports the shortfall
+  }
+  graph::test::ExecOptions options() {
+    graph::test::ExecOptions o;
+    o.wrap = [this](const std::string& id, graph::Executable& x) {
+      x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+        graph::Fragment f = inner(s, c);
+        f.cpu = true;
+        return f;
+      };
+      if (x.sizes)
+        x.sizes = [this, id, inner = x.sizes](const graph::SizeContext& c) {
+          take(id, Call::Sizes, c.frame);
+          return inner(c);
+        };
+      x.cpu = [this, id, inner = x.cpu](const graph::CpuContext& c) {
+        take(id, Call::Cpu, c.frame);
+        if (inner) inner(c);
+      };
+      x.record = [this, id, inner = x.record](graph::RecordContext& c) {
+        take(id, Call::Record, c.frame);
+        inner(c);
+      };
+    };
+    return o;
+  }
+  std::size_t count(const std::string& id, Call call, std::uint32_t pos) const {
+    return std::size_t(std::ranges::count_if(
+        seen, [&](const Seen& s) { return s.implementation == id && s.call == call && s.pos == pos; }));
+  }
+  std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + 10s;
+};
+
+// A source that takes a lease while it describes, as one that prepares a frame's data in its context does; at `bad` it
+// throws with the lease held.
+struct LeasingSource final : JobSource {
+  LeaseLog& log;
+  std::shared_ptr<JobSource> rest;
+  std::uint32_t bad;
+  LeasingSource(LeaseLog& l, std::shared_ptr<JobSource> r, std::uint32_t b = ~0u) : log(l), rest(std::move(r)), bad(b) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    std::shared_ptr<const Described> d = rest->describe(s, pos);
+    log.take("source", LeaseLog::Call::Describe, d->context->context());
+    if (pos != bad) return d;
+    const regions::WorkerLease lease;
+    EXPECT_NE(lease.strips(), nullptr);
+    throw std::runtime_error("the source gave up");
+  }
+};
+
+// Every preparing call had both builders, always the same two on one thread and never the same on two; no record call
+// had either.
+void checkLeases(const LeaseLog& log) {
+  std::map<std::thread::id, std::pair<const void*, const void*>> own;
+  std::size_t records = 0;
+  for (const LeaseLog::Seen& s : log.seen) {
+    if (s.call == LeaseLog::Call::Record) {
+      ++records;
+      EXPECT_EQ(s.strips, nullptr) << s.implementation;
+      EXPECT_EQ(s.shapes, nullptr) << s.implementation;
+      continue;
+    }
+    ASSERT_NE(s.strips, nullptr) << s.implementation;
+    ASSERT_NE(s.shapes, nullptr) << s.implementation;
+    const std::pair<const void*, const void*> pair{s.strips, s.shapes};
+    EXPECT_EQ(own.emplace(s.thread, pair).first->second, pair) << s.implementation << ": a thread's builders changed";
+  }
+  EXPECT_GE(records, 1u);
+  std::set<const void*> strips, shapes;
+  for (const auto& [thread, pair] : own) {
+    strips.insert(pair.first);
+    shapes.insert(pair.second);
+  }
+  EXPECT_EQ(strips.size(), own.size()) << "two threads shared a strip builder";
+  EXPECT_EQ(shapes.size(), own.size()) << "two threads shared a shape cache";
+}
+
+// One position whose view overflows once, on one pool thread: describe, instantiate, retry and prepare each lease the
+// builders.
+TEST(TraceLoop, PreparationLeasesTheWorkersBuilders) {
+  using Call = LeaseLog::Call;
+  LeaseLog log;
+  Rig r(0, 0, /*threads=*/1, 0, {}, false, {}, log.options());
+  std::atomic<bool> forced{false};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    for (const SubmittedSegment& s : segs)
+      if (s.producer && !s.readbacks.empty() && !forced.exchange(true)) d.overflow = true;
+    return d;
+  };
+  r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  r.start(1, 1);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  ASSERT_TRUE(r.engine->settle(10s));
+  r.engine->read([&](const Core& c) { EXPECT_GE(counters(c).retries, 1u); });
+  checkCommitted(r, 1);
+  checkLeases(log);
+  EXPECT_EQ(log.threads.size(), 1u);
+  EXPECT_EQ(log.count("source", Call::Describe, 0), 1u);
+  // The view was sized and prepared in the first round and again in the retry's.
+  EXPECT_GE(log.count("standin.abuf", Call::Sizes, 0), 2u);
+  EXPECT_GE(log.count("standin.abuf", Call::Cpu, 0), 2u);
+}
+
+// Two pool threads, each made to prepare: each has its own builders, and every position's calls read its own context.
+TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
+  LeaseLog log;
+  log.want = 2;
+  constexpr std::uint32_t kPositions = 6;
+  Rig r(/*jitterUs=*/100, /*shuffle=*/3, /*threads=*/2, 0, {}, false, {}, log.options());
+  r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  r.start(kPositions, 3);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  ASSERT_TRUE(r.engine->settle(10s));
+  checkCommitted(r, kPositions);
+  checkLeases(log);
+  EXPECT_EQ(log.threads.size(), 2u) << "one thread prepared everything";
+  for (std::uint32_t k = 0; k < kPositions; ++k) {
+    EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Cpu, k), 1u) << "position " << k;
+    EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "position " << k;
+  }
+}
+
+// A source that throws with its lease held gives the thread's builders back: the next job, on the same one thread, has
+// both in every call.
+TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
+  LeaseLog log;
+  Rig r(0, 0, /*threads=*/1, 0, {}, false, {}, log.options());
+  const auto today = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  r.source = std::make_shared<LeasingSource>(log, today, /*bad=*/0);
+  r.start(1, 1);
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_EQ(r.failureText(), "position 0: the source gave up");
+  auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob next = jobAt(r, kJob + 1, Class::Master, 64, 2, 1, sink);
+  next.source = std::make_shared<LeasingSource>(log, today);
+  r.engine->add(std::move(next));
+  ASSERT_TRUE(r.engine->wait(kJob + 1, 30s));
+  EXPECT_EQ(r.engine->failure(kJob + 1), Failure::None) << r.engine->failureText(kJob + 1);
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(sink->committed().size(), 2u);
+  checkLeases(log);
+  EXPECT_EQ(log.threads.size(), 1u);
+  EXPECT_EQ(log.count("source", LeaseLog::Call::Describe, 0), 2u);
+}
+
+// A refusal ends its job when it arrives, not when its position could be attempted: here the position before it holds
+// the ring's only surface, on a GPU that completes nothing until the job has failed.
+TEST(TraceLoop, ARefusalWaitsForNoSurface) {
+  LeaseLog log;
+  std::atomic<bool> failed{false};
+  Rig r;
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    while (!failed) std::this_thread::sleep_for(100us);
+    return Decision{};
+  };
+  r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan), /*bad=*/1);
+  r.start(2, 2, /*ring=*/1);
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (r.engine->failure(kJob) == Failure::None && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(1ms);
+  EXPECT_EQ(r.engine->failure(kJob), Failure::Instantiation) << "the refusal waited for position 0";
+  failed = true;
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_EQ(r.failureText(), "position 1: the source gave up");
+  EXPECT_TRUE(r.sink->committed().empty());
+  ASSERT_TRUE(r.engine->settle(10s));
+  const Engine::Holding h = r.engine->holding();
+  EXPECT_EQ(h.attempts + h.frames + h.described + h.holds, 0u) << "the failed job kept something";
+  r.engine->read([](const Core& c) {
+    const auto it = c.positionRecords().find(Core::positionKey(kJob, 0, 1));
+    if (it == c.positionRecords().end()) return;
+    for (const StageNote& n : it->second.stages) EXPECT_FALSE(n.done) << "the refused position is recorded as described";
+  });
+}
+
+// Two streams of one job describe the same positions, each its own frames: every attempt is handed its own stream's
+// context, each sink its own stream's frame keys, and one stream's progress drops nothing of the other's.
+TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
+  constexpr std::uint32_t kOther = 100, kShort = 4, kLong = 9;
+  struct Two final : JobSource {
+    std::shared_ptr<JobSource> rest;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*rest->describe(s, pos));
+      d->context = test::frame_context(s * kOther + pos);
+      d->frameKey = s * kOther + pos;
+      return d;
+    }
+  };
+  for (const std::uint64_t shuffle : {0, 21, 22, 23}) {
+    SCOPED_TRACE(shuffle);
+    LeaseLog log;
+    Rig r(/*jitterUs=*/100, shuffle, /*threads=*/4, 0, {}, false, {}, log.options());
+    const auto source = std::make_shared<Two>();
+    source->rest = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+    const auto first = std::make_shared<TestSink>(0, Consumer::Eager), second = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, kJob, Class::Master, 64, kShort, 3, first);
+    j.source = source;
+    j.spec.streams.push_back(StreamSpec{kLong, 0});
+    j.sinks.push_back(second);
+    r.gpu->start();
+    r.engine->add(std::move(j));
+    ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+    ASSERT_TRUE(r.engine->settle(10s));
+    const auto from = [](std::uint32_t base, std::uint32_t n) {
+      std::vector<std::uint64_t> k(n);
+      for (std::uint32_t i = 0; i < n; ++i) k[i] = base + i;
+      return k;
+    };
+    EXPECT_EQ(first->keys(), from(0, kShort));
+    EXPECT_EQ(second->keys(), from(kOther, kLong));
+    for (std::uint32_t k = 0; k < kLong; ++k) {
+      if (k < kShort) {
+        EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "stream 0, position " << k;
+      }
+      EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, kOther + k), 1u) << "stream 1, position " << k;
+    }
+    EXPECT_EQ(r.engine->holding().described, 0u);
+  }
 }
 
 // A device that sends staged copies to its transfer queue at once: the layer does not yet name the serial that carries
@@ -1414,6 +1689,163 @@ TEST(TraceLoop, PlacementTokenUncontended) {
   EXPECT_GE(t.units, 20u);
   EXPECT_EQ(t.contended, 0u);
 }
+
+// ---- What an ended job leaves -------------------------------------------------------------------------------------
+
+// A job with everything it is added with its own, seen through weak pointers once it is added.
+struct Watched {
+  std::weak_ptr<const void> source, sink, registry, preset, pipelines;
+  static EngineJob own(Rig& r, JobId id, std::uint32_t positions, std::shared_ptr<JobSource> source) {
+    EngineJob j = jobAt(r, id, Class::Master, 64, positions, 3, std::make_shared<TestSink>(0, Consumer::Eager));
+    j.source = std::move(source);
+    j.registry = r.w.r.freeze();
+    std::string error;
+    j.pipelines = graph::Pipelines::warm(*j.registry, r.w.td->device(), nullptr, &error);
+    EXPECT_TRUE(j.pipelines) << error;
+    return j;
+  }
+  explicit Watched(const EngineJob& j)
+      : source(j.source), sink(j.sinks.front()), registry(j.registry), preset(j.preset), pipelines(j.pipelines) {}
+  void expectGone() const {
+    EXPECT_TRUE(source.expired()) << "the engine keeps the source";
+    EXPECT_TRUE(sink.expired()) << "the engine keeps the sink";
+    EXPECT_TRUE(registry.expired()) << "the engine keeps the registry";
+    EXPECT_TRUE(preset.expired()) << "the engine keeps the preset";
+    EXPECT_TRUE(pipelines.expired()) << "the engine keeps the pipelines";
+  }
+};
+
+// A source over another whose description of one position runs `at` first.
+struct HookedSource final : JobSource {
+  std::shared_ptr<JobSource> rest;
+  std::uint32_t pos;
+  std::function<void()> at;
+  HookedSource(std::shared_ptr<JobSource> r, std::uint32_t p, std::function<void()> f)
+      : rest(std::move(r)), pos(p), at(std::move(f)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t p) override {
+    if (p == pos) at();
+    return rest->describe(s, p);
+  }
+};
+
+// A job that finished, one that failed and one that was cancelled (with a description still running, which ends after the
+// job has): once settled, the living engine holds nothing the job was added with and no thread of its streams. It still
+// answers how the job ended, and the next job runs.
+TEST(TraceLoop, AnEndedJobIsLetGo) {
+  std::atomic<bool> cancelled{false}, late{false};
+  Rig r(/*jitterUs=*/100, /*shuffle=*/31, /*threads=*/3);
+  const auto today = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  r.gpu->start();
+  struct Case {
+    Failure ends;
+    std::string text;
+    std::function<void()> at;
+  };
+  const std::vector<Case> cases{
+      {Failure::None, "", [] {}},
+      {Failure::Instantiation, "position 2: torn", [] { throw std::runtime_error("torn"); }},
+      {Failure::Cancelled, "cancelled",
+       [&] {
+         late = true;
+         const auto until = std::chrono::steady_clock::now() + 10s;
+         while (!cancelled && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+       }},
+  };
+  for (JobId id = 1; id <= cases.size(); ++id) {
+    const Case& c = cases[id - 1];
+    SCOPED_TRACE(name(c.ends));
+    EngineJob j = Watched::own(r, id, 5, std::make_shared<HookedSource>(today, 2, c.at));
+    const Watched w(j);
+    r.engine->add(std::move(j));
+    j = {};
+    if (c.ends == Failure::Cancelled) {
+      const auto until = std::chrono::steady_clock::now() + 10s;
+      while (!late && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+      EXPECT_TRUE(late) << "position 2 was never described";
+      EXPECT_EQ(r.engine->holding().streamThreads, 1u);  // uncancelled, it waits for that description
+      r.engine->cancel(id);
+    }
+    ASSERT_TRUE(r.engine->wait(id, 10s));
+    if (c.ends == Failure::Cancelled) cancelled = true;
+    ASSERT_TRUE(r.engine->settle(10s));
+    w.expectGone();
+    const Engine::Holding h = r.engine->holding();
+    EXPECT_EQ(h.jobs, 0u);
+    EXPECT_EQ(h.streamThreads, 0u);
+    EXPECT_EQ(h.described, 0u);
+    EXPECT_EQ(r.engine->failure(id), c.ends);
+    EXPECT_EQ(r.engine->failureText(id), c.text);
+    EXPECT_TRUE(r.engine->wait(id, 0ms));
+  }
+  // Many small jobs at once: every stream's thread is joined, and each job answers for itself.
+  constexpr JobId kFirst = 10, kMany = 40;
+  std::vector<std::shared_ptr<TestSink>> sinks;
+  for (JobId id = kFirst; id < kFirst + kMany; ++id) {
+    sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+    r.engine->add(jobAt(r, id, Class::Master, 64, 2, 2, sinks.back()));
+  }
+  ASSERT_TRUE(r.engine->settle(30s));
+  EXPECT_EQ(r.engine->holding().streamThreads, 0u);
+  for (JobId id = kFirst; id < kFirst + kMany; ++id) {
+    EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    EXPECT_EQ(sinks[id - kFirst]->committed().size(), 2u);
+  }
+}
+
+// A source that takes long to destroy holds up its own job's settling alone: wait() has answered, and another job runs
+// to its end on the one pool thread meanwhile. `inside`: the job is cancelled, and ends, while its source describes.
+void slowSourceHoldsUpNoOtherJob(bool inside) {
+  struct Flags {
+    std::atomic<bool> described{false}, leave{false}, going{false}, go{false};
+  };
+  static const auto within = [](std::chrono::seconds bound, const std::atomic<bool>& f) {
+    const auto until = std::chrono::steady_clock::now() + bound;
+    while (!f && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+    return f.load();
+  };
+  struct Slow final : JobSource {
+    std::shared_ptr<JobSource> rest;
+    Flags& f;
+    Slow(std::shared_ptr<JobSource> r, Flags& flags) : rest(std::move(r)), f(flags) {}
+    ~Slow() override {
+      f.going = true;
+      within(20s, f.go);
+    }
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      f.described = true;
+      within(10s, f.leave);
+      return rest->describe(s, pos);
+    }
+  };
+  Flags f;
+  f.leave = !inside;
+  Rig r(0, 0, /*threads=*/1);
+  r.gpu->start();
+  EngineJob slow = jobAt(r, 1, Class::Master, 64, 2, 2, std::make_shared<TestSink>(0, Consumer::Eager));
+  slow.source = std::make_shared<Slow>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), f);
+  r.engine->add(std::move(slow));
+  slow = {};
+  if (inside) {
+    EXPECT_TRUE(within(10s, f.described));
+    r.engine->cancel(1);
+  }
+  EXPECT_TRUE(r.engine->wait(1, 10s));
+  if (inside) {
+    std::this_thread::sleep_for(50ms);  // time for the reaper to take the job from under the description, if it would
+    EXPECT_FALSE(f.going);
+    f.leave = true;
+  }
+  EXPECT_TRUE(within(10s, f.going)) << "the source is not let go of though its job has ended";
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.engine->add(jobAt(r, 2, Class::Edit, 64, 3, 2, sink));
+  EXPECT_TRUE(r.engine->wait(2, 10s)) << "a job waited for another's source to be destroyed";
+  EXPECT_EQ(sink->committed().size(), 3u);
+  EXPECT_FALSE(r.engine->settle(20ms));
+  f.go = true;
+  EXPECT_TRUE(r.engine->settle(10s));
+}
+TEST(TraceLoop, ASlowSourceHoldsUpNoOtherJob) { slowSourceHoldsUpNoOtherJob(false); }
+TEST(TraceLoop, ASlowSourceEndedInsideDescribeHoldsUpNoOtherJob) { slowSourceHoldsUpNoOtherJob(true); }
 
 // The conservative scheduler on the trace device (M2's baseline): two jobs, one attempt at a time, every position
 // committed in order.

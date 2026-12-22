@@ -118,14 +118,15 @@ set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)
-pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu Threads::Threads
-  DEPS pld_loop_outputs)
+pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu pld_render_context
+  Threads::Threads DEPS pld_loop_outputs pld_render_tier0 pld_view3d_prepare)
 target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 
 # The same core end to end on the trace device with N3's stand-in kinds (M1's trace-device runs): the concurrency tests
 # the thread-sanitize job runs.
 pld_test(pld_loop_trace_test SOURCES tests/trace_test.cpp
-  DEPS pld_loop_engine pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+  DEPS pld_loop_engine pld_motion_composite pld_render_tier0 pld_view3d_prepare pld_graph_exec_kinds pld_graph_test_kinds
+       pld_gpu_trace)
 target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_trace_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_trace_test PROPERTIES TIMEOUT 300)
@@ -164,8 +165,8 @@ add_custom_target(pld_loop_product_sample
 # The ported readback sinks (pld_loop_sinks, in cpp/media) through the engine and the readback hold on the trace device
 # (M1's sinks; S2, S7). Its FFV1 runs need the pinned ffmpeg and ffprobe, which tools/env puts on the path.
 pld_test(pld_loop_sinks_test SOURCES tests/sinks_test.cpp
-  DEPS pld_loop_engine pld_loop_sinks pld_loop_outputs pld_loop_output_reference pld_render_context pld_graph_exec_kinds
-       pld_graph_test_kinds pld_gpu_trace)
+  DEPS pld_loop_engine pld_loop_sinks pld_loop_outputs pld_loop_output_reference pld_motion_composite pld_render_context
+       pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 target_include_directories(pld_loop_sinks_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_sinks_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_sinks_test PROPERTIES TIMEOUT 300)

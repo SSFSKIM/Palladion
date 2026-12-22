@@ -23,7 +23,10 @@
 //
 // What the engine holds for an attempt (its instances, recordings, context and resolver) goes once the core reports the
 // attempt gone; a product generation goes once the store has moved past it (its readers hold it through their
-// instances); a position's description goes once the position is committed.
+// instances); a position's description goes once the position is committed. What a job was added with (its source,
+// sinks, registry, preset and pipelines) and its streams' threads go once the job has ended, however it ended, and no
+// attempt or output hold of it is left. A thread of the engine's own (the reaper) joins and destroys them, outside
+// every lock, since a source or a sink can be slow to destroy. The job's failure and text stay the core's to answer.
 //
 // The output (S2, S7): the hook of the segment holding an output root's last write takes the readback hold of that
 // root's Readback slot (Recording::holdReadback) and keeps it with the attempt's unit; the commit hands it to the
@@ -36,12 +39,12 @@
 // without a loan, once a position. A sink's failed I/O fails the job by name (Failure::Sink) and refuses every later
 // commit check of the job.
 //
-// Stand-ins (the plan's names; each replaced in one place when its owner lands):
-//   - standin::FrameContext is regions::FrameContext (S11, #393): the loop holds it per attempt from its start until its
-//     last recording completes, and hands InstanceContext::frame its context();
-//   - standin::WorkerScope is regions::WorkerScope (S12): opened around each instantiate, retry and prepare, never
-//     around record;
-//   - interim attribution stays the core's (core.h); the engine reads Device::errorCount() when asked.
+// The frame's data and the worker's scratch (S11, S12). The loop holds an attempt's regions::FrameContext from its start
+// until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
+// it back with FrameContext::from. Each pool thread owns one strip builder and one shape cache for its life, and the
+// loop opens a regions::WorkerScope over them around each describe, instantiate, retry and prepare, never around record.
+//
+// Attribution is the interim one, the core's (core.h); the engine reads Device::errorCount() when asked.
 #pragma once
 
 #include <atomic>
@@ -67,6 +70,7 @@
 #include "palladion/render/loop/core.h"
 #include "palladion/render/loop/estimates.h"
 #include "palladion/render/loop/sink.h"
+#include "palladion/render/regions/context.h"
 
 namespace palladion::render::loop {
 
@@ -77,40 +81,25 @@ namespace palladion::render::loop {
 // rule until the layer names it (an R-item); a test holds it to what the trace device's admission reserves.
 std::uint64_t frameCharge(const gpu::Reservation& r);
 
-namespace standin {
-// regions::FrameContext's names (S11): const fields description, settings, resources, producers; context() is what
-// InstanceContext::frame receives, and from() gets the context back from it.
-struct FrameContext {
-  std::shared_ptr<const void> description;  // shared_ptr<const scene::FrameDescription>
-  std::shared_ptr<const void> settings;     // schema::PresetSettingsT
-  std::shared_ptr<const void> resources;    // regions::ResourceFn
-  std::shared_ptr<const void> producers;    // regions::Producers
-  const void* context() const { return this; }
-  static const FrameContext* from(const void* c) { return static_cast<const FrameContext*>(c); }
-};
-// regions::WorkerScope{strips, shapes} (S12): nothing to lease in M1, so it holds nothing.
-class WorkerScope {
- public:
-  WorkerScope() = default;
-  WorkerScope(const WorkerScope&) = delete;
-  WorkerScope& operator=(const WorkerScope&) = delete;
-};
-}  // namespace standin
-
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  std::shared_ptr<const standin::FrameContext> context;
+  std::shared_ptr<const regions::FrameContext> context;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
   std::vector<RangeNeed> ranges;  // resident ranges the position needs (NX9)
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
+  // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
+  // dropped with it.
+  std::string refusal;
 };
 
 // A job's positions, described on a pool thread (the demand pass).
 class JobSource {
  public:
   virtual ~JobSource() = default;
+  // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
 };
 
@@ -177,7 +166,8 @@ class Engine {
   void sampleLoad(double oneMinute);
   // Blocks until the job finished or failed, at most `bound`; false when the bound passed.
   bool wait(JobId job, std::chrono::milliseconds bound);
-  // Blocks until every job added has ended, the core is quiescent (every attempt drained), every counted layer callback
+  // Blocks until every job added has ended and been let go of (its source and sinks destroyed, its streams' threads
+  // joined: wait() does not wait for that), the core is quiescent (every attempt drained), every counted layer callback
   // has run and the engine's queues are idle, at most `bound`.
   bool settle(std::chrono::milliseconds bound);
   // How a job ended: the core's, or a refusal at add() (a device the engine cannot run jobs on yet: then
@@ -191,6 +181,7 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
     std::size_t holds = 0;      // readback holds kept for outputs not yet committed or discarded
     std::size_t discarded = 0;  // readback holds dropped by DiscardHold so far (outputs never committed)
+    std::size_t jobs = 0, streamThreads = 0;  // jobs not yet let go of; threads of streams not yet joined
   };
   Holding holding();
   // Where a unit's record step goes: the placement call (gpu::Device::record) against the encoding (graph::record), and
@@ -243,6 +234,9 @@ class Engine {
   void post(Event e);
   std::uint64_t now() const;
   void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
+  void reapLoop();
+  void reapDue();           // something an ended job may have waited for is gone: the reaper looks again
+  void reapJob(JobId job);  // on the reaper's thread: lets go of an ended job, unless something of it is left
 
   void schedulerLoop();
   void readCharge(Event& e);
@@ -285,6 +279,7 @@ class Engine {
   // What an attempt keeps for its output of one frame, out of its units' tracks: from the frame's release, or from a
   // take (below), until the holds are dropped. `holds` is the taker's alone once taken; the rest is under eM_.
   struct Kept {
+    JobId job = 0;
     FrameId frame = 0;
     std::vector<Held> holds;
     std::size_t count = 0;     // the holds it was made with
@@ -298,7 +293,8 @@ class Engine {
   KeptSet takeHolds(AttemptId att);
   // Drops what was taken, outside every lock, then tells the core the charge that came back.
   void dropHolds(AttemptId att, KeptSet kept);
-  // A job's failure by name from the stream's thread (a sink's failed I/O): no later commit check of it passes.
+  // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
+  // it passes.
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
   Key keyOf(const ir::Hash& h);
@@ -342,7 +338,8 @@ class Engine {
   std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
   std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
-  std::vector<JobId> accepted_;  // every job add() took
+  std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
+  bool dropping_ = false;        // the reclaim is destroying what it took out: attempts of a job may be among it
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;
@@ -351,6 +348,10 @@ class Engine {
 
   std::thread scheduler_;
   std::vector<std::thread> pool_;
+  std::thread reaper_;
+  std::mutex rM_;  // a leaf: the reaper's two flags
+  std::condition_variable rCv_;
+  bool reapDue_ = false, reapStop_ = false;
   // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
   struct Timing {
     std::uint64_t submitNs = 0;
