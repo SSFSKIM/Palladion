@@ -10,6 +10,7 @@
 #include <optional>
 #include <string_view>
 #include <tuple>
+#include <utility>
 
 #include "elements.h"
 #include "ink.h"
@@ -50,7 +51,9 @@ struct Lasting {
 
   void add(const Lasting& o) {
     if (o.first < first) first = o.first, hit.text = o.hit.text, hit.other = o.hit.other;
-    if (o.hit.measured > hit.measured) hit.measured = o.hit.measured, hit.kind = o.hit.kind;
+    // Merged in any order, so equals are settled by kind.
+    if (std::pair(o.hit.measured, hit.kind) > std::pair(hit.measured, o.hit.kind))
+      hit.measured = o.hit.measured, hit.kind = o.hit.kind;
     last = std::max(last, o.last), samples += o.samples;
   }
 };
@@ -176,7 +179,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
     const Text& t = a->second;
     if (e.axes[a->first] < 0) {  // an axis's own numerals run off with it
       const double past = std::max({frame.x0 - t.drawn.x0, t.drawn.x1 - frame.x1, frame.y0 - t.drawn.y0, t.drawn.y1 - frame.y1});
-      if (t.drawn.meets(frame) && past > -kMargin) hits.push_back({a->first, a->first, past, Hit::Edge});
+      if (past > -kMargin && !unseen(t.drawn.common(frame), t.at, nullptr)) hits.push_back({a->first, a->first, past, Hit::Edge});
     }
     for (auto b = std::next(a); b != texts.end(); ++b) {
       const Text& u = b->second;
@@ -224,11 +227,14 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
       std::size_t hidden = 0;
       bool all = true;
       for (const Contour& letter : t.letters) {
+        if (!letter.box.meets(frame)) continue;  // neither hidden nor left to see
         if (!letter.box.meets(g.box)) {
           all = false;
           continue;
         }
-        const std::vector<Point> spots = ink_points(letter, t.letters);
+        std::vector<Point> spots = ink_points(letter, t.letters);
+        std::erase_if(spots, [&](const Point& p) { return p[0] < frame.x0 || p[0] > frame.x1 || p[1] < frame.y0 || p[1] > frame.y1; });
+        if (spots.empty()) continue;
         const auto under = std::size_t(std::count_if(spots.begin(), spots.end(), [&](const Point& p) { return inside(shape, p); }));
         all = all && under == spots.size();
         hidden += under && double(under) >= kHidden * double(spots.size()) && !unseen(letter.box.common(g.box), g.at, &g);

@@ -415,6 +415,10 @@ TEST(Lint, TextPastTheFramesEdge) {
   et::Package clear;  // 0.04 inside, five pixels: near, not cut
   text(clear, 6.17, 0);
   EXPECT_EQ(codes(held(clear)), "");
+  et::Package masked;  // a cover as large as the frame: nothing of the text is left to be cut
+  text(masked, 6.6, 0);
+  shape(masked, 0, 0, 14.3, 8.1);
+  EXPECT_EQ(codes(held(masked)), "");
 }
 
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {
