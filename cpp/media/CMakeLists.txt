@@ -87,7 +87,7 @@ elseif(PLD_FFNVCODEC_INCLUDE)
   set(_loop_encoder src/loop_nvenc.cpp)
 endif()
 if(_loop_encoder)
-  pld_library(pld_loop_encoder SOURCES ${_loop_encoder} PUBLIC_DEPS pld_media_io pld_loop pld_gpu
+  pld_library(pld_loop_encoder SOURCES ${_loop_encoder} src/loop_file.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu
     DEPS pld_loop_outputs pld_hevc_repeats)
   target_compile_options(pld_loop_encoder PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   if(APPLE)

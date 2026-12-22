@@ -287,7 +287,7 @@ File encode(dl::RenderDelegate& delegate, const dl::PackageFrames& package, std:
   file.clock.start();
   file.frames = dl::render_frames(delegate, package, frames, deliver, /*entity=*/false, held == Held::Reused);
   if (!sink->finish()) throw std::runtime_error(sink->error());
-  file.clock.stop();
+  file.clock.stop(sink->stats().afterFileNs);
   file.threads = rate::threads_json(threads, rate::threads());
   file.sink = sink->stats();
   rate::Encoded::span(file.clock.close, [&] { sink.reset(); });

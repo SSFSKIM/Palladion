@@ -58,13 +58,15 @@ def likeness(ours, theirs, log):
 def metrics(row):
     n = row["count"]
     whole = row["open_ns"] + row["elapsed_ns"] + row["close_ns"]
-    result = dict(fps=1e9 * n / row["elapsed_ns"], fps_with_session=1e9 * n / whole, open_ms=row["open_ns"] / 1e6,
+    result = dict(fps=1e9 * n / row["elapsed_ns"], fps_to_file=1e9 * n / (row["open_ns"] + row["elapsed_ns"]),
+                  fps_with_session=1e9 * n / whole, open_ms=row["open_ns"] / 1e6,
                   close_ms=row["close_ns"] / 1e6, cpu_ms_per_frame=row["cpu_ns"] / n / 1e6)
     listed = [(t["name"], t["ran_ns"]) for t in row["threads"]]
-    if encoder := row.get("encoder"):  # its two threads end with the file, before the threads are listed
+    if encoder := row.get("encoder"):  # its threads end with the file, before the threads are listed
         result.update({k.replace("_ns", "_ms_per_frame"): v / n / 1e6 for k, v in encoder.items() if k.endswith("_ns")})
-        listed.append(("collector", encoder["collect_cpu_ns"]))
+        listed.append(("collector", encoder["collector_cpu_ns"]))
         result["most_queued"] = encoder["most_queued"]
+        result.update({f"opening_{k[:-3]}_ms": v / 1e6 for k, v in row["opening"].items()})
     if listed:
         name, ran = max(listed, key=lambda t: t[1])
         result.update(busiest=name, busiest_ms_per_frame=ran / n / 1e6)
@@ -93,12 +95,18 @@ def main():
                         default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS)])
     parser.add_argument("--frames-too", action="store_true",
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
+    parser.add_argument("--cold", action="store_true",
+                        help="also the new core with the video's own encoder, opened inside the clock beside its first frames")
+    parser.add_argument("--two", action="store_true",
+                        help="also the new core with two encoder sessions, on one half of the video's pictures each")
+    parser.add_argument("--cold-two", action="store_true", help="also --cold with two sessions")
     args = parser.parse_args()
     if args.frames is not None and args.frames < 60:
         parser.error("need at least 60 frames")
     core = rate.loop_arms("core", args.settings)
-    if args.frames_too:
-        core.update({f"{row}-each": (*setting, "frames") for row, setting in list(core.items())})
+    core.update({f"{row}-{name}": (*setting, how) for row, setting in list(core.items())
+                 for name, how, asked in (("each", "frames", args.frames_too), ("cold", "cold", args.cold), ("two", "two", args.two),
+                                          ("cold-two", "cold-two", args.cold_two)) if asked})
     rows = ["reuse", *(["draw"] if args.draw else []), *core]
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()

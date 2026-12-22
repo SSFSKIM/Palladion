@@ -30,11 +30,15 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <cstdio>
 #include <mutex>
+#include <numeric>
+#include <span>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include <sys/sysctl.h>
 #include <time.h>
 
 namespace palladion::media {
@@ -68,7 +72,12 @@ constexpr auto kGivesOneOut = std::chrono::milliseconds(250);
 // How long the collecting thread may take no picture off a full queue once all of them are out: the muxer has stopped.
 constexpr auto kCollectBound = std::chrono::seconds(60);
 
-constexpr const char* kNoOpening = "the encoder's first picture is no key picture with its parameter sets";
+constexpr const char* kNoOpening = "a picture that begins a stream, a part or a key interval is no key picture with its "
+                                    "parameter sets";
+
+uint32_t keyInterval(const LoopEncoderOptions& o) {
+    return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
+}
 
 std::string failed(const char* what, OSStatus s) { return std::string(what) + " failed: " + std::to_string(int(s)); }
 
@@ -313,17 +322,26 @@ private:
     Cf<CVPixelBufferRef> own_;   // one of the session's pool, never encoded: its layout
 };
 
+// VideoToolbox asks for nothing of the host before a session.
+class VtHost final : public LoopEncoderHost {
+public:
+    std::string opened() override { return {}; }
+    // Whether a second session is faster has not been measured.
+    uint32_t sessions(const VideoFormat&) override { return 1; }
+};
+
 class VtLoopEncoder final : public LoopEncoder {
 public:
-    explicit VtLoopEncoder(const LoopEncoderOptions& o)
-        : interval(o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den)),
-          o_(o) {}
+    explicit VtLoopEncoder(const LoopEncoderOptions& o) : interval(keyInterval(o)), o_(o) {}
 
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
-    bool repeats() const { return noRepeats.empty(); }
+    bool repeats() const { return o_.repeats && noRepeats.empty(); }
+    std::string opened() override { return {}; }  // it is, once it is made
+    LoopEncoderOpening opening() const override { return opening_; }
 
     std::string open(gpu::Device& d) {
+        const auto start = Clock::now();
         if (!(d.facts().encoderInterop & gpu::kInteropVideoToolbox))
             return "this device hands no surface to VideoToolbox (DeviceFacts::encoderInterop)";
         // A session of its own, whose one picture shows the parameter sets every stream of these settings has:
@@ -338,13 +356,16 @@ public:
                                        : annexB(c.sample.get(), sets, opens);
         });
         if (!why.empty()) return why;
+        opening_.sessionNs = since(start);
         slots.resize(std::max(o_.ring, 1u));
         {
+            const auto t = Clock::now();
             std::vector<Cf<CVPixelBufferRef>> buffers(slots.size());  // all at once, so that each is another IOSurface
             for (size_t i = 0; i < slots.size(); ++i) {
                 if (why = probe.buffer(buffers[i]); !why.empty()) return why;
                 if (why = openSlot(d, slots[i], i, buffers[i].get()); !why.empty()) return why;
             }
+            opening_.surfacesNs = since(t);
         }
         if (why = probe.encode(slots[0].memory.get(), 0, 0, false); !why.empty()) return why;
         if (why = probe.complete(); !why.empty()) return why;
@@ -353,8 +374,8 @@ public:
         if (!opens) return kNoOpening;
         // The release every stream waits for, once here: our textures over the memory do not count as its use.
         if (!slots[0].unused()) return "a surface stays in use after the encoder's picture of it is out";
-        if (!o_.repeats) noRepeats = "turned off";
-        else HevcRepeats::check(sets, {}, &noRepeats);
+        HevcRepeats::check(sets, {}, &noRepeats);
+        opening_.readyNs = since(start);
         return {};
     }
 
@@ -383,7 +404,7 @@ public:
     std::vector<Slot> slots;           // fixed from open()
     std::unique_ptr<Session> session;  // the sink's, from begin() to end()
     const uint32_t interval;           // frames between key frames
-    std::string noRepeats;             // why every frame of a run is encoded; empty: the writer repeats
+    std::string noRepeats;             // why the writer refuses the session's parameter sets; empty: it takes them
 
 private:
     std::string openSlot(gpu::Device& d, Slot& s, size_t i, CVPixelBufferRef buffer) {
@@ -399,34 +420,42 @@ private:
     }
 
     const LoopEncoderOptions o_;
+    LoopEncoderOpening opening_;  // fixed from open()
     std::mutex m_;
     bool busy_ = false, lost_ = false;
 };
 
 class VtLoopSink final : public LoopEncoderSink {
 public:
-    explicit VtLoopSink(std::shared_ptr<VtLoopEncoder> e)
-        : encoder_(std::move(e)), repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
+    VtLoopSink(std::shared_ptr<VtLoopEncoder> e, const LoopEncoderSinkOptions& o)
+        : encoder_(std::move(e)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts), tap_(o.bytes),
+          written_(o.written), partEnd_(parts_.empty() ? UINT32_MAX : parts_[0]),
+          repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
         stats_.repeatsRefused = encoder_->noRepeats;
     }
     ~VtLoopSink() override { finish(); }
 
-    // Takes the encoder and starts the muxer. Empty, or why it was refused: the sink then does nothing.
+    // Takes the encoder and the file. Empty, or why it was refused: the sink then does nothing.
     std::string start(const LoopEncoderSinkOptions& o) {
+        finished_ = true;
+        const bool none = !o.file && o.output.empty();
+        if (none && !o.bytes) return "neither a file nor `bytes` takes the stream";
+        for (const uint32_t n : o.parts)
+            if (!n) return "a part has no frames";
         std::string why = encoder_->begin([this](Coded c) {
             std::lock_guard l(m_);
             coded_.push_back(std::move(c));
             work_.notify_one();
         });
-        if (why.empty()) {
-            mux_ = startMp4Muxer(o.ffmpeg, encoder_->format(), o.output, &why);
-            if (!mux_) encoder_->end(false);
-        }
-        if (!mux_) {
-            finished_ = true;
+        if (!why.empty()) return why;
+        file_ = o.file;
+        if (!file_ && !none) file_ = LoopFile::create(o.ffmpeg, encoder_->format(), o.output, 1, &why);
+        if (why.empty() && file_) why = file_->claim(o.segment, encoder_->format());
+        if (!why.empty()) {
+            encoder_->end(false);
             return why;
         }
-        repeats_.beginPart();
+        finished_ = false;
         collector_ = std::thread([this] { collect(); });
         return {};
     }
@@ -455,22 +484,27 @@ public:
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
                            " came with a surface its frame did not write (does its graph have an engine.out.surface root?)";
+            else if (!parts_.empty() && o.count > total_ - next_)
+                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(total_);
             next_ += o.count;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
         if (o.surface < 0 || size_t(o.surface) >= encoder_->slots.size()) return;
         const uint32_t index = uint32_t(o.surface);
-        // One picture with its repeats; more only for a run past the writer's reach, or where it takes none.
+        // One picture with its repeats; more only for a run over a cut or past the writer's reach, or where it takes none.
         const uint32_t most = encoder_->repeats() ? kReach : 1;
         uint32_t taken = 0;  // of the run, the pictures the encoder took
-        for (uint32_t at = 0; why.empty() && at < o.count; at += most) {
-            const uint32_t first = o.position + at, count = std::min(o.count - at, most);
-            const Queued q{index, count, at + most >= o.count};
+        for (uint32_t at = 0, count = 0; why.empty() && at < o.count; at += count) {
+            const uint32_t first = o.position + at;
+            const bool cut = first == partEnd_;
+            if (cut) partEnd_ += parts_[++part_];
+            count = std::min({o.count - at, most, partEnd_ - first});
             if (at && !roomToQueue()) break;
-            const bool key = !submitted_ || first - key_ >= encoder_->interval || first + count - last_ > kReach;
+            const bool key = !submitted_ || cut || first - key_ >= encoder_->interval || first + count - last_ > kReach;
             // The session places a key frame itself after `interval` pictures; one is asked for only where the frames
             // shown say so before that.
             const bool force = key && submitted_ && sinceKey_ != encoder_->interval;
+            const Queued q{index, count, at + count == o.count, first + count == partEnd_, key};
             {
                 std::lock_guard l(m_);  // before its output can come
                 queue_.push_back(q);
@@ -546,10 +580,11 @@ public:
             work_.notify_one();
         }
         collector_.join();
-        const bool closed = mux_->close();
+        if (file_) file_->end(segment_, failure());
         std::lock_guard l(m_);
-        // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure.
-        if (!closed && next_ && failure_.empty()) failure_ = "the muxer did not end cleanly: " + mux_->diagnostics();
+        // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure. A shared
+        // file's failure is the caller's to ask for: this stream may be good.
+        if (file_ && !shared_ && next_ && failure_.empty()) failure_ = file_->failure();
         finished_ = true;
         encoder_->end(lost_);
         return uint32_t(stats_.frames);
@@ -568,6 +603,8 @@ private:
     struct Queued {
         uint32_t index = 0, count = 1;  // the slot, and the frames its picture stands for
         bool last = true;               // the surface goes back once this picture is out
+        bool ends = false;              // its part
+        bool key = false;               // a stream can begin with it
     };
 
     // Waits until another picture of the run may be queued. False once the stream has failed. No other thread flushes
@@ -591,6 +628,7 @@ private:
     // what comes, so that every surface comes back, and writes nothing more.
     void collect() {
         std::vector<uint8_t> bytes;
+        bool open = false;  // the writer's part
         for (uint64_t picture = 0;; ++picture) {
             Queued q;
             Coded c;
@@ -615,7 +653,7 @@ private:
                 else if (!c.sample.get()) why = "the encoder dropped a picture";
                 else if (c.picture != picture) why = "the encoder's pictures came out of order";
                 else why = annexB(c.sample.get(), bytes, opens);
-                if (why.empty() && !picture && !opens) why = kNoOpening;
+                if (why.empty() && q.key && !opens) why = kNoOpening;
                 c.sample = {};
             }
             bool last = false, write = false;
@@ -637,7 +675,18 @@ private:
             const auto w = Clock::now();
             // Without repeats the encoder's own bytes, which the writer might refuse.
             const std::span<const uint8_t> whole = bytes;
-            const bool ok = encoder_->repeats() ? repeats_.frame(bytes, q.count - 1) : putOut({{&whole, 1}, bytes.size()});
+            bool ok = true;
+            if (encoder_->repeats()) {
+                if (!std::exchange(open, true)) ok = repeats_.beginPart();
+                ok = ok && repeats_.frame(bytes, q.count - 1);
+                if (ok && q.ends) ok = repeats_.endPart(), open = false;
+            } else {
+                ok = putOut({{&whole, 1}, bytes.size()});
+            }
+            if (ok && q.ends) {
+                if (written_) written_(writing_);
+                ++writing_;
+            }
             std::lock_guard l(m_);
             stats_.writeNs += since(w);
             if (!ok) fail();
@@ -657,7 +706,7 @@ private:
         }
         if (kept) encoder_->session->invalidate();
         for (uint32_t i : left) free(i);
-        const bool ok = !runs || !encoder_->repeats() || repeats_.endPart();  // the last run's repeats
+        const bool ok = !runs || !open || repeats_.endPart();  // the last run's repeats
         std::lock_guard l(m_);
         if (!ok) fail();
         stats_.collectCpuNs = threadCpu();
@@ -668,10 +717,11 @@ private:
         std::vector<uint8_t> bytes;
         bytes.reserve(unit.bytes);
         unit.appendTo(bytes);
-        const bool ok = mux_->write(std::move(bytes));
+        if (tap_) tap_(writing_, bytes);
+        const bool ok = !file_ || file_->write(segment_, std::move(bytes));
         std::lock_guard l(m_);
         if (ok) ++stats_.frames, stats_.bitstreamBytes += unit.bytes;
-        else if (failure_.empty()) failure_ = "the muxer stopped reading: " + mux_->diagnostics();
+        else if (failure_.empty()) failure_ = file_->failure();
         return ok;
     }
     // Under m_: the writer refused something, unless the muxer did.
@@ -708,7 +758,13 @@ private:
     }
 
     const std::shared_ptr<VtLoopEncoder> encoder_;
-    std::unique_ptr<ChildProcess> mux_;
+    std::shared_ptr<LoopFile> file_;  // fixed from start(), as the options below; null: `bytes` alone
+    const bool shared_;
+    const uint32_t segment_;
+    const std::vector<uint32_t> parts_;
+    const uint32_t total_ = std::accumulate(parts_.begin(), parts_.end(), 0u);
+    const std::function<void(uint32_t, std::span<const uint8_t>)> tap_;
+    const std::function<void(uint32_t)> written_;
     mutable std::mutex m_;
     std::condition_variable work_, freed_;
     std::function<void(std::uint32_t)> wake_;
@@ -719,6 +775,8 @@ private:
     // picture and of the last picture.
     uint64_t submitted_ = 0;
     uint32_t sinceKey_ = 0, key_ = 0, last_ = 0;
+    uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
+    uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     HevcRepeats repeats_;  // the collecting thread's
     uint64_t released_ = 0;
     bool finishing_ = false, finished_ = false, allOut_ = false, lost_ = false;
@@ -728,6 +786,23 @@ private:
 };
 
 }  // namespace
+
+std::string streamSettings(const LoopEncoderOptions& o) {
+    // The encoder is the system's, and a new system may bring another.
+    char build[64] = "?";
+    size_t size = sizeof build;
+    if (sysctlbyname("kern.osversion", build, &size, nullptr, 0)) std::snprintf(build, sizeof build, "?");
+    char quality[32];
+    std::snprintf(quality, sizeof quality, "%.17g", o.quality);
+    return std::string("loop/1 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
+           std::to_string(keyInterval(o)) + (o.repeats ? " repeats" : " every");
+}
+
+std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {
+    if (d.facts().encoderInterop & gpu::kInteropVideoToolbox) return std::make_shared<VtHost>();
+    if (error) *error = "this device hands no surface to VideoToolbox (DeviceFacts::encoderInterop)";
+    return nullptr;
+}
 
 std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device& d, const LoopEncoderOptions& o, std::string* error) {
     @autoreleasepool {
@@ -748,7 +823,7 @@ std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncod
         auto e = std::static_pointer_cast<VtLoopEncoder>(std::move(encoder));
         std::string why = "no encoder";
         if (e) {
-            auto sink = std::make_shared<VtLoopSink>(std::move(e));
+            auto sink = std::make_shared<VtLoopSink>(std::move(e), o);
             why = sink->start(o);
             if (why.empty()) return sink;
         }
