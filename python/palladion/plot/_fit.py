@@ -251,6 +251,17 @@ class Plan:
     def terms(self) -> list[float]:
         return [self.low, self.high, self.step]
 
+    @property
+    def shown(self) -> tuple[float, float]:
+        """The numbers at its two ends (a scaled axis's are not those of its range)."""
+        return float(self.scaling.function(self.low)), float(self.scaling.function(self.high))
+
+    @property
+    def unit_length(self) -> float:
+        """How long one is on it, of the numbers it shows."""
+        low, high = self.shown
+        return self.length / abs(high - low)
+
     def crossed(self, at) -> float | None:
         """The value of this axis that `cross_at=` names: a number, "low" or "high"."""
         if at is None:
@@ -639,14 +650,16 @@ class AxesFit(_Fit):
 
     def _even_out(self, hung: list[list[_Part]]) -> str | None:
         """Shortens the axis whose unit is the longer; what to say where nothing is left of it."""
-        units = [(p.length / (p.high - p.low), p.dim) for p in self.plans]
+        units = [(p.unit_length, p.dim) for p in self.plans]
         held = [u for u, p in zip(units, self.plans) if p.shared is not None]  # these stay where they are
         unit, scarce = min(held or units)
         if unit > min(units)[0] * (1 + 1e-6) or len(held) == 2 and max(held)[0] > unit * (1 + 1e-6):
             return ("equal_units= cannot hold with the edges this plot shares: leave it out, or align plots in one "
                     "direction only")
+        if len(held) == 2:
+            return None  # both stand where they are shared, at one unit
         p, parts = self.plans[1 - scarce], hung[1 - scarce]
-        length = unit * (p.high - p.low)
+        length = unit * abs(p.shown[1] - p.shown[0])
         if length < LEAST:
             q = self.plans[scarce]
             return (f"with equal units {p.name}={_show(p.low, p.high)} is only {length:.2f} long beside "

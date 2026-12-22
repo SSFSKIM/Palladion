@@ -110,6 +110,27 @@ def test_equal_units_draw_both_axes_at_one_scale_in_the_middle_of_the_area(range
     assert left[0] == pytest.approx(left[1], abs=.02) and left[2] == pytest.approx(left[3], abs=.02), left
 
 
+def test_a_scaled_axis_reads_back_what_it_shows_and_has_the_units_of_its_numbers() -> None:
+    twice = {"scaling": P.LinearBase(2)}
+    for tips in (True, False):
+        ax = P.Axes((1, 4), (0, 3), within=AREA, numbers=True, equal_units=True, x_axis_config=twice, tips=tips)
+        np.testing.assert_allclose(ax.p2c(ax.c2p(6, 2)), (6, 2), atol=1e-9)
+        assert ax.c2p(7, 0)[0] - ax.c2p(6, 0)[0] == pytest.approx(ax.c2p(2, 1)[1] - ax.c2p(2, 0)[1])
+        inside(ax, AREA)
+
+
+def test_a_line_over_tiny_data_has_a_few_ticks_and_numbers_that_tell_them_apart() -> None:
+    for size in (1e-4, 1e-9, 1e-12):
+        for data in ([0, size], [-size, size], [size, 2 * size], [-2 * size, -size]):
+            r = P.data_range(data)
+            line = P.NumberLine(r, length=8, include_numbers=True, numbers_with_elongated_ticks=[r.low])
+            want = np.arange(round(r.low / r.step), round(r.high / r.step) + 1) * r.step
+            np.testing.assert_allclose(line.get_tick_range(), want, atol=1e-6 * r.step)
+            assert len(set(written(line))) == len(written(line)) >= 4
+            assert [round(t.get_length(), 6) for t in line.ticks].count(.4) == 1
+    assert len(P.NumberLine(P.data_range([1e12, 1e12 + 5]), length=8).ticks) == 6
+
+
 @pytest.mark.parametrize("args, words", [
     (dict(x_range=(0, 5), y_range=(0, 5)), "give within= too"),
     (dict(x_range=(0, 1000), y_range=(0, 5), within=AREA), r"y_range=\(0, 5\) is only 0\.0"),

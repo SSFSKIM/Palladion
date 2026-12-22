@@ -114,6 +114,36 @@ def test_a_circle_and_a_graph_stand_on_one_ground_line_at_one_scale() -> None:
     assert ends(apart[0], 1) == pytest.approx(ends(apart[1], 1)) and apart[0].c2p(0, 1)[1] > apart[1].c2p(0, 1)[1]
 
 
+def test_one_scale_is_of_the_numbers_the_axes_show() -> None:
+    left, right = Area(-6, -2, -1, 2), Area(-.5, -2, 6, 2)
+    a, b = P.aligned_axes([left, right], x_range=(0, 1), y_range=[(0, 2), (-1, 3)], one_scale=True, numbers=True,
+                          y_axis_config=[{"scaling": P.LinearBase(2)}, None])
+    assert a.y_axis.x_max == 4
+    for v in (0, 1, 3):
+        assert a.c2p(0, v)[1] == pytest.approx(b.c2p(0, v)[1])
+    inside(a, left)
+    inside(b, right)
+
+
+def test_one_scale_holds_while_ranges_move_together_and_is_refused_where_they_would_not() -> None:
+    areas = [Area(-6, -2, -.5, 2), Area(.5, -2, 6, 2)]
+    view = P.LiveRange((0, 1), (0, 4))
+    a, b = P.aligned_axes(areas, x_range=(0, 1), y_range=view, one_scale=True, numbers=True)
+    assert a.y_axis.get_length() == pytest.approx(b.y_axis.get_length())
+    for other in ((0, 1), P.LiveRange((0, 1), (0, 4))):
+        with pytest.raises(ValueError, match="y_range does not move alike .* the same LiveRange"):
+            P.aligned_axes(areas, x_range=(0, 1), y_range=[view, other], one_scale=True)
+        P.aligned_axes(areas, x_range=(0, 1), y_range=[view, other])
+
+
+def test_plots_with_equal_units_keep_both_the_edges_they_share() -> None:
+    areas = [Area(0, 0, 4, 4), Area(1, 5, 4, 9), Area(5, 1, 9, 4)]
+    a, b, c = P.aligned_axes(areas, x_range=(0, 1), y_range=(0, 1), equal_units=True)
+    assert ends(a, 0) == pytest.approx(ends(b, 0)) and ends(a, 1) == pytest.approx(ends(c, 1))
+    for ax in (a, b, c):
+        assert ax.c2p(1, 0)[0] - ax.c2p(0, 0)[0] == pytest.approx(ax.c2p(0, 1)[1] - ax.c2p(0, 0)[1])
+
+
 def test_a_grid_of_plots_shares_edges_both_ways() -> None:
     areas = [Area(x, y, x + 5, y + 3) for y in (3.2, 0) for x in (-5.2, 0)]
     a, b, c, d = P.aligned_axes(areas, x_range=(0, 1), y_range=[(0, 1), (0, 1000), (0, 1), (0, 5)], numbers=True,

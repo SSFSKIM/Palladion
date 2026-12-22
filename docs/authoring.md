@@ -266,11 +266,11 @@ The bars of the largest poll are too fine for gaps between them, so they are dra
 
 For the edit, ask about something rare and ask more people: `TRUTH, NEAR, SIZES = .04, .02, (25, 100, 400)`. The axis now runs from 0% to 20%, numbered at the bars of the smallest poll. The bar at 0% is as wide as the others, and the vertical axis stands to its left.
 
-- `ax.plot_bars` takes a dict by place, `{0: .2, 1: .5}`, or by name, `{"walk": 12, "bus": 7}`; a list with `at=[...]`; or a function with `at=range(11)`. A value may be an expression of trackers: its bar follows.
-- `P.bar_range(values)` is the axis for them, with room for the whole first and last bar and the names of named bars. `trim=.002` leaves off the tails, the bars at either end under that share of the tallest.
+- `ax.plot_bars` takes a dict by place, `{0: .2, 1: .5}`, or by name, `{"walk": 12, "bus": 7}`; a list with `at=[...]`; or a function with `at=range(11)`. A value may be an expression of trackers: its bar follows, on an axis whose range you give, `P.data_range([least, greatest], zero=True)`.
+- `P.bar_range(values)` is the axis for them, with room for the whole first and last bar and the names of named bars. `trim=.002` leaves off the tails, the bars at either end under that share of the tallest. A named bar stands over its name, in whatever order a dict has them. Where names come and go, make the axis from every set, `P.bar_range([before, after])`.
 - `bars[3]` is one bar, `bars.select(test)` a group, `bars.values[3]` the value it is drawn from, and `bars.top(3)` the point for an arrow or a label. `bars.get_bar_labels()` writes the values over the bars; leave them room with `P.data_range(values, zero=True, headroom=.15)`.
-- `P.ReplacementTransform(bars, ax.plot_bars(others))` changes the data. When the number of bars changes, they split or join where they stand.
-- `P.aligned_axes(areas, ...)` makes plots whose edges line up, one above another or side by side. A list gives each plot its own value of a keyword. `one_scale=True` also gives them one unit and one ground line.
+- `P.ReplacementTransform(bars, ax.plot_bars(others))` changes the data. When the number of bars changes, they split or join where they stand; a bar whose name is new grows, and one whose name is gone shrinks away. Fade the old numbers out and the new ones in then: a transform pairs them in order.
+- `P.aligned_axes(areas, ...)` makes plots whose edges line up, one above another or side by side. A list gives each plot its own value of a keyword. `one_scale=True` also gives them one unit and one ground line (with a `LiveRange`, the same one for all).
 - `P.Axes(cross_at=("low", None))` says where the axes cross. Without it they cross at 0, or at the end of the range nearest 0.
 
 ## Look closer without enlarging the type
@@ -296,7 +296,7 @@ P.run(scene)
 
 Use the same view for `P.Axes(x_range=view, ...)` to keep two scales in step. Either axis can move. A continuous, traceable `ax.plot` (use NumPy or `P.expr`, not `math`) and `ax.get_area(curve)` stop at the plot edges. Dots, labels placed with `next_to` on the point and `LabelColumn` rows follow it and fade as it leaves. For a flight between maps that keeps following the second, give every mark the same `u = P.ValueTracker(0)`: place it at `P.interpolate(ax.c2p(1, v), ruler.n2p(v), u.value)` and play `u.animate.set_value(1)`.
 
-Live ranges are for linear axes and number lines, not planes, log scales, sampled plots or Riemann strips.
+Live ranges are for linear axes and number lines, not planes, log scales, sampled plots, Riemann strips or bars.
 
 ## Leave the path of a moving point
 

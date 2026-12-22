@@ -4,6 +4,7 @@ screen in a built package while they grow, follow a value and change in number."
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 import pytest
@@ -13,6 +14,8 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.layout.areas import Area
 from palladion.mobject import using_measure_provider
+from palladion.plot.regions import at_base
+from palladion.tex.tests.conftest import tool  # noqa: F401
 from palladion.timeline import Scene
 
 from .test_fitted_axes import Letters, box, clear, inside, written
@@ -86,13 +89,13 @@ def test_names_stand_under_their_bars_without_ticks() -> None:
 @pytest.mark.parametrize("make, words", [
     (lambda: P.bar_range({}), "no bars"),
     (lambda: P.bar_range({"a": 1, 2: 3}), "all of them alike"),
-    (lambda: P.bar_range([{"a": 1}, {"b": 1}]), "0 where there is none"),
     (lambda: P.bar_range([{"a": 1}, {1: 1}]), "share no axis"),
     (lambda: P.bar_range(lambda k: k), r"at=range\(11\)"),
     (lambda: P.bar_range([1, 2], at=[3]), "2 values and 1 places"),
     (lambda: P.bar_range([1, 2], at=[3, 3]), "3 is given twice"),
     (lambda: P.bar_range({1: P.ValueTracker(1).value}, trim=.1), "follow a value"),
     (lambda: P.bar_range({1: math.nan}), "bar 1 is nan"),
+    (lambda: P.bar_range({2**53: 1, 2**53 + 1: 2}), "9007199254740992 and 9007199254740993 are too near"),
     (lambda: P.Axes((0, 6), (0, 1), within=AREA).plot_bars(chances(6)), r"bar 0, 0.85 wide at 0.*bar_range\(values\)"),
     (lambda: P.Axes((-1, 7), (0, .1), within=AREA).plot_bars(chances(6)), r"bar 2 ends at 0.234.*data_range\(values"),
     (lambda: P.Axes((-1, 7), (.1, 1), within=AREA).plot_bars(chances(6)), "zero=True"),
@@ -105,6 +108,102 @@ def test_names_stand_under_their_bars_without_ticks() -> None:
 def test_what_cannot_be_is_said(make, words) -> None:
     with pytest.raises((TypeError, ValueError, LookupError), match=words):
         make()
+
+
+@pytest.mark.parametrize("values, ticks", [
+    ({0: 1., 2: 1., 5: 1.}, [0, 2, 5]), ({k: 1. for k in (1, 2, 3, 5, 8, 13)}, [1, 2, 3, 5, 8, 13]),
+    ({k: 1. for k in range(1, 101) if k != 37}, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]),
+    ({k: 1. for k in range(101) if k != 50}, [0, 10, 20, 30, 40, 51, 61, 71, 81, 91])])
+def test_with_gaps_among_the_bars_every_tick_still_stands_at_one(values, ticks) -> None:
+    ax = axes(values)
+    assert [round(float(ax.p2c(t.get_center())[0]), 9) for t in ax.x_axis.ticks] == ticks
+    clear(ax)
+
+
+def test_sets_of_bars_that_stand_between_each_other_are_ticked_at_bars() -> None:
+    a, b = {k + .5: 1. for k in range(4)}, {float(k): 1. for k in range(6)}
+    ax = axes(a, b)
+    assert [round(float(ax.p2c(t.get_center())[0]), 9) for t in ax.x_axis.ticks] == [0, 1, 2, 3, 4, 5]
+
+
+def test_a_range_far_from_zero_keeps_its_width() -> None:
+    d = {1e12 + k: 1. for k in range(3)}
+    r = P.bar_range(d)
+    assert tuple(r) == (1e12 - .5, 1e12 + 2.5, 1) and next(r.steps())[1] == list(d)
+    ax = P.Axes(r, (0, 1), within=AREA)
+    assert len(ax.plot_bars(d)) == 3 and len(ax.x_axis.ticks) == 3
+
+
+# -- names -----------------------------------------------------------------------------------
+WAYS = {"walk": 3., "bus": 5., "car": 2.}
+
+
+@pytest.mark.parametrize("give", [
+    lambda: axes(WAYS), lambda: P.BarChart(WAYS, within=AREA),
+    lambda: P.Axes((-.5, 2.5), (0, 6), within=AREA, numbers=({0: "walk", 1: "bus", 2: "car"}, True)),
+    lambda: P.Axes((-.5, 2.5), (0, 6), within=AREA)])
+@pytest.mark.parametrize("later", [
+    dict(reversed(WAYS.items())), dict(sorted(WAYS.items())), {"car": 1., "walk": 4.}, {"bus": 1.}])
+def test_a_name_keeps_its_place_in_whatever_order_and_company_it_is_given(give, later) -> None:
+    ax = give()
+    first = ax.plot_bars(WAYS)
+    second = ax.plot_bars(later)
+    assert list(second.keys) == [k for k in WAYS if k in later] and dict(second.values) == later
+    for k, v in later.items():
+        np.testing.assert_allclose(box(second[k])[[0, 2]], box(first[k])[[0, 2]], atol=1e-9)
+        assert box(second[k])[3] == pytest.approx(ax.c2p(0, v)[1])
+    for m in ax.x_axis.labels if hasattr(ax.x_axis, "labels") else ():
+        assert m.get_center()[0] == pytest.approx(first[m.node.source].get_center()[0])
+
+
+def test_labels_by_value_say_where_the_first_bars_stand_too() -> None:
+    ax = P.Axes((-.5, 2.5), (0, 6), within=AREA, numbers=({0: "walk", 1: "bus", 2: "car"}, True))
+    bars = ax.plot_bars({"car": 2., "walk": 3.})
+    assert [bars[k].get_center()[0] for k in ("walk", "car")] == pytest.approx([ax.c2p(0, 0)[0], ax.c2p(2, 0)[0]])
+
+
+def test_an_axis_for_names_that_come_and_go_has_a_place_for_each() -> None:
+    before, after = WAYS, {"tram": 4., "car": 1., "bus": 2.}
+    ax = axes(before, after, numbers=None)
+    assert [m.node.source for m in ax.x_axis.labels] == ["walk", "bus", "car", "tram"]
+    first, second = ax.plot_bars(before), ax.plot_bars(after)
+    assert list(first.keys) == ["walk", "bus", "car"] and list(second.keys) == ["bus", "car", "tram"]
+    for m in ax.x_axis.labels:
+        for bars in (first, second):
+            if m.node.source in bars.keys:
+                assert bars[m.node.source].get_center()[0] == pytest.approx(m.get_center()[0])
+
+
+@pytest.mark.parametrize("make, words", [
+    (lambda: axes(WAYS).plot_bars({"walk": 1., "tram": 2.}), r"no place for the bar 'tram': their bars are 'walk', 'bus', "
+                                                            r"'car'.*bar_range\(\[first, second\]\)"),
+    (lambda: P.BarChart(WAYS).plot_bars({"on foot": 1.}), "no place for the bar 'on foot'.*0 where there is no value yet"),
+    (lambda: P.BarChart([2, 4, 3], bar_names=["a", "b", "a"]), "bar 'a' is given twice")])
+def test_a_name_the_axis_does_not_have_is_said(make, words) -> None:
+    with pytest.raises(ValueError, match=words):
+        make()
+
+
+def test_a_name_keeps_its_color_in_a_smaller_set() -> None:
+    chart = P.BarChart({k: 1. for k in "abcd"}, y_range=(0, 3))
+    look = {k: chart.bars[k].get_color() for k in "abcd"}
+    assert len(set(look.values())) == 4
+    fewer = chart.plot_bars({"d": 1., "b": 2.})
+    assert {k: fewer[k].get_color() for k in "bd"} == {k: look[k] for k in "bd"}
+    given = chart.ax.plot_bars({"b": 1.}, color={"a": P.RED, "b": P.GREEN})  # one dict of colours for every set
+    assert given["b"].get_color() == P.Text("a", color=P.GREEN).get_color()
+    chart.change_bar_values({"d": 1., "b": 2.}, update_colors=False)
+    assert chart.bars["d"].get_color() == look["d"]
+
+
+def test_names_a_trimmed_range_leaves_out_are_not_on_the_axis() -> None:
+    d = {"none": .001, "some": 1., "many": 3., "all": .001}
+    ax = axes(d, trim=.1, numbers=None)
+    assert [m.node.source for m in ax.x_axis.labels] == ["some", "many"]
+    bars = ax.plot_bars(dict(reversed(d.items())))
+    assert len(bars) == 2
+    for m in ax.x_axis.labels:
+        assert m.get_center()[0] == pytest.approx(bars[m.node.source].get_center()[0])
 
 
 # -- the bars --------------------------------------------------------------------------------
@@ -207,6 +306,43 @@ def test_touching_bars_and_outlined_bars_keep_what_the_author_drew() -> None:
     assert len(ax.plot_bars(d, width=1, color=lambda k: P.RED if k > 3 else P.BLUE)) == 2
 
 
+def test_bars_near_each_other_far_from_zero_have_keys_of_their_own() -> None:
+    d = {1_000_000: 1., 1_000_001: 2.}
+    bars = axes(d).plot_bars(d, key="b")
+    assert [m.key for m in bars] == ["b.bar.1000000", "b.bar.1000001"]
+    thirds = shares(3)
+    assert [m.key for m in axes(thirds).plot_bars(thirds, key="b")] == [
+        "b.bar.0", "b.bar.0.333333", "b.bar.0.666667", "b.bar.1"]
+
+
+def test_a_live_range_is_refused_and_moving_values_ask_for_the_axis() -> None:
+    view = P.LiveRange((0, 5), (0, 50))
+    with pytest.raises(ValueError, match=r"not a LiveRange.*x_range=P.bar_range\(values\)"):
+        P.Axes((-.5, 2.5), view, within=AREA).plot_bars([1, 2, 3])
+    v = P.ValueTracker(3.)
+    with pytest.raises(ValueError, match=r"bar 'a' moves, and the axis stays.*y_range=\(0, 15\)"):
+        P.BarChart({"a": v.value, "b": 2.})
+    assert len(P.BarChart({"a": v.value, "b": 2.}, y_range=(0, 15)).bars) == 2
+    with pytest.raises(ValueError, match="the least and the greatest it reaches"):
+        P.data_range([v.value, 2.], zero=True)
+
+
+@pytest.mark.parametrize("values, at, kw", [
+    ([1, 2], [10, 20], {}), (lambda k: k / 10, range(5, 9), {}), ({30: 4., 40: 5.}, None, {}), ([7, 9], None, {}),
+    ([7, 9], [3, 4], {"baseline": 6.}), (lambda k: k + 6, range(5, 9), {"baseline": 6.})])
+def test_the_ranges_a_refusal_writes_hold_the_bars(values, at, kw) -> None:
+    given = {"x": (0, 3), "y": (.1, .2)}
+    for _ in range(4):
+        ax = P.Axes(given["x"], given["y"], within=AREA)
+        try:
+            ax.plot_bars(values, at, **kw)
+            return
+        except ValueError as e:
+            axis, form = re.search(r"\b([xy])_range=(P\..*?\))(?: holds|, or|$)", str(e)).groups()
+            given[axis] = eval(form, {"P": P, "values": values, "at": at})
+    raise AssertionError(given)
+
+
 # -- labels ------------------------------------------------------------------------------------
 def test_labels_stand_over_their_bars_and_those_that_touch_are_refused() -> None:
     d = {1: 3., 2: -2., 3: 12.5}
@@ -219,6 +355,64 @@ def test_labels_stand_over_their_bars_and_those_that_touch_are_refused() -> None
     fine = chances(60)
     with pytest.raises(ValueError, match="touch: label fewer"):
         axes(fine).plot_bars(fine).get_bar_labels()
+
+
+def test_labels_are_compared_with_every_label_they_reach(tool) -> None:
+    d = {1: 1000000., 2: 3000000., 3: 1000000.}
+    bars = P.Axes(P.bar_range(d), P.data_range(d, zero=True, headroom=.3), within=Area(-6, -3, -4, 3)).plot_bars(d)
+    with pytest.raises(ValueError, match="bars 1 and 3 touch"):
+        bars.get_bar_labels()
+    with pytest.raises(ValueError, match="touch"):
+        bars.get_bar_labels([3, 1])
+    v = P.ValueTracker(1.)
+    live = {k: h / 1000000 * v.value for k, h in d.items()}
+    moving = P.Axes((.5, 3.5), (0, 4), within=Area(-6, -3, -4, 3)).plot_bars(live)
+    with pytest.raises(ValueError, match="bars 1 and 3 touch"):
+        moving.get_bar_labels(num_decimal_places=8)
+
+
+def test_a_top_and_a_label_go_where_the_bar_has_gone(tool) -> None:
+    d = {1: 3., 2: -2.}
+    v = P.ValueTracker(3.)
+    for values in (d, {1: v.value, 2: -2.}):
+        ax = P.Axes((.5, 2.5), (-4, 5), within=AREA)
+        bars = ax.plot_bars(values)
+        np.testing.assert_allclose(at_base(bars.top(1), ""), ax.c2p(1, 3), atol=1e-9)
+        bars.shift(P.UP + P.RIGHT)
+        bars[2].shift(P.LEFT)
+        np.testing.assert_allclose(at_base(bars.top(1), ""), ax.c2p(1, 3) + P.UP + P.RIGHT, atol=1e-9)
+        np.testing.assert_allclose(at_base(bars.top(2), ""), ax.c2p(2, -2) + P.UP, atol=1e-9)
+        assert at_base(bars.get_bar_labels([1])[0].get_center(), "")[0] == pytest.approx(ax.c2p(1, 0)[0] + 1, abs=.06)
+        P.VGroup(ax, bars).scale(.5).rotate(-P.PI / 2)
+        x0, y0, x1, y1 = box(bars[1])
+        np.testing.assert_allclose(at_base(bars.top(1), ""), (x1, (y0 + y1) / 2, 0), atol=1e-9)
+
+
+def test_labels_of_a_plot_on_its_side_stand_past_the_ends_of_its_bars() -> None:
+    d = {1: 3., 2: -2.}
+    ax = P.Axes((.5, 2.5), (-4, 5), within=AREA)
+    bars = ax.plot_bars(d)
+    P.VGroup(ax, bars).rotate(-P.PI / 2)
+    up, down = bars.get_bar_labels()
+    assert box(up)[0] > box(bars[1])[2] and box(down)[2] < box(bars[2])[0]
+    assert up.get_center()[1] == pytest.approx(bars[1].get_center()[1])
+
+
+def test_the_label_of_a_moving_value_is_on_the_side_its_bar_goes(tool) -> None:
+    ax = P.Axes((.5, 2.5), (-4, 5), within=AREA)
+    for start in (3., -2., 0.):
+        v = P.ValueTracker(start)
+        moving, fixed = ax.plot_bars({1: v.value}), ax.plot_bars({1: start})
+        a, b = (at_base([*m.get_corner(P.DL)[:2], *m.get_corner(P.UR)[:2]], "") for m in (
+            moving.get_bar_labels(num_decimal_places=1)[0], fixed.get_bar_labels(num_decimal_places=1)[0]))
+        assert (a[1], a[3]) == pytest.approx((b[1], b[3]), abs=1e-6)
+
+
+def test_the_places_asked_for_are_the_places_shown(tool) -> None:
+    v = P.ValueTracker(3.)
+    bars = P.Axes((.5, 2.5), (0, 5), within=AREA).plot_bars({1: v.value, 2: 4.})
+    assert [m.num_decimal_places for m in bars.get_bar_labels([1], num_decimal_places=0)] == [0]
+    assert [m.num_decimal_places for m in bars.get_bar_labels([1])] == [2]
 
 
 # -- in the built package ------------------------------------------------------------------------
@@ -365,6 +559,82 @@ def test_named_bars_change_by_name(release, pld_ir, tmp_path) -> None:
     want = {tuple(np.round([*box(first[k]), *(box(second[k]) if k in b else [*box(first[k])[:3], box(first[k])[1]])], 2))
             for k in a}
     assert ends == want
+
+
+def test_names_in_another_order_come_and_go_each_in_its_place(release, pld_ir, tmp_path) -> None:
+    a, b = {"walk": 3., "bus": 2., "car": 1.}, {"tram": 2., "car": 3., "walk": 1.}
+    ax = P.Axes(P.bar_range([a, b]), (0, 3), within=AREA)
+    first, second = ax.plot_bars(a, key="a"), ax.plot_bars(b, key="b")
+    s = Scene(fps=30)
+    s.add(first)
+    s.play(P.ReplacementTransform(first, second, run_time=.5, rate_func=P.linear, key="c"))
+    s.wait(.1)
+    ev = _built(s, tmp_path, pld_ir)
+    seen = {}
+    for k in ev.ids:
+        if k.startswith("c.morph."):
+            e = [_extent(ev, k, f) for f in (0, 7, 15)]
+            np.testing.assert_allclose([v[[0, 2]] for v in e], [e[0][[0, 2]]] * 3, atol=1e-4)  # none goes along the axis
+            seen[round(float(ax.p2c((e[0][[0, 2]].mean(), 0, 0))[0]))] = [
+                round(float(ax.p2c((0, v[3], 0))[1]), 3) for v in (e[0], e[2])]
+    assert seen == {0: [3, 1], 1: [2, 0], 2: [1, 3], 3: [0, 2]}
+
+
+@pytest.mark.parametrize("counts", [(2, 2), (2, 3)])
+def test_a_change_of_bars_with_something_drawn_between_them_is_refused_whatever_their_number(counts) -> None:
+    def scene(z=(0, 0), between=False):
+        a, b = ({(k + .5) / n: 1. for k in range(n)} for n in counts)
+        ax = axes(a, b)
+        first, second, dot = ax.plot_bars(a), ax.plot_bars(b), P.Dot()
+        for bar, level in zip(first, z):
+            bar.set_z_index(level)
+        s = Scene(fps=30)
+        s.add(*((first[.25], dot, first[.75]) if between else (first, dot)))
+        s.play(P.ReplacementTransform(first, second))
+        return s
+
+    with pytest.raises(NotImplementedError, match=r"in 2 z_index bands .*or give the members one z_index"):
+        scene(z=(0, 4)).to_wire()
+    with pytest.raises(NotImplementedError, match="between them in the paint order"):
+        scene(between=True).to_wire()
+    scene().to_wire()
+
+
+def test_bars_of_another_number_change_one_after_another_where_asked(release, pld_ir, tmp_path) -> None:
+    ax = P.Axes((-.5, 1.5), (0, 4), within=AREA)
+    first, second = ax.plot_bars({0: 1., 1: 1.}, key="a"), ax.plot_bars({-.25: 3., .25: 3., .75: 3., 1.25: 3.}, key="b")
+    s = Scene(fps=30)
+    s.add(first)
+    s.play(P.ReplacementTransform(first, second, run_time=1, rate_func=P.linear, lag_ratio=1, key="c"))
+    s.wait(.1)
+    ev = _built(s, tmp_path, pld_ir)
+    tops = [[round(float(ax.p2c((0, _extent(ev, k, f)[3], 0))[1]), 2) for f in (0, 15, 30)]
+            for k in sorted(k for k in ev.ids if k.startswith("c.morph."))]
+    n = len(tops)
+    assert n == 4
+    assert tops == [[1, round(1 + 2 * min(max(.5 * n - i, 0), 1), 2), 3] for i in range(n)]
+
+
+def test_bars_of_a_plot_on_its_side_grow_from_the_line_they_stand_on(release, pld_ir, tmp_path) -> None:
+    ax = P.Axes((.5, 2.5), (0, 4), within=AREA)
+    made = ax.plot_bars({1: 3., 2: 2.}, key="before")
+    P.VGroup(ax, made).rotate(-P.PI / 2)
+    after = ax.plot_bars({1: 3., 2: 2.}, key="after")
+    s = Scene(fps=30)
+    s.play(P.GrowBars(made, run_time=.5, rate_func=P.linear), P.GrowBars(after, run_time=.5, rate_func=P.linear))
+    s.wait(.1)
+    ev = _built(s, tmp_path, pld_ir)
+    for name in ("before", "after"):
+        for f, u in ((0, 0.), (6, .4), (15, 1.)):
+            for k, v in ((1, 3.), (2, 2.)):
+                a, b = ax.c2p(k - .425, 0)[:2], ax.c2p(k + .425, u * v)[:2]
+                np.testing.assert_allclose(_extent(ev, f"{name}.bar.{k}", f), [*np.minimum(a, b), *np.maximum(a, b)],
+                                           atol=1e-4)
+    slanting = ax.plot_bars({1: 3.}).rotate(.3)
+    s = Scene(fps=30)
+    s.play(P.GrowBars(slanting))
+    with pytest.raises(ValueError, match="slanting line: grow them first"):
+        s.to_wire()
 
 
 def test_with_bars_below_zero_the_numbers_lie_along_the_bottom_and_a_line_marks_zero() -> None:
