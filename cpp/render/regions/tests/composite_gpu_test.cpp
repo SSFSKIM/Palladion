@@ -128,6 +128,26 @@ struct Output {
   A uploaded = 0;
 };
 
+// The same graph with some steps' views absent, which today's builder never makes and the kind allows.
+BuildResult without_views(const Graph& g, const RegistrySnapshot& registry, std::span<const U> steps) {
+  GraphBuilder b(registry);
+  std::vector<std::optional<NodeRef>> at(g.nodes().size());
+  const auto absent = [&](const Node& n) {
+    return n.kind->id == "engine.view3d" && std::ranges::find(steps, n.params[2].u) != steps.end();
+  };
+  for (std::size_t i = 0; i < at.size(); ++i) {
+    const Node& n = g.nodes()[i];
+    if (absent(n)) continue;
+    auto inputs = n.inputs;
+    for (auto& port : inputs) for (Input& in : port)
+      if (in.from == Input::From::Node) in = at[in.node.index] ? Input::of(*at[in.node.index]) : Input::absent();
+    at[i] = b.add(n.kind->id, n.params, std::move(inputs), n.place, n.frame);
+  }
+  b.picture(*at[g.picture_index()]);
+  for (const Root& r : g.roots()) if (at[r.node]) b.root(r.kind, *at[r.node]);
+  return b.build();
+}
+
 // By name, never by position: a group without it fails the frame.
 struct Pick final : Chooser {
   std::string id;
@@ -143,6 +163,7 @@ struct Runner {
   gpu::Device& device;
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
+  std::vector<U> absent;  // the steps without a view
   U granted = 0;  // of the last fold's views, those it did not want whole
   bool stale = false;
   bool bounded = true;      // false: nothing says where the view changes, as from a source that gives no bounds
@@ -192,7 +213,9 @@ struct Runner {
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    const auto built = build_today(d, *registry, {{OutputKind::Rgba8}, false, ids});
+    auto built = build_today(d, *registry, {{OutputKind::Rgba8}, false, ids});
+    ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
+    if (!absent.empty()) built = without_views(*built.graph, *registry, absent);
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
     const auto canon = canonical(*built.graph);
     const auto plan = graph::lower(canon.shape, *preset, *registry);
@@ -207,6 +230,7 @@ struct Runner {
     ctx.preset = &*preset;
     ctx.resolver = &resolver;
     ctx.pipelines = pipelines;
+    ctx.count_dispatches = true;
     ctx.device = &device;
     ctx.frame = static_cast<const CompositeFrame*>(&data);
     Pick pick;
@@ -459,6 +483,25 @@ TEST(RegionsGpu, EveryMemberFoldsAnyNumberOfSteps) {
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", true, false, false, banded, 7));
     EXPECT_EQ(std::memcmp(general.picture.data(), sparse.picture.data(), width * height * 16), 0);
     EXPECT_EQ(std::memcmp(general.picture.data(), banded.picture.data(), width * height * 16), 0);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(RegionsGpu, EveryMemberTakesAStepWithoutAView) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  const auto scene = scene_for(9, true, true, 42);
+  Output all;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 9, "AgX", false, false, true, all));
+  for (std::vector<U> absent : {std::vector<U>{0}, {1, 5}, {8}}) {
+    SCOPED_TRACE(::testing::Message() << "from step " << absent.front());
+    runner.absent = absent;
+    Output some;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 9, "AgX", false, false, absent.front(), some));
+    EXPECT_NE(std::memcmp(all.picture.data(), some.picture.data(), width * height * 16), 0);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

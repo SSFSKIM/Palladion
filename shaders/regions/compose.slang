@@ -61,7 +61,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
     OverlayRec ov = unpackOverlay(raw);
     float4 ow;
     float3 s;
-    View view = {g.samples, g.records, g.ow, g.s, g.edge};
+    View view = {g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge};
     contribution(view, xy, ov, ow, s);
 
     Run run;

@@ -85,6 +85,34 @@ TEST(Composite, TheFoldOfSeveralViewsJoinsTheGroupAfterItsDefault) {
   }
 }
 
+TEST(Composite, AFrameWithFewerStepsThanTheGraphIsRefused) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_composite(r);
+  register_composite_views(r);
+  for (const auto* member : r.members("engine.composite", "motion.composite")) for (U steps : {7u, 8u}) {
+    SCOPED_TRACE(::testing::Message() << member->id << ", " << steps);
+    schema::PresetSettingsT p;
+    p.output_width = p.output_height = 64;
+    p.shutter_steps = steps;
+    p.samples_3d = 4;
+    p.view_transform = "test:reinhard-w4";
+    const CompositeFrame frame({}, p);
+    NodeShape shape;
+    shape.inputs = {std::vector<InputShape>(8), {InputShape{}}};
+    Node node;
+    node.inputs = {std::vector<Input>(8, Input::absent()), {Input::absent()}};
+    const Node* nodes[] = {&node};
+    PlanContext pc;
+    pc.shutter_steps = 8;
+    const auto fragment = member->exec.plan({&shape, 1}, pc);
+    const auto sizes = member->exec.sizes({.nodes = nodes, .fragment = fragment, .width = 64, .height = 64, .frame = &frame});
+    EXPECT_EQ(sizes.error.empty(), steps == 8) << sizes.error;
+  }
+}
+
 TEST(Composite, UnknownViewOnlyRejectedForSceneReferredContent) {
   schema::PresetSettingsT p;
   p.output_width = p.output_height = p.shutter_steps = 1;
