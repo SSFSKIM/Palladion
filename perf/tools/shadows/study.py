@@ -1,0 +1,291 @@
+"""The renderer of the study: draws a scene's frame, asks each way how much light arrives, shades, times."""
+import math, os, sys
+import numpy as np, slangpy as spy
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scenes
+from scenes import ROOT, Scene
+HERE = os.path.dirname(os.path.abspath(__file__)); U, TU, FM = spy.BufferUsage, spy.TextureUsage, spy.Format
+REF = 8  # moments the geometry is known at; a map layer has its own beside them
+
+
+def pattern(n, seed=1):
+    """n points over lamp x pixel x shutter: a lattice whose every pair of axes is as evenly filled as a search finds; the first eight are spread."""
+    best = None; k = np.arange(n)
+    if n > 1:
+        rng = np.random.default_rng(seed)
+        for trial in range(400 if n <= 64 else 60):
+            g = rng.integers(1, n, 4) if n > 2 else np.array([1, 1, 1, 1]); g = [x if math.gcd(int(x), n) == 1 else x + 1 for x in g]; X = np.stack([k / n] + [(k * x % n) / n for x in g], 1); s = 1e9
+            for a, b, w in ((0, 1, 1.), (2, 3, 1.4), (0, 2, 1.6), (0, 3, 1.6), (1, 2, 1.6), (1, 3, 1.6), (0, 4, 1.8), (1, 4, 1.8)):
+                d = X[1:, [a, b]]; d = np.minimum(d, 1 - d); s = min(s, w * np.sqrt((d**2).sum(1)).min())
+            for a in np.linspace(0, math.pi, 12, False):  # straight edges at any angle: even steps
+                q = np.sort(X[:, 0] * math.cos(a) + X[:, 1] * math.sin(a)); s = min(s, 1.6 / (n**.5) / max(np.diff(q).max() / (q[-1] - q[0]) * n**.5, 1e-3))
+            if best is None or s > best[0]: best = (s, X)
+        X = best[1]
+    else: X = np.full((1, 5), .5)
+    X = np.concatenate([X[:, :4], X[:, 4:]], 1) + .5 / n
+    o = [0]; left = set(range(1, n))
+    while left:  # farthest first
+        L = np.array(sorted(left)); d = np.abs(X[L][:, None, :2] - X[o][None, :, :2]); d = np.minimum(d, 1 - d); i = int(L[np.argmax((d**2).sum(2).min(1))]); o.append(i); left.discard(i)
+    return X[o] % 1
+
+
+def disc(u):
+    o = u * 2 - 1; x, y = o[:, 0], o[:, 1]; a = np.abs(x) > np.abs(y); r = np.where(a, x, y); f = np.where(a, math.pi / 4 * y / np.where(x == 0, 1, x), math.pi / 2 - math.pi / 4 * x / np.where(y == 0, 1, y)); return np.stack([r * np.cos(f), r * np.sin(f)], 1)
+
+
+def vogel(n, sun):
+    k = np.arange(n); g = k * 2.399963; r = np.sqrt((k + .5) / n)
+    if sun: return np.stack([r * np.cos(g), r * np.sin(g)], 1)
+    return np.stack([(k + .5) / n, (k * .7548776662 + .5) % 1], 1) * 2 - 1
+
+
+def blue(n=64, ch=4):
+    """Blue noise by void and cluster, a channel each; kept on disk."""
+    p = f'{ROOT}/blue{n}.npy'
+    if os.path.exists(p): return np.load(p)
+    y, x = np.mgrid[0:n, 0:n]; d = np.minimum(x, n - x)**2 + np.minimum(y, n - y)**2; K = np.fft.fft2(np.exp(-d / (2 * 1.9**2))); out = []
+    for c in range(ch):
+        rng = np.random.default_rng(c); b = np.zeros((n, n), bool); b.ravel()[rng.choice(n * n, n * n // 10, False)] = True; E = lambda b: np.fft.ifft2(np.fft.fft2(b) * K).real
+        while True:
+            e = E(b); i = np.argmax(np.where(b, e, -1)); b.ravel()[i] = False; e = E(b); j = np.argmin(np.where(b, 9e9, e)); b.ravel()[j] = True
+            if i == j: break
+        r = np.zeros(n * n); q = b.copy(); m = int(b.sum())
+        for k in range(m - 1, -1, -1): i = np.argmax(np.where(q, E(q), -1)); q.ravel()[i] = False; r[i] = k
+        q = b.copy()
+        for k in range(m, n * n): i = np.argmin(np.where(q, 9e9, E(q))); q.ravel()[i] = True; r[i] = k
+        out.append((r + .5) / (n * n))
+    a = np.stack(out, 1).reshape(n, n, ch).astype(np.float32); np.save(p, a); return a
+
+
+class Way:
+    """One way to a soft shadow, by its settings."""
+    def __init__(s, name, kind, **k): s.name, s.kind, s.k = name, kind, k
+
+
+class Study:
+    def __init__(s, scene, w=1920, h=1080, mapsize=2048, mapfmt='d16_unorm', glass=0., lamps=None):
+        s.d = spy.Device(type=spy.DeviceType.vulkan, enable_debug_layers=bool(os.environ.get('DBG')), compiler_options={'include_paths': [HERE], 'disable_warnings': ['30081', '41016']})
+        s.S = S = Scene(scene); s.w, s.h, s.mapsize, s.mapfmt = w, h, mapsize, getattr(FM, mapfmt); d = s.d; sr = U.shader_resource; s.glassA = glass
+        if lamps is not None: S.L = [S.L[i] for i in lamps]; S.lamps = lambda t: S.L
+        s.nl = len(S.L); s.k, s.rp = {}, {}
+        buf = lambda a, st, u=sr: d.create_buffer(usage=u, struct_size=st, data=np.ascontiguousarray(a))
+        s.F = S.F.ravel(); s.g = dict(V=buf(S.V, 12), N=buf(S.N, 12), G=buf(S.G.astype(np.uint32), 4), F=buf(s.F, 4), M=buf(S.M.astype(np.uint32), 4), mats=buf(S.mats, 48))
+        s.ib = d.create_buffer(usage=U.index_buffer, data=s.F); s.q = d.create_query_pool(spy.QueryType.timestamp, 64)
+        s.fit(); s.blue = d.create_texture(format=FM.rgba32_float, width=64, height=64, usage=TU.shader_resource, data=blue())
+        lin = spy.TextureFilteringMode.linear; pt = spy.TextureFilteringMode.point; cl = spy.TextureAddressingMode.clamp_to_edge
+        s.cmp = d.create_sampler(min_filter=lin, mag_filter=lin, mip_filter=lin, reduction_op=spy.TextureReductionOp.comparison, comparison_func=spy.ComparisonFunc.less_equal, address_u=cl, address_v=cl, address_w=cl)
+        s.pt = d.create_sampler(min_filter=pt, mag_filter=pt, mip_filter=pt, address_u=cl, address_v=cl, address_w=cl); s.lin = d.create_sampler(min_filter=lin, mag_filter=lin, mip_filter=pt, address_u=cl, address_v=cl, address_w=cl)
+        s.targets(); s.ray_static(); s.maps, s.need, s.pats = {}, {}, {}
+
+    # ---- geometry of the lamps' maps
+    def fit(s):
+        S = s.S; s.L0 = []; P = S.castP; ts = np.linspace(0, 5, 11) if S.lamps(0)[0].w.tolist() != S.lamps(5)[0].w.tolist() else [0.]; s.sunmoves = len(ts) > 1; hx = np.zeros((s.nl, 2)); s.zr = [[1e9, -1e9] for _ in range(s.nl)]
+        ctr = (P.min(0) + P.max(0)) / 2
+        for t in ts:
+            for j, L in enumerate(S.lamps(t)):
+                D, x = s.project(L, P, ctr); hx[j] = np.maximum(hx[j], (x[:, :2].max(0) - x[:, :2].min(0)) / 2); s.zr[j] = [min(s.zr[j][0], x[:, 2].min()), max(s.zr[j][1], x[:, 2].max())]
+        s.half, s.ctr = hx.max(1) * 1.02, ctr  # square windows
+    def project(s, L, P, ctr):
+        q = (P - L.at) @ np.stack([L.u, L.v, L.w], 1); D = float((ctr - L.at) @ L.w); r = []
+        for a in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            a = np.array(a) * L.half; r.append(q[:, :2] + a * (q[:, 2:] - D) if L.sun else q[:, :2] * D / q[:, 2:] + a * (1 - D / q[:, 2:]))
+        return D, np.concatenate([np.concatenate(r), np.tile(q[:, 2:], (4, 1))], 1)
+    def lampdata(s, t):
+        o = []
+        for j, L in enumerate(s.S.lamps(t)):
+            D, x = s.project(L, s.S.castP, s.ctr); c = (x[:, :2].max(0) + x[:, :2].min(0)) / 2; tx = 2 * s.half[j] / s.mapsize * 16; c = np.round(c / tx) * tx; n, f = s.zr[j]; m = .02 * (f - n)
+            o.append([*L.at, float(L.sun), *L.u, L.half[0], *L.v, L.half[1], *L.w, D, *c, s.half[j], s.half[j], *(L.E / (1.2 if L.sun else 1)), n - m, f + m, n, f, 0])
+        return np.array(o, np.float32)
+
+    # ---- textures of the picture
+    def tex(s, fmt, layers=0, w=None, h=None, **k): return s.d.create_texture(format=fmt, width=w or s.w, height=h or s.h, usage=k.pop('usage', TU.unordered_access | TU.shader_resource), **({'array_length': layers, 'type': spy.TextureType.texture_2d_array} if layers else {}), **k)
+    def targets(s):
+        f32, f16 = FM.rgba32_float, FM.rgba16_float
+        s.ids = s.d.create_texture(type=spy.TextureType.texture_2d_ms, format=FM.r32_uint, width=s.w, height=s.h, sample_count=4, usage=TU.render_target | TU.shader_resource); s.dep = s.d.create_texture(type=spy.TextureType.texture_2d_ms, format=FM.d32_float, width=s.w, height=s.h, sample_count=4, usage=TU.depth_stencil)
+        s.tP, s.tG, s.tN, s.tC = s.tex(f32, 4), s.tex(f16, 4), s.tex(f16, 4), s.tex(FM.r32_uint); s.amb = s.tex(f16, 4); s.v = [s.tex(f16, 4) for _ in range(3)]; s.D = [s.tex(f16, 4) for _ in range(2)]; s.acc = s.tex(f32, 8); s.surf = dict(tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC)
+
+    # ---- running kernels
+    def kernel(s, file, entry, **D):
+        key = (file, entry, *sorted(D.items()))
+        if key not in s.k:
+            src = ''.join(f'#define {a} {b}\n' for a, b in D.items()) + f'#include "{file}.slang"\n'; m = s.d.load_module_from_source(f'm{abs(hash(key))}', src, f'{HERE}/gen_{abs(hash(key))}.slang'); s.k[key] = s.d.create_compute_pipeline(s.d.link_program([m], [m.entry_point(entry)]))
+        return s.k[key]
+    def go(s, e, pipe, size, P={}, **v):
+        with e.begin_compute_pass() as c:
+            r = spy.ShaderCursor(c.bind_pipeline(pipe)); s.bind(r, P, v); c.dispatch([*size, *([1] * (3 - len(size)))])
+    def bind(s, r, P, v):
+        for k, x in {**s.P, **P}.items(): r.P[k] = x
+        for k, x in {**s.g, **s.fr, **v}.items():
+            if r.has_field(k):
+                if isinstance(x, list) and k.endswith('M'):
+                    for i, y in enumerate(x): r[k][i] = y
+                else: r[k] = x
+    def submit(s, e): s.d.submit_command_buffer(e.finish())
+    def clear(s, *t):
+        e = s.d.create_command_encoder()
+        for x in t: e.clear_texture_float(x, clear_value=spy.float4(0))
+        s.submit(e)
+
+    # ---- a frame's own data
+    def frame(s, t, shutter=0.):
+        """Moments 0 to 7 across the shutter (in seconds) that opens at t, then a moment for every layer of any map."""
+        S = s.S; s.t = t; nm = REF + 128; s.nm = nm; tm = [t + shutter * (m + .5) / REF for m in range(REF)]; s.shutter = shutter
+        X = lambda ts: np.stack([np.concatenate([g(x) for g in S.groups]) for x in ts]).astype(np.float32)
+        s.setmoments = lambda own: s._moments(tm + [t + shutter * float(x) for x in own], X)
+        s.setmoments([.5]); c = S.cam(t); f = lambda v, w=0.: [*map(float, v), float(w)]; ty = math.tan(c[4] / 2)
+        s.camnow = c; bg = S.bg or (0, 0, 0)
+        s.P = dict(eye=f(c[0]), rx=f(c[1], ty * s.w / s.h), ry=f(c[2], ty), rz=f(c[3]), bg=f(bg, 2**S.ev), sky=f(S.sky), fill=f(S.fill, S.reach), look=[S.look['power'], S.look['sat'], 0., 0.], size=[s.w, s.h], kind=S.kind, lamps=s.nl, n=0, spp=1, moments=nm, groups=len(S.groups), frame=0, moment=0, flags=0, a=[0.] * 4, b=[0.] * 4); s.P['pass'] = 0
+        s.fr['lamps'] = s.d.create_buffer(usage=U.shader_resource, struct_size=112, data=s.lampdata(t))
+    fr = {}
+    def _moments(s, ts, X):
+        s.fr = {**s.fr, 'times': s.d.create_buffer(usage=U.shader_resource, struct_size=4, data=np.array(ts, np.float32)), 'xf': s.d.create_buffer(usage=U.shader_resource, struct_size=16, data=X(ts).reshape(-1, 4))}
+
+    # ---- drawing
+    def pipe(s, vs, fs, file, **k):
+        key = (vs, fs, str(k))
+        if key not in s.rp: s.rp[key] = s.d.create_render_pipeline(s.d.load_program(f'{file}.slang', [vs, fs]), None, rasterizer=dict(cull_mode=spy.CullMode.none, front_face=spy.FrontFaceMode.counter_clockwise, **k.pop('raster', {})), **k)
+        return s.rp[key]
+    def view(s, e, moment=0):
+        p = s.pipe('vsView', 'fsView', 'picture.slang'.split('.')[0], targets=[dict(format=FM.r32_uint)], depth_stencil=dict(format=FM.d32_float, depth_test_enable=True, depth_write_enable=True, depth_func=spy.ComparisonFunc.greater), multisample=dict(sample_count=4))
+        with e.begin_render_pass(dict(color_attachments=[dict(view=s.ids.create_view(), load_op=spy.LoadOp.clear, store_op=spy.StoreOp.store, clear_value=[0, 0, 0, 0])], depth_stencil_attachment=dict(view=s.dep.create_view(), depth_load_op=spy.LoadOp.clear, depth_store_op=spy.StoreOp.dont_care, depth_clear_value=0.))) as r:
+            s.bind(spy.ShaderCursor(r.bind_pipeline(p)), dict(moment=moment), {}); r.set_render_state(dict(viewports=[spy.Viewport.from_size(s.w, s.h)], scissor_rects=[spy.ScissorRect.from_size(s.w, s.h)], index_buffer=s.ib, index_format=spy.IndexFormat.uint32)); r.draw_indexed(dict(vertex_count=len(s.F), instance_count=1))
+        s.go(e, s.kernel('picture', 'csSurfaces'), (s.w, s.h), dict(moment=moment), ids=s.ids, outP=s.tP, outG=s.tG, outN=s.tN, outC=s.tC)
+
+    def pat(s, n, lampdisc=None):
+        if n not in s.pats:
+            X = pattern(n); sun = s.S.L[0].sun; a = np.zeros((n, 8), np.float32); a[:, :2] = disc(X[:, :2]) if sun else X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats[n] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
+        return s.pats[n]
+    def raypat(s, n):  # in the unit square: moved by the noise of the pixel, then put on the lamp
+        if ('r', n) not in s.pats: X = pattern(n); a = np.zeros((n, 8), np.float32); a[:, :2] = X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats['r', n] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
+        return s.pats['r', n]
+    def filterpat(s, search, taps):
+        k = ('f', search, taps)
+        if k not in s.pats: sun = s.S.L[0].sun; X = pattern(max(taps, 8)); a = np.zeros((search + taps, 8), np.float32); a[:search, :2] = vogel(search, sun); a[search:, :2] = vogel(taps, sun); a[search:, 2:4] = X[:taps, 2:4] - .5; s.pats[k] = (s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a), a)
+        return s.pats[k]
+
+    def map(s, name, layers, size=None, mips=5):
+        key = (name, size or s.mapsize, mips); s.need[key] = max(s.need.get(key, 0), layers)  # ways share one array of the largest length asked for
+        if key in s.maps and s.maps[key].array_length < layers: del s.maps[key]
+        if key not in s.maps: s.maps[key] = s.d.create_texture(type=spy.TextureType.texture_2d_array, format=s.mapfmt, width=key[1], height=key[1], array_length=s.need[key], mip_count=mips, usage=TU.depth_stencil | TU.shader_resource)
+        return s.maps[key]
+    def draw_map(s, e, tex, n, which, centre, pat, mips=5, layers=None):
+        """which: 'still' (what casts and stands still) or 'moving'. Every level is drawn, none is filtered from another."""
+        a, b, c = s.S.n; first, cnt = (a, b) if which == 'still' else (a + b, c); size = tex.width; layers = layers or n * s.nl
+        k = ('none', size, mips)  # slang-rhi takes the number of layers from a colour target alone: one that is never written
+        if k not in s.maps or s.maps[k].array_length < layers: s.maps.pop(k, None); s.maps[k] = s.d.create_texture(type=spy.TextureType.texture_2d_array, format=FM.r8_unorm, width=size, height=size, array_length=max(layers, tex.array_length), mip_count=mips, usage=TU.render_target)
+        p = s.pipe('vsMap', 'fsMap', 'maps', targets=[dict(format=FM.r8_unorm, write_mask=spy.RenderTargetWriteMask.none)], depth_stencil=dict(format=s.mapfmt, depth_test_enable=True, depth_write_enable=True, depth_func=spy.ComparisonFunc.less), raster=dict(depth_clip_enable=False))
+        for m in range(mips):
+            z = size >> m
+            with e.begin_render_pass(dict(color_attachments=[dict(view=s.maps[k].create_view(mip=m, mip_count=1, layer=0, layer_count=layers), load_op=spy.LoadOp.dont_care, store_op=spy.StoreOp.dont_care)], depth_stencil_attachment=dict(view=tex.create_view(mip=m, mip_count=1, layer=0, layer_count=layers), depth_load_op=spy.LoadOp.clear, depth_store_op=spy.StoreOp.store, depth_clear_value=1.))) as r:
+                if cnt: s.bind(spy.ShaderCursor(r.bind_pipeline(p)), dict(n=n, flags=1 if centre else 0), dict(pat=pat)); r.set_render_state(dict(viewports=[spy.Viewport.from_size(z, z)], scissor_rects=[spy.ScissorRect.from_size(z, z)], index_buffer=s.ib, index_format=spy.IndexFormat.uint32)); r.draw_indexed(dict(vertex_count=cnt * 3, instance_count=layers, start_index_location=first * 3))
+
+    # ---- rays
+    def _as(s, e, desc, kind, keep):
+        z = s.d.get_acceleration_structure_sizes(desc); scratch = s.d.create_buffer(size=z.scratch_size, usage=U.unordered_access); a = s.d.create_acceleration_structure(kind=kind, size=z.acceleration_structure_size); e.build_acceleration_structure(desc=desc, dst=a, src=None, scratch_buffer=scratch); keep += [scratch, a]; s.assize = z.acceleration_structure_size; return a
+    def _tri(s, vb, nv, ib, ni, fast=True, off=0): return spy.AccelerationStructureBuildDesc({'inputs': [spy.AccelerationStructureBuildInputTriangles({'vertex_buffers': [spy.BufferOffsetPair(vb, off)], 'vertex_format': FM.rgb32_float, 'vertex_count': nv, 'vertex_stride': 12, 'index_buffer': ib, 'index_format': spy.IndexFormat.uint32, 'index_count': ni, 'flags': spy.AccelerationStructureGeometryFlags.opaque})], 'flags': spy.AccelerationStructureBuildFlags.prefer_fast_trace if fast else spy.AccelerationStructureBuildFlags.prefer_fast_build})
+    def ray_static(s):
+        bi = U.shader_resource | U.acceleration_structure_build_input; a, b, c = s.S.n; f = s.S.F; s.keep = []; s.blasF = s.blasS = None
+        def blas(f):  # with its own vertices alone: a few triangles over a large vertex buffer lose the device here
+            u, inv = np.unique(f, return_inverse=True); vb = s.d.create_buffer(usage=bi, data=np.ascontiguousarray(s.S.V[u]).ravel()); ib = s.d.create_buffer(usage=bi, data=inv.astype(np.uint32).ravel()); e = s.d.create_command_encoder(); r = s._as(e, s._tri(vb, len(u), ib, len(f) * 3), spy.AccelerationStructureKind.bottom_level, s.keep); s.submit(e); s.d.wait_for_idle(); s.keep += [vb, ib]; return r
+        if a: s.blasF = blas(f[:a])
+        s.assize = 0
+        if b: s.blasS = blas(f[a:a + b])
+        s.stillAS = s.assize
+        if c: u, inv = np.unique(f[a + b:], return_inverse=True); s.moveV = s.d.create_buffer(usage=U.shader_resource, struct_size=4, data=u.astype(np.uint32)); s.nmove = len(u); s.moveIB = s.d.create_buffer(usage=bi, data=inv.astype(np.uint32).ravel()); s.movePos = s.d.create_buffer(usage=bi | U.unordered_access, size=12 * len(u) * REF, struct_size=12)
+    def rays(s, e, fast=True, moments=REF):
+        """The structure of a frame: still things once, moving ones at each moment, told apart by the mask."""
+        keep = []; c = s.S.n[2]; inst = lambda b, m: {'transform': spy.float3x4(np.eye(3, 4, dtype=np.float32)), 'instance_id': 0, 'instance_mask': m, 'instance_contribution_to_hit_group_index': 0, 'flags': spy.AccelerationStructureInstanceFlags.triangle_facing_cull_disable, 'acceleration_structure': b.handle}; I = [inst(s.blasS, 255)] if s.blasS else []
+        if c:
+            for m in range(moments): s.go(e, s.kernel('maps', 'csPlace'), (s.nmove,), dict(n=s.nmove, moment=m, **{'pass': m * s.nmove}), outPos=s.movePos, moveV=s.moveV)
+            for m in range(moments): I.append(inst(s._as(e, s._tri(s.movePos, s.nmove, s.moveIB, c * 3, fast, off=12 * s.nmove * m), spy.AccelerationStructureKind.bottom_level, keep), (1 << m) if moments == REF else 255))
+        out = []
+        for J in (I, I + ([inst(s.blasF, 255)] if s.blasF else [])):
+            il = s.d.create_acceleration_structure_instance_list(len(J)); [il.write(k, x) for k, x in enumerate(J)]; out.append(s._as(e, spy.AccelerationStructureBuildDesc({'inputs': [il.build_input_instances()]}), spy.AccelerationStructureKind.top_level, keep)); keep.append(il)
+        s.framekeep = keep; s.tlas, s.tlasA = out
+
+    # ---- the answers
+    def exact(s, spp=1024, per=32, out=None):
+        s.clear(s.acc); k = s.kernel('shadow', 'csExact', MAPSIZE=s.mapsize, METHOD=9)
+        for i in range(spp // per): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=per, moment=s.vm, **{'pass': i}), acc=s.acc, tlas=s.tlas, **s.surf); s.submit(e)
+        s.mean(out)
+    def mean(s, out): e = s.d.create_command_encoder(); s.go(e, s.kernel('shadow', 'csMean', MAPSIZE=s.mapsize, METHOD=9), (s.w, s.h, 4), tAcc=s.acc, outV=out); s.submit(e); s.d.wait()
+    def ambient(s, spp=256):
+        s.clear(s.acc); k = s.kernel('shadow', 'csAmbient', MAPSIZE=s.mapsize, METHOD=9)
+        for i in range(spp // 32): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=32, moment=s.vm, **{'pass': i}), acc=s.acc, tlas=s.tlasA, **s.surf); s.submit(e)
+        s.mean(s.amb)
+
+    def prepare(s, W):
+        """What a way needs before any pixel: patterns and maps. Returns the parts, each a function of an encoder, by name."""
+        k = W.k; n = k.get('n', 16); size = k.get('map', s.mapsize); mv = s.S.n[2] > 0; W.parts = {}; mips = k.get('mips', 5)
+        if W.kind == 'filter':
+            W.pat, a = s.filterpat(k['search'], k['taps']); W.still = s.map('A', s.nl, size, mips); W.parts['still maps'] = lambda e: s.draw_map(e, W.still, 1, 'still', True, W.pat, mips)
+            if mv: ml = k.get('layers', REF); W.movers = s.map('Am', s.nl * ml, size, mips); W.parts['moving maps'] = lambda e: s.draw_map(e, W.movers, ml, 'moving', True, W.pat, mips)
+        if W.kind == 'points':
+            W.pat, a = s.pat(n); W.own = a[:, 4]; W.still = s.map('D', s.nl * n, size, mips); W.parts['still maps'] = lambda e: s.draw_map(e, W.still, n, 'still', False, W.pat, mips)
+            if mv: W.movers = s.map('Dm', s.nl * n, size, mips); W.parts['moving maps'] = lambda e: s.draw_map(e, W.movers, n, 'moving', False, W.pat, mips)
+        if W.kind == 'rays': W.pat, a = s.raypat(n)
+    def ask(s, e, W, out, moment=0):
+        """The pixels' part of a way, into out."""
+        k = W.k; mv = int(s.S.n[2] > 0); D = dict(MAPSIZE=k.get('map', s.mapsize), MOVERS=mv, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); size = (s.w, s.h); mo = dict(moment=moment)
+        if W.kind in ('filter', 'points'):
+            v = dict(still=W.still, cmp=s.cmp, pointS=s.pt, linS=s.lin, pat=W.pat, blue=s.blue, outV=out, **s.surf); 
+            if mv: v['movers'] = W.movers
+            if k.get('plane'):
+                D['PLANE'] = 1; v['stillM'] = [W.still.create_view(mip=min(m, W.still.mip_count - 1), mip_count=1) for m in range(5)]
+                if mv: v['moversM'] = [W.movers.create_view(mip=min(m, W.still.mip_count - 1), mip_count=1) for m in range(5)]
+            if s.glassA > 0: v['glassMap'] = s.glassTex
+            for q in ('BIAS', 'LODBIAS'):
+                if q in k: D[q] = k[q]
+            if W.kind == 'filter': D.update(METHOD=0, SEARCH=k['search'], TAPS=k['taps'], TURN=int(k.get('turn', 0)), MOVELAYERS=k.get('layers', REF))
+            else: D.update(METHOD=1, TAPS=k['n'], SEARCH=k.get('search', 0), STEP=k.get('step', 1.5 / k['n']), EARLY=k.get('early', 0))
+            s.go(e, s.kernel('shadow', 'csMaps', **D), size, mo, **v)
+        else:
+            f = k.get('radius', 0); D.update(METHOD=9, SAMPLES=k['n']); first = s.v[1] if f else out
+            s.go(e, s.kernel('shadow', 'csRays', **D), size, mo, tlas=s.tlas, pat=W.pat, blue=s.blue, outV=first, outD=s.D[0], **s.surf)
+            if f:
+                F = dict(MAPSIZE=1, METHOD=9, RADIUS=f, MAXR=float(k.get('maxr', 32)), WIDTHSTEP=k.get('widthstep', 3)); s.go(e, s.kernel('shadow', 'csWidth', **F), size, mo, inD=s.D[0], outD=s.D[1], **s.surf)
+                ps = k.get('passes', 1); t = [s.v[1], s.v[2]]
+                for i in range(2 * ps): s.go(e, s.kernel('shadow', 'csFilter', **F), size, {**mo, 'pass': i % 2}, inV=t[i % 2], inD=s.D[1], outV=out if i == 2 * ps - 1 else t[1 - i % 2], **s.surf)
+
+    def shade(s, e, vis, out, flags=0): s.go(e, s.kernel('picture', 'csShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), tVis=vis, tAmb=s.amb, outA=out, tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC)
+
+    def picture(s, t, ways, shutter=0., spp=1024, views=None, flags=0, amb=256):
+        """Finished frames (sRGB-encoded floats) by name: the exact one and one a way. With a shutter, eight views across it are averaged."""
+        s.frame(t, shutter); vs = range(REF) if shutter else [0]; names = ['exact'] + [W.name for W in ways]
+        if not hasattr(s, 'sum'): s.sum, s.fin, s.out = {}, {}, s.tex(FM.rgba16_float, 4)
+        for n in names:
+            if n not in s.sum: s.sum[n], s.fin[n] = s.tex(FM.rgba32_float), s.tex(FM.rgba16_float)
+        s.clear(*[s.sum[n] for n in names]); e = s.d.create_command_encoder(); s.rays(e); s.submit(e); base = dict(s.fr)
+        ways = sorted(ways, key=lambda W: -W.k.get('n', 0))
+        for W in ways:
+            s.prepare(W)
+            if W.kind == 'points': s.setmoments(W.own)
+            W.fr = dict(s.fr); s.fr = dict(base)
+        # the maps are made way by way because they share memory
+        for v in vs:
+            s.vm = v; e = s.d.create_command_encoder(); s.view(e, v); s.submit(e); s.ambient(amb); s.exact(spp, out=s.out); e = s.d.create_command_encoder(); s.shade(e, s.out, s.sum['exact'], flags); s.submit(e)
+            for W in ways:
+                s.fr = {**W.fr, 'lamps': base['lamps']}; e = s.d.create_command_encoder()
+                for p in W.parts.values(): p(e)
+                s.ask(e, W, s.out, v); s.shade(e, s.out, s.sum[W.name], flags); s.submit(e); s.fr = dict(base)
+            s.d.wait_for_idle()
+        e = s.d.create_command_encoder(); [s.go(e, s.kernel('picture', 'csEncode'), (s.w, s.h), tA=s.sum[n], outA=s.fin[n]) for n in names]; s.submit(e); s.d.wait_for_idle()
+        return {n: s.fin[n].to_numpy()[..., :3].astype(np.float32) for n in names}
+
+
+def save(p, a):
+    from PIL import Image
+    Image.fromarray(np.clip(a * 255 + .5, 0, 255).astype(np.uint8)).save(p)
+
+
+WAYS = {
+    'A': Way('A', 'filter', search=16, taps=32), 'At': Way('At', 'filter', search=16, taps=32, turn=1),
+    'B': Way('B', 'rays', n=1, radius=8, maxr=32, passes=1), 'C': Way('C', 'rays', n=4, radius=3, maxr=12), 'B0': Way('B0', 'rays', n=1), 'C0': Way('C0', 'rays', n=4),
+    **{f'D{n}': Way(f'D{n}', 'points', n=n) for n in (4, 8, 16, 32, 64)}, **{f'P{n}': Way(f'P{n}', 'points', n=n, plane=1, BIAS=.3) for n in (8, 16, 32, 64)}, **{f'F{n}': Way(f'F{n}', 'points', n=n, map=8192, mips=5) for n in (8, 16)}, **{f'S{n}': Way(f'S{n}', 'points', n=n, search=8) for n in (8, 16, 32, 64)},
+}
+if __name__ == '__main__':
+    import time
+    a = sys.argv; S = Study(a[1]); ways = [WAYS[k] for k in a[3].split(',')]; sh = float(a[4]) if len(a) > 4 else 0
+    for t in map(float, a[2].split(',')):
+        t0 = time.time(); r = S.picture(t, ways, sh); print(a[1], t, f'{time.time() - t0:.1f} s', flush=True); os.makedirs(f'{ROOT}/try', exist_ok=True)
+        for n, x in r.items(): save(f'{ROOT}/try/{a[1][:2]}-{t:g}-{n}.png', x); print('  ', n, np.isnan(x).sum(), f'mean abs {np.abs(x - r["exact"]).mean() * 255:.3f} codes, 99.9% {np.quantile(np.abs(x - r["exact"]).max(2), .999) * 255:.1f}')
