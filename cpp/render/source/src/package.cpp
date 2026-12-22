@@ -1,10 +1,9 @@
 #include "palladion/render/source/package.h"
 
 #include <algorithm>
-#include <atomic>
+#include <exception>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <utility>
 
 #include "palladion/eval/scene.h"
@@ -38,30 +37,6 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   return description;
 }
 
-std::vector<std::optional<ir::Hash>> SceneWorkers::digests(std::span<const std::int64_t> frames, std::uint32_t steps) {
-  // Neighbouring frames together: a worker's next frame costs what changed since its last. A block is a few ms.
-  constexpr std::size_t kBlock = 32;
-  std::vector<std::optional<ir::Hash>> out(frames.size());
-  std::atomic<std::size_t> next{0};
-  const auto work = [&] {
-    for (std::size_t at; (at = next.fetch_add(kBlock)) < frames.size();)
-      for (std::size_t k = at; k < std::min(at + kBlock, frames.size()); ++k) try {
-          ir::Diagnostics diagnostics;
-          const auto description = describe(frames[k], steps, diagnostics);
-          if (description && !diagnostics.has_errors()) out[k] = description->digest;
-        } catch (const std::exception&) {  // the loop's own request for the frame reports it
-        }
-  };
-  const std::size_t threads = std::min<std::size_t>(std::max(1u, std::thread::hardware_concurrency()),
-                                                    (frames.size() + kBlock - 1) / kBlock);
-  {
-    std::vector<std::jthread> others;
-    for (std::size_t t = 1; t < threads; ++t) others.emplace_back(work);
-    work();
-  }
-  return out;
-}
-
 PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
@@ -72,50 +47,83 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
-  if (positions == Positions::Runs)
-    join(frames, keys);
-  else
+  if (positions == Positions::Frames) {
     for (const std::int64_t f : frames) runs_.push_back({f, 1});
-}
-
-void PackageSource::join(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys) {
+    return;
+  }
   // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
   const auto follows = [&](std::int64_t a, std::int64_t b) { return a >= 0 && b < workers_->scene->duration() && b == a + 1; };
-  const auto add = [&](const scene::OpenedScene::Run& run, bool equal) {
-    if (equal)
-      runs_.back().length += run.length;
-    else
-      runs_.push_back(run);
-  };
   // Which entity a pixel shows is in no key: two like meshes may trade places. With ids, only what is proved joins.
   if (!keys.empty() && !roots_.ids) {
     for (std::size_t k = 0; k < frames.size(); ++k)
-      add({frames[k], 1}, k && follows(frames[k - 1], frames[k]) && keys[k] == keys[k - 1]);
+      if (k && follows(frames[k - 1], frames[k]) && keys[k] == keys[k - 1])
+        ++runs_.back().length;
+      else
+        runs_.push_back({frames[k], 1});
     return;
   }
-  const auto steps = preset_->table.settings->shutter_steps;
-  std::vector<scene::OpenedScene::Run> proved;
   for (std::size_t at = 0; at < frames.size();) {
     std::size_t end = at + 1;
     while (end < frames.size() && follows(frames[end - 1], frames[end])) ++end;
-    const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, steps);
-    proved.insert(proved.end(), runs.begin(), runs.end());
+    const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
+    runs_.insert(runs_.end(), runs.begin(), runs.end());
     at = end;
   }
+  if (roots_.ids) return;
   // Every frame of a proved run has its first frame's description, so comparing the first frames of two neighbouring
   // runs compares the two frames that meet.
-  const auto meets = [&](std::size_t k) {
-    return !roots_.ids && k && k < proved.size() && follows(proved[k - 1].first + proved[k - 1].length - 1, proved[k].first);
+  evaluations_.resize(runs_.size());
+  for (std::size_t k = 1; k < runs_.size(); ++k)
+    evaluations_[k].follows = follows(runs_[k - 1].first + runs_[k - 1].length - 1, runs_[k].first);
+}
+
+PackageSource::Described PackageSource::evaluate(std::uint32_t pos, bool own) {
+  const auto describe = [&] {
+    Described out;
+    out.description = workers_->describe(runs_[pos].first, preset_->table.settings->shutter_steps, out.diagnostics);
+    return out;
   };
-  std::vector<std::int64_t> firsts;
-  for (std::size_t k = 0; k < proved.size(); ++k)
-    if (meets(k) || meets(k + 1)) firsts.push_back(proved[k].first);
-  const auto digests = workers_->digests(firsts, steps);
-  for (std::size_t k = 0, at = 0; k < proved.size(); ++k) {
-    const bool described = meets(k) || meets(k + 1);
-    add(proved[k], meets(k) && digests[at] && digests[at] == digests[at - 1]);
-    at += described;
+  if (evaluations_.empty()) return describe();
+  Evaluation& e = evaluations_[pos];
+  std::unique_lock lock(mutex_);
+  evaluated_.wait(lock, [&] { return e.state != Evaluation::State::Running; });
+  if (e.state == Evaluation::State::Done) {
+    if (!own) return {};
+    if (e.kept) return *std::exchange(e.kept, std::nullopt);
+    lock.unlock();
+    return describe();  // asked for again
   }
+  e.state = Evaluation::State::Running;
+  lock.unlock();
+  Described out;
+  std::exception_ptr failed;
+  try {
+    out = describe();
+  } catch (...) {
+    failed = std::current_exception();
+  }
+  lock.lock();
+  // One that throws is evaluated again, and reported, when the loop asks for that position itself.
+  e.state = failed ? Evaluation::State::None : Evaluation::State::Done;
+  if (out.description && !out.diagnostics.has_errors()) e.digest = out.description->digest;
+  if (!own && !failed) e.kept = std::move(out);
+  lock.unlock();
+  evaluated_.notify_all();
+  if (own && failed) std::rethrow_exception(failed);
+  return out;
+}
+
+bool PackageSource::repeats(std::uint32_t pos) {
+  if (evaluations_.empty() || !evaluations_[pos].follows) return false;
+  evaluate(pos - 1, false);
+  std::lock_guard lock(mutex_);
+  Evaluation& e = evaluations_[pos];
+  return e.repeats = e.digest && e.digest == evaluations_[pos - 1].digest;
+}
+
+std::uint32_t PackageSource::drawn() const {
+  std::lock_guard lock(mutex_);
+  return positions() - std::uint32_t(std::ranges::count_if(evaluations_, &Evaluation::repeats));
 }
 
 std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) const {
@@ -139,13 +147,15 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   if (settings.output_transform != "sRGB")
     return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + settings.output_transform +
                   "'; the output kinds encode sRGB only");
-  ir::Diagnostics diagnostics;
-  auto description = workers_->describe(frame, settings.shutter_steps, diagnostics);
+  auto [description, diagnostics] = evaluate(pos, true);
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  // Its own evaluation is done by now, so whoever needs it is not kept waiting while this waits for the one before.
+  result->repeats = repeats(pos);
+  if (result->repeats) return result;
   auto built = graph::build_today(*description, *registry_, roots_);
   if (!built.graph) {
     std::string why = "graph construction failed";

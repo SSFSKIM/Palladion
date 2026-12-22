@@ -36,9 +36,8 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   leaves nothing behind: its products carry other keys.
 - **`runs-POOLxWINDOW`** is the new core as it runs by default: a frame equal to the one before
   is not drawn, composited or written out, and the earlier picture is delivered again
-  (`--runs`). Compare it with `reuse`, which must draw as many. Which frames are equal is
-  found before the clock starts: the scene proves most of it, and where it can't, frames are
-  described and compared. `list_ns` is what that took.
+  (`--runs`). Compare it with `reuse`, which must draw as many. The scene proves most
+  equal frames equal without describing them; the others are found as each is described.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a

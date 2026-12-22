@@ -186,7 +186,7 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
   EXPECT_GE(lengths.back(), 3u);
 }
 
-TEST_F(PackageTest, NeighboursTheSceneCannotProveEqualJoinByTheirKeys) {
+TEST_F(PackageTest, APositionLikeTheOneBeforeRepeatsItsPicture) {
   using namespace schema;
   {  // reads the clock, so the scene takes every frame as another; in truth it moves once, inside frame 6
     using eval::test::constant;
@@ -210,10 +210,35 @@ TEST_F(PackageTest, NeighboursTheSceneCannotProveEqualJoinByTheirKeys) {
   auto device = gpu::trace::TraceDevice::running(cls);
   auto store = std::make_shared<FixedStore>(*device);
   const auto lengths = [&](std::vector<std::int64_t> frames, std::span<const ir::Hash> keys = {}, bool ids = false) {
-    PackageSource source(workers, std::move(frames), registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
+    PackageSource source(workers, frames, registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
                          ViewBounds::Whole, Positions::Runs, keys);
+    const auto count = source.positions();
+    std::vector<std::int64_t> first;  // of each position, its first frame
+    for (std::uint32_t p = 0, at = 0; p < count; at += source.frames(0, p++)) first.push_back(frames[at]);
+    std::vector<char> repeats(count), again(count);
+    const auto ask = [&](std::uint32_t p, std::vector<char>& into) {
+      const auto d = source.describe(0, p);
+      into[p] = d->repeats;
+      EXPECT_EQ(d->graph != nullptr, !d->repeats && d->refusal.empty()) << "position " << p;
+      if (d->graph) EXPECT_EQ(d->context->description->digest, scene::Worker(opened).describe_oracle(first[p], 2)->digest);
+    };
+    // From several threads at once, each starting from the end and leaving the others' positions out.
+    std::vector<std::future<void>> threads;
+    for (std::uint32_t t = 0; t < 3; ++t)
+      threads.push_back(std::async(std::launch::async, [&, t] {
+        for (std::uint32_t p = count; p-- > 0;)
+          if (p % 3 == t) ask(p, repeats);
+      }));
+    for (auto& t : threads) t.get();
+    for (std::uint32_t p = 0; p < count; ++p) ask(p, again);
+    EXPECT_EQ(repeats, again);
     std::vector<std::uint32_t> out;
-    for (std::uint32_t p = 0; p < source.positions(); ++p) out.push_back(source.frames(0, p));
+    for (std::uint32_t p = 0; p < count; ++p)
+      if (repeats[p])
+        out.back() += source.frames(0, p);
+      else
+        out.push_back(source.frames(0, p));
+    EXPECT_EQ(source.drawn(), out.size());
     return out;
   };
   using Lengths = std::vector<std::uint32_t>;

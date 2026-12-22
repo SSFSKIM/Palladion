@@ -58,7 +58,7 @@ class Counted final : public loop::JobSource {
   }
   std::shared_ptr<const loop::Described> describe(U stream, U pos) override {
     auto frame = source_->describe(stream, pos);
-    if (frame && frame->refusal.empty()) {
+    if (frame && frame->refusal.empty() && !frame->repeats) {
       std::lock_guard l(m_);
       frames_[pos] = frame->context;
     }
@@ -146,8 +146,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
 
   rate::Used used;
   std::uint64_t builds = 0;
-  U drawn = 0;  // the measured job's positions: each is drawn once
-  std::chrono::steady_clock::duration listed{};  // what listing them took, outside the clock
+  U drawn = 0;  // the measured job's pictures
   auto submit = [&](U id, U n, rate::Capture& capture, bool measured) {
     loop::EngineJob job = base;
     job.spec.id = id;
@@ -157,13 +156,11 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), 0);
     // The warm-up draws every frame: its runs could be fewer than a job holds at once.
-    const auto listing = std::chrono::steady_clock::now();
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, store,
         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
         measured ? positions : source::Positions::Frames);
     job.spec.streams.push_back({packaged->positions(), 0});
-    if (measured) drawn = packaged->positions(), listed = std::chrono::steady_clock::now() - listing;
     job.source = packaged;
     std::shared_ptr<Counted> counted;
     if (verify) job.source = counted = std::make_shared<Counted>(packaged, packaged->positions());
@@ -204,6 +201,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     require(engine.failure(id) == loop::Failure::None, engine.failureText(id));
     capture.check();
     require(!device.errorCount() && sink->finish() == n, "unclean raw delivery");
+    if (measured) drawn = packaged->drawn();
     if (counted && measured) builds = counted->builds();
   };
   auto counters = [&] {
@@ -225,8 +223,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   require(!after.loadPauses, "load guard interrupted measurement");
 
   std::string extra = ",\"row\":\"core\",\"drawn\":" + std::to_string(drawn) +
-                      ",\"reused\":" + std::to_string(count - drawn) +
-                      ",\"list_ns\":" + std::to_string(std::chrono::nanoseconds(listed).count()) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) +
+                      ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) +
                       ",\"positions\":\"" + (positions == source::Positions::Runs ? "runs" : "frames") + "\"" + used.json();
   if (facts) extra += facts->json(drawn, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);

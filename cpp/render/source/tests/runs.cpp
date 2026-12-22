@@ -1,6 +1,6 @@
 // A 2D package drawn twice through the loop: every frame a position of its own, then runs of equal frames as one. The
-// bytes and the frame key of every frame have to be the same. Prints the positions, the frames and the time of each, and
-// how many frames equal the one before, by their bytes, that no run covers: what the runs leave on the table.
+// bytes and the frame key of every frame have to be the same. Prints the positions, the pictures drawn, the frames and
+// the time of each, and how many frames equal the one before, by their bytes, and were drawn all the same.
 //   pld-source-runs PACKAGE WIDTH HEIGHT STEPS [FIRST COUNT]
 #include <chrono>
 #include <cstdio>
@@ -94,12 +94,9 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
   loop::Engine engine(device, options);
   std::vector<std::int64_t> asked(count);
   std::iota(asked.begin(), asked.end(), first);
-  const auto making = std::chrono::steady_clock::now();
   auto source = std::make_shared<source::PackageSource>(workers, std::move(asked), base.registry, base.preset, store,
                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                                                         source::ViewBounds::Whole, positions);
-  const double made = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - making).count();
-  drawn = source->positions();
   std::vector<Frame> out(count);
   media::LoopRawSinkOptions raw;
   raw.format = {width, height, {30, 1}};
@@ -125,8 +122,9 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
   const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   require(engine.failure(1) == loop::Failure::None, engine.failureText(1));
   require(!device.errorCount(), "GPU errors");
-  std::printf("%s: %u positions, %u frames, %.2f s; %.1f ms to list them\n", positions == source::Positions::Runs ? "runs" : "frames",
-              source->positions(), count, s, made);
+  drawn = source->drawn();
+  std::printf("%s: %u positions, %u drawn, %u frames, %.2f s\n", positions == source::Positions::Runs ? "runs" : "frames",
+              source->positions(), drawn, count, s);
   return out;
 }
 }  // namespace
@@ -158,7 +156,7 @@ int main(int argc, char** argv) try {
     bytes += frames[k].bytes != runs[k].bytes, keys += frames[k].key != runs[k].key;
     same += k && frames[k].bytes == frames[k - 1].bytes;
   }
-  std::printf("%u frames: %u differ in bytes, %u in keys; %u equal the one before, %u of them in no run\n", count, bytes, keys,
+  std::printf("%u frames: %u differ in bytes, %u in keys; %u equal the one before, %u of them drawn\n", count, bytes, keys,
               same, same - (count - drawn));
   device->wait(device->mark());
   return bytes || keys;
