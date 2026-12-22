@@ -32,6 +32,13 @@
 #                  and is given no --as (used by CI, which never reaches over ssh)
 #   ci             the GitHub-hosted runner image whose job `premerge (<host>)` runs
 #                  this host's premerge jobs; the workflow is generated from it
+#   ci_advisory    as `ci`, for a check that reports and that nothing requires: the image whose
+#                  jobs run this host's lanes, in a workflow of its own
+#                  (.github/workflows/<host>.yml) with no job judging them together. tools/land
+#                  never reads it, and a gate run given no --host leaves the role out
+#   ci_setup       a script (ci/<name>.sh) the hosted runner runs before the bootstrap, for
+#                  what its image lacks. What it installs under
+#                  ~/.local/share/palladion-ci-setup is cached
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on their own machine; the
 #                  description says which machine
@@ -109,6 +116,21 @@
 description = "Apple Silicon with Metal: the mini"
 machine = "mini"
 status = "premerge (mac)"
+
+# GitHub's hosted Apple Silicon runner: 3 M1 cores, 7 GB, and macOS 27 in the image named for its
+# Xcode. An account runs at most 5 hosted macOS jobs at once, so the lanes are two: each builds and
+# tests on one runner. Its virtual GPU is no substitute for the mini's, so it runs no gpu test. It
+# has TeX (ci_setup), which the mini has not.
+[host.mac-hosted]
+description = "Apple Silicon without a GPU: GitHub's hosted macOS runner, an advisory check"
+gpu = false
+ci_advisory = "xcode-27"
+ci_setup = "ci/hosted-mac.sh"
+ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_REQUIRE_TEX = "1" }
+ci_lanes = [
+  { name = "release" },
+  { name = "sanitize", jobs = ["build-sanitize", "unit-sanitize"] },
+]
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"

@@ -312,3 +312,25 @@ def test_sources_made_old_leave_a_handed_on_build_up_to_date(tmp_path):
     assert gate.SOURCES_TIME == "2000-01-01T00:00:00Z"
     assert {os.stat(root / p).st_mtime for p in ("a.cpp", "b/c.h")} == {epoch}
     assert os.stat(root / "untracked.o").st_mtime > epoch
+
+
+def test_an_advisory_role_has_a_workflow_of_its_own_and_is_required_nowhere():
+    gate = gate_module()
+    cfg = gate.load_config(REPO)
+    advisory = {h: s for h, s in cfg.hosts.items() if s.get("ci_advisory")}
+    assert set(advisory) == {"mac-hosted"}
+    for h, spec in advisory.items():
+        # tools/land's two lists: neither a check run nor a commit status of it
+        assert not any(h in c for c in gate.required_checks(cfg) + gate.required_statuses(cfg))
+        assert h not in workflow()
+        text = (REPO / gate.advisory_workflow(h)).read_text()
+        assert text == gate.render_advisory(h, spec)
+        assert text.count(f"    runs-on: {spec['ci_advisory']}\n") == len(spec["ci_lanes"])
+        assert "linux" not in text  # its caches are its own platform's
+
+
+def test_a_run_given_no_host_leaves_an_advisory_role_out():
+    """`premerge --post` is unfiltered: a role no machine of ours has would fail it there."""
+    r = subprocess.run([str(REPO / "tools/gate"), "run", "gate-selftest-produce", "build", "--no-remote", "--as", "none",
+                        "--skip-consumers"], capture_output=True, text=True)
+    assert "build@mac" in r.stdout and "build@mac-hosted" not in r.stdout, r.stdout + r.stderr
