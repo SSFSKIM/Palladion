@@ -9,7 +9,7 @@ The shots are C11's, whole: `linearity_native` (maths with long holds), `recap_n
 every shipped preset. No daemon and no frame cache during a render.
 
 ```sh
-cmake --build --preset release --target pld-source-legacy pld-source-2d palladion palladiond pld-ir \
+cmake --build --preset release --target pld-source-legacy pld-source-2d pld-n5-exact palladion palladiond pld-ir \
   ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}
 # Correctness alone, on a native GPU:
 python3 -u cpp/render/source/tests/video.py build/video-check --verify-only
@@ -74,10 +74,16 @@ report and fails nothing: the new 2D nodes need not match today's bytes. The row
 `coverage` is compared in the same way with `core`, which differs from it in the overlay
 alone, or with `draw` if `core` is not run. There the largest difference may be 14 codes,
 the worst registered for N5's function
-([section 13](../../../../docs/doperpowers/specs/2026-12-11-below-package-design.md)). The
-row was registered on three workloads' frames; a video above it is a finding to explain,
-not a bound to raise. The run stops at one, after comparing every video of that size and
-before timing any; `named` lists the first 64 such pixels with both colours.
+([section 13](../../../../docs/doperpowers/specs/2026-12-11-below-package-design.md)), which
+was registered on three workloads' frames.
+
+A pixel over the bound doesn't say which of the two is wrong. `named` lists them (at most 64,
+with N5's colour and then the other's), and `exact` has the same pixels finely sampled: the
+frame drawn on the CPU by N5's reference executor at four times the size, averaged
+(`pld-n5-exact`). N5 must be within 14 codes of that, and there may not be more than 64. The
+reference uses N5's outlines, so an error in an outline shows in both: explain a new named
+pixel from its geometry. A run compares every video of a size before it fails, and times none
+of that size then.
 
 ## Reading the numbers
 

@@ -1,4 +1,6 @@
 """CPU-only checks for whole-video rows. No package build or renderer launch."""
+import contextlib
+import io
 import unittest
 
 import video
@@ -96,6 +98,15 @@ class VideoTest(unittest.TestCase):
         bad["difference"]["largest"] = 15
         with self.assertRaisesRegex(ValueError, "15 codes"):
             video.check_coverage(bad)
+        # A pixel over the bound stands if N5 is near the finely sampled one there, and every such pixel was sampled.
+        named = [[7, 40, [255, 214, 116], [255, 207, 94]]]
+        over = dict(compared=100, frames=90, pixels=5000, largest=22, pixels_by_15_or_more=1, named=named)
+        near, far = [[7, 40, [255., 213.9, 117.4]]], [[7, 40, [255., 207., 94.]]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            video.check_coverage(verified("core", difference=dict(over, exact=near)))
+            for changes in ({}, dict(exact=far), dict(exact=[]), dict(exact=near, pixels_by_15_or_more=2)):
+                with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "22"):
+                    video.check_coverage(verified("core", difference=dict(over, **changes)))
         bad["difference"].update(largest=0, compared=99)
         for sample in (bad, verified("core")):
             with self.assertRaisesRegex(ValueError, "every frame"):

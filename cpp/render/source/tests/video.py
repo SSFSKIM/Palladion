@@ -100,12 +100,22 @@ def check_core(refs, package, distinct_runs):
 
 
 def check_coverage(row):
-    """N5's function against today's, on every pixel of every frame."""
+    """N5's function against today's, on every pixel of every frame. Where the two are further apart than the bound, N5's
+    pixel must be that near to the finely sampled one (`exact`, in the order of `named`)."""
     got = row.get("difference")
     if not got or got["compared"] != row["count"]:
         raise ValueError("the 2D functions were not compared on every frame")
-    if got["largest"] > MOST_CODES:
+    if got["largest"] <= MOST_CODES:
+        return
+    exact = got.get("exact")
+    if exact is None or not len(exact) == len(got["named"]) == got["pixels_by_15_or_more"]:
         raise ValueError(f"the 2D functions differ by {got['largest']} codes, over {MOST_CODES}: {got}")
+    for (frame, pixel, ours, today), (_, _, sampled) in zip(got["named"], exact, strict=True):
+        off, before = (max(abs(a - b) for a, b in zip(rgb, sampled, strict=True)) for rgb in (ours, today))
+        print(f"  frame {frame} pixel {pixel}: N5 {off:.1f} codes from the finely sampled {sampled}, today's node {before:.1f}",
+              flush=True)
+        if off > MOST_CODES:
+            raise ValueError(f"N5 is {off:.1f} codes from the finely sampled pixel, over {MOST_CODES}: {got}")
 
 
 def default_settings():
@@ -350,6 +360,14 @@ def main():
                 raise ValueError(f"{row} drew other pixels the second time")
         return {row: refs[row] for row in rows}
 
+    def exact(shot, width, height, named):
+        """The named pixels, finely sampled on the CPU by N5's reference executor."""
+        cmd = [BUILD / "bin/pld-n5-exact", packages[shot]["path"], *map(str, (width, height, 4, os.cpu_count() or 4)),
+               *(f"{frame}:{pixel}" for frame, pixel, *_ in named)]
+        lines = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=1800).stdout.splitlines()
+        found = {(frame, pixel): [frame, pixel, rgb] for frame, pixel, rgb in map(json.loads, lines)}
+        return [found[frame, pixel] for frame, pixel, *_ in named]
+
     report = dict(shots={k: dict(fps=p["fps"], package=p["hash"], frames=len(p["keys"]), runs=runs(p["keys"]),
                                  distinct=len(set(p["keys"]))) for k, p in packages.items()},
                   whole=args.frames is None, shutter_steps=1, copied=args.copy, cpus=os.cpu_count(),
@@ -372,6 +390,9 @@ def main():
                         print(f"{height} {shot} {name} against {against(name)}:",
                               json.dumps(refs[shot][firsts[name]].get("difference")), flush=True)
                 if "coverage" in firsts and against("coverage"):
+                    difference = refs[shot][firsts["coverage"]].get("difference") or {}
+                    if named := difference.get("named"):
+                        difference["exact"] = exact(shot, width, height, named)
                     try:
                         check_coverage(refs[shot][firsts["coverage"]])
                     except ValueError as error:  # after every shot of the size, and before any is timed
