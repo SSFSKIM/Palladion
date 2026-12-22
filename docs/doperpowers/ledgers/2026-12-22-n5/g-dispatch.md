@@ -35,9 +35,53 @@ memory), 1080p / 4K:
 **Reuse is a separate step (R), added to this path and never a substitute
 for it.** It is justified per video, by the share of `segments × tiles` work
 left in the tiles that changed: reusing many cheap tiles saves little. Its
-design waits for that count. G keeps the door open at no cost to a fresh
-frame: X2's record and key are already the kept form, so R needs no second
-record format. Where the GPU keeps them is N3's request D.
+design and its place in the order wait for that count.
+
+## What R would keep, and how it finds it
+
+R needs no second format. It keeps X2 as F and P already write it
+([`record.h`](../../../../cpp/render/coverage2d/include/palladion/render/coverage2d/record.h)):
+
+| | |
+|---|---|
+| **Kept** | For each pinned frame: one `Index` per tile (128-bit key, word offset, word length; length 0 is an empty tile) and the version 2 records it points to. No colour, no `Y5`, no finished tiles. |
+| **Found by** | The pinned frame the plan names, then the same tile position in its `Index`, then equality of the 128-bit key. No search over other positions or frames. |
+| **Key covers** | Version, grid, frame size, tolerance, sample pattern and tile position; the entry count after the opaque cut; per surviving entry its rank, fill rule, corner winding, edged and opaque-solid flags and segment count; per segment its rank and snapped ends. |
+| **Key leaves out** | Draw index, paint and entity. A match therefore takes this frame's paints, and its draw indices are rebased by rank before the record is kept again. |
+
+What this asks of G now, so that R adds a branch and not a rewrite:
+
+- After P5, every entry can still give its **original draw index**, fill
+  rule, corner winding and segment count, and every incidence its snapped
+  ends in grid units. These are the key's inputs. A packed private form is
+  fine if it loses none of them.
+- P6 keeps this order: rank, opaque cut, **then** coverage. The key belongs
+  between the last two. A hit skips coverage and composites the record.
+- P6's coverage code can emit the record. A test build does it for every
+  tile and compares it with F's canonical form, which G.2's acceptance
+  needs anyway. **A fresh frame that nobody pins writes no key and no
+  record**, so it pays nothing for R.
+
+A hit saves P6's coverage only: P0–P5 have already run for this frame. When
+all geometry is equal, R skips those too and only composites. Where the GPU
+keeps the records is N3's request D.
+
+## Fully transparent draws
+
+**G drops them on the CPU, before any upload, bound or bin.** A draw is
+dropped when the binary32 product of its colour alpha and its opacity is 0.
+At `W-math` frame 0 these are 2,254 of 2,337 draws and hold 99% of the path
+points (P's count).
+
+- Its path is never read, looked up, pinned, uploaded or checked. Its colour
+  and opacity still are. F and P follow the same rule.
+- It keeps its draw index and paint slot, because records name draws by
+  index. P0 therefore reads a compact list of visible draws, each with its
+  original index.
+- G.1 uploads P's paint table whole: 20 B a slot, about 47 KB on that frame.
+  G.2 can upload only the visible draws' paints and map to the original
+  index where a record is written.
+- The admission summary below counts visible draws only.
 
 ## What gets admitted
 
