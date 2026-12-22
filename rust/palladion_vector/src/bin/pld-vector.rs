@@ -4,12 +4,14 @@
 //!     pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
 //!     pld-vector fillet RADIUS [--evenodd] PATH
 //!
-//!     pld-vector svg [--fonts DIR] [--write DIR] FILE...
+//!     pld-vector svg [--fonts DIR] [--write DIR] FILE|DIR...
 //!
 //! prints the result's path data on one line (an empty line for an empty shape). A negative distance
 //! shrinks. `fillet` says on stderr which corners got a smaller radius. `svg` prints a file as imported: its
 //! tree, its definitions, and what the import didn't carry; `--write` puts it into DIR under its own name
-//! too, as the plain SVG the import stands for.
+//! too, as the plain SVG the import stands for. Of a directory it takes every .svg file below, written to
+//! the same paths, and goes on past one that can't be read.
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use kurbo::BezPath;
@@ -19,7 +21,7 @@ use palladion_vector::svg::{Fonts, import};
 const USAGE: &str = "usage: pld-vector union|intersect|subtract|xor [--evenodd] PATH PATH...
        pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
        pld-vector fillet RADIUS [--evenodd] PATH
-       pld-vector svg [--fonts DIR] [--write DIR] FILE...";
+       pld-vector svg [--fonts DIR] [--write DIR] FILE|DIR...";
 
 /// Every font file in a directory, in the order of their names.
 fn fonts(dir: &str) -> Result<Fonts, String> {
@@ -36,7 +38,7 @@ fn svg(mut args: &[String]) -> Result<String, String> {
     while let [flag, dir, rest @ ..] = args {
         match flag.as_str() {
             "--fonts" => with = fonts(dir)?,
-            "--write" => write = Some(std::path::Path::new(dir)),
+            "--write" => write = Some(Path::new(dir)),
             _ => break,
         }
         args = rest;
@@ -44,16 +46,43 @@ fn svg(mut args: &[String]) -> Result<String, String> {
     if args.is_empty() {
         return Err(USAGE.into());
     }
-    let one = |file: &String| {
-        let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-        let import = import(&data, &with).map_err(|e| format!("{file}: {e}"))?;
-        if let (Some(dir), Some(name)) = (write, std::path::Path::new(file).file_name()) {
-            let to = dir.join(name);
-            std::fs::write(&to, import.document.to_svg()).map_err(|e| format!("{}: {e}", to.display()))?;
+    let one = |file: &Path, name: &Path| {
+        let data = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let import = import(&data, &with).map_err(|e| format!("{}: {e}", file.display()))?;
+        if let Some(to) = write.map(|dir| dir.join(name)) {
+            let made = std::fs::create_dir_all(to.parent().unwrap_or(&to));
+            made.and_then(|_| std::fs::write(&to, import.document.to_svg())).map_err(|e| format!("{}: {e}", to.display()))?;
         }
-        Ok(format!("{file}: {}", import.listing().trim_end()))
+        Ok::<_, String>(format!("{}: {}", file.display(), import.listing().trim_end()))
     };
-    Ok(args.iter().map(one).collect::<Result<Vec<_>, String>>()?.join("\n"))
+    let mut out = Vec::new();
+    for arg in args.iter().map(Path::new) {
+        if arg.is_dir() {
+            for name in below(arg)? {
+                out.push(one(&arg.join(&name), &name).unwrap_or_else(|e| e));
+            }
+        } else {
+            out.push(one(arg, arg.file_name().unwrap_or_default().as_ref())?);
+        }
+    }
+    Ok(out.join("\n"))
+}
+
+/// The .svg files below a directory, as paths from it, in order.
+fn below(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let (mut open, mut found) = (vec![dir.to_path_buf()], Vec::new());
+    while let Some(d) = open.pop() {
+        let entries = std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                open.push(path);
+            } else if path.extension().is_some_and(|e| e == "svg") {
+                found.extend(path.strip_prefix(dir).map(Path::to_path_buf));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 fn run(args: &[String]) -> Result<String, String> {
