@@ -410,6 +410,30 @@ two stamp-free sweeps and an upper envelope within the swept ranges for
 Calibrated; retain Provisional outside. Prices are time, not the slot sizes
 or the extra traffic estimated in the lowering ledger.
 
+### Metal: start with one dispatch per tile class
+
+On the mini, today's 2D node (#535 at `9fb78818d`, reported by palladion-e4)
+was faster with its simple and complex tiles in separate dispatches than in
+one fused dispatch, except where every tile is complex:
+
+| Tiles in the frame | Separate ÷ fused time |
+|---|---|
+| Simple only | 0.62 (0.53–0.68 over three rounds) |
+| Mixed, three frames | 0.77–0.86 |
+| Complex only | 1.08 |
+
+These are five frames of another kernel, the crossover was not measured, and
+nothing here says anything about the L4. So it chooses the first arm to time
+on Metal, not the result:
+
+- **G.1** already has S and C32 apart. Keep that form on Metal.
+- **G.2's P6 is one kernel for both.** On Metal, time a split P6 first and the
+  single one against it. The class must be known before P6: a tile with at
+  most one edged entry has no complex pixel, and the edged entries can be
+  counted where P2 counts the rest. Any other tile goes to the full kernel,
+  which still decides per pixel.
+- **On the L4** the single P6 stays the first arm, as the spike timed it.
+
 ## What an empty tile costs
 
 Most of a maths frame is empty. In the median timed `W-math` frame at most
