@@ -1,0 +1,21 @@
+# On demand (a trial's). The composite and an output kind in one pass at one step: equal bytes, then the times.
+[[job]]
+name = "n4-view3d-fusedtime-build"
+hosts = ["mac", "l4"]
+run = 'cmake --preset release && cmake --build --preset release --target pld-view3d-fusedtime ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}'
+timeout = 30
+
+[[job]]
+name = "n4-view3d-fusedtime"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-fusedtime-build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-fusedtime "$PALLADION_ARTIFACTS" fusedtime'
+timeout = 25
+
+[[job]]
+name = "n4-view3d-fusedtime-time"
+hosts = ["mac", "l4"]
+needs = ["n4-view3d-fusedtime"]
+timed = true
+run = 'tools/measure --quiet-gpu bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-fusedtime "$PALLADION_ARTIFACTS" fusedtime-time'
+timeout = 25

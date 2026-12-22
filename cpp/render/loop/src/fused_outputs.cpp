@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -128,7 +129,9 @@ void record(FusedOutput o, RecordContext& c) {
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
     const auto& group = o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group : words ? abi::kFusedWordsGroup : abi::kFusedBlocksGroup;
     const std::uint64_t threads = o == FusedOutput::Rgba8 ? c.width : words ? nv12_threads(x.width) : groups(x.width, 4);
-    e->dispatch(c.pipelines[words ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
+    const char* env = std::getenv("PLD_FUSED_WIDE");
+    if (env && *env == '1' && !words) e->dispatch(c.pipelines.back(), &p, sizeof p, groups(threads, 32), groups(units, 2));
+    else e->dispatch(c.pipelines[words ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
   }
   e->end();
 }
@@ -170,6 +173,7 @@ FusedForm fused_output(FusedOutput o) {
   const char* entry = o == FusedOutput::Rgba8 ? "csFusedRgba8" : o == FusedOutput::Planes ? "csFusedPlanes" : "csFusedBlocks";
   f.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, f.id}};
   if (o == FusedOutput::Nv12) f.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "csFusedWords", f.id + ".words"});
+  if (o != FusedOutput::Planes) f.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, std::string(entry) + "Wide", f.id + ".wide"});
   f.exec.plan = [o](std::span<const NodeShape>, const PlanContext& pc) { return plan(o, pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [](const CpuContext& c) { step::upload(c, 0); };

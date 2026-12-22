@@ -29,6 +29,12 @@ target_link_libraries(pld-view3d-foldgroup PRIVATE pld_view3d pld_view3d_control
 set_target_properties(pld-view3d-foldgroup PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME pld_view3d_foldgroup_trace_test COMMAND pld-view3d-foldgroup
   "--gtest_filter=FoldGroupTrace.*" --gtest_fail_if_no_test_selected)
+add_executable(pld-view3d-fusedtime tests/fused_time.cpp)
+target_link_libraries(pld-view3d-fusedtime PRIVATE pld_view3d pld_view3d_control_shaders pld_regions_check_shaders
+  pld_gpu_testkit pld_gpu_trace pld_perf_w3d pld_loop_fused_outputs pld_motion_composite GTest::gtest_main pld_gpu_test_guard)
+set_target_properties(pld-view3d-fusedtime PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME pld_view3d_fusedtime_trace_test COMMAND pld-view3d-fusedtime
+  "--gtest_filter=FusedTimeTrace.*" --gtest_fail_if_no_test_selected)
 add_test(NAME pld_view3d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
 add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
   "--gtest_filter=ViewControlTrace.*" --gtest_fail_if_no_test_selected)
