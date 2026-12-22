@@ -127,7 +127,18 @@ class _RollingPlan(_fit.Plan):
         self.plain = bool(self.length and (says == "NumberLine" or not numbers))
         self.steps = _graduations(view.stops) if numbers or config.get("include_ticks", True) else {}
         self.marks = {v: self._label(v, self._written([v - self.steps[v][0], v]))
-                      for v in sorted(self.steps) if numbers and v not in self.exclude}
+                      for v in self._numbered(numbers)}
+
+    def _numbered(self, numbers) -> list:
+        """The values that can get a number, none of which the author's decimals would round."""
+        values = [v for v in sorted(self.steps) if numbers and v not in self.exclude]
+        given = (self.config.get("decimal_number_config") or {}).get("num_decimal_places")
+        if given is not None and (wrong := [v for v in values if _fit._places([v], self.steps[v][0]) > given]):
+            v = min(wrong, key=lambda v: (-self.steps[v][0], abs(v)))
+            raise ValueError(f"{self.says}: num_decimal_places={given} would write {v:.12g} as {v:.{given}f}, and a move "
+                             f"through {self.view.stops} can number it: leave num_decimal_places out, and each number "
+                             "is written in full")
+        return values
 
     def make_labels(self, covered):
         pass  # the axis builds its graduations once its length is fixed
@@ -259,12 +270,14 @@ class _Shown:
             return 0.
         at, positions = self._places(v)
         visible = on[scale]
-        # 1, 2, 5 nest except at the handoff from halves to fifths.
-        # Retire .5 before .4 and .6 arrive. It rejoins the tenths.
+        # 1, 2, 5 nest except at the handoff from halves to fifths. The .5s go
+        # before any fifth comes, so what stands on the line is evenly spaced at
+        # every instant: .5 beside .2 and .8 reads as steps of a quarter with
+        # wrong numbers. The .5s come back with the tenths.
         digit, power = scale
         if digit == 5 and k % 2:
             visible = visible * M.maximum(1 - 2 * on.get((2, power), 0.), on.get((1, power), 0.))
-        elif digit == 2 and k % 5 in (2, 3):
+        elif digit == 2:
             visible = M.maximum(0., 2 * visible - 1.)
         # A bare line starts with Manim's unit step. Blend in finer
         # graduations once the first move has begun.
