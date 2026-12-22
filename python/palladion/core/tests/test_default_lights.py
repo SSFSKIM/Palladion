@@ -1,0 +1,73 @@
+"""A 3D scene that states no lamp is lit; one that states any is left as it is."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from palladion.core import Camera, Group, Light, Scene, Surface
+from palladion.core.lighting import KEY
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+
+
+def surface(**kw):
+    return Surface(lambda u, v: (u, v, u * v), **kw)
+
+
+def lamps(scene) -> list:
+    c = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir).Composition()
+    return [n for n in (c.Nodes(i) for i in range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light]
+
+
+def keys(*nodes, **kw) -> list:
+    s = Scene(**kw)
+    s.add(*nodes)
+    return [n.Key().decode() if n.Key() else None for n in lamps(s)]
+
+
+def test_a_surface_with_no_lamp_gets_the_default_ones_and_a_second_wire_the_same():
+    s = Scene()
+    s.add(Camera(), Group(surface()))
+    assert len(lamps(s)) == 4 and s.to_wire() == s.to_wire()
+    assert all(n.Key().decode().startswith(KEY) for n in lamps(s))
+    assert not any(isinstance(n, Light) for n in s.root.children)  # the scene itself is as it was written
+
+
+@pytest.mark.parametrize("lamp", [lambda: Light(key="mine"), lambda: Light(kind="environment", key="mine")])
+def test_any_lamp_stated_is_the_only_light(lamp):
+    assert keys(surface(), Group(lamp())) == ["mine"]
+
+
+def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
+    assert keys(Camera()) == []
+    assert keys(surface(domain="display"), Group(surface(), domain="display")) == []
+    assert keys(surface(), default_lights=False) == []
+
+
+def toward(n) -> tuple:
+    q = next(p for p in (n.Properties(i) for i in range(n.PropertiesLength())) if p.Id() == fb.PropertyId.Rotation)
+    c = fb.Constant()
+    c.Init(q.Value().Bytes, q.Value().Pos)
+    x, y, z, w = c.ValuesAsNumpy()
+    return 2 * (x * z + w * y), 2 * (y * z - w * x), w * w - x * x - y * y + z * z
+
+
+def test_the_lamps_stand_round_the_first_camera():
+    def seen(turn, tilt=1.1):
+        c = Camera()  # stands `turn` from +X, `tilt` from the vertical, looking at the origin with +Z up
+        y, z = tilt / 2, (turn + math.pi / 2) / 2
+        c.rotation = (math.sin(y) * math.cos(z), math.sin(y) * math.sin(z), math.cos(y) * math.sin(z),
+                      math.cos(y) * math.cos(z))
+        s = Scene()
+        s.add(surface(), c)
+        return [toward(n) for n in lamps(s)[:3]]
+
+    a, b = seen(0.0), seen(0.7)
+    for (ax, ay, az), (bx, by, bz) in zip(a, b):
+        assert az == pytest.approx(bz) and az > 0  # from above
+        turned = math.cos(0.7) * ax - math.sin(0.7) * ay, math.sin(0.7) * ax + math.cos(0.7) * ay
+        assert turned == pytest.approx((bx, by))
+    assert b[0][0] * math.cos(0.7) + b[0][1] * math.sin(0.7) < 0  # the key from behind
+    assert seen(0.7, tilt=0.0)[0] == pytest.approx(b[0])  # straight down, with the picture's bottom at the same side

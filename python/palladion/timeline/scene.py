@@ -73,7 +73,8 @@ class Scene:
         super().__delattr__(name)
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None):
+                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None,
+                 default_lights: bool = True):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -83,7 +84,9 @@ class Scene:
         Manim's fixed lines for every plane. The default frame clock ("exact") places
         both `play`/`wait` and an explicit `timeline` on the solved timeline. Explicit
         `frame_clock="manim"` is retained for historical comparisons only: each root
-        child takes the release's frame count (`Compiler.frames`)."""
+        child takes the release's frame count (`Compiler.frames`). A scene with surfaces and
+        no `Light` gets a set of lamps for its first view (`core/lighting.py`); stating any
+        lamp, or `default_lights=False`, leaves the light to you."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -115,7 +118,7 @@ class Scene:
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
-                              key=key)
+                              key=key, default_lights=default_lights)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
