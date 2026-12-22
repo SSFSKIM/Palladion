@@ -6,7 +6,7 @@ Out vsId(uint vid : SV_VertexID) {
     DrawRec d = gScene.draws[gScene.draw];
     Out o;
     o.pos = d.mvp[0] * gScene.vertices[base] + d.mvp[1] * gScene.vertices[base + 1] + d.mvp[2] * gScene.vertices[base + 2] + d.mvp[3];
-    o.id = (gScene.draw + 1u) << uint(gScene.heads) | vid / 3u;
+    o.id = (gScene.draw + 1u) << uint(uint64_t(gScene.heads)) | vid / 3u;
     return o;
 }
 [shader("fragment")]

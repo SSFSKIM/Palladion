@@ -41,7 +41,7 @@ struct Entry { float* vertices; uint* indices; };
 float3 fetch3(float* v, uint at) { return float3(v[at], v[at + 1], v[at + 2]); }
 // The radiance at the pixel's centre of the triangle that `id` names, or its display colour.
 float4 shadeId(uint id, int2 p) {
-    const uint bits = uint(gRes.nodes), draw = (id >> bits) - 1u, tri = id & ((1u << bits) - 1u);
+    const uint bits = uint(uint64_t(gRes.nodes)), draw = (id >> bits) - 1u, tri = id & ((1u << bits) - 1u);
     DrawRec d = gScene.draws[draw];
     if ((d.meta.x & kFlagDisplay) != 0) return float4(roundHalf3(d.base.rgb), 0.0);
     const Entry e = ((Entry*)gRes.heads)[draw];
@@ -72,7 +72,7 @@ void resolvePixel(int2 p) {
             [ForceUnroll] for (uint k = 0; k < 4; ++k) if (k == same) c[s] = c[k];
         } else if (id[s] != 0u) c[s] = shadeId(id[s], p);
         Acc acc = emptyAcc();
-        words[s] = endStack(acc, id[s] >> uint(gRes.nodes), c[s].rgb, c[s].a > 0.5, gScene.step[0].background.rgb);
+        words[s] = endStack(acc, id[s] >> uint(uint64_t(gRes.nodes)), c[s].rgb, c[s].a > 0.5, gScene.step[0].background.rgb);
         if (s == 0) front = acc.front;
     }
     storePixel(words, p, front);
