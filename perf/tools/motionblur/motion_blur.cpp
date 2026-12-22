@@ -625,6 +625,7 @@ struct Field {
   std::vector<Motion> m;
   int tw = 0, th = 0;
   std::vector<List> near, far;  // the motions that reach a tile within the view's own interval, and within the shutter
+  std::vector<uint8_t> alike;    // every surface a tile's lookups in the view's own interval can meet has one motion
   std::vector<uint8_t> reached;  // by a surface of this layer, within the shutter
 
   // `m`: the layer's surfaces, and `behind` where it has none.
@@ -643,7 +644,7 @@ struct Field {
         }
       own[size_t(t)] = distinct(all), glass[size_t(t)] = distinct(here);
     });
-    near.resize(tiles), far.resize(tiles), reached.assign(tiles, 0);
+    near.resize(tiles), far.resize(tiles), alike.assign(tiles, 0), reached.assign(tiles, 0);
     for (const bool whole : {false, true}) {
       const float f0 = view.past(whole ? 0 : view.from), f1 = view.past(whole ? 1 : view.to);
       std::vector<std::vector<std::array<float, 2>>> in(tiles);
@@ -657,6 +658,16 @@ struct Field {
         for (const auto& v : in[size_t(t)]) l.longest = std::max(l.longest, std::hypot(v[0], v[1]));
       });
     }
+    parallel(int(tiles), [&](int t) {
+      const List& l = near[size_t(t)];
+      if (l.n != 1) return;
+      bool same = true;
+      const std::array<float, 2> back{-l.v[0][0], -l.v[0][1]};
+      sweep(t, back, view.past(view.from), view.past(view.to), [&](int u) {
+        for (const auto& v : own[size_t(u)]) same &= std::hypot(v[0] - l.v[0][0], v[1] - l.v[0][1]) <= g_knobs.tolerance;
+      });
+      alike[size_t(t)] = same;
+    });
   }
   size_t tile(int x, int y) const { return size_t(y / kTile) * tw + x / kTile; }
 
@@ -766,7 +777,7 @@ void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const st
           const float f = views[k].past(t01);
           Field::Hit hit{X, Y, kFar};
           from = a[k].c;
-          if (a[k].near[t].n == 1) {  // everything near moves alike
+          if (a[k].alike[t]) {
             hit.x = X - f * here.vx, hit.y = Y - f * here.vy, hit.near = here.near;
             if (hit.x >= 0 && hit.y >= 0 && hit.x < w && hit.y < h) return hit;
           } else {
@@ -806,7 +817,7 @@ void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const st
           List ls = solid[k].near[t], lg = see ? glass[k].near[t] : List{};
           const Motion &hs = solid[k].motion(X, Y), &hg = see ? glass[k].motion(X, Y) : hs;
           reads.motion += 1 + see;
-          ++(solid[k].near[t].n == 1 && (!see || glass[k].near[t].n == 1) ? reads.straight : reads.searched);
+          ++(solid[k].alike[t] && (!see || glass[k].alike[t]) ? reads.straight : reads.searched);
           for (int i = 0; i < n; ++i) {
             const float f = views[k].from + share * (i + jitter) / n;
             const Image* from;
