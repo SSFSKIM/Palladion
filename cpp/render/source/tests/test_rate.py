@@ -104,6 +104,7 @@ class RateTest(unittest.TestCase):
         rate.check_recycling(dict(plain=plain), 8)  # an arm that asks for nothing owes nothing
         rate.check_recycling(dict(regions=dict(good, recycled_views=[0, 0], stepwise_recycled=0)), 1)  # one view: nothing to reuse
         rate.check_recycling(dict(regions=dict(plain, recycling_declined="one batch", fold_passes=[1, 1], stepwise_recycled=None)), 8)  # all in one pass
+        rate.check_recycling(dict(regions=dict(plain, recycling_declined="a group of 4", fold_passes=[2, 2])), 8)  # four a pass
         rate.check_recycling(dict(regions=dict(good, recycled_views=[0, 8], fold_passes=[1, 8])), 8)  # each frame one of the two
         for bad in ([0, 0], [0, 8], [7, 8]):
             with self.subTest(views=bad), self.assertRaisesRegex(ValueError, "stored shared"):

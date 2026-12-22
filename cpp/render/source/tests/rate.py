@@ -69,10 +69,10 @@ def check_references(refs):
 
 
 def check_recycling(refs, views):
-    """The regions arm is only that arm if every frame reuses its views' storage, or adds them all up in one pass,
-    which needs them all at once. With one view there is nothing to reuse."""
+    """The regions arm is only that arm if every frame reuses its views' storage, or adds several of them up in each
+    pass, which needs those at once. With one view there is nothing to reuse."""
     for arm, row in refs.items():
-        if not arm.startswith("regions") or views == 1 or row["stepwise_recycled"] in (None, views):
+        if not arm.startswith("regions") or views == 1 or row["stepwise_recycled"] in (None, views) or row["fold_passes"][1] < views:
             continue
         raise ValueError(f"{arm} recycled {row['recycled_views']} of {views} views a frame (fewest, most) and "
                          f"folded them in {row['fold_passes']} passes: "

@@ -97,8 +97,8 @@ It needs `nvidia-smi`, a single GPU and a machine nothing else uses; without
 the first two it is null.
 
 At eight steps the regions arm is refused before any timing unless every
-frame recycles all its views, or adds them all up in one pass, which has to
-hold them all. Without either it measures the fold alone.
+frame recycles all its views, or adds several up in each pass, which has to
+hold those at once. Without either it measures the fold alone.
 
 ## Which thread
 
