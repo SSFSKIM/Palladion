@@ -231,11 +231,13 @@ def main() -> int:
                  listing["render_epoch"] != ours["render_epoch"] == back["render_epoch"] and
                  not own & {f["render_key"] for f in ours["frames"]} and np.array_equal(pixels(video), drawn[name]),
                  f"{name}: one daemon and one store, and each function's chunks and keys its own")
-        for its, says in (({**env, "PALLADION_2D": "fast"}, "PALLADION_2D=fast"), ({**present, "PALLADION_2D": "coverage2d"},
-                          "PALLADION_2D=coverage2d: the present renderer")):
-            p = run("master", packages["shapes"], "--size", a.size, "--sink", "readback", "--out", scratch / "no.mkv", env=its)
+        for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
+                                  (n5, "shared", "preset shared keeps today's 2D function"),
+                                  ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function")):
+            p = run("master", packages["shapes"], "--preset", preset, "--size", a.size, "--sink", "readback", "--out",
+                    scratch / "no.mkv", env=its)
             hold(p.returncode == 1 and says in p.stderr and not (scratch / "no.mkv").exists(),
-                 f"a 2D function the renderer does not have: refused, {p.stderr.strip().splitlines()[-1][:200]}")
+                 f"a 2D function that would not draw: refused, {p.stderr.strip().splitlines()[-1][:200]}")
         p = run("render", packages["shapes"], "--size", a.size, "--out", scratch / "raw")
         hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr,
              "`palladion render` on this daemon: refused by name")

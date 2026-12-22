@@ -24,6 +24,7 @@
 #endif
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
@@ -89,14 +90,13 @@ LoopGpu& loop_gpu() {
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
   if (const auto it = g.drawings.find(overlay); it != g.drawings.end()) return it->second;
+  if (!overlay.empty() && overlay != render::coverage2d::kGroup)  // nor one of its members: the epoch does not tell them apart
+    throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + " names no 2D function: \"" +
+                   render::coverage2d::kGroup + "\" is N5's, and unset is today's");
   source::Parts parts;
   if (!overlay.empty()) parts.overlay = overlay;
   Drawing d;
-  try {
-    d.registry = source::make_registry(g.device->deviceClass(), parts);
-  } catch (const std::runtime_error& e) {
-    throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay + ": " + e.what());
-  }
+  d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
   return g.drawings.emplace(overlay, std::move(d)).first->second;
 }
@@ -185,6 +185,9 @@ class LoopChunks final : public ChunkPath {
   explicit LoopChunks(const ChunkAsk& a) : a_(a), g_(loop_gpu()), by_(drawing_of(g_, overlay_name(a.settings))),
                                        errors_(g_.device->errorCount()) {
     preset_ = preset_on(*by_.plain);
+    if (const std::string overlay = overlay_name(a.settings); !overlay.empty() && preset_->group("engine.overlay2d") != overlay)
+      throw JobError("preset " + preset_name(a.settings) + " keeps today's 2D function: " + ipc::kOverlayVar + "=" + overlay +
+                     " draws with the others");
     m_.format = video_format(a.package, *preset_->table.settings, a.job);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     const ir::Hash build = build_id(a.q);
