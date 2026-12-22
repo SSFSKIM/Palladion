@@ -1124,7 +1124,7 @@ void Engine::reclaim() {
       if (finished.count(h.job)) j.ended = true;
       auto& d = j.described;
       for (auto it = d.lower_bound({h.stream, 0}); it != d.end() && it->first.first == h.stream;) {
-        if (finished.count(h.job) || it->first.second < h.committed) {
+        if (!j.ended && it->first.second < h.committed) {  // what an ended job has left is the reaper's
           dropDescribed.push_back(std::move(it->second));
           it = d.erase(it);
         } else {
@@ -1714,14 +1714,17 @@ void Engine::execPool(const Effect& e) {
       d.pos = e.pos;
       if (in.src) {
         std::shared_ptr<const Described> desc = describe(*in.src, local, e.pos);
-        if (!desc->refusal.empty()) {
+        const std::string refusal = desc->refusal;
+        if (refusal.empty()) d.ranges = desc->ranges;
+        {
+          std::lock_guard l(eM_);
+          in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
+        }
+        if (!refusal.empty()) {
           // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
-          failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + desc->refusal);
+          failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal);
           return;
         }
-        d.ranges = desc->ranges;
-        std::lock_guard l(eM_);
-        in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
       }
       post(d);
       return;
