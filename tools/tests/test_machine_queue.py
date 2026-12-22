@@ -285,6 +285,19 @@ def test_a_command_outside_the_gate_holds_the_slot_and_the_line_only_while_it_ru
     assert not (tmp_path / "d/palladion").exists() and mq.Queue(tmp_path / "slots").try_slot() is not None
 
 
+def test_a_measured_command_holds_both_lanes_until_it_starts(tmp_path):
+    (tmp_path / "d").mkdir()
+    line = tmp_path / "d/palladion"
+    prog = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import machine_queue as mq\n"
+            f"mq.await_alone = lambda *a: (print(open({str(line)!r}).read(), end='', flush=True), '')[1]\n"
+            "sys.exit(mq.main(sys.argv[1:]))\n")
+    r = subprocess.run([sys.executable, "-c", prog, str(REPO / "tools/lib"), *cli(
+        tmp_path, "--limit", "1", "--alone", "--lanes", "vm", "--", "cat", str(line))[2:]], capture_output=True,
+        text=True, timeout=60)
+    before, during = r.stdout.splitlines()
+    assert before.endswith("Z maws: load run") and during.endswith("Z lanes=vm maws: load run") and not line.exists(), r
+
+
 @pytest.mark.parametrize("how", ["limit", "signal"])
 def test_a_command_over_its_limit_or_stopped_leaves_nothing_behind(tmp_path, how):
     (tmp_path / "d").mkdir()

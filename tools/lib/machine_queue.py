@@ -429,12 +429,21 @@ def cmd_run(a, q: Queue) -> int:
     ann = None
     try:
         wait = timedelta(minutes=a.alone_wait if a.alone else 0)
-        ann = gate_announce.Announcement(a.announce, (f"lanes={a.lanes} " if a.lanes else "") + a.name, say,
-                                         deadline=gate_announce.utcnow() + timedelta(minutes=a.limit + 5) + wait)
-        ann.start()
-        if a.alone and (why := await_alone(ann, a.ci_jobs, wait.total_seconds(), say)):
-            say(f"{why}; nothing ran")
-            return 75
+        lane = f"lanes={a.lanes} " if a.lanes else ""
+
+        def announce(reason: str):
+            x = gate_announce.Announcement(a.announce, reason, say,
+                                           deadline=gate_announce.utcnow() + timedelta(minutes=a.limit + 5) + wait)
+            x.start()
+            return x
+        ann = announce(("" if a.alone else lane) + a.name)
+        if a.alone:
+            if why := await_alone(ann, a.ci_jobs, wait.total_seconds(), say):
+                say(f"{why}; nothing ran")
+                return 75
+            if lane:  # both lanes until none of their jobs runs, or new ones would keep coming; then only the one
+                ann.halt()
+                ann = announce(lane + a.name)
         slot.begin()
         p = subprocess.Popen(a.command, start_new_session=True)
         try:
