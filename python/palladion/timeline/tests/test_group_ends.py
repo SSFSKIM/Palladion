@@ -10,6 +10,7 @@ import time
 import pytest
 
 import palladion as P
+from palladion.core import Scene as CoreScene
 from palladion.timeline import compile as C
 from palladion.timeline.composition import AnimationGroup, Succession
 
@@ -25,18 +26,25 @@ def frames(monkeypatch, tree) -> tuple:
     """(the compiler, `item -> its solved frames`) of a scene of `tree`."""
     s = P.Scene(fps=FPS)
     s.timeline = tree
-    real, got = C.Compiler.check_solve, []
+    real, got, ties = C.Compiler.check_solve, [], []
+    constrain = CoreScene.constrain
 
     def check(comp, wire):
         comp.require_solve()  # where the compile had no order to ask it for
-        comp.group_ties = [c for c in comp.core._constraints if c.label == "a group ends with its members"]
         got.append(comp)
         return real(comp, wire)
 
+    def tie(core, *points, label="", **bounds):
+        if label == "a group ends with its members":
+            ties.append(points)
+        return constrain(core, *points, label=label, **bounds)
+
     with monkeypatch.context() as m:
+        m.setattr(CoreScene, "constrain", tie)
         m.setattr(C.Compiler, "check_solve", check)
         s.to_wire()
     [comp] = got
+    comp.group_ties = ties
     return comp, lambda item: (comp.solved_frame(item, "start"), comp.solved_frame(item, "end"))
 
 
