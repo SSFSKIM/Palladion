@@ -997,6 +997,49 @@ void cut_write_arm(const Exec& base) {
   }
 }
 
+void defined_arm(const Exec& base) {
+  std::string error;
+  Exec ex = lifetime_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const auto bytes = [&](const std::string& reader, bool reuse, std::uint32_t fill) -> std::vector<std::uint8_t> {
+    ex.reuse_scratch = reuse;
+    ex.lifetime_fill = fill;
+    const Run r = run("defined." + reader, [reader](const RegistrySnapshot& reg) {
+      GraphBuilder b(reg);
+      NodeRef at = b.add("g.source", {Value::u32(31)});
+      for (const std::uint32_t seed : {1u, 2u}) {
+        const NodeRef ink = b.add("g.ink", {Value::u32(seed)});
+        at = b.add(reader, {}, {{Input::of(at)}, {Input::of(ink)}});
+      }
+      encode(b, at);
+      return b.build();
+    });
+    const Outcome o = go(ex, r);
+    EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << r.name << ": the pixels of each ink, and nothing else";
+    const std::vector<std::uint8_t>* p = picture(o, r.name);
+    return p ? *p : std::vector<std::uint8_t>{};
+  };
+  for (const auto& [reuse, fill] :
+       {std::pair{false, 0u}, std::pair{true, 0u}, std::pair{false, 1u}, std::pair{true, 1u}, std::pair{true, 2u}}) {
+    const std::vector<std::uint8_t> got = bytes("g.inked", reuse, fill);
+    if (got.empty() || !ex.kernels) continue;
+    EXPECT_EQ(picture_differs(got,
+                              [](std::uint32_t x, std::uint32_t y) {
+                                std::array<float, 4> v = source_texel(x, y, 31);
+                                for (const std::uint32_t seed : {1u, 2u}) {
+                                  const std::array<float, 4> ink = ink_texel(x, y, kW, seed);
+                                  for (int c = 0; c < 4; ++c) v[c] += ink[c];
+                                }
+                                return v;
+                              }),
+              0u)
+        << "reuse " << reuse << ", fill " << fill;
+  }
+  const std::vector<std::uint8_t> one = bytes("g.inked.false", true, 1), two = bytes("g.inked.false", true, 2);
+  if (ex.kernels)
+    EXPECT_NE(one, two) << "a reader that uses the pixels of an empty tile gives the same bytes under two fills";
+}
+
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   std::vector<std::vector<std::uint8_t>> out;
   for (const Run& r : acceptance_runs()) {

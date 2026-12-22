@@ -24,6 +24,7 @@
 #include "exec_kinds.h"
 #include "frame_context.h"
 #include "output_reference.h"
+#include "no_load_guard.h"
 #include "output_world.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/instance.h"

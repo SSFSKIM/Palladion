@@ -1337,7 +1337,9 @@ TEST(SceneCorpus, MoversAmongConstantSiblingsNestedAndHidden) {
 
 /// A mover whose ancestor's visibility changes while the mover's rank step does not run: the
 /// mover's draw drops out and comes back, equal to the oracle, with no mover placed from the scene
-/// (its place kept from the instant its rank last ran; its ancestors' visibility read every step).
+/// while it holds (its place kept from the instant its rank last ran; its ancestors' visibility read
+/// every step) but on the frame it shows again: nothing present read its rank while it was hidden
+/// (the presence row), so its rank step runs again there, once.
 TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
   Package s;
   Spans span{s, {}};
@@ -1367,16 +1369,16 @@ TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
     const auto desc = w.describe(f, 1, x);
     ASSERT_TRUE(desc) << messages(x);
     drawn.push_back(desc->overlay[0]->draws.size());
-    if (f >= 8) EXPECT_EQ(w.counts().movers_placed - placed, 0u) << "frame " << f;
+    if (f >= 8) EXPECT_EQ(w.counts().movers_placed - placed, f == 14 ? 1u : 0u) << "frame " << f;
   }
   EXPECT_LT(drawn[12], drawn[8]);   // hidden with its parent
   EXPECT_EQ(drawn[20], drawn[8]);   // and back
 }
 
-/// A mover whose rank tweens while an ancestor hides it: it is placed while its rank moves, hidden
-/// or not, so once the rank settles no frame places it again, the frame it shows again included
-/// (D6's settled steps).
-TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnlyWhileItMoves) {
+/// A mover whose rank tweens while an ancestor hides it: nothing present reads its rank while it is
+/// hidden, so its rank step does not run there (the presence row) and no frame places it; the frame
+/// it shows again runs the step and places it once, and no frame after does (D6's settled steps).
+TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnceWhenItShowsAgain) {
   Package s;
   Spans span{s, {}};
   const auto parent = s.group();
@@ -1408,9 +1410,9 @@ TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnlyWhileItMoves) {
     drawn.push_back(desc->overlay[0]->draws.size());
     const std::uint64_t now = w.counts().movers_placed - placed;
     if (f >= 11 && f < 16) while_hidden += now;
-    if (f >= 16) EXPECT_EQ(now, 0u) << "frame " << f;
+    if (f >= 16) EXPECT_EQ(now, f == 16 ? 1u : 0u) << "frame " << f;
   }
-  EXPECT_GT(while_hidden, 0u);
+  EXPECT_EQ(while_hidden, 0u);
   EXPECT_LT(drawn[13], drawn[8]);   // hidden with its parent
   EXPECT_EQ(drawn[20], drawn[8]);   // and back
 }

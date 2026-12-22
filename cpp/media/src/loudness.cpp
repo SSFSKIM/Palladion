@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <deque>
+#include <mutex>
 #include <numbers>
 #include <thread>
 #include <vector>
@@ -47,21 +49,43 @@ const std::array<std::array<float, kTaps>, 3>& phases() {
     return table;
 }
 
+// What of a long track depends on the samples before is worked out in stretches of ten seconds side by side, each begun a
+// second early: by then the filters and the limiter's gain have forgotten how they began (what is left of a state after a
+// second is under a part in 10^20). The stretches depend on the length alone, never on the machine.
+constexpr size_t kStretch = 10 * size_t(kMixRate), kEarly = kMixRate;
+
+template <class Work>  // work(first, end)
+void stretches(size_t n, const Work& work) {
+    const size_t count = (n + kStretch - 1) / kStretch;
+    std::atomic<size_t> next{0};
+    const auto run = [&] {
+        for (size_t i; (i = next++) < count;) work(i * kStretch, std::min(n, (i + 1) * kStretch));
+    };
+    std::vector<std::thread> threads;
+    for (size_t t = std::min<size_t>({16, count, std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
+        threads.emplace_back(run);
+    run();
+    for (std::thread& t : threads) t.join();
+}
+
 // The true peak around each sample: the largest of it and the interpolated points up to the next one, over channels.
+// Each reads the samples around it and nothing else.
 std::vector<float> peaks(std::span<const float> s, uint32_t channels) {
     const size_t n = s.size() / channels;
     std::vector<float> out(n);
-    std::vector<float> line(n + kTaps);
-    // Each sample's peak reads the samples around it and nothing else, so a long track is shared out.
-    const size_t shares = std::clamp<size_t>(n / kMixRate, 1, std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
-    for (uint32_t c = 0; c < channels; ++c) {
-        // Sample i sits at line[i + kTaps / 2 - 1], silence around the track.
-        std::fill(line.begin(), line.end(), 0.0f);
-        for (size_t i = 0; i < n; ++i) line[i + kTaps / 2 - 1] = s[i * channels + c];
-        const auto share = [&](size_t t) {
-            for (size_t i = n * t / shares; i < n * (t + 1) / shares; ++i) {
-                const float* x = line.data() + i;
-                float m = std::fabs(x[kTaps / 2 - 1]);
+    phases();
+    stretches(n, [&](size_t first, size_t end) {
+        std::vector<float> line(end - first + kTaps);
+        constexpr size_t kBefore = kTaps / 2 - 1;
+        for (uint32_t c = 0; c < channels; ++c) {
+            // Sample i sits at line[i - first + kBefore], silence around the track.
+            for (size_t k = 0; k < line.size(); ++k) {
+                const size_t i = first + k - kBefore;
+                line[k] = first + k >= kBefore && i < n ? s[i * channels + c] : 0.0f;
+            }
+            for (size_t i = first; i < end; ++i) {
+                const float* x = line.data() + (i - first);
+                float m = std::fabs(x[kBefore]);
                 for (const auto& h : phases()) {
                     // Eight sums side by side, which the compiler can keep in vector registers under strict arithmetic.
                     float acc[8] = {};
@@ -73,12 +97,8 @@ std::vector<float> peaks(std::span<const float> s, uint32_t channels) {
                 }
                 out[i] = std::max(out[i], m);
             }
-        };
-        std::vector<std::thread> threads;
-        for (size_t t = 1; t < shares; ++t) threads.emplace_back(share, t);
-        share(0);
-        for (std::thread& t : threads) t.join();
-    }
+        }
+    });
     return out;
 }
 
@@ -94,17 +114,20 @@ Loudness measure(std::span<const float> s, uint32_t channels, bool truePeak) {
     // Blocks of 400 ms, one every 100 ms, from sums over 100 ms.
     constexpr size_t kHop = kMixRate / 10;
     std::vector<double> hops(n / kHop);
-    for (uint32_t c = 0; c < channels; ++c) {
-        Biquad shelf = kShelf, high = kHighPass;
-        for (size_t h = 0; h < hops.size(); ++h) {
-            double sum = 0;
-            for (size_t i = h * kHop; i < (h + 1) * kHop; ++i) {
-                const double y = high(shelf(s[i * channels + c]));
-                sum += y * y;
+    static_assert(kStretch % kHop == 0 && kEarly % kHop == 0);
+    stretches(hops.size() * kHop, [&](size_t first, size_t end) {
+        for (uint32_t c = 0; c < channels; ++c) {
+            Biquad shelf = kShelf, high = kHighPass;
+            for (size_t h = (first - std::min(first, kEarly)) / kHop; h < end / kHop; ++h) {
+                double sum = 0;
+                for (size_t i = h * kHop; i < (h + 1) * kHop; ++i) {
+                    const double y = high(shelf(s[i * channels + c]));
+                    sum += y * y;
+                }
+                if (h * kHop >= first) hops[h] += sum * (channels == 1 ? 2 : 1);
             }
-            hops[h] += sum * (channels == 1 ? 2 : 1);
         }
-    }
+    });
     std::vector<double> blocks;
     for (size_t h = 0; h + 4 <= hops.size(); ++h)
         blocks.push_back((hops[h] + hops[h + 1] + hops[h + 2] + hops[h + 3]) / double(4 * kHop));
@@ -121,7 +144,9 @@ Loudness measure(std::span<const float> s, uint32_t channels, bool truePeak) {
 }
 
 double limit(std::span<float> s, uint32_t channels, double gain, double ceiling) {
-    for (float& x : s) x = float(x * gain);
+    stretches(s.size() / channels, [&](size_t first, size_t end) {
+        for (size_t i = first * channels; i < end * channels; ++i) s[i] = float(s[i] * gain);
+    });
     const std::vector<float> peak = peaks(s, channels);
     const size_t n = peak.size();
     // The gain each sample needs, its minimum over the next kAhead samples (so it is down before the peak), recovering
@@ -129,29 +154,35 @@ double limit(std::span<float> s, uint32_t channels, double gain, double ceiling)
     constexpr size_t kAhead = kMixRate / 200;
     const double release = 1 - std::exp(-1.0 / (0.050 / 3 * kMixRate));
     const auto need = [&](size_t i) { return peak[i] > ceiling ? ceiling / peak[i] : 1.0; };
-    std::deque<size_t> low;  // indices of rising needed gains, the window's minimum first
-    // Before the track the gain already stands where its first samples need it.
-    double state = 1, lowest = 1;
-    for (size_t i = 0; i < std::min(n, kAhead); ++i) state = std::min(state, need(i));
-    std::vector<double> held(kAhead, state);
-    double sum = state * double(kAhead);
-    size_t seen = 0;
-    for (size_t i = 0; i < n; ++i) {
-        for (; seen < n && seen < i + kAhead; ++seen) {
-            while (!low.empty() && need(low.back()) >= need(seen)) low.pop_back();
-            low.push_back(seen);
+    double lowest = 1;
+    std::mutex m;
+    stretches(n, [&](size_t first, size_t end) {
+        const size_t begin = first - std::min(first, kEarly);
+        std::deque<size_t> low;  // indices of rising needed gains, the window's minimum first
+        // Before its first sample the gain already stands where the first samples need it.
+        double state = 1, least = 1;
+        for (size_t i = begin; i < std::min(n, begin + kAhead); ++i) state = std::min(state, need(i));
+        std::vector<double> held(kAhead, state);
+        double sum = state * double(kAhead);
+        size_t seen = begin;
+        for (size_t i = begin; i < end; ++i) {
+            for (; seen < n && seen < i + kAhead; ++seen) {
+                while (!low.empty() && need(low.back()) >= need(seen)) low.pop_back();
+                low.push_back(seen);
+            }
+            while (low.front() < i) low.pop_front();
+            state = std::min(need(low.front()), state + (1 - state) * release);
+            sum += state - held[i % kAhead];
+            held[i % kAhead] = state;
+            const double g = std::min(1.0, sum / double(kAhead));
+            if (g < 1 - 1e-9 && i >= first) {
+                least = std::min(least, g);
+                for (uint32_t c = 0; c < channels; ++c) s[i * channels + c] = float(s[i * channels + c] * g);
+            }
         }
-        while (low.front() < i) low.pop_front();
-        const double m = need(low.front());
-        state = std::min(m, state + (1 - state) * release);
-        sum += state - held[i % kAhead];
-        held[i % kAhead] = state;
-        const double g = std::min(1.0, sum / double(kAhead));
-        if (g < 1 - 1e-9) {
-            lowest = std::min(lowest, g);
-            for (uint32_t c = 0; c < channels; ++c) s[i * channels + c] = float(s[i * channels + c] * g);
-        }
-    }
+        std::lock_guard lock(m);
+        lowest = std::min(lowest, least);
+    });
     return lowest;
 }
 

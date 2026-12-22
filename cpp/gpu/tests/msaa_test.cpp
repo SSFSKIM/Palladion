@@ -236,6 +236,52 @@ TEST_P(Msaa, ARecordingOnAColourOnlyDeviceIsRefusedByName) {
         << r->refusal();
 }
 
+// A growth for a graph the device cannot record is refused at once, charging nothing, waiting for nothing and calling
+// nothing (record names the slot and the fact): where it is short of room, where a wait would be its answer, and where
+// it is short of none.
+TEST_P(Msaa, AGrowthForAGraphOfTheOneClearedFactIsRefusedAtOnce) {
+    const ViewGraph v = viewGraph(GetParam());
+    for (const Fact& f : kFacts) {
+        SCOPED_TRACE(f.name);
+        Device1 dev(GetParam(), without(GetParam(), f));
+        Budget& b = dev.d().frameBudget();
+        const auto refused = [&](Frame& frame) {
+            int called = 0;
+            const uint64_t used = b.used(), reserved = frame.reserved();
+            EXPECT_EQ(frame.grow(v.g, [&](bool, const std::string&) { ++called; }), Grow::Refused);
+            EXPECT_EQ(called, 0) << "a refusal at once calls nothing back";
+            EXPECT_EQ(b.used(), used);
+            EXPECT_EQ(frame.reserved(), reserved);
+        };
+        Reservation small;
+        small.scratch = 256;
+        auto frame = dev.d().admit(b, small).frame;
+        ASSERT_TRUE(frame);
+        ASSERT_GT(frame->shortfall(v.g), 0u);
+        refused(*frame);
+        const uint64_t limit = b.limit();
+        b.setLimit(b.used() + frame->shortfall(v.g));
+        auto filler = dev.d().admit(b, small).frame;  // no room now, though the growth could fit once it is gone
+        ASSERT_TRUE(filler);
+        refused(*frame);
+        filler->release();
+        b.setLimit(limit);
+        auto whole = dev.d().admit(b, dev.d().need(v.g)).frame;
+        ASSERT_TRUE(whole);
+        ASSERT_EQ(whole->shortfall(v.g), 0u);
+        refused(*whole);
+        whole->release(), frame->release();
+        EXPECT_EQ(dev.d().errorCount(), 0u) << "refused to the caller alone";
+    }
+    Device1 all(GetParam(), trace::factsFor(GetParam()));
+    Reservation small;
+    small.scratch = 256;
+    auto frame = all.d().admit(all.d().frameBudget(), small).frame;
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->grow(v.g, {}), Grow::Granted) << "every fact holds";
+    frame->release();
+}
+
 TEST_P(Msaa, AResidentTextureAProductAndASurfaceAreRefusedByNameWhereMade) {
     for (const Fact& f : kFacts) {
         Device1 dev(GetParam(), without(GetParam(), f));
