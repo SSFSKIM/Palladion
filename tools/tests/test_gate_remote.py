@@ -159,3 +159,24 @@ def test_a_run_whose_reader_goes_away_still_ends(remote, tmp_path):
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(p.pid, signal.SIGKILL)
+
+
+def test_a_landings_jobs_say_so_in_the_machines_queue(remote, tmp_path):
+    """`--landing` reaches the node on the machine (a job reads its own slot's entry there), `hold`
+    too, and `queue` reads that machine's."""
+    checkout, home, env, _ = remote
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["r"]\ntimeout = 7\n'
+          "run = 'cp \"$PALLADION_GATE_SLOTS_DIR/queue/running-0\" \"$PALLADION_ARTIFACTS/who\"'\n")
+    for flags, landing in ((), False), (("--landing",), True):
+        r, status, rd = run(checkout, tmp_path, env, "x", *flags)
+        assert status[("x", "r")][0] == "pass", r.stdout + r.stderr
+        who = json.loads((rd / "r/x/artifacts/who").read_text())
+        assert (who["landing"], who["job"], who["limit_min"]) == (landing, "x", 7) and who["run"], who
+        shutil.rmtree(rd)
+    r = run_group([str(checkout / "tools/gate"), "hold", "r", "--landing", "--timeout", "3", "--",
+                   'cat "$PALLADION_GATE_SLOTS_DIR/queue/running-0"'], cwd=checkout, env=env)
+    assert r.returncode == 0 and '"job": "hold", "limit_min": 3.0, "landing": true' in r.stdout, r.stdout + r.stderr
+    assert not (tmp_path / "slots/queue/landing").exists()  # neither left the machine kept for it
+    env["HOME"] = str(home)
+    r = run_group([str(checkout / "tools/gate"), "queue", "r"], cwd=checkout, env=env)
+    assert r.returncode == 0 and r.stdout.startswith("running  nothing"), r.stdout + r.stderr

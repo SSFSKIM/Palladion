@@ -1,0 +1,440 @@
+"""The queue for a shared machine's gate slots, so that nobody reserves clock time on one.
+
+A reservation keeps every other project off a machine for its whole length, whether or not its
+owner is running, and each overrun moves everyone behind it. Here a job holds the machine only
+while it runs, and the next one starts as it ends. Every waiter leaves a ticket beside the slots:
+
+  slots/<i>.lock          the slot itself (flock), as every gate takes it
+  slots/queue/<ticket>    one waiter: its name sorts by place, its content says who and how long
+  slots/queue/running-<i> who holds slot i (what `show` prints)
+  slots/queue/landing     the landing run that is between two of its jobs here (KEEP_S)
+  slots/queue/stretch     since when the other projects' CI has been held off without a break
+
+Places. A landing's jobs come first, then arrival order; nothing that runs is interrupted. A ticket
+is flocked by its waiter from before it can be seen, so one whose process is gone is recognised and
+removed by whoever looks next, and a waiter keeps its place for as long as its process lives on the
+machine: a gate node runs detached there, so neither a dropped link nor a sleeping driver costs it.
+
+A landing between two jobs keeps the machine for KEEP_S, longer than the gaps its driver leaves
+(1 to 29 s over six premerges), so no other job slips in; when it really has nothing to run here
+(its other machine is still working) the next waiter starts.
+
+The other projects. While a line of theirs is in force in the directory of quiet lines, only a
+landing starts (the owner's rulings of 2026-12-08 and 12-21 put landings before their lines; every
+project shares the machine otherwise, 12-22). A line that is only coming holds nobody back: a job's
+limit is far above its usual length, and keeping the machine empty for it is what this replaces.
+Their CI, which yields to our line, gets a turn once it has been held off for `after_min`: the next
+waiter, holding the slot, takes the line down and waits until no CI job runs, at least TURN_LOOK_S
+(their CI looks every 60 s) and at most `max_min`. A landing that arrives ends the turn.
+
+`python3 machine_queue.py run ...` is the same queue for a command outside the gate, another
+project's included: it takes a ticket, keeps a quiet line only while the command runs, and exits
+with its status. It runs under the mini's /usr/bin/python3 (3.9), with gate_announce.py beside it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+POLL_S = 2.0
+KEEP_S = 60  # how long a landing keeps the machine between two of its jobs
+TURN_LOOK_S = 180  # a CI turn with no job seen by then is over: nothing was waiting
+BREAK_S = 180  # a pause this long gave the other projects' CI its chance
+SETTLE_S = 90  # `run --alone`: their CI reads the line every 60 s
+TICKET = re.compile(r"([01])-(\d{15})-(\d+)-[0-9a-f]+")
+DATED = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\dZ)\s+(\d{4}-\d\d-\d\dT\d\d:\d\dZ)\s+\S")
+
+
+def matching(pattern: str) -> list[int]:
+    """Processes on this machine matching `pattern` (pgrep -f): read, never signalled.
+    OSError when the probe itself fails (a bad pattern): an unknown answer is not idle."""
+    r = subprocess.run(["pgrep", "-f", "--", pattern], capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise OSError(f"pgrep -f {pattern!r} failed (exit {r.returncode}): {r.stderr.strip()}")
+    return [int(p) for p in r.stdout.split() if p.isdigit() and int(p) != os.getpid()]
+
+
+def read_json(p: Path) -> dict:
+    """A state file of the queue; {} when it is missing or not one. None of them guards the slot,
+    so a damaged one costs a place or a turn, never two jobs at once."""
+    try:
+        d = json.loads(p.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(p: Path, d: dict) -> None:
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(d))
+    tmp.replace(p)
+
+
+def lines_in_force(announce_file: str, now: float) -> list[str]:
+    """The other writers' quiet lines in force beside `announce_file` (the gate's own), as
+    `<file>: <line>`. Only dated lines: the machine has no standing windows (the owner, 12-21)."""
+    own = Path(os.path.expanduser(announce_file))
+    out = []
+    try:
+        files = sorted(own.parent.iterdir())
+    except OSError:
+        return []
+    for f in files:
+        if f.name == own.name or f.name.startswith(".") or f.name.endswith(".tmp"):
+            continue
+        try:
+            text = f.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for x in text.splitlines():
+            if m := DATED.match(x):
+                try:
+                    a, b = (datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp()
+                            for s in m.groups())
+                except ValueError:
+                    continue
+                if a <= now < b:
+                    out.append(f"{f.name}: {x.strip()}")
+    return out
+
+
+class Who:
+    """What a waiter says of itself: its run, its job, how long the job may take, whether the run is
+    a landing's, and when it first asked (kept when it must queue again)."""
+
+    def __init__(self, run: str, job: str, limit_min: float, landing: bool = False, arrived: float | None = None):
+        self.run, self.job, self.limit_min, self.landing = run, job, limit_min, landing
+        self.arrived = time.time() if arrived is None else arrived
+
+    def said(self) -> dict:
+        return {"run": self.run, "job": self.job, "limit_min": self.limit_min, "landing": self.landing,
+                "arrived": self.arrived, "pid": os.getpid()}
+
+
+class Slot:
+    """A slot held: `close` lets it go, says so, and keeps the machine for a landing's next job."""
+
+    def __init__(self, queue: "Queue", i: int, f, who: Who | None):
+        self.queue, self.i, self.f, self.who = queue, i, f, who
+        self.run_over = False  # set when the run has no more jobs here: nothing is kept for it
+
+    def close(self) -> None:
+        if self.f is None:
+            return
+        try:
+            if self.who is not None:
+                self.queue.left(self)
+        finally:
+            self.f.close()
+            self.f = None
+
+
+class Queue:
+    def __init__(self, slots_dir: Path, slots: int = 1, announce_file: str | None = None,
+                 turn: dict | None = None, now=time.time, sleep=time.sleep, jobs=matching):
+        self.dir, self.slots, self.announce_file, self.turn = slots_dir, max(1, slots), announce_file, turn
+        self.now, self.sleep, self.jobs = now, sleep, jobs
+        self.q = slots_dir / "queue"
+        self.q.mkdir(parents=True, exist_ok=True)
+
+    # ------------------------------------------------------------ tickets
+
+    @contextlib.contextmanager
+    def ticket(self, who: Who):
+        name = f"{0 if who.landing else 1}-{int(who.arrived * 1000):015d}-{os.getpid()}-{secrets.token_hex(4)}"
+        tmp = self.q / f".{name}.tmp"
+        with open(tmp, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)  # before it has its name: a ticket seen unlocked is a dead one
+            f.write(json.dumps(who.said()))
+            f.flush()
+            tmp.rename(self.q / name)
+            try:
+                yield name
+            finally:
+                with contextlib.suppress(FileNotFoundError):
+                    (self.q / name).unlink()
+
+    def waiting(self, own: str = "") -> list[str]:
+        """The live tickets in order. A dead one is removed on the way."""
+        out = []
+        for name in sorted(p.name for p in self.q.iterdir() if TICKET.fullmatch(p.name)):
+            if name != own:
+                try:
+                    with open(self.q / name) as f:
+                        fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                        (self.q / name).unlink()
+                    continue
+                except BlockingIOError:
+                    pass
+                except FileNotFoundError:
+                    continue
+            out.append(name)
+        return out
+
+    # ------------------------------------------------------------ the slot
+
+    def try_slot(self, who: Who | None = None) -> Slot | None:
+        for i in range(self.slots):
+            f = open(self.dir / f"{i}.lock", "w")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                f.close()
+                continue
+            s = Slot(self, i, f, who)
+            if who is not None:
+                write_json(self.q / f"running-{i}", {**who.said(), "since": self.now()})
+            return s
+        return None
+
+    def left(self, s: Slot) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            (self.q / f"running-{s.i}").unlink()
+        if s.who.landing and self.slots == 1 and not s.run_over:
+            write_json(self.q / "landing", {"run": s.who.run, "until": self.now() + KEEP_S})
+        if self.turn:
+            write_json(self.q / "stretch", {**read_json(self.q / "stretch"), "end": self.now()})
+
+    def run_over(self, run: str) -> None:
+        """`run` has no more jobs here: the next waiter need not wait for one."""
+        if read_json(self.q / "landing").get("run") == run:
+            with contextlib.suppress(FileNotFoundError):
+                (self.q / "landing").unlink()
+
+    def blocked(self, who: Who) -> str:
+        """Why the first in line may not start although a slot may be free, else ""."""
+        if who.landing:
+            return ""
+        c = read_json(self.q / "landing")
+        if c.get("run") != who.run and self.now() < float(c.get("until", 0)) <= self.now() + KEEP_S:
+            return f"landing {c['run']} is between two of its jobs here"
+        if self.announce_file and (theirs := lines_in_force(self.announce_file, self.now())):
+            return "another project's quiet line is in force: " + "; ".join(theirs)
+        return ""
+
+    def take(self, who: Who, say) -> Slot:
+        """Wait in line for a slot. `say` hears what it waits for, once per change."""
+        said = ""
+        while True:
+            with self.ticket(who) as own:
+                while True:
+                    line = self.waiting(own)
+                    ahead = line.index(own) if own in line else 0
+                    why = f"{ahead} ahead in the queue" if ahead else self.blocked(who)
+                    if not why:
+                        s = self.try_slot(who)
+                        if s is not None:
+                            break
+                        why = "the machine is busy"
+                    if why != said:
+                        said = why
+                        say(f"waiting: {why}{self.holder()}")
+                    self.sleep(POLL_S)
+            try:
+                if self.ci_turn(who, say):
+                    if said:
+                        say("its turn: starting")
+                    return s
+            except BaseException:
+                s.close()
+                raise
+            s.who = None  # nothing ran: the slot goes back as it was, and the place is kept by `arrived`
+            with contextlib.suppress(FileNotFoundError):
+                (self.q / f"running-{s.i}").unlink()
+            s.close()
+
+    def holder(self) -> str:
+        r = self.running()
+        return "".join(f"; {describe(x)} runs since {clock(x.get('since'))}" for x in r)
+
+    def running(self) -> list[dict]:
+        out = []
+        for i in range(self.slots):
+            r = read_json(self.q / f"running-{i}")
+            if r and alive(r.get("pid")):
+                out.append(r)
+        return out
+
+    # ------------------------------------------------------------ the other projects' CI
+
+    def ci_turn(self, who: Who, say) -> bool:
+        """Holding the slot, before the job starts: give the other projects' CI a turn when it has
+        been held off for `after_min` without a break. False when a landing arrived meanwhile, which
+        goes first."""
+        if not self.turn:
+            return True
+        now, p = self.now(), self.q / "stretch"
+        st = read_json(p)
+        since, end = float(st.get("since", now)), float(st.get("end", 0))
+        if not since <= end <= now or now - end >= BREAK_S:
+            write_json(p, {"since": now, "end": now})
+            return True
+        if who.landing or now - since < 60 * float(self.turn["after_min"]):
+            return True
+        ceiling = 60 * float(self.turn["max_min"])
+        say(f"a turn for the other projects' CI, held off for {(now - since) / 60:.0f} min: up to "
+            f"{ceiling / 60:.0f} min, less when it has nothing to run")
+        if self.announce_file:  # ours or a finished run's, whose next job writes it again: we hold the slot
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.expanduser(self.announce_file))
+        while (gone := self.now() - now) < ceiling:
+            if any(x.startswith("0-") for x in self.waiting()):
+                return False
+            if gone >= TURN_LOOK_S and not self.jobs(self.turn["jobs"]):
+                break
+            self.sleep(POLL_S)
+        write_json(p, {"since": self.now(), "end": self.now()})
+        return True
+
+    # ------------------------------------------------------------ what a person reads
+
+    def show(self) -> str:
+        """What runs, what waits, and the longest each could still wait, by the limits declared."""
+        run, wait = self.running(), [read_json(self.q / n) for n in self.waiting()]
+        out, left = [], 0.0
+        for r in run:
+            rest = max(0.0, float(r["limit_min"]) - (self.now() - float(r["since"])) / 60)
+            left = max(left, rest)
+            out.append(f"running  {describe(r)}, since {clock(r['since'])}")
+        if not run:
+            s = self.try_slot()
+            out.append("running  nothing" if s else "running  a job that says nothing of itself (an older checkout's gate)")
+            if s:
+                s.close()
+        for i, r in enumerate((r for r in wait if r), 1):
+            out.append(f"{i:>7}  {describe(r)}, since {clock(r['arrived'])}, starts within {left:.0f} min of now at the latest")
+            left += float(r["limit_min"])
+        if not wait:
+            out.append("waiting  nobody")
+        c = read_json(self.q / "landing")
+        if self.now() < float(c.get("until", 0)):
+            out.append(f"         landing {c['run']} is between two of its jobs here")
+        if self.announce_file:
+            out += [f"         in force: {x}" for x in lines_in_force(self.announce_file, self.now())]
+        return "\n".join(out)
+
+
+def alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+    except (TypeError, ValueError, ProcessLookupError):
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def clock(t) -> str:
+    return time.strftime("%H:%MZ", time.gmtime(float(t or 0)))
+
+
+def describe(r: dict) -> str:
+    return (f"{r.get('job')} of {'landing ' if r.get('landing') else ''}{r.get('run')} "
+            f"(limit {float(r.get('limit_min') or 0):.0f} min)")
+
+
+# ---------------------------------------------------------------- the command
+
+
+def await_alone(ann, pattern: str, ceiling_s: float, say, sleep=time.sleep, jobs=matching) -> str:
+    """Before a command that must have the machine to itself: let our line settle, then wait for the
+    CI jobs already running. "" once none runs, else why not."""
+    if not ann.published:
+        return "the quiet line could not be written, so the CI would not hold back"
+    sleep(SETTLE_S)
+    t0 = time.monotonic()
+    while jobs(pattern):
+        if time.monotonic() - t0 > ceiling_s:
+            return f"a CI job still runs here after {ceiling_s / 60:.0f} min"
+        sleep(5)
+    return ""
+
+
+def cmd_run(a, q: Queue) -> int:
+    import gate_announce  # beside this file; `show` is also sent alone, as a program on stdin
+    if not gate_announce.REASON.fullmatch(a.name):
+        raise SystemExit("--name is one line of text without '#'")
+    say = lambda s: print(f"queue: {s}", file=sys.stderr, flush=True)  # noqa: E731
+    who = Who(a.name, a.name, a.limit)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the slot and the line go with it
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
+    slot = q.take(who, say)
+    ann = None
+    try:
+        wait = timedelta(minutes=a.alone_wait if a.alone else 0)
+        ann = gate_announce.Announcement(a.announce, (f"lanes={a.lanes} " if a.lanes else "") + a.name, say,
+                                         deadline=gate_announce.utcnow() + timedelta(minutes=a.limit + 5) + wait)
+        ann.start()
+        if a.alone and (why := await_alone(ann, a.ci_jobs, wait.total_seconds(), say)):
+            say(f"{why}; nothing ran")
+            return 75
+        p = subprocess.Popen(a.command, start_new_session=True)
+        try:
+            return p.wait(timeout=60 * a.limit)
+        except subprocess.TimeoutExpired:
+            say(f"over its limit of {a.limit:g} min; ending it")
+            return 124
+        finally:
+            if p.poll() is None:
+                end_group(p)
+    finally:
+        if ann is not None:
+            ann.remove()
+        slot.close()
+
+
+def end_group(p: subprocess.Popen, grace_s: float = 10) -> None:
+    """End the command we started, and what it started in its own session."""
+    for sig, wait in ((signal.SIGTERM, grace_s), (signal.SIGKILL, 5)):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(timeout=wait)
+            return
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="machine_queue.py", description="The queue for this machine's slot")
+    ap.add_argument("--slots-dir", default="~/.local/share/palladion-gate/slots", help=argparse.SUPPRESS)
+    ap.add_argument("--slots", type=int, default=1, help=argparse.SUPPRESS)
+    ap.add_argument("--announce", default="~/.local/state/ci-quiet.d/palladion", help=argparse.SUPPRESS)
+    ap.add_argument("--ci-jobs", default="Runner.Worker|com.apple.Virtualization.VirtualMachine",
+                    help=argparse.SUPPRESS)
+    ap.add_argument("--ci-after", type=float, default=60, help=argparse.SUPPRESS)
+    ap.add_argument("--ci-max", type=float, default=20, help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("show", help="what runs, what waits, and how long at most")
+    r = sub.add_parser("run", help="wait in line, then run a command with the machine's slot")
+    r.add_argument("--name", required=True, help="your session and what this is, in a few words")
+    r.add_argument("--limit", type=float, required=True, metavar="MIN", help="end the command after this long")
+    r.add_argument("--lanes", choices=["host", "vm"], help="hold only this CI lane while it runs (default: both)")
+    r.add_argument("--alone", action="store_true", help="a measured run: first wait for the CI jobs already running")
+    r.add_argument("--alone-wait", type=float, default=45, metavar="MIN", help="how long --alone waits for them")
+    r.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND")
+    a = ap.parse_args(argv)
+    q = Queue(Path(os.path.expanduser(a.slots_dir)), a.slots, a.announce or None,
+              {"after_min": a.ci_after, "max_min": a.ci_max, "jobs": a.ci_jobs})
+    if a.cmd == "show":
+        print(q.show())
+        return 0
+    if a.command[:1] == ["--"]:
+        a.command = a.command[1:]
+    if not a.command:
+        ap.error("run: no command (run --name ... --limit MIN -- <command>)")
+    return cmd_run(a, q)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

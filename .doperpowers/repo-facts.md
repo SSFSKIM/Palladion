@@ -238,14 +238,24 @@ requirements and never relaxes a plan.
     while another project's CI job runs (`foreign_job` in `ci/hosts.toml`), up to
     `foreign_wait_min` (45). Past that it fails and nothing is measured. The wait is shown
     on the console and recorded as `foreign_wait_s` in the node's `status.json`.
-  - A by-hand run on the mini (`tools/on mini …`) waits for no quiet line either. It is not
-    announced, so the other projects' CI may run beside it. On the mini, run anything timed
-    or longer than a few minutes as a gate job, or under
-    `tools/gate hold mac [--timed] [--timeout MIN] -- '<command>'`. That command takes the
+  - Nobody reserves time on the mini (the owner's ruling of 2026-12-22): a job is started when it is
+    ready and waits in the machine's queue (`tools/lib/machine_queue.py`). A landing's jobs go
+    first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order.
+    `tools/gate queue mac` shows what runs, what waits and the longest each could still wait, by
+    the limits declared, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
+    between two of its jobs. Only a landing starts while another project's quiet line is in force,
+    and after 60 minutes of our jobs without a break the other CI gets a turn (`ci_turn` in
+    `ci/hosts.toml`). Every gate machine has the same queue; only the mini has the other CI.
+  - A by-hand run on the mini (`tools/on mini …`) is outside the queue: other runs start beside it.
+    There, run anything timed or longer than a few minutes as a gate job, or under
+    `tools/gate hold mac [--timed] [--timeout MIN] -- '<command>'`. That command queues for the
     mini's slot, writes and removes the run's line, and with `--timed` applies the 90 s and
-    the foreign-job wait. Nobody writes the drop-in by hand. Its log and a `summary.json` are
+    the foreign-job wait. Nobody writes a drop-in by hand. Its log and a `summary.json` are
     kept in this Mac's runs root under the hold's run id, which is dated in UTC like every
     run id.
+  - Another project's session queues with `~/.local/bin/mini-run` on the mini, a copy of
+    `machine_queue.py` and `gate_announce.py` installed from `main`: whoever changes the format of
+    the queue's files installs it again.
   - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
     mini alone.
   - The measurement lock and the mini's one gate slot are unchanged.
