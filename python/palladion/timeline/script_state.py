@@ -697,6 +697,9 @@ class ScriptState:
         writing = set()
         if self.controls and len(acting) > 1:
             writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
+        for leaf in acting:
+            if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
+                self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
         filled = self._filled()
         for unit in units:
             if self._filled() != filled:  # an earlier leaf filled a slot
@@ -836,14 +839,20 @@ class ScriptState:
             read = d.operands
         elif d.kind == _UNKNOWN:
             read = item._handles()
-        writes, stack = set(), reachable(touched)
-        while stack:
-            h = stack.pop()
-            if id(h) not in writes:
-                writes.add(id(h))
-                stack.extend(reachable(given.get(id(h), ())))
-        return _Uses(writes, {id(x) for h in touched for x in _owners_above(h)},
-                     {id(x) for x in _contributors(reachable(read))} - writes)
+        def with_given(handles):
+            out, stack = {}, reachable(handles)
+            while stack:
+                h = stack.pop()
+                if id(h) not in out:
+                    out[id(h)] = h
+                    stack.extend(reachable(given.get(id(h), ())))
+            return out
+
+        if self._occupants is not None:
+            read = [self._occupants.view(h) for h in read]
+        writes = with_given(touched)
+        return _Uses(writes.keys(), {id(x) for h in touched for x in _owners_above(h)},
+                     {id(x) for x in _contributors(with_given(read).values())} - writes.keys())
 
     def _in_order(self, play, leaves: list, order) -> list:
         """`leaves` with each after what it follows in time, in lists of one (edits of one object
@@ -851,6 +860,7 @@ class ScriptState:
         order the script gives which one, why, and a remedy (`_Leaf.tangle`)."""
         if len(leaves) < 2:
             return [[leaf] for leaf in leaves]
+        from palladion.core import timing as T
         from palladion.mobject.membership import reachable
         from palladion.morph.transform import ReplacementTransform
 
@@ -881,18 +891,29 @@ class ScriptState:
                 known[i, j] = got = order.before(a, b)
                 if not got and order.has_words and not order.before(b, a) and by_words().before(a, b):
                     known[i, j] = True
-                    self.word_order.setdefault((id(a), id(b)), (a, b, False))
+                    self.word_order.setdefault((id(a), id(b)), (a, b, None))
             return known[i, j]
 
         def on_one_frame(i, j, *, step=True):
             """Whether `i`, before `j`, can be a step at the frame where `j` starts, or is one (`step`)."""
             a, b = leaves[i].place, leaves[j].place
-            if order.lasts(a) or (step and order.lasts(b)) or order.apart(a, b):
+            if lasts(leaves[i]) or (step and lasts(leaves[j])):
                 return False
-            if order.has_words and by_words().apart(a, b):
-                self.word_order[id(a), id(b)] = a, b, True
+            edge = "start" if leaves[i].clip is a else "end"  # a step inside a group can be at its end
+            if order.apart(a, b, edge):
+                return False
+            if order.has_words and by_words().apart(a, b, edge):
+                self.word_order[id(a), id(b)] = a, b, edge
                 return False
             return True
+
+        def lasts(leaf):
+            if leaf.clip is leaf.place:
+                return order.lasts(leaf.place)
+            return leaf.clip.length[0] == "fixed" and T.to_flicks(leaf.clip.length[1]) >= 2 * order.core.frame
+
+        def standing(h):
+            return h if self._occupants is None else self._occupants.view(h)
 
         chains = _Chains(uses, before)
         after: list[set] = [set() for _ in leaves]  # the leaves each one follows, but for those they follow
@@ -921,8 +942,9 @@ class ScriptState:
                 if beside and ux.both_write(uy):
                     x.tangle = y, "both change one object and nothing says which comes first", ""
                     continue
-                read = next(h for h in (*x.decision.operands, *x.item._handles())
-                            if any(id(m) in uy.writes for m in _contributors(reachable([h]))))
+                given_it = *x.decision.operands, *x.item._handles()
+                read = next((h for h in given_it
+                             if any(id(m) in uy.writes for m in _contributors(reachable([standing(h)])))), given_it[0])
                 if beside:
                     why = f"it is given an object, {read!r}, whose state it reads while the other changes it"
                     x.tangle = y, why, _CONSTANT

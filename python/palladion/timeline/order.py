@@ -146,9 +146,9 @@ class Order:
             return listed
         return self._no_later(a, b) and not self._no_later(b, a)
 
-    def apart(self, a, b) -> bool:
-        """Whether `a` starts at least one frame before `b` does."""
-        return self._from((id(a), "start")).get((id(b), "start"), -1) >= self.core.frame
+    def apart(self, a, b, edge: str = "start") -> bool:
+        """Whether `a`'s start (or its `edge`) is at least one frame before `b` starts."""
+        return self._from((id(a), edge)).get((id(b), "start"), -1) >= self.core.frame
 
     def lasts(self, item) -> bool:
         """Whether `item` is on for a frame or more, however its length is rounded."""

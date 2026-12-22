@@ -23,12 +23,14 @@ from palladion.runner.measure import DaemonMeasure
 from palladion.timeline.tests.pose_matrix import evaluated
 from palladion_materializer.blobstore.local import BlobStore
 
+GROUPS = "group", "outer"
+VOICE = {"provider": "elevenlabs", "model": "eleven_multilingual_v2", "voice": "v"}  # rehearsed: silence, nothing bought
 WORDS = "one two three four five six seven eight nine ten".split()
 
 
 def _edit(r, subjects, replacements, *, instant=True):
-    what = r.choices(["shift", "move", "read", "scale", "turn", "fill", "stroke", "fade", "replace"],
-                     [5, 4, 4, 2, 2, 4, 3, 1, 1 if replacements else 0])[0]
+    what = r.choices(["shift", "move", "read", "beside", "scale", "turn", "fill", "stroke", "fade", "replace"],
+                     [5, 4, 3, 1, 2, 2, 4, 3, 1, 1 if replacements else 0])[0]
     subject = r.choice(subjects)
     out = {"kind": "edit", "subject": subject, "what": what,
            "time": r.choices([0, .01, .04, .2, .37, .7], [0 if instant is False else 3, 1, 1, 5, 2, 2])[0],
@@ -37,7 +39,7 @@ def _edit(r, subjects, replacements, *, instant=True):
         out["point"] = r.choice([(0, .5, 0), (.5, 0, 0), (-.5, .5, 0)])
     elif what == "move":
         out["point"] = r.choice([(0, 1, 0), (1, 0, 0), (-1, -.5, 0)])
-    elif what == "read":
+    elif what in ("read", "beside"):
         others = [x for x in subjects if x != subject]
         out["other"] = r.choice(others)
     elif what in ("fill", "stroke"):
@@ -80,8 +82,9 @@ def program(seed: int, *, every_instant=False) -> dict:
     again once it does not: a scale or a turn, and a placement of a live item of a layout."""
     r = random.Random(seed)
     group = r.choice([None, "group", "flex"])
-    subjects = ["a", "b"] + (["group"] if group else [])
-    doc = {"seed": seed, "fps": r.choice([10, 24, 30]), "live": r.choices([None, "a", "b"], [3, 1, 1])[0],
+    outer = group is not None and r.random() < .3
+    subjects = ["a", "b"] + (["group"] if group else []) + (["outer"] if outer else [])
+    doc = {"seed": seed, "outer": outer, "fps": r.choice([10, 24, 30]), "live": r.choices([None, "a", "b"], [3, 1, 1])[0],
            "group": group, "plays": []}
     replacements = [("a", "new1"), ("new1", "new2")]
     for _ in range(r.randrange(1, 4)):
@@ -98,14 +101,14 @@ def program(seed: int, *, every_instant=False) -> dict:
             if quick and node.get("time"):
                 node["time"] = r.choice([0, 0, .01, .04])
             if not every_instant and (node.get("what") in ("scale", "turn") or (
-                    group == "flex" and node.get("what") in ("move", "read") and node["subject"] == doc["live"])):
+                    group == "flex" and node.get("what") in ("move", "read", "beside") and node["subject"] == doc["live"])):
                 node["time"] = max(node["time"], .2)
     return doc
 
 
-def _make(node, objects, voice, made):
+def _make(node, objects, voice, made, own=True):
     if node["kind"] in ("seq", "par", "lag", "group", "succ"):
-        children = [_make(x, objects, voice, made) for x in node["items"]]
+        children = [_make(x, objects, voice, made, own and node["kind"] in ("seq", "par")) for x in node["items"]]
         if node["kind"] == "seq":
             item = P.Sequential(*children)
         elif node["kind"] == "par":
@@ -137,6 +140,8 @@ def _make(node, objects, voice, made):
                 item = builder.move_to(node["point"])
             elif what == "read":
                 item = builder.move_to(objects[node["other"]])
+            elif what == "beside":
+                item = builder.next_to(objects[node["other"]], P.UP)
             elif what == "scale":
                 item = builder.scale(1.2)
             elif what == "turn":
@@ -154,7 +159,8 @@ def _make(node, objects, voice, made):
         item.at(made[-1].end + (.1 if at == "previous-late" else 0))
     if node.get("until"):
         item.until(voice.cue(node["until"]) + node["until_offset"])
-    made.append(item)
+    if own:  # a member of an animation group has no times to start from
+        made.append(item)
     return item
 
 
@@ -176,7 +182,7 @@ def describe(doc) -> str:
         what = {x: node[x] for x in ("point", "other", "value", "new") if x in node}
         return f"{node.get('subject', '')}.{node.get('what', kind)}[{node['time']}]{''.join(map(str, what.values()))}{more}"
 
-    head = f"seed {doc['seed']} fps {doc['fps']} live {doc['live']} {doc['group']}: "
+    head = f"seed {doc['seed']} fps {doc['fps']} live {doc['live']} {doc['group']}{' in a group' if doc['outer'] else ''}: "
     return head + " ; ".join(", ".join(map(said, play)) for play in doc["plays"])
 
 
@@ -195,7 +201,7 @@ def _reads(objects):
     for name, x in objects.items():
         for read in ("get_center", "corner", "width", "get_fill_opacity", "get_fill_color",
                      "get_stroke_opacity", "get_stroke_color", "get_stroke_width"):
-            if name == "group" and read not in ("get_center", "corner", "width"):
+            if name in GROUPS and read not in ("get_center", "corner", "width"):
                 continue
             key = name, read
             try:
@@ -210,7 +216,7 @@ def _reads(objects):
 
 def _package_value(ev, key, read, frame, members):
     if read in ("get_center", "corner", "width"):
-        if key == "group":
+        if key in GROUPS:
             points = np.vstack([ev.points(x, frame) for x in members])
         else:
             points = ev.points(key, frame)
@@ -231,7 +237,9 @@ def _run(doc, exe, tmp, blobs):
     plain_reads.HOOK[0] = None
     counts, wrong = Counter(), []
     s = P.Scene(fps=doc["fps"])
-    s.rehearse, s.blob_store = True, BlobStore(blobs)
+    (Path(tmp) / ".git").mkdir(exist_ok=True)  # a narrated layout is built by a run, which wants a project
+    (Path(tmp) / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "reads"}))
+    s.rehearse, s.blob_store, s.lock_dir = True, BlobStore(blobs), Path(tmp) / "pose.lock"
     tracker = P.ValueTracker(.25)
     a = P.Rectangle(width=.6, height=.3, key="a").move_to((tracker.value if doc["live"] == "a" else -.7, 0, 0))
     b = P.Rectangle(width=.4, height=.5, key="b").move_to((tracker.value if doc["live"] == "b" else .7, 0, 0))
@@ -240,7 +248,9 @@ def _run(doc, exe, tmp, blobs):
     objects = {"a": a, "b": b}
     if doc["group"]:
         objects["group"] = P.Flex(a, b, gap=.4) if doc["group"] == "flex" else P.VGroup(a, b)
-        s.add(objects["group"], tracker)
+        if doc["outer"]:
+            objects["outer"] = P.Group(objects["group"])
+        s.add(objects["outer" if doc["outer"] else "group"], tracker)
     else:
         s.add(a, b, tracker)
     objects.update(new1=new1, new2=new2)
@@ -249,7 +259,7 @@ def _run(doc, exe, tmp, blobs):
         for i, items in enumerate(doc["plays"]):
             made = []
             encoded = json.dumps(items)
-            voice = s.narrate(f"voice{i}", " ".join(WORDS)) if '"at": "cue"' in encoded or '"until":' in encoded else None
+            voice = s.narrate(f"voice{i}", " ".join(WORDS), **VOICE) if '"at": "cue"' in encoded or '"until":' in encoded else None
             actions = [_make(item, objects, voice, made) for item in items]
             if voice is not None:
                 actions.insert(0, voice)
@@ -259,7 +269,7 @@ def _run(doc, exe, tmp, blobs):
             for name in [name for name in observed if name[0] in replaced]:
                 observed[name] = False
             if doc["group"] == "flex" and not replaced:  # a layout's box is its slots', not its items'
-                observed = {name: got for name, got in observed.items() if name[0] != "group"}
+                observed = {name: got for name, got in observed.items() if name[0] not in GROUPS}
             follow = dict((x["subject"], x["new"]) for play in doc["plays"][:i + 1] for x in _items(play)
                           if x.get("what") == "replace")
             occupant = "a"
@@ -288,7 +298,7 @@ def _run(doc, exe, tmp, blobs):
     for i, (cut, answer) in enumerate(zip(cuts, answers, strict=True)):
         frame = int(solved[cut]["end"])
         for (key, read), got in answer.items():
-            if key != "group" and key not in ev.ids:  # a target no play brought in
+            if key not in GROUPS and key not in ev.ids:  # a target no play brought in
                 continue
             if got is False:
                 continue  # a source now worn by its target, or a changed collection
@@ -314,7 +324,7 @@ def _worker(work):
             try:
                 seen, wrong, error = _run(doc, exe, tmp, Path(tmp) / "blobs")
             except Exception as e:
-                seen, wrong = Counter(unexpected=1), [(type(e).__name__, str(e), traceback.format_exc()[-1500:])]
+                seen, wrong = Counter(unexpected=1), [(type(e).__name__, str(e), traceback.format_exc()[-300:])]
             counts.update(seen)
             if wrong:
                 failures.append((doc, wrong))

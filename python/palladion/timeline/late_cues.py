@@ -89,7 +89,7 @@ def recover(c, original):
             if a not in c.intervals or b not in c.intervals:
                 raise original
             if apart:  # on one frame, the first would read what the second sets
-                c.core.constrain(c.intervals[a].start, c.intervals[b].start, lo=T.Flicks(c.core.frame),
+                c.core.constrain(getattr(c.intervals[a], apart), c.intervals[b].start, lo=T.Flicks(c.core.frame),
                                  label=f"{_written(before)} a frame before {_written(after)}", site=after.site)
             c.core.constrain(c.intervals[a].end, c.intervals[b].start, lo=0,
                              label=f"{_written(before)} before {_written(after)}", site=after.site)
