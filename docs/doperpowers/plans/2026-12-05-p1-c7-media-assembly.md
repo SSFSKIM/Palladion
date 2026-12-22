@@ -93,8 +93,16 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
 
 - [x] (2026-12-22) Grounded against main; `D9` and `D10` agreed with palladion-e4; `D3` agreed with `C8`.
 - [x] (2026-12-22) Independent review of this plan: eight findings, all taken (`D1`, `D4`, `D6`–`D9`, `D11`, `M4`).
-- [ ] (2026-12-22) `M1` built, on branch `c7/master` (pull request #658, on the forty-second landing, #657). On the L4, `master-check` at 623d8b6b3: 8.91 minutes, 32,078 frames at 640x360, every take on its sample, -14.0 LUFS, 156 captions; encode 7.8 s, mix 7.3 s beside it, join 13.2 s, with another build on the machine. Still to run: `mac`.
-- [ ] `M2`
+- [ ] (2026-12-22) `M1` built and reviewed (pull request #658). On the L4, `master-check` holds; still to run: `mac`.
+- [ ] (2026-12-22) `M2` built and reviewed (one review, seven findings, all taken), on branch `c7/chunks`, stacked on #658. On the L4, `chunk-check`, `master-check`, `encode-check` and `examples` hold; still to run: `mac`. Measured on the L4, the 8.91-minute narrated scene (32,078 frames, 640x360, 53 of its 67 chunks repeats of others):
+
+  | | `M1` | `M2`, nothing kept | `M2`, run again |
+  |---|---|---|---|
+  | picture | 6.9 s | 2.4 s | 0.12 s |
+  | join, with the sound's encode at `M1` | 11.5 s | 1.2 s | 1.3 s |
+  | the whole command | 18.7 s | 22 s, 20.5 s of it mixing and encoding the sound | 1.7 s |
+
+  A sheet asked for during a master took 1.5 s. A first run is now as long as its sound: 7 s of mixing and 13 s of encoding, each on one thread. Both can be split over threads by stretches of the track; that comes before `M4`.
 - [ ] `M3`
 - [ ] `M4`
 - [ ] `M5`
