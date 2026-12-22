@@ -1,0 +1,62 @@
+// A wire package through the build job's stages, then the frames a render would ask for first,
+// in the middle and last. Every refusal is a pass, and so is a C++ exception, which the daemon
+// turns into the job's error (job_queue.cpp); what is not: a crash, a sanitizer's report, a hang,
+// memory without bound, and a package the build accepted that its own reader refuses.
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <new>
+#include <vector>
+
+#include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
+
+namespace {
+
+using namespace palladion;
+
+[[noreturn]] void defect(const char* what, const ir::Diagnostics& d) {
+  std::fprintf(stderr, "defect: %s\n", what);
+  for (const ir::Diagnostic& x : d.items()) std::fprintf(stderr, "  %s\n", x.message.c_str());
+  std::abort();
+}
+
+void run(std::span<const std::uint8_t> wire) {
+  ir::Diagnostics d;
+  daemon::jobs::BuildOptions options;
+  options.threads = 1;
+  const std::optional<ir::BuiltPackage> built = daemon::jobs::build_package(wire, d, options);
+  if (!built) {
+    if (!d.has_errors()) defect("a build that failed said nothing", d);
+    return;
+  }
+  ir::Diagnostics reading;
+  const std::optional<ir::Container> c = ir::parse_container(built->file, ir::Verify::Full, reading);
+  if (!c) defect("a package the build made does not parse", reading);
+  const std::optional<eval::SceneEvaluator> e = eval::SceneEvaluator::create(*c, reading);
+  if (!e) return;
+  const std::int64_t n = e->duration();
+  for (const std::int64_t frame : {std::int64_t(0), n / 2, n - 1}) {
+    ir::Diagnostics drawing;
+    if (n > 0 && !e->snapshot(frame, frame == 0 ? 1 : 2, drawing) && !drawing.has_errors())
+      defect("a frame that failed said nothing", drawing);
+  }
+}
+
+}  // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+  // The container is read as mapped: at a 64-byte boundary, and with nothing readable past its end.
+  auto* const wire = static_cast<std::uint8_t*>(std::aligned_alloc(64, (size + 63) / 64 * 64 + 64));
+  std::memcpy(wire, data, size);
+  try {
+    run({wire, size});
+  } catch (const std::exception& e) {
+    if (std::getenv("PLD_FUZZ_SHOW_EXCEPTIONS")) std::fprintf(stderr, "exception: %s\n", e.what());
+  }
+  std::free(wire);
+  return 0;
+}
