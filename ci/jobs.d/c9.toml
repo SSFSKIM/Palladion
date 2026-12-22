@@ -21,10 +21,10 @@ blobs = "ci/blobs/k9.json"
 timeout = 20
 
 [[job]]
-# What needs no GPU: jobs that never return, a crash in a build, damaged files met by a build.
+# Jobs that never return and a crash in a build. No GPU, and no blob: `linux` includes the hosted
+# runner, which gets none.
 name = "portability"
 hosts = ["linux"]
 needs = ["build"]
-run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/reference/portability/portability.py hang damage --no-render --out "$PALLADION_ARTIFACTS/portability"'
-blobs = "ci/blobs/k9.json"
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/reference/portability/portability.py hang --out "$PALLADION_ARTIFACTS/portability"'
 timeout = 20

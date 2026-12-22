@@ -423,7 +423,7 @@ def hang(where: str, work: Path, rng: random.Random, notes: list[str]) -> list[s
 def crash(work: Path, rng: random.Random, notes: list[str]) -> list[str]:
     """The daemon dies during a build: once at a random point, then twice. (During a measure:
     cpp/daemon/core/tests/py/test_daemon.py.)"""
-    script, bad = SCENES["foundation_seams"], []
+    script, bad = SCENES["rig"], []
     with Machine(work, "crash") as m:
         want = m.package(script, work / "a").read_bytes()
         landed = tries = 0
@@ -431,7 +431,7 @@ def crash(work: Path, rng: random.Random, notes: list[str]) -> list[str]:
             tries += 1
             done = m.build(script, work / "b", **hooked("build", "SIGKILL", 1, rng.uniform(0, 0.02)))
             landed += "went away while running job build" in done.stderr
-            if (work / "b" / "scene.pldn").read_bytes() != want:
+            if (work / "b" / "rig.pldn").read_bytes() != want:
                 bad.append("the package built after a crash is not the undisturbed build's")
         notes.append(f"{landed} of {tries} kills landed inside a build")
         if not landed:
