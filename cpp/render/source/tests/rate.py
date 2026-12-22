@@ -235,7 +235,7 @@ class Clocks:
     arm that leaves gaps can be slower than its work; nothing here holds the clocks. Nothing without `nvidia-smi`, or
     with more than one GPU, since nothing says which one renders."""
     COMMAND = ["nvidia-smi", "--query-gpu=index,timestamp,pstate,clocks.sm,clocks.mem,clocks.max.sm,clocks.max.mem,"
-               "power.draw,clocks_throttle_reasons.active",
+               "power.draw,clocks_throttle_reasons.active,clocks.video",
                "--format=csv,noheader,nounits", "-lms", "100"]
 
     def __init__(self, command=None):
@@ -260,13 +260,13 @@ class Clocks:
 
     def over(self, row):
         """The lowest and the median over the measured stream of `row`, a program's result."""
-        inside, gpus, watts, why = [], set(), [], Counter()
+        inside, gpus, watts, why, video = [], set(), [], Counter(), []
         for line in self.lines:
             try:
                 index, stamp, state, *clocks = (field.strip() for field in line.split(","))
                 at = datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S.%f").timestamp() * 1e9 - self.epoch
                 core, memory, most_core, most_memory = map(int, clocks[:4])
-                power, reasons = [*clocks[4:], "", ""][:2]
+                power, reasons, codec = [*clocks[4:], "", "", ""][:3]
             except ValueError:
                 continue  # a cut line, or a field this GPU does not report
             gpus.add(index)
@@ -274,14 +274,17 @@ class Clocks:
                 inside.append((state, core, memory, most_core, most_memory))
                 watts.append(power)
                 why[reasons] += 1
+                video.append(codec)
         if len(gpus) != 1 or not inside:
             return None
         states, core, memory, most_core, most_memory = zip(*inside)
         watts = [float(w) for w in watts if w.replace(".", "", 1).isdigit()]
+        video = [int(v) for v in video if v.isdigit()]  # the encoder's: the power cap lowers it too
         return dict(samples=len(inside), states=dict(Counter(states)), watts=median(watts) if watts else None,
                     slowdown_reasons={k: n for k, n in why.items() if k},  # NVML's bits: 0x4 is the power cap
                     core_mhz=dict(low=min(core), median=median(core), most=max(most_core)),
-                    memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)))
+                    memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)),
+                    video_mhz=dict(low=min(video), median=median(video)) if video else None)
 
 
 def node_ns(row, key="node_ns"):

@@ -126,7 +126,7 @@ class RateTest(unittest.TestCase):
         now, wall = time.monotonic_ns(), time.time()
         stamp = lambda s: datetime.fromtimestamp(wall + s).strftime("%Y/%m/%d %H:%M:%S.%f")[:-3]
         # Idle before and after; one sample in the middle where the card had slowed down.
-        lines = [f"0, {stamp(at)}, {state}, {core}, {memory}, 2040, 6251, 71.50, 0x4"
+        lines = [f"0, {stamp(at)}, {state}, {core}, {memory}, 2040, 6251, 71.50, 0x4, {core * 3 // 4}"
                  for at, state, core, memory in ((-5, "P8", 210, 405), (1, "P0", 2040, 6251), (2, "P2", 1200, 6251),
                                                  (3, "P0", 2040, 6251), (9, "P8", 210, 405))]
         def clocks(lines):
@@ -136,7 +136,7 @@ class RateTest(unittest.TestCase):
         self.assertEqual(clocks(lines + ["0, 2026/12"]),
                          dict(samples=3, states=dict(P0=2, P2=1), watts=71.5, slowdown_reasons={"0x4": 3},
                               core_mhz=dict(low=1200, median=2040, most=2040),
-                              memory_mhz=dict(low=6251, median=6251, most=6251)))
+                              memory_mhz=dict(low=6251, median=6251, most=6251), video_mhz=dict(low=900, median=1530)))
         self.assertIsNone(clocks(lines + [lines[1].replace("0, ", "1, ", 1)]))  # two GPUs: which one renders?
         with rate.Clocks(["/no/such/tool"]) as absent:
             pass
