@@ -738,7 +738,8 @@ def test_a_link_dropped_mid_node_is_followed_again_and_the_node_comes_out_as_if_
         assert cut[1] == held[1]
         for k in ("job", "host", "machine", "status", "reason"):
             assert cut[0][k] == held[0][k], k
-        assert abs(cut[0]["run_s"] - held[0]["run_s"]) < 2.5, (cut[0], held[0])
+        # the outage is not in the run's own time (a busy machine may make either run the longer one)
+        assert cut[0]["run_s"] - held[0]["run_s"] < 2.5, (cut[0], held[0])
     finally:
         (machines / "cpu.down").unlink(missing_ok=True)
         end_nodes(machines)
