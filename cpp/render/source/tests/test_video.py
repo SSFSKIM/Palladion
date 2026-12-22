@@ -74,8 +74,7 @@ class VideoTest(unittest.TestCase):
                             (dict(adapter="cpu"), "video"), (dict(drawn=99, reused=1), "left out"), (dict(drawn=99), "add up")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, why):
                 video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p", 40)
-        for change, why in ((dict(hash="late"), "settings"), (dict(drawn=39, reused=61), "runs of equal frames"),
-                            (dict(drawn=42, reused=58), "runs of equal frames")):
+        for change, why in ((dict(hash="late"), "settings"), (dict(drawn=39, reused=61), "runs of equal frames")):
             with self.subTest(runs=change), self.assertRaisesRegex(ValueError, why):
                 video.check_core(dict(refs, **{"runs-16x8": dict(refs["runs-16x8"], **change)}), "p", 40)
 

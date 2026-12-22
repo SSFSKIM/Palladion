@@ -119,12 +119,14 @@ bool PackageSource::repeats(std::uint32_t pos) {
   evaluate(pos - 1, false);
   std::lock_guard lock(mutex_);
   Evaluation& e = evaluations_[pos];
-  return e.repeats = e.digest && e.digest == evaluations_[pos - 1].digest;
+  // The first answer stands: a later one could differ if evaluating the position before had failed.
+  if (!e.repeats) e.repeats = e.digest && e.digest == evaluations_[pos - 1].digest;
+  return *e.repeats;
 }
 
 std::uint32_t PackageSource::drawn() const {
   std::lock_guard lock(mutex_);
-  return positions() - std::uint32_t(std::ranges::count_if(evaluations_, &Evaluation::repeats));
+  return positions() - std::uint32_t(std::ranges::count(evaluations_, true, &Evaluation::repeats));
 }
 
 std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) const {

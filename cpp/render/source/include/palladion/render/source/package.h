@@ -73,7 +73,7 @@ class PackageSource final : public loop::JobSource {
   struct Evaluation {
     enum class State : std::uint8_t { None, Running, Done } state = State::None;
     bool compared = false;  // with the position before it, whose last frame comes right before its first
-    bool repeats = false;
+    std::optional<bool> repeats;
     std::optional<ir::Hash> digest;  // none if refused
     std::optional<Described> kept;   // made for the next position, until its own call takes it
   };
