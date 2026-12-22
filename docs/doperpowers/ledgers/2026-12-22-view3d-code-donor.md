@@ -79,3 +79,26 @@ changed output settings or ID requests without a new proof. The fixture preselec
 rectangle by inputs and checks that choice again inside the timer; it is not a dynamic cache.
 For NV12 a future consumer would expand to whole 2×2 chroma blocks, repeat odd edges and honor the
 destination's packing and sum order. No NV12, compression, or GPU-surface result is inferred here.
+
+## Software results, 2026-12-22
+
+Source pin 8a9ec579d, run by Palladion-advisor (chat d0905098:1381): release build on palladion-cpu,
+lavapipe with validation. This entry is documentation only; 8a9ec579d remains the pin to run.
+
+| Mutation | Exit | Retry attempts | Observed |
+|---|---|---|---|
+| none | 0 | 3 | `EditDelivery.Software` OK; 371 changed pixels when visible, 0 offscreen |
+| donor | 1 | 3 | `edit witness=donor column=224`, first differing byte 93056 |
+| poison | 1 | 3 | `edit witness=poison column=224`, first differing byte 93056 |
+
+Byte 93056 is pixel (224, 72) at 320 pixels per row, in the column each witness names. So both
+faults were caught by the byte comparison, after a real retry. This settles correctness at
+320×180 on lavapipe only: the 25% and 50% sizes, 4K, the L4 and all timing are still unmeasured.
+
+## Condition for keeping it
+
+A win on 8a9ec579d is not enough. #641 (parallel sorting of long transparent lists) was reported
+in the same message at 191 → 143 ms and 185 → 138 ms for the 4K base frame. That lowers the cost
+a repair can avoid, and may change the patch's cost too. If the repair wins on this pin, repeat the
+comparison with #641 in both arms, and keep the repair only if it wins again. Do not subtract
+#641's saving from this pin's figures instead.
