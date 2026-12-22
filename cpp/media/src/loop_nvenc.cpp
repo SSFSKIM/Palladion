@@ -102,6 +102,9 @@ struct Slot {
     NV_ENC_REGISTERED_PTR registered = nullptr;
     NV_ENC_OUTPUT_PTR bitstream = nullptr;
     NV_ENC_INPUT_PTR mapped = nullptr;  // while a picture of it is with the encoder
+    // Its bitstream or its input did not come back: the encoder may still read it, so nothing writes it again. The
+    // session, which the failure ends, lets go of it.
+    bool lost = false;
 };
 
 class NvencLoopEncoder final : public LoopEncoder {
@@ -161,6 +164,7 @@ public:
         busy_ = used_ = true;
         return {};
     }
+    // `failed`: the encoder itself refused something. What a file or a job did wrong leaves the session as it was.
     void end(bool failed) {
         std::lock_guard l(m_);
         busy_ = false;
@@ -195,11 +199,13 @@ public:
         NV_ENC_LOCK_BITSTREAM b{NV_ENC_LOCK_BITSTREAM_VER};
         b.outputBitstream = s.bitstream;
         std::string why = nv("nvEncLockBitstream", fl_.nvEncLockBitstream(enc_, &b));
-        if (why.empty()) {
-            const auto* p = static_cast<const uint8_t*>(b.bitstreamBufferPtr);
-            out.assign(p, p + b.bitstreamSizeInBytes);
-            why = nv("nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(enc_, s.bitstream));
+        if (!why.empty()) {
+            s.lost = true;
+            return why;
         }
+        const auto* p = static_cast<const uint8_t*>(b.bitstreamBufferPtr);
+        out.assign(p, p + b.bitstreamSizeInBytes);
+        why = nv("nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(enc_, s.bitstream));
         const std::string freed = unmap(s);
         return why.empty() ? freed : why;
     }
@@ -212,7 +218,10 @@ public:
 private:
     std::string unmap(Slot& s) {
         if (!s.mapped) return {};
-        return nv("nvEncUnmapInputResource", fl_.nvEncUnmapInputResource(enc_, std::exchange(s.mapped, nullptr)));
+        std::string why = nv("nvEncUnmapInputResource", fl_.nvEncUnmapInputResource(enc_, s.mapped));
+        if (why.empty()) s.mapped = nullptr;
+        else s.lost = true;
+        return why;
     }
     std::string nv(const char* what, NVENCSTATUS r) const {
         if (r == NV_ENC_SUCCESS) return {};
@@ -342,7 +351,7 @@ private:
 class NvencLoopSink final : public LoopEncoderSink {
 public:
     NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::unique_ptr<ChildProcess> mux)
-        : encoder_(std::move(e)), mux_(std::move(mux)), repeats_([this](const HevcAccessUnit& u) { return write(u); }) {
+        : encoder_(std::move(e)), mux_(std::move(mux)), repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
         stats_.repeatsRefused = encoder_->noRepeats;
         repeats_.beginPart();
         collector_ = std::thread([this] { collect(); });
@@ -351,6 +360,9 @@ public:
 
     std::uint32_t ring() const override { return encoder_->ring(); }
     std::shared_ptr<gpu::Surface> surface(std::uint32_t i) override { return encoder_->slots.at(i).surface; }
+    std::array<std::uint32_t, 2> pictureSize() const override {
+        return {encoder_->format().width, encoder_->format().height};
+    }
     void onRelease(std::function<void(std::uint32_t)> wake) override {
         std::lock_guard l(m_);
         wake_ = std::move(wake);
@@ -396,11 +408,12 @@ public:
                 stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
                 work_.notify_one();
                 if (q.last) return;
-            } else if (failure_.empty()) {
-                failure_ = "position " + std::to_string(first) + ": " + why;
+            } else {
+                encoderFailed_ = true;
+                if (failure_.empty()) failure_ = "position " + std::to_string(first) + ": " + why;
             }
         }
-        release(index);  // the encoder holds nothing of it
+        release(index);  // the encoder holds nothing of it, or the slot is lost
     }
 
     bool drain() override {
@@ -420,9 +433,10 @@ public:
         if (collector_.joinable()) collector_.join();  // everything queued is collected first
         const bool closed = mux_->close();
         std::lock_guard l(m_);
-        if (!closed && failure_.empty()) failure_ = "the muxer did not end cleanly: " + mux_->diagnostics();
+        // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure.
+        if (!closed && next_ && failure_.empty()) failure_ = "the muxer did not end cleanly: " + mux_->diagnostics();
         finished_ = true;
-        encoder_->end(!failure_.empty());
+        encoder_->end(encoderFailed_);
         return uint32_t(stats_.frames);
     }
 
@@ -462,7 +476,7 @@ private:
                 else q.count = 0;
             }
             if (!q.count) {  // the last run's repeats
-                const bool ok = repeats_.endPart();
+                const bool ok = !encoder_->repeats() || repeats_.endPart();
                 std::lock_guard l(m_);
                 if (!ok) fail();
                 break;
@@ -470,20 +484,26 @@ private:
             auto t = Clock::now();
             std::string why = encoder_->collect(encoder_->slots[q.index], bytes);
             const uint64_t waited = since(t);
+            if (!why.empty()) {  // known before the loop hears of the surface
+                std::lock_guard l(m_);
+                encoderFailed_ = true;
+                if (failure_.empty()) failure_ = why;
+            }
             if (q.last) release(q.index);  // the bitstream is back and the input unmapped
             bool write = false;
             {
                 std::lock_guard l(m_);
                 queue_.pop_front();
                 stats_.waitNs += waited;
-                if (!why.empty() && failure_.empty()) failure_ = why;
                 write = failure_.empty();
                 stats_.coded += write;
             }
             freed_.notify_all();
             if (!write) continue;
             t = Clock::now();
-            const bool ok = repeats_.frame(bytes, q.count - 1);
+            // Without repeats the encoder's own bytes, which the writer might refuse.
+            const std::span<const uint8_t> whole = bytes;
+            const bool ok = encoder_->repeats() ? repeats_.frame(bytes, q.count - 1) : putOut({{&whole, 1}, bytes.size()});
             std::lock_guard l(m_);
             stats_.writeNs += since(t);
             if (!ok) fail();
@@ -493,7 +513,7 @@ private:
     }
 
     // The writer's output: the encoder's picture, or a repeat. On the collecting thread, m_ not held.
-    bool write(const HevcAccessUnit& unit) {
+    bool putOut(const HevcAccessUnit& unit) {
         std::vector<uint8_t> bytes;
         bytes.reserve(unit.bytes);
         unit.appendTo(bytes);
@@ -508,8 +528,9 @@ private:
         if (failure_.empty()) failure_ = "the repeat pictures' writer: " + repeats_.error();
     }
 
-    // The surface first, then the ring's wake: an attempt that takes it finds it free.
+    // The surface first, then the ring's wake: an attempt that takes it finds it free. A lost slot stays out of the ring.
     void release(uint32_t index) {
+        if (encoder_->slots[index].lost) return;
         encoder_->slots[index].surface->released();
         std::function<void(std::uint32_t)> wake;
         {
@@ -532,7 +553,7 @@ private:
     bool coded_ = false;           // the committer's own: a picture was submitted
     HevcRepeats repeats_;          // the collecting thread's
     uint64_t released_ = 0;
-    bool finishing_ = false, finished_ = false;
+    bool finishing_ = false, finished_ = false, encoderFailed_ = false;
     std::string failure_;
     LoopEncoderStats stats_;
     std::thread collector_;  // last: it uses all of the above

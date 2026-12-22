@@ -230,7 +230,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 #ifdef PLD_LOOP_ENCODER
   constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
-  require(!std::filesystem::exists(movie), movie.string() + " already exists");
+  for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
   const loop::EngineJob base = prepare(device, format, build, false);
   auto store = std::make_shared<source::test::FixedStore>(device);
   auto workers = std::make_shared<source::SceneWorkers>(scene);

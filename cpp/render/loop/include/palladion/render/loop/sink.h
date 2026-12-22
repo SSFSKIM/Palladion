@@ -35,6 +35,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -83,6 +84,9 @@ class Sink {
   // (2) Whether it takes a run of equal frames as one commit with a count. A sink with a ring always does.
   virtual bool takesCounts() const { return ring() != 0; }
   virtual std::shared_ptr<gpu::Surface> surface(std::uint32_t index) = 0;
+  // (1) The picture its consumer reads in each surface; 0 x 0: not said. A job of another size fails by name before it
+  // renders: a plane's bytes alone don't tell two widths apart whose padded rows are equally long.
+  virtual std::array<std::uint32_t, 2> pictureSize() const { return {0, 0}; }
   // (1, 3) Called, from any thread, once the consumer's release of a surface is proved; short and non-blocking.
   virtual void onRelease(std::function<void(std::uint32_t index)> wake) = 0;
   // (2) One committed position, in order, on the stream's thread. Its return is the I/O done (delivered).
