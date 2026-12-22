@@ -109,7 +109,7 @@ url = "https://archive.mesa3d.org/mesa-25.3.6.tar.xz"
 sha256 = "59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206"
 strip = 1
 patches = [{ path = "deps.d/n2/mesa/llvmpipe-uniform-global-load-mask.patch", sha256 = "39486bc54bd4642455691ff9b5ce607f358969087d51d50544694b077061f2c9" },
-           { path = "deps.d/n2/mesa/llvmpipe-unorm-load-divide.patch", sha256 = "fa1b866df317445295354469cc5039599807c580f2d414a6dd2e96081d2d35f0" }]
+           { path = "deps.d/n2/mesa/llvmpipe-unorm-load-divide.patch", sha256 = "df199b9ce23b47f1dc3257f8d1104fa4d314d2ad0688a64d67a89100a2c2f742" }]
 after = ["vulkan-sdk", "m4", "bison", "flex", "mesa-build-py", "libdrm"]
 native = { llvm-config = "llvm-config-20", python3 = "{dep:mesa-build-py}/bin/python3" }
 args = ["-Dvulkan-drivers=swrast", "-Dgallium-drivers=llvmpipe", "-Dllvm=enabled", "-Dshared-llvm=enabled",

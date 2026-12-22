@@ -16,9 +16,10 @@ patch, and graph-check would fail on lavapipe again.
 
 What changes. Every unsigned normalized width the function takes this way: up to
 24 bits in binary32, of which 4, 5, 6, 10, 11, 12 and 16 also had codes one unit
-off, in texture and image loads and wherever else gallivm turns such a code into a
-float. 0 and 2^n - 1 still load as 0 and 1. Unchanged: wider codes, signed
-normalized and sRGB formats, and every float-to-code conversion.
+off, in texture and image loads. 0 and 2^n - 1 still load as 0 and 1. Unchanged:
+wider codes, signed normalized and sRGB formats, every float-to-code conversion,
+and per-instance vertex attributes of an unsigned normalized format, which
+lp_bld_format_aos.c still multiplies by a rounded reciprocal and no pass here has.
 
 Not reported upstream. Mesa 26.3.2 and 26.3.3 have the same code; the patch
 applies there too (offset -2 lines).
