@@ -112,6 +112,23 @@ from .measure import DaemonMeasure
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
 
+# Seconds a build may run before its daemon is taken for hung and killed, which ends every job on it. A
+# 30-minute film built in 2 minutes on a 16-core host. The daemon itself bounds each typesetting call, the
+# one part known to be able to hang (cpp/daemon/jobs/src/typeset_call.h). $PALLADION_BUILD_LIMIT sets it.
+BUILD_DEADLINE = 1800.0
+
+
+def _build_deadline() -> float:
+    """Checked before the job is sent: a deadline already past would kill a daemon others use."""
+    text = os.environ.get("PALLADION_BUILD_LIMIT")
+    try:
+        seconds = float(text) if text else BUILD_DEADLINE
+    except ValueError:
+        seconds = 0.0
+    if not 0 < seconds <= 1e6:
+        raise DaemonError(f"PALLADION_BUILD_LIMIT is {text!r}: a number of seconds above 0, at most 1e6")
+    return seconds
+
 __all__ = ["run", "Runner", "main_flags", "exit_on_diagnostic", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON",
            "EXIT_UNBOUND"]
 
@@ -386,10 +403,11 @@ class Runner:
         with self._lines:
             self.forward = self.peer = None
 
-    def _job(self, job: str, payload: bytes, resources=(), reply_root: str = "") -> tuple[object, float]:
+    def _job(self, job: str, payload: bytes, resources=(), reply_root: str = "",
+             deadline: float | None = None) -> tuple[object, float]:
         c = self.connect()
         t0 = time.perf_counter()
-        reply = c.call(job, payload, resources)
+        reply = c.call(job, payload, resources, deadline=deadline)
         dt = time.perf_counter() - t0
         _check(reply.payload, reply_root)
         return reply.payload, dt
@@ -411,7 +429,7 @@ class Runner:
         J.BuildRequestAddJobsSchema(b, sid)
         J.BuildRequestAddPackage(b, pkg)
         b.Finish(J.BuildRequestEnd(b))
-        payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply")
+        payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())
         r = J.BuildReply.GetRootAs(payload, 0)
         o = r.Outcome()
         extra = {}
