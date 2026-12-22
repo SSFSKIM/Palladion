@@ -309,8 +309,13 @@ PyObject* binary(State& s, int code, int kind, PyObject* a, PyObject* b) {
 }
 
 bool code_of(PyObject* o, int& out) {
-  const long v = PyLong_AsLong(o);
-  if (v == -1 && PyErr_Occurred()) return false;
+  int overflow = 0;
+  const long v = PyLong_AsLongAndOverflow(o, &overflow);
+  if (v == -1 && !overflow && PyErr_Occurred()) return false;
+  if (overflow || v < 0 || v > 255) {
+    PyErr_SetString(PyExc_ValueError, "an expression's op and type are from 0 to 255 and its index has 64 bits");
+    return false;
+  }
   out = int(v);
   return true;
 }
@@ -367,9 +372,11 @@ PyObject* node_new(PyTypeObject* cls, PyObject* args, PyObject* kw) {
   State& s = state_of(m);
   int code = 0, kind = 0;
   if (!code_of(op_, code) || !code_of(type_, kind)) return nullptr;
-  const double v = value ? PyFloat_AsDouble(value) : 0.0;
-  if (v == -1.0 && PyErr_Occurred()) return nullptr;
-  const long long i = index ? PyLong_AsLongLong(index) : 0;
+  double v = 0;
+  if (value && PyFloat_Check(value) ? !real(value, v) : value && (v = PyFloat_AsDouble(value)) == -1.0 && PyErr_Occurred()) return nullptr;
+  int overflow = 0;
+  const long long i = index ? PyLong_AsLongLongAndOverflow(index, &overflow) : 0;
+  if (overflow) PyErr_SetString(PyExc_ValueError, "an expression's op and type are from 0 to 255 and its index has 64 bits");
   if (i == -1 && PyErr_Occurred()) return nullptr;
   PyObject* operands = of ? PySequence_Tuple(of) : Py_NewRef(s.no_args);
   if (!operands) return nullptr;

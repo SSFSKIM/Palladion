@@ -92,6 +92,13 @@ def test_one_node_for_one_key():
     assert Expr(Op.LoopIndex, Type.F64, owner=a) is k and Expr(Op.LoopIndex, Type.F64, owner=b) is not k
 
 
+def test_a_number_too_large_for_a_node_is_refused():
+    for call in (lambda: Expr(Op.Time + 2**32, Type.F64), lambda: Expr(Op.Time, 2**70), lambda: Expr(-1, 0), lambda: param(2**70)):
+        with pytest.raises(ValueError, match="its index has 64 bits"):
+            call()
+    assert param(-2**63).index == -2**63
+
+
 def test_a_node_is_immutable():
     e = time() + 1
     for change in (lambda: setattr(e, "value", 2.0), lambda: setattr(e, "other", 2), lambda: delattr(e, "args")):
@@ -191,6 +198,7 @@ def test_a_float_that_says_what_it_is():
 
     x = Odd(11.0)
     assert {const(x).value, lift(x).value, (time() + x).args[1].value, (x * time()).args[0].value} == {42.0}
+    assert Expr(Op.Const, Type.F64, (), x).value == 42.0 and Expr(Op.Const, Type.F64, (), 11.0).value == 11.0
     assert const(v=2.0) is const(2.0) is lift(v=2.0)
 
 
@@ -236,6 +244,10 @@ import gc, importlib, os, numpy as np
 from palladion import expr as X
 t, lift, before = X.time(), X.lift, X.Expr
 importlib.reload(X)
+for mix in (lambda: t + X.time(), lambda: X.time() + t, lambda: X.lift(t), lambda: X.Expr(X.Op.Sin, X.Type.F64, (t,))):
+    try: mix()
+    except TypeError: pass
+    else: raise SystemExit('nodes of two classes in one expression')
 assert X.time() is not t and type(X.time()) is X.Expr and X.Expr is not before and type(t) is before
 os.environ['PALLADION_EXPR_NODES'] = 'python'
 importlib.reload(X)

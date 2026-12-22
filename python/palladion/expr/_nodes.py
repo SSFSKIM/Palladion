@@ -83,7 +83,12 @@ class Node:
         # is the owner the emitter tells apart with `is` (a loop leaf's loop); a read's
         # target and a sampled table keep their value equality. An entry lives as long as its node, which holds
         # what its key names: the arguments frozen into a tuple it never gives up.
-        args = tuple(args)
+        args, value = tuple(args), float(value)
+        if not (0 <= op < 256 and 0 <= type_ < 256 and -2**63 <= index < 2**63):
+            raise ValueError("an expression's op and type are from 0 to 255 and its index has 64 bits")
+        for a in args:
+            if not isinstance(a, Expr):
+                raise TypeError(f"an expression's operands are expressions, not {type(a).__name__}")
         who = id(owner) if op in (Op.LoopIndex, Op.LoopState) else owner
         key = (op, type_, tuple(id(a) for a in args), _bits(value), index, who)
         e = _INTERN.get(key)
@@ -92,7 +97,7 @@ class Node:
         e = object.__new__(cls)
         put = object.__setattr__
         put(e, "op", op), put(e, "type", type_), put(e, "args", args)
-        put(e, "value", float(value)), put(e, "index", index), put(e, "owner", owner)
+        put(e, "value", value), put(e, "index", index), put(e, "owner", owner)
         put(e, "has_time", op in (Op.Time, Op.Read) or any(a.has_time for a in args))
         put(e, "has_param", op == Op.Param or any(a.has_param for a in args))
         # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
@@ -159,7 +164,7 @@ def lift(v):
     A 0-d array is lifted as its `.item()`, by these same rules for that Python
     value: a bool, int or float array is the node its number is, and an object
     array holding an Expr is that Expr. What they refuse stays refused."""
-    if isinstance(v, Node):
+    if isinstance(v, Expr):  # of this class: a reload makes another
         return v
     return const(v) if isinstance(v, (float, int)) else slow_lift(v)
 
