@@ -1067,6 +1067,33 @@ TEST(TraceLoop, RefusedAdmissionAsRoomWaitsForEver) {
   EXPECT_FALSE(refusedAdmission(false, true, 0, Mutation::DeviceAdmitAsRoom).ended);
 }
 
+// The device refuses a resident range, or the staging copy of one it granted, beside a range a store outside the loop
+// made: the layer answers Wait for ever, and no attempt holds anything another could give back. The owner's judgement
+// ends the job by name, and no request outlives it.
+TEST(TraceLoop, RefusedRangeEndsByName) {
+  for (const bool staging : {false, true})
+    for (const Mutation m : {Mutation::None, Mutation::DeviceRangeAsResident}) {
+      Rig r;
+      if (m != Mutation::None) r.reopen([m](EngineOptions& o) { o.core.mutation = m; });
+      gpu::Device& device = r.w.td->device();
+      const auto store = device.allocate(device.residentBudget(), 1 << 20, "outside store", {});
+      r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
+                                               std::vector<RangeNeed>{RangeNeed{1, 1 << 20, true, false, 1}});
+      r.w.td->refuseAllocationsAfter(staging ? 1 : 0);
+      r.start(1, 1);
+      const bool ended = r.engine->wait(kJob, m == Mutation::None ? 10s : 1500ms);
+      EXPECT_EQ(ended, m == Mutation::None) << r.failureText();
+      if (!ended) r.engine->cancel(kJob);
+      const Failure end = r.end();
+      if (m != Mutation::None) continue;
+      std::printf("[trace] refused %s: %s\n", staging ? "staging copy" : "range", r.failureText().c_str());
+      EXPECT_EQ(end, Failure::Impossible);
+      EXPECT_NE(r.failureText().find("resident range 1, of 1048576 bytes"), std::string::npos) << r.failureText();
+      ASSERT_TRUE(r.engine->settle(10s));
+      EXPECT_EQ(EngineTestPeer::productTicketsOutstanding(*r.engine), 0u);
+    }
+}
+
 TEST(TraceLoopDeathTest, PoolTaskCannotWait) {
   EXPECT_DEATH({
     class BlockingSource final : public JobSource {
@@ -1149,8 +1176,10 @@ TEST(TraceLoop, ProductNeverEndsThoughSiblingWaits) {
 // last attempt's marks, which name it ("the device refused its last attempt ... nothing it waits on has moved since"),
 // while a retry without it is an arrival, refused afresh by the device. Nothing the device holds comes back, so its
 // ticket is never called: the test calls the waiter itself, spuriously, as the layer may. Cancelled once the text reads.
+// The core is one that does not judge the wait (DeviceRangeAsResident): its judgement would end the job first.
 TEST(TraceLoop, StageRetryPresentsItsLineage) {
   Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/8 << 20));
+  r.reopen([](EngineOptions& o) { o.core.mutation = Mutation::DeviceRangeAsResident; });
   r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
                                            std::vector<RangeNeed>{RangeNeed{1, 1 << 20, true, false, 1}});
   r.w.td->refuseAllocationsAfter(1);

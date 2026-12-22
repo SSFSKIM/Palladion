@@ -3557,6 +3557,171 @@ TEST(DeviceAdmit, LayerSaysNever) {
 TEST(DeviceAdmit, JudgeFirstAsk) {
   expectRed(admitColdAlready(), Mutation::JudgeFirstAsk, "device finality: the position did not have exactly one fresh ask");
 }
+WorldConfig stagedDevice(bool edit);
+WorldConfig evictProduct();
+// A range, or its staging copy, that the device and not the resident budget refuses. It is judged as an admission is: what
+// others hold comes back first, the position asks once more on a cold round, and only then does its job end by name.
+// Nothing can come back: two bytes that are not the loop's, or the range itself, beside its staging copy.
+WorldConfig rangeAlone(bool staging) {
+  WorldConfig w = world(staging ? "range/staging-impossible" : "range/impossible", 8);
+  w.pooled = true;
+  w.deviceLimit = 3;
+  w.foreignBytes = staging ? 0 : 2;
+  w.impossibleAllowed = true;
+  JobPlan j = job(1, 1);
+  j.positions[0].ranges = {RangeNeed{11, 2, staging, false, 1}};
+  w.jobs = {j};
+  return w;
+}
+// A free under way returns what it lacks.
+WorldConfig rangePending(bool staging) {
+  WorldConfig w = rangeAlone(staging);
+  w.name = staging ? "range/staging-return" : "range/return";
+  w.foreignBytes = 0;
+  w.initialPending = staging ? 1 : 2;
+  w.deviceLimit = staging ? 4 : 3;
+  w.impossibleAllowed = false;
+  return w;
+}
+// The position before it leaves its product in the store and its chunks idle.
+WorldConfig rangeBesideProduct() {
+  WorldConfig w = evictProduct();
+  w.name = "range/evict-product";
+  auto& p = w.jobs.front().positions[1];
+  p.frame.bindCharge = 0;
+  p.ranges = {RangeNeed{11, 3}};
+  return w;
+}
+// The master's staged range holds what the edit's range needs, and the edit gate keeps its copy from its commit: only
+// revoking its maker returns it.
+WorldConfig rangeBesideRange() {
+  WorldConfig w = stagedDevice(true);
+  w.name = "range/revoke-unpublished";
+  w.deviceLimit = 5;
+  w.impossibleAllowed = true;  // the master's range and its staging copy do not fit beside the edit's, once published
+  w.jobs[1].positions[0].frame.bindCharge = 0;
+  w.jobs[1].positions[0].ranges = {RangeNeed{12, 2}};
+  return w;
+}
+// The master's frame is admitted, and the edit's gate keeps it from its submission: only revoking it returns its bytes.
+WorldConfig rangeBesideFrame() {
+  WorldConfig w = world("range/revoke-frame", 8);
+  w.pooled = true;
+  w.deviceLimit = 4;
+  w.impossibleAllowed = true;  // the master's frame does not fit beside the edit's range, once that is published
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {RangeNeed{12, 3}};
+  w.jobs = {job(1, 1, 2), e};
+  return w;
+}
+// The master asked for the range the edit needs too, and was refused. The edit is judged on its own ask.
+WorldConfig rangeShared(bool returns, bool staging = false) {
+  WorldConfig w = returns ? rangePending(staging) : rangeAlone(staging);
+  w.name = staging ? "range/shared-staging" : returns ? "range/shared-return" : "range/shared-impossible";
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = w.jobs[0].positions[0].ranges;
+  w.jobs.push_back(e);
+  return w;
+}
+// The edit needs two ranges, each being made by a master's position. The first range's copy waits for credit, which the
+// copy before it holds, when the device calls the second's staging copy: that is not where the edit's walk stands, so it
+// is no turn of the edit's, which would keep the first's maker from committing it.
+WorldConfig rangeSecondWaits() {
+  WorldConfig w = world("range/second-waits", 8);
+  w.core.residentLimit = 16;
+  w.pooled = true;
+  w.deviceLimit = 11;
+  w.initialPending = 4;
+  JobPlan m = job(1, 2);
+  m.positions[0].ranges = {RangeNeed{10, 1, true, false, 4}, RangeNeed{11, 1, true, false, 1}};
+  m.positions[1].ranges = {RangeNeed{12, 3, true, false, 1}};
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {m.positions[0].ranges[1], m.positions[1].ranges[0]};
+  w.jobs = {m, e};
+  return w;
+}
+// The edit takes over the staging of the master's range, and its frame then fits beside nothing.
+WorldConfig rangeTakenOver() {
+  WorldConfig w = rangeShared(true, true);
+  w.name = "range/taken-over";
+  w.jobs[1].positions[0].frame.bytes = 3;
+  w.impossibleAllowed = true;
+  return w;
+}
+// Its job is cancelled at any point of the wait, which nothing calls: the request is detached.
+WorldConfig rangeCancelled() {
+  WorldConfig w = rangeShared(false);
+  w.name = "range/cancelled";
+  w.jobCancels = 1;
+  w.cancelOnly = 1;
+  return w;
+}
+TEST(DeviceRange, Worlds) {
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
+           {rangeAlone(false), {"impossible;"}},
+           {rangeAlone(true), {"impossible;"}},
+           {rangePending(false), {"none;"}},
+           {rangePending(true), {"none;"}},
+           {rangeBesideProduct(), {"none;"}},
+           {rangeBesideRange(), {"impossible;none;", "none;none;"}},
+           {rangeShared(false), {"impossible;impossible;"}},
+           {rangeShared(true), {"none;none;"}},
+           {rangeShared(true, true), {"none;none;"}},
+           {rangeTakenOver(), {"none;impossible;"}},
+           {rangeBesideFrame(), {"impossible;none;", "none;none;"}},
+           {rangeCancelled(), {"cancelled;impossible;", "impossible;impossible;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(w.jobs[0].positions[0].ranges.empty() || !w.jobs[0].positions[0].ranges[0].staged ? r.witness.deviceRangeWaits
+                                                                                               : r.witness.deviceStageWaits,
+              0u) << w.name;
+  }
+}
+TEST(DeviceRange, AsResident) {
+  expectRed(rangeAlone(false), Mutation::DeviceRangeAsResident, "return: stranded Device ticket");
+  expectRed(rangeAlone(true), Mutation::DeviceRangeAsResident, "return: stranded Device ticket");
+}
+TEST(DeviceRange, DetachedWaits) { expectRed(rangeAlone(false), Mutation::DetachedRangeWaits, "progress"); }
+TEST(DeviceRange, MakerKept) { expectRed(rangeShared(false), Mutation::RangeMakerKept, "device finality"); }
+TEST(DeviceRange, BesideFrames) { expectRed(rangeBesideFrame(), Mutation::RangeBesideFrames, "return: stranded Device ticket"); }
+TEST(DeviceRange, TurnWithoutRange) { expectRed(rangeShared(true, true), Mutation::TurnWithoutRange, "progress"); }
+// A walk to where both wait and the edit has come: the second's free is still to end, and so is the copy that holds the credit.
+std::optional<std::vector<Action>> toTheSecondWait(const WorldConfig& w) {
+  const Goal waits = [](const World& x, const Core& core) {
+    return counters(core).creditWaits && x.witness().deviceStageWaits && x.pendingDevice;
+  };
+  return steer(w, [waits](const World& x, const Core& core, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i)
+      switch (acts[i].kind) {
+        case Action::Kind::CoreStep:
+        case Action::Kind::Sched:
+        case Action::Kind::Pool:
+        case Action::Kind::PoolEnd: return i;
+        case Action::Kind::AddJob:
+          if (waits(x, core)) return i;
+          break;
+        default: break;
+      }
+    return acts.size();
+  }, [waits](const World& x, const Core& core) { return waits(x, core) && x.witness().lateJobs && core.current(2, 0, 0); });
+}
+TEST(DeviceRange, SecondWaits) {
+  for (const Mutation m : {Mutation::None, Mutation::LaterRangeTakesTurn}) {
+    if (coverageRun() && m != Mutation::None) continue;
+    WorldConfig w = rangeSecondWaits();
+    w.core.mutation = m;
+    const auto prefix = toTheSecondWait(w);
+    ASSERT_TRUE(prefix) << "the walk did not reach the second range's wait";
+    if (m != Mutation::None) w.name += std::string("/") + name(m);
+    const Result r = m == Mutation::None ? run(longWorld(w), *prefix) : explore(w, *prefix);
+    EXPECT_EQ(r.ok, m == Mutation::None) << r.violation.substr(0, 1400);
+    if (m == Mutation::None) expectClosed(r, true);
+    else EXPECT_TRUE(r.violation.starts_with("progress")) << r.violation.substr(0, 400);
+  }
+}
+TEST(DeviceRange, TurnEndsAtRoom) { expectRed(rangeBesideRange(), Mutation::DeviceTurnEndsAtRoom, "return: non-winner admitted"); }
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
@@ -3894,6 +4059,26 @@ TEST(DeviceRoom, ProductCreation) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_GE(r.witness.productWaits, 2u);
+}
+// The device refuses the edit's product beside the master's admitted frame, which the edit's gate keeps from its submission:
+// only revoking it returns its bytes.
+WorldConfig creationBesideFrame() {
+  WorldConfig w = world("product/revoke-frame", 8);
+  w.pooled = true;
+  w.deviceLimit = 5;
+  w.productBytes = 3;
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs = {job(1, 1, 3), e};
+  return w;
+}
+TEST(DeviceRoom, CreationBesideFrame) {
+  const auto r = run(creationBesideFrame());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.productWaits, 0u);
 }
 // The owner's judgement is a failed job's text, which the digest leaves out: it is judged in the step that fails the job.
 TEST(DeviceRoom, CreationUnreported) {

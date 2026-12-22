@@ -239,6 +239,12 @@ enum class Mutation : std::uint8_t {
   CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
   LoserReturnsEarly,         // a position that lost on the device starts again beside the winner's wait      -> hold
   ParkedReturnsEarly,        // ... one unwound because it held memory behind the winner's refused bind      -> hold
+  DeviceRangeAsResident,     // a range the device refused waits for resident room alone                      -> progress
+  DetachedRangeWaits,        // a detached request leaves its range waiting                                 -> progress
+  RangeMakerKept,            // the winner is judged on another's refused ask for its range                 -> device finality
+  RangeBesideFrames,         // no frame is revoked for a range the device refused                          -> return
+  TurnWithoutRange,          // the winner's turn begins on a range only another attempt may stage           -> progress
+  LaterRangeTakesTurn,       // ... or on a range behind the one its walk stands at                          -> progress
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
   HoldOutlivesWinner,        // a hold stands after its winner ended or was displaced                        -> hold
   HeldClaimKept,             // a held producer keeps its claim, and the winner waits on it                  -> progress
@@ -515,8 +521,8 @@ struct Event {
     DrainAnswer,     // req; flag = something was released
     Finished,        // stream
     Released,        // frame: the release effect ran
-    RangeAnswer,     // req; answer
-    StageAnswer,     // req; answer
+    RangeAnswer,     // req; answer; a Wait's obstacle (Device, or the resident budget)
+    StageAnswer,     // the same
     CopyQueued,      // req; flag = committed (false: nothing to commit); serial = its own submission when the transfer
                      // queue took it at once (0: queued for the next submission)
     Flushed,         // req; serial; copies
@@ -1135,6 +1141,8 @@ class Core {
     AttemptId maker = 0;
     Req req;
     bool waiting = false, roomSeen = false;
+    Obstacle obstacle = Obstacle::None;  // while it waits: the resident budget, or the device
+    bool deviceAsk = false;              // its request out now is the retry of one the device refused, in the winner's turn
     Serial carrier = 0;
     Req debt;
     std::uint64_t countBefore = 0;
@@ -1179,7 +1187,7 @@ class Core {
     std::uint32_t pos = 0;
     std::uint64_t returnsEpoch = 0;
     Req probe;  // Reclaim: only this placement or product refusal can be judged from its answer
-    bool onDevice = false;  // a Device ticket of a creation or an admission: detached when its attempt is dead
+    bool onDevice = false;  // a Device ticket of a creation, an admission or a range: detached when its attempt is dead
     bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
@@ -1308,6 +1316,9 @@ class Core {
   void placementFinal(Attempt& a, const std::string& text);
   Req deviceWait() const;
   const Unit* deviceUnit() const;  // the winner's unit whose placement or admission waits on a Device ticket
+  const Range* deviceRange() const;
+  void endRangeWait(RangeId id, Req req);
+  bool rangeOnDevice(Pending& p, Obstacle obstacle);
   void judgeDevice(Req probe, const DeviceRoom& room);
   bool revokeDeviceHolders(Attempt& winner);
   void served(AttemptId id);
