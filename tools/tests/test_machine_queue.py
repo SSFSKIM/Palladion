@@ -298,7 +298,7 @@ def test_a_measured_command_holds_both_lanes_until_it_starts(tmp_path):
     assert before.endswith("Z maws: load run") and during.endswith("Z lanes=vm maws: load run") and not line.exists(), r
 
 
-@pytest.mark.parametrize("how", ["limit", "signal"])
+@pytest.mark.parametrize("how", ["limit", "signal", "two at once"])
 def test_a_command_over_its_limit_or_stopped_leaves_nothing_behind(tmp_path, how):
     (tmp_path / "d").mkdir()
     pid = tmp_path / "pid"
@@ -311,7 +311,10 @@ def test_a_command_over_its_limit_or_stopped_leaves_nothing_behind(tmp_path, how
         p.send_signal(signal.SIGTERM)
         time.sleep(1)
         p.send_signal(signal.SIGTERM)  # impatient, while the command still ignores the first
-    assert p.wait(timeout=30) == (124 if how == "limit" else 143)
+    if how == "two at once":
+        p.send_signal(signal.SIGTERM)
+        p.send_signal(signal.SIGHUP)
+    assert p.wait(timeout=30) in ({124} if how == "limit" else {143} if how == "signal" else {143, 129})
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text()), 0)
     assert not (tmp_path / "d/palladion").exists() and mq.Queue(tmp_path / "slots").try_slot() is not None

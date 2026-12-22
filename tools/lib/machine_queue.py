@@ -422,8 +422,16 @@ def cmd_run(a, q: Queue) -> int:
         with contextlib.suppress(OSError, ValueError):  # a caller that is gone must not cut the cleanup short
             print(f"queue: {s}", file=sys.stderr, flush=True)
     who = Who(a.name, "a command", a.limit, a.landing)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the slot and the line go with it
-    signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
+    stopped = []
+
+    def stop(n, _):
+        """End through the `finally`s below, so that the command, the line and the slot go in that order.
+        Once: another signal, even one already pending, must not cut that short."""
+        if not stopped:
+            stopped.append(n)
+            sys.exit(128 + n)
+    for n in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(n, stop)
     slot = q.take(who, say)
     slot.run_over = True  # one command: nothing is kept for a next one
     ann = None
@@ -431,19 +439,19 @@ def cmd_run(a, q: Queue) -> int:
         wait = timedelta(minutes=a.alone_wait if a.alone else 0)
         lane = f"lanes={a.lanes} " if a.lanes else ""
 
-        def announce(reason: str):
-            x = gate_announce.Announcement(a.announce, reason, say,
-                                           deadline=gate_announce.utcnow() + timedelta(minutes=a.limit + 5) + wait)
-            x.start()
-            return x
-        ann = announce(("" if a.alone else lane) + a.name)
+        def line(reason: str):  # assigned before it is started: whatever is on disk has its remover
+            return gate_announce.Announcement(a.announce, reason, say,
+                                              deadline=gate_announce.utcnow() + timedelta(minutes=a.limit + 5) + wait)
+        ann = line(("" if a.alone else lane) + a.name)
+        ann.start()
         if a.alone:
             if why := await_alone(ann, a.ci_jobs, wait.total_seconds(), say):
                 say(f"{why}; nothing ran")
                 return 75
             if lane:  # both lanes until none of their jobs runs, or new ones would keep coming; then only the one
-                ann.halt()
-                ann = announce(lane + a.name)
+                ann.remove()  # the CI looks once a minute: the moment without a line is not seen
+                ann = line(lane + a.name)
+                ann.start()
         slot.begin()
         p = subprocess.Popen(a.command, start_new_session=True)
         try:
@@ -452,8 +460,6 @@ def cmd_run(a, q: Queue) -> int:
             say(f"over its limit of {a.limit:g} min; ending it")
             return 124
         finally:
-            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # a second one must not leave it running
-                signal.signal(sig, signal.SIG_IGN)
             end_group(p, say)
     finally:
         if ann is not None:
