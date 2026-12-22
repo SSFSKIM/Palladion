@@ -1,4 +1,4 @@
-// The finished video of a built package (C7): `palladion master`. The daemon encodes the picture;
+// The finished video of a built package, or of a film of them (C7): `palladion master`. The daemon encodes the picture;
 // everything after it is done here, with no device and no Python (cpp/media's assembly).
 #pragma once
 
@@ -12,7 +12,7 @@
 namespace palladion::daemon::cli {
 
 struct MasterOptions {
-  std::filesystem::path package, out;  // absolute; `out` ends in .mp4 (hardware) or .mkv (readback)
+  std::filesystem::path package, out;  // absolute; `package` a built package or a film (film.h); `out` ends in .mp4 (hardware) or .mkv (readback)
   std::filesystem::path blobs;         // the blob store's root
   std::filesystem::path cache_root;    // chunks/ beneath it keeps what is encoded (media/store.h)
   std::string package_hash;            // refused unless the file holds this package; empty: whatever it holds
