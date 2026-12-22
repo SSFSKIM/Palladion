@@ -188,7 +188,8 @@ def main() -> int:
             p = run("master", package, "--size", a.size, "--out", finished, "--json")
             encoder = p.returncode == 0
             if not encoder:
-                hold("no hardware sink on this device" in p.stderr and not finished.exists(),
+                hold(("no hardware sink on this device" in p.stderr or "no hardware encoder on this platform" in p.stderr) and
+                     not finished.exists(),
                      f"{name}: no finished video: {p.stderr.strip().splitlines()[-1][:200]}")
                 continue
             shown = pixels(finished).astype(np.float32)[..., :3] @ np.array([.2126, .7152, .0722], np.float32)
