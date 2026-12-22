@@ -29,3 +29,10 @@ pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::re
 # the composite. Same generated source, default contraction as in the RHI path.
 pld_gpu_shader_library(pld_motion_reference_shaders NAMESPACE palladion::render::regions::reference
   SOURCES "${_gen}/motion.slang")
+
+# Trial: several shutter steps' views in one pass of the fold.
+file(RELATIVE_PATH _group "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/compose_group.slang")
+file(CONFIGURE OUTPUT "${_gen}/motion_group.slang" CONTENT "#include \"views.slang\"\n#include \"${_group}\"\n")
+pld_gpu_shader_library(pld_motion_group_shaders NAMESPACE palladion::render::regions::group NO_CONTRACT
+  SOURCES "${_gen}/motion_group.slang")
+add_dependencies(pld_motion_group_shaders pld_motion_shaders)

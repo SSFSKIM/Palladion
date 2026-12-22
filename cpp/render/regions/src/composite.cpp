@@ -13,6 +13,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/shaders/pld_motion_group_shaders.h"
 #include "palladion/shaders/pld_motion_shaders.h"
 
 namespace palladion::render::regions {
@@ -420,6 +421,153 @@ void register_composite(graph::Registry& r, ViewReads views) {
   i.exec.regional = true;
   require(r.add_implementation(i, &error));
   for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
+}
+
+// ---- Trial: several steps' views in one pass (compose_group.slang).
+namespace {
+struct ViewRef {
+  Address samples, overlay, ow, s, edge;
+  U records, has;
+};
+struct RefPush {
+  Address row, pad;
+  ViewRef view;
+};
+struct GroupPush {
+  Address runs, tables, refs, picture;
+  U width, height, flags, pad;
+};
+static_assert(sizeof(ViewRef) == 48 && sizeof(RefPush) == 64 && sizeof(GroupPush) == 48);
+enum GroupSlot : U { GroupTables, GroupTiles, GroupRefs, GroupRuns };
+constexpr U kViewUses = 4;
+
+// The view and overlay elements that steps [k0, k1) read, each once: a held one is a single element.
+std::pair<U, U> elements(std::size_t inputs, U k0, U k1) {
+  return inputs == 1 ? std::pair{0u, 1u} : std::pair{k0, k1};
+}
+
+Fragment group_plan(U views, std::span<const NodeShape> nodes, const PlanContext& pc) {
+  using enum gpu::Access;
+  const auto& node = nodes.front();
+  const U steps = pc.shutter_steps;
+  if (node.ids || steps % views) throw std::logic_error("the grouped fold trial takes whole groups and no opening IDs");
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"refs"}};
+  if (steps > views) f.slots.push_back({"runs"});
+  auto reads = [&](PassTemplate& pass, U k0, U k1) {
+    const auto [v0, v1] = elements(node.inputs[0].size(), k0, k1);
+    for (U v = v0; v < v1; ++v)
+      for (U component : {0u, 1u, 2u, 4u}) pass.uses.push_back({SlotRef::input(0, v, component), Read, gpu::kStageCompute});
+    const auto [o0, o1] = elements(node.inputs[1].size(), k0, k1);
+    for (U o = o0; o < o1; ++o) pass.uses.push_back({SlotRef::input(1, o), Read, gpu::kStageCompute});
+  };
+  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+  const auto fixed = Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull);
+  PassTemplate refs;
+  refs.name = "refs";
+  refs.cost = Cost{fixed, {}, {}};
+  refs.uses.push_back({SlotRef::own(GroupRefs), Write, gpu::kStageCompute});
+  reads(refs, 0, steps);
+  f.passes.push_back(std::move(refs));
+  for (U k = 0; k < steps; k += views) {
+    PassTemplate pass;
+    pass.name = "compose." + std::to_string(k);
+    const bool last = k + views == steps;
+    pass.uses = {{SlotRef::own(GroupTables), Read, gpu::kStageCompute}, {SlotRef::own(GroupRefs), Read, gpu::kStageCompute}};
+    if (steps > views) pass.uses.push_back({SlotRef::own(GroupRuns), !k ? Write : last ? Read : ReadWrite, gpu::kStageCompute});
+    if (last) pass.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
+    reads(pass, k, k + views);
+    pass.cost = Cost{fixed, {}, {{std::string(kTexels), Cost::Fs::fs((apple ? 900'000ull : 700'000ull) * views * 3 / 2)}}};
+    f.passes.push_back(std::move(pass));
+  }
+  return f;
+}
+
+Sizes group_sizes(const SizeContext& c) {
+  const auto* frame = static_cast<const CompositeFrame*>(c.frame);
+  Fragment one;
+  one.passes.resize(frame ? frame->steps() : 0);
+  Sizes s = sizes({.nodes = c.nodes, .fragment = one, .width = c.width, .height = c.height, .slot_bytes_limit = 0,
+                   .dispatch_limit = c.dispatch_limit, .learned = c.learned, .frame = c.frame});
+  if (!s.error.empty()) return s;
+  if (frame->local()) {
+    s.error = "the grouped fold trial takes whole frames";
+    return s;
+  }
+  s.slots.resize(2);
+  s.slots.push_back(frame->steps() * sizeof(ViewRef));
+  if (c.fragment.slots.size() > GroupRuns) s.slots.push_back(frame->run_bytes());
+  return s;
+}
+
+void group_record(U views, RecordContext& c) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  const auto& node = *c.nodes.front();
+  auto* e = c.open();
+  if (!e) return;
+  auto addr = [&](U use) { return c.uses[use].empty() ? 0 : e->address(c.uses[use][0]); };
+  auto handle = [&](U use) { return c.uses[use].empty() ? 0 : e->handle(c.uses[use][0]); };
+  if (!c.template_index) {
+    const U vn = U(node.inputs[0].size()), on = U(node.inputs[1].size());
+    for (U k = 0; k < f.steps(); ++k) {
+      const U v = 1 + (vn == 1 ? 0 : k) * kViewUses, o = 1 + vn * kViewUses + (on == 1 ? 0 : k);
+      RefPush p{addr(0) + k * sizeof(ViewRef), 0, {}};
+      if (!c.uses[v].empty()) {
+        p.view.ow = handle(v);
+        p.view.s = handle(v + 1);
+        p.view.edge = handle(v + 2);
+        p.view.samples = addr(v + 3);
+        const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[v + 3][0]];
+        p.view.records = U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
+        p.view.has |= HasView;
+      }
+      if (!c.uses[o].empty()) {
+        p.view.overlay = addr(o);
+        p.view.has |= HasOverlay;
+      }
+      e->dispatch(c.pipelines[0], &p, sizeof p, 1);
+    }
+    e->end();
+    return;
+  }
+  const U k = (c.template_index - 1) * views;
+  const bool last = k + views == f.steps(), runs = f.steps() > views;
+  GroupPush p{};
+  p.tables = addr(0);
+  p.refs = addr(1) + k * sizeof(ViewRef);
+  if (runs) p.runs = addr(2);
+  if (last) p.picture = handle(2 + runs);
+  p.width = c.width;
+  p.height = c.height;
+  p.flags = f.view() << kViewShift | f.steps() << kStepShift | (k ? 0u : U(First)) | (last ? U(Last) : 0u);
+  if (!node.inputs[0].empty() && !c.uses[2 + runs + last].empty()) p.flags |= HasView;
+  e->dispatch(c.pipelines[1 + f.single_run()], &p, sizeof p, groups(c.width), groups(c.height));
+  e->end();
+}
+}  // namespace
+
+void register_grouped_composite(graph::Registry& r, U views) {
+  std::string error;
+  const auto* base = r.implementation("engine.composite", "motion.composite");
+  if (!base || (views != 1 && views != 2 && views != 4 && views != 8))
+    throw std::logic_error("register the composite first, then groups of 1, 2, 4 or 8");
+  auto i = *base;
+  i.id = "trial.composite.group" + std::to_string(views);
+  auto module = group::motion_group();
+  const auto n = std::to_string(views);
+  i.exec.modules = {module};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csRefs", i.id + ".refs"},
+                      gpu::ComputePipelineDesc{module, "csGeneral" + n, i.id},
+                      gpu::ComputePipelineDesc{module, "csSingle" + n, i.id + ".single"}};
+  i.exec.plan = [views](std::span<const NodeShape> nodes, const PlanContext& pc) { return group_plan(views, nodes, pc); };
+  i.exec.sizes = group_sizes;
+  i.exec.input_region = {};
+  i.exec.record = [views](RecordContext& c) { group_record(views, c); };
+  i.exec.regional = false;
+  if (!r.add_implementation(i, &error)) throw std::logic_error(error);
+  for (auto cls : i.classes)
+    if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
 }  // namespace palladion::render::regions

@@ -12,6 +12,10 @@ struct Run {
 // One fixed overlay implies no closed prefix and no previous record to compare.
 struct OpenRun { float4 ow; float4 s; };
 
+#ifdef GROUP_FOLD
+#define V v  // compose_group.slang: the view being added
+#else
+#define V g
 struct CompositePush {
     Run* runs;
     float* tables;
@@ -32,6 +36,7 @@ struct CompositePush {
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<CompositePush> g;
+#endif
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, IDS = 4u, LOCAL = 8u;
 static const uint FIRST = 16u, LAST = 32u, EMPTY = 64u, COMPACT = 128u;
@@ -91,12 +96,12 @@ void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
         s = float3(0);
         return;
     }
-    uint edge = g.edge.Load(int3(xy, 0));
+    uint edge = V.edge.Load(int3(xy, 0));
     // Zero is an even pixel. So is an index past the store, which only a pixel its view left unwritten can
     // hold (outside what this fold said it reads): it must not become an address. One compare for both.
-    if (edge - 1u >= g.records) {
-        ow = g.ow.Load(int3(xy, 0));
-        s = g.s.Load(int3(xy, 0)).xyz;
+    if (edge - 1u >= V.records) {
+        ow = V.ow.Load(int3(xy, 0));
+        s = V.s.Load(int3(xy, 0)).xyz;
         return;
     }
     float4 q = float4(1) - ov.b;
@@ -104,7 +109,7 @@ void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     q = total > 0.0 ? q / total : float4(0.25);
     ow = float4(0); s = float3(0);
     for (uint j = 0; j < 4; ++j) {
-        uint4 v = g.samples[(edge - 1u) * 4u + j];
+        uint4 v = V.samples[(edge - 1u) * 4u + j];
         ow += q[j] * float4(unpackHalf2(v.x), unpackHalf2(v.y));
         s += q[j] * float3(unpackHalf2(v.z), unpackHalf2(v.w).x);
     }
@@ -121,6 +126,7 @@ void storeRun<let single : bool>(uint slot, Run run) {
     }
 }
 
+#ifndef GROUP_FOLD
 void compose<let single : bool>(uint3 tid, uint3 gid) {
     bool first = (g.flags & FIRST) != 0u, last = (g.flags & LAST) != 0u;
     bool sparse = (g.flags & LOCAL) != 0u;
@@ -206,3 +212,4 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
 void csSingleRun(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
     compose<true>(tid, gid);
 }
+#endif
