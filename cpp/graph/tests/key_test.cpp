@@ -28,10 +28,32 @@ namespace S = palladion::schema;
 namespace closedform = palladion::reference::closedform;
 using Bytes = std::vector<std::uint8_t>;
 
+// engine.expr_surface as cpp/render/exprnodes declares it, which this library's tests do not link.
+void register_surface_kind(Registry& r) {
+  NodeKind surface;
+  surface.id = kExprSurface;
+  surface.stage = Stage::Data;
+  for (const auto& [name, type, count] : {std::tuple{"kernel", ParamType::Hash, 1}, {"outputs", ParamType::Hash, 1},
+                                          {"u_samples", ParamType::U32, 1}, {"v_samples", ParamType::U32, 1},
+                                          {"domain", ParamType::F32, 4}, {"leaf_count", ParamType::U32, 1},
+                                          {"leaf_steps", ParamType::U32, 1}, {"leaves", ParamType::Hash, 1}}) {
+    ParamDecl p;
+    p.name = name;
+    p.type = type;
+    p.count = std::uint8_t(count);
+    surface.params.push_back(p);
+  }
+  surface.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+  surface.reuse = Reuse::Shared;
+  std::string error;
+  if (!r.add_kind(std::move(surface), &error)) throw std::logic_error(error);
+}
+
 const RegistrySnapshot& registry() {
   static const std::shared_ptr<const RegistrySnapshot> r = [] {
     Registry x;
     register_today_kinds(x);
+    register_surface_kind(x);
     register_test_kinds(x);
     return x.freeze();
   }();
@@ -413,27 +435,6 @@ TEST(TodaysGraph, AnOverlayUnderAMovingCameraKeepsItsHash) {
 
 // Surfaces given as a formula: one node per distinct evaluation, one list element per draw that has a grid.
 TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
-  Registry kinds;
-  register_today_kinds(kinds);
-  NodeKind surface;
-  surface.id = kExprSurface;
-  surface.stage = Stage::Data;
-  for (const auto& [name, type, count] : {std::tuple{"kernel", ParamType::Hash, 1}, {"outputs", ParamType::Hash, 1},
-                                          {"u_samples", ParamType::U32, 1}, {"v_samples", ParamType::U32, 1},
-                                          {"domain", ParamType::F32, 4}, {"leaf_count", ParamType::U32, 1},
-                                          {"leaf_steps", ParamType::U32, 1}, {"leaves", ParamType::Hash, 1}}) {
-    ParamDecl p;
-    p.name = name;
-    p.type = type;
-    p.count = std::uint8_t(count);
-    surface.params.push_back(p);
-  }
-  surface.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
-  surface.reuse = Reuse::Shared;
-  std::string error;
-  ASSERT_TRUE(kinds.add_kind(std::move(surface), &error)) << error;
-  const auto registered = kinds.freeze();
-
   const auto frame = [](float camera) {
     constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     scene::DescriptionBuilder b;
@@ -467,12 +468,7 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     b.overlay_step({});
     return b.finish();
   };
-  const auto graph_of = [&](float camera) {
-    BuildResult r = build_today(*frame(camera), *registered);
-    EXPECT_TRUE(r.graph) << all(r);
-    return r.graph ? std::move(*r.graph) : Graph{};
-  };
-  const Graph a = graph_of(-5), b = graph_of(-6);
+  const Graph a = today(*frame(-5)), b = today(*frame(-6));
   const auto hashes = [](const Graph& g, std::string_view kind) {
     std::vector<ir::Hash> out;
     for (const Node& n : g.nodes())
@@ -493,7 +489,9 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     EXPECT_EQ(list[2].node, list[0].node);
   }
 
-  const BuildResult without = build_today(*frame(-5), registry());
+  Registry none;
+  register_today_kinds(none);
+  const BuildResult without = build_today(*frame(-5), *none.freeze());
   EXPECT_FALSE(without.graph);
   EXPECT_NE(all(without).find(kExprSurface), std::string::npos) << all(without);
 }

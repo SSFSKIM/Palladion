@@ -312,6 +312,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   std::string why;
   ctx.pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
+  graph::LocalResolver resolver(*device, device->derivedBudget());
+  ctx.resolver = &resolver;
   const auto made = graph::instantiate(ctx);
   ASSERT_TRUE(made.instance) << made.error;
   EXPECT_EQ(made.instance->units.front().recycling.views, 8u) << made.instance->units.front().recycling.declined;
