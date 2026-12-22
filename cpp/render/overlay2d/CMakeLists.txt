@@ -79,10 +79,10 @@ set_target_properties(pld-overlay2d-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 # The calibration sitting and its judge (D21: apple_tile's row from measurement): a GPU executable run through
 # cpp/gpu/testkit/run_battery.sh by the n4-2d-sweep and n4-2d-judge jobs (check.sh's sweep and judge harnesses), never a
 # host-default ctest. It links N3's test-only dispatch timing and calibration (graph/check: run_times, measure_point,
-# calibrate_cost, judge_runs) and writes no timing or fit of its own.
+# calibrate_cost, judge_runs; take.h and frame_admit.h, private to its directory) and writes no timing or fit of its own.
 add_executable(pld-overlay2d-sweep tests/sweep_gpu_test.cpp)
 target_compile_options(pld-overlay2d-sweep PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
-target_include_directories(pld-overlay2d-sweep PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_include_directories(pld-overlay2d-sweep PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/cpp/graph/check")
 target_link_libraries(pld-overlay2d-sweep PRIVATE pld_overlay2d pld_overlay2d_control_shaders pld_render_tier0_gpu
   pld_render_tier0_overlay pld_motion_composite pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard pld_perf_pdl
   pld_graph_dispatch_timing pld_graph_calibrate_io)
