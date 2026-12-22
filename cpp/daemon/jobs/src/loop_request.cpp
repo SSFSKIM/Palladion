@@ -54,11 +54,13 @@ std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache
 #endif
 }
 
-// Other programs use the device too, and an edit loads its meshes again in some 20 ms: so an engine that nobody has asked
-// for a minute gives its idle memory back. A thread of its own, which the process's end does not wait for.
+// Other programs use the device too, and after a 4K master the engine and the device keep gigabytes that the next edit has
+// again in some 20 ms. So once nobody has asked for this long, they give it back.
+constexpr std::chrono::milliseconds kIdle = 60s;
+
+// The engine's part. A thread of its own, which the process's end does not wait for.
 void rest(LoopGpu& g) {
-  constexpr auto kIdle = 60s;
-  for (auto next = kIdle + 0ms;;) {
+  for (auto next = kIdle;;) {
     std::this_thread::sleep_for(next);
     next = kIdle;
     const std::unique_lock l(g.requests, std::try_to_lock);
@@ -86,6 +88,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   // Part of a device's name. For the checks: the CPU's driver is taken only when it is asked for ("llvmpipe").
   o.adapter = setting("PALLADION_GPU_ADAPTER");
   o.pipelineCache = pipelines_folder(cache_root);
+  o.reclaimIdleMs = std::uint32_t(kIdle.count());
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;

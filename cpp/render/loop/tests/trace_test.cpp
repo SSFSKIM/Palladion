@@ -2467,8 +2467,8 @@ TEST(TraceLoop, ASteadyShotAllocatesNothingUnderASmallStore) { steadyShotAllocat
 // their frames drawn twice, and a job after those starts as the first one did.
 TEST(TraceLoop, AJobsSizesFollowWhatTheLastJobsNeeded) {
   ShotRig w;
-  const auto frame = [](std::uint32_t, auto...) { return std::string("first"); };
   const auto job = [&](JobId id) {
+    const auto frame = [id](std::uint32_t, auto...) { return "job " + std::to_string(id); };  // no product of another's
     const auto sink = w.add(id, Class::Master, 4, 1, 1, frame, frame);
     w.delivered(id, *sink, 1);
     return w.of(id);
@@ -4451,6 +4451,35 @@ TEST(ResidentStore, LetsGoOfWhatNothingUses) {
   for (int i = 0; i < 20; ++i) r.engine->letGoResidents();
   ASSERT_TRUE(r.engine->wait(3, 30s));
   EXPECT_EQ(r.engine->failure(3), Failure::None) << r.engine->failureText(3);
+}
+
+// A device whose memory is all taken has no room for a sink's surfaces beside an engine that keeps what a job left. Once
+// the engine let go of it, it has, and the next job loads what it needs again.
+TEST(ResidentStore, MakesRoomForASinksSurfacesBetweenJobs) {
+  Reading reading;
+  Rig r(0, 0, 3, 0, {}, false, {}, reading.options());
+  const auto same = [](std::uint32_t) { return std::vector<Made>{{1, 1 << 24}, {2, 1 << 24}}; };
+  const auto run = [&](JobId id) {
+    reading.add(r, id, Class::Master, 8, 4, same);
+    ASSERT_TRUE(r.engine->wait(id, 30s));
+    ASSERT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    ASSERT_TRUE(r.engine->settle(10s));
+  };
+  run(1);
+  gpu::trace::TraceDevice& td = *r.w.td;
+  td.capMemory(td.liveBytes());
+  gpu::PlaneDesc plane;
+  plane.kind = gpu::SlotKind::Bytes;
+  plane.bytes = 1 << 25;
+  EXPECT_FALSE(td.surface({plane}, "a sink's").surface);
+  td.device().reclaim();
+  EXPECT_FALSE(td.surface({plane}, "a sink's").surface) << "the device's own idle memory is not enough";
+  r.engine->letGoIdle();
+  ASSERT_TRUE(r.engine->settle(10s));
+  td.device().reclaim();
+  EXPECT_TRUE(td.surface({plane}, "a sink's").surface);
+  td.capMemory(~0ull);
+  run(2);
 }
 
 // Frames whose sets take turns in a budget that holds one of them, on both routes: every frame reads its own bytes, no
