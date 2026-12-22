@@ -182,9 +182,6 @@ class FadeTransform(ManimAnimation):
             name = "the subject" if laid is None else repr(laid)
             why = (f"{name} has its box where a layout puts it, which the build solves and this run's measure does "
                    "not answer")
-            if isinstance(self, FadeTransformPieces):
-                why += (", and where a measure answers the layout, the pieces would still stretch each item, which a "
-                        "laid-out item takes only as a translation")
         else:  # another reason (the layout's own, with its form): as it was raised
             return e
         return DiagnosticError(NO_GEOMETRY, f"{what}: {why}, so the fade cannot fit one box onto the other; {form}.",

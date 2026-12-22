@@ -537,13 +537,16 @@ def test_the_engine_scales_an_owner_with_a_curved_member_about_manims_centre(pld
     np.testing.assert_allclose(np.concatenate(engine(30)), np.c_[W, np.ones(len(W))] @ V, atol=2e-4)
 
 
-def test_a_layout_items_scale_stays_refused() -> None:
-    a = square()
+def test_a_layout_items_scale_is_about_its_centre_in_its_slots_coordinates() -> None:
+    a = square(at=(1.0, 0.5))
     row = LayoutStub(a)
+    row.scale(2.0, about_point=(0.0, 0.0, 0.0))
     s = _scene(row)
-    s.timeline = a.animate.scale(2.0)
-    with pytest.raises(NotImplementedError, match="an item of a layout container: only a move is available"):
-        s.to_wire()
+    s.timeline = a.animate(rate_func=linear, key="grow").scale(2.0)
+    r = Run(s, [row, a], ["grow"])
+    start = r.points(a, 0)
+    centre = (start.min(axis=0) + start.max(axis=0)) / 2
+    np.testing.assert_allclose(r.points(a, 15), centre + 1.5 * (start - centre), atol=1e-9)
 
 
 # -- the engine --------------------------------------------------------------------------------------

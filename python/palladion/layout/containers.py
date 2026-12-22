@@ -23,7 +23,7 @@ counts the items in the flow; `reorder`, `sort`, `invert` and `shuffle` permute 
 in the flow and leave one out of it at its index among the members, where `in_flow=True`
 finds it again; `add`, `add_to_back` and `insert` put their items in the flow. A named
 limit: while the container holds a member whose members are items one by one (one with no
-node of its own, a `VGroup`, or a path holding parts, which does not own its members),
+node of its own, a `VGroup`),
 `insert`, `reorder`, `sort`, `invert` and `shuffle` are refused, on the base and on
 `.animate`, since an index or an order over the members is not one over the items; so is
 `add`, `add_to_back` or `remove` naming an item held through such a member, since naming it
@@ -37,17 +37,18 @@ centre from the finished layout), on the base and on `.animate` alike.
 
 **One object, one item** (C3 AD11). A collection with no node of its own is a list of
 items; one that is one object (its class sets `ONE_OBJECT`: a table, a matrix, a brace
-label) is laid out as one item. The container makes a grouping owner over it (`_ItemGroup`:
+label) is laid out as one item, and so is a path with its parts (an arrow and its tip). The container makes a grouping owner over it (`_ItemGroup`:
 a plain `Group` node at the identity, named after the object's class and keyed by its key),
 and the build lays that node out as one item over its subtree. The author's view stays the
 object's: `submobjects`, indexing, iteration, `len`, `remove` and the family name the
 object, never the group; `layout(obj, ...)`, a pose naming it, `insert`, `reorder` and
 `sort` count it once, as one item. Its members are the group's: one added to the object
 later is laid out with it, one removed leaves it. What settlement places
-(`_placed_members`) lists the group in the object's place. The object is grouped only when
-it is the container's own member: inside a plain collection given to the container (or a
-path holding parts) it is refused, since an edit of that collection does not pass through
-the container, which could then neither make the group nor let it go; give it to the
+(`_placed_members`) lists the group in the object's place. A shift of the object, once it
+is an item, moves the group: an offset from its slot, as any item's. A collection is
+grouped only when it is the container's own member: inside a plain collection given to the
+container it is refused, since an edit of that collection does not pass through the
+container, which could then neither make the group nor let it go; give it to the
 container itself; an object added later to such a member is refused at that add. A member
 that is also a piece of an object the container holds is refused (a handle has one place).
 An object another container holds is refused, naming it; one another
@@ -106,7 +107,7 @@ from palladion.core import Grid as _CoreGrid
 from palladion.core import Group as _CoreGroup
 from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import held, members_now, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner, take_place_off
@@ -137,6 +138,7 @@ class _ItemGroup(Owner):
     (`_Container._placed_members`) names this in its place."""
 
     RIGID = False
+    LAYS_OUT = True
 
     def __init__(self, obj: Mobject, container: _Container):
         # No settlement here: the container's, which reaches this through `_placed_members`,
@@ -147,6 +149,18 @@ class _ItemGroup(Owner):
         self._submobjects = [obj]
         obj._parents[id(self)] = weakref.ref(self)
         self._parents[id(container)] = weakref.ref(container)
+
+    def _offset_member(self, member, v) -> bool:
+        """The object moved whole, by `v` in the scene: its offset from the slot, which its
+        pieces' own places are not (the slot boxes them wherever they are)."""
+        if not any(member is m for m in self._submobjects):
+            return False
+        v = self._shift_in(v)
+        self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(authored(self.node, "translation")))
+        return True
+
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        return groups if authored(self.node, "translation") == (0.0, 0.0, 0.0) else frame_of(self).map_groups(groups)
 
     def __repr__(self) -> str:
         return f"<item group of {self._submobjects[0]!r}>" if self._submobjects else "<item group>"

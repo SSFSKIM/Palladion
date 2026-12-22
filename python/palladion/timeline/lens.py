@@ -236,7 +236,7 @@ class Lens:
             old = tuple(members_now(base))
             children = old
             if held is not None and (version is None or len(held.edges) > version.edits):
-                if origin.node is not None and held.changed and not _sets_out(origin, item):
+                if origin.node is not None and held.changed and not stands_apart(origin, item):
                     raise NotImplementedError(
                         f"OWNER_REPLACED: {_site(item)} reads a changed owner with its own node. "
                         "Name a VGroup of the replacement target and the remaining members instead.")
@@ -245,9 +245,14 @@ class Lens:
             now = tuple(v for k in children if (v := resolve(k)) is not None)
             if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
                 view = base
-            elif base.node is None or _sets_out(base, item):
+            elif base.node is None or stands_apart(base, item):
                 view = _group(base, now)
                 self._origins[id(view)] = (view, origin)
+            elif getattr(item, "_layout_calls", None):
+                raise NotImplementedError(
+                    f"TRANSFORM_OWNER: {_site(item)} sets the slots of {origin!r} after a Transform of one of its "
+                    "items, whose new shape is drawn where the target stood and has no slot. Play the pose before the "
+                    "Transform, or move the items themselves (`item.animate.shift(...)`).")
             else:
                 raise NotImplementedError(
                     f"TRANSFORM_OWNER: {_site(item)} reaches a changed member of {origin!r} "
@@ -651,13 +656,11 @@ def _can_prepare(item):
         item, "_requires_authored_family", False)
 
 
-def _sets_out(h, item) -> bool:
-    """Whether `item` may act on `h`, a layout container one of whose members a morph
-    replaced, member by member: the container draws nothing of its own, so a fade, a move
-    or a turn of each member is the same picture. A key pose sets the slots of all of them."""
-    from palladion.mobject.owner import LayoutOwner
-
-    return isinstance(h, LayoutOwner) and not getattr(item, "_layout_calls", None)
+def stands_apart(h, item) -> bool:
+    """Whether `item` may act member by member on `h`, a layout container whose items a morph
+    changed: the container draws nothing, so each item faded, moved or turned with the others
+    is the same picture. A key pose sets the slots of the items it was made with."""
+    return getattr(h, "LAYS_OUT", False) and not getattr(item, "_layout_calls", None)
 
 
 def can_project_slots(item):

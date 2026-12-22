@@ -44,6 +44,9 @@ class Owner(Mobject):
     # Set by an owner whose members stay where they were drawn as they come and go (a
     # Manim mobject's points are absolute): it converts them in `_members_moving`.
     KEEPS_MEMBERS_PLACED = False
+    # Set by an owner whose node draws nothing and only says where what it holds stands: a
+    # layout container, and the group it makes over an item of several nodes.
+    LAYS_OUT = False
 
     def __init__(self, node: Node, *members: Mobject):
         super().__init__(node)
@@ -161,6 +164,8 @@ class Owner(Mobject):
 class LayoutOwner(Owner):
     """A layout container: its items are placed at build, each in a slot the layout
     translates it to."""
+
+    LAYS_OUT = True
 
     def _member_groups(self, member: Mobject, groups: list) -> list:
         raise TypeError(f"{member!r} is an item of a layout container, which places it at build: read where it is "

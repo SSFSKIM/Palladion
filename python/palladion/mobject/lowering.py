@@ -204,18 +204,11 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     """The node's translation, angle and scale under the composed map of the view's edits."""
     from .membership import _is_root
 
-    member = node.parent is not None and not _is_root(node.parent)
-    ends = bool(v._ops) and v._ops[0][0] == "ends"
-    if ends and _arc_of(v) is not None:
-        _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)")
     if v._ops and v._ops[0][0] == "ends":  # put_start_and_end_on, set_angle (V5): alone in its chain
-        if member:
-            raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r}, whose node "
-                                      f"is drawn inside another's ({node.parent.type_name}): the ends' similarity in "
-                                      "its owners' coordinates is not available yet; animate the owner, or set the "
-                                      "ends before the timeline")
+        if _arc_of(v) is not None:
+            _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)")
         return _ends_changes(v, node, r_of)
-    if member:  # an owner's, attached or still to be introduced (`member_frame` checks the owners)
+    if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced
         return _member_changes(v, node, r_of)
     return _node_changes(v, node, *_composed(v), r_of)
 
@@ -471,8 +464,22 @@ def _ends_changes(v, node, r_of) -> list[Change]:
     scale of 0) give the identity, not a division by zero."""
     from palladion import expr as X
 
-    _unturned_by_itself(node, "`.animate`", v._real)
-    _, a0, b0, a1, b1, _ = v._ops[0]
+    frame = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=True, call=_baked_call(v))
+    ends = v._ops[0][1:5]
+    if frame is not None:  # inside owners: the similarity of the ends as they stand in its coordinates
+        from .embed import _card_above
+
+        if _owner_ops(v):
+            raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r} in one chain "
+                                      "with an edit of its owner: write the two as animations of their own")
+        if (card := _card_above(node)) is not None:
+            raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r}, drawn on the "
+                                      f"in-world plane of {card.type_name} {card.key or ''}".rstrip() + ": the ends "
+                                      "are not checked to stay on that plane; animate the card, or set the ends "
+                                      "before the timeline")
+        W, frame_t = frame
+        ends = [_solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]) for p in ends]
+    a0, b0, a1, b1 = ends
     chain = v._vs.builder
     dx, dy = add(b0[0], -a0[0]), add(b0[1], -a0[1])
     n = add(dx * dx, dy * dy)

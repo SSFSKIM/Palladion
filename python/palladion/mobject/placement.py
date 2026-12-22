@@ -463,8 +463,13 @@ class Placement:
         if call is None:
             _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
+        from .handle import is_view
         from .typeset import refuse_bent_glyph_edit
 
+        if call is None and not is_view(self):
+            for parent in list(self._parents.values()):
+                if (o := parent()) is not None and o._offset_member(self, total):
+                    return self
         carriers = self._carriers()
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves

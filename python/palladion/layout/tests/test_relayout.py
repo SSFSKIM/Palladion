@@ -870,13 +870,12 @@ def _in_a_vgroup(path):
     return VGroup(path)
 
 
-@pytest.mark.parametrize("wrap", [lambda path: path, _in_a_vgroup], ids=["a path with a part", "in a VGroup"])
 @pytest.mark.parametrize("chain", [lambda row, c: row.remove(c), lambda row, c: row.add(c)], ids=["remove", "add"])
-def test_a_part_of_a_member_that_does_not_own_its_members_is_named_as_one_held_through_it(wrap, chain) -> None:
+def test_a_part_of_a_member_that_does_not_own_its_members_is_named_as_one_held_through_it(chain) -> None:
     """The walk is the membership's own (`family_nodes`): through a collection with no
     node, and through a handle with a node that does not own its members."""
     path, part = _path_with_a_part()
-    member = wrap(path)
+    member = _in_a_vgroup(path)
     row = Flex(member, rect(key="q"), key="row")
     message = r"VMobject 'c' is an item of Flex 'row' through .*one by one"
     with pytest.raises(ValueError, match=message):
@@ -892,9 +891,19 @@ def test_a_part_of_a_member_that_does_not_own_its_members_is_named_as_one_held_t
 
 def test_an_index_is_refused_while_a_member_does_not_own_its_members() -> None:
     path, part = _path_with_a_part()
-    row = Flex(path, rect(key="q"), key="row")
-    with pytest.raises(ValueError, match=r"VMobject key='p'.*does not own its members.*not one over the items"):
+    row = Flex(_in_a_vgroup(path), rect(key="q"), key="row")
+    with pytest.raises(ValueError, match=r"VGroup.*one by one|not one over the items"):
         row.invert()
+
+
+def test_a_path_with_its_parts_is_one_item_an_index_counts_once() -> None:
+    path, part = _path_with_a_part()
+    q = rect(key="q")
+    row = Flex(path, q, key="row")
+    row.invert()
+    assert row.submobjects == [q, path]
+    assert [c.type_name for c in row.node.children] == [q.node.type_name, "VMobject"]
+    assert row.node.children[1].children == [path.node, part.node]
 
 
 def test_a_value_changed_after_the_hand_over_is_not_read_again() -> None:
@@ -988,12 +997,13 @@ def test_a_box_read_of_an_item_the_chain_adopts_after_the_containers_move_is_ref
                                            (lambda row, p: row.insert(0, p), False),
                                            (lambda row, p: row.add_to_back(p), False)],
                          ids=["add", "remove", "insert", "add_to_back"])
-def test_a_pose_refuses_to_join_or_remove_a_member_that_does_not_own_its_members(chain, member) -> None:
-    """Its parts are items one by one, so a pose naming the member would move only it
-    (the part would hold its room before the join, or stay in the flow after the
-    removal). Refused where the call is written, before anything is attached."""
+def test_a_pose_joins_or_removes_a_path_with_its_parts_as_one_item(chain, member) -> None:
     path, part = _path_with_a_part()
     row = Flex(rect(key="a"), *([path] if member else []), key="row")
-    with pytest.raises(ValueError, match=r"VMobject key='p'.*does not own its members.*nested Flex or Grid"):
-        chain(row.animate, path)
-    assert path.node.layout_item is None and part.node.layout_item is None
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = chain(row.animate, path)
+    (pose,) = Package(s.to_wire()).poses()
+    assert path.node.parent is part.node.parent and path.node.parent.type_name == "VMobject"
+    assert path.node.parent.parent is row.node and path.node.layout_item is None and part.node.layout_item is None
+    assert [m["in_flow"] for m in pose.sets.values() if "in_flow" in m] == [not member]

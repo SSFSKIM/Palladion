@@ -570,13 +570,13 @@ def _projects(item, root, path, held, at_start):
     their placement. A drawn ancestor would need a new physical hierarchy.
     A removal must see the same occupants throughout the action.
     """
-    from .lens import _sets_out, can_project_slots
+    from .lens import can_project_slots, stands_apart
 
     if not item.__dict__.get("_deferred") or not can_project_slots(item):
         return False
     if not held.edges or any(e.index is None for e in held.edges):
         return False
-    return all(h.node is None or _sets_out(h, item) for h in _path(root, path, at_start))
+    return all(h.node is None or stands_apart(h, item) for h in _path(root, path, at_start))
 
 
 def _unfollowed(owner) -> OwnerRefused:
@@ -862,9 +862,20 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
     on_path = [h for h in _path(root, path, held_of) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
     msg = (f"{_lead(item, root, role, path, owner)}, whose members a replacement changed before it starts"
-           f"{_taken(held)}.")
+           f"{_taken(held)}." + _remedy(item, owner))
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
+
+
+def _remedy(item, owner) -> str:
+    """What to write where `owner` is a layout container, whose slots are its own items'."""
+    if not getattr(owner, "LAYS_OUT", False):
+        return ""
+    if getattr(item, "_layout_calls", None):
+        return (" A key pose sets the slots of the container's own items, and what replaced one has no slot: play the "
+                "pose before the replacement, or move the items themselves (`item.animate.shift(...)`).")
+    return (f" Name what stands there now: `{_cls(item)}(P.VGroup(target, *others))`, the replacement's target and the "
+            "container's other items.")
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:

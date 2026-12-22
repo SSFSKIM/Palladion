@@ -290,9 +290,8 @@ def test_an_object_inside_a_plain_collection_is_refused_naming_the_way_in() -> N
         group.add(table("t2"))  # the group is held live: its edit settles the row
     assert len(row.node.children) == 1
     path = rect()
-    path.add(table("t3"))
-    with pytest.raises(TypeError, match="one item only when it is given to the container"):
-        Grid(path, columns=2)
+    path.add(table("t3"))  # a path with its parts is one item itself, whatever they are
+    assert len(Grid(path, columns=2).node.children) == 1
 
 
 def test_deeply_nested_plain_groups_still_give_their_members() -> None:

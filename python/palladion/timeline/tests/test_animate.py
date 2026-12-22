@@ -536,16 +536,6 @@ def test_a_move_inside_a_container_collapsed_by_a_clip_is_refused_naming_it() ->
         s.to_wire()
 
 
-def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:
-    a = square()
-    row = LayoutStub(a)
-    s = TL.Scene(fps=30)
-    s.add(row)
-    with pytest.raises((NotImplementedError, TypeError), match="layout"):
-        s.timeline = a.animate.scale(2.0)
-        s.to_wire()
-
-
 def test_a_move_of_a_part_inside_another_owner_is_converted() -> None:
     a = square()
     w = M.InWorld(a)
