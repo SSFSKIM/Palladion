@@ -12,6 +12,8 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.layout.areas import Area
 from palladion.mobject import MeasureProvider, using_measure_provider
 from palladion.timeline import Scene
@@ -28,7 +30,10 @@ class Letters(MeasureProvider):
 
 
 @pytest.fixture(autouse=True)
-def letters():
+def letters(request):
+    if "release" in request.fixturenames:  # measured as it is built
+        yield
+        return
     with using_measure_provider(Letters()):
         yield
 
@@ -200,7 +205,7 @@ def test_labels_added_later_are_refused_and_the_constructor_named(later) -> None
     (dict(within=AREA, numbers=[1, 2]), "numbers=True"),
     (dict(within=AREA, x_range=(1, 0)), "low below high"),
     (dict(within=AREA, x_range=(0, 1, 0)), "step above 0"),
-    (dict(within=Area(0, 0, 1, 4, "slit"), numbers=True), r"area 'slit' is 1.00 wide, .* need \d\.\d\d"),
+    (dict(within=Area(0, 0, 1, 4, "slit"), numbers=True), r"area 'slit' is 1.00 wide, .* needs \d\.\d\d"),
     (dict(within=Area(0, 0, 4, 1), numbers=True, names=("a", "b")), "is 1.00 high"),
     (dict(within=AREA, names=(None, "a name " * 9)), "name of the y axis is .* wide"),
     (dict(within=AREA, x_axis_config={"rotation": 1}), "x_axis_config"),
@@ -219,20 +224,34 @@ def test_a_polar_plane_refuses_and_a_number_plane_fits() -> None:
         clear(plane)
 
 
-def test_a_plot_ends_with_the_range_and_a_live_view_agrees(pld_ir_build) -> None:
+def test_in_the_built_package_marks_and_plots_follow_and_labels_stay_inside(release, pld_ir, tmp_path) -> None:
+    """Measured by the build's typesetting: the corners of every label, a mark by `c2p` and
+    one by the live view, before and after the plot moves."""
+    from palladion.animation.tests.test_transform_owned_build import _run
+
     ax = P.Axes((0, 2), (0, 4), within=AREA, names=("t", "s"), numbers=True, key="ax")
     g = ax.plot(lambda t: t * t, key="g")
     np.testing.assert_allclose(g.get_end(), ax.c2p(2, 4), atol=1e-9)
+    inside(ax, AREA)
+    clear(ax)
+    count, want = len(labels(ax)), {f: (ax.c2p(v, v * v), dx) for f, v, dx in ((0, 1, 0), (15, 2, 0), (31, 2, 1))}
     t = P.ValueTracker(1., key="t")
-    s = Scene()
-    dots = [P.Dot(key="dot").move_to(ax.c2p(t.value, t.value**2)),
-            P.Dot(key="live").move_to(ax.live.i2gp(t.value, g.live))]
-    s.add(t, ax, g, *dots)
-    s.play(P.VGroup(ax, g).animate(run_time=1).shift(P.RIGHT))
-    s.play(t.animate(run_time=1).set_value(2.))
-    assert pld_ir_build(s).returncode == 0
-    nodes = {n["key"]: n for n in pld_ir_build.evaluate_json(0)["nodes"] if n.get("key")}
-    assert {"dot", "live"} <= set(nodes)
+    plot = P.VGroup(ax, g)
+    s = Scene(fps=30)
+    s.add(t, plot, P.Dot(key="still").move_to(ax.c2p(t.value, t.value**2)),
+          P.Dot(key="live").move_to(ax.live.i2gp(t.value, g.live)),
+          *(P.Dot(key=f"corner{i}{k}").move_to(m.live.get_corner(d)) for i, m in enumerate(labels(ax))
+            for k, d in enumerate((P.DL, P.UR))))
+    s.play(t.animate(run_time=.5).set_value(2.))
+    s.play(plot.animate(run_time=.5).shift(P.RIGHT))
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    for frame, (at, dx) in want.items():
+        np.testing.assert_allclose(ev.points("still", frame).mean(0)[:2], at[:2], atol=1e-5)
+        np.testing.assert_allclose(ev.points("live", frame).mean(0)[:2], (at + dx * P.RIGHT)[:2], atol=1e-5)
+        for i in range(count):
+            (x0, y0), (x1, y1) = (ev.points(f"corner{i}{k}", frame).mean(0)[:2] - (dx, 0) for k in (0, 1))
+            assert AREA.x0 - 1e-5 <= x0 < x1 <= AREA.x1 + 1e-5 and AREA.y0 - 1e-5 <= y0 < y1 <= AREA.y1 + 1e-5
 
 
 @pytest.mark.parametrize("tip", [False, True])

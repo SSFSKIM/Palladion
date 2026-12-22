@@ -253,9 +253,9 @@ class Axes(Owner, CoordinateSystem):
                     within=page.area("plot"), names=("year", "grams"), numbers=True)
 
     - `within=area` makes the axes as large as the area holds with their tips, ticks,
-      numbers and names, in place of `x_length` and `y_length`. The ranges then end where
-      their numbers do, and the line runs on past them to carry the tip. What needs room is
-      asked for here: such axes refuse `add_coordinates` and `get_axis_labels`.
+      numbers and names, in place of `x_length` and `y_length`. The lines run on a little
+      past the ranges to carry the tips, so the last number shows. What needs room is asked
+      for here: such axes refuse `add_coordinates` and `get_axis_labels`.
     - `names=("year", "grams")` names the axes: words, a string with a `$` for TeX, an
       object, or None. The names are members, `ax.x_name` and `ax.y_name`.
     - `numbers=True` numbers both axes; `numbers=(xs, ys)` says it for each: True, False,
@@ -263,9 +263,9 @@ class Axes(Owner, CoordinateSystem):
       `ax.x_axis.numbers` (labels by value: `ax.x_axis.labels`). `axis_config` still
       styles them (`font_size`, `decimal_number_config`, `label_direction`).
 
-    With `within=` or `numbers=`, a range of two numbers, or `data_range`'s, has its step chosen: round, and
-    with numbers that keep apart at the size they are drawn. A step given as a third number
-    is kept, and refused where it makes numbers touch each other or a name.
+    With `within=` or `numbers=`, a range of two numbers, or `data_range`'s, has its step
+    chosen: round, and with numbers that keep apart at the size they are drawn. A step given
+    as a third number is kept, and refused where it makes numbers touch each other or a name.
 
     `ax.c2p(x, y)` is the one map from the data to the frame, for numbers and for values
     that move, in any expression: `(1 - u) * ax.c2p(t, f) + u * line.n2p(f)` flies a mark
@@ -298,7 +298,7 @@ class Axes(Owner, CoordinateSystem):
             config["exclude_origin_tick"] = (config.get("scaling") is None
                                              or isinstance(config.get("scaling"), LinearBase))
         if within is not None or names is not None or numbers is not None:
-            fit = self._fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
+            fit = self._settle_fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
         self.x_axis = self._create_axis(self.x_range, self.x_axis_config, self.x_length, "x_axis")
         self.y_axis = self._create_axis(self.y_range, self.y_axis_config, self.y_length, "y_axis")
         self.axes = VGroup(self.x_axis, self.y_axis)
@@ -308,7 +308,7 @@ class Axes(Owner, CoordinateSystem):
         if fit is not None:
             self._finish_fit(fit, within is not None)
 
-    def _fit(self, within, names, numbers_, ranges, configs) -> _fit.AxesFit:
+    def _settle_fit(self, within, names, numbers_, ranges, configs) -> _fit.AxesFit:
         """Has the fit (`_fit.py`) settle the ranges, lengths and labels, and gives them to
         the parts about to be made."""
         given = [r is not None and r is not default for r, default in zip(ranges, (_X_RANGE, _Y_RANGE))]

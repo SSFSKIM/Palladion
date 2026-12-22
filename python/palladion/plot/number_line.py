@@ -324,7 +324,7 @@ class NumberLine(Line):
         listed = config["numbers_to_include"]
         return _fit.LineFit(says, [_fit.Plan(
             says, "x_range", int(up), x_range, config, bool(config["include_numbers"]) if listed is None else list(listed),
-            exclude=exclude, choose=_fit.chooses(x_range))], area)
+            exclude=exclude, choose=_fit.chooses(x_range), smaller="font_size=...")], area)
 
     def _add_planned(self, plan) -> None:
         """Adds the numbers a fit made and measured, as `self.numbers` (or `self.labels`)."""

@@ -32,7 +32,7 @@ from .scale import LinearBase
 
 TOUCH = 0.08            # labels nearer than this read as one
 ROOM = (0.45, 0.2)      # what an axis that chooses its step leaves between numbers, across and up
-SPACING = (0.7, 0.5)     # and the least distance between its ticks
+SPACING = (0.7, 0.5)    # and the least distance between its ticks
 TIP_GAP = 0.12          # the line that shows between the end of the range and the tip
 NAME_GAP = 0.15         # between a name and what it stands beside
 WORDS = 0.7             # the font size of words beside numbers of size 1 (they look alike)
@@ -166,8 +166,9 @@ class Plan:
     not fitted has its `length`, and its tip covers the end of its range, as Manim's does."""
 
     def __init__(self, says: str, name: str, dim: int, terms, config: dict, numbers=False, *, exclude=(),
-                 choose: bool = False, length: float | None = None):
+                 choose: bool = False, length: float | None = None, smaller: str = SMALLER):
         self.says, self.name, self.dim, self.config, self.numbers = says, name, dim, config, numbers
+        self.smaller = smaller  # the keyword that makes the labels smaller, for messages
         self.scaling = config.get("scaling") or LinearBase()
         self.low, self.high = float(terms[0]), float(terms[1])
         if not (math.isfinite(self.low) and math.isfinite(self.high) and self.low < self.high):
@@ -337,14 +338,14 @@ class Plan:
     def _touching(self, a: _Label, b: _Label) -> str:
         what = f"the numbers {a.text} and {b.text} touch on an axis {self.length:.2f} long"
         if self.listed:
-            return f"{what}: list fewer, make them smaller ({SMALLER}) or give the axis more room"
+            return f"{what}: list fewer, make them smaller ({self.smaller}) or give the axis more room"
         if self.chosen:
-            return f"{what}, at the largest round step: make them smaller ({SMALLER}) or give the axis more room"
+            return f"{what}, at the largest round step: make them smaller ({self.smaller}) or give the axis more room"
         d = self.dim
         need = max(p.box[d + 2] - q.box[d] for p, q in zip(self.labels, self.labels[1:])) + ROOM[d]
         step = multiple(1, round_step(need / self.length * (self.high - self.low)))
         larger = f"give a step of {_num(step)} or more, or leave the step out" if step < self.high - self.low else \
-            f"make them smaller ({SMALLER}) or give the axis more room; or leave the step out"
+            f"make them smaller ({self.smaller}) or give the axis more room; or leave the step out"
         return (f"{what} at the step {_num(self.step)} of {self.name}: {larger} "
                 f"({self.name}={_show(self.low, self.high)}) and the axis chooses one that fits")
 
@@ -407,8 +408,8 @@ class _Fit:
             p.start, p.length = _span(self.room[d], parts)
             return None
         name = f"the area {area.name!r}" if area.name else "the area"
-        return (f"{name} is {self.room[d]:.2f} {('wide', 'high')[d]}, and the axes with their ticks, numbers and names "
-                f"need {need:.2f} for even the shortest plot: give it more room, or make the labels smaller ({SMALLER})")
+        return (f"{name} is {self.room[d]:.2f} {('wide', 'high')[d]}, and what is drawn there needs {need:.2f} with "
+                f"even the shortest axis: give it more room, or make the labels smaller ({p.smaller})")
 
 
 class LineFit(_Fit):
@@ -423,7 +424,7 @@ class LineFit(_Fit):
         d = 1 - p.dim
         if side.before + side.after > self.room[d] + 1e-9:
             yield [], (f"the line with its numbers is {side.before + side.after:.2f} {('wide', 'high')[d]}, and its area "
-                       f"{self.room[d]:.2f}: give it more room, or make the numbers smaller (font_size=...)")
+                       f"{self.room[d]:.2f}: give it more room, or make the numbers smaller ({p.smaller})")
         yield from p.crowding()
 
     def ticks(self, p: Plan) -> list[float]:
