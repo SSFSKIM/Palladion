@@ -122,6 +122,8 @@ const char* name(Mutation m) {
     case Mutation::WaitSkipsChild: return "wait-skips-child";
     case Mutation::SupersededLosesTurn: return "superseded-loses-turn";
     case Mutation::LayoutEndsJob: return "layout-ends-job";
+    case Mutation::SpareEndsJob: return "spare-ends-job";
+    case Mutation::WaitSkipsRestart: return "wait-skips-restart";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
     case Mutation::SettledRangeStaysOpen: return "settled-range-stays-open";
@@ -727,8 +729,8 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
       return s;
     }
     // A generation nobody has produced is its producer's to size. One made at another layout (an earlier walk of its
-    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. Sizes only
-    // grow, so this ends.
+    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. A position's
+    // sizes only grow, but for the spare on them, which it gives up once: so this ends.
     s.reopened = s.gen;
     s.gen = openAnew(*attempt(att), key, ClaimState::Abandoned, claims_.at(key).state);
     tally_.add(&CoreCounters::generationsResized);
@@ -1604,12 +1606,14 @@ void Core::onInstantiated(const Event& e) {
                       e.answer == Answer::Wait ? e.obstacle : Obstacle::None);
     return;
   }
+  const bool spared = e.flag && config_.mutation != Mutation::SpareEndsJob;
   if (e.answer == Answer::Wait && a->death == Death::None) {
     // M2 “An instance’s finality”: only the direct derived root is a hard
     // limit. A temporary reduction, if introduced, must wait as WhileLive does.
     if (e.obstacle == Obstacle::Root && e.value &&
         (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld ||
          (config_.mutation == Mutation::EqualProductFinal && e.value == e.productLimit - e.productHeld))) {
+      if (spared && askOnceMore(*a)) return;
       const std::string why = "the loop judged the instance final: a product of " + std::to_string(e.value) +
           " bytes beside " + std::to_string(e.productHeld) + " required product bytes for position " +
           std::to_string(a->pos) + " of job " + std::to_string(a->job) + " exceeds the derived root limit of " +
@@ -1636,6 +1640,7 @@ void Core::onInstantiated(const Event& e) {
     return;
   }
   if (!e.text.empty()) {
+    if (spared && askOnceMore(*a)) return;
     note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
     failJob(jobs_.at(a->job), Failure::Instantiation, e.text);
     return;
@@ -2388,6 +2393,9 @@ Core::WinnerWait Core::winnerWait() const {
   const Attempt* a = attempt(id);
   w.products = config_.mutation != Mutation::WaitSkipsProducts &&
                (lead_.deviceTurn || lead_.productTurn ||
+                // superseded, it has still to ask again, and may be held up before it can
+                (a && a->death == Death::None && a->askAgain != Obstacle::None &&
+                 config_.mutation != Mutation::WaitSkipsRestart) ||
                 (a && a->productWait && a->productObstacle == Obstacle::Root &&
                  config_.mutation != Mutation::WalkBesideDerivedWait));
   return w;

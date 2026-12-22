@@ -147,6 +147,8 @@ struct WorldConfig {
   bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
   std::map<Key, std::uint64_t> productSizes;   // differing whole creation charges, in bytes
   std::map<Key, std::uint64_t> learnedSizes;   // ... once a larger capacity has been learned (Action::Learn, any step)
+  // ... with room to spare on what it needs, until its position's last ask (Event::flag says a refusal met one).
+  std::map<Key, std::uint64_t> spareSizes;
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
   bool delayWorkerReturn = false;  // the worker can pause after posting its result
   bool splitProducts = false;  // suspend each resolver after its first generation
@@ -520,6 +522,7 @@ class World {
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
+  std::set<std::pair<std::uint32_t, std::uint32_t>> bare;  // stream, position: made for a last ask, with nothing to spare since
   std::set<Req> productWaiters;
   // The attempts instantiated without a word that it was their position's last ask (Effect::lastAsk). The core's digest has
   // the mark of each live one.
@@ -618,7 +621,7 @@ class World {
   std::map<NeedKey, Rung> frontier;
   std::map<Core::PositionKey, AttemptId> quietAt;  // the attempt first unwound because its Device refusal stood
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
-  std::uint64_t productSize(Key key, bool large) const;  // what a walk asks for
+  std::uint64_t productSize(Key key, bool large, bool spare) const;  // what a walk asks for
   std::uint64_t productUsed() const;
   bool workerPin(Generation kg) const;
   void leaveProduct(Generation kg);
