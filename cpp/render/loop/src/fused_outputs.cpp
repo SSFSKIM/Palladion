@@ -97,6 +97,8 @@ Sizes sizes(FusedOutput o, const SizeContext& c) {
     s.counts = {{kPairsAxis, e.height / 2, 1}, {kComposedCount, pair * (e.height / 2), pair + (twice && e.height > 2 ? 4 : 0)}};
   }
   const std::uint64_t bytes = product_bytes(o, c.width, c.height);
+  // The word kernel counts bytes in 32 bits. The chain never gets there: its picture is a texture.
+  if (bytes > UINT32_MAX) s.error = std::string(name(o)) + " of " + std::to_string(bytes) + " bytes";
   if (c.slot_bytes_limit && bytes > c.slot_bytes_limit)
     s.error = std::string(name(o)) + " needs one contiguous slot of " + std::to_string(bytes) + " bytes, past the slot limit";
   return s;
@@ -117,7 +119,7 @@ void record(FusedOutput o, RecordContext& c) {
   const U extent = abi::halves(c.width, c.height), chunk = abi::halves(begin, units);
   const abi::Rows rows = abi::video_rows_block();
   if (o == FusedOutput::Planes) {
-    // The planes are the sink's, whose extents the engine checked before it bound them (surface_refusal).
+    check_bound_planes(c, step::kUses, step::kUses + 1);
     const abi::FusedPlanes p{in.tables, in.samples, rows, in.overlay, extent, chunk, in.flags, in.records, in.ow, in.s, in.edge,
                              e->handle(c.uses[step::kUses][0]), e->handle(c.uses[step::kUses + 1][0])};
     e->dispatch(c.pipelines[0], &p, sizeof p, groups(x.width / 2, abi::kFusedPlanesGroup[0]), groups(units, abi::kFusedPlanesGroup[1]));

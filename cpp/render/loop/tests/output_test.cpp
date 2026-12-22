@@ -542,11 +542,10 @@ TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
 
 // A surface whose planes are not the picture's even extent is refused when recorded, by name, rather than written past
 // or short of.
-TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
-  World w(gpu::DeviceClass::AppleTile);
-  auto p = w.preset(64, 32);
+void refuses_planes_of_another_extent(const World& w) {
+  auto p = w.preset(64, 64);
   ASSERT_TRUE(p);
-  const Planned pl = plan_of(w, *p, {OutputKind::Surface}, 64, 32);
+  const Planned pl = plan_of(w, *p, {OutputKind::Surface}, 64, 64);
   ASSERT_TRUE(pl.plan) << pl.error;
   graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
   resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
@@ -559,7 +558,9 @@ TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
   ctx.resolver = &resolver;
   ctx.pipelines = w.pipelines;
   ctx.device = &w.td->device();
-  ctx.surfaces = {nv12_surface(*w.td, 64, 32, /*luma_width=*/128)};
+  const auto frame = test::frame_context(0);
+  ctx.frame = frame->context();
+  ctx.surfaces = {nv12_surface(*w.td, 64, 64, /*luma_width=*/128)};
   graph::Instantiated inst = graph::instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   const graph::Unit& unit = inst.instance->units.at(0);
@@ -578,6 +579,10 @@ TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
   EXPECT_NE(why.find("not the picture's even extent"), std::string::npos) << why;
   rec.reset();
   a.frame->release();
+}
+
+TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
+  ASSERT_NO_FATAL_FAILURE(refuses_planes_of_another_extent(World(gpu::DeviceClass::AppleTile)));
 }
 
 // ---- The engine gives a surface root the attempt's ring surface ------------------------------------------------------
@@ -948,6 +953,32 @@ TEST(FusedOutputs, TheEnginesFramesTakeTheForm) {
         EXPECT_EQ(f.counts->composite, 0u);
         EXPECT_EQ(f.counts->output, 0u);
       }
+}
+
+TEST(FusedOutputs, PlanesOfAnotherExtentAreRefused) {
+  const FusedWorld f(gpu::DeviceClass::AppleTile);
+  ASSERT_NO_FATAL_FAILURE(refuses_planes_of_another_extent(f.w));
+  EXPECT_EQ(f.counts->fused, 1u);
+}
+
+// No picture texture bounds the extent of a frame that is a background alone, so the form itself refuses one whose
+// bytes its kernel cannot count.
+TEST(FusedOutputs, AProductPastTheKernelsCountIsRefused) {
+  const FusedWorld f(gpu::DeviceClass::VulkanCore);
+  const auto sized = [&](U width, U height) {
+    const auto built = test::picture_graph(*f.w.snapshot, {OutputKind::Nv12}, width, height);
+    EXPECT_TRUE(built.graph);
+    std::vector<const graph::Node*> nodes;
+    for (const graph::Node& n : built.graph->nodes()) nodes.push_back(&n);
+    schema::PresetSettingsT s;
+    s.output_width = width, s.output_height = height, s.samples_3d = 4, s.shutter_steps = 1;
+    const auto desc = scene::DescriptionBuilder{}.finish();
+    const regions::CompositeFrame frame(*desc, s);
+    static const graph::Fragment none;
+    return fused_output(FusedOutput::Nv12).exec.sizes({.nodes = nodes, .fragment = none, .width = width, .height = height, .frame = &frame}).error;
+  };
+  EXPECT_EQ(sized(50002, 50000), "");
+  EXPECT_NE(sized(60002, 50000), "");
 }
 
 TEST(FusedOutputs, DeclaredCostsLower) {

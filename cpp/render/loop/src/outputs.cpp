@@ -120,12 +120,6 @@ std::vector<std::vector<std::uint64_t>> outputs(Out k, const SizeContext& c) {
   return {{0, 0}, {}};  // the surface's planes are textures
 }
 
-// The texture a use of the pass binds (its slot's descriptor).
-const gpu::TextureDesc& texture_of(const RecordContext& c, U use) {
-  const gpu::PassDecl& p = c.graph.passes[c.pass];
-  return c.graph.slots[c.graph.uses[p.firstUse + c.uses[use].at(0)].slot].texture;
-}
-
 void record(Out k, RecordContext& c) {
   for (U u = 0; u < c.uses.size(); ++u)
     if (c.uses[u].size() != 1) throw std::runtime_error(std::string(implementation_of(k)) + " received a split product");
@@ -163,15 +157,7 @@ void record(Out k, RecordContext& c) {
       const auto threads = packed ? (x.width + 3) / 4 : nv12_threads(x.width);
       e->dispatch(c.pipelines[packed && k == Out::Nv12 ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
     } else {
-      // The surface's planes are the sink's. The engine refuses a surface that does not fit before it binds one
-      // (surface_refusal), so a binding of another extent here is a caller's broken contract: thrown rather than
-      // written past or short of (a record callback has no refusal to return).
-      const gpu::TextureDesc &luma = texture_of(c, 1), &chroma = texture_of(c, 2);
-      if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 || chroma.height != x.height / 2)
-        throw std::runtime_error("engine.out.surface: the surface's planes are " + std::to_string(luma.width) + "x" +
-                                 std::to_string(luma.height) + " and " + std::to_string(chroma.width) + "x" +
-                                 std::to_string(chroma.height) + ", not the picture's even extent " +
-                                 std::to_string(x.width) + "x" + std::to_string(x.height) + " and its half");
+      check_bound_planes(c, 1, 2);
       abi::Planes p{};
       p.rows = rows;
       p.width = x.width;
@@ -194,6 +180,20 @@ constexpr Cost::Fs fs(std::uint64_t v) { return Cost::Fs::fs(v); }
 constexpr std::uint64_t kNs = 1'000'000;  // femtoseconds
 
 }  // namespace
+
+void check_bound_planes(const RecordContext& c, U luma_use, U chroma_use) {
+  const auto texture = [&](U use) -> const gpu::TextureDesc& {
+    const gpu::PassDecl& p = c.graph.passes[c.pass];
+    return c.graph.slots[c.graph.uses[p.firstUse + c.uses[use].at(0)].slot].texture;
+  };
+  const gpu::TextureDesc &luma = texture(luma_use), &chroma = texture(chroma_use);
+  const Extent x = even_extent(c.width, c.height);
+  if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 || chroma.height != x.height / 2)
+    throw std::runtime_error("engine.out.surface: the surface's planes are " + std::to_string(luma.width) + "x" +
+                             std::to_string(luma.height) + " and " + std::to_string(chroma.width) + "x" +
+                             std::to_string(chroma.height) + ", not the picture's even extent " +
+                             std::to_string(x.width) + "x" + std::to_string(x.height) + " and its half");
+}
 
 const char* output_implementation(OutputKind k) {
   switch (k) {

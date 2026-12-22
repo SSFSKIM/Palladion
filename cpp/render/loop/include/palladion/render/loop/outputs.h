@@ -134,4 +134,9 @@ void register_output_kinds(graph::Registry& r);
 std::string surface_refusal(const graph::Form& form, const gpu::Surface& surface, std::uint32_t width,
                             std::uint32_t height);
 
+/// For a record callback that writes the two planes, by its uses of them: throws where they are not the picture's even
+/// extent and half of it. The engine refuses such a surface before it binds one, so this is a caller's broken contract,
+/// thrown rather than written past or short of (a record callback has no refusal to return).
+void check_bound_planes(const graph::RecordContext& c, std::uint32_t luma_use, std::uint32_t chroma_use);
+
 }  // namespace palladion::render::loop
