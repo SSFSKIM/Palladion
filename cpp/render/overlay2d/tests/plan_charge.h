@@ -138,11 +138,12 @@ struct PlanCharge {
     return fitted_ps > 0 ? (long double)row_fs / (1000 * fitted_ps * headroom_factor()) : 0;
   }
   long double bound() const { return headroom_factor() * rounding() * (1 + graph::check::kTightWithin); }
-  /// Check (1), cross-multiplied as N3's (the band's edge inclusive, no floating-point tolerance): the estimate is
-  /// within the bound; a zero-work point charges nothing.
+  /// Check (1), cross-multiplied as N3's (the band's edge inclusive): the estimate is within the bound; a zero-work
+  /// point charges nothing. The band itself is not a binary number, and a long double is 64 bits on Apple's ARM, so the
+  /// edge is met only with an allowance for rounding, 1e-12, far below any difference the band is there to judge.
   bool within_bound() const {
     if (!target_ps || fitted_ps <= 0) return at_recorded_fs == 0;
-    return at_recorded_fs * fitted_ps <= row_fs * (target_ps * (1 + graph::check::kTightWithin));
+    return at_recorded_fs * fitted_ps <= row_fs * (target_ps * (1 + graph::check::kTightWithin)) * (1 + 1e-12L);
   }
 };
 
