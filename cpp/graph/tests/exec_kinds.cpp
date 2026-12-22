@@ -996,10 +996,11 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     UnitOutcome& o = out[ui];
     o.assign(u.graph.segments.size(), SegmentOutcome{false, gpu::Outcome::Completed, {}});
     gpu::Recording* raw = rec.get();
-    rec->onSegment([&inst, &o, ui, raw](gpu::SegmentEvent& ev) {
+    rec->onSegment([this, &inst, &o, ui, raw](gpu::SegmentEvent& ev) {
       SegmentOutcome& so = o[ev.segment()];
       so.outcome = ev.completion().outcome;
       if (so.outcome != gpu::Outcome::Completed) return;
+      if (hook) hook(ui, ev.segment(), *raw);
       so.verdict = judge(inst, ui, ev.segment(), *raw);
       if (so.verdict.reject) ev.reject("overflowed");  // short: the layer takes a std::string, and this one needs no heap
     });
