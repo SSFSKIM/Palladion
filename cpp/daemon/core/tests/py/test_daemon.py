@@ -519,6 +519,24 @@ def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the
     assert len(typeset_entries(b_roots)) == 3
 
 
+def test_a_reply_does_not_wait_for_what_its_job_does_after_it_and_the_next_job_does(rt):
+    a, b = rt.client(), rt.client()
+    release = rt.dir / "release"
+    a.call("test.hold_after", str(release).encode(), deadline=WAIT)  # returns while the worker is held
+    wait_for(lambda: (rt.dir / "release.started").exists(), "what the job left for later to start")
+    queued, started = [], []
+    b.progress = lambda what, ahead: (queued if what == "queued" else started).append(ahead)
+    t, out = in_thread(b.call, "test.echo", b"next", deadline=WAIT)
+    wait_for(lambda: queued, "the next job to be queued")
+    time.sleep(0.2)
+    assert queued == [1] and not started and not out
+    release.touch()
+    t.join(WAIT)
+    assert out[0].payload == b"next"
+    # What it throws is only the log's.
+    assert "job test.hold_after, after its reply: test.hold_after was released" in rt.log.read_text()
+
+
 def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt):
     holder, a, b = rt.client(rt.roots("h")), rt.client(rt.roots("a")), rt.client(rt.roots("b"))
     b_roots = b.roots

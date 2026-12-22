@@ -49,6 +49,9 @@ struct PictureOrder {
   bool repeat = false;  // with reuse: so are equal frames apart from each other
   bool cache = true;    // the frame cache may serve and keep them
   bool many = false;    // nobody waits to see one: these give way on a busy host
+  // For a picture somebody waits for: where given, the path puts there what it would still do with the pictures once they
+  // are delivered (the cache's entries), to be run after the reply (JobReply::after). It then holds their pixels.
+  std::function<void()>* later = nullptr;
 };
 
 // One request's.
