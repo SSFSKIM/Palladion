@@ -772,17 +772,14 @@ impl<'a> MacroEngine<'a> {
             .filter(|nx| *nx == Token::Left(BraceKind::Curly))?;
         ctx.next_not_trivia();
 
-        let name = if matches!(c, DeclareCmdOrEnv::NewEnvironment { .. }) {
-            ctx.peek_word_opt(BraceKind::Curly)?.1
+        // Palladion: a name the declaration cannot define (`\newcommand{R}{…}`, or a whole
+        // `\end{matrix}`, whose token's text has no backslash) is an error, said once the
+        // definition is read: left in the stream, its body would be set, or expanded.
+        let is_env_name = matches!(c, DeclareCmdOrEnv::NewEnvironment { .. });
+        let name = if is_env_name {
+            ctx.peek_word_opt(BraceKind::Curly).map(|t| t.1)
         } else {
-            // Palladion: the one command-name token whose text has no backslash is a whole
-            // `\begin{matrix}` or `\end{matrix}`, whose text is the environment's name
-            let name = ctx.peek_cmd_name_opt(BraceKind::Curly)?.1;
-            let Some(name) = name.strip_prefix('\\') else {
-                ctx.push_outer((Token::Error, "\\begin or \\end as the name \\newcommand defines"));
-                return None;
-            };
-            name
+            ctx.peek_cmd_name_opt(BraceKind::Curly).and_then(|t| t.1.strip_prefix('\\'))
         };
 
         #[derive(Clone, Copy, PartialEq)]
@@ -850,6 +847,16 @@ impl<'a> MacroEngine<'a> {
                     UpdateAction::New
                 }
             }
+        };
+
+        let Some(name) = name else {
+            let what = if is_env_name {
+                "\\newenvironment without an environment's name"
+            } else {
+                "\\newcommand, or its kin, without a \\name to define"
+            };
+            ctx.push_outer((Token::Error, what));
+            return None;
         };
 
         let def = Self::process_macro_def(def);
