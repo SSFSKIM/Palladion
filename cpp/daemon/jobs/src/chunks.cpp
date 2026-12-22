@@ -125,7 +125,7 @@ struct Chunk {
 JobReply chunk_encode_job(const JobRequest& q) {
   const auto start = Clock::now();
   const W::ChunkEncodeRequest& r = request<W::ChunkEncodeRequest>(q);
-  const std::uint64_t calls = typeset_calls();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   const std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
@@ -230,7 +230,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
   b.add_host_barriers(counts.host_barriers);
   b.add_readbacks(counts.readbacks);
   b.add_cache_readback_bytes(counts.cache_readback_bytes);
-  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
   b.add_store_error(se);
   b.add_job_seconds(seconds_since(start));

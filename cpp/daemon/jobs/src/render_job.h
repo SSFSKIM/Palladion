@@ -86,6 +86,11 @@ JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> ro
   return r;
 }
 
+/// As `write`, for a job that runs beside others of its kind (Lane::Processor): where two requests name one path, the
+/// file of the one that arrived last stays, whichever ends first. Of the other nothing is written, as if it had been
+/// replaced at once.
+void write_in_order(const JobRequest& q, const fs::path& path, std::span<const std::uint8_t> bytes);
+
 double seconds_since(std::chrono::steady_clock::time_point t0);
 /// Where a job's time went, part after part, for the daemon's log.
 class Laps {

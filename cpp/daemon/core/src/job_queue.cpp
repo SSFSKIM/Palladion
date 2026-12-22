@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <random>
+#include <ranges>
 #include <stdexcept>
 
 namespace palladion::daemon {
@@ -265,8 +266,29 @@ bool SessionChannel::holds_turn() const {
 
 // ------------------------------------------------------------------ the queue
 
-JobQueue::JobQueue(std::string build_id, std::function<void()> wake)
-    : build_id_(std::move(build_id)), wake_(std::move(wake)) {}
+JobQueue::JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors)
+    : build_id_(std::move(build_id)), wake_(std::move(wake)) {
+  workers_.emplace_back(Lane::Device);
+  for (std::size_t i = 0; i < std::max<std::size_t>(processors, 1); ++i) workers_.emplace_back(Lane::Processor);
+}
+
+std::size_t JobQueue::processors_here() {
+  return std::clamp<std::size_t>(std::thread::hardware_concurrency() / 4, 2, 8);
+}
+
+Lane JobQueue::lane_locked(const QueuedJob& job) const { return job.job->lane; }
+
+std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker) {
+  for (auto it = queue_.begin(); it != queue_.end(); ++it) {
+    const Lane lane = lane_locked(*it);
+    if (lane == Lane::Alone) {
+      const bool alone = it == queue_.begin() && std::ranges::all_of(workers_, &Worker::free);
+      return alone ? it : queue_.end();
+    }
+    if (lane == worker.lane) return it;
+  }
+  return queue_.end();
+}
 
 JobQueue::~JobQueue() {
   // stop() joins every session thread before a clean exit, and any other exit is _Exit; a
@@ -280,7 +302,11 @@ std::uint32_t JobQueue::push(QueuedJob job) {
   std::uint32_t ahead = 0;
   {
     std::lock_guard lock(m_);
-    ahead = static_cast<std::uint32_t>(queue_.size() + (finishing_ || (state_ != State::Idle && state_ != State::Stopped)));
+    const Lane lane = lane_locked(job);
+    const auto counts = [&](Lane other) { return lane == Lane::Alone || other == Lane::Alone || other == lane; };
+    for (const Worker& w : workers_) ahead += counts(w.lane) && !w.free() && w.state != State::Stopped;
+    for (const QueuedJob& j : queue_) ahead += counts(lane_locked(j));
+    job.arrival = ++arrivals_;
     queue_.push_back(std::move(job));
   }
   cv_.notify_all();
@@ -288,31 +314,39 @@ std::uint32_t JobQueue::push(QueuedJob job) {
 }
 
 bool JobQueue::withdraw(std::uint64_t conn, std::uint64_t request) {
-  std::lock_guard lock(m_);
-  const auto it = std::find_if(queue_.begin(), queue_.end(),
-                               [&](const QueuedJob& j) { return j.conn == conn && j.request == request; });
-  if (it == queue_.end()) return false;
-  queue_.erase(it);
+  {
+    std::lock_guard lock(m_);
+    const auto it = std::find_if(queue_.begin(), queue_.end(),
+                                 [&](const QueuedJob& j) { return j.conn == conn && j.request == request; });
+    if (it == queue_.end()) return false;
+    queue_.erase(it);
+  }
+  cv_.notify_all();  // what it held back, or was before, may start now (Lane::Alone)
   return true;
 }
 
 void JobQueue::drop(std::uint64_t conn) {
-  std::lock_guard lock(m_);
-  std::erase_if(queue_, [&](const QueuedJob& j) { return j.conn == conn; });
-}
-
-void JobQueue::announced(bool run) {
   {
     std::lock_guard lock(m_);
-    if (state_ == State::Announcing) state_ = run ? State::Running : State::Idle;
+    std::erase_if(queue_, [&](const QueuedJob& j) { return j.conn == conn; });
   }
   cv_.notify_all();
 }
 
-void JobQueue::handed_off() {
+void JobQueue::announced(std::size_t worker, bool run) {
   {
     std::lock_guard lock(m_);
-    if (state_ == State::HandingOff) state_ = State::Idle;
+    State& state = workers_[worker].state;
+    if (state == State::Announcing) state = run ? State::Running : State::Idle;
+  }
+  cv_.notify_all();
+}
+
+void JobQueue::handed_off(std::size_t worker) {
+  {
+    std::lock_guard lock(m_);
+    State& state = workers_[worker].state;
+    if (state == State::HandingOff) state = State::Idle;
   }
   cv_.notify_all();
 }
@@ -327,7 +361,7 @@ std::deque<JobEvent> JobQueue::take_events() {
 bool JobQueue::idle() {
   std::lock_guard lock(m_);
   // A parked job's Result still in events_ is work not yet delivered: not idle.
-  return queue_.empty() && state_ == State::Idle && !finishing_ && live_sessions_ == 0 && events_.empty();
+  return queue_.empty() && std::ranges::all_of(workers_, &Worker::free) && live_sessions_ == 0 && events_.empty();
 }
 
 std::size_t JobQueue::parked() {
@@ -341,9 +375,13 @@ bool JobQueue::stop(std::chrono::milliseconds grace) {
     std::unique_lock lock(m_);
     stop_ = true;
     cv_.notify_all();
-    if (state_ == State::Running) return false;  // the worker's job cannot be interrupted: no grace
-    cv_.wait_for(lock, grace, [&] { return state_ == State::Running || (live_sessions_ == 0 && !finishing_); });
-    if (state_ == State::Running || live_sessions_ > 0 || finishing_) return false;
+    const auto running = [&] {
+      return std::ranges::any_of(workers_, [](const Worker& w) { return w.state == State::Running; });
+    };
+    const auto over = [&] { return live_sessions_ == 0 && std::ranges::none_of(workers_, &Worker::finishing); };
+    if (running()) return false;  // a worker's job cannot be interrupted: no grace
+    cv_.wait_for(lock, grace, [&] { return running() || over(); });
+    if (running() || !over()) return false;
     threads.swap(sessions_);
   }
   for (SessionThread& s : threads) s.thread.join();  // each has returned: none waits on a client
@@ -361,17 +399,21 @@ void JobQueue::join_finished_locked() {
   }
 }
 
-JobEvent JobQueue::run_job(QueuedJob& job) {
+JobEvent JobQueue::run_job(QueuedJob& job, std::size_t worker) {
   JobEvent done;
+  done.worker = worker;
   done.conn = job.conn;
   done.request = job.request;
-  const std::function<void(std::string)> report = [&](std::string why) { hung(job.conn, job.request, std::move(why)); };
+  const std::function<void(std::string)> report = [&](std::string why) { hung(worker, job.conn, job.request, std::move(why)); };
   const std::function<bool()> waiting = [&] {
     std::lock_guard lock(m_);
-    return !queue_.empty();
+    return std::ranges::any_of(queue_, [&](const QueuedJob& j) {
+      const Lane lane = lane_locked(j);
+      return lane == Lane::Alone || lane == workers_[worker].lane;
+    });
   };
   try {
-    const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get(), &report, &waiting};
+    const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get(), &report, &waiting, job.arrival};
     done.reply = job.job->run(request);
   } catch (const JobError& e) {
     done.status = wire::JobStatus::Failed;
@@ -398,12 +440,13 @@ void JobQueue::run_after(const std::string& job, const std::function<void()>& af
   std::fprintf(stderr, "palladiond: job %s, after its reply: %s\n", job.c_str(), why.c_str());
 }
 
-void JobQueue::hung(std::uint64_t conn, std::uint64_t request, std::string message) {
+void JobQueue::hung(std::size_t worker, std::uint64_t conn, std::uint64_t request, std::string message) {
   {
     std::lock_guard lock(m_);
     if (hung_) return;
     hung_ = stop_ = true;
     JobEvent event;
+    event.worker = worker;
     event.conn = conn;
     event.request = request;
     event.status = wire::JobStatus::Failed;
@@ -414,23 +457,24 @@ void JobQueue::hung(std::uint64_t conn, std::uint64_t request, std::string messa
   wake_();
 }
 
-// A Calls::Yes job runs on a thread of its own. The worker waits for it, as it waits for
+// A Calls::Yes job runs on a thread of its own. Its worker waits for it, as it waits for
 // any job it runs, until the job either returns or makes its first call; then the job is
-// parked, and the worker goes on to the next.
-void JobQueue::run_session(QueuedJob job) {
+// parked, and the worker goes on to its next.
+void JobQueue::run_session(QueuedJob job, std::size_t worker) {
+  Worker& own = workers_[worker];
   const auto parked = std::make_shared<bool>(false);
   const auto done = std::make_shared<bool>(false);
   {
     std::lock_guard lock(m_);
-    worker_session_parked_ = false;
-    worker_session_done_ = false;
+    own.session_parked = false;
+    own.session_done = false;
     ++live_sessions_;
   }
-  job.session->on_first_call([this, parked] {
+  job.session->on_first_call([this, &own, parked] {
     {
       std::lock_guard lock(m_);
       *parked = true;
-      worker_session_parked_ = true;
+      own.session_parked = true;
       ++parked_;
     }
     cv_.notify_all();
@@ -438,9 +482,9 @@ void JobQueue::run_session(QueuedJob job) {
   // Launched and registered under the lock: its completion takes the lock too, so it can
   // never become visible (to stop(), above all) before the thread is in sessions_.
   std::unique_lock lock(m_);
-  std::thread thread([this, job = std::move(job), parked, done]() mutable {
-    JobEvent event = run_job(job);
-    event.reply.shutdown = false;  // only the worker's own shutdown job stops the daemon
+  std::thread thread([this, &own, worker, job = std::move(job), parked, done]() mutable {
+    JobEvent event = run_job(job, worker);
+    event.reply.shutdown = false;  // only a worker's own shutdown job stops the daemon
     if (event.reply.after) run_after(job.name, std::exchange(event.reply.after, nullptr));
     {
       std::lock_guard done_lock(m_);
@@ -450,8 +494,8 @@ void JobQueue::run_session(QueuedJob job) {
         --parked_;
         event.parked = true;
       } else {
-        worker_session_done_ = true;
-        if (state_ == State::Running) state_ = State::HandingOff;
+        own.session_done = true;
+        if (own.state == State::Running) own.state = State::HandingOff;
       }
       if (!hung_) events_.push_back(std::move(event));
     }
@@ -459,26 +503,32 @@ void JobQueue::run_session(QueuedJob job) {
     wake_();
   });
   sessions_.push_back(SessionThread{std::move(thread), done});
-  cv_.wait(lock, [&] { return worker_session_parked_ || worker_session_done_; });
-  if (worker_session_parked_ && state_ == State::Running) state_ = State::Idle;
+  cv_.wait(lock, [&] { return own.session_parked || own.session_done; });
+  if (own.session_parked && own.state == State::Running) own.state = State::Idle;
+  lock.unlock();
+  cv_.notify_all();  // for a job that waits until no worker has work
 }
 
-void JobQueue::work() {
+void JobQueue::work(std::size_t worker) {
+  Worker& own = workers_[worker];
+  State& state = own.state;
   for (;;) {
     QueuedJob job;
     {
       std::unique_lock lock(m_);
-      cv_.wait(lock, [&] { return stop_ || (state_ == State::Idle && !queue_.empty()); });
+      auto next = queue_.end();
+      cv_.wait(lock, [&] { return stop_ || (state == State::Idle && (next = next_locked(own)) != queue_.end()); });
       if (stop_) {
-        state_ = State::Stopped;
+        state = State::Stopped;
         return;
       }
       join_finished_locked();
-      job = std::move(queue_.front());
-      queue_.pop_front();
-      state_ = State::Announcing;
+      job = std::move(*next);
+      queue_.erase(next);
+      state = State::Announcing;
       JobEvent started;
       started.started = true;
+      started.worker = worker;
       started.conn = job.conn;
       started.request = job.request;
       events_.push_back(std::move(started));
@@ -486,27 +536,27 @@ void JobQueue::work() {
     wake_();
     {
       std::unique_lock lock(m_);
-      cv_.wait(lock, [&] { return stop_ || state_ != State::Announcing; });
-      if (state_ == State::Announcing) {  // stopped before its Started was out: it never runs
-        state_ = State::Stopped;
+      cv_.wait(lock, [&] { return stop_ || state != State::Announcing; });
+      if (state == State::Announcing) {  // stopped before its Started was out: it never runs
+        state = State::Stopped;
         return;
       }
-      if (state_ == State::Idle) continue;  // its Started never reached its client: dropped
+      if (state == State::Idle) continue;  // its Started never reached its client: dropped
     }
     if (job.session) {
-      run_session(std::move(job));
+      run_session(std::move(job), worker);
       continue;
     }
-    JobEvent done = run_job(job);
+    JobEvent done = run_job(job, worker);
     const bool shutdown = done.status == wire::JobStatus::Ok && done.reply.shutdown;
     std::function<void()> after = std::exchange(done.reply.after, nullptr);
     {
       std::lock_guard lock(m_);
       if (hung_) after = nullptr;
       else events_.push_back(std::move(done));
-      state_ = shutdown ? State::Stopped : State::HandingOff;
+      state = shutdown ? State::Stopped : State::HandingOff;
       if (shutdown) stop_ = true;
-      finishing_ = bool(after);
+      own.finishing = bool(after);
     }
     wake_();
     if (after) {
@@ -514,7 +564,7 @@ void JobQueue::work() {
       after = nullptr;  // with what it holds
       {
         std::lock_guard lock(m_);
-        finishing_ = false;
+        own.finishing = false;
       }
       cv_.notify_all();
       wake_();  // the loop may have found the queue at work when it asked whether it is idle

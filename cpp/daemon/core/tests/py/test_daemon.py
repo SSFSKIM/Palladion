@@ -122,10 +122,12 @@ class Runtime:
         return Roots(project=self.dir / name, cache=self.dir / name / "cache")
 
     def client(self, roots: Roots | None = None, *, daemon: Path = DAEMON, sock: Path | None = None,
-               **kwargs) -> Client:
+               processors: int = 0, **kwargs) -> Client:
+        # `processors`: how many jobs of Lane::Processor the daemon runs at once, if this client starts it.
         events: list[str] = []
+        lanes = ("--test-processors", str(processors)) if processors else ()
         c = Client(roots=roots or self.roots("default"), daemon=daemon, socket=sock or self.socket,
-                   daemon_args=("--test-jobs", "--idle-exit", "900"), report=events.append, **kwargs)
+                   daemon_args=("--test-jobs", "--idle-exit", "900", *lanes), report=events.append, **kwargs)
         c.events = events
         return c
 
@@ -149,7 +151,7 @@ def rt():
         reports = []
         for log in directory.rglob("*.log"):
             text = log.read_text(errors="replace")
-            if re.search(r"AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:", text):
+            if re.search(r"AddressSanitizer|LeakSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer|runtime error:", text):
                 reports.append(text[-4000:])
         shutil.rmtree(directory, ignore_errors=True)
         assert not reports, "a daemon's log holds a sanitizer report:\n" + "\n".join(reports)
@@ -473,14 +475,14 @@ def test_the_runtime_directory_must_be_private_and_the_path_short(rt):
 
 def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the_other(rt):
     a_roots, b_roots = rt.roots("a"), rt.roots("b")
-    a, b = rt.client(a_roots), rt.client(b_roots)
+    a, b = rt.client(a_roots, processors=1), rt.client(b_roots)
     a.measure([Math("a")])
     daemon = a.pid
     rt.client(b_roots).measure([Math("b_1"), Math("b_2"), Text("b")])
     release = rt.dir / "release"
 
     a_result: list = []
-    ta = threading.Thread(daemon=True, target=lambda: a_result.append(a.call("test.hold", str(release).encode(), deadline=WAIT)))
+    ta = threading.Thread(daemon=True, target=lambda: a_result.append(a.call("test.processor.hold", str(release).encode(), deadline=WAIT)))
     ta.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "A's long job to start")
 
@@ -538,12 +540,12 @@ def test_a_reply_does_not_wait_for_what_its_job_does_after_it_and_the_next_job_d
 
 
 def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt):
-    holder, a, b = rt.client(rt.roots("h")), rt.client(rt.roots("a")), rt.client(rt.roots("b"))
+    holder, a, b = (rt.client(rt.roots(n), processors=1) for n in "hab")
     b_roots = b.roots
     release = rt.dir / "release"
     # The holder's job keeps the queue busy until A's hang and B's measure are both queued
     # behind it, so B is queued behind the hang when A's deadline kills the daemon.
-    th = threading.Thread(daemon=True, target=lambda: holder.call("test.hold", str(release).encode(), deadline=WAIT))
+    th = threading.Thread(daemon=True, target=lambda: holder.call("test.processor.hold", str(release).encode(), deadline=WAIT))
     th.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "the holder's job to start")
     hung = holder.pid
@@ -556,7 +558,7 @@ def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt
 
     def run_a():
         try:
-            a.call("test.hang", deadline=1.0)
+            a.call("test.processor.hang", deadline=1.0)
         except DeadlineExceeded as e:
             a_error.append(e)
 
@@ -585,9 +587,9 @@ def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt
 
 
 def test_a_client_that_gives_up_while_queued_withdraws_and_kills_nothing(rt):
-    a, b = rt.client(rt.roots("a")), rt.client(rt.roots("b"))
+    a, b = rt.client(rt.roots("a"), processors=1), rt.client(rt.roots("b"))
     release = rt.dir / "release"
-    ta = threading.Thread(daemon=True, target=lambda: a.call("test.hold", str(release).encode(), deadline=WAIT))
+    ta = threading.Thread(daemon=True, target=lambda: a.call("test.processor.hold", str(release).encode(), deadline=WAIT))
     ta.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "A's long job to start")
     daemon = a.pid
