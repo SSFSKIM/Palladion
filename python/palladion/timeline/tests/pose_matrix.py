@@ -185,8 +185,12 @@ def boundary_program(case):
         setup.extend(["u = P.ValueTracker(2 * t.value)", "a = P.Dot((t.value, u.value, 0.), key='a')"]
                      if verb == "dependent" else ["a = P.Dot((t.value, 0., 0.), key='a')"])
         if verb == "foreign_updater":
-            setup += ["probe = P.Dot()", "probe.add_updater(lambda m: t.set_value(.75))",
-                      "s.add(a, t, probe)", "s.wait(1.)"]
+            setup += ["probe = P.Dot()", "probe.add_updater(lambda m: t.set_value(.75))"]
+            if case.composition == "replacement":
+                setup += ["old = P.Dot()", "s.add(a, t, old)", "s.play(P.ReplacementTransform(old, probe))"]
+            else:
+                setup.append("s.add(a, t, probe)")
+            setup.append("s.wait(1.)")
             return setup, [center], False
         setup.append({"dependent": "s.add(a, t, u)", "selection": "s.add(a, t)"}.get(verb, "s.add(a)"))
         if verb == "later":
@@ -454,7 +458,7 @@ def run(programs, exe, tmp, baseline=None):
         states = {v["status"] for v in cells.values()}
         status = next(k for k in ("mismatch", "build_refused", "refused", "match") if k in states)
         reports[case.name] = dict(axes=asdict(case), script=lines, cells=cells, status=status)
-        if case.composition != "single":
+        if case.binding != "boundary" and case.composition != "single":
             reports[case.name]["tree"] = tree_script(*case.program())
     counts = Counter(cell["status"] for r in reports.values() for cell in r["cells"].values())
     counts["regressions"] = sum(bool(c.get("regression")) for r in reports.values() for c in r["cells"].values())

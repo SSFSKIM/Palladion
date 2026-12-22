@@ -527,7 +527,9 @@ class ScriptState:
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
         for leaf in leaves:
-            self._include(_touched(leaf.item))
+            # Follow the same handles the timeline takes. A replacement
+            # target can carry an updater even when only the source moves.
+            self._include(leaf.item._handles())
         self._slots(item, leaves)
         why = None
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]

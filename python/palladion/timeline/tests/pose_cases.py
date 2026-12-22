@@ -148,6 +148,7 @@ SMOKE = (
 BOUNDARIES = (
     *(Case("dot", verb, "boundary") for verb in
       ("dependent", "implicit", "later", "selection", "foreign_updater", "background", "set_opacity", "fade")),
+    Case("dot", "foreign_updater", "boundary", composition="replacement"),
     *(Case(kind, verb, "boundary") for kind in ("flex", "grid") for verb in ("follow", "join")),
     Case("table", "alias", "boundary"),
     Case("nested", "edit_selection", "boundary"),
