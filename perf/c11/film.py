@@ -1,6 +1,7 @@
 """One long narrated video made of eleven of the library's shots, and what a frame costs to describe in it. See film.md."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -204,7 +205,10 @@ def finish(script, out, env, size, *flags):
     out.with_suffix(".log").write_text(done.stdout + done.stderr)
     require(done.returncode == 0, f"{out.name} failed: {done.stderr[-2000:]}")
     report = json.loads((out/"report.json").read_text())
-    build, encode, master = (next(j for j in report["jobs"] if j["job"] == name) for name in ("build", "encode", "master"))
+    jobs = {j["job"]: j for j in report["jobs"]}
+    build, encode = jobs["build"], jobs["encode"]
+    # A silent scene has no master job: its one job is the picture, joined, and its seconds are the whole command's.
+    master = jobs.get("master") or dict(mix_seconds=0, join_seconds=encode["join_seconds"], sound_kept=None)
     return dict(wall_s=wall, script_s=report["builder_seconds"], build_s=build["job_seconds"], frames=build["frames"],
                 package=build["package_hash"], plan_s=encode["plan_seconds"], picture_s=encode["seconds"],
                 draw_s=encode["job_seconds"] - encode["plan_seconds"], sound_s=master["mix_seconds"], join_s=master["join_seconds"],
@@ -249,9 +253,10 @@ def host():
     return dict(cpus=os.cpu_count(), gpu=gpu, commit=commit)
 
 
-def sitting(directory, size, names=SHOTS, edits=SHOTS):
-    """The film from nothing, again unchanged, after one edit in each shot, and an edited film from nothing. One daemon,
-    warm: a short film of the same settings goes first and isn't recorded."""
+@contextmanager
+def takes(directory, size, names):
+    """`take(name, script, *flags)` times a finished file and keeps its row as it ends. One warm daemon: a short film of
+    the same settings goes first and isn't recorded."""
     from . import executor
     record = dict(host(), size=size, shots=list(names), complete=False, rows={})
     directory.mkdir()
@@ -259,33 +264,48 @@ def sitting(directory, size, names=SHOTS, edits=SHOTS):
                PALLADION_DAEMON_IDLE_EXIT="600")
     def save():
         (directory/"sitting.json").write_text(json.dumps(record, indent=1) + "\n")
+    def take(name, script, *flags):
+        record["rows"][name] = finish(script, directory/name, env, size, *flags)
+        save()
+        print(size, name, json.dumps(record["rows"][name]), flush=True)
     with tempfile.TemporaryDirectory(prefix="c11-film-", dir="/tmp") as runtime:
         env["PALLADION_RUNTIME_DIR"] = runtime
-        def take(name, script, *flags):
-            record["rows"][name] = finish(script, directory/name, env, size, *flags)
-            save()
-            print(size, name, json.dumps(record["rows"][name]), flush=True)
         try:
-            projects = {}
-            for name in (None, *edits):
-                projects[name] = directory/"projects"/(name or "original")
-                projects[name].mkdir(parents=True)
-                stage(projects[name], names, edit=name)
-            (directory/"projects/warm").mkdir()
+            (directory/"projects/warm").mkdir(parents=True)
             script, _ = stage(directory/"projects/warm", ("area_scale_native",))
             finish(script, directory/"warm", env, size, "--no-cache")
-            original = projects[None]/"scene.py"
-            take("first", original)
-            take("again", original)
-            for name in edits:
-                take(f"edit-{name}", projects[name]/"scene.py")
-            take("again-last", original)
-            take("whole", projects[edits[0]]/"scene.py", "--no-cache")
+            yield take
         finally:
             executor.stop_private(suite.BIN/"palladion", env)
     record["complete"] = True
     save()
-    return record["rows"]
+
+
+def sitting(directory, size, names=SHOTS, edits=SHOTS):
+    """The film from nothing, again unchanged, after one edit in each shot, and an edited film from nothing."""
+    with takes(directory, size, names) as take:
+        projects = {}
+        for name in (None, *edits):
+            projects[name] = directory/"projects"/(name or "original")
+            projects[name].mkdir()
+            stage(projects[name], names, edit=name)
+        original = projects[None]/"scene.py"
+        take("first", original)
+        take("again", original)
+        for name in edits:
+            take(f"edit-{name}", projects[name]/"scene.py")
+        take("again-last", original)
+        take("whole", projects[edits[0]]/"scene.py", "--no-cache")
+
+
+def alone(directory, size, names=SHOTS):
+    """The same shots as scenes of their own, silent, each from nothing and after its edit: what they take apart."""
+    with takes(directory, size, names) as take:
+        for shot in suite.catalog(list(names))["shots"]:
+            script = suite.stage(shot, directory/"projects"/shot["name"])
+            take(f"first-{shot['name']}", script)
+            suite.edit(shot, script)
+            take(f"edit-{shot['name']}", script)
 
 
 if __name__ == "__main__":
@@ -298,9 +318,12 @@ if __name__ == "__main__":
     p = sub.add_parser("cost", help="what a frame costs to describe, alone and in films of growing length")
     p.add_argument("out", type=Path)
     sub.add_parser("hold", help="frames, not times: what a longer hold in the first shot encodes again")
-    p = sub.add_parser("sitting", help="on a booked device under tools/measure: the film to a finished file, and again after edits")
-    p.add_argument("directory", type=Path)
-    p.add_argument("--size", choices=PRESETS, default="1920x1080")
+    for name, text in dict(sitting="the film to a finished file, and again after edits",
+                           alone="each shot as a scene of its own, to a finished file, and after its edit").items():
+        p = sub.add_parser(name, help=f"on a booked device under tools/measure: {text}")
+        p.add_argument("directory", type=Path)
+        p.add_argument("--size", choices=PRESETS, default="1920x1080")
+    p = sub.choices["sitting"]
     p.add_argument("--shots", nargs="+", choices=(*SHOTS, "volume"), default=list(SHOTS), help="another film")
     p.add_argument("--edits", nargs="+", choices=(*SHOTS, "volume"), help="default: every shot's")
     for name in ("check", "cost", "hold"):
@@ -327,6 +350,8 @@ if __name__ == "__main__":
         encoded.main()
     elif args.command == "sitting":
         sitting(args.directory.resolve(), args.size, args.shots, args.edits or args.shots)
+    elif args.command == "alone":
+        alone(args.directory.resolve(), args.size)
     else:
         record = dict(host(), frames_a_shot=200, clock=args.clock, films={})
         plain = tuple(n for n in SHOTS if n not in CLOCK)
