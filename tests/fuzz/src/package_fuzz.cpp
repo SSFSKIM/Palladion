@@ -70,7 +70,7 @@ void run(std::span<const std::uint8_t> wire) {
     ir::Diagnostics drawing;
     if (n <= 0) return show("no frames", reading);
     if (e->snapshot(frame, frame == 0 ? 1 : 2, drawing)) show("frame", drawing);
-    else if (drawing.has_errors()) show("frame refused", drawing);
+    else if (drawing.has_errors()) return show("frame refused", drawing);  // the slowest right answer: once is enough
     else defect("a frame that failed said nothing", drawing);
   }
 }

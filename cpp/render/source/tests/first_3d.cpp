@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "fixed_store.h"
+#include "folds.h"
 #include "loop_rate.h"
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
@@ -20,6 +21,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/source/package.h"
@@ -152,7 +154,7 @@ void register_old_encode(graph::Registry& registry) {
 
 void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene,
               const fs::path& out, U first, U count, const media::VideoFormat& format, U steps,
-              std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs) {
+              std::string_view mode, const ir::Hash& build, std::string_view arm, U pool, U window, U queueMs, U ahead) {
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
@@ -160,16 +162,18 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   graph::register_graph_tuning(registry);
   const bool restricted = arm == "regions";
   view3d::register_view3d(registry, restricted ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored);
-  if (restricted)
-    source::rate::active_tiles(registry, regions::register_composite);
-  else if (mode == "default-contraction" || mode == "both")
+  if (mode == "default-contraction" || mode == "both") {
     regions::testing::default_contraction(registry);
-  else
-    regions::register_composite(registry);
+  } else {
+    source::test::register_folds(registry, d.deviceClass(),
+                                 restricted ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
+  }
   if (mode == "old-encode" || mode == "both")
     register_old_encode(registry);
   else
     loop::register_output_kinds(registry);
+  // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
+  if (mode != "default-contraction" && mode != "old-encode" && mode != "both") loop::register_fused_outputs(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
   auto& settings = *preset.settings;
@@ -191,12 +195,15 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   job.spec.id = 1;
   job.spec.streams.push_back({count, 0});
   if (!arm.empty())
-    return source::rate::run(d, job, scene, first, format, out, mode == "lavapipe" ? "verify" : mode, arm, pool, window, queueMs);
+    return source::rate::run(d, job, scene, first, format, out, mode == "lavapipe" ? "verify" : mode, arm, pool, window, queueMs,
+                             ahead);
   std::vector<std::int64_t> frames(count);
   std::iota(frames.begin(), frames.end(), std::int64_t(first));
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   auto make_source = [&](const std::shared_ptr<source::test::FixedStore>& store) {
-    return std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, store);
+    return std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, store,
+                                                   graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                   source::ViewBounds::Whole, source::Positions::Frames);
   };
 
   // A cold miss must name the mesh, not upload on demand or omit the object.
@@ -265,17 +272,18 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require((argc >= 9 && argc <= 10) || argc == 13, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
+  require((argc >= 9 && argc <= 10) || argc == 14, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
                                   "trace|lavapipe|hardware|default-contraction|old-encode|both or "
-                                  "verify|lavapipe|rate|profile|passes plain|regions [POOL_THREADS WINDOW QUEUE_MS] or long plain|kept");
+                                  "verify|lavapipe|rate|profile|passes plain|regions [POOL_THREADS WINDOW QUEUE_MS AHEAD] or long plain|kept");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
   const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
   const bool trace = mode == "trace";
   const bool control = mode == "default-contraction" || mode == "old-encode" || mode == "both";
   const std::string_view arm = argc >= 10 ? argv[9] : "";
-  const U pool = argc == 13 ? number(argv[10]) : 3, window = argc == 13 ? number(argv[11]) : 3,
-          queueMs = argc == 13 ? number(argv[12]) : 4;
+  const bool set = argc == 14;
+  const U pool = set ? number(argv[10]) : 3, window = set ? number(argv[11]) : 3, queueMs = set ? number(argv[12]) : 4,
+          ahead = set ? number(argv[13]) : loop::EngineOptions{}.mastersAhead;
   require(pool && window && queueMs, "the loop needs a pool thread, a frame in flight and room on the queue");
   const bool timed = mode == "rate" || mode == "profile" || mode == "passes";
   // The long job runs on the CPU executor: its question is the loop's own cost as a job grows. Its arms differ in the
@@ -319,7 +327,7 @@ int main(int argc, char** argv) try {
             "unexpected executor");
   }
   try {
-    exercise(*d, scene, argv[2], first, count, format, steps, mode, build, arm, pool, window, queueMs);
+    exercise(*d, scene, argv[2], first, count, format, steps, mode, build, arm, pool, window, queueMs, ahead);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

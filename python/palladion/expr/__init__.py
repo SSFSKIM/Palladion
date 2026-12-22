@@ -51,9 +51,7 @@ import functools
 import hashlib
 import math
 import operator
-import struct
 import sys
-import weakref
 from collections.abc import Callable
 from pathlib import Path
 
@@ -62,6 +60,8 @@ import numpy as np
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.ir.schema_fb import ExprType as Type
+
+from . import _nodes
 
 __all__ = [
     "Expr", "Op", "Type", "time", "param", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
@@ -97,11 +97,7 @@ def _array(o) -> bool:
     return isinstance(o, np.ndarray) and o.ndim > 0
 
 
-def _bits(v: float) -> int:
-    return struct.unpack("<Q", struct.pack("<d", v))[0]
-
-
-_INTERN: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+_NODES = _nodes.choose()  # compiled, or Python's own
 
 
 # How much of an expression repr writes out: an expression within both is written whole.
@@ -109,11 +105,11 @@ _REPR_DEPTH = 200
 _REPR_NODES = 4000
 
 
-class Expr:
-    """An ExprIR node. Build with the module's functions and Python operators."""
+class Expr(_NODES.Node):
+    """An ExprIR node. Build with the module's functions and Python operators. `Expr(op, type, args, value, index,
+    owner)` is the node of that key, the same object while one lives (`_nodes.Node`)."""
 
-    __slots__ = ("op", "type", "args", "value", "index", "owner", "has_time", "has_param", "has_loop",
-                 "__weakref__")
+    __slots__ = ()
     __array_priority__ = 1000  # numpy defers binary operators to Expr
 
     op: int
@@ -122,37 +118,8 @@ class Expr:
     value: float
     index: int
 
-    def __new__(cls, op: int, type_: int, args: tuple = (), value: float = 0.0, index: int = 0,
-                owner: object = None) -> Expr:
-        # The arguments are keyed by identity (`==` of an expression is a condition), and so
-        # is the owner the emitter tells apart with `is` (a loop leaf's loop); a read's
-        # target and a sampled table keep their value equality. An entry lives as long as its node, which holds
-        # what its key names: the arguments frozen into a tuple it never gives up.
-        args = tuple(args)
-        who = id(owner) if op in (Op.LoopIndex, Op.LoopState) else owner
-        key = (op, type_, tuple(id(a) for a in args), _bits(value), index, who)
-        e = _INTERN.get(key)
-        if e is not None:
-            return e
-        e = object.__new__(cls)
-        e.op, e.type, e.args, e.value, e.index, e.owner = op, type_, args, float(value), index, owner
-        e.has_time = op in (Op.Time, Op.Read) or any(a.has_time for a in args)
-        e.has_param = op == Op.Param or any(a.has_param for a in args)
-        # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
-        # initial values belong to the enclosing body.
-        if op in (Op.LoopIndex, Op.LoopState):
-            e.has_loop = True
-        elif op == Op.Loop:
-            e.has_loop = any(a.has_loop for a in args[:len(args) // 2])
-        else:
-            e.has_loop = any(a.has_loop for a in args)
-        _INTERN[key] = e
-        return e
-
     def __setattr__(self, name, value):
-        if hasattr(self, "has_loop"):  # fully built: immutable
-            raise AttributeError("an Expr is immutable")
-        object.__setattr__(self, name, value)
+        raise AttributeError("an Expr is immutable")
 
     def __delattr__(self, name):
         raise AttributeError("an Expr is immutable")
@@ -255,22 +222,8 @@ class Expr:
     def __trunc__(self): return where(self < 0, ceil(self), floor(self))
 
     # -- arithmetic ----------------------------------------------------------
-    # An array operand of dimension above 0 is numpy's: NotImplemented hands `x * RIGHT` to
-    # the array's reflected operator, which broadcasts through __array_ufunc__ as `RIGHT * x`
-    # does (where numpy has no traced ufunc, as for `&`, its refusal is __array_ufunc__'s).
-    def __add__(self, o): return NotImplemented if _array(o) else _binary(Op.Add, self, o)
-    def __radd__(self, o): return NotImplemented if _array(o) else _binary(Op.Add, o, self)
-    def __sub__(self, o): return NotImplemented if _array(o) else _binary(Op.Sub, self, o)
-    def __rsub__(self, o): return NotImplemented if _array(o) else _binary(Op.Sub, o, self)
-    def __mul__(self, o): return NotImplemented if _array(o) else _binary(Op.Mul, self, o)
-    def __rmul__(self, o): return NotImplemented if _array(o) else _binary(Op.Mul, o, self)
-    def __truediv__(self, o): return NotImplemented if _array(o) else _binary(Op.Div, self, o)
-    def __rtruediv__(self, o): return NotImplemented if _array(o) else _binary(Op.Div, o, self)
-    def __pow__(self, o): return NotImplemented if _array(o) else _binary(Op.Pow, self, o)
-    def __rpow__(self, o): return NotImplemented if _array(o) else _binary(Op.Pow, o, self)
-    def __neg__(self): return _unary(Op.Neg, self)
-    def __pos__(self): return self
-    def __abs__(self): return _unary(Op.Abs, self)
+    # `+ - * / **`, negation, abs() and the comparisons are the node class's (`_nodes.Node`), which asks
+    # `_operator` about operands that are neither expressions nor Python's numbers.
     def __floor__(self): return _unary(Op.Floor, self)
     def __ceil__(self): return _unary(Op.Ceil, self)
     def __mod__(self, o): return NotImplemented if _array(o) else mod(self, o)
@@ -279,16 +232,6 @@ class Expr:
     def __rfloordiv__(self, o): return NotImplemented if _array(o) else floor_divide(o, self)
     def __divmod__(self, o): return NotImplemented if _array(o) else (floor_divide(self, o), mod(self, o))
     def __rdivmod__(self, o): return NotImplemented if _array(o) else (floor_divide(o, self), mod(o, self))
-    # `==` and `!=` are conditions, as `<` is (the module's documentation): a Python
-    # branch on one meets the escape rule, which names where(); a constant one is its
-    # value. Identity is `is`; the hash stays identity's.
-    __hash__ = object.__hash__
-    def __eq__(self, o): return eq(self, o) if isinstance(o, _NUMBERS) else NotImplemented
-    def __ne__(self, o): return logical_not(eq(self, o)) if isinstance(o, _NUMBERS) else NotImplemented
-    def __lt__(self, o): return NotImplemented if _array(o) else _compare(Op.Lt, self, o)
-    def __le__(self, o): return NotImplemented if _array(o) else _compare(Op.Le, self, o)
-    def __gt__(self, o): return NotImplemented if _array(o) else _compare(Op.Lt, o, self)
-    def __ge__(self, o): return NotImplemented if _array(o) else _compare(Op.Le, o, self)
     def __invert__(self): return logical_not(self)
     def __and__(self, o): return NotImplemented if _array(o) else logical_and(self, o)
     def __rand__(self, o): return NotImplemented if _array(o) else logical_and(o, self)
@@ -388,21 +331,8 @@ def leaves(e: Expr):
             yield x
         stack.extend(reversed(x.args))
 
-def const(v: float) -> Expr:
-    """A constant (its exact bits: -0.0 and NaN payloads are kept)."""
-    if isinstance(v, bool):
-        return Expr(Op.Const, Type.Bool, (), 1.0 if v else 0.0)
-    return Expr(Op.Const, Type.F64, (), float(v))
-
-
-def lift(v) -> Expr:
-    """An Expr for `v`: an Expr itself, or a Python or numpy number as a constant.
-
-    A 0-d array is lifted as its `.item()`, by these same rules for that Python
-    value: a bool, int or float array is the node its number is, and an object
-    array holding an Expr is that Expr. What they refuse stays refused."""
-    if isinstance(v, Expr):
-        return v
+def _lift(v) -> Expr:
+    """`lift(v)` where `v` is neither an Expr nor a Python number."""
     if isinstance(v, np.ndarray) and v.ndim == 0:
         dtype, seen = v.dtype, set()
         while isinstance(v, np.ndarray) and v.ndim == 0 and id(v) not in seen:  # an object array may hold itself
@@ -422,6 +352,23 @@ def lift(v) -> Expr:
         return const(float(v))
     raise TypeError(f"{type(v).__name__} is not a number or an Expr; a function is traced with trace() or "
                     "sampled at build time, never stored")
+
+
+def _operator(op: int, a, b):
+    """`a <op> b`, one of them an Expr and the other neither that nor a Python number. An array operand of dimension
+    above 0 is numpy's: NotImplemented hands `x * RIGHT` to the array's reflected operator, which broadcasts
+    through __array_ufunc__ as `RIGHT * x` does (where numpy has no traced ufunc, as for `&`, its refusal is
+    __array_ufunc__'s). `==` with anything but a number is Python's fallback."""
+    if op == Op.Eq:
+        return _compare(op, a, b) if isinstance(b, _NUMBERS) else NotImplemented
+    if _array(a) or _array(b):
+        return NotImplemented
+    return (_compare if op in (Op.Lt, Op.Le) else _binary)(op, a, b)
+
+
+_NODES.setup(Expr, Op, Type, _lift, _operator)
+const, lift, _f64, _bool = _NODES.const, _NODES.lift, _NODES.f64, _NODES.boolean
+_unary, _binary, _compare = _NODES.unary, _NODES.binary, _NODES.compare
 
 
 def time() -> Expr:
@@ -534,34 +481,6 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     if not 0 <= c < table.dims:
         raise ValueError(f"component {component!r} of a sampled function of {table.dims}")
     return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, c, table)
-
-
-def _f64(x) -> Expr:
-    if type(x) is float:  # most operands
-        return Expr(Op.Const, Type.F64, (), x)
-    e = x if isinstance(x, Expr) else lift(x)
-    if e.type != Type.F64:
-        raise TypeError(f"{e!r} is a boolean; arithmetic needs a number (use where())")
-    return e
-
-
-def _bool(x) -> Expr:
-    e = x if isinstance(x, Expr) else lift(x)
-    if e.type != Type.Bool:
-        raise TypeError(f"{e!r} is a number; a condition needs a comparison")
-    return e
-
-
-def _unary(op: int, a) -> Expr:
-    return Expr(op, Type.F64, (_f64(a),))
-
-
-def _binary(op: int, a, b) -> Expr:
-    return Expr(op, Type.F64, (_f64(a), _f64(b)))
-
-
-def _compare(op: int, a, b) -> Expr:
-    return Expr(op, Type.Bool, (_f64(a), _f64(b)))
 
 
 def eq(a, b) -> Expr: return _compare(Op.Eq, a, b)

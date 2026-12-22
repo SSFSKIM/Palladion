@@ -899,6 +899,7 @@ TEST(SceneCarry, AnUnknownReadTurnsTheDecisionOffAndThePackageRunsAsBefore) {
   s.pkg->composition->view_group = view;
   ViewContent c = view_content(s, view, view);
   s.tween(view, P::Scale, c.a, constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+  s.t().root = s.seq({s.t().root, s.frames(6)});  // a hold after it all
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
   ASSERT_TRUE(built);
   ir::Diagnostics d;
@@ -920,7 +921,7 @@ TEST(SceneCarry, AnUnknownReadTurnsTheDecisionOffAndThePackageRunsAsBefore) {
   EXPECT_NE(off->counts().carry_why.find("read " + std::to_string(live)), std::string::npos) << off->counts().carry_why;
   EXPECT_EQ(off->counts().owned_under_group, off->counts().under_group);
   EXPECT_EQ(off->counts().inexact_nodes, 0u);
-  // Its reader varies at every instant, so no frame holds and each is a run of one; the package as it is has held frames.
+  // Its reader varies at every instant, so no frame holds and each is a run of one, the last six of the package too.
   EXPECT_LT(on->runs(0, on->duration(), 1).size(), std::size_t(on->duration()));
   EXPECT_FALSE(off->holds_between(0, 1, 1));
   EXPECT_EQ(off->runs(0, off->duration(), 1).size(), std::size_t(off->duration()));

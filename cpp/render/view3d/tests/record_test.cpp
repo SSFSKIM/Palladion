@@ -407,7 +407,16 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   }
 }
 
-TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
+// The label of the pipeline that orders 9 to 32 links.
+std::string tail32_label(const RegistrySnapshot& r, const std::string& id) {
+  const auto* member = r.implementation("engine.view3d", id);
+  if (!member) return "no member " + id;
+  for (const auto& p : member->exec.pipelines)
+    if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p); c && c->label.starts_with("view3d.tail")) return c->label;
+  return "no tail";
+}
+
+TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
   for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
     Registry r;
     register_today_kinds(r);
@@ -415,10 +424,12 @@ TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
     register_graph_tuning(r);
     register_view3d(r, ViewStorage::Recyclable, count);
     const auto base = r.freeze();
-    register_parallel_tail32(r, count);
+    register_other_tail32(r, count);
     const auto expanded = r.freeze();
     for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
-      const auto id = view_implementation(cls, count);
+      const bool vulkan = cls == gpu::DeviceClass::VulkanCore;
+      const std::string id = view_implementation(cls, count);
+      const std::string other = vulkan ? ".serial32" : ".parallel32";
       const auto facts = gpu::trace::factsFor(cls);
       const auto p = builtin_preset("preview", *base);
       ASSERT_TRUE(p);
@@ -430,9 +441,16 @@ TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
       EXPECT_EQ(before->key, after->key);
       ASSERT_EQ(before->runnable.size(), 1u);
       ASSERT_EQ(after->runnable.size(), 1u);
-      const std::string opaque = std::string(id) + ".opaque";
+      const std::string opaque = id + ".opaque";
       EXPECT_EQ(before->runnable.front().second, (std::vector<std::string>{opaque, id}));
-      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{opaque, id, std::string(id) + ".parallel32"}));
+      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{opaque, id, id + other}));
+      // One list member by default, so one set of its pipelines is warmed: parallel on Vulkan, serial on Apple.
+      const auto serial = "view3d.tail0", parallel = "view3d.tail.parallel32";
+      EXPECT_EQ(tail32_label(*base, id), vulkan ? parallel : serial);
+      EXPECT_EQ(tail32_label(*expanded, id), vulkan ? parallel : serial);
+      EXPECT_EQ(tail32_label(*expanded, id + other), vulkan ? serial : parallel);
+      EXPECT_EQ(tail_implementation(cls, count, TailSort::Serial), vulkan ? id + other : id);
+      EXPECT_EQ(tail_implementation(cls, count, TailSort::Parallel), vulkan ? id : id + other);
       const auto* lean = base->implementation("engine.view3d", opaque);
       ASSERT_TRUE(lean && lean->exec.fits && lean->exec.judge);
       // A sample pool overrun grows only its own record count.
@@ -1272,7 +1290,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     ASSERT_TRUE(large);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else {
-    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
+    // Without a list of tiles after the step's record, whose bytes are compared.
+    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored, CountLinks::Granted, TileResolve::Never);
   }
   regions::register_composite(r, regions::ViewReads::ActiveTiles);
   const auto registry = r.freeze();

@@ -297,6 +297,20 @@ Bytes triangles(const FrameData& f, std::span<const U> draws) {
   return n;
 }
 
+// The tiles that a granted view resolves, ascending; none where it resolves the box. From the frame alone, so that the
+// slot's size, its bytes and the dispatch agree.
+std::span<const U> listed_tiles(const void* context, TileResolve choice) {
+  if (choice == TileResolve::Never) return {};
+  const auto& f = regions::FrameContext::from(context);
+  if (!f.local()) return {};
+  const auto box = f.middle_bounds();
+  const Bytes tiles = Bytes((box.x1 + 7) / 8 - box.x0 / 8) * ((box.y1 + 7) / 8 - box.y0 / 8);
+  if (choice == TileResolve::PerFrame && 2 * tiles < 3 * Bytes(f.active())) return {};
+  return f.tiles().last(f.active());
+}
+// The list ends in tiles outside every view, to a whole row of csTiles' groups.
+constexpr Bytes listed_bytes(std::size_t tiles) { return tiles ? (tiles + abi::kTilesPerRow - 1) * sizeof(U) : 0; }
+
 bool opaque_fits(const FitContext& c) {
   const FrameData* data;
   try {
@@ -314,7 +328,7 @@ bool opaque_fits(const FitContext& c) {
   return c.within(counts);
 }
 
-Sizes sizes(const SizeContext& c, bool apple, bool lists) {
+Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
   Sizes s;
   const FrameData* data;
   try {
@@ -350,7 +364,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists) {
     return s;
   }
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
-  s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
+  s.slots = {sizeof(StepUniforms) + listed_bytes(listed_tiles(c.frame, choice).size()), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              report, report, report, 0, 0, 0};
   auto finish = [&](U limit) {
@@ -398,7 +412,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists) {
   return s;
 }
 
-void prepare_step(const CpuContext& c, bool lists) {
+void prepare_step(const CpuContext& c, bool lists, TileResolve choice) {
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
   std::uint64_t written = 0;
@@ -426,6 +440,12 @@ void prepare_step(const CpuContext& c, bool lists) {
     put(Step, std::span(&limited, 1));
   } else {
     put(Step, std::span(&step, 1));
+  }
+  if (const auto tiles = listed_tiles(c.frame, choice); !tiles.empty()) {
+    const auto to = c.stream[Step].subspan(sizeof(StepUniforms), listed_bytes(tiles.size()));
+    std::memcpy(to.data(), tiles.data(), tiles.size_bytes());
+    std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
+    written += to.size();
   }
   put(Draws, std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
   put(Glyphs, std::span(v.glyphs));
@@ -476,9 +496,9 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   return j;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4 };
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4, ListedResolve };
 
-void record(RecordContext& c, bool requested, bool lists) {
+void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
   const U pass = lists ? c.template_index : opaque_passes.at(c.template_index);
   switch (pass) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
@@ -556,6 +576,24 @@ void record(RecordContext& c, bool requested, bool lists) {
       } else {
         push.first_row = x0 << 16 | y0;
       }
+      // The grant is the composite's box: any other reader's statement would not be about its tiles.
+      const auto tiles = restricted && !none && !limited && limit >= 8 * abi::kTilesPerRow ? listed_tiles(c.frame, choice)
+                                                                                          : std::span<const U>{};
+      const auto box = regions::FrameContext::from(c.frame).middle_bounds();
+      if (!tiles.empty() && regions::Rect{need.x, need.y, need.x + need.width, need.y + need.height} == box) {
+        // Those of the chunk's rows; one that two chunks share is in both, and each resolves its own rows of it.
+        const U across = (c.width + 7) / 8;
+        const auto from = std::ranges::lower_bound(tiles, U(c.chunk.begin) / 8 * across);
+        const auto to = std::ranges::lower_bound(tiles, (U(c.chunk.end) + 7) / 8 * across);
+        const U count = std::max(1u, U(to - from));  // with none, a tile outside the chunk's rows
+        push.first_row = U(from - tiles.begin());
+        push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
+        if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
+        e->dispatch(c.pipelines[lists ? U(ListedResolve) : 3u], &push, sizeof push,
+                    8 * std::min(count, abi::kTilesPerRow), (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
+        e->end();
+        return;
+      }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
@@ -614,8 +652,16 @@ void record(RecordContext& c, bool requested, bool lists) {
 
 }  // namespace
 
-static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts) {
+static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort) {
+  if (sort == TailSort::Parallel) return {shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
+  return {shaders::view_tail_32(), "csTail", "view3d.tail0"};
+}
+
+static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
+                             TileResolve tiles) {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
+  // Only a recyclable view is granted less than the whole of itself.
+  if (storage != ViewStorage::Recyclable || (metal && tiles == TileResolve::PerFrame)) tiles = TileResolve::Never;
   graph::Implementation i;
   i.kind = "engine.view3d";
   i.id = view_implementation(cls, counts);
@@ -631,10 +677,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }},
   };
   i.forms = {graph::kY10, graph::kIds, {}};
+  const auto tail32 = tail32_pipeline(device_tail_sort(cls));
   auto& x = i.exec;
   x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
                metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), shaders::view_shallow(),
-               shaders::tail_args(), shaders::view_tail_32(), shaders::view_tail_128(),
+               shaders::tail_args(), tail32.module, shaders::view_tail_128(),
                shaders::view_tail_512(), shaders::view_tail_4096()};
   const bool requested = counts == CountLinks::Requested;
   if (requested) {
@@ -664,9 +711,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csResolve", "view3d.resolve"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
-  for (U k = 0; k < 4; ++k)
+  x.pipelines.push_back(tail32);
+  for (U k = 1; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", "view3d.resolve.limited"});
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTiles", "view3d.resolve.tiles"});
   std::string error;
   auto add = [&](Implementation member, bool lists) {
     auto& exec = member.exec;
@@ -679,9 +728,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     exec.outputs = [lists](const SizeContext& c) {
       return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists) * 64}, {0}};
     };
-    exec.sizes = [metal, lists](const SizeContext& c) { return sizes(c, metal, lists); };
-    exec.cpu = [lists](const CpuContext& c) { prepare_step(c, lists); };
-    exec.record = [requested, lists](RecordContext& c) { record(c, requested, lists); };
+    exec.sizes = [metal, lists, tiles](const SizeContext& c) { return sizes(c, metal, lists, tiles); };
+    exec.cpu = [lists, tiles](const CpuContext& c) { prepare_step(c, lists, tiles); };
+    exec.record = [requested, lists, tiles](RecordContext& c) { record(c, requested, lists, tiles); };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
         return judge_pools(requested, metal, words);
@@ -695,7 +744,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       exec.modules = {x.modules[0], resolve};
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, "csResolve", "view3d.resolve.opaque"},
-          gpu::ComputePipelineDesc{resolve, "csLimited", "view3d.resolve.opaque.limited"}};
+          gpu::ComputePipelineDesc{resolve, "csLimited", "view3d.resolve.opaque.limited"},
+          gpu::ComputePipelineDesc{resolve, "csTiles", "view3d.resolve.opaque.tiles"}};
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
@@ -704,24 +754,25 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
-void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts) {
-  register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts);
-  register_variant(r, gpu::DeviceClass::AppleTile, storage, counts);
+void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts, TileResolve tiles) {
+  register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts, tiles);
+  register_variant(r, gpu::DeviceClass::AppleTile, storage, counts, tiles);
 }
 
-void register_parallel_tail32(graph::Registry& r, CountLinks counts) {
+void register_other_tail32(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
-    const auto* base = r.implementation("engine.view3d", view_implementation(cls, counts));
-    if (!base) throw std::logic_error("parallel32 needs the matching view3d lists");
-    auto member = *base;
-    member.group = base->group_id();
-    member.id += ".parallel32";
+    const auto* own = r.implementation("engine.view3d", view_implementation(cls, counts));
+    if (!own) throw std::logic_error("the other tail sort needs the matching view3d lists");
+    auto member = *own;
+    const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
+    member.group = own->group_id();
+    member.id = tail_implementation(cls, counts, sort);
     auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(FirstTail));
     auto& modules = member.exec.modules;
     const auto it = std::ranges::find(modules, pipeline.module);
     if (it == modules.end()) throw std::logic_error("missing view3d tail module");
-    pipeline.module = *it = shaders::view_tail_parallel32();
-    pipeline.label = "view3d.tail.parallel32";
+    pipeline = tail32_pipeline(sort);
+    *it = pipeline.module;
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }

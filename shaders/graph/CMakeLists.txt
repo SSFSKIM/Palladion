@@ -17,6 +17,8 @@ pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_
 # graph-check's recycle arm (cpp/graph/check/kinds.cpp's register_recycle): a library of its own, outside the warmed
 # class graph-cost salts, like the extensions it is registered beside.
 pld_gpu_shader_library(pld_graph_recycle_shaders NAMESPACE palladion::graph::rshaders NO_CONTRACT SOURCES recycle.slang)
+# The same of its other-frames arm (cpp/graph/check/reuse_kinds.cpp's register_reuse).
+pld_gpu_shader_library(pld_graph_reuse_shaders NAMESPACE palladion::graph::reuse_shaders NO_CONTRACT SOURCES reuse.slang)
 
 # The unpinned build of the same fused kernels, test-only and in no graph: graph-cost's pin pair (what the pin costs) and
 # the build-time reading's own control (pld_graph_pin_test: the reading sees the marks missing and Metal contracting).

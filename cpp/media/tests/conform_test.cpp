@@ -1,0 +1,141 @@
+// How a clip meets its slot (C7 D10): which frame is shown when, and what its planes mean.
+#include "palladion/media/conform.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <random>
+
+using namespace palladion::media;
+
+namespace {
+
+std::vector<int64_t> shown(ClipTiming c) {
+    std::vector<int64_t> out;
+    for (int64_t k = 0; k < c.slot; ++k) out.push_back(sourceFrame(c, k));
+    return out;
+}
+
+// One colour everywhere, 4:2:0.
+std::vector<float> flat(int y, int cb, int cr, const ClipColour& c, int bits = 8) {
+    const int shift = bits == 10 ? 6 : 0;
+    std::vector<uint8_t> luma, chroma;
+    const auto put = [&](std::vector<uint8_t>& v, int s) {
+        v.push_back(uint8_t(s << shift));
+        if (bits == 10) v.push_back(uint8_t(s << shift >> 8));
+    };
+    for (int i = 0; i < 4; ++i) put(luma, y);
+    put(chroma, cb), put(chroma, cr);
+    const size_t pitch = bits == 10 ? 4 : 2;
+    return toRgb({2, 2, bits, luma.data(), pitch, chroma.data(), pitch}, c);
+}
+
+}  // namespace
+
+TEST(Conform, ThirtyIntoSixtyShowsEachTwice) {
+    for (const bool pinned : {false, true}) {
+        const std::vector<int64_t> s = shown({150, {30, 1}, 300, {60, 1}, pinned});
+        for (int64_t k = 0; k < 300; ++k) ASSERT_EQ(s[size_t(k)], k / 2);
+    }
+}
+
+TEST(Conform, OtherRatesShowTheNearestInTime) {
+    EXPECT_EQ(shown({4, {24, 1}, 10, {60, 1}, false}), (std::vector<int64_t>{0, 0, 1, 1, 2, 2, 2, 3, 3, 3}));
+    EXPECT_EQ(shown({6, {60, 1}, 3, {30, 1}, false}), (std::vector<int64_t>{0, 2, 4}));
+    EXPECT_EQ(shown({8, {30, 1}, 6, {24, 1}, false}), (std::vector<int64_t>{0, 1, 2, 4, 5, 6}));
+    EXPECT_EQ(shown({2, {30, 1}, 6, {60, 1}, false}), (std::vector<int64_t>{0, 0, 1, 1, 1, 1})) << "the last is held";
+    // 29.97 out of 30: one frame in a thousand is passed over.
+    const std::vector<int64_t> s = shown({900, {30, 1}, 900, {30000, 1001}, false});
+    int passed = 0;
+    for (size_t k = 1; k < s.size(); ++k) {
+        ASSERT_TRUE(s[k] - s[k - 1] == 1 || s[k] - s[k - 1] == 2 || s[k] == 899) << k;
+        passed += s[k] - s[k - 1] == 2;
+    }
+    EXPECT_EQ(passed, 1);
+    // Hours in, still exact.
+    EXPECT_EQ(sourceFrame({int64_t(1) << 40, {30000, 1001}, int64_t(1) << 40, {60000, 1001}, false}, (int64_t(1) << 40) - 1),
+              (int64_t(1) << 39) - 1);
+}
+
+TEST(Conform, APinnedClipIsSpreadWhole) {
+    for (const int64_t slot : {2, 7, 299, 301, 450, 77}) {
+        const std::vector<int64_t> s = shown({150, {30, 1}, slot, {60, 1}, true});
+        EXPECT_EQ(s.front(), 0) << slot;
+        EXPECT_EQ(s.back(), 149) << slot;
+        for (size_t k = 1; k < s.size(); ++k) ASSERT_GE(s[k], s[k - 1]);
+    }
+    EXPECT_EQ(shown({150, {30, 1}, 1, {60, 1}, true}), std::vector<int64_t>{0});
+    EXPECT_EQ(shown({6, {60, 1}, 3, {30, 1}, true}), (std::vector<int64_t>{0, 3, 5}));
+}
+
+TEST(Conform, CodeValuesAreWhatTheTagsSay) {
+    ClipColour c;  // BT.601, limited
+    for (float v : flat(235, 128, 128, c)) EXPECT_NEAR(v, 1, 1e-6);
+    for (float v : flat(16, 128, 128, c)) EXPECT_NEAR(v, 0, 1e-6);
+    // 75% red in BT.601: 65, 100, 212 (BT.801).
+    std::vector<float> red = flat(65, 100, 212, c);
+    EXPECT_NEAR(red[0], 0.75, 0.005); EXPECT_NEAR(red[1], 0, 0.005); EXPECT_NEAR(red[2], 0, 0.005);
+    c.matrix = 1;  // and in BT.709: 51, 109, 212
+    red = flat(51, 109, 212, c);
+    EXPECT_NEAR(red[0], 0.75, 0.005); EXPECT_NEAR(red[1], 0, 0.005); EXPECT_NEAR(red[2], 0, 0.005);
+    red = flat(51 * 4, 109 * 4, 212 * 4, c, 10);
+    EXPECT_NEAR(red[0], 0.75, 0.005); EXPECT_NEAR(red[1], 0, 0.005); EXPECT_NEAR(red[2], 0, 0.005);
+    c.fullRange = true;
+    EXPECT_NEAR(flat(51, 128, 128, c)[0], 0.2, 1e-6);
+    // White stays white and grey grey in other primaries; a P3 red is out of BT.709's and is clamped there.
+    c.primaries = 12;
+    for (float v : flat(255, 128, 128, c)) EXPECT_NEAR(v, 1, 1e-4);
+    for (float v : flat(51, 128, 128, c)) EXPECT_NEAR(v, 0.2, 1e-4);
+    c.primaries = 1, c.transfer = 16;
+    EXPECT_NE(validate(c).find("transfer characteristics 16"), std::string::npos);
+    c.transfer = 1;
+    EXPECT_EQ(validate(c), "");
+}
+
+// A ramp in chroma: what a sample's place is decides the value beside it.
+TEST(Conform, ChromaIsReadWhereItSits) {
+    const std::vector<uint8_t> luma(8 * 2, 128), chroma = {88, 128, 108, 128, 128, 128, 148, 128};
+    ClipColour c;
+    c.fullRange = true, c.matrix = 1;
+    const auto blue = [&](uint8_t location) {
+        c.chromaLocation = location;
+        const std::vector<float> rgb = toRgb({8, 2, 8, luma.data(), 8, chroma.data(), 8}, c);
+        std::vector<double> cb;
+        for (size_t x = 0; x < 8; ++x) cb.push_back((rgb[x * 3 + 2] - 128 / 255.0) / (2 * (1 - 0.0722)) * 255);
+        return cb;
+    };
+    const std::vector<double> left = {-40, -30, -20, -10, 0, 10, 20, 20}, centre = {-40, -35, -25, -15, -5, 5, 15, 20};
+    for (size_t x = 0; x < 8; ++x) {
+        EXPECT_NEAR(blue(0)[x], left[x], 1e-3) << x;
+        EXPECT_NEAR(blue(1)[x], centre[x], 1e-3) << x;
+    }
+}
+
+TEST(Conform, TheMatchUndoesADrift) {
+    std::mt19937 r(3);
+    std::uniform_real_distribution<float> u(0.1f, 0.9f), noise(-0.01f, 0.01f);
+    std::vector<float> wanted(3 * 4000), got(wanted.size());
+    for (size_t i = 0; i < wanted.size(); ++i) wanted[i] = u(r);
+    for (size_t p = 0; p < wanted.size(); p += 3)
+        for (size_t c = 0; c < 3; ++c)
+            got[p + c] = 0.94f * wanted[p + c] + 0.02f * wanted[p + (c + 1) % 3] - 0.01f + noise(r);
+    const ColourMatch m = fitColourMatch(got, wanted);
+    double before = 0, after = 0;
+    for (size_t p = 0; p < got.size(); p += 3)
+        for (size_t c = 0; c < 3; ++c) {
+            const float* k = m.data() + 4 * c;
+            before += std::pow(got[p + c] - wanted[p + c], 2);
+            after += std::pow(k[0] * got[p] + k[1] * got[p + 1] + k[2] * got[p + 2] + k[3] - wanted[p + c], 2);
+        }
+    EXPECT_LT(after, before / 15);
+    // One grey says nothing of other colours: they keep their hue, and nearly their place.
+    const std::vector<float> grey(300, 0.5f), darker(300, 0.48f);
+    const ColourMatch g = fitColourMatch(darker, grey);
+    for (size_t c = 0; c < 3; ++c) {
+        const float* k = g.data() + 4 * c;
+        EXPECT_NEAR(k[0] * 0.48f + k[1] * 0.48f + k[2] * 0.48f + k[3], 0.5, 1e-3);
+        EXPECT_NEAR(k[c] + k[3], 1.02, 0.02);
+    }
+    EXPECT_EQ(fitColourMatch(grey, grey), kNoMatch);
+    EXPECT_EQ(fitColourMatch({}, {}), kNoMatch);
+}
