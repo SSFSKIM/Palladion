@@ -13,6 +13,7 @@ import copy
 from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
+from palladion.mobject.handle import settling
 from palladion.mobject.lowering import _base_frame
 from palladion.mobject.membership import reachable
 from palladion.mobject.typeset import Typeset
@@ -34,6 +35,8 @@ class Cut:
         self.handles = {}
         self.cache = {}
         self.reason = ""
+        with settling(), plain_reads.Off():
+            self.writes = list(self._writes())
 
     def _held(self, e):
         if e.op != X.Op.Read:
@@ -169,10 +172,7 @@ class Cut:
             h = self.handles[id(change.node)]
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
-    def apply(self):
-        from palladion.mobject.handle import settling
-
+    def publish(self):
         with settling(), plain_reads.Off():
-            writes = list(self._writes())
-            for h, prop, result, style in writes:
+            for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)

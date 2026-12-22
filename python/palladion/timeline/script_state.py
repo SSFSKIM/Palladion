@@ -1,7 +1,8 @@
 """The script's pose after each play, separate from the authored scene.
 
-The proved list (_decide) establishes the endpoint; a parallel play must
-also pass _apart. Cut evaluates the compiler's per-carrier writes into a
+The proved list (_decide) establishes the endpoint. Parallel edits
+must stand apart or have a common start and disjoint writes. Cut
+evaluates the compiler's per-carrier writes into a
 private graph of shadows. The originals still build the timeline. A read
 consults those shadows, including inside new selections; a copy gets its
 own graph. Unknown writes, updaters and placement left to the solve
@@ -319,15 +320,15 @@ class ScriptState:
         from palladion.mobject.membership import reachable
         from palladion.mobject.tracker import ValueTracker
 
+        self._occupants = None  # ownership graph, lazy until the first ordered replacement
+        self._introductions = []
+        self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
         self.controls = {id(h.node): h for h in reachable(scene._handles) if isinstance(h, ValueTracker)}
         self._scene = weakref.ref(scene)
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
-        self._occupants = None  # ownership graph, lazy until the first ordered replacement
-        self._introductions = []
-        self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
         self.plays = 0  # the plays applied
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
@@ -462,11 +463,12 @@ class ScriptState:
         self.plays += 1
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
-        acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
         self._slots(item, leaves)
+        why = None
+        acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
         if len(acting) > 1:
             why = self._apart(acting)
-            if why is not None:
+            if why is not None and not self._common_start(item, acting):
                 self._several(acting, *why)
                 return
         # A control read in a lowered expression is live, not necessarily
@@ -477,14 +479,36 @@ class ScriptState:
             from palladion.mobject.membership import reachable
 
             writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
+        pending = []
         for leaf in acting:
             if self._settle(leaf):
                 try:
-                    self._carry_out(leaf, writing)
+                    cut = self._prepare(leaf, writing)
+                    if cut is not None:
+                        pending.append(cut)
                 except _ShadowUnavailable as e:
                     self.mark_unknown(leaf.decision.subject, leaf.item,
                                       f"has no independent snapshot at the script's line ({e})")
+        if why is not None:
+            # A shared carrier need not be a shared write. Only publish
+            # if *all* the edits were lowered and the channels are disjoint.
+            keys = [(id(h) if style else id(h.node), prop) for cut in pending for h, prop, _, style in cut.writes]
+            if len(pending) != len(acting) or len(keys) != len(set(keys)):
+                self._several(acting, *why)
+                return
+        for cut in pending:
+            cut.publish()
         self._answers.clear()
+
+    def _common_start(self, play, leaves):
+        """Direct, unanchored positive-length edits capture the same start.
+        An instant, wrapper or operand can require the solve's ordering."""
+        from .animation import Parallel
+
+        return (self._scene().frame_clock != "manim" and type(play) is Parallel and len(leaves) == len(play.items)
+                and all(leaf.decision.kind == _EDIT and not leaf.decision.operands and leaf.item is member
+                        and member._at is None and member._until is None and member.length[1] > 0
+                        for leaf, member in zip(leaves, play.items, strict=True)))
 
     def _apart(self, leaves: list) -> tuple[str, str] | None:
         """Why a play of several animations is not answered leaf by leaf, with a remedy of its
@@ -887,7 +911,7 @@ class ScriptState:
                 return True
         return False
 
-    def _carry_out(self, leaf, writing) -> None:
+    def _prepare(self, leaf, writing):
         """A replacement changes structure; all other proved edits write channels."""
         from .settled import Cut
 
@@ -902,7 +926,7 @@ class ScriptState:
             return
         self.touch(d.subject)
         try:
-            Cut(self, leaf.item, writing).apply()
+            return Cut(self, leaf.item, writing)
         except Exception as e:  # noqa: BLE001 - a cut which needs the solve cannot answer here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")

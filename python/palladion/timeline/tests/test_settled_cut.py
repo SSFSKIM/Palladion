@@ -425,16 +425,29 @@ def test_a_partial_paint_mark_cannot_hide_a_later_unresolved_write(pld_ir):
     s.add(a, t)
     s.play(a.animate.set_stroke(width=t.value))
     s.play(a.animate.set_fill(opacity=.4), a.animate.set_stroke(opacity=.6))
-    try:
-        value = a.get_fill_opacity()
-    except DiagnosticError as e:
-        assert e.code == "PLAY_READ_UNKNOWN"
-        value = None
+    fill, stroke = a.get_fill_opacity(), a.get_stroke_opacity()
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        a.get_stroke_width()
     s.wait(.1)
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
-    assert ev.prop("a", "fill_opacity", -1) == [.4]
-    if value is not None:
-        assert value == pytest.approx(.4)
+    assert fill == pytest.approx(ev.prop("a", "fill_opacity", -1)[0])
+    assert stroke == pytest.approx(ev.prop("a", "stroke_opacity", -1)[0])
+
+
+@pytest.mark.parametrize("order", [False, True])
+def test_parallel_cut_composes_disjoint_writes_on_a_carrier(pld_ir, order):
+    a, b = P.Dot(key="a"), P.Dot(P.RIGHT, key="b")
+    s = P.Scene(fps=10)
+    s.add(a, b)
+    edits = (a.animate.set_stroke(width=2.), P.VGroup(a, b).animate.shift(P.UP), P.FadeToColor(a, P.RED))
+    s.play(*(edits[::-1] if order else edits))
+    saved = a.copy()
+    saved.node.key = "saved"
+    s.play(P.Add(saved))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(center(ev, "saved"), center(ev, "a"), atol=1e-9)
+    np.testing.assert_allclose(ev.style("saved", -1), ev.style("a", -1), atol=1e-9)
 
 
 @pytest.mark.parametrize("kind", ["set_angle", "put_start_and_end_on"])
