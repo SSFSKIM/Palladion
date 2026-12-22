@@ -11,8 +11,9 @@ namespace palladion::media {
 struct LoopFile::Impl {
     struct Segment {
         std::vector<uint8_t> held;  // written before its turn
-        bool ended = false;
+        bool claimed = false, ended = false;
     };
+    VideoFormat format;
     std::unique_ptr<ChildProcess> mux;
     std::mutex muxM;  // before m; held while the muxer takes bytes, which can wait for it
     mutable std::mutex m;
@@ -48,19 +49,30 @@ std::shared_ptr<LoopFile> LoopFile::create(const std::string& ffmpeg, const Vide
         if (error) *error = why;
         return nullptr;
     }
+    i->format = format;
     i->segments.resize(segments);
     return std::shared_ptr<LoopFile>(new LoopFile(std::move(i)));
 }
 
-uint32_t LoopFile::segments() const { return uint32_t(impl_->segments.size()); }
+std::string LoopFile::claim(uint32_t segment, const VideoFormat& format) {
+    std::lock_guard l(impl_->m);
+    if (segment >= impl_->segments.size()) return "the file has no segment " + std::to_string(segment);
+    const VideoFormat& f = impl_->format;
+    if (format.width != f.width || format.height != f.height || format.rate.num != f.rate.num || format.rate.den != f.rate.den)
+        return "the file's pictures have another size or rate";
+    Impl::Segment& s = impl_->segments[segment];
+    if (std::exchange(s.claimed, true) || s.ended) return "segment " + std::to_string(segment) + " has had its writer";
+    return {};
+}
 
 bool LoopFile::write(uint32_t segment, std::vector<uint8_t> bytes) {
     Impl& f = *impl_;
     {
         std::lock_guard l(f.m);
+        if (f.segments.at(segment).ended) return false;
         if (segment != f.turn) {
             f.mostHeld = std::max(f.mostHeld, f.heldBytes += bytes.size());
-            auto& held = f.segments.at(segment).held;
+            auto& held = f.segments[segment].held;
             held.insert(held.end(), bytes.begin(), bytes.end());
             return !f.stopped;
         }

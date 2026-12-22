@@ -839,6 +839,7 @@ TEST_F(Encode, TheLoopsSinksWriteSegmentsOfOneFile) {
         const std::string again = g.out + "/loop-kept-" + std::to_string(cut) + ".mp4";
         one.sink.file = LoopFile::create(pinnedTool("ffmpeg"), kHardware, again, 2, &why);
         ASSERT_TRUE(one.sink.file) << why;
+        EXPECT_EQ(one.sink.file->claim(1, kHardware), "");
         EXPECT_TRUE(one.sink.file->write(1, kept));
         EXPECT_TRUE(one.sink.file->end(1, ""));
         EXPECT_EQ(one.run(first, "", loopfeed::Fault::None, &failure), cut);
@@ -861,6 +862,18 @@ TEST_F(Encode, TheLoopsSinksWriteSegmentsOfOneFile) {
         two.sink.segment = 2;
         EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
         EXPECT_NE(failure.find("no segment 2"), std::string::npos) << failure;
+        // Refused, and not written where the file would never show them.
+        two.sink.segment = 1;
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
+        EXPECT_NE(failure.find("segment 1 has had its writer"), std::string::npos) << failure;
+        EXPECT_FALSE(two.sink.file->write(1, {0}));
+        VideoFormat slower = kHardware;
+        slower.rate = {24, 1};
+        two.sink.file = LoopFile::create(pinnedTool("ffmpeg"), slower, g.out + "/loop-cut-slower.mp4", 1, &why);
+        ASSERT_TRUE(two.sink.file) << why;
+        two.sink.segment = 0;
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
+        EXPECT_NE(failure.find("another size or rate"), std::string::npos) << failure;
     }
 }
 

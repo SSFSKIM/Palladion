@@ -261,6 +261,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   rate::Used used;
   media::LoopEncoderStats stats;  // both sessions' together
   std::uint64_t starts = 0;  // starting the muxer, which today's sink does as it opens
+  std::uint64_t collector = 0;  // the busier collecting thread on a CPU
   std::uint64_t held = 0;    // the second segment's bytes that waited for the first
   std::uint32_t retries = 0, drawn = 0;
   {
@@ -335,6 +336,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
         const media::LoopEncoderStats s = sinks[i]->stats();
         stats.coded += s.coded, stats.bitstreamBytes += s.bitstreamBytes, stats.slotsNs += s.slotsNs;
         stats.submitNs += s.submitNs, stats.submitCpuNs += s.submitCpuNs, stats.collectCpuNs += s.collectCpuNs;
+        collector = std::max(collector, s.collectCpuNs);
         stats.waitNs += s.waitNs, stats.writeNs += s.writeNs;
         stats.openWaitNs = std::max(stats.openWaitNs, s.openWaitNs), stats.mostQueued = std::max(stats.mostQueued, s.mostQueued);
         if (stats.repeatsRefused.empty()) stats.repeatsRefused = s.repeatsRefused;
@@ -374,7 +376,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
                   std::to_string(stats.slotsNs) + ",\"ready_ns\":" + std::to_string(opening.readyNs) + ",\"wait_ns\":" +
                   std::to_string(stats.openWaitNs) + "},\"encoder\":{\"submit_ns\":" +
                   std::to_string(stats.submitNs) + ",\"submit_cpu_ns\":" + std::to_string(stats.submitCpuNs) +
-                  ",\"collect_cpu_ns\":" + std::to_string(stats.collectCpuNs) + ",\"wait_ns\":" + std::to_string(stats.waitNs) + ",\"write_ns\":" +
+                  ",\"collect_cpu_ns\":" + std::to_string(stats.collectCpuNs) + ",\"collector_cpu_ns\":" + std::to_string(collector) + ",\"wait_ns\":" + std::to_string(stats.waitNs) + ",\"write_ns\":" +
                   std::to_string(stats.writeNs) + ",\"most_queued\":" + std::to_string(stats.mostQueued) +
                   ",\"coded\":" + std::to_string(stats.coded) + ",\"repeats_refused\":" +
                   (stats.repeatsRefused.empty() ? "false" : "true") + "}" + used.json());

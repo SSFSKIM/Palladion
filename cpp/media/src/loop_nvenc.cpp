@@ -689,8 +689,8 @@ std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncod
     std::string why = e ? e->begin() : "no encoder";
     if (why.empty()) {
         const auto file = o.file ? o.file : LoopFile::create(o.ffmpeg, e->format(), o.output, 1, &why);
-        if (file && o.segment >= file->segments()) why = "the file has no segment " + std::to_string(o.segment);
-        else if (file) return std::make_shared<NvencLoopSink>(std::move(e), file, o);
+        if (file && (why = file->claim(o.segment, e->format())).empty())
+            return std::make_shared<NvencLoopSink>(std::move(e), file, o);
         e->end(false);
     }
     if (error) *error = why;

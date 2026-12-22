@@ -62,9 +62,9 @@ def metrics(row):
                   fps_with_session=1e9 * n / whole, open_ms=row["open_ns"] / 1e6,
                   close_ms=row["close_ns"] / 1e6, cpu_ms_per_frame=row["cpu_ns"] / n / 1e6)
     listed = [(t["name"], t["ran_ns"]) for t in row["threads"]]
-    if encoder := row.get("encoder"):  # its two threads end with the file, before the threads are listed
+    if encoder := row.get("encoder"):  # its threads end with the file, before the threads are listed
         result.update({k.replace("_ns", "_ms_per_frame"): v / n / 1e6 for k, v in encoder.items() if k.endswith("_ns")})
-        listed.append(("collector", encoder["collect_cpu_ns"]))
+        listed.append(("collector", encoder["collector_cpu_ns"]))
         result["most_queued"] = encoder["most_queued"]
         result.update({f"opening_{k[:-3]}_ms": v / 1e6 for k, v in row["opening"].items()})
     if listed:

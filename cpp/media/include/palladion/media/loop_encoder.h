@@ -111,8 +111,8 @@ public:
 // refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that
 // order as they come. What a later segment writes before its turn waits in memory, as a bitstream.
 //
-// A segment need not come from a sink: whoever has its bytes from before (HEVC in Annex B, of the same settings) writes
-// and ends it here.
+// A segment need not come from a sink: whoever has its bytes from before (HEVC in Annex B, of the same settings) claims,
+// writes and ends it here.
 class LoopFile {
 public:
     // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started.
@@ -122,13 +122,16 @@ public:
     LoopFile(const LoopFile&) = delete;
     LoopFile& operator=(const LoopFile&) = delete;
 
-    uint32_t segments() const;
+    // Takes a segment for one writer. Empty, or why not: there is none such, it was taken or ended before, or the writer's
+    // pictures are not the file's. createLoopEncoderSink does it for its sink.
+    std::string claim(uint32_t segment, const VideoFormat&);
     bool finished() const;  // every segment ended well and the file is closed
     std::string failure() const;  // the first one's: a segment's or the muxer's
     uint64_t mostHeldBytes() const;
 
     // From any thread, one segment's calls in order: bytes of its stream, and its end with its failure, if any. The last
-    // end closes the file. False once the muxer reads no more; one segment's failure stops no other.
+    // end closes the file. False once the muxer reads no more, or for a segment that ended; one segment's failure stops no
+    // other.
     bool write(uint32_t segment, std::vector<uint8_t> bytes);
     bool end(uint32_t segment, const std::string& failure);
 
