@@ -280,7 +280,15 @@ def main():
             for end in ends:
                 os.close(end)  # so that either program sees the other end early
             ends = ()
-            return [finish(shot, row, "verify", width, height, path, process) for row, path, process in running]
+            done, failed = [], []
+            for row, path, process in running:
+                try:
+                    done.append(finish(shot, row, "verify", width, height, path, process))
+                except (RuntimeError, ValueError) as error:  # one that ends early breaks the other's pipe: show both
+                    failed.append(str(error))
+            if failed:
+                raise RuntimeError("\n".join(failed))
+            return done
         finally:
             for end in ends:
                 os.close(end)
