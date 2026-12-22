@@ -41,9 +41,12 @@ const char* name(Action::Kind k) {
     case Action::Kind::Spin: return "spin";
     case Action::Kind::DeviceLost: return "device-lost";
     case Action::Kind::ExpireReserve: return "expire-reserve";
+    case Action::Kind::EndQuiet: return "end-quiet";
     case Action::Kind::EvictProduct: return "evict-product";
     case Action::Kind::Learn: return "learn";
     case Action::Kind::WorkerReturn: return "worker-return";
+    case Action::Kind::ReclaimStep: return "reclaim-step";
+    case Action::Kind::SchedIdlePoint: return "sched-idle-point";
   }
   return "?";
 }
@@ -358,6 +361,20 @@ void World::planner(const Core& core) {
   }
 }
 
+// The device refused memory since the last reclaim step, or a wait on it stands: the next step frees every idle chunk.
+bool World::devicePressed() const {
+  if (pressure || !deviceAdmits.empty()) return true;
+  for (Req r : deviceProducts)
+    if (productWaiters.contains(r)) return true;
+  for (const auto& [id, f] : frames)
+    if (f.placement && f.deviceEntered && !f.onRoot) return true;
+  return false;
+}
+
+bool World::nothingInFlight() const {
+  return std::ranges::all_of(subs, [](const Sub& s) { return s.final; });
+}
+
 bool World::liveAnything() const {
   for (const Rec& r : recs)
     if (r.state == Rec::State::Recording || (r.state != Rec::State::Done && r.state != Rec::State::Refused && !r.doneSent))
@@ -388,6 +405,8 @@ std::vector<Action> World::actions(const Core& core) const {
       if (bytes <= cfg.core.residentLimit && residentUsed + bytes > cfg.core.residentLimit)
         v.push_back({Action::Kind::SchedEarlyRoom, 0});
     }
+    if (f.kind == Effect::Kind::Reclaim && cfg.idlePoint && !idle3.empty() && nothingInFlight())
+      v.push_back({Action::Kind::SchedIdlePoint, 0});
   }
   for (std::uint32_t i = 0; i < pool.size(); ++i)
     if (workerRuns(core, pool[i])) v.push_back({Action::Kind::Pool, i});
@@ -418,6 +437,9 @@ std::vector<Action> World::actions(const Core& core) const {
   for (std::uint32_t i = 0; i < ready.size(); ++i) v.push_back({Action::Kind::Wake, i});
   if (cfg.pooled && cfg.core.reclaimThread && !freeing.empty()) v.push_back({Action::Kind::FreeDone, 0});
   if (pendingDevice) v.push_back({Action::Kind::FreeDone, 1});
+  if (cfg.pooled && cfg.core.reclaimThread && !idle3.empty() &&
+      (devicePressed() || (cfg.idlePoint && nothingInFlight())))
+    v.push_back({Action::Kind::ReclaimStep, 0});
   if (cfg.spin) v.push_back({Action::Kind::Spin, 0});
   for (std::uint32_t s = 0; s < streamQ.size(); ++s)
     if (!streamQ[s].empty()) v.push_back({Action::Kind::Stream, s});
@@ -492,6 +514,9 @@ std::vector<Action> World::actions(const Core& core) const {
           if (usedRevokes < cfg.revokes) v.push_back({Action::Kind::Revoke, att});
           if (usedCancels < cfg.cancels) v.push_back({Action::Kind::CancelAttempt, att});
         }
+  if (quiet && std::ranges::none_of(events, [](const Event& e) { return e.kind == Event::Kind::Tick; }) &&
+      std::ranges::any_of(cfg.jobs, [&](const JobPlan& j) { return j.spec.cls == Class::Master && !core.jobDone(j.spec.id); }))
+    v.push_back({Action::Kind::EndQuiet, 0});
   if (v.empty() && cfg.core.reserveLingerNs && masterLim() < cfg.core.frameLimit &&
       std::ranges::all_of(cfg.jobs, [&](const JobPlan& j) { return j.spec.cls != Class::Edit || core.jobDone(j.spec.id); }))
     v.push_back({Action::Kind::ExpireReserve, 0});
@@ -906,7 +931,7 @@ bool World::collectProducts(Core& core, std::optional<std::uint32_t> spontaneous
   return returned;
 }
 
-void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
+void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint) {
   switch (e.kind) {
     case Effect::Kind::Guard:
     case Effect::Kind::Stop:
@@ -939,6 +964,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           a.obstacle = Obstacle::Device;
           a.value = e.value;
           deviceAdmits.insert(e.req);
+          pressure = true;
           needs.erase(owner);
           ++witness_.deviceAdmitWaits;
         } else if (d) {
@@ -1108,6 +1134,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       r.req = e.req;
       if (cfg.pooled) {  // the reclaim step completes the frees the planner started
         bool evicted = false, delayed = false;
+        const bool pressed = devicePressed();
+        pressure = false;
         if (e.flag || e.productPressure) {
           DeviceRoom room;
           if (cfg.delayFreeCallback && pendingDevice) {
@@ -1118,11 +1146,6 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           }
           room.pendingFrees = pendingDevice || cfg.freeStream;
           room.makersInFlight = cfg.makerStream;
-          // Device pressure reclaims the idle pool, even where it would normally stay below its floor.
-          if (e.flag && !idle3.empty()) {
-            idle3.clear();
-            r.flag = true;
-          }
           if (cfg.productBytes) {
             evicted = collectProducts(core);
             room.pinnedProducts = productUsed();
@@ -1131,9 +1154,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           if (e.flag) r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
         }
-        // gpu.h "Release": an idle point trims the pool beyond its floor,
-        // independently of an admission batch. Other worlds assume no idle point.
-        if (cfg.idlePoint && !idle3.empty()) {
+        // The device's pressure, or the time with nothing in flight (WorldConfig::idlePoint), frees idle memory too.
+        if ((pressed || idlePoint) && !idle3.empty()) {
           idle3.clear();
           r.flag = true;
         }
@@ -1364,7 +1386,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       } else {
         q.flag = true;
         r.copy = e.req;
-        creditBound(copyEstimate(e.req), "a copy's commit");
+        creditBound(copyEstimate(e.req), true);
         if (cfg.core.transferQueue) {
           Sub s;
           s.serial = Serial(subs.size() + 1);
@@ -1536,7 +1558,7 @@ void World::execPool(Core& core, const Effect& e) {
           const bool root = cfg.derivedLimit && total > cfg.derivedLimit;
           if (root || (cfg.deviceLimit && held3() + residentUsed + pendingDevice + cfg.foreignBytes + total > cfg.deviceLimit)) {
             const auto why = root ? Obstacle::Root : Obstacle::Device;
-            if (!root) deviceProducts.insert(e.req);
+            if (!root) deviceProducts.insert(e.req), pressure = cfg.pooled;
             step = core.productRefused(e.att, state, key, step, true, why, size);
             if (step.takeTicket) {
               ++witness_.productWaits;
@@ -1788,6 +1810,7 @@ void World::execPool(Core& core, const Effect& e) {
             if (!sub.final) ++witness_.deviceWhileDraining;
           if (!recovery) ++witness_.deviceStanding;
           fr.deviceEntered = true;
+          pressure = cfg.pooled;
         }
         ++witness_.bindRefusals;
         r.refusal = refusal;
@@ -2104,6 +2127,7 @@ void World::execPool(Core& core, const Effect& e) {
         if (jobPlan(core.jobOf(r.att)).spec.cls == Class::Master && insts.count(r.att) &&
             r.unit < insts[r.att].plans.size()) {
           sub.estimate += insts[r.att].plans[r.unit].estimate;
+          sub.master = true;
           masterWork += insts[r.att].plans[r.unit].estimate;
         }
         for (std::uint32_t g = 0; g < r.segments; ++g) sub.segs.push_back(Seg{i, g});
@@ -2115,7 +2139,7 @@ void World::execPool(Core& core, const Effect& e) {
         atts.insert(r.att);
       }
       if (atts.size() > 1) ++witness_.packs;
-      creditBound(masterWork, "a submission's master work");  // against the backlog before it, queued debt included
+      creditBound(masterWork, false);  // against the backlog before it, queued debt included
       sub.copies = queuedCopies;
       for (Req c : queuedCopies) sub.estimate += copyEstimate(c);
       for (Req c : queuedCopies)
@@ -2736,6 +2760,18 @@ void World::apply(Core& core, const Action& a) {
             violation = "device turn: a standing Wait kept out a candidate that has not lost to it";
         }
       }
+      if (cfg.core.mastersAhead) editStep(core, e, out);
+      if (cfg.core.firstAlone && violation.empty())
+        for (const Effect& x : out) {
+          if (x.kind != Effect::Kind::Describe) continue;
+          const auto [head, phase, rounds] = core.head(x.stream);
+          std::uint32_t& begun = begunTo[x.stream];
+          if (x.pos && !head && !begun && rounds < 2 && (phase < Phase::Final || phase > Phase::Committed)) {
+            violation = "window: position " + std::to_string(x.pos) + " begins before the first of its stream is judged";
+            break;
+          }
+          begun = std::max(begun, x.pos);
+        }
       absorb(out);
       // A cancel counts as first only if it came before its job's stop; after it, the stop decides.
       if (e.kind == Event::Kind::CancelAttempt && !deadBefore && !committedBefore) {
@@ -2787,7 +2823,8 @@ void World::apply(Core& core, const Action& a) {
       break;
     }
     case Action::Kind::Sched:
-    case Action::Kind::SchedEarlyRoom: {
+    case Action::Kind::SchedEarlyRoom:
+    case Action::Kind::SchedIdlePoint: {
       Effect e = sched.front();
       sched.erase(sched.begin());
       if (cfg.core.mutation == Mutation::OvertakeAdmission && e.kind == Effect::Kind::Admit &&
@@ -2798,7 +2835,7 @@ void World::apply(Core& core, const Action& a) {
         sched.erase(sched.begin());
         execSched(core, other, false);
       }
-      execSched(core, e, a.kind == Action::Kind::SchedEarlyRoom);
+      execSched(core, e, a.kind == Action::Kind::SchedEarlyRoom, a.kind == Action::Kind::SchedIdlePoint);
       if (e.kind == Effect::Kind::Admit) retryTurns.erase(e.req);  // synchronous: credit is already held
       break;
     }
@@ -2987,6 +3024,15 @@ void World::apply(Core& core, const Action& a) {
       }
       memoryReturned(a.index);
       break;
+    case Action::Kind::ReclaimStep:
+      ++witness_.ownSteps;
+      if (!devicePressed()) ++witness_.idlePoints;
+      idle3.clear();
+      freeing.clear();
+      pressure = false;
+      moved(FrameRoot);
+      memoryReturned();
+      break;
     case Action::Kind::WorkerReturn:
       workerTails.erase(std::next(workerTails.begin(), a.index));
       break;
@@ -2994,10 +3040,11 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::EvictProduct:
       if (collectProducts(core, a.index)) memoryReturned();
       break;
+    case Action::Kind::EndQuiet:
     case Action::Kind::ExpireReserve: {
       Event e;
       e.kind = Event::Kind::Tick;
-      e.ns = steps + cfg.core.reserveLingerNs;
+      e.ns = steps + (a.kind == Action::Kind::EndQuiet ? cfg.core.editQuietNs : cfg.core.reserveLingerNs);
       events.push_back(e);
       break;
     }
@@ -3973,6 +4020,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     }
   };
   auto ef = [&](const Effect& e) { digestEffect(e, w, reqAt); };
+  if (cfg.core.mastersAhead) w.push_back(quiet);  // editsLive: the core's jobs say it
   w.push_back(0x1111);
   for (const Event& e : events) ev(e);
   w.push_back(0x2222);
@@ -4050,6 +4098,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   }
   for (const auto& [k, age] : unserved) w.push_back(hk(k) ^ 0x5a20000000000000ull), w.push_back(age);
   if (cfg.pooled) {
+    if (pressure) w.push_back(0x1d29000000000000ull);
     const auto part = [](const Part& c, std::uint64_t tag) { return tag ^ std::uint64_t(c.first) << 48 ^ c.second; };
     for (const Part& c : idle3) w.push_back(part(c, 0x1d1f000000000000ull));
     for (const Part& c : freeing) w.push_back(part(c, 0x1d20000000000000ull));
@@ -4162,29 +4211,80 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
 // S6's bound, from above: master work is granted only onto an empty backlog or within T_q of it (no backfill). The
 // backlog the world sees when the act is executed is at most the one its grant was decided on (acts of the scheduler
 // lane execute in order, and completions only lower it), so an act over the bound here was granted over it.
-void World::creditBound(std::uint64_t work, const char* what) {
+void World::creditBound(std::uint64_t work, bool copy) {
   if (!work || !violation.empty()) return;
+  std::uint64_t outstanding = 0, copies = work;
+  std::uint32_t masters = 0;
+  for (const Sub& s : subs) {
+    if (s.final) continue;
+    outstanding += s.estimate;
+    masters += s.master;
+    for (Req c : s.copies) copies += copyEstimate(c);
+  }
+  for (Req c : queuedCopies) outstanding += copyEstimate(c), copies += copyEstimate(c);
+  if (!outstanding || outstanding + work <= cfg.core.tq) return;
+  // mastersAhead: that many other submissions, whatever the estimates; the copies ahead are bounded by themselves.
+  if (cfg.core.mastersAhead && masters <= cfg.core.mastersAhead && (!copy || copies == work || copies <= cfg.core.tq)) {
+    ++(copy ? witness_.copiesPastBound : witness_.waitsPastBound);
+    return;
+  }
+  violation = std::string("credit: ") + (copy ? "a copy's commit" : "a submission's master work") + " of " +
+              std::to_string(work) + " was granted over a backlog of " + std::to_string(outstanding) + " in " +
+              std::to_string(masters) + " submissions (T_q " + std::to_string(cfg.core.tq) + ")";
+}
+
+// While an edit job is live, and until the quiet after the last one is over, nothing is granted past T_q. Judged as the
+// step that decides it emits it, against what is outstanding in truth or queued before it.
+void World::editStep(const Core& core, const Event& e, const std::vector<Effect>& out) {
+  if (e.kind == Event::Kind::AddJob && e.spec.cls == Class::Edit) {
+    editsLive.insert(e.spec.id);
+    quiet = false;
+    std::uint32_t masters = 0;
+    for (const Sub& s : subs) masters += s.master && !s.final;
+    witness_.editsBehindTwo += masters > 1;
+  }
+  if (e.kind == Event::Kind::Tick && editsLive.empty()) quiet = false;
+  const bool held = !editsLive.empty() || quiet;
+  if (std::erase_if(editsLive, [&](JobId j) { return core.jobDone(j); }) && editsLive.empty()) quiet = true;
+  if (!held || !violation.empty()) return;
+  const auto workOf = [&](const Effect& x) {
+    std::uint64_t w = 0;
+    if (x.kind == Effect::Kind::Submit)
+      for (const Effect::Entry& en : x.entries)
+        if (const auto it = insts.find(en.att); it != insts.end() && en.unit < it->second.plans.size() &&
+                                                jobPlan(core.jobOf(en.att)).spec.cls == Class::Master)
+          w += it->second.plans[en.unit].estimate;
+    if (x.kind == Effect::Kind::CommitCopy) w = rangeEstimate(x.range);
+    return w;
+  };
   std::uint64_t outstanding = 0;
-  for (const Sub& s : subs)
-    if (!s.final) outstanding += s.estimate;
+  for (const Sub& s : subs) outstanding += s.final ? 0 : s.estimate;
   for (Req c : queuedCopies) outstanding += copyEstimate(c);
-  if (outstanding > 0 && outstanding + work > cfg.core.tq)
-    violation = std::string("credit: ") + what + " of " + std::to_string(work) + " was granted over a backlog of " +
-                std::to_string(outstanding) + " (T_q " + std::to_string(cfg.core.tq) + ")";
+  for (const auto* lane : {&sched, &pool})  // granted, and not yet executed
+    for (const Effect& x : *lane) outstanding += workOf(x);
+  for (const Effect& x : out) {
+    const std::uint64_t w = workOf(x);
+    if (w && outstanding && outstanding + w > cfg.core.tq)
+      violation = "credit: " + std::to_string(w) + " was granted over a backlog of " + std::to_string(outstanding) +
+                  " beside an edit, or before the quiet after it was over";
+    outstanding += w;
+  }
 }
 
 std::uint64_t World::copyEstimate(Req c) const {
-  if (!c) return 0;
-  for (const auto& [id, r] : ranges) {
-    if (r.copy != c) continue;
-    std::uint64_t est = 0;
-    for (const JobPlan& jp : cfg.jobs)
-      for (const PositionPlan& pp : jp.positions)
-        for (const RangeNeed& rn : pp.ranges)
-          if (rn.id == id && jp.spec.cls == Class::Master) est = rn.estimate;
-    return est;
-  }
+  if (c)
+    for (const auto& [id, r] : ranges)
+      if (r.copy == c) return rangeEstimate(id);
   return 0;
+}
+
+std::uint64_t World::rangeEstimate(RangeId id) const {
+  std::uint64_t est = 0;
+  for (const JobPlan& jp : cfg.jobs)
+    for (const PositionPlan& pp : jp.positions)
+      for (const RangeNeed& rn : pp.ranges)
+        if (rn.id == id && jp.spec.cls == Class::Master) est = rn.estimate;
+  return est;
 }
 
 std::string World::describe(const Core& core) const {
@@ -4464,6 +4564,7 @@ std::uint32_t transitionKind(const World& w, const Action& a) {
       break;
     case Action::Kind::Sched:
     case Action::Kind::SchedEarlyRoom:
+    case Action::Kind::SchedIdlePoint:
       if (!w.sched.empty()) sub = 1 + std::uint32_t(w.sched.front().kind);
       break;
     case Action::Kind::Pool:
@@ -4508,8 +4609,11 @@ std::string endOf(const WorldConfig& config, const Core& core) {
 // no action is left or (at a final state, by the sequence) it stops; every step is checked as the exploration checks.
 // `late`: more walks, in which each late event (a job's arrival, a size learned) comes at a step drawn below it. An even
 // pick takes one, always enabled, within a few steps, so what one does deep in a run goes unseen.
+// `starved`: each step takes the action that an order drawn from the seed puts first, so whoever is last in it stands
+// still until the order is drawn again, after 24, 96 or 384 steps on the mean. An even pick gives everybody a turn within
+// a few steps, so what needs one attempt, one effect or one completion to be late for long goes unseen by it.
 void walks(const WorldConfig& config, const std::vector<Action>& prefix, const Core& root, const World& rootWorld,
-           std::uint32_t count, Result& res, std::uint64_t late = 0) {
+           std::uint32_t count, Result& res, std::uint64_t late = 0, bool starved = false) {
   const auto arrival = [](const Action& a) { return a.kind == Action::Kind::AddJob || a.kind == Action::Kind::Learn; };
   for (std::uint32_t seed = 1; seed <= count; ++seed) {
     Core core = root;
@@ -4521,6 +4625,17 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
       z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
       return z ^ (z >> 31);
+    };
+    std::uint64_t order = starved ? next() : 0;
+    // Three ways to tell the actors apart, by the seed: an effect's kind and its place in the queue, its kind and its
+    // attempt, or its attempt alone.
+    const auto rank = [&](const Action& a) {
+      std::uint64_t who = a.index;
+      if (seed % 3 && a.kind == Action::Kind::Pool) who = world.pool[a.index].att;
+      if (seed % 3 && a.kind == Action::Kind::PoolEnd) who = world.preparing[a.index].att;
+      const std::uint64_t what = seed % 3 < 2 ? transitionKind(world, a) : std::uint32_t(a.kind);
+      std::uint64_t z = (order ^ (what << 32 | who)) * 0xbf58476d1ce4e5b9ull;
+      return (z ^ (z >> 31)) * 0x94d049bb133111ebull;
     };
     std::uint64_t at = late ? next() % late : 0;  // the next late event's step
     for (std::uint32_t depth = 0;; ++depth) {
@@ -4554,7 +4669,10 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       for (std::size_t i = 0; i < acts.size(); ++i)
         if (!res.kinds.count(transitionKind(world, acts[i]))) fresh.push_back(i);
       const std::uint64_t r = next();
-      const Action a = !fresh.empty() && (r & 1) ? acts[fresh[(r >> 1) % fresh.size()]] : acts[(r >> 1) % acts.size()];
+      if (starved && (r >> 8) % (std::uint64_t(24) << seed / 3 % 3 * 2) == 0) order = r;
+      const Action a = starved                          ? *std::ranges::max_element(acts, {}, rank)
+                       : !fresh.empty() && (r & 1) ? acts[fresh[(r >> 1) % fresh.size()]]
+                                                   : acts[(r >> 1) % acts.size()];
       res.kinds.insert(transitionKind(world, a));
       world.apply(core, a);
       trace.push_back(a);
@@ -4735,6 +4853,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     const std::uint32_t count = config.coverageWalks ? config.coverageWalks : coverageWalks();
     const std::uint64_t explored = res.states;
     walks(config, prefix, *rootCore, *rootWorld, count, res);
+    if (res.ok && config.starvedWalks) walks(config, prefix, *rootCore, *rootWorld, config.starvedWalks, res, 0, true);
     if (res.ok && count && (!config.learnedSizes.empty() || std::ranges::any_of(config.jobs, &JobPlan::late)))
       walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res, (res.states - explored) / count + 1);  // a walk's length
   }
@@ -4781,6 +4900,7 @@ std::string replay(const WorldConfig& config, const std::vector<Action>& trace) 
         break;
       case Action::Kind::Sched:
       case Action::Kind::SchedEarlyRoom:
+      case Action::Kind::SchedIdlePoint:
         if (!world.sched.empty())
           o << " [" << name(world.sched.front().kind) << " att " << world.sched.front().att << "]";
         break;

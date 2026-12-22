@@ -85,6 +85,16 @@ class Varies {
   void steps(Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   bool any(Span span, Scratch& scratch) const;
 
+  /// Everything that makes a step vary by itself, joined over the steps and disjoint, in order of time: a span
+  /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
+  /// clip's value changes every frame of its run, so a span a frame long inside the run always holds a change; a
+  /// shorter one may not.) Empty with `always()` set: every span varies.
+  struct Change {
+    std::int64_t first, last;
+  };
+  const std::vector<Change>& changes() const { return changes_; }
+  bool always() const { return always_; }
+
   /// Those that can vary at some time (over all time).
   const std::vector<std::uint32_t>& ever() const { return ever_; }
   /// Per node: whether some step of it can vary at some time.
@@ -146,6 +156,9 @@ class Varies {
   std::vector<std::int32_t> node_slot_;  // per node: its place among the nodes with a step of ever_, or -1
   std::uint32_t node_slots_ = 0;
   void index_nodes();
+  std::vector<Change> changes_;
+  bool always_ = false;
+  void join_changes();
 };
 
 /// A resident node's overlay records, realized at first use (D8): its draws, whether they read a

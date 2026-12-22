@@ -613,7 +613,7 @@ class SurfaceSink final : public Sink {
   void commit(const Output& o) override {
     {
       std::lock_guard l(m_);
-      committed_.push_back(o.position);
+      for (U k = 0; k < o.count; ++k) committed_.push_back(o.position + k);
       used_.push_back(o.surface);
       if (o.surface < 0) return;
       if (const auto& s = surfaces_.at(U(o.surface))) given_ += s->state() == gpu::SurfaceState::ConsumerHeld;
@@ -828,6 +828,19 @@ TEST(OutputKinds, SurfaceRootWithoutASurfaceFailsByName) {
   EXPECT_NE(r.failure, Failure::None);
   EXPECT_NE(r.text.find("has no surface to bind"), std::string::npos) << r.text;
   EXPECT_TRUE(r.committed.empty());
+}
+
+// A surface sink whose frames would never write its surface: refused before anything renders, where a consumer would
+// otherwise read what an earlier frame left there. (Two such roots cannot be built: a graph's outputs all read its one
+// picture, and equal nodes are one node.)
+TEST(OutputKinds, ASurfaceSinkWithoutASurfaceRootFailsByName) {
+  for (gpu::DeviceClass cls : kClasses) {
+    SCOPED_TRACE(gpu::className(cls));
+    const EngineRun none = run_engine(World(cls), {OutputKind::Rgba8}, 2, false, 2);
+    EXPECT_NE(none.failure, Failure::None);
+    EXPECT_NE(none.text.find("the plan has no engine.out.surface root"), std::string::npos) << none.text;
+    EXPECT_TRUE(none.committed.empty());
+  }
 }
 
 // A ring whose surfaces do not fit the surface form: the engine refuses each by name before N3 reads a plane of it, and

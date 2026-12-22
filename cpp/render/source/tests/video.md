@@ -135,7 +135,11 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
 ```
 
 - `reuse` is today's renderer as it ships: a held frame is not drawn, but it is encoded again.
-  `--draw` adds a row that draws every frame, as the new core does.
+  `--draw` adds a row that draws every frame.
+- `core-POOLxWINDOW` is the new core. It draws and encodes a held frame once, and its later frames are
+  repeat pictures that the writer makes (`media/hevc_repeats.h`), so its file is smaller than today's and not
+  equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
+  today's file byte for byte wherever the two renderers' pixels agree.
 - `fps` runs from the first frame asked for to the closed file. `fps_with_session` adds opening
   and closing the encoder. Today's sink opens and closes a session with every file, and part of
   its closing lies inside `fps`; the new core keeps one session open over many files. The second

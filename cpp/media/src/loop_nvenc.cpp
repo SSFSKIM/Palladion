@@ -4,17 +4,20 @@
 // on another, in the order they were submitted.
 #include "mux.h"
 #include "palladion/gpu/export.h"
+#include "palladion/media/hevc_repeats.h"
 #include "palladion/media/loop_encoder.h"
 #include "palladion/render/loop/outputs.h"
 
 #include <ffnvcodec/dynlink_loader.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <utility>
 
@@ -38,6 +41,9 @@ uint64_t threadCpu() {
 
 // The drain's bound: a session that returns nothing for this long has stopped.
 constexpr auto kDrainBound = std::chrono::seconds(10);
+
+// The most pictures from one the encoder keeps to the next it makes, just under what the writer can number (2^15).
+constexpr uint32_t kReach = 32000;
 
 // CUDA on the layer's card: the driver's functions and one context.
 class Cuda {
@@ -163,7 +169,7 @@ public:
 
     // Queues picture `frame`, the surface's contents. Empty, or why it was refused: then nothing of the encoder's holds
     // the surface.
-    std::string submit(Slot& s, uint64_t frame) {
+    std::string submit(Slot& s, uint64_t frame, bool key) {
         Current c(cuda_);
         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
         m.registeredResource = s.registered;
@@ -178,6 +184,7 @@ public:
         p.outputBitstream = s.bitstream;
         p.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
         p.inputTimeStamp = frame;
+        if (key) p.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
         std::string why = nv("nvEncEncodePicture", fl_.nvEncEncodePicture(enc_, &p));
         if (!why.empty()) unmap(s);
         return why;
@@ -198,6 +205,8 @@ public:
     }
 
     std::vector<Slot> slots;  // fixed from open()
+    uint32_t interval = 0;    // frames between key frames
+    std::string noRepeats;    // why the writer refuses the session's parameter sets; empty: it takes them
 
 private:
     std::string unmap(Slot& s) {
@@ -228,7 +237,7 @@ private:
                                  fl_.nvEncGetEncodePresetConfigEx(enc_, codec, preset, tuning, &config_));
             !why.empty())
             return why;
-        const uint32_t gop = o_.keyframeInterval ? o_.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
+        const uint32_t gop = interval = o_.keyframeInterval ? o_.keyframeInterval : std::max(1u, 2 * f.rate.num / f.rate.den);
         NV_ENC_CONFIG& c = config_.presetCfg;
         c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = gop;
@@ -261,7 +270,18 @@ private:
         init_.frameRateDen = f.rate.den;
         init_.enablePTD = 1;
         init_.encodeConfig = &c;
-        return nv("nvEncInitializeEncoder", fl_.nvEncInitializeEncoder(enc_, &init_));
+        if (std::string why = nv("nvEncInitializeEncoder", fl_.nvEncInitializeEncoder(enc_, &init_)); !why.empty())
+            return why;
+        std::array<uint8_t, NV_MAX_SEQ_HDR_LEN> sets;
+        uint32_t size = 0;
+        NV_ENC_SEQUENCE_PARAM_PAYLOAD payload{NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER};
+        payload.inBufferSize = uint32_t(sets.size());
+        payload.spsppsBuffer = sets.data();
+        payload.outSPSPPSPayloadSize = &size;
+        if (std::string why = nv("nvEncGetSequenceParams", fl_.nvEncGetSequenceParams(enc_, &payload)); !why.empty())
+            return why;
+        HevcRepeats::check(std::span(sets).first(size), {}, &noRepeats);
+        return {};
     }
 
     std::string openSlot(gpu::Device& d, Slot& s, size_t i) {
@@ -321,7 +341,11 @@ private:
 class NvencLoopSink final : public LoopEncoderSink {
 public:
     NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::unique_ptr<ChildProcess> mux)
-        : encoder_(std::move(e)), mux_(std::move(mux)), collector_([this] { collect(); }) {}
+        : encoder_(std::move(e)), mux_(std::move(mux)), repeats_([this](const HevcAccessUnit& u) { return write(u); }) {
+        stats_.repeatsRefused = encoder_->noRepeats;
+        repeats_.beginPart();
+        collector_ = std::thread([this] { collect(); });
+    }
     ~NvencLoopSink() override { finish(); }
 
     std::uint32_t ring() const override { return encoder_->ring(); }
@@ -345,25 +369,35 @@ public:
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
                            " came with a surface its frame did not write (does its graph have an engine.out.surface root?)";
-            ++next_;
+            next_ += o.count;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
         if (o.surface < 0 || size_t(o.surface) >= encoder_->slots.size()) return;
         const uint32_t index = uint32_t(o.surface);
-        if (why.empty()) {
+        // One picture with its repeats; more only for a run past the writer's reach, or where it takes none.
+        const uint32_t most = encoder_->noRepeats.empty() ? kReach : 1;
+        for (uint32_t at = 0; why.empty() && at < o.count; at += most) {
+            const Queued q{index, std::min(o.count - at, most), at + most >= o.count};
+            if (at && !collected()) break;  // the slot has one bitstream buffer
+            const uint32_t first = o.position + at;
+            const bool key = !coded_ || first - key_ >= encoder_->interval || first + q.count - last_ > kReach;
             const auto t = Clock::now();
             const uint64_t cpu = threadCpu();
-            why = encoder_->submit(encoder_->slots[index], o.position);
+            why = encoder_->submit(encoder_->slots[index], first, key);
+            if (key) key_ = first;
+            last_ = first;
+            coded_ = true;
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
             stats_.submitCpuNs += threadCpu() - cpu;
             if (why.empty()) {
-                queue_.push_back(index);
+                queue_.push_back(q);
                 stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
                 work_.notify_one();
-                return;
+                if (q.last) return;
+            } else if (failure_.empty()) {
+                failure_ = "position " + std::to_string(first) + ": " + why;
             }
-            if (failure_.empty()) failure_ = "position " + std::to_string(o.position) + ": " + why;
         }
         release(index);  // the encoder holds nothing of it
     }
@@ -401,25 +435,41 @@ public:
     }
 
 private:
+    struct Queued {
+        uint32_t index = 0, count = 1;  // the slot, and the frames its picture stands for
+        bool last = true;               // the surface goes back once this picture's bitstream is here
+    };
+
+    // Waits until the encoder holds nothing. False once the stream has failed.
+    bool collected() {
+        std::unique_lock l(m_);
+        freed_.wait(l, [&] { return queue_.empty(); });
+        return failure_.empty();
+    }
+
     // The collecting thread: one bitstream after another, in the order they were submitted. After a failure it still
     // collects what is queued, so that every surface comes back, and writes nothing more.
     void collect() {
         std::vector<uint8_t> bytes;
         for (;;) {
-            uint32_t index = 0;
+            Queued q;
             {
                 std::unique_lock l(m_);
                 work_.wait(l, [&] { return !queue_.empty() || finishing_; });
-                if (queue_.empty()) {
-                    stats_.collectCpuNs = threadCpu();
-                    return;
-                }
-                index = queue_.front();
+                if (!queue_.empty()) q = queue_.front();
+                else if (!failure_.empty() || !stats_.coded) break;
+                else q.count = 0;
+            }
+            if (!q.count) {  // the last run's repeats
+                const bool ok = repeats_.endPart();
+                std::lock_guard l(m_);
+                if (!ok) fail();
+                break;
             }
             auto t = Clock::now();
-            std::string why = encoder_->collect(encoder_->slots[index], bytes);
+            std::string why = encoder_->collect(encoder_->slots[q.index], bytes);
             const uint64_t waited = since(t);
-            release(index);  // the bitstream is back and the input unmapped
+            if (q.last) release(q.index);  // the bitstream is back and the input unmapped
             bool write = false;
             {
                 std::lock_guard l(m_);
@@ -427,17 +477,34 @@ private:
                 stats_.waitNs += waited;
                 if (!why.empty() && failure_.empty()) failure_ = why;
                 write = failure_.empty();
+                stats_.coded += write;
             }
+            freed_.notify_all();
             if (!write) continue;
-            const uint64_t size = bytes.size();
             t = Clock::now();
-            const bool ok = mux_->write(std::move(bytes));
-            bytes = {};
+            const bool ok = repeats_.frame(bytes, q.count - 1);
             std::lock_guard l(m_);
             stats_.writeNs += since(t);
-            if (ok) ++stats_.frames, stats_.bitstreamBytes += size;
-            else if (failure_.empty()) failure_ = "the muxer stopped reading: " + mux_->diagnostics();
+            if (!ok) fail();
         }
+        std::lock_guard l(m_);
+        stats_.collectCpuNs = threadCpu();
+    }
+
+    // The writer's output: the encoder's picture, or a repeat. On the collecting thread, m_ not held.
+    bool write(const HevcAccessUnit& unit) {
+        std::vector<uint8_t> bytes;
+        bytes.reserve(unit.bytes);
+        unit.appendTo(bytes);
+        const bool ok = mux_->write(std::move(bytes));
+        std::lock_guard l(m_);
+        if (ok) ++stats_.frames, stats_.bitstreamBytes += unit.bytes;
+        else if (failure_.empty()) failure_ = "the muxer stopped reading: " + mux_->diagnostics();
+        return ok;
+    }
+    // Under m_: the writer refused something, unless the muxer did.
+    void fail() {
+        if (failure_.empty()) failure_ = "the repeat pictures' writer: " + repeats_.error();
     }
 
     // The surface first, then the ring's wake: an attempt that takes it finds it free.
@@ -458,8 +525,11 @@ private:
     mutable std::mutex m_;
     std::condition_variable work_, freed_;
     std::function<void(std::uint32_t)> wake_;
-    std::deque<uint32_t> queue_;  // slots with the encoder, oldest first
+    std::deque<Queued> queue_;  // pictures with the encoder, oldest first
     uint32_t next_ = 0;
+    uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
+    bool coded_ = false;           // the committer's own: a picture was submitted
+    HevcRepeats repeats_;          // the collecting thread's
     uint64_t released_ = 0;
     bool finishing_ = false, finished_ = false;
     std::string failure_;
