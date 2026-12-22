@@ -81,7 +81,7 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
   b.stroke = Stroke{3};
   c.geometry = GeometryRef::generated(make_path32({0,1,1,4}, {{-9,-9},{9,-9},{0,14}}));
   OutlineStore outlines;
-  PathStore kept, small(size_t(1) << 10);
+  PathStore kept, small(size_t(1) << 11);
   const auto words = [](const Upload& u) {
     std::vector<uint32_t> w(u.path_words);
     write_paths(u, std::as_writable_bytes(std::span(w)));
@@ -102,7 +102,8 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
     const auto again = build(*f, 0, 64, 64, outlines, {}, .05f, &kept);
     EXPECT_EQ(again.paths.back().words, build(*f, 0, 64, 64, outlines, {}, .05f, &kept).paths.back().words);
   }
-  EXPECT_LE(small.bytes(), size_t(1) << 10);
+  EXPECT_LE(small.bytes(), size_t(1) << 11);
+  EXPECT_GT(small.bytes(), 0u);
 }
 
 // Whether the kernels stay within them is bin_gpu_test.cpp's to say.

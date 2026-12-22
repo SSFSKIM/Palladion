@@ -278,7 +278,9 @@ PLD_BIN_TARGET Near near8(const PathWords::Groups& g, const LastMap& m, float sc
                            roots*__builtin_elementwise_sqrt(s)+bent*__builtin_elementwise_sqrt(off))*(1+0x1p-18f);
   const F8 k = __builtin_elementwise_floor((reach*scale+2*margin)*(1/16.f))+1;
   const I8 fits = (px-rx-margin >= l.outer[0]) & (py-ry-margin >= l.outer[1]) & (px+rx+margin <= l.outer[2]) &
-                  (py+ry+margin <= l.outer[3]) & (k <= 4.f) & (largest < float(curve::kMaxCurveSteps/2));
+                  (py+ry+margin <= l.outer[3]) & (k <= 4.f) &
+                  (PLD_MAX(rx,ry) <= 64.f) &  // not of shapes far apart: every tile of the box is charged all chords
+                  (largest < float(curve::kMaxCurveSteps/2));
   const F8 zero = 0*count;
   const F8 fx = __builtin_elementwise_floor(fits ? lx : zero), fy = __builtin_elementwise_floor(fits ? ly : zero);
   const F8 ex = __builtin_elementwise_floor(fits ? hx : zero), ey = __builtin_elementwise_floor(fits ? hy : zero);
