@@ -807,7 +807,9 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
         }
         ++pages;
       }
-      EXPECT_EQ(pages, 3 + tickets);  // one page for each smaller class
+      // One page for each smaller class; the short lists' own pages follow.
+      const auto& lists = *std::ranges::find(work.sizes.counts, "lists", &Count::name);
+      EXPECT_EQ(pages, 3 + tickets + (lists.total + *lists.worst - 1) / *lists.worst);
       if (tickets) {
         EXPECT_GE(instance.over_bound_chunks, pages);
       }
@@ -825,8 +827,9 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
     const auto& work = cold.instance->works.at(point.work);
     // Synthetic guarded report for 97 stacks of 513 links; no shader
     // ran. Feed the actual ticket grant to the production judge.
-    std::array<U, 26> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
+    std::array<U, 30> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
     for (U i = 0; i < 4; ++i) data[11 + i * 4] = 2 * U(work.sizes.counts.at(i).total);
+    data[27] = 2 * 7200;  // the short lists' queue, empty
     ASSERT_LT(data[23], 2 * 97u);
     data[22] = data[23];
     data[24] = 2 * 97u - data[23];
@@ -1532,7 +1535,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // but carry view 0's opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
-                        sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
+                        sizeof(U) * view.words.size() + 30 * sizeof(U);  // seven guarded counters and diagnostics
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
                 (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
