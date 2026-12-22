@@ -41,8 +41,8 @@ struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
   bool stale = false;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
-         OverlaySource source)
-      : CompositeFrame(d, s, [&](size_t i, Region& out) {
+         OverlaySource source, bool bounded = true)
+      : CompositeFrame(d, s, !bounded ? Footprint{} : [&](size_t i, Region& out) {
           for (const auto& model : d.scene3->draws[i].model) {
             const U x = U(model[12]);
             out.push_back(shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19});
@@ -95,7 +95,11 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
       const bool stale = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).stale;
-      const U x = U(draw.model[c.nodes[0]->params[2].u][12]) | U(stale) << 31;
+      // Stands in for projection: the column follows the mesh's pose, or a held mesh the camera's.
+      const U step = c.nodes[0]->params[2].u;
+      const auto& camera = d.view->steps;
+      const float column = draw.model.size() == 1 && camera.size() > 1 ? camera[step].view_from_world[12] : draw.model[step][12];
+      const U x = U(column) | U(stale) << 31;
       emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
                     e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
@@ -125,6 +129,8 @@ struct Runner {
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
   bool stale = false;
+  bool bounded = true;      // false: nothing says where the view changes, as from a source that gives no bounds
+  bool single_run = false;  // of the last run
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
@@ -139,9 +145,12 @@ struct Runner {
     s.output_width = width;
     s.output_height = height;
     s.view_transform = std::move(view);
-    Inputs data(d, s, local, shrink, source);
+    Inputs data(d, s, local, shrink, source, bounded);
+    // Without bounds only a backdrop that holds still is known not to change.
+    const bool held = d.view->steps.size() == 1 && (!d.scene3 || std::ranges::all_of(d.scene3->draws, [](const auto& m) { return m.model.size() == 1; }));
+    single_run = data.single_run();
     data.stale = stale;
-    EXPECT_EQ(data.local(), local && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
+    EXPECT_EQ(data.local(), local && (bounded || held) && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -326,6 +335,47 @@ TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
     ASSERT_NO_FATAL_FAILURE(runner.run(*incomplete, 8, "AgX", true, false, true, wrong, 0,
                                        OverlaySource::Tier0, true));
     EXPECT_NE(oracle.picture.back(), wrong.picture.back());
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// What a package under a moving camera asks for: every tile folds, and a still or absent overlay keeps the smaller
+// record. It must give the general fold's picture; an overlay that changes must keep the general fold.
+TEST(RegionsGpu, AStillOverlayFoldsWholeFramesWithTheSmallerRecord) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  runner.bounded = false;
+  // A moving camera alone, or with a moving mesh, folds every tile; with neither, only the last pass has work.
+  for (auto [overlays, camera_moves, mesh_moves] : {std::tuple{0u, true, true}, {1u, true, true}, {8u, true, true}, {0u, true, false},
+                                                    {1u, true, false}, {1u, false, true}, {1u, false, false}}) {
+    SCOPED_TRACE(::testing::Message() << overlays << " overlays, camera " << camera_moves << ", mesh " << mesh_moves);
+    const auto source = scene_for(8, mesh_moves, overlays == 8, 42);
+    scene::DescriptionBuilder builder;
+    scene::View camera = *source->view;
+    if (camera_moves) camera.steps.front().view_from_world[12] = 3;
+    for (U k = 1; camera_moves && k < 8; ++k) {
+      camera.steps.push_back(camera.steps.front());
+      camera.steps.back().view_from_world[12] = 3 + 2 * float(k);
+    }
+    builder.view(camera);
+    builder.draw3(source->scene3->draws[0]);
+    for (U k = 0; k < overlays; ++k) {
+      std::vector<scene::Draw2> draws;
+      for (const auto* draw : source->overlay[k]->draws) draws.push_back(*draw);
+      builder.overlay_step(std::move(draws));
+    }
+    const auto scene = builder.finish();
+    Output general, whole;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, general));
+    EXPECT_FALSE(runner.single_run);
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", true, false, true, whole));
+    EXPECT_EQ(runner.single_run, overlays < 2);
+    EXPECT_EQ(general.ids, whole.ids);
+    EXPECT_EQ(std::memcmp(general.picture.data(), whole.picture.data(), width * height * 16), 0);
+    EXPECT_NE(general.picture[10 * width + 3], general.picture[10 * width + 40]) << "nothing moved through the shutter";
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

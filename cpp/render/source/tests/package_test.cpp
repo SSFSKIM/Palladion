@@ -83,6 +83,8 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ir::blake3(ctx.resources(mesh.entry->key().content)), mesh.entry->key().content);
   EXPECT_EQ(ctx.producers.view->source, ctx.description);
   EXPECT_EQ(ctx.steps(), 2u);
+  EXPECT_TRUE(ctx.single_run());  // no moving overlay, so not the general fold's larger record
+  EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
 }
 
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
