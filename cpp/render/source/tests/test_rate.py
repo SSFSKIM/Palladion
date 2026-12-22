@@ -22,6 +22,17 @@ class RateTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 rate.match(reference, dict(measured, **{key: "changed"}))
 
+    def test_regions_must_preserve_plain_pixels_before_timing(self):
+        plain = dict(package="p", adapter="gpu", hash="new")
+        legacy = dict(plain, hash="old")
+        refs = dict(legacy=legacy, plain=plain)
+        rate.check_references(refs)
+        rate.check_references(dict(refs, regions=plain.copy()))
+        with self.assertRaisesRegex(ValueError, "regions"):
+            rate.check_references(dict(refs, regions=dict(plain, hash="missing tile")))
+        with self.assertRaisesRegex(ValueError, "device"):
+            rate.check_references(dict(refs, legacy=dict(legacy, adapter="other")))
+
     def test_steady_excludes_fill_and_drain(self):
         # 96 ordered callbacks: 100 ms startup, 10 ms cadence, 1 second drain.
         row = dict(count=96, delivered_ns=[100_000_000 + i * 10_000_000 for i in range(96)],

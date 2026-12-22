@@ -1,5 +1,6 @@
 // Standalone legacy reference: a built .pldn through the production delegate, without
 // the daemon, frame cache or C12. Write RGBA8 pixels or a paired-run result.
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -16,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -188,6 +190,7 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
   dl::render_frames(delegate, package, frames, deliver, /*entity=*/false, /*reuse=*/false);
   if (!sink->finish()) throw std::runtime_error(sink->error());
   capture.stop();
+  capture.check();
   if (!valid || next != frames.size() || delivered != frames.size())
     throw std::runtime_error("incomplete legacy RGBA8 stream");
   if (profile) read_copies();
@@ -276,13 +279,15 @@ int main(int argc, char** argv) try {
       slots = delegate.slots();
       const auto& tuning = delegate.preset().table.tuning;
       workers = tuning ? tuning->worker_threads : 0;
-      {
-        std::array<std::int64_t, warm> preceding;
-        std::iota(preceding.begin(), preceding.end(), first - warm);
-        rate::Capture warmup(warm, width, height, false);
-        stream(delegate, *package, preceding, warmup, false);
-      }
+      // Tier 0's pool includes the calling thread. Resolve its automatic
+      // setting for the report only, without overriding the daemon defaults.
+      if (!workers) workers = std::max(1u, std::thread::hardware_concurrency());
+      // As in the loop: both captures are allocated before warm-up and live through the measured stream.
       capture.emplace(count, width, height, mode != "verify");
+      rate::Capture warmup(warm, width, height, false);
+      std::array<std::int64_t, warm> preceding;
+      std::iota(preceding.begin(), preceding.end(), first - warm);
+      stream(delegate, *package, preceding, warmup, false);
       stats = stream(delegate, *package, frames, *capture, opts.profile);
     }
   }

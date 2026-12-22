@@ -12,6 +12,7 @@
 #include "rate.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/tally_view.h"
+#include "palladion/render/regions/context.h"
 #include "palladion/render/source/package.h"
 
 namespace palladion::render::source::rate {
@@ -61,10 +62,17 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   };
   {
     auto preload = source(first - warm, warm + count);
+    std::uint32_t local = 0, single = 0;
     for (std::uint32_t i = 0; i < warm + count; ++i) {
       auto frame = preload->describe(0, i);
       if (!frame->refusal.empty()) throw std::runtime_error(frame->refusal);
+      if (i >= warm) {
+        local += frame->context->local();
+        single += frame->context->single_run();
+      }
     }
+    std::cerr << arm << " preflight: " << count << " frames, local folds=" << local
+              << " single-run folds=" << single << '\n';
   }
   loop::EngineOptions options;
   options.core.residentLimit = store->seal();
@@ -87,12 +95,16 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     job.sinks.push_back(sink);
     capture.start();
     engine.add(std::move(job));
-    if (!engine.settle(std::chrono::seconds(300))) {
-      std::cerr << "rate job did not settle; no rate recorded\n";
+    // The job ends once its sink has finished: stop the clocks there, not at settle's 1 ms poll.
+    // Settle before anything can throw, so the engine is never torn down with callbacks outstanding.
+    const bool ended = engine.wait(id, std::chrono::seconds(300));
+    capture.stop();
+    if (!ended || !engine.settle(std::chrono::seconds(300))) {
+      std::cerr << "rate job did not end and settle; no rate recorded\n";
       std::_Exit(2);
     }
     if (engine.failure(id) != loop::Failure::None) throw std::runtime_error(engine.failureText(id));
-    capture.stop();
+    capture.check();
     if (device.errorCount() || sink->finish() != n) throw std::runtime_error("unclean raw delivery");
   };
   auto counts = [&] {

@@ -50,11 +50,13 @@ class Capture {
     ++next_;
     return true;
   }
-  void stop() {
-    if (measure_) {
-      wall_ = elapsed();
-      cpu_ = cpu() - cpu_;
-    }
+  // Clocks only. noexcept: the loop calls this before its engine has settled, when unwinding would be unsafe.
+  void stop() noexcept {
+    if (!measure_) return;
+    wall_ = elapsed();
+    cpu_ = cpu() - cpu_;
+  }
+  void check() const {
     if (next_ != times_.size()) throw std::runtime_error("incomplete raw stream");
   }
   void write(const std::filesystem::path& path, std::string_view mode, std::string_view arm,

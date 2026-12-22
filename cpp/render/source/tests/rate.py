@@ -21,6 +21,13 @@ def orders(arms, blocks):
     return balanced * (blocks // len(balanced))
 
 
+def check_references(refs):
+    if len({(r["package"], r["adapter"]) for r in refs.values()}) != 1:
+        raise ValueError("package or device differs between arms")
+    if "regions" in refs and refs["regions"]["hash"] != refs["plain"]["hash"]:
+        raise ValueError("regions changed plain pixels in validation")
+
+
 def match(reference, sample):
     if reference["mode"] != "verify" or sample["mode"] not in ("rate", "profile"):
         raise ValueError("missing validation or measurement")
@@ -128,8 +135,7 @@ def main():
     report = {"first": FIRST, "count": COUNT, "steps": STEPS, "order": schedule, "sizes": {}}
     for width, height in [(1920, 1080), (3840, 2160)]:
         refs = {arm: launch(arm, "verify", width, height) for arm in arms}
-        if len({(r["package"], r["adapter"]) for r in refs.values()}) != 1:
-            raise ValueError("package or device differs between arms")
+        check_references(refs)
         info = {arm: {k: v for k, v in r.items() if k != "delivered_ns"} for arm, r in refs.items()}
         print(json.dumps(info), flush=True)
         report["sizes"][height] = data = {"references": info}
@@ -146,7 +152,8 @@ def main():
         data["blocks"] = [{arm: sample(arm, "rate", i) for arm in order} for i, order in enumerate(schedule)]
         data["paired"] = paired(data["blocks"], "legacy")
         if args.regions:
-            data["paired"]["regions/plain steady_fps"] = paired(data["blocks"], "plain")["regions/plain steady_fps"]
+            against_plain = paired(data["blocks"], "plain")
+            data["paired"].update({k: v for k, v in against_plain.items() if k.startswith("regions/")})
         print(json.dumps(data["paired"]), flush=True)
         data["profiles"] = {arm: sample(arm, "profile", 0) for arm in arms}
         data["pressure"] = {arm: pressure([b[arm] for b in data["blocks"]], data["profiles"][arm]) for arm in arms}

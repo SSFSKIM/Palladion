@@ -37,19 +37,24 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   actual rendering, retries and readback. Each raw callback copies tightly
   packed RGBA8 once to a separate slot in an already allocated host buffer
   (~3.19 GB for 96 frames at 4K). That common memory cost is deliberate.
-- Legacy uses the daemon's default FrameOptions and preset tuning (print
-  actual slots and worker setting; zero means automatic). K7's raw sink
+- Legacy uses the daemon's default FrameOptions and preset tuning. Report
+  slots and Tier 0 pool size (including the caller, resolving automatic
+  to hardware concurrency), not a limit on all CPU threads. K7's raw sink
   rotates four buffers and copies the final texture on a separately
   submitted RHI encoder. The loop uses three pool threads, a window of
   three and its raw sink: the output shader itself writes the readback
   hold, consumed on the stream thread. Plain uses stored views. The
   regions arm requests recyclable views and the swept fold's active
-  tiles; the graph can decline restriction, e.g. on dense motion.
+  tiles; the graph can decline restriction, e.g. on dense motion. Each
+  log counts preflight local and single-run folds. With zero local folds
+  this arm tests recycling and fold storage, not smaller view rectangles.
 - Outside: hashing, result I/O, teardown, FFmpeg and decode. No encoder
   runs in this comparison. A separate validation-on invocation of **each**
   arm at each size provides its own ordered RGBA8 digest. A changed byte,
   missing frame, incomplete run or device error rejects the measurement;
   legacy-vs-loop arithmetic differences are not a same-arm stability test.
+  Before timing, the regions reference must also match plain exactly:
+  restricting work is not a change of arithmetic.
 
 ## Interpretation
 
@@ -70,4 +75,6 @@ bracket (including an unmeasured legacy retry) cannot count as zero.
 Report uncovered wall time and the profile's own elapsed time. A mostly
 covered queue suggests GPU pressure. Gaps can be CPU preparation, host
 waits, scheduling, or driver latency: do not call them CPU compute without
-corroboration, especially when the profile changes throughput.
+corroboration. The diagnostic calls ≥90% coverage mostly GPU-bracketed
+and <70% substantial gaps; it withholds that interpretation when the
+profile rate differs from the arm's median by more than 5%.
