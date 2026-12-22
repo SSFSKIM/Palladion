@@ -373,6 +373,8 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 
 There is no picture from a file or an array yet, no gradient fill and no magnifier.
 
+Whole films to read: [a narrated proof](../examples/circle_area/scene.py), [a tangent that follows its curve](../examples/live_tangent/scene.py), [ranks of dice totals that cross](../examples/ranked_dice/scene.py).
+
 ## Review the whole film
 
 Run `tools/env python3 scene.py --storyboard --strict`. It renders one still for each picture the scene comes to rest in, so the number of pages depends on the scene, not on its length alone. Whatever rests for a second or longer is in some still, an equation that comes and goes included; what is there for less may be in none.
