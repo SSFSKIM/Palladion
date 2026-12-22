@@ -510,6 +510,13 @@ def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the
     tb.join(WAIT)
     assert a_result and a_result[0].payload == b""
     assert b_result and all(m.ok for m in b_result[0])
+    assert started_at[0] - queued_at[0] > b_deadline  # queue time beyond the deadline did not count
+    assert a.pid == b.pid == daemon and alive(daemon)
+    assert len(a.started) == 1 and not b.started
+    assert not kills(a.events + b.events)
+    # Each client's jobs wrote under its own roots.
+    assert len(typeset_entries(a_roots)) == 1
+    assert len(typeset_entries(b_roots)) == 3
 
 
 def test_a_reply_does_not_wait_for_what_its_job_does_after_it_and_the_next_job_does(rt):
@@ -528,13 +535,6 @@ def test_a_reply_does_not_wait_for_what_its_job_does_after_it_and_the_next_job_d
     assert out[0].payload == b"next"
     # What it throws is only the log's.
     assert "job test.hold_after, after its reply: test.hold_after was released" in rt.log.read_text()
-    assert started_at[0] - queued_at[0] > b_deadline  # queue time beyond the deadline did not count
-    assert a.pid == b.pid == daemon and alive(daemon)
-    assert len(a.started) == 1 and not b.started
-    assert not kills(a.events + b.events)
-    # Each client's jobs wrote under its own roots.
-    assert len(typeset_entries(a_roots)) == 1
-    assert len(typeset_entries(b_roots)) == 3
 
 
 def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt):
