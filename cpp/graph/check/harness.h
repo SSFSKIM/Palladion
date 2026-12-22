@@ -185,6 +185,8 @@ struct Outcome {
   /// The bytes of the first root of `kind` on a node of kind `node` (any node when empty), or null.
   const std::vector<std::uint8_t>* find(RootKind kind, const std::string& node = {}) const;
   std::size_t count(const std::string& pass_part) const;  // frame-unit passes whose label contains it
+  /// Of those, the fills (InstanceContext::lifetime_fill) whose slot's label contains `slot_part`.
+  std::size_t fills(const std::string& slot_part) const;
   bool uses(const std::string& implementation) const;
 };
 /// The rounds of `waits` that a take counts against its sample on `d` (take.h): all of them where the device runs without

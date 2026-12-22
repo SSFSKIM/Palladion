@@ -52,10 +52,17 @@ struct InstrumentCounters {
     std::atomic<uint64_t> ticketCalls{0}, waitsNothingScheduled{0}, batches{0}, loansDeclined{0};
     std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
     std::atomic<uint64_t> lockHoldMaxNs{0};
+    std::atomic<uint64_t> backendAllocs[kMemKinds], backendFrees[kMemKinds], backendFreesOffReclaimThread{0};
     std::atomic<bool> timeHolds{false};  // the instrumented arm: the device's lock's holds are timed
 };
 InstrumentCounters inst;
-thread_local bool tlInRecord = false;  // inside Device::record: its lock waits are counted apart from Recording's
+thread_local bool tlInRecord = false;
+thread_local bool tlReclaimThread = false;  // a device's own reclaim thread (DeviceImpl::reclaimLoop)
+void countBackendAlloc(MemKind k) { inst.backendAllocs[size_t(k)].fetch_add(1, std::memory_order_relaxed); }
+void countBackendFree(MemKind k) {
+    inst.backendFrees[size_t(k)].fetch_add(1, std::memory_order_relaxed);
+    if (!tlReclaimThread) inst.backendFreesOffReclaimThread.fetch_add(1, std::memory_order_relaxed);
+}  // inside Device::record: its lock waits are counted apart from Recording's
 
 uint64_t nowNs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -159,6 +166,8 @@ Instruments instruments() {
     o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
     o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
     o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
+    for (size_t k = 0; k < kMemKinds; ++k) o.backendAllocs[k] = inst.backendAllocs[k], o.backendFrees[k] = inst.backendFrees[k];
+    o.backendFreesOffReclaimThread = inst.backendFreesOffReclaimThread;
     return o;
 }
 
@@ -170,8 +179,10 @@ void resetInstruments() {
                     &inst.heldBehindEarlierNs, &inst.heldBehindEarlierMaxNs, &inst.hooks,
                     &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.ticketCalls,
                     &inst.waitsNothingScheduled, &inst.batches, &inst.loansDeclined, &inst.endedOnHost, &inst.recordLockWaits,
-                    &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs})
+                    &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs,
+                    &inst.backendFreesOffReclaimThread})
         a->store(0);
+    for (size_t k = 0; k < kMemKinds; ++k) inst.backendAllocs[k] = 0, inst.backendFrees[k] = 0;
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
 }
 
@@ -736,21 +747,38 @@ struct SegRef {
 // more than the root's limit: a frame's chunks are never more than its reservation, which the budget charged, and idle
 // chunks are freed before a new chunk would pass the limit.
 struct FramePool {
+    // What an admission asked for, by kind, before any rounding: requests of one size class differ here, and a unit
+    // that comes back asks the same again.
+    using Asked = std::array<uint64_t, 4>;
     struct Chunk {
         Allocation alloc;
         bool fresh = false;  // made for a call's retry (makeChunk), which takes it: no reuse
+        Asked asked{};       // the request of the frame that last held it, whose images it keeps (keptImages_)
         uint64_t age = 0;    // when it went idle (the pool's count): the reclaim step keeps the most recent
     };
-    // The idle chunks, by kind and size, each shape's oldest first: an admission's lookup is a search of the shapes,
-    // never a walk of every idle chunk (a burst's chunks stay idle until the reclaim step frees them).
+    // The idle chunks, by kind and size, each shape's oldest first: an admission's lookup is a search of the shapes and
+    // of a shape's few most recent, never a walk of every idle chunk (a burst's stay idle until the reclaim step).
     class Idle {
     public:
-        void push(const Allocation& a, bool fresh) {
-            shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, ++age_});
+        void push(const Allocation& a, bool fresh, const Asked& asked) {
+            shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, asked, ++age_});
             ++count_, bytes_ += a.bytes;
         }
-        // The most recent idle chunk of exactly this kind and size.
-        bool takeExact(MemKind kind, uint64_t size, Chunk& out) { return take(shapes_.find({int(kind), size}), out); }
+        // An idle chunk of exactly this kind and size: one the same request last held, whose kept images the frame
+        // binds again, if one of the shape's kAskedLook most recent is; else the most recent.
+        static constexpr size_t kAskedLook = 64;  // past any loop's units, short of a walk of a burst's chunks
+        bool takeExact(MemKind kind, uint64_t size, const Asked& asked, Chunk& out) {
+            auto it = shapes_.find({int(kind), size});
+            if (it != shapes_.end()) {
+                auto& v = it->second;
+                const size_t looked = std::min(v.size(), kAskedLook);
+                for (size_t i = 1; i <= looked; ++i) {
+                    inst.walkVisits.fetch_add(1, std::memory_order_relaxed);
+                    if (v[v.size() - i].asked == asked) return takeId(kind, size, v[v.size() - i].alloc.id, out);
+                }
+            }
+            return take(it, out);
+        }
         // The most recent of the smallest idle size of this kind that holds `size`.
         bool takeAtLeast(MemKind kind, uint64_t size, Chunk& out) {
             auto it = shapes_.lower_bound({int(kind), size});
@@ -837,6 +865,27 @@ struct FramePool {
     // no other call takes them and no reclaim step frees them: the retry takes its own (DeviceImpl::takeChunk), and a
     // call that leaves one unused publishes it idle as it returns (ClaimScope).
     std::vector<Chunk> claimed;
+    // `held` and `retiring` by kind, for what the system's budget counts (BudgetImpl::systemBound).
+    uint64_t heldBy[kMemKinds] = {}, retiringBy[kMemKinds] = {};
+    void hold(MemKind k, uint64_t bytes) { held += bytes, heldBy[size_t(k)] += bytes; }
+    void unhold(MemKind k, uint64_t bytes) { held -= bytes, heldBy[size_t(k)] -= bytes; }
+    void retire(MemKind k, uint64_t bytes) { retiring += bytes, retiringBy[size_t(k)] += bytes; }
+    void retired(MemKind k, uint64_t bytes) {
+        const uint64_t gone = std::min(retiring, bytes);
+        retiring -= gone, retiringBy[size_t(k)] -= gone;
+    }
+    // Sums over the kinds in `kinds` (one bit a MemKind).
+    static constexpr uint32_t kAll = (1u << kMemKinds) - 1;
+    static uint64_t sum(const uint64_t (&by)[kMemKinds], uint32_t kinds) {
+        uint64_t n = 0;
+        for (size_t k = 0; k < kMemKinds; ++k) n += kinds >> k & 1 ? by[k] : 0;
+        return n;
+    }
+    uint64_t idleOf(uint32_t kinds) const {
+        uint64_t n = 0;
+        idle.forEach([&](const Chunk& c) { n += kinds >> int(c.alloc.kind) & 1 ? c.alloc.bytes : 0; });
+        return n;
+    }
 };
 
 class BudgetImpl final : public Budget {
@@ -850,10 +899,11 @@ public:
     Budget* child(std::string name, uint64_t limit) override;
     bool whenRoom(const RoomTicket& t, std::function<void()> fn) override;
 
-    // Under the device's lock.
+    // Under the device's lock. No sum: at a limit near 2^64 what is used and what is asked may add up past it.
+    static bool within(uint64_t used, uint64_t bytes, uint64_t limit) { return used <= limit && bytes <= limit - used; }
     bool fits(uint64_t bytes) const {
         for (const BudgetImpl* b = this; b; b = b->parent_)
-            if (b->used_ + bytes > b->lim()) return false;
+            if (!within(b->used_, bytes, b->lim())) return false;
         return true;
     }
     // UINT64_MAX is a saturated charge (core.h, charges): never fits, a limit of UINT64_MAX included.
@@ -937,6 +987,12 @@ public:
         if (pool) top->poolMakers_ += uint64_t(delta);
     }
     FramePool pool;  // a root's: the memory of the frames admitted under it
+    // The frame budget's, under the device's lock: how much memory of `systemKinds` new frames may bring the pool to while
+    // the system has less for the process than it holds (DeviceImpl::followSystemBudget). An estimate's bound, so it
+    // refuses nothing for good and holds back no frame admitted already (DeviceImpl::admitOnce).
+    static constexpr uint64_t kNotLowered = ~0ull;
+    uint64_t systemBound = kNotLowered;
+    uint32_t systemKinds = 0;  // the kinds the system's budget counts, one bit a MemKind
 
 private:
     DeviceImpl* dev_;
@@ -1019,10 +1075,10 @@ bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t a
     }
     return false;
 }
-// Else a new chunk: of the block's size class where the reservation still holds that much beyond the frame's arenas,
-// else of the block's size.
+// Else a new chunk: of the block's size class (framepool::placedSize) where the reservation still holds that much
+// beyond the frame's arenas, else of the block's size.
 uint64_t newChunk(uint64_t size, uint64_t physical, uint64_t reserved) {
-    const uint64_t chunk = framepool::chunkSize(size);
+    const uint64_t chunk = framepool::placedSize(size);
     return satAdd(physical, chunk) > reserved ? size : chunk;
 }
 
@@ -1172,6 +1228,7 @@ public:
     // segments may still be running), which every later producer's dependency names beside the latest producer's
     // writes. Cleared when the component's memory is new.
     std::vector<Obligations> abandoned;
+    std::vector<uint8_t> poisoned;  // per component: its memory was filled as a producer first bound it (poison)
     bool writesKnown = false;  // a producer has been recorded since the product's memory was made
     SegRef producer;           // Producing: the segment holding the product's last write
     uint64_t generation = 0;   // counts productions begun
@@ -1196,6 +1253,7 @@ public:
     std::vector<Allocation> allocs;
     std::vector<uint64_t> memIds;
     uint64_t charged = 0;
+    uint64_t importKey = 0;      // its entry in DeviceImpl::imports_ (0: its memory is the device's)
     FrameImpl* frame = nullptr;  // the frame holding it (Held, Bound, Finished)
     SegRef finisher;             // Bound or Finished: the segment with its hand-off
     Serial finishSerial = 0;
@@ -1283,6 +1341,7 @@ public:
     // Admitted without loans (Reservation::noLoan): for its whole life no chunk is lent to it, at its admission or
     // for a placement's chunk (DeviceImpl::takeChunk), so it holds no loan and never meets LoansEnd.
     bool noLoan_ = false;
+    FramePool::Asked asked_{};  // its admission's request, by kind: what its chunks are looked up and given back under
     std::vector<Arena> arenas;
     std::vector<std::unique_ptr<Block>> blocks;
     std::unordered_map<uint32_t, Block*> streams;  // the current region per key
@@ -1828,6 +1887,7 @@ public:
     void raiseUnscoped(Incident e) override;
     IncidentRead errors(uint64_t sinceId) const override;
     detail::SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) override;
+    detail::SurfaceAnswer importSurface(SurfaceImport) override;
     std::span<std::byte> slotBytes(Recording&, uint32_t slot) override;
 
     // Under the lock.
@@ -1838,6 +1898,15 @@ public:
     static bool placed(const SlotDecl& sd) {
         return sd.own == Ownership::FrameLocal && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) &&
                !sd.carried;
+    }
+    // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
+    // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
+    // may bind a plane for part of its usage).
+    uint32_t deniedSlot(const PassGraph& g, std::string& why) const {
+        for (uint32_t s = 0; s < g.slots.size(); ++s)
+            if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
+                if (why = msaaRefusal(facts_, g.slots[s].texture); !why.empty()) return s;
+        return 0;
     }
     // Such a slot as record places it, and a graph's such slots in record's order (Frame::shortfall's dry run).
     Place placeOf(const SlotDecl& sd);
@@ -2152,8 +2221,8 @@ public:
     // ---- Memory the device takes and gives back (the plan's NX3 Budget: "A steady frame frees nothing and creates
     // nothing"). Every device allocation is made by the caller (outside the lock where it can wait); a refusal is not
     // retried here: it marks pressure, the reclaim step frees idle memory, and the caller waits for room. Every free goes
-    // through `retire`: at once on an owner's thread with no frame in flight (an idle point), else to the retire list,
-    // which only the reclaim step frees. Under the lock.
+    // through `retire`, which frees nothing: to the retire list, which only the reclaim step frees (a plain resident
+    // range let go with a frame in flight to the kept ranges instead). Under the lock.
     struct Retired {
         Allocation alloc;                    // its memory (id 0: none)
         uint64_t placed = 0;                 // a placed texture object (a kept image)
@@ -2172,6 +2241,7 @@ public:
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) {
         if (!backend_->allocate(k, bytes, out)) return notePressure(), false;
         out.kind = k;
+        countBackendAlloc(k);
         return true;
     }
     // An owner's object's memory, made with no lock of the layer's held (the threading model: a creating driver call
@@ -2182,7 +2252,7 @@ public:
         parkAt(ParkPoint::Create);  // testing: a reservation held while its memory is made
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
         parkAt(ParkPoint::Driven);  // testing: made by the driver, not yet counted
-        if (ok) out.kind = k;
+        if (ok) out.kind = k, countBackendAlloc(k);
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         return ok;
     }
@@ -2193,13 +2263,13 @@ public:
         retire({a});
         return a.bytes;
     }
-    // At once (an idle point on an owner's thread), else to the retire list. A resident byte range retired on a frame's
-    // path is kept for the next allocation of its size (the steady loop that replaces a range each frame).
+    // To the retire list, for the reclaim step to free (never on the caller's thread). A resident byte range retired
+    // on a frame's path or with a frame in flight is kept for the next allocation of its size (the steady loop that
+    // replaces a range each frame).
     void retire(Retired r);
     struct CreationGuard;  // a creation's exceptional exit (allocate, allocateTexture, stage, product, makeSurface)
     void keepHeld(const Retired& r);
     void freeAlloc(const Allocation& a) { retire({a}); }
-    bool freesHere() const { return role() == Role::Other && framesInFlight_ == 0; }
     // The backend calls, in order: objects, entries, then memory. Each entry comes back, in order, with what the
     // backend still holds of it and its `after` (0: all of it freed).
     std::vector<Retired> freeNow(const std::vector<Retired>& rs);
@@ -2224,9 +2294,14 @@ public:
         Retired x{a};
         x.pool = root, x.pressed = pressed;
         retired_.push_back(x);
-        root->pool.retiring += a.bytes;
+        root->pool.retire(a.kind, a.bytes);
         poolRetired_ = true;
         reclaimCv_.notify_all();
+    }
+    // DeviceOptions::poison: a slot's memory, whole words of it.
+    void poisonFill(std::byte* at, uint64_t bytes) const {
+        const uint32_t pattern = opts_.poisonPattern;
+        for (uint64_t i = 0; i + 4 <= bytes; i += 4) std::memcpy(at + i, &pattern, 4);
     }
     // A lowered limit's excess (Budget::setLimit), a reason to free of its own: idle chunks to their free, the least
     // recently used first, while the pool holds more than its limit with its started frees counted out.
@@ -2241,16 +2316,50 @@ public:
             if (p.idle.takeId(a.kind, a.bytes, a.id, c)) retiredIdle(c.alloc), retirePoolChunk(root, c.alloc, true);
         }
     }
+    // Under the lock: the system's budget as a reclaim step read it. While the process holds more than it, the step frees
+    // everything idle of the kinds the budget counts (true: it sweeps them), as for a device's refusal, and new frames
+    // are held to what is left; from then the bound follows each reading, until the frame budget's limit fits. What
+    // changed, said once each way, goes to `said`.
+    bool followSystemBudget(const BackendImpl::MemoryBudget& m, std::string& said) {
+        const uint64_t was = frame_->systemBound;
+        const bool over = m.used > m.budget;
+        if (!over && was == BudgetImpl::kNotLowered) return false;
+        // Its room: the budget, less what the process holds beside the frame pool, the idle rest counted as gone.
+        uint64_t mine = satAdd(FramePool::sum(frame_->pool.heldBy, m.kinds), m.budget);
+        if (over) {
+            for (const auto& [k, a] : spare_) mine = satAdd(mine, m.kinds >> int(a.kind) & 1 ? a.bytes : 0);
+            for (const BudgetImpl* b : {resident_.get(), derived_.get(), surface_.get()})
+                mine = satAdd(mine, b->pool.idleOf(m.kinds));
+        }
+        const uint64_t to = mine - std::min(mine, m.used);
+        frame_->systemKinds = m.kinds;
+        frame_->systemBound = to < frame_->limit() ? to : BudgetImpl::kNotLowered;
+        if (frame_->systemBound > was) frame_->marked();  // room for a waiting frame
+        if (was == BudgetImpl::kNotLowered) reclaimCv_.notify_all();  // the thread's to follow, whoever's step this is
+        auto mib = [](uint64_t b) { return std::to_string(b >> 20) + " MiB"; };
+        if (was == BudgetImpl::kNotLowered && to < frame_->limit())
+            said = "the system lets this process hold " + mib(m.budget) + " of device memory and it holds " + mib(m.used) +
+                   ": idle memory goes, and new frames get " + mib(to) + " of the frame pool's " + mib(frame_->limit());
+        else if (was != BudgetImpl::kNotLowered && frame_->systemBound == BudgetImpl::kNotLowered)
+            said = "the system has device memory again: new frames get the whole frame pool";
+        return over;
+    }
     // The decision for a whole request under `root` (needplan::decide over its idle set), and a Batch's victims sent to
     // their free: the shortfall the plan names, the least recently used first, never a chunk the plan keeps. The caller
     // that scheduled it holds nothing; the completed frees are the marked change its ticket waits for.
     needplan::Plan decideRoom(BudgetImpl* root, const uint64_t parts[4], bool loan) {
+        return decideOver(root, parts, loan, root->limit(), FramePool::kAll);
+    }
+    // The same over the pool's memory of `kinds` alone, bounded by `limit`.
+    needplan::Plan decideOver(BudgetImpl* root, const uint64_t parts[4], bool loan, uint64_t limit, uint32_t kinds) {
         const FramePool& p = root->pool;
-        needplan::Plan pl = needplan::decide(parts, IdleLookup{&p.idle}, p.held, p.retiring, root->limit(), loan);
+        needplan::Plan pl = needplan::decide(parts, IdleLookup{&p.idle, kinds == FramePool::kAll ? p.idle.bytes() : p.idleOf(kinds)},
+                                             FramePool::sum(p.heldBy, kinds), FramePool::sum(p.retiringBy, kinds), limit, loan);
         if (pl.outcome != needplan::Outcome::Batch) return pl;
         std::vector<needplan::Idle> idle;
         std::vector<Allocation> allocs;
         p.idle.forEach([&](const FramePool::Chunk& c) {
+            if (!(kinds >> int(c.alloc.kind) & 1)) return;
             idle.push_back({c.alloc.kind, c.alloc.bytes, c.age});
             allocs.push_back(c.alloc);
         });
@@ -2261,6 +2370,28 @@ public:
         }
         inst.batches.fetch_add(1, std::memory_order_relaxed);
         return pl;
+    }
+    // An admission's plan `pl` under a lowered systemBound: its memory of the kinds the bound counts, beside what other
+    // frames have of them, within the bound. A request that is larger alone waits until no other frame has any and is
+    // then held to its own size, so an estimate refuses nothing for good; the bound stays what it was.
+    needplan::Plan withinSystem(BudgetImpl* root, const uint64_t parts[4], bool loan, const needplan::Plan& pl) {
+        const uint32_t kinds = root->systemKinds;
+        if (root->systemBound == BudgetImpl::kNotLowered || pl.outcome != needplan::Outcome::Commit) return pl;
+        uint64_t mine[4] = {}, whole = 0;
+        for (int k = 0; k < 4; ++k)
+            if (kinds >> k & 1) mine[k] = parts[k], whole = satAdd(whole, parts[k]);
+        if (!whole) return pl;
+        const FramePool& p = root->pool;
+        const uint64_t held = FramePool::sum(p.heldBy, kinds);
+        const uint64_t active = held - std::min(held, satAdd(p.idleOf(kinds), FramePool::sum(p.retiringBy, kinds)));
+        needplan::Plan wait;
+        wait.outcome = needplan::Outcome::Wait;
+        if (active && !BudgetImpl::within(active, whole, root->systemBound)) return wait;
+        needplan::Plan own = decideOver(root, mine, loan, std::max(root->systemBound, whole), kinds);
+        if (own.outcome != needplan::Outcome::Commit) return own;
+        for (int k = 0; k < 4; ++k)
+            if (!mine[k]) own.step[k] = pl.step[k], own.keep[k] = pl.keep[k];
+        return own;
     }
     // The room counters (Instruments): an admission ticket called, and an admission's answer under the root (a frame,
     // a batch scheduled, or a wait with none), which takes one outstanding call.
@@ -2277,9 +2408,10 @@ public:
     // needplan::decide's View over a pool's idle set.
     struct IdleLookup {
         const FramePool::Idle* idle;
+        uint64_t bytes;  // of the idle chunks the decision is over
         bool hasExact(MemKind k, uint64_t b) const { return idle->hasExact(k, b); }
         uint64_t loanBytes(MemKind k, uint64_t b) const { return idle->loanBytes(k, b); }
-        uint64_t idleBytes() const { return idle->bytes(); }
+        uint64_t idleBytes() const { return bytes; }
     };
     // The chunks this thread's call made for its retries (makeChunk), by root and id; null outside such a call.
     struct Claim {
@@ -2311,7 +2443,7 @@ public:
     // pushes do not allocate: takeChunk reserved room for them before the reservation the make was for.
     bool claim(BudgetImpl* root, const Allocation& a) {
         if (!tlClaims || !a.id) return false;
-        root->pool.claimed.push_back({a, true, 0});
+        root->pool.claimed.push_back({a, true});
         tlClaims->push_back({root, a.id});
         return true;
     }
@@ -2390,7 +2522,7 @@ public:
     void leaveCall(Call& c, std::vector<Claim>& mine, bool published) {
         if (c.pending) {
             FramePool& p = c.pending.root->pool;
-            p.held -= c.pending.size, --p.growing;
+            p.unhold(c.pending.kind, c.pending.size), --p.growing;
             c.pending.root->rollBack(0);  // its pool room back: a marked change
             c.pending = {};
         }
@@ -2406,7 +2538,7 @@ public:
                     p.claimed.erase(p.claimed.begin() + std::ptrdiff_t(j));
                     if (published) {
                         a.speculative = false;
-                        giveChunk(cl.root, a, true);
+                        giveChunk(cl.root, a, FramePool::Asked{}, true);
                     } else {
                         a.speculative = true;
                         retirePoolChunk(cl.root, a, false);
@@ -2566,7 +2698,7 @@ public:
         uint64_t parts[4] = {}, total = 0;
         needplan::Step step[4] = {};
         Allocation chunk[4];        // each part's chunk: taken at the commit, or made
-        uint64_t unmade = 0;        // of the fresh bytes, those not yet made (still reserved in `held`)
+        uint64_t unmade[4] = {};    // of the fresh bytes, those not yet made (still reserved in `held`)
         uint64_t growing = 0;       // of its fresh parts, those not yet made (counted in the pool's `growing`)
         bool undone = false;        // rolled back (rollBackCommit)
         bool maker = false;         // entered as a maker (fresh parts), not yet left
@@ -2597,6 +2729,16 @@ public:
         for (const Retired& r : retired_)
             if (takeable(r)) return notePressure();
     }
+    // Under the lock: whether a wait on the device stands, a registered ticket's that does not wake or a frame's
+    // refusal not yet answered (what decide() presses for).
+    bool deviceWaitStands() const {
+        for (const Waiter& w : waiters_)
+            if (w.token.obstacle == needplan::Obstacle::Device && !wakes(w)) return true;
+        if (book_.count())
+            for (const auto& [seq, f] : frames_)
+                if (pressDue(*f)) return true;
+        return false;
+    }
     // A surface back to Free: a marked change on every root (an admission on any root may name it).
     void surfacesFreed() {
         for (BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) x->surfaceFreed();
@@ -2625,22 +2767,54 @@ public:
     }
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                           const GraphLabels&, Growth* need);
-    void giveChunk(BudgetImpl* root, const Allocation& a, bool fresh = false);
-    // The reclaim step: retired objects freed; at an idle point the pools trimmed to their floors; under a root's
-    // pressure every idle chunk of its pool, and under the device's every pool's and all idle staging, freed (counted).
-    // Called without the lock. What it freed (gpu.h, Reclaimed).
-    Reclaimed reclaimStep(bool idle);
+    void giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh = false);
+    // The reclaim step: what is retired freed (a batch's chunks among it); under the device's pressure every pool's
+    // idle chunks, the idle staging and the kept ranges freed (counted); once the device has been idle for its time,
+    // those trimmed to their floors. The one judgement of when to trim, whoever calls. Called without the lock. What it
+    // freed (gpu.h, Reclaimed).
+    Reclaimed reclaimStep();
     bool idleLocked() const { return framesInFlight_ == 0 && subs_.empty(); }
+    // Of an idle device: when its idle memory is due to be trimmed, and what each trim leaves, by the system's level.
+    std::chrono::steady_clock::time_point trimDueLocked() const {
+        const SystemMemory level = systemLevelLocked();
+        uint32_t ms = *opts_.reclaimIdleMs;
+        if (level == SystemMemory::Warning) ms = std::min(ms, opts_.reclaimWarnedIdleMs);
+        if (level == SystemMemory::Critical) ms = std::min(ms, kCriticalIdleMs);
+        return idleSince_ + std::chrono::milliseconds(ms);
+    }
+    // The more severe of what the backend heard and what the system's budget says: little of it left is a warning.
+    SystemMemory systemLevelLocked() const {
+        return std::max(systemMemory_.value_or(SystemMemory::Normal),
+                        budgetLow_ && !budgetStale_ ? SystemMemory::Warning : SystemMemory::Normal);
+    }
+    // Of an idle device with memory a trim would take: when a step is due only to read what the system's budget leaves.
+    std::chrono::steady_clock::time_point headroomDueLocked() const {
+        const std::chrono::milliseconds warned{opts_.reclaimWarnedIdleMs};
+        const auto first = idleSince_ + warned;
+        return budgetReadAt_ < first ? first : budgetReadAt_ + std::max(warned, kBudgetReadEvery);
+    }
+    uint64_t trimFloorLocked() const { return systemLevelLocked() == SystemMemory::Critical ? 0 : framepool::kFloorBytes; }
+    static constexpr uint32_t kCriticalIdleMs = 250;
+    void systemMemory(SystemMemory level) override {
+        DeviceLock l(m_);
+        criticalDue_ = level == SystemMemory::Critical && (criticalDue_ || systemMemory_ != level);
+        systemMemory_ = level;
+        reclaimCv_.notify_all();
+    }
     void becameIdle() {
         idleSince_ = std::chrono::steady_clock::now();
         idleStepDone_ = false;
         reclaimCv_.notify_all();
     }
-    bool reclaimWorkLocked() const;  // something the idle step would free
+    bool reclaimWorkLocked() const;  // something the trim would free
     void reclaimLoop();
     FramePoolStats framePool() const override;
     CompletionStats completions() const override;
     ReclaimStats reclaimStats() const override;
+    std::optional<SystemMemory> systemMemoryHeard() const override {
+        DeviceLock l(m_);
+        return systemMemory_;
+    }
     Reclaimed reclaim() override;
     Outstanding outstanding() const override;
     void armPark(ParkPoint p) override {
@@ -2728,6 +2902,7 @@ public:
     DeviceClass class_;
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
+    std::unordered_map<uint64_t, std::weak_ptr<SurfaceImpl>> imports_;  // surfaces over other APIs' memory, by its key
     std::map<Serial, std::unique_ptr<SubmissionState>> subs_;  // made and not yet delivered
     // Delivered completions (core.h, completions; gpu.h, Device::wait), in memory made once: the whole Completion of
     // the last kWindow serials at window_[serial % kWindow], and the last kFailures failures, oldest at failuresHead_.
@@ -2761,7 +2936,17 @@ public:
     uint32_t framesInFlight_ = 0;
     std::chrono::steady_clock::time_point idleSince_ = std::chrono::steady_clock::now();
     bool pressure_ = false, stopping_ = false;
-    bool idleStepDone_ = false;  // the reclaim step has run in the current idle period
+    std::optional<SystemMemory> systemMemory_;  // as the backend last reported it; none: it has reported none
+    // While the frame pool's bound is lowered (BudgetImpl::systemBound), when a step is due to read the system's budget again.
+    std::chrono::steady_clock::time_point budgetReadDue_;
+    static constexpr std::chrono::milliseconds kBudgetReadEvery{1000}, kStaleReadAgain{10};
+    bool budgetStale_ = false;  // the last reading was not acted on: another step was freeing beside it
+    std::chrono::steady_clock::time_point budgetReadAt_;  // the last reading acted on
+    bool budgetLow_ = false;  // it left less than DeviceOptions::lowHeadroomBytes
+    uint64_t freesBegun_ = 0;   // reclaim steps that freed something
+    BackendImpl::MemoryBudget systemRead_;  // as the last step read it
+    bool criticalDue_ = false;  // the critical level arrived and still lasts, and no step has freed for it yet
+    bool idleStepDone_ = false;  // the pools have been trimmed in the current idle period
     uint64_t lastDeliveredAtNs_ = 0;  // when the last delivery (its hooks and waiters) was over: Instruments
     uint64_t reclaimRuns_ = 0, pressureFrees_ = 0, idleFrees_ = 0;
     std::condition_variable_any reclaimCv_;
@@ -3493,7 +3678,7 @@ FrameImpl::OwnLoan FrameImpl::ownLoan(F&& without) {
         uint64_t freeBytes = 0;
         for (const auto& [offset, len] : a.free) freeBytes += len;
         if (a.held() || freeBytes != a.alloc.bytes) return OwnLoan::LoansEnd;
-        dev_->giveChunk(budget_->root(), a.alloc);
+        dev_->giveChunk(budget_->root(), a.alloc, asked_);
         physical_ -= a.charge;
         a = Arena{};  // its index stays (blocks name arenas by index); nothing is placed in it again
         return OwnLoan::GaveBack;
@@ -3560,7 +3745,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             auto fitsWithout = [&](const Arena& a) {
                 const uint64_t phys = physical_ - a.charge, ch = newChunk(size, phys, reserved_);
                 const uint64_t ex = phys + ch > reserved_ ? phys + ch - reserved_ : 0;
-                return (!ex || budget_->fits(ex)) && root->pool.held - a.alloc.bytes + ch <= root->limit();
+                return (!ex || budget_->fits(ex)) &&
+                       BudgetImpl::within(root->pool.held - a.alloc.bytes, ch, root->limit());
             };
             // True when it answered: `out` is the block placed anew with the loan given back (or that placement's
             // refusal), or null with LoansEnd.
@@ -3722,7 +3908,7 @@ void FrameImpl::maybeFinish(Deferred& d) {
             continue;
         }
         if (a.hold) a.hold->frame = nullptr;  // dropped already: nothing holds it
-        dev_->giveChunk(budget_->root(), a.alloc);
+        dev_->giveChunk(budget_->root(), a.alloc, asked_);
     }
     arenas.clear();
     physical_ = 0;
@@ -3847,7 +4033,9 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
     Grow result = Grow::Refused;
     {
         DeviceLock l(dev_->m_);
-        if (!released_) {
+        std::string denied;  // record's to name: it refuses the graph, so no growth for it is charged or waits
+        dev_->deniedSlot(graph, denied);
+        if (!released_ && denied.empty()) {
             const FrameCall fc(*dev_, this);
             std::vector<Place> places = dev_->placesOf(graph);
             const uint64_t size = shortfallOf(places);
@@ -3918,8 +4106,8 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) continue;
         const uint64_t chunk = newChunk(size, physical, reservedAt);
         // A block given its size where its size class is larger would take the class at a reservation of this much.
-        if (chunk == size && framepool::chunkSize(size) > size)
-            t.next = std::min(t.next, satAdd(physical, framepool::chunkSize(size)));
+        if (chunk == size && framepool::placedSize(size) > size)
+            t.next = std::min(t.next, satAdd(physical, framepool::placedSize(size)));
         Arena ar;
         ar.alloc.kind = p.kind;
         if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
@@ -4312,6 +4500,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     writes[i] = {};
     readerStages[i] = 0;
     abandoned[i] = {};
+    poisoned[i] = false;
     budget_->marked();  // its exit marks the root: a second resize waiting on it is called
     dev_->leaveMaker(entry, needplan::Exit::Published, 0);
     return {};
@@ -4330,6 +4519,9 @@ SurfaceImpl::~SurfaceImpl() {
         DeviceLock l(dev_->m_);
         for (const Allocation& a : allocs) dev_->freeAlloc(a);
         dev_->surface_->credit(charged);
+        // Its entry, unless its memory has been imported again since its last reference went.
+        if (auto it = dev_->imports_.find(importKey); it != dev_->imports_.end() && it->second.expired())
+            dev_->imports_.erase(it);
     }
     dev_->m_.settle(d);
 }
@@ -4718,7 +4910,7 @@ ReadbackHoldImpl::~ReadbackHoldImpl() {
         // chunk is the frame's again.
         if (--hold_->holds == 0 && !hold_->frame && hold_->budget) {
             BudgetImpl* b = hold_->budget;
-            dev_->giveChunk(b->root(), hold_->alloc);
+            dev_->giveChunk(b->root(), hold_->alloc, FramePool::Asked{});
             b->holdingChanged(-1);
             b->credit(hold_->charged);
             hold_->budget = nullptr, hold_->charged = 0;
@@ -4758,7 +4950,7 @@ std::span<const std::byte> RecordingImpl::readbackLocked(uint32_t slot) const {
 std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
     DeviceLock l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
-    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp(timestampSerial[pass], pass);
+    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp({timestampSerial[pass], id_, pass});
     if (!timestamps[pass]) return std::nullopt;
     return timestamps[pass];
 }
@@ -5341,7 +5533,13 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
     });
 }
 
-bool ListImpl::handOff(uint32_t pass) { return open(pass, PassKind::HandOff, "handOff"); }
+bool ListImpl::handOff(uint32_t pass) {
+    return open(pass, PassKind::HandOff, "handOff", {}, [&](PassOpen& po) {
+        const uint32_t n = rec->graph->passes[pass].useCount;
+        po.surfaces.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) po.surfaces.push_back(enc.view(i));
+    });
+}
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
 
 #if PALLADION_GPU_PIPELINE_GUARD
@@ -5441,6 +5639,7 @@ bool ListImpl::end() {
 DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, DeviceFacts f, DeviceClass c)
     : backend_(std::move(b)), opts_(o), facts_(std::move(f)), class_(c), api_(apiOf(c)) {
     backend_->core = this;
+    if (!opts_.reclaimIdleMs) opts_.reclaimIdleMs = defaultReclaimIdleMs(c);
     // The default total is a fraction of what the device reports: a half for frames, an eighth each for the rest.
     const uint64_t total = facts_.limits.memoryBudget ? facts_.limits.memoryBudget : (uint64_t(4) << 30);
     auto pick = [](uint64_t set, uint64_t dflt) { return set ? set : dflt; };
@@ -5452,6 +5651,7 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     window_.resize(completions::kWindow);
     failures_.resize(completions::kFailures);
     if (opts_.reclaimThread) reclaimer_ = std::thread([this] { reclaimLoop(); });
+    backend_->watchSystemMemory();  // reports into the core: never under its lock
 }
 
 // Closed by its owner after wait(mark()) has returned, with no call into it in flight and no recording left (gpu.h,
@@ -5533,7 +5733,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     // would be lent, its decision is the batch that retires it, or the wait on frees already started.
     const bool loan = !(took.frame && took.frame->noLoan_);
     if (!loan) {  // counted before the decision retires anything: what the loan would have answered
-        const needplan::Plan lent = needplan::decide(parts, IdleLookup{&p.idle}, p.held, p.retiring, root->limit(), true);
+        const needplan::Plan lent = needplan::decide(parts, IdleLookup{&p.idle, p.idle.bytes()}, p.held, p.retiring, root->limit(), true);
         if (lent.outcome == needplan::Outcome::Commit && lent.step[size_t(kind)] == needplan::Step::Loan)
             inst.loansDeclined.fetch_add(1, std::memory_order_relaxed);
     }
@@ -5547,7 +5747,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     };
     switch (step) {
         case needplan::Step::Exact:
-            if (p.idle.takeExact(kind, size, c)) return take();
+            if (p.idle.takeExact(kind, size, took.frame ? took.frame->asked_ : FramePool::Asked{}, c)) return take();
             break;
         case needplan::Step::Loan:  // at the bound: the smallest of its kind that holds it
             if (p.idle.takeAtLeast(kind, size, c)) return take();
@@ -5595,7 +5795,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                     call->linE3 = took.frame->linE3_;
                 // The request this reservation is for: what makeChunk's refusal or a cut is reported for.
                 if (took.frame) call->facts.making(took.frame->budget_, took.needs, took.frame, kind, size);
-                p.held += size;  // counted from now: no other call takes the room while this one is made
+                p.hold(kind, size);  // counted from now: no other call takes the room while this one is made
                 ++p.growing;
                 *need = {root, kind, size, root->marksLocked()};
                 call->pending = *need;
@@ -5608,7 +5808,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                 took.at = atCommit(root);
             parkAt(ParkPoint::Growth);
             const bool ok = alloc(kind, size, out);  // refused: pressure is marked
-            if (ok) p.held += size, ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
+            if (ok) p.hold(kind, size), ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
             if (took.ownMaker) leaveMaker(took.entry, ok ? needplan::Exit::Published : needplan::Exit::Refused, 0);
             if (ok && ends) took.frame->linEntered_ = false;  // served: the request's lineage ends
             if (ok) return true;
@@ -5638,7 +5838,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
         DeviceLock l(m_);
         FramePool& p = g.root->pool;
         if (p.held > g.root->limit()) {
-            --p.growing, p.held -= g.size;
+            --p.growing, p.unhold(g.kind, g.size);
             call->pending = {};
             g.root->rollBack(0);  // its pool room back: a marked change
             call->met = Call::Met::Cut;
@@ -5649,6 +5849,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);  // a throw: the call's exit gives the reservation back
+    if (ok) countBackendAlloc(g.kind);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     {
         DeviceLock l(m_);
@@ -5658,7 +5859,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
         if (!ok) {
             // The room it held in the pool comes back: a released reservation, a marked change. The call's retry
             // reports the device's refusal; its exit answers it.
-            p.held -= g.size;
+            p.unhold(g.kind, g.size);
             notePressure();
             g.root->rollBack(0);
             call->met = Call::Met::Device;
@@ -5668,16 +5869,16 @@ bool DeviceImpl::makeChunk(Growth& g) {
         a.kind = g.kind;
         ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
         // The retry's, outside the idle set: no other call takes it and no reclaim step frees it (ClaimScope).
-        if (!claim(g.root, a)) giveChunk(g.root, a, true);
+        if (!claim(g.root, a)) giveChunk(g.root, a, FramePool::Asked{}, true);
     }
     parkAt(ParkPoint::Claimed);  // testing: published, its retry not yet begun
     return true;
 }
 
-void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh) {
+void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh) {
     if (!a.id) return;
     root->marked();  // a chunk lent or claimed goes idle: room a waiter's decision may take or retire
-    root->pool.idle.push(a, fresh);
+    root->pool.idle.push(a, fresh, asked);
     if (idleLocked()) reclaimCv_.notify_all();
 }
 
@@ -5718,14 +5919,9 @@ void DeviceImpl::retireImagesOf(uint64_t chunk, std::vector<Retired>& out) {
 
 // ---- Staging --------------------------------------------------------------------------------------------------------
 
-// Few sizes, so that the copies of a steady loop find theirs: powers of two from 64 KiB to 1 MiB, then the frame
-// pool's eight sizes per doubling (at most 12.5% over).
+// Few sizes, so that the copies of a steady loop find theirs: the frame pool's, from 64 KiB.
 uint64_t DeviceImpl::stagingClass(uint64_t bytes) {
-    const uint64_t b = alignUp(std::max<uint64_t>(bytes, 1));
-    if (b > framepool::kExactUpTo) return framepool::chunkSize(b);
-    uint64_t c = uint64_t(64) << 10;
-    while (c < b) c <<= 1;
-    return c;
+    return framepool::chunkSize(std::max<uint64_t>(bytes, uint64_t(64) << 10));
 }
 
 bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
@@ -5749,27 +5945,24 @@ void DeviceImpl::giveStaging(const Allocation& a) {
 
 void DeviceImpl::retire(Retired r) {
     if (!r.alloc.id && !r.placed && r.entry == kNoTableIndex) return;
-    // At an idle point an owner's drop is freed at once, but once its hold of the lock is released (a freeing driver call
-    // runs under no lock of the layer's): deferred like a callback. A closing device runs nothing deferred, so its are
-    // kept below and freed by the destructor.
-    if (freesHere() && !m_.closing()) {
-        ++freesInProgress_;  // counted as able to come back until it is published
-        return m_.defer([this, r] {
-            const std::vector<Retired> left = freeNow({r});
-            DeviceLock l(m_);
-            --freesInProgress_;
-            m_.changed();  // no longer in progress (E6: nothingBack)
-            noteReleases();  // memory came back where the backend released it (its reclaim's parked removals too)
-            if (left[0].after) return keepHeld(left[0]);
-        });
-    }
+    // Never freed here: a freeing driver call is the reclaim step's (the device's reclaim thread, an explicit
+    // Device::reclaim, the destructor), so no owner's or frame's thread pays for one, at an idle point or not. The
+    // wake below reaches the reclaim thread, whose step takes what is takeable; a device without one frees it at its
+    // owner's next Device::reclaim.
     // A speculative range (made by a refused call) goes to its free: kept, it would never come back as the return its
-    // pending count waits for (needplan::Pressure::pendingSpec).
+    // pending count waits for (needplan::Pressure::pendingSpec). So does a range an owner lets go at an idle point
+    // (no frame in flight, off a frame's path), as it always did: its memory returns to the device, which a wait on
+    // the device may be waiting for. Only its free moved, from the owner's thread to the reclaim step. And so does a
+    // range let go while a wait on the device stands, frames in flight or not: its return is what the wait is for.
+    const bool idleOwner = role() == Role::Other && framesInFlight_ == 0;
     if (r.alloc.id && !r.alloc.texture && residentKind(r.alloc.kind) && r.entry == kNoTableIndex &&
-        !r.alloc.speculative) {
+        !r.alloc.speculative && !idleOwner && !deviceWaitStands()) {
         spare_.emplace(std::make_pair(int(r.alloc.kind), r.alloc.bytes), r.alloc);  // reused by its own kind only
     } else {
         retired_.push_back(r);
+        // Nothing reuses what is retired, so its free gains nothing by waiting for an idle point: due now unless a
+        // submission still holds it (the reclaim thread's next step takes it, with frames in flight or not).
+        if (takeable(r)) dueHeld_ = true;
     }
     reclaimCv_.notify_all();
 }
@@ -5788,13 +5981,17 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
     for (size_t i = 0; i < left.size(); ++i) {
         Retired& r = left[i];
         if (!r.alloc.id) continue;
+        const MemKind kind = r.alloc.kind;
         const uint64_t before = backend_->releasedHereSoFar();
         const Serial s = backend_->free(r.alloc);
         r.after = std::max(r.after, s);
         if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
         // A first ask answered 0 is released in this step on this thread (at once, or, on Metal, at the step's
         // residency commit below); one asked again only if the backend released it in this call.
-        if (!s) r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
+        if (!s) {
+            countBackendFree(kind);  // the answer that ends it: once for an allocation, however often it was asked
+            r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
+        }
     }
     backend_->reclaim();
     return left;
@@ -5815,16 +6012,16 @@ void DeviceImpl::keepHeld(const Retired& r) {
 }
 
 bool DeviceImpl::reclaimWorkLocked() const {
-    if (pressure_ || poolRetired_) return true;
+    if (pressure_ || criticalDue_ || poolRetired_) return true;
     for (const Retired& r : retired_)
         if (takeable(r)) return true;
     uint64_t spare = 0;
     for (const auto& [k, a] : spare_) spare += a.bytes;
-    if (spare > framepool::kFloorBytes) return true;
+    if (spare > trimFloorLocked()) return true;
     for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         uint64_t idle = 0;
         idle += b->pool.idle.bytes();
-        if (idle > framepool::kFloorBytes) return true;
+        if (idle > trimFloorLocked()) return true;
     }
     return false;
 }
@@ -5835,7 +6032,7 @@ static_assert(size_t(MemKind::Scratch) == size_t(FrameKind::Scratch) &&
                   size_t(MemKind::Textures) == size_t(FrameKind::Textures) && kFrameKinds == 4,
               "a frame pool's chunk's MemKind indexes Reclaimed::frameBytes");
 
-Reclaimed DeviceImpl::reclaimStep(bool idle) {
+Reclaimed DeviceImpl::reclaimStep() {
     RoleScope role_(Role::Reclaiming);
     Reclaimed out;
     out.allowed = true;
@@ -5845,13 +6042,45 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
     // kept; the rest of the retire list as retired.
     enum class From : uint8_t { Retired, Kept };
     std::vector<From> from;
-    bool pressureStep = false;
+    bool pressureStep = false, trim = false, forSystem = false;
+    SystemMemory level = SystemMemory::Normal, heard = level;  // the system's, and of it what the backend heard
+    uint64_t idleFreed = 0;  // idle memory this step sent to its free
     Deferred d;
+    // The system's budget, asked with no lock held. A reading beside another step's frees is stale: what they gave back
+    // may be in it, and acting on it would take that much again. It is read again soon.
+    uint64_t frees = 0;
+    bool beside = false;
     {
         DeviceLock l(m_);
-        const bool pressure = std::exchange(pressure_, false);  // the device's: every pool's, spent by this step
-        idle = idle && idleLocked();
+        frees = freesBegun_, beside = freesInProgress_ != 0;
+    }
+    const std::optional<BackendImpl::MemoryBudget> system = backend_->memoryBudget();
+    std::string budgetSaid;
+    {
+        DeviceLock l(m_);
+        budgetStale_ = system && (beside || frees != freesBegun_);
+        const bool over = system && !budgetStale_ && followSystemBudget(*system, budgetSaid);
+        const auto counted = [&](MemKind k) { return over && system->kinds >> int(k) & 1; };
+        const auto now = std::chrono::steady_clock::now();
+        if (!budgetStale_) {
+            systemRead_ = system.value_or(BackendImpl::MemoryBudget{}), budgetReadAt_ = now;
+            const uint64_t left = systemRead_.budget - std::min(systemRead_.budget, systemRead_.used);
+            budgetLow_ = system && left < opts_.lowHeadroomBytes.value_or(systemRead_.heap / 16);
+        }
+        budgetReadDue_ = now + (budgetStale_ ? kStaleReadAgain : kBudgetReadEvery);
+        // The device's refusal, or the system's critical level as it arrives: every pool's, spent by this step.
+        const bool critical = std::exchange(criticalDue_, false);
+        const bool pressure = std::exchange(pressure_, false) || critical;
+        trim = idleLocked() && now >= trimDueLocked();
         poolRetired_ = false;
+        const uint64_t floor = trimFloorLocked();
+        // Given back for the system's sake, not for a need of the device's or its own idle time: said in the log. A trim
+        // is, at the critical level (it leaves no floor), and at the warning before the idle time itself has passed.
+        level = systemLevelLocked(), heard = systemMemory_.value_or(SystemMemory::Normal);
+        forSystem = critical ||
+                    (trim && (level == SystemMemory::Critical ||
+                              (level == SystemMemory::Warning &&
+                               now < idleSince_ + std::chrono::milliseconds(*opts_.reclaimIdleMs))));
         // What the backend still holds stays (Retired::after) until its serial is delivered: one pass, which also finds
         // the next serial a held entry waits for (the delivery that reaches it marks the list due again).
         std::vector<Retired> stay;
@@ -5866,15 +6095,16 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
             todo.push_back(r), from.push_back(From::Retired);
         }
         retired_.swap(stay);
-        // Idle chunks: every one under the device's pressure, at an idle point those beyond the floor (the most
-        // recently used stay). Nothing is protected (gpu.h, "Release", "Room").
+        // Idle chunks: every one under the device's pressure, at the trim those beyond the floor (the most recently
+        // used stay). Nothing is protected (gpu.h, "Release", "Room").
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
             FramePool& p = b->pool;
-            if (!pressure && !idle) continue;
+            if (!pressure && !trim && !over) continue;
             uint64_t kept = 0;
             for (const FramePool::Chunk& c : p.idle.takeAll()) {  // the most recent first
                 const Allocation a = c.alloc;
-                if (!pressure && kept + a.bytes <= framepool::kFloorBytes) {
+                const bool swept = pressure || counted(a.kind);
+                if (!swept && (!trim || kept + a.bytes <= floor)) {
                     kept += a.bytes;
                     p.idle.restore(c);
                     continue;
@@ -5884,33 +6114,35 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
                 retiredIdle(a);  // an unused chunk a refused placement made: still speculative
                 Retired chunk{a};
                 chunk.pool = b;  // counted in the pool until it is freed (below)
-                chunk.pressed = pressure;
-                p.retiring += a.bytes;
+                chunk.pressed = swept;
+                p.retire(a.kind, a.bytes), idleFreed += a.bytes;
                 todo.push_back(chunk), from.push_back(From::Retired);
             }
         }
-        // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor at an idle point
-        // (a root's mark is no reason: they are no pool's, and freeing them lifts no bound).
-        if (pressure || idle) {
+        // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor with the pools (a
+        // root's mark is no reason: they are no pool's, and freeing them lifts no bound); those the system's
+        // budget counts go while the process is over it.
+        if (pressure || trim || over) {
             uint64_t kept = 0;
             for (auto it = spare_.begin(); it != spare_.end();) {
                 const Allocation a = it->second;
-                if (!pressure && kept + a.bytes <= framepool::kFloorBytes) {
+                const bool swept = pressure || counted(a.kind);
+                if (!swept && (!trim || kept + a.bytes <= floor)) {
                     kept += a.bytes;
                     ++it;
                     continue;
                 }
                 Retired x{a};
-                x.pressed = pressure;
+                x.pressed = swept;
                 if (a.kind == MemKind::Staging) stagingIdle_ -= a.bytes, x.staging = true;  // held until it is freed
-                it = spare_.erase(it);
+                it = spare_.erase(it), idleFreed += a.bytes;
                 todo.push_back(x), from.push_back(From::Kept);
             }
         }
         // A pressure step is one that starts a qualifying free (a batch's, a lowered limit's, the device's mark):
         // an entry asked again (Retired::after set) is an acknowledgement, another call's (gpu.h, Reclaimed).
         for (const Retired& r : todo) pressureStep |= r.pressed && r.after == 0;
-        if (!todo.empty()) ++freesInProgress_;
+        if (!todo.empty()) ++freesInProgress_, ++freesBegun_;
     }
     // Images before the chunks they sit in, entries, then memory (freeNow's order), outside the lock.
     std::vector<Retired> left;
@@ -5938,8 +6170,8 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
             ++freed;
             if (r.pool) {
                 FramePool& p = r.pool->pool;
-                p.held -= r.alloc.bytes, --p.chunks, ++p.freed, p.textureFreed += r.alloc.kind == MemKind::Textures;
-                p.retiring -= std::min(p.retiring, r.alloc.bytes);
+                p.unhold(r.alloc.kind, r.alloc.bytes), --p.chunks, ++p.freed, p.textureFreed += r.alloc.kind == MemKind::Textures;
+                p.retired(r.alloc.kind, r.alloc.bytes);
                 r.pool->marked();  // a free completed: a marked change under its root (gpu.h, "Release", "Room")
             }
             if (r.staging) stagingHeld_ -= r.alloc.bytes;
@@ -5953,39 +6185,54 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
         }
         (pressureStep ? pressureFrees_ : idleFrees_) += freed;
         ++reclaimRuns_;
-        if (idle) idleStepDone_ = true;
+        if (trim) idleStepDone_ = true;
         // Device memory came back where the backend released it; a pool's held count fell (decide() answers both).
         if (freed) m_.changed();
         noteReleases();
     }
     runAll(d);
+    // So that a slow first frame after a pause can be explained: its memory is made again. The bytes are those this step
+    // sent to their free; the backend may hold some until the work in flight ends.
+    if (forSystem && idleFreed && level != heard)
+        std::fprintf(stderr,
+                     "palladion gpu: the system leaves this process %.1f MiB of device memory beyond the %.1f MiB it holds: "
+                     "giving back %.1f MiB of idle memory\n",
+                     double(system->budget - std::min(system->budget, system->used)) / double(1u << 20),
+                     double(system->used) / double(1u << 20), double(idleFreed) / double(1u << 20));
+    else if (forSystem && idleFreed)
+        std::fprintf(stderr,
+                     "palladion gpu: the system's memory is at its %s level: giving back %.1f MiB of idle memory\n",
+                     level == SystemMemory::Critical ? "critical" : "warning", double(idleFreed) / double(1u << 20));
+    if (!budgetSaid.empty()) std::fprintf(stderr, "palladion gpu: %s\n", budgetSaid.c_str());
     out.pressure = pressureStep;
     return out;
 }
 
 void DeviceImpl::reclaimLoop() {
+    tlReclaimThread = true;
     DeviceUniqueLock l(m_);
     while (!stopping_) {
         // A held free that is due runs now, idle or not; a root's held mark only when something under it is idle (a
-        // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread).
-        if (pressure_ || dueHeldLocked() || poolRetired_) {
-            const bool idle = idleLocked();
+        // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread). None of these
+        // is a reason to trim: the step judges the idle time itself.
+        const bool trimmable = idleLocked() && (!idleStepDone_ || reclaimWorkLocked());
+        // The next step due by the clock, if any: the idle time's, one to read what the system's budget leaves an idle
+        // device, or a lowered bound's to follow that budget.
+        std::optional<std::chrono::steady_clock::time_point> next;
+        if (trimmable) next = trimDueLocked();
+        if (trimmable && backend_->tellsMemoryBudget() && reclaimWorkLocked()) next = std::min(*next, headroomDueLocked());
+        if (budgetStale_ || frame_->systemBound != BudgetImpl::kNotLowered)
+            next = next ? std::min(*next, budgetReadDue_) : budgetReadDue_;
+        if (pressure_ || criticalDue_ || dueHeldLocked() || poolRetired_ ||
+            (next && std::chrono::steady_clock::now() >= *next)) {
             l.unlock();
             l.runTaken();
-            reclaimStep(idle);
+            reclaimStep();
             l.lock();
             continue;
         }
-        if (idleLocked() && (!idleStepDone_ || reclaimWorkLocked())) {
-            const auto due = idleSince_ + std::chrono::milliseconds(opts_.reclaimIdleMs);
-            if (std::chrono::steady_clock::now() >= due) {
-                l.unlock();
-                l.runTaken();
-                reclaimStep(true);
-                l.lock();
-                continue;
-            }
-            l.waitUntil(reclaimCv_, due);
+        if (next) {
+            l.waitUntil(reclaimCv_, *next);
             continue;
         }
         l.waitOn(reclaimCv_);
@@ -6013,6 +6260,7 @@ ReclaimStats DeviceImpl::reclaimStats() const {
     st.stagingBytes = stagingHeld_, st.stagingIdleBytes = stagingIdle_;
     st.stagingMade = stagingMade_, st.stagingReused = stagingReused_;
     st.framesInFlight = framesInFlight_;
+    st.systemBudget = systemRead_.budget, st.systemUsed = systemRead_.used, st.systemHeap = systemRead_.heap;
     return st;
 }
 
@@ -6022,12 +6270,7 @@ Reclaimed DeviceImpl::reclaim() {
                             "Device::reclaim called on a thread that is recording, committing, submitting or delivering"));
         return {};
     }
-    bool idle;
-    {
-        DeviceLock l(m_);
-        idle = idleLocked();
-    }
-    return reclaimStep(idle);
+    return reclaimStep();
 }
 
 FramePoolStats DeviceImpl::framePool() const {
@@ -6036,7 +6279,7 @@ FramePoolStats DeviceImpl::framePool() const {
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
     st.textureMade = p.textureMade, st.textureFreed = p.textureFreed;
-    st.limit = frame_->limit();
+    st.limit = frame_->limit(), st.bound = std::min(frame_->limit(), frame_->systemBound);
     st.idleChunks = p.idle.size(), st.idleBytes = p.idle.bytes();
     return st;
 }
@@ -6199,14 +6442,15 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         parkAt(ParkPoint::Growth);
         Allocation a;
         const bool ok = backend_->allocate(kind, c.parts[k], a);
+        if (ok) countBackendAlloc(kind);
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         {
             DeviceLock l(m_);
             FramePool& p = root->pool;
             --p.growing, --c.growing;
-            c.unmade -= c.parts[k];
+            c.unmade[k] = 0;
             if (!ok) {
-                p.held -= c.parts[k];
+                p.unhold(kind, c.parts[k]);
                 notePressure();
                 out.what = std::string("the device refused ") + std::to_string(c.parts[k]) + " bytes of " +
                            memKindName(kind);
@@ -6259,11 +6503,11 @@ void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t
             retirePoolChunk(root, a, false);
             spec += a.bytes, ++entries;
         } else {
-            giveChunk(root, a, false);  // taken at the commit: idle again
+            giveChunk(root, a, f.asked_);  // taken at the commit: idle again
         }
     }
-    p.held -= c.unmade, p.growing -= c.growing;
-    c.unmade = 0, c.growing = 0;
+    for (int k = 0; k < 4; ++k) p.unhold(MemKind(k), std::exchange(c.unmade[k], 0));
+    p.growing -= c.growing, c.growing = 0;
     bool surfaceBack = false;
     for (auto& s : f.surfaces) {
         s->state_ = SurfaceState::Free;
@@ -6319,12 +6563,13 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     const bool growthWaits = heldBehindGrowths(b, nullptr, true);
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
-    const needplan::Plan pl = decideRoom(root, c.parts, !r.noLoan);
+    const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan));
+    const uint64_t bound = std::min(root->limit(), root->systemBound);
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
-                       ? "the frame pool is at its bound (" + std::to_string(root->limit()) + " bytes): " +
+                       ? "the frame pool is at its bound (" + std::to_string(bound) + " bytes): " +
                              std::to_string(pl.shortfall) + " idle bytes sent to their free for this request"
-                       : "the frame pool is at its bound (" + std::to_string(root->limit()) +
+                       : "the frame pool is at its bound (" + std::to_string(bound) +
                              " bytes): its room comes back as frames finish and started frees complete";
         return wait(needplan::Obstacle::Bound, pl.outcome == needplan::Outcome::Batch);
     }
@@ -6349,6 +6594,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
     f->surfaces.reserve(r.surfaces.size());
     f->arenas.reserve(4);
+    f->asked_ = {r.scratch, r.stream, r.readback, r.textures};
     noteAnswer(root, false);
     FramePool& p = root->pool;
     for (int k = 0; k < 4; ++k) {
@@ -6358,10 +6604,10 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         FramePool::Chunk ch;
         bool took = true;
         switch (pl.step[k]) {
-            case needplan::Step::Exact: took = p.idle.takeExact(kind, c.parts[k], ch); break;
+            case needplan::Step::Exact: took = p.idle.takeExact(kind, c.parts[k], f->asked_, ch); break;
             case needplan::Step::Loan: took = p.idle.takeAtLeast(kind, c.parts[k], ch); break;
             case needplan::Step::Fresh:
-                c.unmade += c.parts[k], ++c.growing;
+                c.unmade[k] = c.parts[k], ++c.growing;
                 continue;
             case needplan::Step::None: took = false; break;
         }
@@ -6371,7 +6617,8 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         c.chunk[k] = ch.alloc;
         c.chunk[k].speculative = false;  // taken by a commit: a refused placement's chunk is used now
     }
-    p.held += c.unmade, p.growing += c.growing;
+    for (int k = 0; k < 4; ++k) p.hold(MemKind(k), c.unmade[k]);
+    p.growing += c.growing;
     b->charge(total);
     f->reserve(total);
     f->physical_ = total;
@@ -6386,7 +6633,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     ++framesInFlight_;
     c.frame = f;
     c.marks = b->marksLocked();
-    if (!c.unmade) {
+    if (!c.growing) {
         try {
             out.frame = finishCommit(c);  // nothing to make: served under this hold
         } catch (...) {  // undone in this hold, as makeCommitted's guard undoes a commit with makes
@@ -6669,12 +6916,12 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                 else if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
                     why = "slot " + r->slotName(s) + " has a key another frame-local slot of the graph has";
             // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
-            // DeviceFacts::msaa states, before any is made. A product's component or a surface's plane was checked
-            // where it was made, as it is (a slot may bind a plane for part of its usage).
-            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s)
-                if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
-                    if (std::string m = msaaRefusal(facts_, g.slots[s].texture); !m.empty())
-                        why = "slot " + r->slotName(s) + ": " + m;
+            // DeviceFacts::msaa states, before any is made.
+            if (why.empty()) {
+                std::string denied;
+                if (const uint32_t s = deniedSlot(g, denied); !denied.empty())
+                    why = "slot " + r->slotName(s) + ": " + denied;
+            }
             // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotDecl& sd = g.slots[s];
@@ -6811,6 +7058,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             sb.cpu = pa.cpu, sb.texture = pa.texture;
                             Seed& seed = r->seeds[s];
                             seed.product = true;
+                            // Its memory's first producer alone: what a later one binds, an earlier one's segment may
+                            // have settled, and work in flight may still use.
+                            if (sd.produced && opts_.poison && sb.cpu && !std::exchange(p->poisoned[b.component], true))
+                                poisonFill(sb.cpu, pa.bytes);
                             if (sd.produced) {
                                 // What an earlier, failed production wrote, and what readers read meanwhile.
                                 seed.obligations = p->writes[b.component];
@@ -6857,10 +7108,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             sf->state_ = SurfaceState::Bound;
                             sf->finisher = {r->ledger, -1};
                             sf->finishSerial = 0;
-                            if (opts_.poison && sb.cpu) {
-                                const uint32_t pat = opts_.poisonPattern;
-                                for (uint64_t i = 0; i + 4 <= sf->allocs[b.plane].bytes; i += 4) std::memcpy(sb.cpu + i, &pat, 4);
-                            }
+                            if (opts_.poison && sb.cpu) poisonFill(sb.cpu, sf->allocs[b.plane].bytes);
                         } else if (sd.carried) {
                             const Kept& k = fr.kept[sd.key];
                             sb.carriedFrom = k.lastWriter;
@@ -6873,8 +7121,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             seed.writerSeen = !k.lastWriter ||
                                               k.lastWriter.verdict() != Verdict::Pending;
                         } else if (opts_.poison && sb.cpu && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)) {
-                            const uint32_t pat = opts_.poisonPattern;
-                            for (uint64_t i = 0; i + 4 <= sb.block->bytes; i += 4) std::memcpy(sb.cpu + i, &pat, 4);
+                            poisonFill(sb.cpu, sb.block->bytes);
                         }
                     }
                     // The frame's kept slots are now this graph's.
@@ -7442,7 +7689,7 @@ void DeviceImpl::pump() {
                     for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
                         for (uint32_t p = g.lists[li].firstPass; p < g.lists[li].firstPass + g.lists[li].passCount; ++p)
                             if (g.passes[p].kind == PassKind::Timestamp)
-                                rec->timestamps[p] = backend_->timestamp(serial, p), rec->timestampSerial[p] = serial;
+                                rec->timestamps[p] = backend_->timestamp({serial, rec->id_, p}), rec->timestampSerial[p] = serial;
                 }
             }
             if (!d.empty()) {
@@ -7829,6 +8076,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     // A size the pool has none of idle: made outside the lock, and the pool's from now.
     Allocation a;
     const bool ok = backend_->allocate(MemKind::Staging, size, a);
+    if (ok) countBackendAlloc(MemKind::Staging);
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     DeviceLock l(m_);
     guard.active = false;
@@ -7966,6 +8214,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     p->writes.resize(p->comps_.size());
     p->readerStages.resize(p->comps_.size());
     p->abandoned.resize(p->comps_.size());
+    p->poisoned.resize(p->comps_.size());
     p->memIds.resize(p->comps_.size());
     auto refuse = [&](std::string why, Refusal a) {
         p->state_ = ProductState::Refused;
@@ -8065,6 +8314,49 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
     for (const Allocation& a : made) sf->allocs.push_back(a), sf->memIds.push_back(nextMemId());
     sf->charged = total;
     leaveMaker(guard.entry, needplan::Exit::Published, 0);
+    out.surface = std::move(sf);
+    return out;
+}
+
+// Its textures made with no lock held, then charged and published in one hold: nothing is reserved meanwhile, so no
+// maker enters. What a refusal or a throw leaves goes with the surface that holds it, which has been charged nothing.
+detail::SurfaceAnswer DeviceImpl::importSurface(SurfaceImport in) {
+    detail::SurfaceAnswer out;
+    const uint64_t bytes = alignUpSat(in.bytes);
+    // Under the lock: answered with the live surface of this memory, or for want of the budget's room.
+    auto answered = [&] {
+        BudgetImpl* sb = surface_.get();
+        if (auto it = imports_.find(in.key); it != imports_.end()) out.surface = it->second.lock();
+        if (out.surface) return true;
+        if (!sb->everFits(bytes)) out.refused = TA::never();
+        else if (!sb->fits(bytes)) out.refused = roomWait(needplan::Obstacle::Budget, sb, bytes);
+        else return false;
+        return true;
+    };
+    {
+        DeviceLock l(m_);
+        if (answered()) return out;
+    }
+    auto sf = std::make_shared<SurfaceImpl>(this, std::move(in.planes), std::move(in.label));
+    sf->allocs.reserve(sf->planes_.size()), sf->memIds.reserve(sf->planes_.size());
+    for (size_t i = 0; i < sf->planes_.size(); ++i) {
+        Allocation a;
+        const std::string why = backend_->importPlane(in.object, i, sf->planes_[i].texture, a);
+        if (!why.empty()) {
+            out.refused = TA::never();
+            out.what = "surface '" + sf->label_ + "' plane " + std::to_string(i) + ": " + why;
+            return out;
+        }
+        a.kind = MemKind::Surface;
+        sf->allocs.push_back(a);
+    }
+    DeviceLock l(m_);
+    if (answered()) return out;  // imported by another call meanwhile, or its room taken
+    imports_[in.key] = sf;
+    sf->importKey = in.key;
+    for (size_t i = 0; i < sf->allocs.size(); ++i) sf->memIds.push_back(nextMemId());
+    surface_->charge(bytes);
+    sf->charged = bytes;
     out.surface = std::move(sf);
     return out;
 }
@@ -8228,6 +8520,17 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
     return std::make_unique<DeviceImpl>(std::move(backend), options, std::move(facts), *c);
 }
 
+Refusal neverRefusal() { return TA::never(); }
+ExportedPlane exportPlane(Surface& surface, size_t plane) {
+    // A surface's planes and memory are fixed from its make to its destruction, so they are read without the lock, and
+    // the driver's call is made with none held.
+    auto& sf = static_cast<SurfaceImpl&>(surface);
+    ExportedPlane out;
+    if (plane < sf.allocs.size() && sf.planes_[plane].kind == SlotKind::Bytes)
+        out = sf.dev_->backend_->exportMemory(sf.allocs[plane]);
+    if (out.fd < 0) out.what = "surface '" + sf.label_ + "' plane " + std::to_string(plane) + ": no memory was exported";
+    return out;
+}
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
 Serial freeAsReclaimed(Device& d, Allocation& a) {

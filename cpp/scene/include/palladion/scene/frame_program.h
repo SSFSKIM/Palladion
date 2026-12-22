@@ -7,18 +7,20 @@
 // realizations (D7, D8): the records of every node none of whose steps can ever vary, the whole
 // overlay when nothing of it can, and the drawn geometry of a node whose geometry never varies,
 // each realized at its first use by whichever worker gets there first, published once, read
-// without a lock, and emptied by a control. A worker holds one EvaluatedScene per shutter step it
-// has needed, copied from the resident scene at first need, and for each the records of every
-// varying node from that scene's previous instant (D17); a frame runs again only the steps that
-// can vary between that scene's previous instant and the new one (D5.4) and writes again only the
-// records of the nodes whose steps ran. Generators (a geometry step's output, the narrowing to
+// without a lock, and emptied by a control. A worker holds one scene, owning only the nodes that
+// can vary over the read-only resident scene (D6), and walks it through a frame's shutter steps,
+// with the records of every varying node kept from the step before (D17); a step runs again only
+// the evaluation steps that can vary since the scene's previous instant (D5.4), and a node that
+// held takes the step before's record (adoption), so only the records of the nodes whose steps
+// ran are written again. Generators (a geometry step's output, the narrowing to
 // float32 with the cut to the view, a lattice's lines) go through the worker's own memos (D7).
 //
 // Properties other children read (the plan's "Interfaces other children read"): an opened scene
 // is immutable once open returns, but for its once-realized slots, and is safe to share between
-// any number of workers on any threads; a worker is used by one thread; describe(frame, steps)
-// is a pure function of the opened scene and its two arguments, the same bytes whatever any
-// worker did before; a description is immutable and pins what it references (the opened scene,
+// any number of workers on any threads. A worker is used by one thread at a time; it may move
+// between threads between calls. describe(frame, steps) is a pure function of the opened scene
+// and its two arguments, the same bytes whatever any worker did before. A description is
+// immutable and pins what it references (the opened scene,
 // the resident realizations it reads, its record blocks and generated outputs); the opened scene
 // answers whether nothing can vary between two frames; EvaluatedScene(t) stays a query on the
 // opened scene's evaluator; every cache has a bound, a control that empties it and counters.
@@ -68,6 +70,7 @@ struct OpenStages {
   double resident_ms = 0;  // the resident evaluation (Impl::evaluate at the first instant)
   double records_ms = 0;   // the paint order, which records are resident, and their scene maps (the records
                            // themselves are realized at first use)
+  double presence_ms = 0;  // what each frame needs (N1's presence row), the walk's part counted in records_ms
 };
 
 /// What an opened scene holds, counted.
@@ -102,6 +105,12 @@ struct OpenCounts {
   /// An Opacity or Visible step can vary on the view group or above (the nodes under it then own
   /// a paint step that varies: D19's "not gained", counted for a later ruling).
   bool group_opacity_varies = false;
+  /// N1's presence row: whether a frame runs and walks only what something present at it needs, and
+  /// when not, why; the epochs (runs of frames that need the same steps) and their stretches of steps;
+  /// and the walk's epochs and stretches of items.
+  bool presence = false;
+  std::string presence_off;
+  std::uint32_t presence_epochs = 0, presence_ranges = 0, walk_epochs = 0, walk_ranges = 0;
 };
 /// The reason's name as `pld-scene cost` prints it.
 const char* carry_name(OpenCounts::Carry c);
@@ -154,11 +163,32 @@ class OpenedScene {
   const OpenStages& stages() const;
   const OpenCounts& counts() const;
 
+
+  /// The formulas of the scene's surfaces, each once, in node order: what a draw's Kernel names of them.
+  struct Formula {
+    ir::Hash kernel;
+    std::vector<std::uint32_t> outputs;
+    auto operator<=>(const Formula&) const = default;
+  };
+  std::vector<Formula> formulas() const;
+
   /// Whether frames `a` and `b` under `shutter_steps` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last
   /// of the later (a run of identical frames found without describing them). False when a frame
   /// is out of range or shutter_steps is 0.
   bool holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const;
+
+  /// Frames [first, end) as the longest runs holds_between proves, in order and without a gap (a frame that
+  /// equals neither neighbour is a run of one). One pass over the frames and over what changes in the scene.
+  struct Run {
+    std::int64_t first = 0, length = 0;
+    bool operator==(const Run&) const = default;
+  };
+  std::vector<Run> runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const;
+
+  /// Every mesh a frame of the scene can draw (Draw3::mesh), each once, in node order: what a renderer
+  /// that keeps meshes on the device can load before its first frame.
+  std::vector<ir::Hash> meshes() const;
 
   /// The resident realizations' counters (D7, D8's counts).
   SlotCounts slot_counts() const;

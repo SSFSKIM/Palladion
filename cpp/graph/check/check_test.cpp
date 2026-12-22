@@ -108,6 +108,7 @@ TEST_P(Trace, OnePipelineIsDeclaredTwice) {
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
+TEST_P(Trace, FitCheck) { fit_arm(ex_); }
 TEST_P(Trace, Shutter) { shutter_arm(ex_); }
 
 // Each output does a compute write to its own target and a copy out of it. A second
@@ -1408,7 +1409,7 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
       // Reuse puts both nodes' staging in one slot, whose two lifetimes each begin with a fill under a fill.
       if (!reuse) separate = o.own_byte_slots;
       EXPECT_EQ(o.own_byte_slots + (reuse ? 1 : 0), separate) << r.name << " reuse " << reuse;
-      EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << r.name << " fill " << fill;
+      EXPECT_EQ(o.fills(".staging"), fill ? 2u : 0u) << r.name << " fill " << fill;
     }
   }
 }
@@ -1416,6 +1417,9 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
 // GraphCheck.Runs' cut-Write arm on the trace device: its structure (each g.cutstage's stage cut into chunks, the two
 // staging slots shared under reuse, a fill per lifetime) and its runs complete; its bytes are a GPU's.
 TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
+
+// GraphCheck.DefinedByAnother's arm on the trace device: its runs complete, and a fill goes before each ink's pixels.
+TEST_P(Trace, TheDefinedArmRuns) { defined_arm(ex_); }
 
 // GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
 // completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
@@ -1564,6 +1568,10 @@ TEST_P(Trace, JudgedCarryDiagnostic) {
 }
 
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
+
+// GraphCheck.NeededAndALyingReader's arm on the trace device: the grants of every attempt and the fills; its bytes are a
+// GPU's.
+TEST_P(Trace, TheNeededArmRuns) { needed_arm(ex_, recycle_hook(*td_)); }
 
 // The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows
 // again, as on a GPU: with the verdicts' demands dropped before each retry (the store stays 256 records for a demand of
@@ -1818,8 +1826,8 @@ TEST(Forms, Unorm8ValueWithoutTheDivisionGivesTheSameBits) {
   }
 }
 
-// graph-cost's 4K encode: 3840 x 2160 records on 64 threads a group is 129,600 groups, past Vulkan's guaranteed 65,535
-// in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
+// 3840 x 2160 records on 64 threads a group (graph-cost's encodes take 128) are 129,600 groups, past Vulkan's guaranteed
+// 65,535 in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
 TEST(CostDispatch, RecordRangesStayWithinTheGroupLimit) {
   const std::uint32_t n = 3840u * 2160u;
   const std::vector<RecordRange> r = record_ranges(n, 64, 65535);
@@ -2358,12 +2366,12 @@ TEST(Salt, AppleCacheFilesOpenAreClassifiedByEntry) {
   EXPECT_EQ(b.first_outside, "<cache dir>/com.apple.gpuarchiver/g/PersistentState");
 }
 
-// The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules
+// The shipped modules' text hash (salt.h's kShippedText), per class: the warm set is the same twelve modules
 // on both.
 TEST_P(Trace, TheShippedTextHash) {
   const std::uint64_t h = text_hash(warm_declarations(*world(), td_->device()));
   std::printf("shipped text hash %016llx\n", (unsigned long long)h);
-  EXPECT_EQ(h, kShippedTextAtCf709b7d1);
+  EXPECT_EQ(h, kShippedText);
 }
 
 // The salted world declares what the world declares, pipeline for pipeline, each from the salted copy of its module;

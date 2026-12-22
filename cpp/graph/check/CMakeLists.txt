@@ -33,16 +33,32 @@ target_compile_definitions(pld_graph_calibrate_io_test PRIVATE
   PLD_GRAPH_CALIBRATE_SINGLE_V3="${CMAKE_CURRENT_SOURCE_DIR}/calibration/tape.fixup.20261217-115602.v3.seal.txt")
 add_dependencies(pld_graph_calibrate_io_test graph-calibrate-refit)
 
+# Reuse equals rendering again (include/palladion/graph/check/reuse.h): one frame through the layer a stage at a time,
+# and the comparison of a fused form across a shared product read, published, kept and fused, and kept and unfused.
+# Test-only, linking pld_graph alone (never graph-check's kinds or shaders), so N4 and N5 compare their own forms with it
+# in their own jobs.
+pld_library(pld_graph_reuse_check SOURCES reuse.cpp PUBLIC_DEPS pld_graph)
+target_compile_options(pld_graph_reuse_check PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
+
 add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp run_arms.cpp exact.cpp evidence.cpp salt.cpp
   memory_arms.cpp recycle_arm.cpp chunk_runs.cpp stamp_gaps.cpp calibrate_filter.cpp calibrate_filter_checks.cpp
+  reuse_kinds.cpp reuse_arms.cpp
   ../tests/test_kinds.cpp)
 target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_dispatch_timing pld_graph_calibrate pld_graph_calibrate_io pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders
   pld_graph_probe_shaders pld_graph_probe_free_shaders pld_graph_cost_salt_shaders pld_graph_recycle_shaders
+  pld_graph_reuse_check pld_graph_reuse_shaders
   GTest::gtest)
 target_compile_options(pld_graph_check PRIVATE -Wall -Wextra -ffp-contract=off ${_pld_graph_prefix_map})
 
 # The arms on the trace device of each class: no GPU, no `gpu` label (unit and unit-sanitize).
 pld_graph_test(pld_graph_check_test SOURCES check_test.cpp DEPS pld_graph_check pld_gpu_trace)
+# Part 2's arms (reuse_arms.h) on the trace device, and the comparison's own refusals; then the same flows on a trace
+# device that delivers on a thread of its own, where the in-flight state rests on the gate as it does on a GPU.
+pld_graph_test(pld_graph_reuse_test SOURCES reuse_test.cpp DEPS pld_graph_check pld_gpu_trace pld_gpu_testkit)
+foreach(_cls apple vulkan)
+  add_test(NAME pld_graph_reuse_flow_${_cls} COMMAND pld_graph_reuse_test --gtest_filter=Flow.*)
+  set_tests_properties(pld_graph_reuse_flow_${_cls} PROPERTIES ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls}")
+endforeach()
 # graph-cost's memory arms (memory_arms.h) without a GPU: their schedules on the CPU and their graphs on the trace device.
 pld_graph_test(pld_graph_memory_test SOURCES memory_test.cpp DEPS pld_graph_check pld_gpu_trace)
 
@@ -109,6 +125,8 @@ endif()
 
 # The job script's choice of executors and its condition on the cpu-vulkan extra, with stand-ins (no GPU).
 add_test(NAME pld_graph_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run_graph_check_test.sh")
+# It starts thousands of processes: 20 s on Linux, 340 to 530 s on the mini beside the rest of the unit job.
+set_tests_properties(pld_graph_check_script_test PROPERTIES TIMEOUT 1800)
 
 # Only the CPU adoption test reads the filter's guarded sweep.
 pld_graph_test(pld_graph_filter_adoption_test SOURCES filter_adoption_test.cpp DEPS pld_graph_check)

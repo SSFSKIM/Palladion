@@ -8,11 +8,14 @@
 #include <cstring>
 #include <deque>
 #include <atomic>
+#include <condition_variable>
 #include <exception>
 #include <iostream>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #include <tuple>
 #include <type_traits>
@@ -252,7 +255,7 @@ Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
   const std::array<float, 2> size{64, 64};
   std::vector<Input> views, overlays;
   for (std::uint32_t k = 0; k < steps; ++k) {
-    views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)})));
+    views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)}, {{}})));
     overlays.push_back(Input::of(
         b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
   }
@@ -662,6 +665,35 @@ ExecOptions view_build_shape(std::uint32_t bumped) {
   return opts;
 }
 
+// The fill leaves a transient texture alone: only its own pass may use it (pass_graph.h, rule 10), so the unit would be
+// refused, and that pass discards what the texture held.
+TEST(LifetimeLocal, TheLifetimeFillLeavesATransientTextureAlone) {
+  World w(false, DeviceClass::AppleTile, view_build_shape(1));
+  const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}});
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  for (const bool reuse : {false, true}) {
+    SCOPED_TRACE(reuse ? "reuse on" : "reuse off");
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.reuse_scratch = reuse;
+    ctx.lifetime_fill = 1;
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+    const std::int64_t extent = slot_of(u, ".extent");
+    ASSERT_GE(extent, 0);
+    ASSERT_TRUE(u.graph.slots[std::size_t(extent)].texture.usage & gpu::kTexTransient);
+    const std::map<std::uint32_t, std::uint32_t> fills = lifetime_fills(u);
+    EXPECT_FALSE(fills.contains(std::uint32_t(extent)));
+    const std::set<std::uint32_t> all = textures_to_fill(u);
+    EXPECT_FALSE(all.empty());
+    for (const std::uint32_t s : all) EXPECT_TRUE(fills.contains(s)) << u.labels.slots[s];
+  }
+}
+
 /// What a record hands the layer, call by call, as text: every List and PassEncoder call with its arguments (a
 /// pipeline by its address: the instance and its warmed set are the same), forwarded to the recording's own.
 struct Tap {
@@ -875,9 +907,10 @@ TEST(LifetimeLocal, ARenderPassOpenedOnTheListIsCheckedToo) {
 }
 
 // The per-lifetime fill (InstanceContext::lifetime_fill), structurally on the trace device, which runs no kernel:
-// today's 3D frame at 8 steps with the view's "heads" declared. Every Scratch byte slot reuse made hold several
-// lifetimes gets a Fill before the first use of each, that use a whole Write of the same slot; the patterns differ per
-// lifetime and per fill; off, or with reuse off, there is none; and the instance records and completes.
+// today's 3D frame at 8 steps with the view's "heads" declared. Every Scratch slot reuse made hold several lifetimes
+// gets a fill (a texture a clear) before the first use of each, that use a whole Write of the same slot; the patterns
+// differ per lifetime and per fill; a frame-local texture gets one with reuse off too, where bytes get none; off, there
+// is none; and the instance records and completes.
 TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
   ExecOptions o;
   o.wrap = lifetime_local("standin.abuf", 5);
@@ -900,31 +933,53 @@ TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
       const Unit& u = in.instance->units.back();
       EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
       EXPECT_EQ(check_unit(u, DeviceClass::AppleTile), "");
+      const std::map<std::uint32_t, std::uint32_t> lifetimes = lifetime_fills(u);
       std::map<std::uint32_t, std::uint32_t> fills;  // per slot
+      std::uint32_t textures = 0;                    // of textures
       for (std::uint32_t q = 0; q < u.passes.size(); ++q) {
         if (u.passes[q].kind != PassSite::Kind::LifetimeFill) continue;
         const gpu::PassDecl& f = u.graph.passes[q];
-        ASSERT_EQ(f.kind, gpu::PassKind::Fill);
         ASSERT_EQ(f.useCount, 1u);
         const std::uint32_t s = u.graph.uses[f.firstUse].slot;
         EXPECT_EQ(u.graph.slots[s].memory, gpu::Memory::Scratch);
-        EXPECT_EQ(u.graph.slots[s].kind, gpu::SlotKind::Bytes);
-        EXPECT_EQ(u.passes[q].pattern, lifetime_fill_pattern(fill, fills[s]));
+        if (u.graph.slots[s].kind == gpu::SlotKind::Bytes) {
+          ASSERT_EQ(f.kind, gpu::PassKind::Fill);
+          EXPECT_EQ(u.passes[q].pattern, lifetime_fill_pattern(fill, fills[s]));
+        } else {
+          ASSERT_EQ(f.kind, gpu::PassKind::Render);
+          float v = 0;
+          std::memcpy(&v, &u.passes[q].pattern, 4);
+          EXPECT_EQ(v, lifetime_fill_texel(fill, fills[s], u.graph.slots[s].texture.format));
+          ++textures;
+        }
         ++fills[s];
-        // The next pass that is no fill uses the slot first in its lifetime, by a whole Write.
+        // The next pass that is no fill uses the slot first in its lifetime, by a Write: a whole one where reuse shares the
+        // slot, which it does only then; a texture of one lifetime may be written in parts, the first of them here.
         std::uint32_t n = q + 1;
         while (n < u.passes.size() && u.passes[n].kind == PassSite::Kind::LifetimeFill) ++n;
         ASSERT_LT(n, u.passes.size());
         bool written = false;
         for (std::uint32_t i = u.graph.passes[n].firstUse; i < u.graph.passes[n].firstUse + u.graph.passes[n].useCount; ++i)
-          written |= u.graph.uses[i].slot == s && u.graph.uses[i].access == gpu::Access::Write && !u.parts[i].parts &&
-                     !u.parts[i].rows;
+          written |= u.graph.uses[i].slot == s && u.graph.uses[i].access == gpu::Access::Write &&
+                     (lifetimes.at(s) == 1 ? !u.parts[i].part : !u.parts[i].parts && !u.parts[i].rows);
+        if (lifetimes.at(s) == 1)
+          for (std::uint32_t i = 0; i < f.firstUse; ++i) EXPECT_NE(u.graph.uses[i].slot, s) << u.labels.passes[q];
         EXPECT_TRUE(written) << u.labels.passes[q] << " before " << u.labels.passes[n];
       }
-      if (!fill || !reuse) {
+      if (!fill) {
         EXPECT_TRUE(fills.empty());
         continue;
       }
+      // Every frame-local texture, whatever its lifetimes; bytes only where reuse gave a slot several.
+      const std::set<std::uint32_t> all = textures_to_fill(u);
+      EXPECT_FALSE(all.empty());
+      for (const std::uint32_t s : all) EXPECT_TRUE(fills.contains(s)) << u.labels.slots[s] << " is not filled";
+      for (const auto& [s, n] : fills) EXPECT_TRUE(all.contains(s) || (reuse && n > 1)) << u.labels.slots[s] << ": " << n;
+      if (!reuse) {
+        EXPECT_EQ(textures, all.size());
+        continue;
+      }
+      EXPECT_GT(textures, all.size()) << "no texture reuse shared was filled";
       // The heads: one slot holding all eight views' lifetimes, filled eight times with eight patterns.
       std::size_t heads = 0;
       for (const auto& [s, n] : fills)
@@ -2242,6 +2297,56 @@ TEST(Stage7, UnderTimeEachDispatchTheHandOffFollowsTheLastWritersBracket) {
   EXPECT_EQ(check_unit(u, w.cls), "");
 }
 
+// A surface's plane is bound whole, so a byte component slot_bytes_limit would cut into parts is refused by name: every
+// part would be given the same plane from its start. At the limit exactly it is one part, and is bound.
+TEST(Stage7, ASurfaceFormsByteComponentThatWouldBeCutIntoPartsIsRefusedByName) {
+  World w;
+  Component luma;
+  luma.name = "luma";
+  luma.kind = gpu::SlotKind::Bytes;
+  luma.record_bytes = 4;
+  ASSERT_TRUE(w.r.add_form({"t.linear", {luma}, "", true}));
+  NodeKind k = *w.snapshot()->kind("t.encode_surface");
+  k.id = "t.encode_linear";
+  ASSERT_TRUE(w.r.add_kind(k));
+  add(w.r, impl(k.id, k.id, "", {"t.linear", "", {}}, generic));
+  line(w.r, k.id, {k.id});
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  b.picture(f);
+  b.root(RootKind::Output, b.add(k.id, {}, {{Input::of(f)}}));
+  const Graph g = built(b.build());
+  const std::uint64_t whole = std::uint64_t(w.width) * w.height * 4;
+  const auto surface = w.td->surface({{gpu::SlotKind::Bytes, whole, {}}}, "linear");
+  ASSERT_TRUE(surface.surface) << surface.what;
+  for (const std::uint64_t limit : {whole, whole - 4, whole / 4}) {
+    SCOPED_TRACE("a limit of " + std::to_string(limit));
+    const ResolvedPreset pr = w.preset({{"slot_bytes_limit", limit}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.surfaces = {surface.surface};
+    const Instantiated in = instantiate(ctx);
+    if (limit == whole) {
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units.back();
+      std::uint32_t planes = 0;
+      for (const gpu::SlotDecl& d : u.graph.slots) planes += d.own == gpu::Ownership::EncoderSurface;
+      EXPECT_EQ(planes, 1u);
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      continue;
+    }
+    EXPECT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_EQ(in.refusal->node, node_of(p, k.id));
+    for (const std::string part : {"t.encode_linear", "'luma'", "'t.linear'", "slot_bytes_limit"})
+      EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+    EXPECT_NE(in.error.find(std::to_string(limit == whole - 4 ? 2 : 4) + " parts"), std::string::npos) << in.error;
+  }
+}
+
 TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
   World w;
   const ResolvedPreset pr = w.preset();
@@ -3312,10 +3417,10 @@ TEST(Records, ARecordsPortWithARasterCoverageOrResamplingIsNotRegistered) {
 
 /// A device that forwards every call and counts the ones that create a driver object or device memory: what a steady
 /// frame's path must never call (the threading model: Recording creates and frees nothing).
-class CountingDevice final : public gpu::Device {
+class CountingDevice : public gpu::Device {
  public:
   explicit CountingDevice(gpu::Device& d) : d_(&d) {}
-  std::uint64_t created = 0;
+  std::atomic<std::uint64_t> created = 0;
   std::uint64_t pad = 0;  // added to need's textures per texture slot: a backend that pads (the trace device does not)
   gpu::DeviceClass deviceClass() const override { return d_->deviceClass(); }
   const gpu::DeviceFacts& facts() const override { return d_->facts(); }
@@ -3435,6 +3540,121 @@ TEST(Threading, RecordingAFrameCreatesNothingItsPipelinesWereWarmedBefore) {
     for (auto& f : frames) f->release();
   }
   EXPECT_EQ(counting.created, 0u);  // a record callback creates nothing: no pipeline, product or range
+}
+
+TEST(Threading, PipelinesWarmedOnAnyNumberOfThreadsAreTheSameSet) {
+  World w;
+  const std::shared_ptr<const RegistrySnapshot> A = w.snapshot();
+  Registry more(*A);
+  fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}});
+  const std::shared_ptr<const RegistrySnapshot> B = more.freeze();
+  // Every item of a registry with its pipelines' labels, in order.
+  const auto held = [&](const RegistrySnapshot& r, const Pipelines& set) {
+    std::vector<std::string> out;
+    const auto item = [&](const std::string& id, const std::vector<gpu::Pipeline*>* made) {
+      out.push_back(id + (made ? ":" : " is missing"));
+      for (std::size_t k = 0; made && k < made->size(); ++k) out.back() += " " + ((*made)[k] ? (*made)[k]->label() : "none");
+    };
+    for (const auto& i : r.implementations())
+      if (i->runs_on(w.cls)) item(i->id, set.of(*i));
+    for (const FusedForm* f : r.fused_forms())
+      if (f->runs_on(w.cls)) item(f->id, set.of(*f));
+    return out;
+  };
+  std::string e;
+  const auto one = Pipelines::warm(*A, w.td->device(), nullptr, &e);
+  ASSERT_TRUE(one) << e;
+  ASSERT_GT(one->size(), 8u) << "fewer pipelines than threads";
+  for (const std::uint32_t threads : {4u, 8u, 1000u}) {
+    CountingDevice counting(w.td->device());
+    const auto set = Pipelines::warm(*A, counting, nullptr, &e, threads);
+    ASSERT_TRUE(set) << e;
+    EXPECT_EQ(held(*A, *set), held(*A, *one)) << threads;
+    EXPECT_EQ(set->size(), one->size());
+    EXPECT_EQ(set->created(), one->created());
+    EXPECT_EQ(counting.created, one->created());
+    const auto further = Pipelines::warm(*B, counting, set.get(), &e, threads);
+    ASSERT_TRUE(further) << e;
+    EXPECT_EQ(further->created(), 1u) << "only the fused form's";
+    EXPECT_EQ(further->size(), set->size() + 1);
+    for (const auto& i : A->implementations())
+      if (const auto* made = set->of(*i)) EXPECT_EQ(*further->of(*i), *made) << i->id << " is not shared";
+  }
+}
+
+TEST(Threading, PipelinesWarmedForAPresetAreThoseOfItsGroups) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  Registry more(*w.snapshot());
+  Implementation other = *more.implementation("t.tint", "t.tint");
+  other.id = other.group = "t.tint.other";
+  ASSERT_TRUE(more.add_implementation(std::move(other)));
+  fused(more, "t.fuse.chosen", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}});
+  fused(more, "t.fuse.other", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint.other", 0}});
+  const std::shared_ptr<const RegistrySnapshot> B = more.freeze();
+  std::string e;
+  const auto all = Pipelines::warm(*B, w.td->device(), nullptr, &e);
+  ASSERT_TRUE(all) << e;
+  const auto set = Pipelines::warm(*B, w.td->device(), all.get(), &e, 1, &pr);
+  ASSERT_TRUE(set) << e;
+  EXPECT_EQ(set->created(), 0u);
+  std::set<std::string> left;
+  for (const auto& i : B->implementations())
+    if (all->of(*i) && !set->of(*i)) left.insert(i->id);
+  for (const FusedForm* f : B->fused_forms())
+    if (all->of(*f) && !set->of(*f)) left.insert(f->id);
+  EXPECT_EQ(left, (std::set<std::string>{"t.fuse.other", "t.tint.other"}));
+  World apple(true, DeviceClass::AppleTile);
+  EXPECT_FALSE(Pipelines::warm(*apple.snapshot(), apple.td->device(), nullptr, &e, 1, &pr));
+  EXPECT_NE(e.find("another device class"), std::string::npos) << e;
+}
+
+/// A device that refuses two pipelines, by label, and the earlier one only once the later was refused.
+class RefusingDevice final : public CountingDevice {
+ public:
+  RefusingDevice(gpu::Device& d, std::string earlier, std::string later)
+      : CountingDevice(d), earlier_(std::move(earlier)), later_(std::move(later)) {}
+  bool throws = false;  // the earlier one, in place of a refusal
+  std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
+    std::unique_lock l(m_);
+    if (d.label == later_) {
+      refused_ = true;
+      cv_.notify_all();
+      return nullptr;
+    }
+    if (d.label != earlier_) {
+      l.unlock();
+      return CountingDevice::computePipeline(d);
+    }
+    cv_.wait(l, [&] { return refused_; });
+    if (throws) throw std::runtime_error("the driver gave up");
+    return nullptr;
+  }
+
+ private:
+  const std::string earlier_, later_;
+  std::mutex m_;
+  std::condition_variable cv_;
+  bool refused_ = false;
+};
+
+TEST(Threading, TheFirstRefusalInOrderIsTheOneNamedWhateverEndsFirst) {
+  World w;
+  std::vector<std::pair<std::string, std::string>> order;  // id, label
+  for (const auto& i : w.snapshot()->implementations())
+    if (i->runs_on(w.cls))
+      for (const auto& d : i->exec.pipelines) order.emplace_back(i->id, std::visit([](const auto& x) { return x.label; }, d));
+  ASSERT_GT(order.size(), 4u);
+  for (const std::size_t at : {1, 3})
+    ASSERT_EQ(std::ranges::count(order, order[at].second, [](const auto& o) { return o.second; }), 1) << order[at].second;
+  RefusingDevice device(w.td->device(), order[1].second, order[3].second);
+  std::string e;
+  EXPECT_FALSE(Pipelines::warm(*w.snapshot(), device, nullptr, &e, 4));
+  EXPECT_NE(e.find("'" + order[1].first + "'"), std::string::npos) << e;
+  EXPECT_LE(device.created, order.size() - 2);
+  RefusingDevice throwing(w.td->device(), order[1].second, order[3].second);
+  throwing.throws = true;
+  EXPECT_THROW(Pipelines::warm(*w.snapshot(), throwing, nullptr, &e, 4), std::runtime_error);
 }
 
 TEST(Threading, AnImplementationNotInTheInstancesSetIsRefusedByName) {
@@ -6663,15 +6883,22 @@ TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
   }
 }
 
-// ---- A chain taken on a later retry -----------------------------------------------------------------------------
+// ---- A chain open only on a later retry -------------------------------------------------------------------------
 
 /// X -> A -> B, all with ids (t.ids_offset, t.ids_shared, t.ids_offset), ids roots on A and B; t.ids_* judged, each
 /// reporting after its outputs, so each ends a segment. The resolver answers Read for A's shared product on the first
-/// two attempts and Keep on the third, so A and B do not fuse until then (t.fuse.ids_shared_offset, with ids). Each of
-/// the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them before B), and
-/// the first retry, whose B reads A's ids, no longer reads X's. On the second retry A and B fuse, and the fused form's
-/// ids fragment writes A's ids again from X's: X's ids must be demanded and written, though A's are carried.
-TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
+/// two attempts and Keep on the third, so a fresh instance would fuse A and B then (t.fuse.ids_shared_offset, with
+/// ids). Each of the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them
+/// before B), and the first retry, whose B reads A's ids, no longer reads X's. The second retry makes A's main product
+/// by A's own work and B's by B's: B ran on its own before, and a retry takes no match over such a node (another form
+/// could want other bytes in the stream regions B left). It reads A's carried ids, so nothing writes them or X's again.
+///
+/// With `under`, B is read only by a shared product under a judged picture (B -> t.tint_shared -> t.pool), which the
+/// resolver answers Read twice and then Keep, and A is kept: the first two attempts make A and B for their ids alone, by
+/// shadow productions, so no attempt lowered them and the second retry takes the match. Its ids fragment writes A's ids,
+/// though they are carried, from X's, which the first retry, reading A's, did not hold: the unit makes them again for that
+/// alone (ids_demand).
+void check_late_match(bool under) {
   constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
   ExecOptions o;
   o.fused_ids = true;
@@ -6707,8 +6934,10 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
   const NodeRef x = b.add("t.ids_offset", amount(0.25f), {{Input::of(fill)}});
   const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(x)}});
   const NodeRef bn = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
-  b.picture(bn);
-  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bn)}}));
+  NodeRef last = bn;
+  if (under) last = b.add("t.pool", seed(1), {{Input::of(b.add("t.tint_shared", tint(0.7f), {{Input::of(bn)}}))}});
+  b.picture(last);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(last)}}));
   b.root(RootKind::Ids, a);
   b.root(RootKind::Ids, bn);
   const Graph g = built(b.build());
@@ -6731,9 +6960,10 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
   ASSERT_TRUE(chain) << "the plan has no match of t.fuse.ids_shared_offset with ids";
   const std::uint32_t ids_x = *p.plan->nodes[*nx].ids, ids_a = *p.plan->nodes[*na].ids;
 
-  int phase = 0;  // 0: publish A; 1, 2: read it; 3: keep it
+  int phase = 0;  // 0: publish the product asked first (A's, or `under` the tint's); 1, 2: read it; 3: keep it
   FixedResolver res(w.td->device(), Answer::Keep);
-  res.by = [&](const ProductRequest&) { return phase == 0 ? Answer::Publish : phase < 3 ? Answer::Read : Answer::Keep; };
+  const std::string kept = under ? "t.rgba16@" + std::to_string(*na) : std::string();
+  res.by = [&](const ProductRequest& q) { return q.label == kept ? Answer::Keep : phase == 0 ? Answer::Publish : phase < 3 ? Answer::Read : Answer::Keep; };
   const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
   Runner run(*w.td);
   std::string e;
@@ -6771,10 +7001,10 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
       std::cout << " " << in.works[wk].implementation << (in.works[wk].shadow ? "(shadow)" : "") << (in.works[wk].ids ? "+ids" : "");
     std::cout << " ]";
     if (attempt < 2) {
-      EXPECT_TRUE(in.chains.empty()) << "A is read: no chain";
+      EXPECT_TRUE(in.chains.empty()) << "A is read, or neither A nor B is lowered: no chain";
       const JudgedSegment* at = nullptr;
       for (const JudgedSegment& j : u.judged)
-        if (in.works[j.work].node == *nb && !in.works[j.work].shadow) at = &j;
+        if (in.works[j.work].node == *nb && in.works[j.work].shadow == under) at = &j;
       ASSERT_TRUE(at) << in.print();
       if (attempt == 0) {
         // A's ids, written by its shadow production, end a segment before B's.
@@ -6798,13 +7028,21 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
       made.push_back(retry(in, out, ctx));
       continue;
     }
-    // The second retry: A kept, so A and B fuse; the fused form writes A's ids again from X's, which X writes.
-    ASSERT_EQ(in.chains.size(), 1u) << in.print();
+    // The second retry: A kept. Its match with B is open to a fresh instance, and to this one where neither was lowered.
+    EXPECT_EQ(in.chains.size(), under) << in.print();
     EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
-    bool x_ids = false;
+    EXPECT_EQ(has(u, ids_x), under) << "read by the fused form, or by nothing\n" << in.print();
+    std::vector<std::string> made_by;
     for (std::uint32_t wk : u.works)
-      if (in.works[wk].node == *nx) x_ids = in.works[wk].ids;
-    EXPECT_TRUE(x_ids) << "X's work writes its ids\n" << in.print();
+      if (in.works[wk].node == *na || in.works[wk].node == *nb)
+        made_by.push_back(in.works[wk].implementation + (in.works[wk].ids ? "+ids" : ""));
+    EXPECT_EQ(made_by, under ? (std::vector<std::string>{"t.fuse.ids_shared_offset+ids"})
+                             : (std::vector<std::string>{"t.ids_shared", "t.ids_offset+ids"})) << in.print();
+    {
+      const Instantiated f = instantiate(ctx);
+      ASSERT_TRUE(f.instance) << f.error;
+      EXPECT_EQ(f.instance->chains.size(), 1u) << "open to a fresh instance";
+    }
     run.before = nullptr;
     const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
     ASSERT_EQ(out.size(), 1u) << e;
@@ -6814,6 +7052,9 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
   std::cout << "\n";
   run.release();
 }
+
+TEST(FusedRetry, AChainOpenOnlyOnALaterRetryIsNotTakenAndTheCarriedIdsAreRead) { check_late_match(false); }
+TEST(FusedRetry, AChainOverNodesNoAttemptLoweredHoldsTheIdsItReadsThroughACarriedLink) { check_late_match(true); }
 
 }  // namespace
 }  // namespace palladion::graph

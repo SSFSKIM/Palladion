@@ -17,18 +17,23 @@
 //     is read at an offset; otherwise Local. A Shared product is materialised when the answer is to read it or to
 //     produce and publish it; where the answer is to produce and keep it, it is elided when a match the instance takes
 //     covers it, and is otherwise a frame-local slot of the host's recording. A Local product is elided exactly when a
-//     match the instance takes covers it. A demand for ids changes none of this: a node's ids are made in the host
-//     frame's own recording, by the production that writes its main product there, or else by one more production of
-//     the node whose main product goes unused (instance.h).
+//     match the instance takes covers it. A demand for ids changes none of this, but for a fused form that says it is
+//     without ids (FusedForm::without_ids), which such a frame does not take; the chain gives the same bytes. A node's
+//     ids are made in the host frame's own recording, by the production that writes its main product there, or else by
+//     one more production of the node whose main product goes unused (instance.h).
 //
 // Fusion. The plan holds every match of a fused form where these, the shape's conditions, hold: every product it
 // elides has one read in the graph (through any port), is no root, is reached through no port with an offset (the
 // condition "is read by no other frame" in graph terms), and has a form with a rounding function; tuning `unfused` is
-// off; every module carries the noContract mark (checked by the registry); and the resolved group of each link's kind is
-// the one the fused form replaces. Matches are ordered longest first, then by the lexically first id, then by the chain
+// off; no module contracts but one that the chain runs too (FusedForm, checked by the registry); the resolved group of
+// each link's kind is the one the fused form replaces; every input port a link needs absent has no product
+// (ChainLink::absent); and no link's ids are demanded where the form is without them (FusedForm::without_ids). A match
+// whose fragment names no use of a present input from outside its chain is a refusal of the lowering, by name: the form
+// would ignore that input and report nothing. Matches are ordered longest first, then by the lexically first id, then by the chain
 // whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match
 // holds and each of whose products of `shared` storage the resolver said to keep (and none of whose products a retry
-// carries). With no product of `shared` storage in any match, that is a function of the shape.
+// carries), and each of whose links that names a member (ChainLink::member) has that member picked for its node. With no
+// product of `shared` storage in any match and no member named, that is a function of the shape.
 //
 // Runs (L8). The plan also holds every run of regional nodes: a maximal chain of consecutive nodes, each of whose
 // group's members on the class declares itself regional (Executable::regional) and none of which writes Records (a
@@ -211,9 +216,10 @@ struct Plan {
 
 /// The lowering's check of every declaration in `registry` on `cls`, without a graph: each implementation and fused
 /// form that runs on `cls`, its fragment made for a shape synthesized from its kinds' declarations (every input port
-/// present with one element of the port's declared type in the first form it reads, each parameter at its first
-/// value: an enumeration's first listed value, else zero) and checked as lowering checks a fragment's Costs and cut
-/// axes (a Calibrated Cost lacking its swept ranges or provisional figure, say). One line per refusal, naming the
+/// present with one element of the port's declared type in the first form it reads, but for a port a fused form's link
+/// needs absent; each parameter at its first value: an enumeration's first listed value, else zero) and checked as
+/// lowering checks a fragment's Costs and cut axes (a Calibrated Cost lacking its swept ranges or provisional figure,
+/// say) and, of a fused form, that it reads every input it is given. One line per refusal, naming the
 /// implementation; a fragment callback that throws is one too. It is the check a suite that owns a registry runs over
 /// that registry on both trace classes, so a declaration lowering would refuse fails a test before any production
 /// lowering meets it. The known cases are the graph plan suite (plan_test: the test kinds) and graph-check (the check
@@ -238,8 +244,11 @@ struct Refusal {
   enum class Kind : std::uint8_t {
     /// A unit's finest chunk exceeds what its class may run: a compute dispatch above its class's hard ceiling
     /// (hard_dispatch_ns) at the finest cut its axis allows, or on apple_tile a regional work in parts the time rule
-    /// would cut: cured only by a cut axis or another preset, never by a retry; the loop fails the position by name and
-    /// stops the job.
+    /// would cut; or a node that has to be produced and none of whose members says it fits (Executable::fits; the
+    /// figures are the first member's, 0 where it holds a limit of its own, which need be no dispatch's: the text names
+    /// it). Cured only by a cut axis or another preset, or, where the limit is a member's own, by a member that takes
+    /// the frame; never by a retry; the loop fails the position by name and stops the job. An executable that said it
+    /// fits is refused at the dispatch limits as a Defect, with the same figures.
     DispatchBound,
     /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
     Unsizable,

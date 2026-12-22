@@ -1852,6 +1852,27 @@ bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnost
       fail("its duration is not positive");
       continue;
     }
+    if (const auto* words = c->words()) {
+      // The code points of the text: every byte that does not continue one.
+      std::uint32_t points = 0, from = 0;
+      if (c->text())
+        for (const char ch : c->text()->string_view()) points += (static_cast<unsigned char>(ch) & 0xC0) != 0x80;
+      for (std::uint32_t w = 0; w < words->size(); ++w) {
+        const schema::SpokenWord* x = words->Get(w);
+        if (x->c0() < from || x->c1() <= x->c0() || x->c1() > points) {
+          fail("its word " + std::to_string(w) + " is not the text's next: code points " + std::to_string(x->c0()) +
+               " to " + std::to_string(x->c1()) + " after " + std::to_string(from) + ", of " + std::to_string(points));
+          break;
+        }
+        if (x->t0() < 0 || x->t1() < x->t0() || x->t1() > c->duration()) {
+          fail("its word " + std::to_string(w) + " is spoken from " + std::to_string(x->t0()) + " to " +
+               std::to_string(x->t1()) + " Flicks, which is not a span within the audio's " +
+               std::to_string(c->duration()));
+          break;
+        }
+        from = x->c1();
+      }
+    }
     if (c->interval() >= count || !under[c->interval()]) {
       fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
       continue;
@@ -1958,12 +1979,34 @@ bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnosti
            "characters, no segment ending in \".json\")");
     else if (!keys.insert(key).second)
       fail("its key is another generated clip's");
-    if (c->blob() != kUnbound) {
-      if (!blobs || c->blob() >= blobs->size())
-        fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
-      else if (!blobs->Get(c->blob())->role() || blobs->Get(c->blob())->role()->string_view() != "generated-video")
-        fail("its blob's role is not \"generated-video\"");
+    const auto named = [&](const std::string& what, std::uint32_t blob, std::string_view role) {
+      if (!blobs || blob >= blobs->size())
+        fail(what + " " + std::to_string(blob) + " is not in the package's blob table");
+      else if (!blobs->Get(blob)->role() || blobs->Get(blob)->role()->string_view() != role)
+        fail(what + "'s role is not \"" + std::string(role) + "\"");
+    };
+    const auto file = [&](const std::string& what, const schema::ClipFile& f, std::string_view role) {
+      named(what + " blob", f.blob(), role);
+      if (f.frames() <= 0 || f.width() == 0 || f.height() == 0) fail(what + " file has no frames or no size");
+      if (!f.rate() || f.rate()->num() <= 0 || f.rate()->den() <= 0 || f.rate()->num() > 0xFFFFFFFFll ||
+          f.rate()->den() > 0xFFFFFFFFll)
+        fail(what + " file's frame rate is not positive, in 32-bit terms");
+      if (f.primaries() == 2 || f.transfer() == 2 || f.matrix() == 2 || f.primaries() == 0 || f.transfer() == 0 ||
+          f.matrix() == 0)
+        fail(what + " file's colour is not specified, or not that of video planes (H.273 code points; what an untagged "
+             "file holds is resolved before the package)");
+    };
+    if (c->file()) {
+      file("its", *c->file(), "generated-video");
+    } else if (c->interpolated() || c->first() != kUnbound || c->last() != kUnbound) {
+      fail("it has an interpolated file or a conditioning frame and no file of its own");
     }
+    if (c->interpolated()) {
+      file("its interpolated", *c->interpolated(), "interpolated-video");
+      if (c->interpolated()->sound()) fail("its interpolated file is marked as having sound, which only its own is mixed from");
+    }
+    if (c->first() != kUnbound) named("its first frame's blob", c->first(), "conditioning-frame");
+    if (c->last() != kUnbound) named("its last frame's blob", c->last(), "conditioning-frame");
     if (c->duration() <= 0) {
       fail("its duration is not positive");
       continue;

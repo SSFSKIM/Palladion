@@ -19,7 +19,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.rate import linear
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, moved
 
 from . import _direct as D
 from ._base import ScoreValue
@@ -33,6 +33,7 @@ class _Turn(Recorded):
     `about_point`, else the critical point of the subject's box toward `edge` (its centre
     when that is None too). `staggered`: whether Manim's lag reaches the turn."""
 
+    _mapped_props = ("translation", "angle", "rotation")
     axis = ScoreValue(vector=True)
     about_point = ScoreValue(vector=True)
     about_edge = ScoreValue(vector=True)
@@ -80,12 +81,13 @@ class _Turn(Recorded):
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
-        for node, i, n, _ in made["nodes"]:  # at the scene's root (`tilts`: a member under an owner refuses)
+        for node, i, n, frame in made["nodes"]:  # at the scene's root, or in containers that turn nothing
+            c = frame.point(centre)
             def phi(p, i=i, n=n):
                 return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta  # Rotating's own
 
-            def translation(p, cur, phi=phi):
-                return D.about(D.turn_matrix(u, phi(p)), cur, centre)
+            def translation(p, cur, phi=phi, c=c):
+                return D.about(D.turn_matrix(u, phi(p)), cur, c)
 
             def rotation(p, cur, phi=phi):
                 half = 0.5 * phi(p)
@@ -93,6 +95,7 @@ class _Turn(Recorded):
                 return D.compose((s * float(u[0]), s * float(u[1]), s * float(u[2]), X.cos(half)), cur)
 
             out += [Change(node, "translation", translation), Change(node, "rotation", rotation)]
+        self._moved = moved(out)
         return out
 
 

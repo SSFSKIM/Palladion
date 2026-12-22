@@ -24,16 +24,34 @@ using Region = std::vector<Rect>;
 // by its vertex program. No vertex displacement. Unknown / unsafe to project: nullopt, not empty.
 std::optional<Rect> project(std::span<const Box> boxes, const scene::Mat4& clip, U width, U height);
 
-// The description's resident mesh data and transforms after preparation, by draw and pose.
-// Results include coverage and all local effects; nullopt means unbounded influence.
-using Footprint = std::function<std::optional<Rect>(std::size_t draw, U pose)>;
+// What one box covers under any of several clip transforms (a shutter's poses), as spans in row
+// bands of `rows` pixels aligned at zero. Promises what project() does for each pose, but follows
+// the box's projected silhouette, so a slanted or flat box does not claim its whole rectangle.
+// Appends to out; poses may overlap. False exactly where project() is nullopt for some pose, with
+// out as it was. Meant to be called for every draw of every frame: linear in poses and bands.
+bool project_spans(const Box& box, std::span<const scene::Mat4> clips, U width, U height, U rows, Region& out);
+
+// The description's resident mesh data and transforms after preparation, by draw; the cards follow
+// the draws, in the description's order. Appends what the draw may cover at any pose of the
+// shutter, including all local effects, and returns true (nothing appended: it covers nothing).
+// False: unbounded.
+using Footprint = std::function<bool(std::size_t draw, Region& out)>;
+
+// Every pixel whose view may differ between two poses, as overlapping spans handed over draw by
+// draw. False: not known, or `take` returned false to stop; then assume the whole frame.
+// Only for local primary visibility and fixed lights/materials as represented by the validated
+// N1 description. Any other time dependence, e.g. secondary effects, uses the full path.
+// Under a moving camera this is all the draws and cards cover: a pixel none of them reaches holds
+// the background, which the description gives once per shutter.
+bool visit_backdrop(const scene::FrameDescription&, const schema::PresetSettingsT&, const Footprint&,
+                    const std::function<bool(std::span<const Rect>)>& take);
+
 struct Changes {
   Region backdrop;   // union over every pose, including the old footprint
   Region composite;  // pixels requiring ordered per-step updates, not just the held fold
 };
 
-// Only for local primary visibility and fixed lights/materials as represented by the validated
-// N1 description. Any other time dependence, e.g. secondary effects, uses the full path.
+// visit_backdrop's spans collected, or full.
 // A varying overlay with no evidence of its changed pixels makes only the composite full.
 Changes changes(const scene::FrameDescription&, const schema::PresetSettingsT&, const Footprint&,
                 std::optional<std::span<const Rect>> overlay_changes = std::nullopt);

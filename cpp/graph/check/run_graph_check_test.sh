@@ -228,12 +228,12 @@ clean+=(PLD_RUN_BATTERY="$tmp/runner" PLD_GETCONF="$tmp/getconf" STUB_CACHE="$tm
 check() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" check "$tmp/bin" "$tmp/out" ${SETTINGS-} 2>&1; }
 cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost "$tmp/bin" "$tmp/out" ${SETTINGS-} 2>&1; }
 
-# 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
-#    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
+# 1. N3's jobs are graph-check, whose hosts are mac, l4 and linux (lavapipe), and graph-cost, never on linux: a CPU
+#    driver's cost is no GPU's.
 [ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" name = "graph-cost-preflight" ' ] || fail "n3.toml's jobs"
-for j in graph-check graph-cost; do
-  hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
-  [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
+for j in graph-check:'["mac", "l4", "linux"]' graph-cost:'["mac", "l4"]'; do
+  hosts="$(awk -v j="name = \"${j%%:*}\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
+  [ "$hosts" = "hosts = ${j#*:}" ] || fail "${j%%:*}'s hosts: $hosts"
 done
 #    graph-cost-stamp-gaps: the mini alone, timed, in no group, and its one filter GraphCost.StampGaps (run_stamp_gaps.sh).
 sg="$(awk '/^\[\[job\]\]/{f=0} /^name = "graph-cost-stamp-gaps"/{f=1} f' "$jobs")"

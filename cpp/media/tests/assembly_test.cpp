@@ -1,0 +1,345 @@
+// Whole files (C7): chunks made with the pinned ffmpeg, joined with a mix, and read back.
+#include "palladion/media/assembly.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#include <stdlib.h>
+#include <unistd.h>
+
+using namespace palladion::media;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int64_t kS = kFlicksPerSecond;
+
+Stem stem(std::string file, int64_t start) {
+    Stem s;
+    s.file = std::move(file);
+    s.start = start;
+    return s;
+}
+
+struct Assembly : ::testing::Test {
+    fs::path dir;
+    void SetUp() override {
+        std::string name = ::testing::TempDir() + "pld_assembly_XXXXXX";  // this run's own
+        ASSERT_NE(::mkdtemp(name.data()), nullptr);
+        dir = name;
+    }
+    void TearDown() override {
+        if (!HasFailure()) fs::remove_all(dir);
+    }
+    std::string at(const std::string& name) const { return (dir / name).string(); }
+
+    // `frames` of a moving pattern from `first` on.
+    std::string chunk(const std::string& name, int first, int frames, const std::string& rate,
+                      std::vector<std::string> codec, const std::string& size = "64x48") {
+        std::vector<std::string> args = {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                         "testsrc2=s=" + size + ":r=" + rate, "-vf",
+                                         "trim=start_frame=" + std::to_string(first) + ",setpts=N/(FRAME_RATE*TB)",
+                                         "-frames:v", std::to_string(frames)};
+        args.insert(args.end(), codec.begin(), codec.end());
+        args.push_back(at(name));
+        const RunResult r = run(pinnedTool("ffmpeg"), args);
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    }
+    // A mono 16-bit WAV of `seconds` that is one click, at its first sample.
+    std::string click(const std::string& name, uint32_t rate, double seconds) {
+        std::vector<int16_t> s(size_t(rate * seconds));
+        s[0] = 16000;
+        std::ofstream f(at(name), std::ios::binary);
+        const auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        const auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        const uint32_t bytes = uint32_t(s.size() * 2);
+        f << "RIFF", u32(36 + bytes), f << "WAVEfmt ", u32(16), u16(1), u16(1), u32(rate), u32(rate * 2), u16(2), u16(16);
+        f << "data", u32(bytes), f.write(reinterpret_cast<const char*>(s.data()), bytes);
+        return at(name);
+    }
+    std::vector<std::string> frameHashes(const std::string& file) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-i", file, "-map", "0:v:0",
+                                                       "-f", "framemd5", "-"});
+        EXPECT_EQ(r.status, 0) << r.err;
+        std::vector<std::string> out;
+        std::istringstream in(r.out);
+        for (std::string line; std::getline(in, line);)
+            if (!line.empty() && line[0] != '#') out.push_back(line.substr(line.rfind(',') + 1));
+        return out;
+    }
+    std::vector<float> sound(const std::string& file) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-i", file, "-map", "0:a:0",
+                                                       "-af", "pan=mono|c0=c0", "-ar", "48000", "-f", "f32le", "-"});
+        EXPECT_EQ(r.status, 0) << r.err;
+        std::vector<float> s(r.out.size() / 4);
+        std::memcpy(s.data(), r.out.data(), s.size() * 4);
+        return s;
+    }
+    size_t filesLeft() const {
+        size_t n = 0;
+        for (const auto& e : fs::directory_iterator(dir)) n += e.path().filename().string()[0] == '.';
+        return n;
+    }
+};
+
+size_t loudest(const std::vector<float>& s, size_t from, size_t to) {
+    size_t best = from;
+    for (size_t i = from; i < std::min(to, s.size()); ++i)
+        if (std::fabs(s[i]) > std::fabs(s[best])) best = i;
+    return best;
+}
+
+const std::vector<std::string> kFfv1 = {"-c:v", "ffv1", "-pix_fmt", "bgra"}, kMpeg4 = {"-c:v", "mpeg4", "-bf", "0"};
+
+}  // namespace
+
+TEST_F(Assembly, LosslessChunksJoinToTheirOwnFramesAt29_97) {
+    AssemblyRequest q;
+    q.chunks = {chunk("a.mkv", 0, 7, "30000/1001", kFfv1), chunk("it's b.mkv", 7, 40, "30000/1001", kFfv1),
+                chunk("c.mkv", 47, 1, "30000/1001", kFfv1)};
+    q.frames = 48;
+    q.rate = {30000, 1001};
+    q.output = at("out.mkv");
+    std::string error;
+    ASSERT_TRUE(assemble(q, &error)) << error;  // which reads the timestamps back
+    std::vector<std::string> want;
+    for (const std::string& c : q.chunks)
+        for (const std::string& h : frameHashes(c)) want.push_back(h);
+    EXPECT_EQ(frameHashes(q.output), want);
+    EXPECT_EQ(want.size(), 48u);
+    EXPECT_EQ(filesLeft(), 0u);
+}
+
+TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
+    // Clicks at 0.5 s and at 2.75 s, from takes at two rates; the picture lasts 3 s.
+    const std::vector<Stem> stems = {stem(click("one.wav", 24000, 0.4), kS / 2),
+                                     stem(click("two.wav", 48000, 0.4), 11 * kS / 4)};
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix(stems, 3 * kS, {}, &m, &error)) << error;
+    EXPECT_EQ(m.frames(), 144000u) << "the second take is cut at the end";
+    EXPECT_EQ(m.channels, 1u);
+    EXPECT_EQ(loudest(m.samples, 0, 72000), 24000u);
+    EXPECT_EQ(loudest(m.samples, 72000, 144000), 132000u);
+    for (const char* ext : {".mp4", ".mkv"}) {
+        const bool mkv = std::string(ext) == ".mkv";
+        AssemblyRequest q;
+        q.chunks = {chunk(std::string("a") + ext, 0, 100, "60", mkv ? kFfv1 : kMpeg4),
+                    chunk(std::string("b") + ext, 100, 80, "60", mkv ? kFfv1 : kMpeg4)};
+        q.frames = 180;
+        q.sound = at(mkv ? "s.mka" : "s.m4a");
+        q.soundSamples = m.frames();
+        ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
+        q.output = at(std::string("out") + ext);
+        ASSERT_TRUE(assemble(q, &error)) << error;
+        const std::vector<float> s = sound(q.output);
+        ASSERT_GE(s.size(), 144000u);
+        EXPECT_NEAR(double(loudest(s, 0, 72000)), 24000, 1) << ext;
+        EXPECT_NEAR(double(loudest(s, 72000, 144000)), 132000, 1) << ext;
+        if (mkv) EXPECT_NEAR(s[24000], m.samples[24000], 1e-4) << "as loud as the mix";
+    }
+}
+
+TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                   "sine=f=440:r=48000:d=2", "-ac", "2", "-c:a", "pcm_f32le", at("t.wav")});
+    ASSERT_EQ(r.status, 0) << r.err;
+    Mix one, two, faded;
+    std::string error;
+    const Stem a = stem(at("t.wav"), 0);
+    Stem b = stem(at("t.wav"), kS);
+    b.duration = kS / 2;
+    b.gainDb = -6;
+    Stem c = b;
+    c.fadeIn = c.fadeOut = kS / 10;
+    ASSERT_TRUE(mix({a}, 3 * kS, {}, &one, &error)) << error;
+    ASSERT_TRUE(mix({a, b}, 3 * kS, {}, &two, &error)) << error;
+    EXPECT_EQ(two.channels, 2u);
+    EXPECT_NEAR(one.loudness, -14, 0.1);
+    EXPECT_NEAR(two.loudness, -14, 0.1);
+    // Alone, the first take is the same samples but for the gain.
+    const double ratio = std::pow(10, (two.gainDb - one.gainDb) / 20);
+    for (size_t i : {1000u, 20001u, 95000u}) EXPECT_NEAR(two.samples[i], one.samples[i] * ratio, 1e-4) << i;
+    EXPECT_EQ(two.samples[size_t(2.6 * 48000) * 2], 0) << "nothing after both end";
+    ASSERT_TRUE(mix({c}, 3 * kS, {}, &faded, &error)) << error;
+    double early = 0, middle = 0;
+    for (size_t i = 0; i < 480; ++i) {
+        early = std::max(early, double(std::fabs(faded.samples[(48000 + i) * 2])));
+        middle = std::max(middle, double(std::fabs(faded.samples[(60000 + i) * 2])));
+    }
+    EXPECT_LT(early, middle * 0.12);
+}
+
+TEST_F(Assembly, SilenceIsNotRaised) {
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({}, kS, {}, &m, &error)) << error;
+    EXPECT_EQ(m.frames(), 48000u);
+    EXPECT_EQ(m.gainDb, 0);
+    EXPECT_EQ(m.samples, std::vector<float>(48000));
+}
+
+TEST_F(Assembly, AMixTooShortToMeasureIsStillHeldUnderTheCeiling) {
+    Stem s = stem(click("one.wav", 48000, 0.3), kS / 10);
+    s.gainDb = 20;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({s}, 3 * kS / 10, {}, &m, &error)) << error;
+    EXPECT_LT(m.loudness, -1e8);
+    EXPECT_EQ(loudest(m.samples, 0, m.frames()), 4800u);
+    EXPECT_NEAR(m.samples[4800], std::pow(10, -1 / 20.0), 0.01);
+}
+
+// A chunk whose own clock is another: the file's is the request's, its end included.
+TEST_F(Assembly, TheRateIsTheRequestsWhateverTheChunksSay) {
+    for (const char* ext : {".mp4", ".mkv"}) {
+        AssemblyRequest q;
+        q.chunks = {chunk(std::string("a") + ext, 0, 11, "30", std::string(ext) == ".mkv" ? kFfv1 : kMpeg4)};
+        q.frames = 11;
+        q.rate = {60, 1};
+        q.output = at(std::string("out") + ext);
+        std::string error;
+        EXPECT_TRUE(assemble(q, &error)) << error;
+    }
+}
+
+TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
+    std::ofstream(at("out.mkv")) << "the old video";
+    AssemblyRequest q;
+    q.rate = {30, 1};
+    q.output = at("out.mkv");
+    std::string error;
+    const auto refused = [&](const std::string& why) {
+        error.clear();
+        EXPECT_FALSE(assemble(q, &error));
+        EXPECT_NE(error.find(why), std::string::npos) << error;
+        std::ifstream f(at("out.mkv"));
+        std::string s;
+        std::getline(f, s);
+        EXPECT_EQ(s, "the old video");
+        EXPECT_EQ(filesLeft(), 0u);
+    };
+    refused("no chunk");
+    const std::string a = chunk("a.mkv", 0, 10, "30", kFfv1);
+    q.chunks = {a, chunk("b.mkv", 10, 10, "30", kFfv1, "80x48")};
+    q.frames = 20;
+    refused("b.mkv was encoded with other parameters");
+    q.chunks = {a, at("gone.mkv")};
+    refused("gone.mkv cannot be read");
+    q.chunks = {a, a};
+    q.frames = 21;
+    refused("has 20 frames, not 21");
+    Mix m;
+    EXPECT_FALSE(mix({{at("gone.wav"), 0, 0, 0, 0, 0, "narration \"intro\""}}, kS, {}, &m, &error));
+    EXPECT_NE(error.find("narration \"intro\""), std::string::npos) << error;
+    EXPECT_FALSE(mix({stem(a, 0)}, kS, {}, &m, &error)) << "a file with no sound";
+}
+
+// 29.97 fps: a frame is 1601.6 samples, so neither a start nor the end falls on one.
+TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
+    const int64_t frame = kS * 1001 / 30000;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({stem(click("one.wav", 48000, 0.2), 1003 * frame)}, 1024 * frame, {}, &m, &error)) << error;
+    EXPECT_EQ(m.frames(), 1640038u);  // 1024 x 1601.6 = 1640038.4
+    EXPECT_EQ(loudest(m.samples, 0, m.frames()), 1606405u);  // 1003 x 1601.6 = 1606404.8
+    AssemblyRequest q;
+    q.chunks = {chunk("a.mp4", 0, 1024, "30000/1001", kMpeg4)};
+    q.frames = 1024;
+    q.rate = {30000, 1001};
+    q.sound = at("s.m4a");
+    q.soundSamples = m.frames();
+    ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
+    q.output = at("out.mp4");
+    ASSERT_TRUE(assemble(q, &error)) << error;
+    EXPECT_NEAR(double(loudest(sound(q.output), 0, m.frames())), 1606405, 1);
+}
+
+// A long track is encoded as pieces and joined (AAC): the joins are neither shifts nor places that sound worse.
+TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
+    // Counts the encodes, then is the pinned ffmpeg.
+    {
+        std::ofstream f(at("ffmpeg"));
+        f << "#!/bin/sh\necho >> '" << at("calls") << "'\nexec '" << pinnedTool("ffmpeg") << "' \"$@\"\n";
+    }
+    fs::permissions(at("ffmpeg"), fs::perms::owner_all);
+    for (const uint32_t channels : {1u, 2u}) {
+        SCOPED_TRACE(channels);
+        Mix m;
+        m.channels = channels;
+        const size_t n = 65 * 48000 + 77;
+        m.samples.resize(n * channels);
+        uint32_t noise = 1;
+        for (size_t i = 0; i < n; ++i) {
+            // A chord with a tremolo and some hiss, never silent; a click every half second.
+            const double t = double(i) / 48000, a = 0.04 * (1.2 + std::sin(2 * M_PI * 1.7 * t));
+            noise = noise * 1664525 + 1013904223;
+            const double hiss = (double(noise >> 16) / 32768 - 1) * 0.003, click = i % 24000 == 12000 ? 0.8 : 0;
+            m.samples[i * channels] = float(a * std::sin(2 * M_PI * 220 * t) + a * std::sin(2 * M_PI * 1318.5 * t) + hiss + click);
+            if (channels == 2) m.samples[i * 2 + 1] = float(a * std::sin(2 * M_PI * 330 * t) - hiss + click);
+        }
+        std::ofstream(at("calls"), std::ios::trunc);
+        std::string error;
+        ASSERT_TRUE(encodeSound(m, at("s.m4a"), &error, at("ffmpeg"))) << error;
+        EXPECT_EQ(fs::file_size(at("calls")), 14u) << "thirteen pieces and their joining";
+        const RunResult p = run(pinnedTool("ffprobe"), {"-v", "error", "-show_entries", "stream=start_time,duration_ts", "-of",
+                                                        "csv=p=0", at("s.m4a")});
+        EXPECT_EQ(p.out, "0.000000," + std::to_string(n) + "\n") << p.err;
+        const std::vector<float> s = sound(at("s.m4a"));
+        ASSERT_GE(s.size(), n);
+        // The error against the mix, a sixteenth of a second at a time: near a join (every 234 packets) as elsewhere.
+        double join = 0, elsewhere = 0;
+        for (size_t b = 0; b < n / 3000; ++b) {
+            double e = 0;
+            for (size_t i = b * 3000; i < (b + 1) * 3000; ++i) e += std::pow(double(s[i]) - m.samples[i * channels], 2);
+            const double t = (double(b) + 0.5) / 16, off = std::fabs(t - 4.992 * std::round(t / 4.992));
+            double& worst = off < 1 && t > 2.5 && t < 62.4 ? join : elsewhere;
+            worst = std::max(worst, std::sqrt(e / 3000));
+        }
+        EXPECT_LT(elsewhere, 0.02);
+        EXPECT_LT(join, 1.1 * elsewhere);
+        for (size_t i = 12000; i < n; i += 24000) EXPECT_EQ(loudest(s, i - 200, i + 200), i);
+    }
+    // Two neighbours that never choose the same windows, here since only the left has clicks about their cut, are one piece.
+    {
+        Mix m;
+        m.channels = 2;
+        const size_t n = 25 * 48000, cut = 2 * 234 * 1024;
+        m.samples.resize(n * 2);
+        for (size_t i = 0; i < n; ++i) {
+            const bool click = i > cut - 48000 && i < cut + 48000 && i % 1100 < 4;
+            m.samples[i * 2] = click ? 0.7f : 0;
+            m.samples[i * 2 + 1] = float(0.2 * std::sin(2 * M_PI * 330 * double(i) / 48000));
+        }
+        std::ofstream(at("calls"), std::ios::trunc);
+        std::string error;
+        ASSERT_TRUE(encodeSound(m, at("one.m4a"), &error, at("ffmpeg"))) << error;
+        EXPECT_EQ(fs::file_size(at("calls")), 7u) << "five pieces, two of them again as one, and their joining";
+        const std::vector<float> s = sound(at("one.m4a"));
+        ASSERT_GE(s.size(), n);
+        double e = 0;
+        for (size_t i = cut - 48000; i < cut + 48000; ++i) e += std::pow(double(s[i]) - m.samples[i * 2], 2);
+        EXPECT_LT(std::sqrt(e / 96000), 0.02);
+    }
+    // An encoder that ends early, on a packet's end, is not joined as if it had not.
+    {
+        std::ofstream f(at("short"));
+        f << "#!/bin/sh\nlast=\nfor a in \"$@\"; do last=$a; done\n'" << pinnedTool("ffmpeg") << "' \"$@\" || exit 1\n"
+          << "f=${last#file:}\ncase $f in *.aac) '" << pinnedTool("ffmpeg")
+          << "' -v error -y -i \"$f\" -c copy -frames:a 200 -f adts \"$f.x\" && mv \"$f.x\" \"$f\";; esac\n";
+    }
+    fs::permissions(at("short"), fs::perms::owner_all);
+    Mix m;
+    m.samples.resize(65 * 48000);
+    std::string error;
+    EXPECT_FALSE(encodeSound(m, at("t.m4a"), &error, at("short")));
+    EXPECT_NE(error.find("200 packets of a piece of the sound in place of "), std::string::npos) << error;
+    EXPECT_FALSE(fs::exists(at("t.m4a")));
+    EXPECT_EQ(filesLeft(), 0u);
+}

@@ -1,10 +1,22 @@
 # shaders/loop/ — owner N4's frame loop (C12; the plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md, S16,
-# R10): the output kinds' kernels (outputs.slang, with srgb_thresholds.slang, which srgb_thresholds.py writes). Every
+# R10): the output kinds' kernels (outputs.slang, over output_codes.slang, their one arithmetic, with
+# srgb_thresholds.slang, which srgb_thresholds.py writes). Every
 # kernel with contraction pinned off: the kinds' bytes equal the CPU reference's exactly on every device, so no product
 # or sum may be fused (cpp/render/loop/tests/output_test.cpp asserts the module's noContract mark). forms.slang's
 # rounding functions are imported from shaders/graph.
 pld_gpu_shader_library(pld_loop_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
   SOURCES outputs.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph")
+
+# The composite and an output kind in one pass, from a stored view or from the raster of one that is not (raster_*), over the composite's own arithmetic and view transforms
+# (shaders/regions; views.slang is generated there).
+get_directory_property(_pld_regions_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
+if(NOT _pld_regions_gen)
+  message(FATAL_ERROR "the fused output kinds need shaders/regions first")
+endif()
+pld_gpu_shader_library(pld_loop_fused_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
+  SOURCES fused_bytes.slang fused_planes.slang raster_bytes.slang raster_planes.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_pld_regions_gen}")
+add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
 # The output kinds' GPU tests' fixture kernels: a picture written from stream data, and the frame-local planes read back.
 pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang)

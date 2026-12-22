@@ -14,6 +14,8 @@
 // limit is $PALLADION_DAEMON_IDLE_EXIT (whole seconds, 0 for never; a machine sets it in its
 // environment file, which tools/env reads), and without either 3600. A variable that is not
 // a whole number of seconds is refused at start. The ready line names the limit and its source;
+// $PALLADION_FRAME_PATH says what the daemon draws with (ipc/frame_path.h): its one device is the present renderer's or
+// the frame loop's, and its start line names which;
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
 // before binding (a slow start, for the start lock's tests), saying so on stderr with its
 // pid first. --print-build-id prints the
@@ -30,6 +32,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -43,6 +46,7 @@
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
 #include "palladion/daemon/core/server.h"
+#include "palladion/daemon/ipc/frame_path.h"
 
 namespace {
 
@@ -226,6 +230,14 @@ int main(int argc, char** argv) {
   if (!print_build_id && options.socket.empty()) return usage("--socket is required");
   // Read before --detach, so the starter's own status refuses a bad value.
   if (!print_build_id && options.idle_exit_source != "--idle-exit" && !idle_exit_from_env(options)) return 2;
+  if (!print_build_id) {
+    try {
+      options.frame_path = ipc::name_of(ipc::frame_path_from_env());
+    } catch (const std::invalid_argument& e) {
+      std::fprintf(stderr, "palladiond: %s; the daemon was not started\n", e.what());
+      return 2;
+    }
+  }
   // The starter waits for this process to exit and reads the ready line the new one writes.
   if (detach && !print_build_id) return start_detached(argc, argv, options.ready_fd, options.lock_fd);
 
@@ -257,5 +269,13 @@ int main(int argc, char** argv) {
   }
   options.build_id = build_id;
   options.jobs = &registry;
-  return serve(options);
+  const int rc = serve(options);
+  // The frame loop's device and its encoder are never destroyed (chunks_loop.cpp), and at exit NVIDIA's library joins
+  // threads of its own that wait, for ever, for every open encoder session to be closed. The process's end releases all of
+  // it and waits for nobody.
+  if (options.frame_path == ipc::name_of(ipc::FramePath::Loop)) {
+    std::fflush(nullptr);
+    std::_Exit(rc);
+  }
+  return rc;
 }

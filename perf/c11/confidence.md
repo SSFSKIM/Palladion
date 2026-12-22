@@ -3,10 +3,10 @@
 **Use the benchmark to make decisions on the measured shot and
 device. Don't quote it as a studio rate.** Seven default timelines
 from six origin groups have paired file measurements.
-The [current library](library/README.md) has 26 development timelines
-from 19 groups, covering 1,126.1 seconds: 12 math, nine illustration, three
+The [current library](library/README.md) has 27 development timelines
+from 20 groups, covering 1,156.1 seconds: 12 math, ten illustration, three
 3D and two mixed. Four additional anchor excerpts do not count here.
-The seven timed timelines cover 172.2 seconds by identity (15.3%),
+The seven timed timelines cover 172.2 seconds by identity (14.9%),
 **not** at a single common build. The separately timed word-cue
 alternate is not the default title edit or a new project. Only two
 timelines have paired 4K results. A repeated take resolves local noise;
@@ -19,6 +19,7 @@ it does not supply another production.
 | Does the isolated mechanism represent its scene? | [Volume](library/volume/README.md): over 911 positions only three key runs separate the six-face control from the mixed shot, but the latter adds 362 overlay changes. | Device work and the price of compositing. |
 | Can a small test choose a 4K mode? | [Matched CPU grids](grid-transfer.md): the 180p MSE winner loses at 4K on 15/53 positions; the 1080p winner loses on 5/53. On three new science shots, including the [recovered chemistry frames](grid-transfer.md#filling-the-missing-positions-changes-the-result), the counts are 5/9 vs 2/9. | GPU time, native temporal quality and post-encode appearance. |
 | Does time transfer? | [Historical delivery](screen30/README.md) and [a prospective ordering test](panel/chain/delivery.md) where length and key runs predict opposite winners. | An independent production rate, concurrent editing, or the result of the prospective test. |
+| Do single shots predict a whole video? | [Eleven shots as one narrated scene](film.md), timed to finished files at 1080p and 4K: no. The video takes 229 s and its shots one by one 82 s; after an edit it takes 5 to 24 times what the shot alone takes. | Shared parts and fades between shots, 3D, and the new renderer's own files. |
 | How much work does a revision disturb? | [56 chapter repair attempts](panel/masters.md) and [one narrated FFV1 reconstruction](panel/ripple.md): 2,021 versus 19,409 newly encoded positions after moving part boundaries. | Speed from source through render, file close and verification. Both plans still write almost the same number of file bytes. |
 
 Match the endpoint to the decision. The production evidence above

@@ -223,6 +223,17 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 
   VerifyResult r;
   r.mode = mode.name;
+  std::int64_t at = first;
+  for (const OpenedScene::Run& run : opened->runs(first, last, mode.steps)) {
+    const std::int64_t end = at + run.length;
+    bool same = run.first == at && run.length > 0 && end <= last;
+    if (run.length > 1) same = same && opened->holds_between(at, end - 1, mode.steps);
+    for (std::int64_t f = std::max(at, first + 1); same && f < end; ++f)
+      same = opened->holds_between(f - 1, f, mode.steps) == (f > at);
+    r.runs_differing += !same;
+    at += run.length;
+  }
+  r.runs_differing += at != std::max(first, last);
   auto add = [](MemoCounts& a, const MemoCounts& b) {
     a.made += b.made;
     a.hits += b.hits;
@@ -279,7 +290,8 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   // The description's key is finer than production's in one case (D18): a camera that moves by less
   // than a float32 step of every transform, so that the frames differ by their overlay headers
   // alone, every frame holding a draw in view (a header is carried only over one). Such a split is
-  // counted apart and allowed; any other split fails, and so does a merge.
+  // counted apart; any other is `split`, a lost reuse the tool prints without failing (VerifyResult::ok). A merge
+  // fails.
   for (const auto& [key, ds] : by_key)
     if (ds.size() > 1) {
       const bool headers_only = key_contents[key].size() == 1 && key_in_view[key];
@@ -294,7 +306,7 @@ std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
          (r.split_view ? " (and " + std::to_string(r.split_view) + " by overlay headers alone, allowed)" : std::string()) +
-         ", merged " + std::to_string(r.merged) +
+         ", merged " + std::to_string(r.merged) + ", runs_differing " + std::to_string(r.runs_differing) +
          " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +

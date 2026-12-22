@@ -391,11 +391,18 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   p.double_sided.resize(p.draw_count, 1);
   for (uint32_t i = 0; i < s.draws.size(); ++i) {
     const auto& d = s.draws[i];
-    if (d.kind == scene::Draw3::Kind::Kernel)
-      throw std::invalid_argument("tier1.draws[" + std::to_string(i) + "]: engine.view3d does not support KernelGeometry");
-    p.meshes.push_back(d.mesh);
+    const bool formula = d.kind == scene::Draw3::Kind::Kernel;
+    p.meshes.push_back(formula ? ir::Hash{} : d.mesh);
     p.entities.push_back(d.entity);
     p.double_sided[i] = d.double_sided;
+    if (formula) {
+      const auto& k = d.kernel;
+      if (!k.u_samples || !k.v_samples) continue;  // no triangles, and no node evaluates it
+      const size_t steps = k.leaf_count ? k.params.size() / k.leaf_count : 1;
+      if ((steps != 1 && steps != p.steps3d) || (k.leaf_count && k.params.size() != steps * k.leaf_count))
+        throw std::invalid_argument("tier1.draws[" + std::to_string(i) + "]: the surface's leaves disagree with the shutter's steps");
+      p.surfaces.push_back({i, exprnodes::streams_layout(k.u_samples, k.v_samples, uint32_t(steps))});
+    }
     (d.translucent ? p.translucent : p.opaque).push_back(i);
   }
   const auto slots = pack_cards(p, s, resources, shapes);
@@ -404,6 +411,11 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 }
 
 }  // namespace
+
+const PreparedView::Surface* PreparedView::surface(std::uint32_t draw) const {
+  const auto it = std::ranges::lower_bound(surfaces, draw, {}, &Surface::draw);
+  return it != surfaces.end() && it->draw == draw ? &*it : nullptr;
+}
 
 struct ShapeCache::Impl {
   SlugCache shapes;

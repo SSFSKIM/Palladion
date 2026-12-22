@@ -505,10 +505,10 @@ def test_release_parity_proves_a_holder_alone(monkeypatch, needs_solver) -> None
 
 
 def test_release_parity_is_unknown_with_the_runs_reason(monkeypatch, needs_solver) -> None:
-    sh = SHAPES["subframe-alone"]()
+    sh = _sh(x1(), lambda s, x: S(s.H(x, .14), W()))
     x = sh.tracked["x"]
     (got,) = asked(monkeypatch, sh.scene, lambda c: c.release_parity(x.node))
-    assert got.verdict == "unknown" and "the release draws 1 frames" in got.why
+    assert got.verdict == "unknown" and "the release draws 2 frames" in got.why
 
 
 @pytest.mark.parametrize("name", CASES)

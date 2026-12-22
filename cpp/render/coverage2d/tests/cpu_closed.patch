@@ -1,0 +1,11 @@
+--- cpux.cpp
++++ closed.cpp
+@@ -507 +507 @@
+-      int r0 = int(std::max<int64_t>(fdiv(ymin, kTileGrid), w.ty0)), r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
++      int r0 = int(std::max<int64_t>(fdiv(ymin - 1, kTileGrid), w.ty0)), r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
+@@ -512 +512 @@
+-          if (xr.lo < X1 * xr.den && xr.hi >= X0 * xr.den) {
++          if (xr.lo <= X1 * xr.den && xr.hi >= X0 * xr.den) {
+@@ -519 +519 @@
+-        int c0 = int(std::max<int64_t>(fdiv(xr.lo, xr.den * kTileGrid), w.tx0));
++        int c0 = int(std::max<int64_t>(fdiv(xr.lo - 1, xr.den * kTileGrid), w.tx0));

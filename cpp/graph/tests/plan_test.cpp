@@ -599,6 +599,400 @@ TEST(Fusion, AStepsAboveOneOnASingleStepKindIsRefusedByName) {
                                                    {"engine.out.rgba8", "standin.encode", 0, 1}}, true, &e)) << e;
 }
 
+// A link names a kind and the group it replaces: another kind whose group has the same name, and the same kind resolved
+// to another group, are neither.
+TEST(Fusion, ALinkHoldsOnlyItsKindInItsGroup) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint" && kind != "t.rawtint") return std::nullopt;
+    return impl(kind, kind + ".one", "same", {"t.rgba16", "", {}}, generic);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  add(w.r, impl("t.tint", "t.tint.two", "other", {"t.rgba16", "", {}}, generic));
+  fused(w.r, "t.fuse.same", {{"t.tint", "same", 0}, {"t.offset", "t.offset", 0}});
+  fused(w.r, "t.fuse.other", {{"t.tint", "other", 0}, {"t.offset", "t.offset", 0}});
+  const auto ids = [&](const std::string& first) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{first, tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}),
+                              w.preset(), w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    return p.plan ? chain_ids(*p.plan) : std::vector<std::string>{"no plan"};
+  };
+  EXPECT_EQ(ids("t.tint"), std::vector<std::string>{"t.fuse.same"});
+  EXPECT_EQ(ids("t.rawtint"), std::vector<std::string>{});
+}
+
+// ---- A link's absent inputs (ChainLink::absent), and an input no form may ignore ---------------------------------
+
+/// Today's frame over the stand-ins with these views and overlays (by step selector; none: absent), an output root and
+/// an ids root on the composite when asked. Graphs of it are alike but for the elements given.
+Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::uint32_t>>& views,
+               const std::vector<std::optional<std::uint32_t>>& overlays, bool ids = false) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  const std::array<float, 2> size{64, 64};
+  std::map<std::uint32_t, NodeRef> view, overlay;  // one node a selector
+  std::vector<Input> vs, os;
+  for (const auto& k : overlays)
+    if (k && !overlay.contains(*k))
+      overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size)}));
+  for (const auto& k : views)
+    if (k && !view.contains(*k))
+      view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
+  for (const auto& k : views) vs.push_back(k ? Input::of(view.at(*k)) : Input::absent());
+  for (const auto& k : overlays) os.push_back(k ? Input::of(overlay.at(*k)) : Input::absent());
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                             {std::move(vs), std::move(os)});
+  b.picture(comp);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
+  if (ids) b.root(RootKind::Ids, comp);
+  return built(b.build());
+}
+
+/// A fused form whose one pass, on `repeat`, writes the last link's product (and each link's ids where they are
+/// demanded) and names the input uses `reads` gives for the shapes.
+FusedForm reading(std::string id, std::vector<ChainLink> chain,
+                  std::function<std::vector<SlotRef>(std::span<const NodeShape>)> reads, Axis repeat = Axis::None) {
+  FusedForm f;
+  f.id = std::move(id);
+  f.chain = std::move(chain);
+  f.classes = {DeviceClass::AppleTile, DeviceClass::VulkanCore};
+  f.ids = true;
+  f.exec.plan = [reads = std::move(reads), repeat](std::span<const NodeShape> s, const PlanContext&) {
+    std::vector<UseTemplate> uses;
+    for (const SlotRef& r : reads(s)) uses.push_back(use(r, gpu::Access::Read, gpu::kStageCompute));
+    uses.push_back(use(SlotRef::output(Port::Main, SlotRef::kAll, std::uint32_t(s.size() - 1)), gpu::Access::Write,
+                       gpu::kStageCompute, 0, repeat == Axis::Step));
+    for (std::uint32_t l = 0; l < s.size(); ++l)
+      if (s[l].ids)
+        uses.push_back(use(SlotRef::output(Port::Ids, SlotRef::kAll, l), gpu::Access::Write, gpu::kStageCompute, 0,
+                           repeat == Axis::Step));
+    Fragment out;
+    out.passes = {pass("main", gpu::PassKind::Compute, std::move(uses), repeat)};
+    return out;
+  };
+  runs(f.exec, module("t.module." + f.id));
+  return f;
+}
+SlotRef main_of(std::uint32_t link, std::uint32_t port, std::int32_t element = 0) {
+  return SlotRef::input(port, element, SlotRef::kAll, Port::Main, link);
+}
+std::vector<SlotRef> nothing(std::span<const NodeShape>) { return {}; }
+
+/// The whole flat frame, overlay to output, with the ports its composite needs absent.
+std::vector<ChainLink> flat_chain(std::vector<std::uint32_t> absent) {
+  return {{"engine.overlay2d", "standin.tier0", 0},
+          {"engine.composite", "standin.composite", 1, 1, std::move(absent)},
+          {"engine.out.rgba8", "standin.encode", 0}};
+}
+
+void put(World& w, FusedForm f) {
+  std::string e;
+  ASSERT_TRUE(w.r.add_fused(std::move(f), &e)) << e;
+}
+
+/// A refusal of the unread input `port` of link `link` by the fused form `id`, on its last link's node.
+void unread(const Planned& p, const std::string& id, std::uint32_t link, const std::string& element, const std::string& port,
+            const std::string& last, bool with_ids = false) {
+  defect_at(p, node_of(p, last), id);
+  for (const std::string& part : {"fused form '" + id + "'", "no read of element " + element + " of port '" + port + "'",
+                                  "of link " + std::to_string(link)})
+    EXPECT_NE(p.error.find(part), std::string::npos) << part << " in: " << p.error;
+  EXPECT_EQ(p.error.find(" with ids: ") != std::string::npos, with_ids) << p.error;
+}
+
+// N5's flat form reads no 3D view and says so: it matches the frame with none, and the same frame with a view wired in
+// plans exactly as in a registry that lacks the form.
+TEST(AbsentInputs, AFlatFormMatchesOnlyTheFrameWithNoView) {
+  for (const DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    World w(true, cls), without(true, cls);
+    put(w, reading("t.flat", flat_chain({0}), nothing));
+    for (const bool ids : {false, true}) {
+      const Planned flat = plan_of(frame_of(*w.snapshot(), {std::nullopt}, {0}, ids), w.preset(), w.r);
+      ASSERT_TRUE(flat.plan) << flat.error;
+      ASSERT_EQ(chain_ids(*flat.plan), std::vector<std::string>{"t.flat"}) << "ids " << ids;
+      EXPECT_EQ(flat.plan->chains[0].with_ids, ids);
+      const Planned with = plan_of(frame_of(*w.snapshot(), {0}, {0}, ids), w.preset(), w.r);
+      ASSERT_TRUE(with.plan) << with.error;
+      EXPECT_TRUE(with.plan->chains.empty()) << "ids " << ids;
+      const Planned as = plan_of(frame_of(*without.snapshot(), {0}, {0}, ids), without.preset(), without.r);
+      ASSERT_TRUE(as.plan) << as.error;
+      EXPECT_EQ(with.plan->print(), as.plan->print()) << "ids " << ids;
+    }
+  }
+}
+
+TEST(AbsentInputs, AFormThatWritesIdsIsNotWithoutThem) {
+  World w(true);
+  FusedForm f = reading("t.flat", flat_chain({0}), nothing);
+  ASSERT_TRUE(f.ids);
+  f.without_ids = true;
+  std::string e;
+  EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
+  EXPECT_NE(e.find("without_ids"), std::string::npos) << e;
+}
+
+// A form that says so is matched only where no link's ids are asked for: made beside it, they would run its first
+// links' work a second time.
+TEST(AbsentInputs, AFormWithoutIdsIsNoMatchWhereALinksIdsAreDemanded) {
+  for (const bool without : {false, true}) {
+    World w(true);
+    FusedForm f = reading("t.flat", flat_chain({0}), nothing);
+    f.ids = false;
+    f.without_ids = without;
+    put(w, std::move(f));
+    for (const bool ids : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "without_ids " << without << " ids " << ids);
+      const Planned p = plan_of(frame_of(*w.snapshot(), {std::nullopt}, {0}, ids), w.preset(), w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      EXPECT_EQ(chain_ids(*p.plan), without && ids ? std::vector<std::string>{} : std::vector<std::string>{"t.flat"});
+    }
+  }
+}
+
+// Every element of a listed port must be absent, wherever the present one is; an empty list has none present. The link
+// is the chain's first, whose `port` (0, unused) is the listed one.
+TEST(AbsentInputs, AListPortWithSomeElementsPresentDoesNotMatch) {
+  World w(true);
+  fused(w.r, "t.fuse.flat_out", {{"engine.composite", "standin.composite", 0, 0, {0}}, {"engine.out.rgba8", "standin.encode", 0}});
+  using Views = std::vector<std::optional<std::uint32_t>>;
+  for (const auto& [views, match] : std::vector<std::pair<Views, bool>>{{{std::nullopt, std::nullopt}, true},
+                                                                        {{}, true},
+                                                                        {{std::nullopt, 0}, false},
+                                                                        {{0, std::nullopt}, false},
+                                                                        {{0, 1}, false}}) {
+    const Planned p = plan_of(frame_of(*w.snapshot(), views, {0, 1}), w.preset({}, 2), w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(p.plan->chains.size(), match ? 1u : 0u) << views.size() << " views";
+  }
+}
+
+/// fill -> two t.temporal nodes, the second's `prev` reading frame -1 of place "src" (inside the scene or not) -> t.stack.
+Graph temporals(const RegistrySnapshot& r, bool present) {
+  GraphBuilder b(r);
+  std::optional<NodeRef> before;
+  if (present) before = b.add("t.fill", den1(), {}, "src", -1);
+  const NodeRef now = b.add("t.fill", den1(), {}, "src");
+  const NodeRef one = b.add("t.temporal", amount(0.25f), {{Input::of(now)}, {Input::absent()}, {Input::absent()}});
+  const NodeRef two = b.add("t.temporal", amount(0.5f), {{Input::of(now)}, {Input::frame(-1, "src", before)}, {Input::absent()}});
+  const NodeRef sum = b.add("t.stack", {}, {{Input::of(one), Input::of(two)}});
+  b.picture(sum);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(sum)}}));
+  return built(b.build());
+}
+
+// An element of another frame outside the scene's is absent; one inside is present. In a reduction the list holds of
+// every producer (one that has the input keeps the whole match away) and of the consumer.
+TEST(AbsentInputs, AReductionMatchesOnlyWhereEveryLinksListHolds) {
+  World w;
+  FusedForm f = reading("t.fold.temporal", {{"t.temporal", "t.temporal", 0, 0, {2, 1}}, {"t.stack", "t.stack", 0}},
+                        [](std::span<const NodeShape>) { return std::vector<SlotRef>{main_of(0, 0), main_of(1, 0)}; });
+  f.reduction_steps = 2;
+  put(w, std::move(f));
+  for (const bool present : {false, true}) {
+    const Planned p = plan_of(temporals(*w.snapshot(), present), w.preset(), w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(p.plan->chains.size(), present ? 0u : 1u) << present;
+  }
+  World s(true);
+  FusedForm fold = view_fold(8);
+  fold.chain[1].absent = {1};
+  put(s, std::move(fold));
+  for (const bool overlay : {false, true}) {
+    std::vector<std::optional<std::uint32_t>> views, overlays(8);
+    for (std::uint32_t k = 0; k < 8; ++k) views.push_back(k);
+    if (overlay) overlays[5] = 0;
+    const Planned p = plan_of(frame_of(*s.snapshot(), views, overlays), s.preset({}, 8), s.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(p.plan->chains.size(), overlay ? 0u : 1u) << overlay;
+  }
+}
+
+TEST(AbsentInputs, TheRegistryRefusesAPortThatCannotBeListed) {
+  World w(true);
+  const auto refused = [&](std::vector<ChainLink> chain, const std::vector<std::string>& says) {
+    std::string e;
+    EXPECT_FALSE(fused(w.r, "t.fuse.bad", std::move(chain), true, &e));
+    for (const std::string& part : says) EXPECT_NE(e.find(part), std::string::npos) << part << " in: " << e;
+  };
+  refused(flat_chain({2}), {"'t.fuse.bad'", "link 1", "port 2", "'engine.composite'", "has not"});
+  refused(flat_chain({0, 1}), {"link 1", "port 1", "'overlay'", "reads the previous link on"});
+  refused({{"engine.composite", "standin.composite", 0}, {"engine.out.rgba8", "standin.encode", 0, 0, {1}}},
+          {"link 1", "port 1", "'engine.out.rgba8'", "has not"});
+  FusedForm fold = view_fold(8);
+  fold.chain[1].absent = {0};
+  std::string e;
+  EXPECT_FALSE(w.r.add_fused(std::move(fold), &e));
+  EXPECT_NE(e.find("'view3d', the port it reads the previous link on"), std::string::npos) << e;
+  World t;
+  EXPECT_FALSE(fused(t.r, "t.fuse.bad", {{"t.tint", "t.tint", 0, 0, {0}}, {"t.offset", "t.offset", 0}}, true, &e));
+  EXPECT_NE(e.find("link 0 needs port 0 of kind 't.tint' absent, 'in', which cannot be absent"), std::string::npos) << e;
+}
+
+// The list is the form's identity: it enters the registry's content hash, by link and by port, and a form that lists
+// none keeps its item (its bytes are pinned by FirstSame.TheShapeHashMemoKeyAndPlanHashAreAsBefore, whose registry
+// holds six fused forms).
+TEST(AbsentInputs, TheListEntersTheRegistrysHash) {
+  const auto content = [](std::vector<ChainLink> chain) {
+    World w(true);
+    fused(w.r, "t.fuse.f", std::move(chain));
+    return w.r.content_hash();
+  };
+  const auto pair = [](std::uint32_t steps, std::vector<std::uint32_t> absent) {
+    return std::vector<ChainLink>{{"engine.composite", "standin.composite", 0, steps, std::move(absent)},
+                                  {"engine.out.rgba8", "standin.encode", 0}};
+  };
+  const std::vector<ir::Hash> all{content(pair(0, {})), content(pair(0, {0})), content(pair(0, {1})),
+                                  content(pair(0, {0, 1})), content(pair(1, {})), content(pair(1, {0}))};
+  EXPECT_EQ(std::set<ir::Hash>(all.begin(), all.end()).size(), all.size());
+  // The same port on the other link.
+  const auto temporal = [](std::vector<std::uint32_t> first, std::vector<std::uint32_t> second) {
+    World w;
+    fused(w.r, "t.fuse.f", {{"t.temporal", "t.temporal", 0, 0, std::move(first)}, {"t.temporal", "t.temporal", 0, 0, std::move(second)}});
+    return w.r.content_hash();
+  };
+  EXPECT_NE(temporal({1}, {}), temporal({}, {1}));
+}
+
+// A form that draws a frame without its view, and lists nothing, is refused by name where a view is wired in. Naming the
+// view lifts it, listing the port keeps the form away, and the frame with no view was never refused.
+TEST(AbsentInputs, AFormThatIgnoresAPresentInputIsRefusedByName) {
+  const auto view = [](std::span<const NodeShape>) { return std::vector<SlotRef>{main_of(1, 0)}; };
+  for (const DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool ids : {false, true}) {
+      World bad(true, cls), good(true, cls);
+      put(bad, reading("t.flat", flat_chain({}), nothing));
+      put(good, reading("t.flat", flat_chain({}), view));
+      unread(plan_of(frame_of(*bad.snapshot(), {0}, {0}, ids), bad.preset(), bad.r), "t.flat", 1, "0", "view3d",
+             "engine.out.rgba8");
+      for (World* w : {&bad, &good}) {
+        const Planned p = plan_of(frame_of(*w->snapshot(), {std::nullopt}, {0}, ids), w->preset(), w->r);
+        ASSERT_TRUE(p.plan) << p.error;
+        EXPECT_EQ(p.plan->chains.size(), 1u);
+      }
+      const Planned p = plan_of(frame_of(*good.snapshot(), {0}, {0}, ids), good.preset(), good.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      EXPECT_EQ(p.plan->chains.size(), 1u);
+    }
+}
+
+// The fragment that writes ids is held to it as the other is, and an input's ids alone are no use of it.
+TEST(AbsentInputs, TheFragmentWithIdsReadsEveryInputToo) {
+  for (const bool ids_only : {false, true}) {
+    World w(true);
+    put(w, reading("t.flat", flat_chain({}), [ids_only](std::span<const NodeShape> s) {
+          if (!s[1].ids) return std::vector<SlotRef>{main_of(1, 0)};
+          if (!ids_only) return std::vector<SlotRef>{};
+          return std::vector<SlotRef>{SlotRef::input(0, 0, SlotRef::kAll, Port::Ids, 1)};
+        }));
+    const Planned plain = plan_of(frame_of(*w.snapshot(), {0}, {0}, false), w.preset(), w.r);
+    EXPECT_TRUE(plain.plan) << plain.error;
+    unread(plan_of(frame_of(*w.snapshot(), {0}, {0}, true), w.preset(), w.r), "t.flat", 1, "0", "view3d",
+           "engine.out.rgba8", true);
+  }
+}
+
+// A write of an input is no read of it.
+TEST(AbsentInputs, AWriteOfAnInputIsNoReadOfIt) {
+  for (const gpu::Access access : {gpu::Access::Write, gpu::Access::ReadWrite}) {
+    World w(true);
+    FusedForm f = reading("t.flat", flat_chain({}), nothing);
+    f.exec.plan = [plan = f.exec.plan, access](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment out = plan(s, c);
+      out.passes[0].uses.push_back(use(main_of(1, 0), access, gpu::kStageCompute));
+      return out;
+    };
+    put(w, std::move(f));
+    const Planned p = plan_of(frame_of(*w.snapshot(), {0}, {0}), w.preset(), w.r);
+    if (access == gpu::Access::Write) unread(p, "t.flat", 1, "0", "view3d", "engine.out.rgba8");
+    else EXPECT_TRUE(p.plan) << p.error;
+  }
+}
+
+// Every present element of a list is an input: one a form leaves out is refused, but for one with the producer of an
+// element it reads (InputShape::first_same); and a use on the Step axis reads what its pass repeats over, the last
+// link's steps, which is one step of a two-step composite fused into its output.
+TEST(AbsentInputs, EveryPresentElementOfAListIsRead) {
+  const std::vector<ChainLink> chain{{"engine.composite", "standin.composite", 0}, {"engine.out.rgba8", "standin.encode", 0}};
+  const auto first = [](std::span<const NodeShape>) { return std::vector<SlotRef>{main_of(0, 1, 0)}; };
+  const auto step = [](std::span<const NodeShape>) { return std::vector<SlotRef>{main_of(0, 1, SlotRef::kStep)}; };
+  World w(true), s(true), once(true);
+  put(w, reading("t.first", chain, first));
+  put(s, reading("t.step", chain, step, Axis::Step));
+  put(once, reading("t.once", chain, step));
+  const std::vector<std::optional<std::uint32_t>> none{std::nullopt, std::nullopt};
+  const auto plan = [&](World& x, std::vector<std::optional<std::uint32_t>> overlays) {
+    return plan_of(frame_of(*x.snapshot(), none, std::move(overlays)), x.preset({}, 2), x.r);
+  };
+  for (const auto& [x, id] : {std::pair<World*, std::string>{&w, "t.first"}, {&s, "t.step"}, {&once, "t.once"}}) {
+    unread(plan(*x, {0, 1}), id, 0, "1", "overlay", "engine.out.rgba8");
+    unread(plan(*x, {std::nullopt, 1}), id, 0, "1", "overlay", "engine.out.rgba8");
+    for (const auto& overlays : {std::vector<std::optional<std::uint32_t>>{0, 0}, {0, std::nullopt}, none}) {
+      const Planned p = plan(*x, overlays);
+      ASSERT_TRUE(p.plan) << id << ": " << p.error;
+      EXPECT_EQ(p.plan->chains.size(), 1u) << id;
+    }
+  }
+}
+
+// A reduction's inputs are its producers' and the consumer's other ports; an input shared with another producer is
+// each one's own, since the fragment cannot know that they are one.
+TEST(AbsentInputs, AReductionReadsEveryProducersInputs) {
+  const auto fold = [](std::vector<SlotRef> reads) {
+    FusedForm f = reading("t.fold.temporal", {{"t.temporal", "t.temporal", 0}, {"t.stack", "t.stack", 0}},
+                          [reads](std::span<const NodeShape>) { return reads; });
+    f.reduction_steps = 2;
+    return f;
+  };
+  World one, both, all;
+  put(one, fold({main_of(0, 0)}));
+  put(both, fold({main_of(0, 0), main_of(1, 0)}));
+  put(all, fold({main_of(0, 0), main_of(1, 0), main_of(1, 1)}));
+  unread(plan_of(temporals(*one.snapshot(), false), one.preset(), one.r), "t.fold.temporal", 1, "0", "in", "t.stack");
+  EXPECT_TRUE(plan_of(temporals(*both.snapshot(), false), both.preset(), both.r).plan);
+  unread(plan_of(temporals(*both.snapshot(), true), both.preset(), both.r), "t.fold.temporal", 1, "0", "prev", "t.stack");
+  EXPECT_TRUE(plan_of(temporals(*all.snapshot(), true), all.preset(), all.r).plan);
+  World s(true);
+  FusedForm f = reading("t.fold.view", {{"engine.view3d", "standin.abuf", 0}, {"engine.composite", "standin.composite", 0}},
+                        nothing);
+  f.reduction_steps = 2;
+  put(s, std::move(f));
+  unread(plan_of(frame_of(*s.snapshot(), {0, 1}, {0, 0}), s.preset({}, 2), s.r), "t.fold.view", 2, "0", "overlay",
+         "engine.composite");
+  // The consumer is the last link here, so a pass on the Step axis reads every step's overlay.
+  World steps(true);
+  put(steps, view_fold(2));
+  const Planned p = plan_of(frame_of(*steps.snapshot(), {0, 1}, {0, 1}), steps.preset({}, 2), steps.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(p.plan->chains.size(), 1u);
+}
+
+// The check without a graph (check_declared_costs) names such a form too, hands a form that lists the port a shape with
+// none on it, and finds nothing in one that reads the input.
+TEST(AbsentInputs, TheCheckOfEveryDeclarationNamesAFormThatIgnoresAnInput) {
+  const auto view = [](std::span<const NodeShape> s) {
+    EXPECT_TRUE(s[1].inputs[0][0].type);
+    return std::vector<SlotRef>{main_of(1, 0)};
+  };
+  const auto absent = [](std::span<const NodeShape> s) {
+    EXPECT_FALSE(s[1].inputs[0][0].type);
+    return std::vector<SlotRef>{};
+  };
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    World bad(true, cls), good(true, cls), listed(true, cls);
+    put(bad, reading("t.flat", flat_chain({}), nothing));
+    put(good, reading("t.flat", flat_chain({}), view));
+    put(listed, reading("t.flat", flat_chain({0}), absent));
+    const std::vector<std::string> found = check_declared_costs(*bad.snapshot(), cls);
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_NE(found[0].find("fused form 't.flat': it names no read of element 0 of port 'view3d' of link 1"), std::string::npos)
+        << found[0];
+    EXPECT_EQ(check_declared_costs(*good.snapshot(), cls), std::vector<std::string>{});
+    EXPECT_EQ(check_declared_costs(*listed.snapshot(), cls), std::vector<std::string>{});
+  }
+}
+
 TEST(Fusion, NotWhenUnfusedIsOn) {
   World w;
   const ResolvedPreset pr = w.preset({{"unfused", 1}});
@@ -626,6 +1020,82 @@ TEST(Fusion, AModuleWithoutTheContractionMarkIsRefused) {
     EXPECT_FALSE(fused(w.r, "t.fuse.tint_offset", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}}, true, &e));
     EXPECT_NE(e.find("noContract"), std::string::npos) << e;
     EXPECT_TRUE(fused(w.r, "t.fuse.fill_blur", {{"t.fill", "t.fill", 0}, {"t.blur", "t.blur", 0}}, true, &e)) << e;
+  }
+}
+
+// What a driver makes of a module without the mark follows from its code and the entry it is made from. So a form may
+// run one that the member it names runs too, and only that very code, by content: a module's name is no claim.
+TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
+  const auto code = [](const std::string& id, std::uint8_t word) {
+    auto m = std::make_shared<gpu::ShaderModule>(*module(id, false));
+    m->spirv = {word, 0, 0, 0};
+    m->msl = std::string(1, char('a' + word));
+    return std::shared_ptr<const gpu::ShaderModule>(m);
+  };
+  const auto other_metal = [&] {
+    auto m = std::make_shared<gpu::ShaderModule>(*code("t.raster", 1));
+    m->msl += " ";
+    return std::shared_ptr<const gpu::ShaderModule>(m);
+  };
+  const auto also_runs = [](Executable& x, const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry) {
+    x.modules.push_back(m);
+    x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, m->id + "." + entry});
+  };
+  const auto raster = code("t.raster", 1);
+  struct Case {
+    const char* what;
+    std::string named;  // the member the first link names
+    std::shared_ptr<const gpu::ShaderModule> module;
+    std::string entry;
+    bool admitted;
+  };
+  const Case cases[] = {{"the member's module", "tint.raster", raster, "main", true},
+                        {"a copy of its code under another name", "tint.raster", code("t.copy", 1), "main", true},
+                        {"other code under its name", "tint.raster", code("t.raster", 2), "main", false},
+                        {"other Metal code alone", "tint.raster", other_metal(), "main", false},
+                        {"another entry of it", "tint.raster", raster, "second", false},
+                        {"no module of the member's", "tint.raster", module("t.raster", false), "main", false},
+                        {"a link that names no member", "", raster, "main", false},
+                        {"a link that names another", "t.tint", raster, "main", false}};
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    World w;
+    Implementation member = impl("t.tint", "tint.raster", "own", {"t.rgba16", "", {}}, generic);
+    also_runs(member.exec, raster, "main");
+    Implementation plain = impl("t.tint", "tint.plain", "own", {"t.rgba16", "", {}}, generic, false);
+    add(w.r, member);
+    add(w.r, plain);  // no link stands in for it, so its own module is no matter
+    std::string e;
+    const std::string group = c.named == "t.tint" ? "t.tint" : "own";
+    const bool ok = fused(w.r, "t.fuse.raster", {{"t.tint", group, 0, 0, {}, c.named}, {"t.offset", "t.offset", 0}}, true, &e,
+                          false, false, [&](const std::string&, Executable& x) { also_runs(x, c.module, c.entry); });
+    EXPECT_EQ(ok, c.admitted) << e;
+    if (!c.admitted) EXPECT_NE(e.find("noContract"), std::string::npos) << e;
+  }
+}
+
+// The other side of it: an unmarked module of the member that the form does not run is arithmetic the form replaces.
+TEST(Fusion, AMemberTheFormNamesNeedsTheMarkOnWhatTheFormDoesNotRun) {
+  for (const bool form_first : {false, true}) {
+    SCOPED_TRACE(form_first);
+    World w;
+    std::string e;
+    const auto member = [](const std::string& id, bool marked) { return impl("t.tint", id, "own", {"t.rgba16", "", {}}, generic, marked); };
+    const auto form = [&](const std::string& id, const std::string& named) {
+      return fused(w.r, id, {{"t.tint", "own", 0, 0, {}, named}, {"t.offset", "t.offset", 0}}, true, &e);
+    };
+    if (form_first) {
+      EXPECT_TRUE(form("t.fuse.marked", "tint.marked")) << e;
+      EXPECT_TRUE(form("t.fuse.unmarked", "tint.unmarked")) << e;
+    }
+    EXPECT_TRUE(w.r.add_implementation(member("tint.marked", true), &e)) << e;
+    EXPECT_TRUE(w.r.add_implementation(member("tint.other", false), &e)) << e;
+    EXPECT_EQ(w.r.add_implementation(member("tint.unmarked", false), &e), !form_first);
+    if (!form_first) {
+      EXPECT_TRUE(form("t.fuse.marked", "tint.marked")) << e;
+      EXPECT_FALSE(form("t.fuse.unmarked", "tint.unmarked"));
+    }
+    EXPECT_NE(e.find("noContract"), std::string::npos) << e;
   }
 }
 
@@ -804,6 +1274,7 @@ std::string hash_before_band_bytes(const Plan& p) {
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
 /// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
 /// later).
+/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -827,7 +1298,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
                      "today 2d with ids 210b795542c0b58d 1474e4d3a48673e3",
-                     "today 3d at one step with ids 4a702f3a8e6d3063 a70d4646cce265b9",
+                     "today 3d at one step with ids bf891a9dc733ea47 13dc5636bb622579",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -835,7 +1306,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9ea84dd0e1a344fb");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "95c19720f42c4ccc");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
@@ -1060,7 +1531,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
   for (std::size_t k = 0; k < view_of.size(); ++k) {
     const std::uint32_t v = view_of[k], o = overlay_of[k];
     if (!views.contains(v))
-      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}));
+      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}, {{}}));
     if (o != kNone && !overlays.contains(o))
       overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
     vs.push_back(Input::of(views.at(v)));
@@ -1095,6 +1566,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// Re-pinned with output kinds: the three graphs over today's kinds hold engine.out.rgba8 where they held engine.encode
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
 /// the registry's content changed in both worlds (the memo key's registry part).
+/// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1113,9 +1585,9 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc27aa385d3a7bdc828 2592f3e07942f590",
-                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc27aa385d3a7bdc828 9ea84dd0e1a344fb",
-                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc27aa385d3a7bdc828 db9f088d8c0f4c7e",
+                     "moving overlay, one view f9958bcb2df149b3 key f9958bcbe4aebcc27aa385d365c1d428 3ae8b6ff456cf85f",
+                     "today 3d at eight steps 9f4b515706746dd8 key 9f4b5157e4aebcc27aa385d365c1d428 95c19720f42c4ccc",
+                     "partial repeat 73fe4598f5680e6f key 73fe4598e4aebcc27aa385d365c1d428 f3b9f62c1e5c797c",
                      "other frames, still 373907566b37022b key 373907566313b7bd7aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }

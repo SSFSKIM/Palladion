@@ -100,7 +100,8 @@
 # there (the owner's ruling of 2026-12-08): its gate jobs run at normal priority
 # and wait for no line of the mini's quiet file (~/.local/state/ci-quiet, another
 # project's; never read or written by the gate). Instead the gate announces each
-# run in the drop-in its CI reads and yields to.
+# run in the drop-in its CI reads and yields to. Jobs wait there in a queue, landings
+# first (tools/lib/machine_queue.py), which also reads the other drop-ins.
 #
 # There are no self-hosted runners: the owner's machines are reached only over
 # ssh from a developer's gate run, never by a workflow.
@@ -158,8 +159,13 @@ description = "the Mac mini (Metal), shared with other projects' CI"
 slots = 1
 min_free_gb = 15
 announce_file = "~/.local/state/ci-quiet.d/palladion"
-foreign_job = "Runner.Worker"
+# the other CI's jobs: one on the host's runner, one in a VM guest (a guest lives for one job)
+foreign_job = "Runner.Worker|com.apple.Virtualization.VirtualMachine"
 foreign_wait_min = 45
+# once our jobs have held the other CI off this long without a break, it gets a turn: up to max_min,
+# 3 minutes when it has nothing to run. A landing neither gives one nor waits for one. Equal shares
+# while both have work: at 60 and 20, 25 of its jobs were waiting after a day (2026-12-22).
+ci_turn = { after_min = 30, max_min = 30, jobs = "Runner.Worker|com.apple.Virtualization.VirtualMachine" }
 
 [machine.palladion-l4]
 description = "the rented NVIDIA L4, paused when idle (tools/l4)"

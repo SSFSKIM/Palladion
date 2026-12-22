@@ -34,8 +34,8 @@ fix = "Report the source string with the message; meanwhile rewrite the equation
 
 [OFF_FRAME]
 severity = "warning"
-summary = "A visible Screen element lies wholly outside the frame for the time range given."
-fix = "Move it into the frame (its translation, or its container's), hide it for that range, or remove it."
+summary = "An element is drawn, and in every frame it lies wholly outside the picture."
+fix = "Move it into the frame (its translation, or its container's), or remove it."
 
 [LAYOUT_UNSUPPORTED]
 severity = "error"
@@ -61,6 +61,11 @@ fix = "Sequence the narrations (one after the other), or shorten what holds one 
 severity = "warning"
 summary = "Frames were rendered and delivered, but their entries in the frame cache could not be written (a full or read-only cache root); each such frame is rendered again next time."
 fix = "Free space under the cache root ($PALLADION_CACHE_DIR, else .palladion-cache/ at the project root), or make it writable."
+
+[FRAME_CACHE_UNUSED]
+severity = "warning"
+summary = "The frame cache was asked for (--cache-write), and the renderer in use has none: the frame loop (PALLADION_FRAME_PATH=loop) neither stores nor looks up frames yet. The video is the same."
+fix = "Drop --cache-write, or unset PALLADION_FRAME_PATH to render with the frame cache."
 
 [FRAME_UNRESOLVED]
 severity = "error"

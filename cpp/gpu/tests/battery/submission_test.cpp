@@ -389,6 +389,61 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// Two recordings of one submission with timestamps at passes of the same index: each reads its own. The second's follow
+// the first's, as a timestamp orders the queue.
+TEST(Timestamps, EachRecordingOfASubmissionReadsItsOwn) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    // The first has a pass more, so of its two only the opening one shares its index with one of the second's.
+    std::vector<PassGraph> graphs;
+    for (uint32_t kernels : {2u, 1u}) {
+        Builder b;
+        const uint32_t s = b.scratch(64 * 4);
+        b.timestamp();
+        for (uint32_t i = 0; i < kernels; ++i) b.compute({{s, i ? RW : W, kStageCompute}});
+        b.timestamp();
+        graphs.push_back(b.build());
+    }
+    std::vector<std::shared_ptr<Frame>> frames;
+    std::vector<std::shared_ptr<Recording>> recordings;
+    std::vector<SegmentRef> refs;
+    for (const PassGraph& g : graphs) {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        List* l = r->list(0);
+        const uint32_t last = uint32_t(g.passes.size()) - 1;
+        ASSERT_TRUE(l->timestamp(0));
+        for (uint32_t p = 1; p < last; ++p) {
+            PassEncoder* e = l->compute(p);
+            ASSERT_TRUE(e) << r->refusal();
+            WritePush w;
+            w.dst = e->address(0), w.n = 64, w.iters = 1000;
+            e->dispatch(write.get(), &w, sizeof w, 1);
+            e->end();
+        }
+        ASSERT_TRUE(l->timestamp(last) && l->end()) << r->refusal();
+        frames.push_back(f), recordings.push_back(r), refs.push_back({r, 0});
+    }
+    ASSERT_EQ(d->wait(d->submit(refs)).outcome, Outcome::Completed);
+    if (d->facts().timestamps) {
+        std::vector<uint64_t> at;
+        for (size_t i = 0; i < 2; ++i)
+            for (uint32_t p : {0u, uint32_t(graphs[i].passes.size()) - 1}) {
+                const auto t = recordings[i]->timestamp(p);
+                ASSERT_TRUE(t && *t != kTimestampNotYet) << "recording " << i << ", pass " << p;
+                at.push_back(*t);
+            }
+        EXPECT_LT(at[0], at[1]) << "the first recording's bracket";
+        EXPECT_LE(at[1], at[2]) << "the second recording begins after the first ended";
+        EXPECT_LT(at[2], at[3]) << "the second recording's bracket";
+    }
+    for (auto& f : frames) f->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // A list that holds timestamps and is never submitted (its recording dropped) gives its entries back: more such lists
 // than the timestamps in flight, then a submitted pair still reads. Shows on Metal, whose entries are the device's.
 // The same submitted pair runs first on the fresh device, so a pair that never reads is told apart from entries that

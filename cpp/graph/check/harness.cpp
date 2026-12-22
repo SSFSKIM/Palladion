@@ -126,6 +126,12 @@ std::size_t Outcome::count(const std::string& part) const {
   return std::size_t(std::count_if(passes.begin(), passes.end(), [&](const std::string& p) { return p.find(part) != std::string::npos; }));
 }
 
+std::size_t Outcome::fills(const std::string& part) const {
+  return std::size_t(std::count_if(passes.begin(), passes.end(), [&](const std::string& p) {
+    return p.starts_with("lifetime-fill ") && p.find(part) != std::string::npos;
+  }));
+}
+
 bool Outcome::uses(const std::string& implementation) const {
   return std::find(implementations.begin(), implementations.end(), implementation) != implementations.end();
 }

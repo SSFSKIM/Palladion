@@ -91,6 +91,9 @@ struct Expectation {
   /// The largest allowed difference, in 8-bit codes, between a rendered channel and the
   /// expectation's code rounded to the nearest (half up; FD15: 1).
   double tolerance_codes = 1.0;
+  /// Pixels that must show the expectation's code itself, whatever the tolerance (1 per pixel; 0: the
+  /// tolerance); empty: none.
+  std::vector<std::uint8_t> exact;
 };
 
 /// What a fixture's build returns: the renderer's inputs and the expectation.

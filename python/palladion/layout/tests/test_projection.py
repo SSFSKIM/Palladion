@@ -107,8 +107,16 @@ def test_does_not_capture_the_scene_or_touch_its_nodes_and_guards(monkeypatch):
     assert leaf.parent is root and root.parent is author.root and author.to_wire() == before
 
 
-def test_text_keeps_declared_glyphs_for_the_native_wrapping_diagnostic():
+def test_letters_that_did_not_move_are_left_out_of_a_wrapped_texts_question():
+    glyph = core.Glyph((0, 1), key="g")
+    glyph.opacity = core.Tracker().read("value")  # paint does not enter the layout
+    wire, indices = _project(core.Flex(core.Text("xy", glyph, key="t"), width=2))
+    assert Package(wire).children("t") == [] and indices == (1, 2)
+
+
+def test_a_letter_that_moved_is_measured_with_the_items_it_binds():
     glyph = core.Glyph((0, 1), alternates=[((1, 2), 0)], key="g")
+    glyph.translation = (0, 1, 0)
     glyph.opacity = core.Tracker().read("value")  # paint does not enter the layout
     root = core.Flex(core.Text("xy", glyph, key="t"), width=2)
     wire, indices = _project(root)
@@ -142,7 +150,7 @@ def test_a_glyph_placement_read_from_the_scene_is_refused_by_name():
 def test_the_choice_of_an_unmoved_glyph_does_not_affect_its_line_box():
     glyph = core.Glyph((0, 1), alternates=[((1, 2), 0)], key="g")
     glyph.choice = core.Tracker().read("value")
-    wire, _ = _project(core.Flex(core.Text("xy", glyph)))
+    wire, _ = _project(core.Flex(core.Equation("xy", glyph)))
     assert not _props(Package(wire), "g")
 
 

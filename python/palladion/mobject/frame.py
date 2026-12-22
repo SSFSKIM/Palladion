@@ -21,6 +21,8 @@ from palladion.core.properties import UNSET
 from .values import fold, is_expr, split_constant
 
 _TOL = 1e-12
+_EYE = np.eye(3)
+_FLOATS = [float] * 4
 
 
 def unit_quaternion(q) -> tuple[float, float, float, float]:
@@ -157,8 +159,12 @@ def linear_of(node) -> np.ndarray:
     """The node's linear part `R · Rz(angle) · S`, read from its base properties now
     (whatever clips the compile has written on them: those are the engine's); in a baked
     call, from the frame's (`Node.current`)."""
-    R = quaternion_matrix(node.current("rotation"))
+    q = node.current("rotation")
+    unturned = [*map(type, q)] == _FLOATS and q == (0.0, 0.0, 0.0, 1.0)
+    R = _EYE if unturned else quaternion_matrix(q)
     a = float(node.current("angle"))
+    if unturned and a == 0:  # only a scale
+        return _EYE * np.array([float(k) for k in node.current("scale")])
     c, s = math.cos(a), math.sin(a)
     Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
     return (R @ Rz) * np.array([float(k) for k in node.current("scale")])

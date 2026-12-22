@@ -23,6 +23,7 @@
 
 namespace palladion::gpu::detail {
 enum class MemKind : uint8_t;
+enum class SystemMemory : uint8_t;
 struct SubmissionRec;
 }
 
@@ -98,6 +99,12 @@ public:
     // A surface of these planes, or why it was refused (a Wait's ticket is what to pass to the surface budget's
     // whenRoom; a plane DeviceFacts::msaa does not state is a Never, named in `what`).
     detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
+    // A surface over memory another API owns (Core::importSurface), of identity `key` and `bytes`: this device makes
+    // nothing for it. The planes over such memory now alive, retired ones included until the reclaim step frees them;
+    // and whether the device takes any (true: the default).
+    detail::SurfaceAnswer importSurface(uint64_t key, uint64_t bytes, std::vector<PlaneDesc> planes, std::string label);
+    uint64_t importedPlanes() const;
+    void takeImports(bool);
 
     // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;
@@ -176,6 +183,16 @@ public:
     // The device refuses an allocation that would take the bytes of its live allocations past `bytes` (~0: none; the
     // default): a device whose memory is shared with others. And those bytes now.
     void capMemory(uint64_t bytes);
+    // Testing: the system says it is this short of memory, as Metal's backend hears it (Core::systemMemory).
+    void systemMemory(detail::SystemMemory);
+    // Testing: the system lets this process hold `bytes` of device memory (none: it does not say, the default), as
+    // Vulkan's backend reads it (BackendImpl::memoryBudget). What the process holds of it is budgetedBytes(): of the
+    // live allocations all but the staging, stream and readback memory, which is the host's as on a discrete GPU. `then`
+    // runs once, on the thread of the next reading, between the reading and its use. `heap` is the size of the heap, a
+    // part of which unused counts as little left (DeviceOptions::lowHeadroomBytes).
+    void memoryBudget(std::optional<uint64_t> bytes, uint64_t heap = 0);
+    uint64_t budgetedBytes() const;
+    void onMemoryBudgetRead(std::function<void()> then);
     uint64_t liveBytes() const;
     // Testing a caller's exceptional exit: the device's allocation after `allocations` more succeed throws
     // std::bad_alloc instead of answering (~0: never; the default), once.
@@ -184,6 +201,7 @@ public:
     // chunks it asked the device for and gave back.
     struct FramePool {
         uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
+        uint64_t bound = 0;  // what new frames are held to (detail::FramePoolStats)
     };
     FramePool framePool() const;
     // Texture objects of frame slots: alive now, made since the device opened, and kept ones bound again (each told
