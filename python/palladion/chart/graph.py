@@ -180,9 +180,6 @@ class Graph(PhasedChart):
             show(k, stages, shapes[k].move_to(positions[k]), self.labels[k].move_to(positions[k]))
         links.remember(self, positions, layout == "layered")
 
-    def _settle_form(self, compiler):
-        links.settle(self, compiler)
-
 
 class DiGraph(Graph):
     """Directed Graph. Edge and tip handles are keyed by (source, destination)."""

@@ -8,7 +8,7 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.chart import DiGraph, Flowchart, Graph
-from palladion.rate import linear
+from palladion.chart import links
 
 pytestmark = pytest.mark.usefixtures("release")
 AB = "A", "B"
@@ -185,15 +185,6 @@ def test_intro_and_repaint_while_moving(effect, run):
     assert ev.prop(tip.node.key, "fill_color", 10) != ev.prop(tip.node.key, "fill_color", 0)
 
 
-def test_constant_points_proof_does_not_serve_a_stale_end():
-    f = diagram("chord")
-    s = P.Scene(fps=10)
-    s.add(f, P.Dot(f.edges[AB].live.get_end()))
-    s.timeline = f.vertices["B"].animate.shift(P.UP)
-    with pytest.raises(NotImplementedError, match="get_end.*constant geometry"):
-        s.to_wire()
-
-
 def test_explicit_link_and_tip_edits_stay_the_authors(run):
     f = diagram("right")
     link, tip = f.edges[AB], f.tips[AB]
@@ -201,48 +192,6 @@ def test_explicit_link_and_tip_edits_stay_the_authors(run):
     ev = run(f, tip.animate.shift(P.UP))
     np.testing.assert_allclose(ev.points(link.node.key, 10), link.points, atol=1e-6)
     np.testing.assert_allclose(ev.points(tip.node.key, 10), tip.points + P.UP, atol=1e-6)
-
-
-@pytest.mark.parametrize("how", [P.Transform, P.FadeTransform, P.ReplacementTransform])
-@pytest.mark.parametrize("kind", ["chord", "down"])
-def test_moving_a_vertex_through_a_handover(how, kind, run):
-    f = diagram(kind)
-    b = f.vertices["B"]
-    other = b.copy().shift(2*P.UP)
-    other.node.key = "new"
-    ev = run(f, how(b, other, key="move"))
-    for frame in (0, 5, 10):
-        key = "move.morph" if how != P.FadeTransform else b.node.key
-        if frame == 10 and how != P.Transform:
-            key = "new"
-        attached(ev, f, frame, {b: key})
-
-
-@pytest.mark.parametrize("kind", ["chord", "down"])
-def test_replacing_chart_with_moved_copy(kind, run):
-    f = diagram(kind)
-    g = f.copy()
-    pair(g, "B").shift(2*P.UP + 4*P.LEFT if kind == "chord" else 3*P.UP)
-    members = [m for m in f.get_family() if m.node is not None and m.get_num_points()]
-    for i, m in enumerate(g.get_family()):
-        if m.node is not None:
-            m.node.key = f"g.{i}"
-    ev = run(f, P.ReplacementTransform(f, g, key="move", rate_func=linear))
-    for frame in (0, 5, 9):
-        attached(ev, f, frame, {m: f"move.morph.{i}" for i, m in enumerate(members)})
-    attached(ev, g, 10)
-
-
-@pytest.mark.parametrize("how", [P.ReplacementTransform, P.FadeTransform])
-def test_body_and_label_replaced_as_one(how, run):
-    f = diagram("down")
-    group = pair(f, "B")
-    g = group.copy().shift(P.RIGHT)
-    g[0].node.key = "new"
-    ev = run(f, P.Wait(.2), how(group, g, key="move"), P.Wait(.3))
-    moving = "move.morph.0" if how == P.ReplacementTransform else f.vertices["B"].node.key
-    for frame, key in ((0, f.vertices["B"].node.key), (2, moving), (7, moving), (12, "new")):
-        attached(ev, f, frame, {f.vertices["B"]: key})
 
 
 def test_morph_samples_live_shaft_at_start(run):
@@ -286,8 +235,47 @@ def test_dashes_are_cut_from_the_live_shaft(run):
         attached(ev, f, frame)
 
 
+@pytest.mark.parametrize("kind", ["undirected", "chord", "down"])
+@pytest.mark.parametrize("group", ["body", "shaft", "tip", "lag"])
+@pytest.mark.parametrize("verb", ["shift", "scale", "rotate", "stretch"])
+def test_placement_matrix(kind, group, verb, run):
+    f = diagram(kind)
+    b = f.vertices["B"]
+    b.stretch(1.6, 0).flip().rotate(.32)
+    tips = [f.tips[AB]] if f.tips else []
+    marks = {"body": [], "shaft": [f.edges[AB]], "tip": tips, "lag": [f.edges[AB], *tips]}
+    target = P.VGroup(b, *marks[group])
+    args = {"shift": (P.UP,), "scale": (1.4,), "rotate": (.6,), "stretch": (1.45, 1)}
+    motion = getattr(target.animate(lag_ratio=.3 if group == "lag" else 0), verb)(*args[verb])
+    ev = run(f, P.Wait(.1), motion)
+    for frame in (0, 3, 6, 9, 11):
+        attached(ev, f, frame)
+
+
+def unchanged(s, monkeypatch):
+    def wire():  # the same source line: setup the compile generates carries provenance
+        return s.to_wire()
+
+    actual = wire()
+    monkeypatch.setattr(links, "settle", lambda *args: None)
+    assert wire() == actual
+
+
+@pytest.mark.parametrize("how", [P.Transform, P.FadeTransform, P.ReplacementTransform])
+@pytest.mark.parametrize("subject", ["body", "pair", "chart", "wrapped"])
+def test_morph_keeps_authored_links(how, subject, monkeypatch):
+    f = diagram("chord")
+    h = {"body": f.vertices["B"], "pair": pair(f, "B"), "chart": f, "wrapped": P.VGroup(f)}[subject]
+    target = h.copy().shift(P.UP)
+    f.vertices["B"].shift(P.LEFT)
+    s = P.Scene(fps=10)
+    s.add(f)
+    s.timeline = P.Sequential(how(h, target), P.Wait(.1))
+    unchanged(s, monkeypatch)
+
+
 @pytest.mark.parametrize("morph", [False, True])
-def test_an_unrelated_outline_is_not_clipped_as_a_circle(morph):
+def test_an_unrelated_outline_keeps_authored_links(morph, monkeypatch):
     f = diagram("chord")
     b = f.vertices["B"]
     s = P.Scene(fps=10)
@@ -296,5 +284,75 @@ def test_an_unrelated_outline_is_not_clipped_as_a_circle(morph):
         s.timeline = P.Transform(b, P.Triangle())
     else:
         b.set_points_as_corners([P.LEFT, P.UP, P.RIGHT, P.LEFT])
-    with pytest.raises(NotImplementedError, match=r"vertex 'B'.*outline.*shift"):
-        s.to_wire()
+    unchanged(s, monkeypatch)
+
+
+@pytest.mark.parametrize("scale", [False, True])
+def test_shared_motion_then_body_transform_builds(scale, run):
+    f = diagram("chord")
+    b = f.vertices["B"]
+    run(f, f.animate.scale(1.2) if scale else P.Rotate(f, .5), P.Transform(b, b.copy().shift(P.RIGHT)))
+
+
+@pytest.mark.parametrize("highlight", [False, True])
+def test_layout_measures_the_authored_route(highlight, run):
+    f = diagram("down")
+    b = f.vertices["B"]
+    ev = run(P.Flex(P.Dot(), f), P.Indicate(b) if highlight else b.animate.shift(P.RIGHT))
+    for frame in (0, 5, 10):
+        assert ev.node(f.edges[AB].node.key, frame)["geometry"]["kind"] == "PathResource"
+
+
+@pytest.mark.parametrize("tip", [False, True])
+def test_detached_mark_can_rejoin(tip, tmp_path, pld_ir):
+    f = diagram("down")
+    mark = (f.tips if tip else f.edges)[AB]
+    f.remove(mark)
+    s = P.Scene(fps=10)
+    s.add(f)
+    s.timeline = P.Sequential(f.vertices["B"].animate.shift(P.UP), P.Wait(.1))
+    assert s.to_wire() == s.to_wire()
+    f.add(mark)
+    assert s.to_wire() == s.to_wire()
+    attached(_run(s, tmp_path, pld_ir), f, 5)
+
+
+@pytest.mark.parametrize("group", [False, True])
+def test_marks_do_not_need_the_chart_in_the_tree(group, tmp_path, pld_ir):
+    f = diagram("chord")
+    s = P.Scene(fps=10)
+    s.add(*([P.VGroup(*f)] if group else f))
+    s.play(f.vertices["B"].animate.shift(P.UP))
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    for frame in (0, 3, 7, 10):
+        attached(ev, f, frame)
+
+
+@pytest.mark.parametrize("kind", ["down", "chord"])
+def test_plain_reads_at_the_cut(kind, tmp_path, pld_ir):
+    f = diagram(kind)
+    b, link = f.vertices["B"], f.edges[AB]
+    b.shift(P.RIGHT)
+    dot = P.Dot(key="dot")
+    s = P.Scene(fps=10)
+    s.add(f, dot)
+    marks = link, f.tips[AB]
+
+    def snapshot():
+        return [(h.points, h.get_start(), h.get_end(), h.get_center()) for h in marks]
+
+    before = snapshot()
+    s.play(dot.animate.move_to(link.get_end()))
+    s.play(b.animate.shift(P.UP))
+    after = snapshot()
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    np.testing.assert_allclose(ev.points("dot", 10)[::4].mean(0), ev.points(link.node.key, 10)[-1], atol=1e-6)
+    for frame, answers in [(0, before), (20, after)]:
+        for h, (points, start, end, center) in zip(marks, answers):
+            drawn = ev.points(h.node.key, frame)
+            np.testing.assert_allclose(points, drawn, atol=1e-6)
+            np.testing.assert_allclose([start, end], drawn[[0, -1]], atol=1e-6)
+            anchors = drawn.reshape(-1, 4, 3)[:, [0, -1]].reshape(-1, 3)
+            np.testing.assert_allclose(center, (anchors.min(0) + anchors.max(0))/2, atol=1e-6)

@@ -197,9 +197,16 @@ def _there(handle, name: str, depth: int):
     edit of the handle's own members (a number's `set_value` placing its new parts) reads
     the handle itself (`answer`'s `inside_edit`)."""
     state = HOOK[0]
-    if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
+    if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return None
-    return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
+    recipe = handle.__dict__.get("_derived_path")
+    if state is None and recipe is None:
+        return None
+    inside = _internal(sys._getframe(depth).f_code.co_filename)
+    pose = state.answer(handle, name, inside_edit=inside) if state is not None else None
+    if recipe is not None and (name in READS or name in PROPERTIES or name == "points"):
+        return recipe.answer(handle, pose, name, state, inside)
+    return pose
 
 
 def deepcopy_at_line(handle, memo):
