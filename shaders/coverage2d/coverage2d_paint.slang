@@ -93,33 +93,30 @@ struct List {
     }
     uint4 mean(int64_t t, uint64_t extent) {
         const int64_t a = t - int64_t(extent >> 1), b = a + int64_t(extent);
+        const bool pad = spread == SPREAD_PAD;
+        if (!pad && (extent >> 34) != 0ul) return w[LIST_MEAN / 4u];
+        // One stretch, or the last of a's period and the first of b's.
+        const int64_t p0 = pad ? 0l : a >> 30, p1 = pad ? 0l : b >> 30;
+        const uint lo = pad ? uint(clamp(a, 0l, kPeriod)) : uint(a & (kPeriod - 1l));
+        const uint hi = pad ? uint(clamp(b, 0l, kPeriod)) : uint(b & (kPeriod - 1l));
         uint64_t s[4] = { 0ul, 0ul, 0ul, 0ul };
+        const uint shift = (extent >> 36) != 0ul ? 8u : 0u;
+        const uint64_t inner = uint64_t(hi - lo);
+        const uint stretches = p0 != p1 ? 2u : pad && (inner >> shift) == 0ul ? 0u : 1u;
+        [loop] for (uint i = 0u; i < stretches; ++i)
+            add(s, i == 0u ? p0 : p1, i == 0u ? lo : 0u, i + 1u == stretches ? hi : uint(kPeriod));
         uint4 r;
-        if (spread == SPREAD_PAD) {
-            const int64_t lo = clamp(a, 0l, kPeriod), hi = clamp(b, 0l, kPeriod);
-            const uint shift = (extent >> 36) != 0ul ? 8u : 0u;
-            const uint64_t before = uint64_t(max(min(b, 0l) - a, 0l)) >> shift, after = uint64_t(max(b - max(a, kPeriod), 0l)) >> shift;
-            const uint64_t inner = uint64_t(hi - lo), in_ = inner >> shift, all_ = before + in_ + after;
-            uint4 c = uint4(0u);
-            if (in_ != 0ul) {
-                add(s, uint(lo), uint(hi));
-                [ForceUnroll] for (uint k = 0u; k < 4u; ++k) c[k] = uint((s[k] + inner) / (2ul * inner));
-            }
-            const uint4 first = color(0u), last = color(n - 1u);
-            [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-                r[k] = uint((uint64_t(first[k]) * before + uint64_t(c[k]) * in_ + uint64_t(last[k]) * after + (all_ >> 1)) / all_);
-            return r;
+        const uint64_t over_ = pad ? max(inner, 1ul) : extent;
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            if (p0 != p1) s[k] += uint64_t(p1 - p0 - 1l) * whole(n - 1u, k);
+            r[k] = uint((s[k] + over_) / (2ul * over_));
         }
-        if ((extent >> 34) != 0ul) return w[LIST_MEAN / 4u];
-        const int64_t p0 = a >> 30, p1 = b >> 30;
-        const uint f0 = uint(a & (kPeriod - 1l)), f1 = uint(b & (kPeriod - 1l));
-        if (p0 == p1) add(s, p0, f0, f1);
-        else {
-            add(s, p0, f0, uint(kPeriod));
-            add(s, p1, 0u, f1);
-            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) s[k] += uint64_t(p1 - p0 - 1l) * whole(n - 1u, k);
-        }
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) r[k] = uint((s[k] + extent) / (2ul * extent));
+        if (!pad) return r;
+        const uint64_t before = uint64_t(max(min(b, 0l) - a, 0l)) >> shift, after = uint64_t(max(b - max(a, kPeriod), 0l)) >> shift;
+        const uint64_t in_ = inner >> shift, all_ = before + in_ + after;
+        const uint4 first = color(0u), last = color(n - 1u);
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+            r[k] = uint((uint64_t(first[k]) * before + uint64_t(r[k]) * in_ + uint64_t(last[k]) * after + (all_ >> 1)) / all_);
         return r;
     }
 };
@@ -148,16 +145,27 @@ struct Place {
         const int64_t limit = word64(pair(PLACE_LIMIT));
         return !(((flags & PLACE_BELOW) != 0u && t > limit) || ((flags & PLACE_ABOVE) != 0u && t < limit));
     }
-    uint64_t across(int64_t2 p, int64_t2 d, int64_t t) {
-        int64_t a, b;
-        const bool has = coordinate(true, p + d, a), had = coordinate(true, p - d, b);
-        const int64_t r = has && had ? a - b : has ? 2l * (a - t) : had ? 2l * (t - b) : 0l;
-        return uint64_t(r < 0l ? -r : r);
-    }
     uint64_t extent(int64_t2 p, int64_t t) {
         const int64_t e = word64(pair(PLACE_EXTENT));
         if (e != 0l) return uint64_t(e);
-        uint64_t dx = across(p, int64_t2(1l, 0l), t), dy = across(p, int64_t2(0l, 1l), t);
+        // From the pixel's right and left, then its lower and upper half.
+        uint64_t dx = 0ul, dy = 0ul;
+        int64_t a = 0l;
+        bool has = false;
+        [loop] for (uint i = 0u; i < 4u; ++i) {
+            const int64_t d = (i & 1u) == 0u ? 1l : -1l;
+            int64_t b;
+            const bool had = coordinate(true, p + (i < 2u ? int64_t2(d, 0l) : int64_t2(0l, d)), b);
+            if ((i & 1u) == 0u) {
+                a = b;
+                has = had;
+                continue;
+            }
+            const int64_t r = has && had ? a - b : has ? 2l * (a - t) : had ? 2l * (t - b) : 0l;
+            const uint64_t size = uint64_t(r < 0l ? -r : r);
+            if (i < 2u) dx = size;
+            else dy = size;
+        }
         const uint64_t most = max(dx, dy);
         const uint high = uint(most >> 31);  // t changes by less than 2^43 over a pixel
         const uint shift = high == 0u ? 0u : firstbithigh(high) + 1u;
@@ -207,31 +215,35 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_SCALE) return mulFixed4(d, s.w);
     if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
     const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
-    uint4 r;
-    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-        const uint cs = s[k], cb = d[k], in_ = min(cb, ab), own = min(cs, as_);
-        const uint a = mulFixed(cs, ab), b = mulFixed(cb, as_);
+    uint4 r = uint4(0u);
+    // Neither loop nor switch is unrolled, here and where fragments are blended: each copy costs the driver a second.
+    [loop] for (uint k = 0u; k < 3u; ++k) {
+        const uint cs = k == 0u ? s.x : k == 1u ? s.y : s.z, cb = k == 0u ? d.x : k == 1u ? d.y : d.z;
+        const uint in_ = min(cb, ab), own = min(cs, as_), a = mulFixed(cs, ab), b = mulFixed(cb, as_);
         uint t = 0u;
-        switch (mode) {
-            case BLEND_SCREEN: t = a + b - min(mulFixed(cs, cb), b); break;
-            case BLEND_MULTIPLY: t = mulFixed(cs, cb); break;
-            case BLEND_DARKEN: t = min(a, b); break;
-            case BLEND_LIGHTEN: t = max(a, b); break;
-            case BLEND_OVERLAY: t = 2u * in_ <= ab ? 2u * mulFixed(own, in_) : both - min(2u * mulFixed(ab - in_, as_ - own), both); break;
-            default: {
-                if (ab == 0u) break;
-                const uint x = ab == kOne ? in_ : uint(((uint64_t(in_) << 24) + uint64_t(ab / 2u)) / uint64_t(ab));
-                const uint ax = mulFixed(as_, x);
-                if (2u * own <= as_) t = ax - min(mulFixed(as_ - 2u * own, mulFixed(x, kOne - x)), ax);
-                else {
-                    const uint xx = mulFixed(x, x);
-                    const uint up = x <= kOne / 4u ? 16u * mulFixed(x, xx) + 4u * x - min(12u * xx, 4u * x) : isqrt(uint64_t(x) << 24);
-                    t = ax + mulFixed(2u * own - as_, up - min(up, x));
-                }
-                t = mulFixed(t, ab);
+        if (mode == BLEND_SCREEN) t = a + b - min(mulFixed(cs, cb), b);
+        else if (mode == BLEND_MULTIPLY) t = mulFixed(cs, cb);
+        else if (mode == BLEND_DARKEN) t = min(a, b);
+        else if (mode == BLEND_LIGHTEN) t = max(a, b);
+        else if (mode == BLEND_OVERLAY) {
+            const bool dark = 2u * in_ <= ab;
+            const uint x = 2u * mulFixed(dark ? own : ab - in_, dark ? in_ : as_ - own);
+            t = dark ? x : both - min(x, both);
+        } else if (ab != 0u) {
+            const uint x = ab == kOne ? in_ : uint(((uint64_t(in_) << 24) + uint64_t(ab / 2u)) / uint64_t(ab));
+            const uint ax = mulFixed(as_, x);
+            if (2u * own <= as_) t = ax - min(mulFixed(as_ - 2u * own, mulFixed(x, kOne - x)), ax);
+            else {
+                const uint xx = mulFixed(x, x);
+                const uint up = x <= kOne / 4u ? 16u * mulFixed(x, xx) + 4u * x - min(12u * xx, 4u * x) : isqrt(uint64_t(x) << 24);
+                t = ax + mulFixed(2u * own - as_, up - min(up, x));
             }
+            t = mulFixed(t, ab);
         }
-        r[k] = min(t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_), kOne);
+        t = min(t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_), kOne);
+        if (k == 0u) r.x = t;
+        else if (k == 1u) r.y = t;
+        else r.z = t;
     }
     r.w = as_ + mulFixed(kOne - as_, ab);
     return r;
@@ -314,10 +326,28 @@ struct Fragments {
         [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
             if (any2(mask[f])) taken |= 1u << f;
         const uint before = taken;
+#if PAINTS
+        uint4 all_[kFragments];
+        [loop] for (uint i = 0u; i < kFragments; ++i) {
+            uint4 below = uint4(0u);
+            bool met = false;
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+                if (f == i) {
+                    below = color[f];
+                    met = any2(mask[f] & m);
+                }
+            if (met) below = blend(d.mode, below, d.color);
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) if (f == i) all_[f] = below;
+        }
+#endif
         [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
             const uint2 inside = mask[f] & m, outside = mask[f] & ~m;
             if (((before >> f) & 1u) == 0u || !any2(inside)) continue;
+#if PAINTS
+            const uint4 blended = all_[f];
+#else
             const uint4 blended = blend(d.mode, color[f], d.color);
+#endif
             if (!any2(outside)) {
                 color[f] = blended;
                 continue;
@@ -344,6 +374,9 @@ struct Fragments {
         else translucent(m, d);
     }
 
+#if PAINTS
+    [mutating] void applyAll(Drawn d) { apply(uint2(0xFFFFFFFFu, 0xFFFFFFFFu), d); }
+#else
     // Every sample.
     [mutating] void applyAll(Drawn d) {
         if (d.replaces()) {
@@ -354,6 +387,7 @@ struct Fragments {
         }
         [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) color[f] = blend(d.mode, color[f], d.color);
     }
+#endif
 
     uint4 mean() {
         uint4 sum = uint4(0u, 0u, 0u, 0u);

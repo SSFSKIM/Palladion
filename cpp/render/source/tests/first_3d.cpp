@@ -163,6 +163,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   // Every view stored and read back, whatever a frame of one step could do without it.
   if (arm.ends_with("stored"))
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
+  if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
   loop::EngineJob job = source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;

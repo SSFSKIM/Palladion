@@ -18,12 +18,8 @@ struct End {
     bool luminance;  // how a mask is read
 };
 End endOf(uint entry) {
-    const uint4 e = ((uint4*)(g.paints + (g.ends & 0x7FFFFFFFu)))[entry & 0x0FFFFFFFu];
+    const uint4 e = ((uint4*)(g.paints + g.ends))[entry & 0x0FFFFFFFu];
     return End(e.x, asfloat(e.y), e.z & 15u, (e.z >> 4) == 2u);
-}
-void storeLevels(uint tile, uint q, uint2 p, uint4 y5, uint entity, bool opaque) {
-    store<false>(tile, q, p, y5, entity, opaque);
-    if ((g.ends >> 31) != 0u) storeId(p, entity);
 }
 uint luminanceOf(uint4 c) { return mulFixed(c.x, 13933u << 8) + mulFixed(c.y, 46871u << 8) + mulFixed(c.z, 4732u << 8); }
 uint readMask(uint4 c, bool luminance) { return luminance ? luminanceOf(c) : c.w; }
@@ -114,7 +110,7 @@ void levelsTile<let N : uint>(uint3 group, uint q) {
             }
             if (any(c != 0u)) top.color = blend(mode, top.color, c);
         }
-        if (inside(p)) storeLevels(tile, q, p, packY5(top.color, top.at.keep), top.at.entity, opaqueTile(w.record));
+        if (inside(p)) store<true>(tile, q, p, packY5(top.color, top.at.keep), top.at.entity, opaqueTile(w.record));
     }
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);
@@ -220,7 +216,7 @@ void levelsComplexTile<let N : uint>(uint3 group, uint lane) {
                 top.f.apply(m[k % 6u], d[k % 6u]);
             }
         }
-        if (inside(p)) storeLevels(tile, q, p, packY5(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
+        if (inside(p)) store<true>(tile, q, p, packY5(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

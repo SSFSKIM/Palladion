@@ -434,8 +434,12 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       buf ^= 1u;
     }
     if (complex) {
+#if PAINTS
+      if (mask || cov!=0u) fr.apply(mask ? M : uint2(0xffffffffu,0xffffffffu),one);
+#else
       if (mask) fr.apply(M,one);
       else if (cov!=0u) fr.applyAll(one);
+#endif
     } else if (cov!=0u) sc=blend(one.mode,sc,scaled(one.color,cov));
     if ((bits&1u)!=0u) {
       entity=gDraws[db+15u];
