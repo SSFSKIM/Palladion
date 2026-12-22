@@ -256,7 +256,7 @@ ruler = P.NumberLine(view, within=P.Area(-6, -1, 6, 1), include_numbers=True)
 dots = [P.Dot(ruler.n2p(v), color="#ffbe68") for v in (0, .25, .316, .352, .364)]
 scene.add(ruler, *dots)
 scene.wait(.5)
-scene.play(view.to((.24, .38), run_time=1.5))
+scene.play(view.to((.24, .38)))
 scene.wait(1)
 scene.play(view.to(0))  # back to the first stop
 P.run(scene)

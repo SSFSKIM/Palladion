@@ -47,8 +47,8 @@ class Placed:
 
 
 def _world(h) -> tuple[float, np.ndarray] | None:
-    """The size a unit of `h`'s own coordinates is drawn at and where its origin is; None where either follows
-    a value, or it is stretched."""
+    """How long a unit along `h`'s own first axis is drawn, and where its origin is; None where either
+    follows a value or it is drawn at no size."""
     node = h.node
     if any(is_expr(v) for name in ("translation", "scale", "angle", "rotation") for v in _each(node.base(name))):
         return None
@@ -121,6 +121,8 @@ def _smaller(copy, area, misfit) -> list:
 def _whole(then, now) -> tuple[float, np.ndarray] | None:
     """The one scale and move that take every part from where it was to where it is; None where none does."""
     both = [(p, q) for p, q in zip(then, now) if p is not None and q is not None]
+    if not both:
+        return 1., np.zeros(2)
     p, q = (np.concatenate([np.min([x[i][:2] for x in both], axis=0), np.max([x[i][2:] for x in both], axis=0)]) for i in (0, 1))
     size, new = p[2:] - p[:2], q[2:] - q[:2]
     wide = int(size[1] > size[0])
@@ -167,7 +169,7 @@ def record(view, area, align, breaks) -> None:
             L, about = op[1], op[2]
             at = [add(about[i], L[i, i] * add(at[i], -about[i])) for i in range(3)]
             size = size * X.lift(L[0, 0])
-    f = now.size / size
+    f = X.where(X.eq(size, 0.), 1., now.size / X.where(X.eq(size, 0.), 1., size))  # as `rescale_to_fit` has it
     L = np.diag(np.array([f, f, f], dtype=object))
     for m in view._carriers():
         m._affine_own(*m._affine_in(lambda points: points, L, at))
