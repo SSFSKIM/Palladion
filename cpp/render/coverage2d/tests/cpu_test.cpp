@@ -375,7 +375,7 @@ TEST(CoverageCpu, ReuseCopiesOnlyWhatStayedAndChangesNothing) {
         if (edit.all) EXPECT_EQ(step.reused(), busy(step));
         else EXPECT_LT(step.reused(), busy(step));
         const auto n = step.bytes();
-        EXPECT_EQ(reuse->bytes(), n.index + n.words + n.paint);
+        EXPECT_EQ(reuse->bytes(), sizeof(CpuStep) + n.index + n.words + n.paint);
       }
     }
 }
@@ -607,7 +607,7 @@ TEST(CoverageCpu, ResourceOnceAcrossConcurrentSizingAndExactCopy) {
   EXPECT_EQ(std::memcmp(w.data(), v.words.data(), w.size()), 0);
   EXPECT_EQ(std::memcmp(p.data(), step->paints().data(), p.size()), 0);
   EXPECT_THROW(step->copy_to(i, {}, p), std::invalid_argument);
-  EXPECT_GE(frame.retained_bytes(), sizes.index + sizes.words + sizes.paint);
+  EXPECT_GE(frame.retained_bytes(), sizeof(CpuFrame) + sizeof(CpuStep) + sizes.index + sizes.words + sizes.paint);
 }
 }  // namespace
 }  // namespace palladion::render::coverage2d

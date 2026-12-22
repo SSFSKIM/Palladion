@@ -1237,7 +1237,7 @@ CpuExecutor::~CpuExecutor() = default;
 namespace {
 size_t retained(const CpuStep& s) {
   const auto b = s.bytes();
-  return b.index + b.words + b.paint;
+  return sizeof(CpuStep) + b.index + b.words + b.paint;
 }
 }  // namespace
 

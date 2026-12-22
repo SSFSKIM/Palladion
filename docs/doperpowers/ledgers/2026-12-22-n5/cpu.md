@@ -272,10 +272,13 @@ everything moves.
 
 * `pld-n5-reuse` over the four videos, 4,479 changed frames: every frame with reuse is the bytes of
   the frame drawn in full. This holds as shipped and in `Check`, at 1080p and 4K, and at 1080p with
-  the held step dropped before every fifth frame. Tiles were copied in every run. The 18 example
-  scenes pass in `Check` at 1080p (3,226 changed frames). The job is `n5-reuse`.
+  the held step dropped before every fifth frame, which then copies nothing (one worker). Tiles were
+  copied in every run. The 18 example scenes pass in `Check` at 1080p (3,226 changed frames). The job
+  is `n5-reuse`.
 * Unit tests alter one frame in eleven ways (recoloured, inserted, removed, reordered, faded to zero
   and back, moved by 1/256 unit, another fill rule, mirrored, newly opaque and back) and compare with
   F. They also cover forgetting, other extents and tolerances, frames that finish out of order, and
   shutter steps. With the key comparison, the draw indices, the order of finishing or the
   recomputation taken out, one or more of them fail.
+* ThreadSanitizer reports nothing on the unit tests (three runs) or on three of the videos with eight
+  workers. An independent review found no way for a copied tile to differ. Not run: ARM, the L4.

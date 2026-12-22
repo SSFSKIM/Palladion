@@ -51,8 +51,8 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 blobs = "ci/blobs/n5-pairs.json"
 run = '''set -eu
-for mode in copy evict check; do
-  build/release/bin/pld-n5-reuse $mode 1080 8 "$PALLADION_GATE_BLOBS"/*.pldn
+for run in "copy 1080 8" "evict 1080 1" "check 1080 8"; do
+  build/release/bin/pld-n5-reuse $run "$PALLADION_GATE_BLOBS"/*.pldn
 done'''
 timeout = 30
 

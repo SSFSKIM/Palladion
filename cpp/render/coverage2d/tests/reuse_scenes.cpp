@@ -2,7 +2,8 @@
 // in order by WORKERS threads as the loop's CPU stage does. Each frame is
 // also drawn in full, and the two must be the same bytes. Modes:
 //   copy   reuse as shipped, against drawing without keys; CPU time of both
-//   evict  the kept step is dropped before every fifth frame
+//   evict  the kept step is dropped before every fifth frame, which then
+//          copies nothing (certain only with one worker)
 //   check  every reused tile is drawn as well and compared
 // The time is a thread's own CPU time, for direction and not as a result.
 #include <atomic>
@@ -66,7 +67,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
         for (size_t i; (i = next++) < changed.size();) {
           const auto f = worker.describe(changed[i], 1, own);
           require(f && !own.has_errors(), "cannot describe a frame");
-          if (mode == "evict" && i % 5 == 0) reuse->clear();
+          const bool evict = mode == "evict" && i % 5 == 0;
           CpuFrame with(f, w, h, resources, .05f, Keys::Write, reuse);
           CpuFrame without(f, w, h, resources, .05f, mode == "copy" ? Keys::Skip : Keys::Write);
           const auto time = [&](CpuFrame& frame, CpuExecutor& by) {
@@ -74,13 +75,15 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
             frame.sizes(0, by);
             return cpu_ns() - start;
           };
-          if (i % 2) sum.with += time(with, a), sum.without += time(without, b);
+          if (evict) reuse->clear();
+          if (evict || i % 2) sum.with += time(with, a), sum.without += time(without, b);
           else sum.without += time(without, b), sum.with += time(with, a);
           const auto &x = with.prepared(0), &y = without.prepared(0);
           require(std::ranges::equal(x.view().words, y.view().words), "reuse changed the records");
           require(std::ranges::equal(x.view().index, y.view().index, [&](const Index& p, const Index& q) {
             return p.offset == q.offset && p.length == q.length && (!y.keyed() || p.key == q.key);
           }), "reuse changed the directory");
+          require(!evict || workers > 1 || x.reused() == 0, "a dropped step was used");
           const auto n = x.bytes();
           const uint64_t bytes = n.index + n.words + n.paint;
           sum.bytes += bytes, sum.most = std::max(sum.most, bytes), sum.copied += x.reused();
