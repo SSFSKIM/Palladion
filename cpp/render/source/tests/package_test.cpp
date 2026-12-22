@@ -37,6 +37,7 @@ class PackageTest : public ::testing::Test {
     view3d::register_view3d(r);
     regions::register_composite(r);
     overlay2d::register_overlay2d(r);
+    regions::register_composite_views(r);
     loop::register_output_kinds(r);
     registry = r.freeze();
     auto input = graph::builtin_preset("preview", *registry).value();

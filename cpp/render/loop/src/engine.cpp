@@ -2,6 +2,7 @@
 #include "palladion/render/loop/engine.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -290,12 +291,63 @@ void postAfterRecorded(Track& t, In& in, gpu::Serial serial, Event e) {
 }
 }  // namespace
 
+namespace {
+// How many shutter steps' views a member of a group holds at once: "<id>.views<N>" says it, any other holds one.
+std::uint32_t viewsOf(std::string_view member) {
+  constexpr std::string_view mark = ".views";
+  const auto at = member.rfind(mark);
+  std::uint32_t n = 0;
+  if (at == member.npos) return 1;
+  const char* end = member.data() + member.size();
+  const auto [to, error] = std::from_chars(member.data() + at + mark.size(), end, n);
+  return error == std::errc{} && to == end && n ? n : 1;
+}
+
+bool severalSteps(const graph::InstanceContext& c) {
+  const auto* s = c.preset ? c.preset->table.settings.get() : nullptr;
+  return s && s->shutter_steps > 1;
+}
+}  // namespace
+
+// An attempt's picks, the same in each of its rounds. Of members that differ in how many steps' views they hold at once,
+// the one with the most up to `limit`; of any others, and at one step, the first registered.
+class Engine::ViewsChooser final : public graph::Chooser {
+ public:
+  explicit ViewsChooser(bool steps) : steps_(steps) {}
+  std::uint32_t choose(std::string_view, std::string_view, std::span<const std::string> members) override {
+    if (!steps_) return 0;
+    std::uint32_t pick = 0, views = 0;
+    for (std::uint32_t m = 0; m < members.size(); ++m) {
+      const std::uint32_t v = viewsOf(members[m]);
+      offered_.insert(v);
+      // One above the limit only where none is at or below it, and then the lowest.
+      if (!views || (views > limit ? v < views : v <= limit && v > views)) pick = m, views = v;
+    }
+    picked = std::max(picked, views);
+    return pick;
+  }
+  void restart(std::uint32_t to) { limit = to, picked = 1; }
+  // The most views a member has below the ones picked, 0 for none.
+  std::uint32_t fewer() const {
+    const auto at = offered_.lower_bound(picked);
+    return at == offered_.begin() ? 0 : *std::prev(at);
+  }
+
+  static constexpr std::uint32_t kMost = ~0u;
+  std::uint32_t limit = kMost, picked = 1;
+
+ private:
+  const bool steps_;
+  std::set<std::uint32_t> offered_;
+};
+
 struct Engine::AttRt {
   JobId job = 0;
   std::uint32_t stream = 0, pos = 0;
   std::shared_ptr<const Described> described;  // its frame context, held from the attempt's start (S11)
   graph::InstanceContext ctx;
   std::unique_ptr<Resolver> resolver;
+  std::unique_ptr<ViewsChooser> chooser;
   // Only while replacing a failed producer after a pass-open refusal. The old handles are dropped before
   // asking the derived budget again; an allocation Wait keeps the request and the now-empty binding sites.
   struct Replacement {
@@ -323,10 +375,20 @@ struct Engine::JobRt {
   struct Picks {
     std::map<Key, bool> keep;
     bool all = false;  // publish everything that fits the store, whatever was chosen
+    std::uint32_t views = 0;  // of its last instance (Views::views)
     std::vector<Key> wants;
   };
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
   KeptAsks keptAsks;  // under eM_
+  // Under eM_, by the plan's hash: how many steps' views the composite holds at once in this shape of frame. It only
+  // ever goes down.
+  struct Views {
+    std::uint32_t views = 0;
+    std::uint64_t need = 0;  // what a frame made with them takes
+    bool timed = false;      // judged with the frame's measured time
+    bool leave = false;      // memory was refused for good at them: the next instance needs less
+  };
+  std::map<std::uint64_t, Views> views;
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
@@ -840,6 +902,102 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   return whole <= room;
 }
 
+bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const {
+  // From room to submit: how far ahead of the frame the GPU runs others must be ready, until the record measures it.
+  constexpr std::uint64_t kAheadNs = 10'000'000;
+  std::lock_guard cl(coreM_);
+  std::lock_guard l(eM_);
+  const Config& c = core_.config();
+  const JobSpec& spec = jobs_.at(job)->job.spec;
+  std::uint64_t room = c.frameLimit;
+  if (spec.cls == Class::Master) room -= c.reserveForm == ReserveForm::Standing ? std::min(room, c.reserveBytes) : 0;
+  else if (c.reserveForm != ReserveForm::None && c.reserveBytes) room = std::min(room, c.reserveBytes);
+  std::uint64_t most = 0;  // of its frames at once
+  for (const StreamSpec& s : spec.streams) most += std::min(s.positions, spec.window);
+  // One runs, the others are ready behind it. Until its time is known, one ready frame is taken to be enough.
+  const std::uint64_t n = std::min(most, 1 + (gpuNs ? (kAheadNs + gpuNs - 1) / gpuNs : 1));
+  return !n || need <= room / n;
+}
+
+graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
+                                          std::uint64_t estimate) {
+  if (!severalSteps(ctx)) return graph::instantiate(ctx);
+  ViewsChooser* chooser = nullptr;
+  Resolver* resolver = nullptr;
+  JobRt::Views at;  // the shape's, or the last member tried that needs less than the ones before it
+  std::uint64_t shape = 0;
+  {
+    std::lock_guard l(estM_);
+    shape = planHash(desc.plan);
+  }
+  {
+    std::lock_guard l(eM_);
+    const AttRt& a = *atts_.at(e.att);
+    chooser = a.chooser.get();
+    resolver = a.resolver.get();
+    const auto& views = jobs_.at(e.job)->views;
+    if (const auto it = views.find(shape); it != views.end()) at = it->second;
+  }
+  const auto make = [&](std::uint32_t limit) {
+    chooser->restart(limit);
+    resolver->restart(e.req);
+    return graph::instantiate(ctx);
+  };
+  if (e.lastAsk) {
+    graph::Instantiated made = make(1);
+    std::lock_guard l(eM_);
+    JobRt& j = *jobs_.at(e.job);
+    std::uint32_t& used = j.picks[{e.stream, e.pos}].views;
+    if (const auto it = j.views.find(shape); it != j.views.end() && used > 1 && used == it->second.views)
+      it->second.leave = true;
+    used = 1;
+    return made;
+  }
+  const bool leave = at.leave;
+  const std::uint32_t before = at.views;
+  const bool timedBefore = at.timed;
+  bool timed = false;
+  graph::Instantiated made = make(!before ? ViewsChooser::kMost : leave ? before - 1 : before);
+  // A walk that failed, or was refused a product, says nothing of what a frame needs: its answer stands.
+  while (made.instance && !resolver->walk.error) {
+    std::uint64_t need = 0, readback = 0, ns = 0;
+    timed = true;
+    for (std::uint32_t u = 0; u < made.instance->units.size(); ++u) {
+      const gpu::Reservation& r = made.instance->units[u].reservation;
+      need += dev_.frameCharge(r);
+      readback += r.readback;
+      const Estimates::Key key = estimateKey(desc.plan, *made.instance, u);
+      std::lock_guard l(estM_);
+      timed &= estimate || estimates_.seen(key);
+      ns += estimate ? estimate : estimates_.get(key);
+    }
+    if (readback) need += dev_.frameCharge({.readback = readback, .surfaces = {}});  // its finished frame's hold, until the sink has it
+    const bool first = !at.views, same = chooser->picked == before && !leave;
+    // A step down frees memory: a member that needs no less than the one being left is passed over.
+    if (first || same || need < at.need || options_.core.mutation == Mutation::ViewsByNumber) {
+      at.views = chooser->picked;
+      at.need = need;
+      if (fitsAFrame(*made.instance, e.job) &&
+          ((same && (timedBefore || !timed)) || fitsItsFrames(need, timed ? ns : 0, e.job))) break;
+    }
+    const std::uint32_t fewer = chooser->fewer();
+    if (!fewer && chooser->picked == at.views) break;
+    made = {};  // its handles go before the next walk asks
+    made = make(fewer ? fewer : at.views);  // when none fits, the one that needs the least
+    if (!fewer) break;
+  }
+  if (!made.instance || resolver->walk.error) return made;
+  at.timed = timed || timedBefore;
+  at.leave = false;
+  std::lock_guard l(eM_);
+  JobRt& j = *jobs_.at(e.job);
+  j.picks[{e.stream, e.pos}].views = chooser->picked;
+  JobRt::Views& kept = j.views[shape];
+  // Another position of this shape may have left these views meanwhile, or found that they are to be left.
+  if (!kept.views || at.views < kept.views || (at.views == kept.views && (!kept.leave || leave))) kept = at;
+  return made;
+}
+
 std::size_t Engine::learnedShapes() {
   std::lock_guard l(estM_);
   return estimates_.size();
@@ -1042,6 +1200,10 @@ Estimates::Key Engine::estimateKey(const std::shared_ptr<const graph::Plan>& pla
   if (!extent)
     for (const graph::PassSite& p : u.passes) extent += p.count;
   std::lock_guard l(estM_);
+  return Estimates::Key{planHash(plan), unit, extent};
+}
+
+std::uint64_t Engine::planHash(const std::shared_ptr<const graph::Plan>& plan) {
   // Memoised by address while the plan the address names is alive (a freed plan's address may name another).
   if (!planHash_.count(plan.get()))  // a new plan: the entries of plans gone are dropped (each holds its allocation)
     for (auto it = planHash_.begin(); it != planHash_.end();) it = it->second.first.expired() ? planHash_.erase(it) : std::next(it);
@@ -1052,7 +1214,7 @@ Estimates::Key Engine::estimateKey(const std::shared_ptr<const graph::Plan>& pla
     std::memcpy(&hash, &h, std::min(sizeof hash, sizeof h));
     owner = plan;
   }
-  return Estimates::Key{hash, unit, extent};
+  return hash;
 }
 
 std::uint64_t Engine::estimateOf(const Estimates::Key& k) {
@@ -2132,7 +2294,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.registry = j.job.registry;
         c.preset = j.job.preset.get();
         c.resolver = rt->resolver.get();
-        c.chooser = &chooser_;
+        rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
+        c.chooser = rt->chooser.get();
         c.capacities = capacities_.get();
         c.render_epoch = j.job.renderEpoch;
         c.frame = ds.context ? ds.context->context() : nullptr;
@@ -2228,7 +2391,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       }
       made = graph::retry(*prev, outcomes, ctx);
     } else {
-      made = graph::instantiate(ctx);
+      made = makeWithViews(e, ctx, *desc, estimate);
       // A frame that can never be admitted, because of what it keeps: made again with everything published. Not when a
       // product was refused: that answer stands, and the walk after it decides again.
       if (made.instance && resolver->chose && !resolver->walk.error && !fitsAFrame(*made.instance, e.job)) {
