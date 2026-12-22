@@ -260,3 +260,32 @@ once an eighth of the tiles or less is left.
 **Expected, not timed.** Middle fold about −3.4 ms fixed and −5.2 ms
 moving, from the rate above; about −3 ms of build through the scissor
 with the fixed camera. Time it with the same breakdown job.
+
+## Resolve only what is needed
+
+**Decision.** With N3's relaxed contract (`RecordContext::needed`, branch
+`c12/n3-needed-region` at 7358fed46) a granted view may stay unwritten
+outside the rectangle its reader declared. The shallow resolve dispatches
+that rectangle, per chunk; its origin shares `first_row`'s word. The pass
+stays declared and always dispatches, one group where a chunk needs
+nothing. The strided entry for small group limits narrows rows only.
+
+**A stale `edge` never becomes an address.** `edge` indexes the view's
+store, so a fold that read outside its declaration would follow whatever
+the memory held. The fold takes the store's record count from the
+recorded slot and treats any index past it as no edge: one unsigned
+compare in place of the test for zero. Shutter steps and view transform
+moved into one word to make room for the count.
+
+**Checked on validated software Vulkan.** Colour and IDs match the whole
+fold. The same holds in a scratch merge with 7358fed46 with every granted
+view filled first (`lifetime_fill` 1 and 2); a resolve one group too
+narrow fails there. A fixture that leaves indices one past the store,
+2^31 − 1 and 2^32 − 1 on every even pixel matches the clean picture, and
+fails without the compare. #636's poisoned exterior no longer reaches
+outside the grant, since the resolve that wrote it does not go there; its
+one-column undercoverage case still does.
+
+**Expected, not timed.** 0.16 ns a pixel left out, from the floor of a
+view without draws: about 5.7 ms of the fixed-camera W-3d frame at 4K and
+eight steps, 1.4 ms moving. Nothing at one step, where no view is granted.
