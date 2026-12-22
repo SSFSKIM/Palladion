@@ -283,6 +283,21 @@ struct Worker::State {
   std::size_t hops_planned = 0;
   WorkerCounts counts;
   detail::Memos memos;
+  /// The geometry memo's gate, by geometry slot (D7). A node whose step missed the memo kMissRun times running is run
+  /// past it for a stretch of its runs: no key, no lookup, no entry, so no narrowing or cut memo for its paths either
+  /// (their keys start from the geometry key). A probe at the stretch's end that misses again doubles the stretch, up
+  /// to kSkipFirst << kLevels runs; one that hits opens the gate. A path that is a formula of a running clock never
+  /// repeats: keyed, each of its steps paid a hash, a miss and a put that evicted a cold entry another node might hit.
+  /// What the gate changes is the memos' cost alone: a step run past the memo writes what a miss writes.
+  struct Gate {
+    std::uint32_t skip = 0;  // runs left past the memo
+    std::uint16_t misses = 0;  // misses running
+    std::uint8_t level = 0;  // probes missed since the gate last opened
+  };
+  static constexpr std::uint16_t kMissRun = 8;
+  static constexpr std::uint32_t kSkipFirst = 16;
+  static constexpr std::uint8_t kLevels = 6;
+  std::vector<Gate> gates;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
@@ -297,6 +312,7 @@ struct Worker::State {
   bool time_steps = false;
   bool stretch_bound = true;
   bool formulas = true;
+  bool memo_gate = true;
   eval::FormulaTable table;             // the formulas' values at the instants expected
   std::vector<std::int64_t> expected;   // those instants
 
@@ -317,7 +333,8 @@ struct Worker::State {
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
-        time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas) {
+        time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
+        memo_gate(options.memo_gate) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -335,14 +352,12 @@ struct Worker::State {
     const std::uint32_t i = step.node;
     const std::int32_t g = o.geometry_slot[i];
     if (step.kind == eval::EvalStep::Kind::Geometry && g >= 0) {
+      // The table's points first: they cost less than the memo's key, so no memo is asked and none keeps them (the
+      // narrowing's neither: it goes by this identity). The memo's gate then covers what the table does not hold.
       if (table.holds_path(s, t)) {
-        // The table's points cost less than the memo's key: no memo is asked, and none keeps them (the
-        // narrowing's neither: it goes by this identity).
         o.e->run_step(sc, s, t, {}, &table);
         clock.identity[std::size_t(g)] = {};
-      } else if (memos.geometry.on())
-        geometry(s, t, std::size_t(g));
-      else {
+      } else if (!memos.geometry.on() || !through_memo(s, t, std::size_t(g))) {
         o.e->run_step(sc, s, t, {});
         clock.identity[std::size_t(g)] = {};
       }
@@ -374,9 +389,32 @@ struct Worker::State {
       for (std::uint32_t slot : o.lattice_slots) clock.changed_at[slot] = clock.advance;
   }
 
+  /// The geometry step of slot g through the memo, unless its gate is shut (Gate): false then, and the step is the
+  /// caller's to run.
+  bool through_memo(std::uint32_t s, std::int64_t t, std::size_t g) {
+    if (!memo_gate) {
+      geometry(s, t, g);
+      return true;
+    }
+    Gate& gate = gates[g];
+    if (gate.skip) {
+      --gate.skip;
+      ++counts.memo_gated;
+      return false;
+    }
+    if (geometry(s, t, g)) {
+      gate = {};
+    } else if (++gate.misses >= kMissRun) {
+      gate.skip = kSkipFirst << gate.level;
+      gate.level = std::uint8_t(std::min<int>(gate.level + 1, kLevels));
+      gate.misses = kMissRun - 1;  // the probe at the stretch's end decides alone
+    }
+    return true;
+  }
+
   /// A geometry step through the first-level memo (D7): its reads taken as run_step takes them,
-  /// then its whole effect from the memo, or the step run and its effect kept.
-  void geometry(std::uint32_t s, std::int64_t t, std::size_t g) {
+  /// then its whole effect from the memo, or the step run and its effect kept. True on a hit.
+  bool geometry(std::uint32_t s, std::int64_t t, std::size_t g) {
     const Scene& sc = *view;
     const eval::EvalStep& step = o.e->order[s];
     const std::uint32_t i = step.node;
@@ -394,13 +432,14 @@ struct Worker::State {
                  "the geometry memo's hit for node " + std::to_string(i) + " at " + std::to_string(t) +
                      " Flicks differs from the step run again (" + d + "): a missing input in its key");
       }
-      return;
+      return true;
     }
     o.e->run_step(sc, s, t, {});
     const eval::EvaluatedNode& n = node(sc, i);
     detail::GeometryEffect effect{n.geometry, n.local_bounds, p.chooses && !p.chosen(n)};
     const std::size_t size = bytes_of(effect);
     memos.geometry.put(key, std::move(effect), size);
+    return false;
   }
 
   /// The one maker of a worker's scene (D6): exactly the owned nodes (OpenedScene::Impl::owned),
@@ -465,6 +504,7 @@ struct Worker::State {
       clock.moves = std::any_of(o.moves_only.begin(), o.moves_only.end(), [](char x) { return x != 0; });
       if (clock.moves) clock.moved_at.assign(o.draw_slots, 0);
       clock.identity.assign(o.geometry_slots, {});
+      gates.assign(o.geometry_slots, {});
       clock.local_at.assign(o.owned.size(), 0);
       clock.movers.assign(o.movers.size(), {});
       ++counts.scene_copies;

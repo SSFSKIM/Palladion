@@ -233,6 +233,9 @@ struct WorkerOptions {
   /// Whether the scene's formulas are evaluated many instants at a time where the worker knows what it
   /// will be asked: a frame's shutter steps, and what expect() names. The same bytes either way.
   bool formulas = true;
+  /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step the
+  /// table does not hold asks the memo. The same bytes either way.
+  bool memo_gate = true;
 };
 
 /// What a worker did, counted since it was made.
@@ -249,6 +252,8 @@ struct WorkerCounts {
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
+  /// Geometry steps run past the memo by its gate (worker.cpp's State::Gate): their node missed it eight times running.
+  std::uint64_t memo_gated = 0;
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
   /// D19: plain forms made without their records (a resident node's whose world is not exact), and
   /// resident nodes appended one by one in a run whose records are not realized whole (a short span
