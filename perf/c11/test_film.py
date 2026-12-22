@@ -33,15 +33,17 @@ def test_an_edit_changes_one_shot_and_nothing_else(tmp_path):
 
 
 def test_the_recorded_costs_are_the_pages():
-    films = json.loads((suite.ROOT/"perf/c11/film-cost.json").read_text())["films"]
+    record = json.loads((suite.ROOT/"perf/c11/film-cost.json").read_text())
     page = (suite.ROOT/"perf/c11/film.md").read_text()
-    for name, row in dict(two="two shots", four="four", no_clock="the eight that never read the clock", all="all eleven").items():
+    lines = [("scene", "two", "two shots"), ("scene", "four", "four"), ("scene", "no_clock", "the eight that never read the clock"),
+             ("scene", "all", "all eleven"), ("own", "all", "all eleven, a clock of its own in each")]
+    for clock, name, row in lines:
         cells = next(line for line in page.splitlines() if line.startswith(f"| {row} |")).split("|")[3:5]
         for renderer, cell in zip(("today", "new"), cells):
-            alone, whole = (film.total(films[name]["rows"], side, renderer) for side in ("alone", "film"))
+            alone, whole = (film.total(record[clock]["films"][name]["rows"], side, renderer) for side in ("alone", "film"))
             stated = [float(x) for x in cell.replace("→", " ").replace("s (", " ").replace("×)", " ").split()]
-            assert stated[:2] == pytest.approx([alone, whole], rel=.005, abs=.006), (name, renderer)
-            assert stated[2] == pytest.approx(whole/alone, abs=.06), (name, renderer)
+            assert stated[:2] == pytest.approx([alone, whole], rel=.005, abs=.006), (row, renderer)
+            assert stated[2] == pytest.approx(whole/alone, abs=.06), (row, renderer)
 
 
 @needs_tools
