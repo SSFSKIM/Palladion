@@ -153,6 +153,11 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
                              i.group_id() + "': what one member stores another must read");
   for (const auto& [fid, f] : fused_)
     for (const ChainLink& link : f->chain)
+      if (link.kind == i.kind && link.group == i.group_id() && i.exec.fits && !f->exec.fits)
+        return fail(error, who + " joins group '" + link.group + "' with a fit check (Executable::fits), and fused form '" +
+                               fid + "', which replaces the group, has none: it would count as always fitting");
+  for (const auto& [fid, f] : fused_)
+    for (const ChainLink& link : f->chain)
       if (link.kind == i.kind && link.group == i.group_id())
         for (const auto& m : i.exec.modules)
           if (!m || !m->noContract)
@@ -282,6 +287,10 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
       if (std::string u = unmarked(m->exec); !u.empty())
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
+    for (const Implementation* m : ms)
+      if (m->exec.fits && !f.exec.fits)
+        return fail(error, who + " has no fit check (Executable::fits), and member '" + m->id + "' of group '" + link.group +
+                               "' it replaces has one: it would count as always fitting");
   }
   Item item(5);
   item.text(f.id).u8(f.ids).u32(f.reduction_steps).u32(std::uint32_t(f.chain.size()));

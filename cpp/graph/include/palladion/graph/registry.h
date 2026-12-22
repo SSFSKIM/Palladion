@@ -142,7 +142,8 @@ class Registry : public RegistryContent {
   /// Each refuses, with the reason in `error` and nothing registered: a kind that is not well formed or whose id is
   /// taken; an implementation of a kind not registered, with an empty or taken id, with no class, on a class the
   /// schema does not name (named_class), declaring a pipeline from a module that is not one of its modules, or joining
-  /// a group that a registered fused form replaces with a module that lacks the noContract mark; a line on a class the
+  /// a group that a registered fused form replaces with a module that lacks the noContract mark, or with a fit check
+  /// (Executable::fits) where the form has none; a line on a class the
   /// schema does not name, for a kind or class that already has one, that is empty, or that names a group with no
   /// member registered for the class; a tuning field with an empty or taken name, no default or no sweep.
   bool add_kind(NodeKind k, std::string* error = nullptr);
@@ -157,8 +158,8 @@ class Registry : public RegistryContent {
   /// registered or a group with no member, it runs on no class, a link after the first names a port its kind has not or
   /// a port reading other frames (same-frame lists need one step or an explicit reduction), a link's `absent` names a
   /// port its kind has not, the port it reads the chain on or one that cannot be absent, it declares a pipeline from
-  /// outside its modules, or a shader module of it or a member it replaces lacks the layer's noContract mark
-  /// (fusion's fourth condition). Register it after the members of the groups it replaces.
+  /// outside its modules, a shader module of it or a member it replaces lacks the layer's noContract mark
+  /// (fusion's fourth condition), or a member it replaces has a fit check (Executable::fits) and it has none. Register it after the members of the groups it replaces.
   bool add_fused(FusedForm f, std::string* error = nullptr);
 
  private:

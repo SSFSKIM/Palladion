@@ -534,6 +534,38 @@ struct FinestDispatches {
 FinestDispatches finest_dispatches(const Fragment& fragment, std::span<const Count> counts, std::uint32_t width,
                                    std::uint32_t height, bool by_rows);
 
+/// Why an executable does not fit a frame, as its check recorded it (FitContext::within): the limit and what passes it.
+struct Misfit {
+  std::string text;          // "": nothing was recorded
+  std::uint32_t pass = ~0u;  // the pass template above the hard ceiling, where that is why, with both figures
+  std::uint64_t estimate_ps = 0, bound_ps = 0;
+  bool defect = false;  // the promise names no count a pass is priced by: the check's own error, whatever it answers
+};
+
+/// What an executable's check sees (Executable::fits): what is known of the frame before the resolver is asked. It holds
+/// no learned capacity and no demand, so its answer is a function of the frame and the device, the same in every attempt.
+struct FitContext {
+  std::span<const Node* const> nodes;  // the node, or a fused form's links: values may be read here
+  const Fragment& fragment;
+  std::uint32_t width = 0, height = 0;    // as SizeContext's
+  const void* frame = nullptr;            // as SizeContext's
+  std::uint64_t dispatch_bound_ps = 0;    // as SizeContext's; between it and the ceiling a pass is lowered and reported
+  std::uint64_t hard_ceiling_ps = 0;      // the device's hard ceiling (hard_dispatch_ns), in ps; 0: none
+  bool by_rows = false;                   // the work would be cut by rows (finest_dispatches)
+  /// The fragment priced for the counts promised: upper bounds of what `sizes` will give, in every attempt.
+  FinestDispatches finest(std::span<const Count> promised) const {
+    return finest_dispatches(fragment, promised, width, height, by_rows);
+  }
+  /// Whether no compute pass of it is above the hard ceiling at its finest chunk; the first that is, is recorded.
+  bool within(std::span<const Count> promised) const;
+  /// Whether a figure of the executable's own is within its own limit; recorded, by the figure's name, where it is not.
+  /// For a device whose class holds no ceiling.
+  bool within(std::string_view figure, std::uint64_t promised, std::uint64_t limit) const;
+  /// What `within` last recorded. The refusal of a frame no member fits gives it, so a check that answers no without it
+  /// is refused with no figure.
+  mutable Misfit misfit = {};
+};
+
 /// How many parts the lowering cuts a byte component of `bytes` into under `slot_bytes_limit` (0: no limit): parts of
 /// whole records, each at most the limit (at least one record). An implementation that writes such a component per
 /// repetition sets its axis's count to this, and a use declared per repetition then names part r alone, whole.
@@ -731,6 +763,16 @@ struct Executable {
   /// input once a unit's recycling and reuse are settled, and only for an input the lowering may grant (a recycled
   /// product whose ids are not demanded; Unit::needed). Read of an implementation only: a fused form is never asked.
   std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
+  /// Optional: whether it can run this frame within the device's dispatch limits. Asked while the node is first needed,
+  /// before the resolver is asked for its product (so on a hit too) and before anything is sized, once per fragment the
+  /// frame may record of it (without its ids and with them): so pure and cheap. No: another member of the group is
+  /// picked, or the fused form is not taken; with no member left, a frame that must produce the node is refused by name
+  /// (Refusal::Kind::DispatchBound), and a stored product, or a fused form that fits, still serves it. Yes is a promise,
+  /// so it is answered from upper bounds: refused at those limits afterwards, by the cut or in parts on apple_tile
+  /// (Instance), the frame ends with a Defect that names the executable, and so it does where a judge reports more than
+  /// was promised. None: it always fits. Where any member of a group a fused form replaces has a check, the form has
+  /// one too, since it stands in for them (Registry::add_fused); one that always fits says so.
+  std::function<bool(const FitContext&)> fits;
   std::function<void(RecordContext&)> record;                      // none: each pass opened as declared and ended
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;

@@ -191,6 +191,8 @@ struct Carry {
   std::map<std::uint32_t, std::map<std::uint32_t, StreamWrite>> written;  // per unit identity: Unit::written
   bool frame_done = false;
   std::map<CapacityId, std::uint64_t> demands;
+  std::vector<std::uint32_t> picks;
+  std::vector<Instance::Settled> settled;
 };
 
 /// One pass before ordering.
@@ -621,9 +623,20 @@ class Build {
       return fail("the instance's device is of another class than its plan's");
     I_.demands = carry_ ? carry_->demands : ctx_.demands;  // a retry's from its carry; a fresh one's as given
     I_.registry = ctx_.registry;
+    checked_ = std::ranges::any_of(ctx_.registry->implementations(), [](const auto& x) { return bool(x->exec.fits); });
     I_.pipelines = ctx_.pipelines;
     const std::size_t N = P.nodes.size(), Q = P.products.size();
     I_.picks.assign(N, 0);
+    I_.settled.assign(N, {});
+    if (carry_) {
+      if (carry_->settled.size() != N || carry_->picks.size() != N) return fail("the retry's plan is not its instance's");
+      I_.settled = carry_->settled;
+    }
+    unfit_match_.assign(P.chains.size(), 0);
+    for (const FusedForm* f : ctx_.registry->fused_forms())
+      if (f->exec.fits)
+        for (std::uint32_t c = 0; c < P.chains.size(); ++c)
+          if (P.chains[c].id == f->id && held(c) == Held::Open) match_checks_.push_back({c, f});
     I_.answers.resize(Q);
     draft_.resize(N);
     drafted_.assign(N, 0);
@@ -837,10 +850,10 @@ class Build {
         // unit, counted where emitted (Instance::over_bound_chunks).
         if (finest.compute && ceiling_ps_ && finest.ps > ceiling_ps_) {
           if (!refusal_)
-            refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), finest.ps, ceiling_ps_};
+            refusal_ = Refusal{past_limit(w), w.node, std::uint32_t(t), finest.ps, ceiling_ps_};
           return what + ", and above " + gpu::className(cls_) + "'s hard ceiling of " +
-                 std::to_string(ceiling_ps_ / 1000) +
-                 " ns (hard_dispatch_ns), which no dispatch there may pass: give the kind a finer cut axis (CutAxis)";
+                 std::to_string(ceiling_ps_ / 1000) + " ns (hard_dispatch_ns), which no dispatch there may pass: " +
+                 (w.exec->fits ? kSaidItFits : "give the kind a finer cut axis (CutAxis)");
         }
         I_.reports.push_back("over-bound chunk: kind '" + ctx_.plan->nodes[w.node].shape.kind + "', node " +
                              std::to_string(w.node) + ", implementation '" + w.implementation + "', pass " +
@@ -863,9 +876,18 @@ class Build {
 
   /// Whether a work is cut by rows: it is regional, and its main output is not Records (a table has no rows, whichever
   /// member of its group is chosen; the type decides, not the group's declarations).
-  bool by_rows(const Work& w) const {
-    return w.exec->regional && ctx_.plan->nodes[w.node].shape.type.structure != Structure::Records;
+  bool by_rows(const Work& w) const { return by_rows(*w.exec, w.node); }
+  bool by_rows(const Executable& x, std::uint32_t node) const {
+    return x.regional && ctx_.plan->nodes[node].shape.type.structure != Structure::Records;
   }
+
+  /// The type of a refusal of a work at the device's dispatch limits: a heavy frame, or, where its executable said it
+  /// fits (Executable::fits), a wrong promise.
+  static Refusal::Kind past_limit(const Work& w) {
+    return w.exec->fits ? Refusal::Kind::Defect : Refusal::Kind::DispatchBound;
+  }
+  static constexpr const char* kSaidItFits =
+      "and its fit check said it fits (Executable::fits), so what the check promises is wrong";
 
   /// The most rows one dispatch of a regional work may compute (the time rule): the fewest over its passes.
   static std::uint32_t cut_rows(const Work& w) {
@@ -902,9 +924,9 @@ class Build {
           for (std::uint32_t k = 0; k < W.cuts.size(); ++k)
             if (W.cuts[k].axis == PassCut::Axis::Rows && W.cuts[k].most < W.cuts[t].most) t = k;
           if (!refusal_)
-            refusal_ = Refusal{Refusal::Kind::DispatchBound, W.node, t,
-                               t < W.cuts.size() ? W.cuts[t].single(W.cuts[t].extent) : 0, bound_ps_};
-          return what;
+            refusal_ = Refusal{past_limit(W), W.node, t, t < W.cuts.size() ? W.cuts[t].single(W.cuts[t].extent) : 0,
+                               bound_ps_};
+          return W.exec->fits ? what + ", " + kSaidItFits : what;
         }
         I_.reports.push_back(what);
         continue;
@@ -1000,6 +1022,87 @@ class Build {
     return std::uint32_t(I_.works.size() - 1);
   }
 
+  // ---- What fits (Executable::fits) and what a retry holds to (retry) ----------------------------------------------
+
+  /// Why `x`, an implementation of node `links[0]` or a fused form over `links`, does not fit this frame, over each
+  /// fragment the frame may record of it; none where it does.
+  std::optional<Misfit> misfit(const Executable& x, const std::vector<std::uint32_t>& links, const Fragment& plain,
+                               const Fragment* with_ids) {
+    std::vector<const Node*> nodes;
+    for (std::uint32_t v : links) nodes.push_back(gnode(v));
+    const std::uint32_t node = links.back();
+    const auto [w, h] = raster(node);
+    const void* frame = frame_of(ctx_.plan->nodes[node].frame);
+    for (const Fragment* f : {&plain, with_ids}) {
+      if (!f) continue;
+      const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
+      if (x.fits(c) && !c.misfit.defect) continue;
+      if (c.misfit.text.empty()) c.misfit.text = "its check (Executable::fits) says it does not fit";
+      return std::move(c.misfit);
+    }
+    return std::nullopt;
+  }
+
+  /// Asks the check of every match over node `i` it could yet take, once each.
+  std::string check_matches(std::uint32_t i) {
+    for (MatchCheck& k : match_checks_) {
+      const PlanChain& ch = ctx_.plan->chains[k.chain];
+      if (k.asked || std::find(ch.nodes.begin(), ch.nodes.end(), i) == ch.nodes.end()) continue;
+      k.asked = true;
+      const std::optional<Misfit> m = misfit(k.form->exec, ch.nodes, ch.fragment, ch.with_ids ? &ch.ids_fragment : nullptr);
+      if (m && m->defect)
+        return refuse(Refusal::Kind::Defect, ch.nodes.back(),
+                      who(ch.nodes.back()) + ", fused form '" + ch.id + "': " + m->text);
+      unfit_match_[k.chain] = m.has_value();
+    }
+    return {};
+  }
+
+  /// The refusal of node `i`, none of whose members fits, where a unit has to produce it: the figures of the first
+  /// member's.
+  std::string refuse_unfit(std::uint32_t i, const std::vector<std::pair<std::string, Misfit>>& why) {
+    std::string text = who(i) + " has to be produced this frame, and no member of group '" + ctx_.plan->nodes[i].group +
+                       "' fits it";
+    for (const auto& [id, m] : why) text += "; implementation '" + id + "': " + m.text;
+    if (!refusal_) {
+      const Misfit& m = why.front().second;
+      refusal_ = Refusal{Refusal::Kind::DispatchBound, i, m.pass, m.estimate_ps, m.bound_ps};
+    }
+    return text;
+  }
+
+  /// What a retry may make of match `c`: it is held to one an earlier attempt took, barred from any other over a node an
+  /// attempt lowered, and else free (Open), as a fresh instance always is.
+  enum class Held : std::uint8_t { Open, Taken, Barred };
+  Held held(std::uint32_t c) const {
+    if (!carry_) return Held::Open;
+    bool any = false, all = true;
+    for (std::uint32_t v : ctx_.plan->chains[c].nodes) {
+      const Instance::Settled& s = carry_->settled[v];
+      any |= s.ran;
+      all &= s.ran && s.chain == std::int32_t(c);
+    }
+    return all ? Held::Taken : any ? Held::Barred : Held::Open;
+  }
+  /// The match of an earlier attempt that elides product `q`, or none.
+  std::optional<std::uint32_t> held_elided(std::uint32_t q) const {
+    if (!carry_) return std::nullopt;
+    const Instance::Settled& s = carry_->settled[ctx_.plan->products[q].node];
+    if (!s.ran || s.chain < 0) return std::nullopt;
+    const std::vector<std::uint32_t>& e = ctx_.plan->chains[std::size_t(s.chain)].elides;
+    return std::find(e.begin(), e.end(), q) != e.end() ? std::optional(std::uint32_t(s.chain)) : std::nullopt;
+  }
+  /// Whether nothing decided so far keeps match `c` from being taken: its form fits, a retry is not barred from it, no
+  /// product of `shared` storage it elides was answered other than keep, and a retry carries none it elides.
+  bool open(std::uint32_t c) const {
+    if (unfit_match_[c] || held(c) == Held::Barred) return false;
+    for (std::uint32_t q : ctx_.plan->chains[c].shared)
+      if (I_.answers[q].asked && I_.answers[q].answer != Answer::Keep) return false;
+    for (std::uint32_t q : ctx_.plan->chains[c].elides)
+      if (carried_anywhere(q)) return false;
+    return true;
+  }
+
   // ---- A node's pick (the chooser, among the plan's members whose needs hold), its own work drafted (unsized) and its
   // products' pieces: once, the first time the instance needs the node (it binds or asks for a product of it, or
   // produces it for ids). A node under a read is never needed.
@@ -1015,27 +1118,42 @@ class Build {
     const auto runs = [&](std::uint32_t m) {
       return std::find(it->second->begin(), it->second->end(), pn.members[m]) != it->second->end();
     };
-    std::uint32_t first = kNone, count = 0;
-    for (std::uint32_t m = 0; m < pn.members.size(); ++m)
-      if (runs(m)) {
-        if (first == kNone) first = m;
-        ++count;
-      }
-    if (!count) return who(i) + ": no member of group '" + pn.group + "' registered for the class has its needs hold";
-    I_.picks[i] = first;
-    if (count > 1 && ctx_.chooser) {  // the chooser is asked only where it has a choice
-      std::vector<std::string> candidates;
-      std::vector<std::uint32_t> index;
-      for (std::uint32_t m = 0; m < pn.members.size(); ++m)
-        if (runs(m)) {
-          candidates.push_back(pn.members[m]);
-          index.push_back(m);
+    std::uint32_t first = kNone;  // the first member whose needs hold
+    std::vector<std::uint32_t> can;  // those that also fit the frame
+    std::vector<std::pair<std::string, Misfit>> unfit;
+    for (std::uint32_t m = 0; m < pn.members.size(); ++m) {
+      if (!runs(m)) continue;
+      if (first == kNone) first = m;
+      if (I_.settled[i].picked) continue;  // a retry keeps its pick, and asks nothing again
+      const Implementation* x = checked_ ? ctx_.registry->implementation(pn.shape.kind, pn.members[m]) : nullptr;
+      if (x && x->exec.fits)
+        if (std::optional<Misfit> why = misfit(x->exec, {i}, pn.fragments[m], pn.shape.ids ? &pn.ids_fragments[m] : nullptr)) {
+          if (why->defect) return refuse(Refusal::Kind::Defect, i, who(i) + ", implementation '" + x->id + "': " + why->text);
+          unfit.push_back({x->id, std::move(*why)});
+          continue;
         }
-      const std::uint32_t pick = ctx_.chooser->choose(pn.shape.kind, pn.group, candidates);
-      if (pick >= candidates.size())
-        return who(i) + ": the chooser picked member " + std::to_string(pick) + " of " + std::to_string(candidates.size());
-      I_.picks[i] = index[pick];
+      can.push_back(m);
     }
+    if (first == kNone) return who(i) + ": no member of group '" + pn.group + "' registered for the class has its needs hold";
+    if (I_.settled[i].picked) {
+      I_.picks[i] = carry_->picks[i];
+    } else if (can.empty()) {
+      // The members store the same product, so the first lays out what the store may hold; none of them is run.
+      I_.picks[i] = first;
+      unfit_.emplace(i, std::move(unfit));
+    } else {
+      I_.picks[i] = can.front();
+      if (can.size() > 1 && ctx_.chooser) {  // the chooser is asked only where it has a choice
+        std::vector<std::string> candidates;
+        for (std::uint32_t m : can) candidates.push_back(pn.members[m]);
+        const std::uint32_t pick = ctx_.chooser->choose(pn.shape.kind, pn.group, candidates);
+        if (pick >= candidates.size())
+          return who(i) + ": the chooser picked member " + std::to_string(pick) + " of " + std::to_string(candidates.size());
+        I_.picks[i] = can[pick];
+      }
+      I_.settled[i].picked = true;
+    }
+    if (std::string e = check_matches(i); !e.empty()) return e;
     Draft& d = draft_[i];
     if (std::string e = draft_node(i, false, d); !e.empty()) return e;
     d.outputs.clear();
@@ -1138,7 +1256,7 @@ class Build {
     std::deque<std::pair<std::uint32_t, std::vector<std::uint32_t>>> todo;  // (unit, its start products)
     if (!carry_ || !carry_->frame_done) {
       std::vector<std::uint32_t> f;
-      if (const std::optional<std::uint32_t> q = P.nodes[P.picture].main) f.push_back(*q);
+      if (const std::optional<std::uint32_t> q = P.nodes[P.picture].main; q && !spent(*q)) f.push_back(*q);
       for (const Root& r : P.roots)
         if (r.kind != RootKind::Ids)
           if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
@@ -1178,13 +1296,28 @@ class Build {
     return {};
   }
 
+  /// Whether a retry's frame unit has no use left for product `q`, a start of it: a match an earlier attempt took elides
+  /// it, and what that match made is carried.
+  bool spent(std::uint32_t q) const {
+    const std::optional<std::uint32_t> c = held_elided(q);
+    if (!c) return false;
+    // From the carry itself: the walk may come here before it lays the match's product out (carried_in).
+    const auto kept = carry_->units.find(kFrameUnit);
+    return kept != carry_->units.end() && kept->second.contains(*ctx_.plan->nodes[ctx_.plan->chains[*c].nodes.back()].main);
+  }
+
   /// The resolver's answer for a product stored Shared, asked once.
   std::string ask(std::uint32_t q) {
     const Plan& P = *ctx_.plan;
     const PlanProduct& pp = P.products[q];
     ProductAnswer& a = I_.answers[q];
-    if (pp.storage != Storage::Shared || a.asked || a.carried) return {};
+    if (pp.storage != Storage::Shared || a.asked || a.carried || a.held) return {};
     a.offset_read = pp.offset_read;
+    if (held_elided(q)) {  // a retry takes the match that elides it again, or needs neither: kept, and not asked
+      a.held = true;
+      a.answer = Answer::Keep;
+      return {};
+    }
     if (carried_anywhere(q)) {  // a retry: kept by a unit (the frame's or a producer's) and carried, so answered keep
       a.carried = true;
       a.answer = Answer::Keep;
@@ -1302,18 +1435,16 @@ class Build {
     return {};
   }
 
-  // ---- The matches it takes (plan.h, Fusion): in the plan's order, each that a unit holds, whose nodes are free, whose
-  // products of `shared` storage the resolver said to keep, and none of whose products a retry carries.
+  // ---- The matches it takes (plan.h, Fusion): in the plan's order, each that a unit holds, whose nodes are free, and
+  // that nothing decided so far rules out (open). Holding its last node, the walk asked for every product it elides.
   void take_chains() {
     const Plan& P = *ctx_.plan;
     covered_.assign(P.nodes.size(), -1);
     elided_.assign(P.products.size(), 0);
     for (std::uint32_t c = 0; c < P.chains.size(); ++c) {
       const PlanChain& ch = P.chains[c];
-      bool ok = reached_[ch.nodes.back()] != 0;  // a unit holds it
+      bool ok = reached_[ch.nodes.back()] != 0 && open(c);
       for (std::uint32_t v : ch.nodes) ok &= covered_[v] < 0;
-      for (std::uint32_t q : ch.shared) ok &= I_.answers[q].asked && I_.answers[q].answer == Answer::Keep;
-      for (std::uint32_t q : ch.elides) ok &= !carried_anywhere(q);
       if (!ok) continue;
       for (std::uint32_t v : ch.nodes) covered_[v] = std::int32_t(c);
       for (std::uint32_t q : ch.elides) {
@@ -1338,9 +1469,16 @@ class Build {
         Draft d;
         if (std::string e = draft_chain(std::uint32_t(covered_[i]), false, d); !e.empty()) return e;
         const std::uint32_t w = commit(d);
-        for (std::uint32_t v : ch.nodes) work_of_[v] = w;
+        for (std::uint32_t v : ch.nodes) {
+          work_of_[v] = w;
+          I_.settled[v].ran = true;
+          I_.settled[v].chain = covered_[i];
+        }
       } else {
+        if (const auto it = unfit_.find(i); it != unfit_.end()) return refuse_unfit(i, it->second);
         work_of_[i] = commit(draft_[i]);
+        I_.settled[i].ran = true;
+        I_.settled[i].chain = -1;
       }
     }
     return {};
@@ -1465,6 +1603,7 @@ class Build {
       if (shadow_of_[v] != kNone) continue;
       const bool with_ids = demanded[v] && !ids_written[v];
       if (std::string e = ensure(v); !e.empty()) return e;
+      if (const auto it = unfit_.find(v); it != unfit_.end()) return refuse_unfit(v, it->second);
       Draft d;
       if (std::string e = draft_node(v, with_ids, d); !e.empty()) return e;
       d.w.shadow = true;
@@ -1495,7 +1634,7 @@ class Build {
         if (read_here(*q, kFrameUnit) || carried_in(kFrameUnit, *q)) return;
         f.starts.push_back(P.products[*q].node);
       };
-      root(P.nodes[P.picture].main);
+      if (const std::optional<std::uint32_t> q = P.nodes[P.picture].main; q && !spent(*q)) root(q);
       for (const Root& r : P.roots)
         if (r.kind != RootKind::Ids) root(P.nodes[r.node].main);
       wants.push_back(std::move(f));
@@ -3359,6 +3498,17 @@ class Build {
   std::vector<std::uint8_t> drafted_;    // per node: picked, drafted and its products laid out
   std::vector<std::uint8_t> sized_;      // per work of I_.works: sized (`sized`)
   std::map<CapacityId, std::optional<std::uint64_t>> looked_;  // the capacity table's answers, read once each
+  bool checked_ = false;  // some implementation of the registry has a check
+  /// Per node none of whose members fits (Executable::fits): each member's id and why.
+  std::map<std::uint32_t, std::vector<std::pair<std::string, Misfit>>> unfit_;
+  /// The matches whose form has a check and that this instance may take afresh, and whether it was asked.
+  struct MatchCheck {
+    std::uint32_t chain = 0;
+    const FusedForm* form = nullptr;
+    bool asked = false;
+  };
+  std::vector<MatchCheck> match_checks_;
+  std::vector<std::uint8_t> unfit_match_;  // per match of the plan: its form's check said it does not fit
   std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
   std::vector<std::int32_t> covered_;    // per node: the match taken over it, or -1
   std::vector<std::uint8_t> elided_;     // per product: a match taken elides it
@@ -3497,6 +3647,38 @@ FinestDispatches finest_dispatches(const Fragment& f, std::span<const Count> cou
     out.passes.push_back(finest_dispatch(f, t, c));
   }
   return out;
+}
+
+bool FitContext::within(std::span<const Count> promised) const {
+  const FinestDispatches x = finest(promised);
+  if (!x.error.empty()) {
+    misfit = {"its fit check promises counts its passes cannot be priced by: " + x.error, ~0u, 0, 0, true};
+    return false;
+  }
+  for (std::size_t t = 0; hard_ceiling_ps && t < x.passes.size(); ++t) {
+    const FinestDispatch& d = x.passes[t];
+    if (!d.compute || d.ps <= hard_ceiling_ps) continue;
+    std::string counts;
+    for (const Count& c : promised)
+      counts += (counts.empty() ? " for " : ", ") + c.name + " " + std::to_string(c.total) +
+                (c.worst ? " (at most " + std::to_string(*c.worst) + " a unit)" : "");
+    if (!misfit.defect)
+      misfit = {"pass " + std::to_string(t) + " '" + fragment.passes[t].name + "' is promised at " +
+                    std::to_string(d.ps / 1000) + " ns in its finest chunk of " + std::to_string(d.units) + counts +
+                    ", above the hard ceiling of " + std::to_string(hard_ceiling_ps / 1000) + " ns (hard_dispatch_ns)",
+                std::uint32_t(t), d.ps, hard_ceiling_ps, false};
+    return false;
+  }
+  return true;
+}
+
+bool FitContext::within(std::string_view figure, std::uint64_t promised, std::uint64_t limit) const {
+  if (promised <= limit) return true;
+  if (!misfit.defect)
+    misfit = {std::string(figure) + " is promised at " + std::to_string(promised) + ", above its own limit of " +
+                  std::to_string(limit),
+              ~0u, 0, 0, false};
+  return false;
 }
 
 Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }
@@ -4319,6 +4501,8 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       }
   Carry carry;
   carry.demands = prev.demands;
+  carry.picks = prev.picks;
+  carry.settled = prev.settled;
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
     const Unit& u = prev.units[ui];
     for (const SegmentOutcome& o : outcomes[ui])
@@ -4458,7 +4642,7 @@ std::string Instance::print() const {
         o += "work " + std::to_string(w) + " node " + std::to_string(works[w].node) + " pass '" +
              works[w].fragment->passes[t].name + "': 0 chunks\n";
   for (std::size_t q = 0; q < answers.size(); ++q)
-    if (answers[q].asked || answers[q].carried)
+    if (answers[q].asked || answers[q].carried || answers[q].held)
       o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +
            (answers[q].elided ? " elided" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
   if (!chains.empty()) {

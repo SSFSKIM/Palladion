@@ -1,0 +1,744 @@
+// An executable that says whether it fits a frame (C12 N3, item `C`; exec.h, Executable::fits): which members reach the
+// chooser and which matches are taken, when the check is asked, what is refused where nothing fits, a wrong promise as
+// a Defect, the registry's rule for fused forms, and what a retry holds to.
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "support.h"
+
+namespace palladion::graph {
+namespace {
+
+using namespace test;
+using gpu::DeviceClass;
+constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
+constexpr std::uint32_t kC = gpu::kStageCompute;
+constexpr std::uint64_t us(std::uint64_t n) { return n * 1'000'000; }  // picoseconds
+
+std::vector<Count> items(std::uint64_t n) { return {{"items", n, std::nullopt}}; }
+
+using Check = std::function<bool(const FitContext&)>;
+bool yes(const FitContext&) { return true; }
+bool no(const FitContext&) { return false; }
+/// The check of the kinds below: the work promised, in items, held to the hard ceiling.
+bool promised(const FitContext& c) {
+  return c.within(items(c.nodes[0]->params[1].u));
+}
+
+/// Every check, size, choice and question of a world's instances, in the order made: "fits <id>", "sizes <id>",
+/// "choose <member> ...", "ask <form>@<node>".
+using Log = std::vector<std::string>;
+
+class LoggedChooser final : public Chooser {
+ public:
+  LoggedChooser(Log& log, std::uint32_t pick) : pick(pick), log_(&log) {}
+  std::uint32_t choose(std::string_view, std::string_view, std::span<const std::string> m) override {
+    std::string l = "choose";
+    for (const std::string& x : m) l += " " + x;
+    log_->push_back(l);
+    return pick;
+  }
+  std::uint32_t pick;
+
+ private:
+  Log* log_;
+};
+
+/// Beside register_exec's kinds, t.job and t.job_shared (Reuse::Shared): `in`, `items`, `promised`, `items` items of
+/// work at 1 us each and 1 us a dispatch. Their group "job" has two members of the same bytes: "job.whole", one
+/// dispatch of them all, and "job.cut", cut along them (finest 8). And the fused forms t.fuse.job_offset (t.job ->
+/// t.offset), t.fuse.jobshared_offset (across the shared product) and t.fuse.fill_job_offset. `checks` names the
+/// executables, of any kind, that declare a check.
+struct Fit : World {
+  std::shared_ptr<Log> log = std::make_shared<Log>();
+
+  Fit(DeviceClass c, const std::map<std::string, Check>& checks, ExecOptions o = {}) : Fit(c, std::make_shared<Log>(), checks, std::move(o)) {}
+
+  /// What the log holds under `what`, without the word.
+  std::vector<std::string> of(const std::string& what) const {
+    std::vector<std::string> out;
+    for (const std::string& l : *log)
+      if (l.rfind(what + " ", 0) == 0) out.push_back(l.substr(what.size() + 1));
+    return out;
+  }
+
+ private:
+  static ExecOptions logged(std::shared_ptr<Log> log, std::map<std::string, Check> checks, ExecOptions o) {
+    o.wrap = [log, checks, then = o.wrap](const std::string& id, Executable& x) {
+      if (then) then(id, x);
+      x.sizes = [log, id, sizes = x.sizes](const SizeContext& c) {
+        log->push_back("sizes " + id);
+        return sizes ? sizes(c) : Sizes{};
+      };
+      if (const auto it = checks.find(id); it != checks.end())
+        x.fits = [log, id, check = it->second](const FitContext& c) {
+          log->push_back("fits " + id);
+          return check(c);
+        };
+    };
+    return o;
+  }
+
+  Fit(DeviceClass c, std::shared_ptr<Log> l, const std::map<std::string, Check>& checks, ExecOptions options)
+      : World(false, c, logged(l, checks, options)), log(l) {
+    const ExecOptions o = logged(l, checks, std::move(options));
+    for (const bool shared : {false, true}) {
+      NodeKind k;
+      k.id = shared ? "t.job_shared" : "t.job";
+      k.stage = Stage::Frame;
+      k.inputs = {port("in", display())};
+      k.params = {u32("items"), u32("promised")};
+      k.output = as_port(0);
+      if (shared) k.reuse = Reuse::Shared;
+      r.add_kind(k);
+      for (const bool cut : {false, true}) {
+        Implementation i = impl(k.id, cut ? "job.cut" : "job.whole", "job", {"t.rgba16", "", {}},
+                                [cut](std::span<const NodeShape>, const PlanContext&) {
+          Fragment f;
+          f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+          f.passes[0].cost = Cost{};
+          f.passes[0].cost->fixed = Cost::Fs::fs(1'000'000'000);
+          if (cut) {
+            f.passes[0].cost->unit = Cost::Fs::fs(1'000'000'000);
+            f.passes[0].cut = CutAxis{"items", 8, std::nullopt};
+          } else {
+            f.passes[0].cost->counts = {{"items", Cost::Fs::fs(1'000'000'000)}};
+          }
+          return f;
+        });
+        i.exec.sizes = [](const SizeContext& c) {
+          Sizes z;
+          z.counts = items(c.nodes[0]->params[0].u);
+          return z;
+        };
+        o.wrap(i.id, i.exec);
+        add(r, std::move(i));
+      }
+      line(r, k.id, {"job"});
+    }
+    fused(r, "t.fuse.job_offset", {{"t.job", "job", 0}, {"t.offset", "t.offset", 0}}, true, nullptr, false, false, o.wrap);
+    fused(r, "t.fuse.jobshared_offset", {{"t.job_shared", "job", 0}, {"t.offset", "t.offset", 0}}, true, nullptr, false, false, o.wrap);
+    fused(r, "t.fuse.fill_job_offset", {{"t.fill", "t.fill", 0}, {"t.job", "job", 0}, {"t.offset", "t.offset", 0}}, true, nullptr,
+          false, false, o.wrap);
+    log->clear();
+  }
+};
+
+/// The checks of every executable that must declare one where the job's members do: the forms over them.
+std::map<std::string, Check> job_checks(Check whole, Check cut, Check form = yes) {
+  return {{"job.whole", std::move(whole)}, {"job.cut", std::move(cut)}, {"t.fuse.job_offset", form},
+          {"t.fuse.jobshared_offset", form}, {"t.fuse.fill_job_offset", form}};
+}
+
+Params job(std::uint32_t items, std::uint32_t promise) { return {Value::u32(items), Value::u32(promise)}; }
+
+/// A graph, its plan and what instantiates it, kept together (the context points into them).
+struct Frame {
+  Fit& w;
+  Graph g;
+  ResolvedPreset pr;
+  Planned p;
+  FixedResolver res;
+  LoggedChooser chooser;
+  InstanceContext ctx;
+
+  Frame(Fit& world, Graph graph, Answer a = Answer::Keep, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {},
+        std::uint32_t pick = 0)
+      : w(world), g(std::move(graph)), pr(w.preset(tuning)), p(plan_of(g, pr, w.r)), res(w.td->device(), a), chooser(*w.log, pick) {
+    if (!p.plan) throw std::runtime_error("the plan: " + p.error);
+    answer([a](const ProductRequest&) { return a; });
+    ctx = w.context(g, p.canonical, *p.plan, pr, res, &chooser);
+  }
+  void answer(std::function<Answer(const ProductRequest&)> by) {
+    res.by = [log = w.log, by = std::move(by)](const ProductRequest& q) {
+      log->push_back("ask " + q.label);
+      return by(q);
+    };
+  }
+  Instantiated make() {
+    w.log->clear();
+    return instantiate(ctx);
+  }
+  std::uint32_t node(const std::string& kind) const { return node_of(p, kind); }
+  std::string picked(const Instance& i, const std::string& kind) const {
+    return p.plan->nodes[node(kind)].members[i.picks[node(kind)]];
+  }
+  std::vector<std::string> taken(const Instance& i) const {
+    std::vector<std::string> out;
+    for (std::uint32_t c : i.chains) out.push_back(p.plan->chains[c].id);
+    return out;
+  }
+};
+
+using Ids = std::vector<std::string>;
+
+/// A frame refused for want of a member that fits, or for a wrong promise.
+void refused(const Instantiated& in, Refusal::Kind kind, std::uint32_t node, const std::vector<std::string>& says) {
+  EXPECT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal) << in.error;
+  EXPECT_EQ(in.refusal->kind, kind) << in.error;
+  EXPECT_EQ(in.refusal->node, node) << in.error;
+  for (const std::string& x : says) EXPECT_NE(in.error.find(x), std::string::npos) << x << "\nin: " << in.error;
+}
+
+// ---- Which members and matches run ---------------------------------------------------------------------------------
+
+// 30,000 items in one dispatch are 30 ms, above apple_tile's hard ceiling: the whole member is dropped before the
+// chooser, so before anything is sized, and with one member left there is no choice to ask for.
+TEST(Fit, AMemberThatDoesNotFitIsDroppedBeforeTheChooserAndNeverSized) {
+  Fit w(DeviceClass::AppleTile, job_checks(promised, promised));
+  for (const auto& [n, pick, chosen, asked] : std::vector<std::tuple<std::uint32_t, std::uint32_t, std::string, Ids>>{
+           {24'000, 0, "job.whole", {"job.whole job.cut"}},
+           {24'000, 1, "job.cut", {"job.whole job.cut"}},
+           {24'999, 0, "job.whole", {"job.whole job.cut"}},  // 25 ms: at the ceiling, not above it
+           {25'000, 0, "job.cut", {}},
+           {30'000, 0, "job.cut", {}}}) {
+    Frame f(w, chain(*w.snapshot(), {{"t.job", job(n, n)}}), Answer::Keep, {}, pick);
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << n << ": " << in.error;
+    EXPECT_EQ(f.picked(*in.instance, "t.job"), chosen) << n;
+    EXPECT_EQ(w.of("choose"), asked) << n;
+    EXPECT_EQ(w.of("fits"), (Ids{"job.whole", "job.cut"})) << n;
+    const Ids sized = w.of("sizes");
+    EXPECT_EQ(std::count(sized.begin(), sized.end(), "job.whole"), chosen == "job.whole") << n;
+    EXPECT_EQ(std::count(sized.begin(), sized.end(), "job.cut"), chosen == "job.cut") << n;
+  }
+}
+
+// The chooser's answer counts among the members left, not the plan's.
+TEST(Fit, TheChooserPicksAmongTheMembersLeft) {
+  ExecOptions o;
+  o.grade_two_need = Need{"any device", [](const gpu::DeviceFacts&) { return true; }};
+  for (const auto& [unfit, left, pick, chosen] : std::vector<std::tuple<std::string, std::string, std::uint32_t, std::string>>{
+           {"grade.one", "grade.two grade.need", 1, "grade.need"},
+           {"grade.one", "grade.two grade.need", 0, "grade.two"},
+           {"grade.two", "grade.one grade.need", 1, "grade.need"}}) {
+    Fit w(DeviceClass::VulkanCore, {{unfit, no}}, o);
+    GraphBuilder b(*w.snapshot());
+    const NodeRef src = b.add("t.fill", den1());
+    const NodeRef field = b.add("t.field", seed(1));
+    const NodeRef grade = b.add("t.grade", {Value::f32(1)}, {{Input::of(src)}, {Input::of(field)}});
+    b.picture(grade);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(grade)}}));
+    Frame f(w, built(b.build()), Answer::Keep, {}, pick);
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(w.of("choose"), (Ids{left}));
+    EXPECT_EQ(f.picked(*in.instance, "t.grade"), chosen);
+  }
+}
+
+// Asked when the walk first needs the node: before its product is asked for, a hit included, once whatever the readers,
+// and not at all of what lies under a hit.
+TEST(Fit, IsAskedBeforeTheResolverOnAHitTooAndNotUnderOne) {
+  Fit w(DeviceClass::AppleTile, job_checks(promised, promised));
+  const auto g = [&] { return chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.job_shared", job(2, 2)}, {"t.tint", tint(0.2f)}}); };
+  for (const Answer a : {Answer::Read, Answer::Publish, Answer::Keep}) {
+    Frame f(w, g(), a);
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::string at = "@" + std::to_string(f.node("t.job_shared"));
+    Ids head(w.log->begin(), w.log->begin() + 4);
+    EXPECT_EQ(head, (Ids{"fits job.whole", "fits job.cut", "choose job.whole job.cut", "ask t.rgba16" + at})) << name(a);
+    EXPECT_EQ(w.of("fits").size(), a == Answer::Read ? 2u : 4u) << name(a) << ": the job under it";
+  }
+}
+
+// What a check sees: the node's values, the fragment of the member asked, the raster, the frame's data, the bound the
+// cut holds and the device's hard ceiling; and its price is the cut's own.
+TEST(Fit, SeesTheFrameTheRasterAndTheLimitsAndPricesAsTheCutDoes) {
+  for (const auto& [cls, bound, ceiling] : {std::tuple{DeviceClass::AppleTile, us(9'000), us(25'000)},
+                                            std::tuple{DeviceClass::VulkanCore, us(9'000), std::uint64_t(0)}}) {
+    const int data = 0;
+    std::vector<FinestDispatch> priced;
+    const auto check = [&, bound = bound, ceiling = ceiling](const FitContext& c) {
+      EXPECT_EQ(c.nodes.size(), 1u);
+      EXPECT_EQ(c.nodes[0]->kind->id, "t.job");
+      EXPECT_EQ(c.width, 64u);
+      EXPECT_EQ(c.height, 48u);
+      EXPECT_EQ(c.frame, &data);
+      EXPECT_EQ(c.dispatch_bound_ps, bound);
+      EXPECT_EQ(c.hard_ceiling_ps, ceiling);
+      EXPECT_FALSE(c.by_rows);
+      const FinestDispatches x = c.finest(items(c.nodes[0]->params[1].u));
+      EXPECT_EQ(x.error, "");
+      priced.insert(priced.end(), x.passes.begin(), x.passes.end());
+      return true;
+    };
+    Fit w(cls, job_checks(check, check));
+    w.height = 48;
+    Frame f(w, chain(*w.snapshot(), {{"t.job", job(100, 100)}}), Answer::Keep, {{"dispatch_ns", 9'000'000}});
+    f.ctx.frame = &data;
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(in.instance->dispatch_bound_ps, bound);
+    EXPECT_EQ(priced, (std::vector<FinestDispatch>{{1, us(101), true, true}, {8, us(9), true, true}}));
+  }
+}
+
+// ---- No member fits ------------------------------------------------------------------------------------------------
+
+// A stored product serves the node as it would were nothing checked; where the frame has to produce it, it is refused
+// by name before anything is sized, with what was promised and what it is above.
+TEST(Fit, WhereNoMemberFitsAStoredProductServesAndProducingItIsRefusedByName) {
+  Fit w(DeviceClass::AppleTile, job_checks(promised, no)), open(DeviceClass::AppleTile, {});
+  const auto g = [](const Fit& x) { return chain(*x.snapshot(), {{"t.job_shared", job(30'000, 40'000)}, {"t.tint", tint(0.2f)}}); };
+  Frame hit(w, g(w), Answer::Read), usual(open, g(open), Answer::Read);
+  const Instantiated in = hit.make(), as_usual = usual.make();
+  ASSERT_TRUE(in.instance && as_usual.instance) << in.error << as_usual.error;
+  EXPECT_EQ(in.instance->print(), as_usual.instance->print());
+  EXPECT_EQ(w.of("ask"), open.of("ask"));
+  EXPECT_EQ(w.of("choose"), Ids{}) << "nothing to choose from";
+
+  for (const Answer a : {Answer::Keep, Answer::Publish}) {
+    Frame f(w, g(w), a);
+    const Instantiated out = f.make();
+    refused(out, Refusal::Kind::DispatchBound, f.node("t.job_shared"),
+            {"(t.job_shared) has to be produced", "group 'job'", "implementation 'job.whole': pass 0 'main' is promised at 40001000 ns",
+             "for items 40000", "hard ceiling of 25000000 ns", "implementation 'job.cut': its check (Executable::fits) says it does not fit"});
+    EXPECT_EQ(out.refusal->pass, 0u);
+    EXPECT_EQ(out.refusal->estimate_ps, us(40'001));
+    EXPECT_EQ(out.refusal->bound_ps, us(25'000));
+    EXPECT_EQ(w.of("sizes"), Ids{}) << "refused before anything is sized";
+    EXPECT_EQ(w.of("ask").size(), 1u) << "the store was asked first";
+  }
+}
+
+// A class with no ceiling prices nothing out: an executable that must stay bounded there brings a limit of its own,
+// named with its figures.
+TEST(Fit, WithNoCeilingOnlyALimitOfTheExecutablesOwnRefuses) {
+  const auto own = [](const FitContext& c) { return promised(c) && c.within("list entries", c.nodes[0]->params[1].u, 5'000); };
+  Fit w(DeviceClass::VulkanCore, job_checks(own, own));
+  Frame within(w, chain(*w.snapshot(), {{"t.job", job(5'000, 5'000)}}));
+  EXPECT_TRUE(within.make().instance);
+  Frame above(w, chain(*w.snapshot(), {{"t.job", job(1, 5'001)}}));
+  const Instantiated out = above.make();
+  refused(out, Refusal::Kind::DispatchBound, above.node("t.job"),
+          {"implementation 'job.whole': list entries is promised at 5001, above its own limit of 5000"});
+  EXPECT_EQ(out.refusal->pass, Refusal::kUnknown);
+  Fit priced(DeviceClass::VulkanCore, job_checks(promised, promised));
+  Frame heavy(priced, chain(*priced.snapshot(), {{"t.job", job(1, 4'000'000'000u)}}));
+  EXPECT_TRUE(heavy.make().instance) << "4,000 s in a dispatch, and the class holds no ceiling";
+}
+
+// A promise that leaves out a count its passes are priced by is the check's own error, whatever it answers.
+TEST(Fit, APromiseThatCannotBePricedIsADefect) {
+  const auto nothing = [](const FitContext& c) {
+    EXPECT_FALSE(c.within({}));
+    EXPECT_FALSE(c.within("figure", 2, 1)) << "a later limit does not hide it";
+    return true;
+  };
+  Fit w(DeviceClass::VulkanCore, job_checks(yes, nothing));
+  Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}}));
+  refused(f.make(), Refusal::Kind::Defect, f.node("t.job"), {"implementation 'job.cut'", "pass 0 'main'", "'items'"});
+  EXPECT_EQ(w.of("choose"), Ids{});
+  // A fused form's, named by its last link.
+  const auto form = [](const FitContext& c) { return c.within(std::vector<Count>{{std::string(kTexels), 1, std::nullopt}}); };
+  Fit x(DeviceClass::VulkanCore, job_checks(yes, yes, form));
+  Frame g(x, chain(*x.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}}));
+  refused(g.make(), Refusal::Kind::Defect, g.node("t.offset"), {"fused form 't.fuse.", "'texels'"});
+}
+
+// ---- Fused forms ---------------------------------------------------------------------------------------------------
+
+// A form that does not fit is not taken, and the next match is considered as it would be with that form unregistered.
+TEST(Fit, AFormThatDoesNotFitIsNotTakenAndAShorterMatchIs) {
+  for (const auto& [longest, shorter, taken] : std::vector<std::tuple<bool, bool, Ids>>{
+           {true, true, {"t.fuse.fill_job_offset"}}, {false, true, {"t.fuse.job_offset"}}, {false, false, {}}}) {
+    auto checks = job_checks(yes, yes);
+    if (!longest) checks["t.fuse.fill_job_offset"] = no;
+    if (!shorter) checks["t.fuse.job_offset"] = no;
+    Fit w(DeviceClass::VulkanCore, checks);
+    Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}));
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.taken(*in.instance), taken);
+    const Ids sized = w.of("sizes");
+    EXPECT_EQ(std::count(sized.begin(), sized.end(), "job.whole"), taken.empty());
+    for (const std::string id : {"t.fuse.fill_job_offset", "t.fuse.job_offset"}) {
+      const Ids asked = w.of("fits");
+      EXPECT_EQ(std::count(asked.begin(), asked.end(), id), 1) << id << ": once";
+      EXPECT_EQ(std::count(sized.begin(), sized.end(), id), !taken.empty() && taken[0] == id) << id;
+    }
+  }
+}
+
+// A form is asked before any product it would elide is asked for.
+TEST(Fit, AFormIsAskedBeforeTheProductsItElidesAreAskedFor) {
+  Fit w(DeviceClass::VulkanCore, job_checks(yes, yes));
+  Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}));
+  const Instantiated in = f.make();
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(f.taken(*in.instance), (Ids{"t.fuse.jobshared_offset"}));
+  const auto at = [&](const std::string& l) { return std::find(w.log->begin(), w.log->end(), l) - w.log->begin(); };
+  const std::string ask = "ask t.rgba16@" + std::to_string(f.node("t.job_shared"));
+  EXPECT_LT(at("fits t.fuse.jobshared_offset"), at(ask));
+  EXPECT_LT(at("fits job.cut"), at(ask));
+  EXPECT_LT(at(ask), std::ptrdiff_t(w.log->size()));
+}
+
+// A form that fits serves a node none of whose members does; one that does not leaves the node to be produced.
+TEST(Fit, AFormThatFitsServesANodeNoMemberDoes) {
+  for (const bool fits : {true, false}) {
+    Fit w(DeviceClass::VulkanCore, job_checks(no, no, fits ? yes : no));
+    for (const std::string kind : {"t.job", "t.job_shared"}) {
+      Frame f(w, chain(*w.snapshot(), {{kind, job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}));
+      const Instantiated in = f.make();
+      if (fits) {
+        ASSERT_TRUE(in.instance) << in.error;
+        EXPECT_EQ(f.taken(*in.instance).size(), 1u) << kind;
+      } else {
+        refused(in, Refusal::Kind::DispatchBound, f.node(kind), {"implementation 'job.whole'", "implementation 'job.cut'"});
+        EXPECT_EQ(w.of("sizes"), Ids{});
+      }
+    }
+  }
+}
+
+// Where a node's ids are demanded, a frame may record its fragment without them (its main product, published from a
+// unit of its own) and the one with them (a shadow production): both have to fit. And ids are made in the frame, so a
+// stored main product does not serve a node whose ids are demanded.
+TEST(Fit, WhereIdsAreDemandedBothFragmentsHaveToFit) {
+  const auto graph = [](const Fit& w, bool ids) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef src = b.add("t.fill", den1());
+    const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(src)}});
+    const NodeRef z = b.add("t.blur", amount(1), {{Input::of(a)}});
+    b.picture(z);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(z)}}));
+    if (ids) b.root(RootKind::Ids, a);
+    return built(b.build());
+  };
+  std::vector<std::size_t> uses;  // of each fragment asked about: 2 without ids, 4 with (the input's and its own)
+  const auto without = [&](const FitContext& c) {
+    uses.push_back(c.fragment.passes[0].uses.size());
+    return uses.back() == 2;
+  };
+  Fit w(DeviceClass::VulkanCore, {{"t.ids_shared", without}, {"t.fuse.ids_shared_offset", yes}});
+  Frame plain(w, graph(w, false), Answer::Read), ids(w, graph(w, true), Answer::Read);
+  EXPECT_TRUE(plain.make().instance);
+  EXPECT_EQ(uses, (std::vector<std::size_t>{2}));
+  uses.clear();
+  refused(ids.make(), Refusal::Kind::DispatchBound, ids.node("t.ids_shared"), {"implementation 't.ids_shared'"});
+  EXPECT_EQ(uses, (std::vector<std::size_t>{2, 4})) << "asked once of each";
+  EXPECT_EQ(w.of("sizes"), Ids{});
+
+  // The form over it writes ids: asked over both of its fragments, and not taken where the one with ids does not fit.
+  ExecOptions o;
+  o.fused_ids = true;
+  for (const bool fits : {true, false}) {
+    std::size_t asked = 0;
+    Fit x(DeviceClass::VulkanCore, {{"t.fuse.ids_shared_offset", [&](const FitContext& c) {
+                                       ++asked;
+                                       return fits || c.fragment.passes[0].uses.size() == 2;
+                                     }}}, o);
+    GraphBuilder b(*x.snapshot());
+    const NodeRef src = b.add("t.fill", den1());
+    const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(src)}});
+    const NodeRef c = b.add("t.ids_offset", amount(0.3f), {{Input::of(a)}});
+    b.picture(c);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(c)}}));
+    b.root(RootKind::Ids, c);
+    Frame f(x, built(b.build()));
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(asked, 2u);
+    EXPECT_EQ(f.taken(*in.instance), fits ? Ids{"t.fuse.ids_shared_offset"} : Ids{});
+  }
+}
+
+// ---- The registry's rule -------------------------------------------------------------------------------------------
+
+// A form that replaces a group with a member that has a check has one too, in either order of registration.
+TEST(Fit, AFormOverAMemberWithACheckDeclaresOneInEitherOrder) {
+  const auto member = [](const std::string& id, bool check) {
+    Implementation i = impl("t.tint", id, "t.tint", {"t.rgba16", "", {}}, generic);
+    if (check) i.exec.fits = yes;
+    return i;
+  };
+  const std::vector<ChainLink> links{{"t.blur", "t.blur", 0}, {"t.tint", "t.tint", 0}};
+  const auto check = [](const std::string&, Executable& x) { x.fits = yes; };
+  ExecOptions o;
+  o.fusions = false;
+  for (const bool form_checks : {false, true}) {
+    std::string e;
+    World member_first(false, DeviceClass::VulkanCore, o);
+    add(member_first.r, member("tint.checked", true));
+    const std::uint64_t before = member_first.r.fused_forms().size();
+    EXPECT_EQ(fused(member_first.r, "t.fuse.x", links, true, &e, false, false, form_checks ? check : decltype(ExecOptions::wrap){}),
+              form_checks) << e;
+    if (!form_checks) {
+      for (const char* want : {"fused form 't.fuse.x'", "'tint.checked'", "'t.tint'", "Executable::fits"})
+        EXPECT_NE(e.find(want), std::string::npos) << want << ": " << e;
+      EXPECT_EQ(member_first.r.fused_forms().size(), before);
+    }
+    World form_first(false, DeviceClass::VulkanCore, o);
+    e.clear();
+    ASSERT_TRUE(fused(form_first.r, "t.fuse.x", links, true, &e, false, false, form_checks ? check : decltype(ExecOptions::wrap){})) << e;
+    EXPECT_TRUE(form_first.r.add_implementation(member("tint.plain", false), &e)) << e;
+    EXPECT_EQ(form_first.r.add_implementation(member("tint.checked", true), &e), form_checks) << e;
+    if (!form_checks) {
+      for (const char* want : {"fused form 't.fuse.x'", "'tint.checked'", "'t.tint'", "Executable::fits"})
+        EXPECT_NE(e.find(want), std::string::npos) << want << ": " << e;
+      EXPECT_FALSE(form_first.r.implementation("t.tint", "tint.checked"));
+    }
+  }
+}
+
+// ---- A wrong promise -----------------------------------------------------------------------------------------------
+
+// An executable that said it fits and is above the hard ceiling once sized is a Defect that names it, not a frame too
+// heavy; one with no check is the DispatchBound it always was. The figures are the same.
+TEST(Fit, OneThatSaidItFitsAndIsRefusedAtTheLimitsIsADefect) {
+  for (const bool checked : {true, false}) {
+    Fit w(DeviceClass::AppleTile, checked ? job_checks(promised, promised) : std::map<std::string, Check>{});
+    Frame f(w, chain(*w.snapshot(), {{"t.job", job(30'000, 10)}}));
+    const Instantiated out = f.make();
+    refused(out, checked ? Refusal::Kind::Defect : Refusal::Kind::DispatchBound, f.node("t.job"),
+            {"implementation 'job.whole'", "estimated at 30001000 ns", "hard ceiling of 25000000 ns"});
+    EXPECT_EQ(out.error.find("said it fits (Executable::fits)") != std::string::npos, checked) << out.error;
+    EXPECT_EQ(out.refusal->pass, 0u);
+    EXPECT_EQ(out.refusal->estimate_ps, us(30'001));
+    EXPECT_EQ(out.refusal->bound_ps, us(25'000));
+  }
+}
+
+// So is a regional one refused on apple_tile because its product is in parts and the time rule would cut its rows.
+TEST(Fit, OneThatSaidItFitsAndIsInPartsWhereTheTimeRuleCutsIsADefect) {
+  for (const bool checked : {true, false}) {
+    ExecOptions o;
+    o.regional = o.ids_bytes = true;
+    o.fusions = false;
+    std::map<std::string, Check> checks;
+    if (checked) checks["t.ids_offset"] = [](const FitContext& c) { return c.by_rows && c.within({}); };
+    Fit w(DeviceClass::AppleTile, checks, o);
+    GraphBuilder b(*w.snapshot());
+    const NodeRef a = b.add("t.ids_offset", amount(0.3f), {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(a);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(a)}}));
+    b.root(RootKind::Ids, a);
+    // 64 records of ids in parts of 32; the placeholder's 12 us above a bound of 10.1 us, so its rows are cut.
+    Frame f(w, built(b.build()), Answer::Keep, {{"dispatch_ns", 10'100}, {"slot_bytes_limit", 128}, {"target_memory", 1}, {"band_bytes", 0}});
+    const Instantiated out = f.make();
+    refused(out, checked ? Refusal::Kind::Defect : Refusal::Kind::DispatchBound, f.node("t.ids_offset"),
+            {"implementation 't.ids_offset'", "a product it writes is in parts"});
+    EXPECT_EQ(out.error.find("said it fits (Executable::fits)") != std::string::npos, checked) << out.error;
+  }
+}
+
+// ---- Nothing moves -------------------------------------------------------------------------------------------------
+
+// Checks that always say yes leave the plan, the instance, the questions and their order as with none.
+TEST(Fit, AChecksYesMovesNothing) {
+  const auto checks = [] {
+    auto c = job_checks(yes, yes);
+    for (const char* id : {"grade.one", "grade.two", "t.fill", "t.tint", "t.offset", "t.encode", "t.ids_shared", "t.ids_offset",
+                           "t.tint_shared", "t.fuse.tint_offset", "t.fuse.fill_tint_offset", "t.fuse.rawtint_offset",
+                           "t.fuse.tintshared_offset", "t.fuse.offset_encode", "t.fuse.ids_shared_offset"})
+      c[id] = yes;
+    return c;
+  }();
+  for (const DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Fit with(cls, checks), none(cls, {});
+    EXPECT_EQ(with.snapshot()->content_hash(), none.snapshot()->content_hash());
+    for (const std::uint32_t n : {8u, 21u, 34u})
+      for (const Answer a : {Answer::Keep, Answer::Publish, Answer::Read}) {
+        Frame x(with, built(test_graph(*with.snapshot(), n)), a, {}, 1), y(none, built(test_graph(*none.snapshot(), n)), a, {}, 1);
+        const Instantiated i = x.make(), j = y.make();
+        ASSERT_TRUE(i.instance && j.instance) << i.error << j.error;
+        EXPECT_EQ(x.p.plan->hash(), y.p.plan->hash());
+        EXPECT_EQ(i.instance->print(), j.instance->print());
+        EXPECT_EQ(i.instance->picks, j.instance->picks);
+        EXPECT_FALSE(with.of("fits").empty());
+        std::erase_if(*with.log, [](const std::string& l) { return l.rfind("fits ", 0) == 0; });
+        EXPECT_EQ(*with.log, *none.log);
+      }
+  }
+}
+
+// ---- What a retry holds to -----------------------------------------------------------------------------------------
+
+/// Outcomes of `in` where every segment completed but segment `seg` of unit `ui`, judged to need `demand` of capacity 0.
+std::vector<UnitOutcome> overflowed(const Instance& in, std::uint32_t ui = 0, std::uint32_t seg = 0, std::uint64_t demand = 1'000) {
+  std::vector<UnitOutcome> out;
+  for (const Unit& u : in.units) out.push_back(UnitOutcome(u.graph.segments.size()));
+  Verdict& v = out[ui].at(seg).verdict;
+  v.retry = true;
+  if (!in.capacities.empty()) {
+    v.count = 1;
+    v.demands[0] = {0, demand};
+  }
+  return out;
+}
+
+// A retry of a frame where nothing was refused is the first attempt again: the same plan, picks, matches and works, its
+// demands those reported. It asks neither the chooser nor a check, and nothing of the product its match elides; every
+// other product it asks for again.
+TEST(FitRetry, TakesTheSamePicksAndMatchesAndDoesNotAskForWhatTheyElide) {
+  for (const bool checked : {false, true}) {
+    Fit w(DeviceClass::VulkanCore, checked ? job_checks(yes, yes) : std::map<std::string, Check>{});
+    // Two shared products kept: one inside the taken match, one outside.
+    Frame f(w, chain(*w.snapshot(), {{"t.tint_shared", tint(0.1f)}, {"t.job", job(1, 1)}, {"t.pool", seed(1)}, {"t.job_shared", job(1, 1)},
+                                     {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}),
+            Answer::Keep, {}, 1);
+    const Instantiated first = f.make();
+    ASSERT_TRUE(first.instance) << first.error;
+    const Instance& I = *first.instance;
+    EXPECT_EQ(f.taken(I), (Ids{"t.fuse.jobshared_offset"}));
+    EXPECT_EQ(f.picked(I, "t.job"), "job.cut");
+    const std::string tinted = "t.rgba16@" + std::to_string(f.node("t.tint_shared")), jobbed = "t.rgba16@" + std::to_string(f.node("t.job_shared"));
+    EXPECT_EQ(w.of("ask"), (Ids{jobbed, tinted}));
+
+    f.chooser.pick = 0;  // it would now choose another member
+    f.w.log->clear();
+    const Instantiated again = retry(I, overflowed(I), f.ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+    const Instance& J = *again.instance;
+    EXPECT_EQ(J.picks, I.picks);
+    EXPECT_EQ(J.chains, I.chains);
+    EXPECT_EQ(J.settled, I.settled);
+    EXPECT_EQ(w.of("choose"), Ids{});
+    EXPECT_EQ(w.of("fits"), Ids{});
+    EXPECT_EQ(w.of("ask"), (Ids{tinted}));
+    EXPECT_EQ(J.demands, (std::map<CapacityId, std::uint64_t>{{I.capacities[0], 1'000}}));
+    ASSERT_EQ(J.units.size(), I.units.size());
+    std::vector<std::string> a, b;
+    for (std::uint32_t x : I.units[0].works) a.push_back(I.works[x].implementation);
+    for (std::uint32_t x : J.units[0].works) b.push_back(J.works[x].implementation);
+    EXPECT_EQ(a, b);
+    const std::uint32_t q = *f.p.plan->nodes[f.node("t.job_shared")].main;
+    EXPECT_TRUE(J.answers[q].elided);
+    EXPECT_TRUE(J.answers[q].held);
+    EXPECT_FALSE(J.answers[q].asked);
+    EXPECT_EQ(J.answers[q].answer, Answer::Keep);
+
+    // And the retry's own retry holds to the same.
+    f.w.log->clear();
+    const Instantiated third = retry(J, overflowed(J, 0, 0, 2'000), f.ctx);
+    ASSERT_TRUE(third.instance) << third.error;
+    EXPECT_EQ(third.instance->picks, I.picks);
+    EXPECT_EQ(third.instance->chains, I.chains);
+    EXPECT_EQ(w.of("ask"), (Ids{tinted}));
+  }
+}
+
+// Nodes an attempt lowered as their own works stay so: the shared product between them, published by the first attempt,
+// is kept by the second, and the match over it, open to a fresh instance, is not taken.
+TEST(FitRetry, TakesNoMatchOverNodesAnAttemptLoweredOnTheirOwn) {
+  Fit w(DeviceClass::VulkanCore, {});
+  Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.pool", seed(1)}}), Answer::Publish);
+  const Instantiated first = f.make();
+  ASSERT_TRUE(first.instance) << first.error;
+  ASSERT_EQ(first.instance->units.size(), 2u);
+  EXPECT_EQ(f.taken(*first.instance), Ids{});
+  f.answer([](const ProductRequest&) { return Answer::Keep; });
+  EXPECT_EQ(f.taken(*f.make().instance), (Ids{"t.fuse.jobshared_offset"})) << "a fresh instance's";
+  std::vector<UnitOutcome> out = overflowed(*first.instance, 1);
+  out[0][0].outcome = gpu::Outcome::Failed;
+  const Instantiated again = retry(*first.instance, out, f.ctx);
+  ASSERT_TRUE(again.instance) << again.error;
+  EXPECT_EQ(f.taken(*again.instance), Ids{});
+}
+
+// What no attempt lowered (it lay under a product no longer stored) is picked, checked and matched as in a fresh
+// instance, beside what is held to.
+TEST(FitRetry, WhatNoAttemptLoweredIsPickedAndCheckedAfresh) {
+  Fit w(DeviceClass::VulkanCore, job_checks(no, yes));
+  const auto label = [](const Frame& f, const std::string& kind) { return "t.rgba16@" + std::to_string(f.node(kind)); };
+  Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)}}));
+  const std::string stored = label(f, "t.tint_shared");
+  f.answer([&](const ProductRequest& q) { return q.label == stored ? Answer::Read : Answer::Keep; });
+  const Instantiated first = f.make();
+  ASSERT_TRUE(first.instance) << first.error;
+  EXPECT_EQ(w.of("fits"), Ids{}) << "the job lies under the hit";
+  EXPECT_FALSE(first.instance->settled[f.node("t.job")].picked);
+  EXPECT_TRUE(first.instance->settled[f.node("t.tint_shared")].picked);
+  EXPECT_FALSE(first.instance->settled[f.node("t.tint_shared")].ran) << "read, not lowered";
+  EXPECT_TRUE(first.instance->settled[f.node("t.pool")].ran);
+
+  f.answer([](const ProductRequest&) { return Answer::Keep; });
+  f.w.log->clear();
+  const Instantiated again = retry(*first.instance, overflowed(*first.instance), f.ctx);
+  ASSERT_TRUE(again.instance) << again.error;
+  EXPECT_EQ(f.taken(*again.instance), (Ids{"t.fuse.fill_job_offset"}));
+  EXPECT_EQ(f.picked(*again.instance, "t.job"), "job.cut");
+  const Ids asked = w.of("fits");
+  EXPECT_EQ(std::set<std::string>(asked.begin(), asked.end()),
+            (std::set<std::string>{"job.whole", "job.cut", "t.fuse.fill_job_offset", "t.fuse.job_offset"}));
+}
+
+// A node none of whose members fits is served by the store in one attempt; evicted before the next, it has to be
+// produced, and the retry refuses the frame by name.
+TEST(FitRetry, ANodeNoMemberFitsIsRefusedOnceTheStoreNoLongerServesIt) {
+  Fit w(DeviceClass::AppleTile, job_checks(promised, no));
+  Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 40'000)}, {"t.pool", seed(1)}}), Answer::Read);
+  const Instantiated first = f.make();
+  ASSERT_TRUE(first.instance) << first.error;
+  f.answer([](const ProductRequest&) { return Answer::Keep; });
+  const Instantiated again = retry(*first.instance, overflowed(*first.instance), f.ctx);
+  refused(again, Refusal::Kind::DispatchBound, f.node("t.job_shared"), {"promised at 40001000 ns"});
+}
+
+// The picture elided by a match whose own product a retry carries: nothing in the frame reads it, so it is neither made
+// nor, where no member of it fits, refused.
+TEST(FitRetry, APictureElidedBehindACarriedProductIsNotMadeAgain) {
+  for (const bool fits : {true, false}) {
+    // Ids that report, so that their shadow productions end segments after the picture's.
+    ExecOptions o;
+    o.wrap = [](const std::string& id, Executable& x) {
+      if (id != "t.ids_offset") return;
+      x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = generic(s, c);
+        f.slots = {bytes("counter"), bytes("readback", gpu::Memory::Readback)};
+        f.passes[0].uses.push_back(use(SlotRef::own(0), W, kC));
+        f.passes.push_back(pass("report", gpu::PassKind::Copy,
+                                {use(SlotRef::own(0), R, gpu::kStageCopy), use(SlotRef::own(1), W, gpu::kStageCopy)}));
+        f.judged = {{"pool", {1}}};
+        f.capacities = {"pool"};
+        return f;
+      };
+    };
+    Fit w(DeviceClass::VulkanCore, job_checks(fits ? yes : no, no), o);
+    NodeKind store;  // an output in device memory, which a retry can carry
+    store.id = "t.store";
+    store.stage = Stage::Output;
+    store.conversion = Conversion::OutputEncode;
+    store.inputs = {port("picture", display())};
+    store.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster()});
+    ASSERT_TRUE(w.r.add_kind(store));
+    add(w.r, impl("t.store", "t.store", "", {"t.rgba16", "", {}}, generic));
+    line(w.r, "t.store", {"t.store"});
+    fused(w.r, "t.fuse.job_store", {{"t.job", "job", 0}, {"t.store", "t.store", 0}}, true, nullptr, false, false,
+          [](const std::string&, Executable& x) { x.fits = yes; });
+    GraphBuilder b(*w.snapshot());
+    const NodeRef src = b.add("t.fill", den1());
+    const NodeRef pic = b.add("t.job", job(1, 1), {{Input::of(src)}});
+    b.picture(pic);
+    b.root(RootKind::Output, b.add("t.store", {}, {{Input::of(pic)}}));
+    const NodeRef ids = b.add("t.ids_offset", amount(0.1f), {{Input::of(src)}});
+    b.root(RootKind::Ids, b.add("t.ids_offset", amount(0.2f), {{Input::of(ids)}}));
+    Frame f(w, built(b.build()));
+    const Instantiated first = f.make();
+    ASSERT_TRUE(first.instance) << first.error;
+    const Instance& I = *first.instance;
+    ASSERT_EQ(f.taken(I), (Ids{"t.fuse.job_store"}));
+    ASSERT_EQ(I.units[0].graph.segments.size(), 2u) << I.print();
+    const Instantiated again = retry(I, overflowed(I, 0, 1), f.ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+    const Unit& u = again.instance->units[0];
+    bool kept = false;
+    for (const std::string& l : carried(u)) kept |= l.rfind("t.store#", 0) == 0;
+    EXPECT_TRUE(kept) << again.instance->print();
+    for (std::uint32_t x : u.works) EXPECT_NE(again.instance->works[x].node, f.node("t.job")) << again.instance->print();
+    EXPECT_EQ(f.taken(*again.instance), Ids{});
+  }
+}
+
+}  // namespace
+}  // namespace palladion::graph

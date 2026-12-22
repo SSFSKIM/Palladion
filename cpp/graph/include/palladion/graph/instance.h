@@ -4,7 +4,10 @@
 // L2. An instance is a function of the plan and of what the plan must not see: the stream data's sizes (each
 //     implementation's `sizes`, which may count from the frame its node belongs to), the resolver's answer per product
 //     the plan stores Shared (read it; produce it here and publish it; produce it here and keep it), the capacity
-//     table, and the chooser's pick per identity group among the members whose needs hold on the device. The extent is
+//     table, and the chooser's pick per identity group among the members whose needs hold on the device and that fit
+//     the frame (Executable::fits, asked when the walk first needs the node, before the resolver is asked for its
+//     product, so on a hit too). Where no member fits, a stored product or a fused form that fits still serves the
+//     node, and a unit that has to produce it refuses the frame by name (DispatchBound). The extent is
 //     the preset's output size (PresetSettings.output_width and output_height, in the preset key), the same for every
 //     frame of the preset. A hit, a miss that publishes and a miss that keeps are one plan and three instances. An
 //     instance is one or more units, each a pass graph with its bindings, its reservation, its CPU work, its record
@@ -86,6 +89,8 @@
 //     except for writes by works with a judgment at or beyond the cutoff and their transitive dependents. This
 //     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
 //     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
+//     It keeps the picks and takes exactly the matches of the attempts before it over every node they lowered, and so
+//     asks nothing of the products those matches elide (retry, below).
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
 //     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
@@ -106,7 +111,8 @@
 //     pass above the bound at its finest cut lowers one over-bound chunk per finest unit, on every class, recorded
 //     (PassCut::over, Instance::over_bound_chunks, the print and a named report); a compute dispatch above its class's
 //     hard ceiling (hard_dispatch_ns, registry.h) is refused by name (Refusal::Kind::DispatchBound: cured only by a
-//     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job). A
+//     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job), and
+//     as a Defect where its executable had said it fits (Executable::fits). A
 //     pass with no estimate is reported (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps),
 //     which graph-check compares with its timestamps.
 #pragma once
@@ -176,8 +182,8 @@ class Resolver {
 };
 
 /// Which member of an identity group runs (the plan holds the fragment of every member registered for the class). It is
-/// handed the members whose needs hold on the device (ResolvedPreset::runnable), in registration order. Bytes are equal
-/// whichever.
+/// handed the members whose needs hold on the device (ResolvedPreset::runnable) and that fit the frame
+/// (Executable::fits), in registration order, where that leaves it a choice. Bytes are equal whichever.
 class Chooser {
  public:
   virtual ~Chooser() = default;
@@ -629,12 +635,13 @@ struct Unit {
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
-/// a unit of the instance would bind has one (`asked`, or `carried`); one under a read has none. With `offset_read` it
+/// a unit of the instance would bind has one (`asked`, `carried` or `held`); one under a read has none. With `offset_read` it
 /// is N4's list of products another frame of the job wants, in constant time per product.
 struct ProductAnswer {
   bool asked = false;
   Answer answer = Answer::Keep;
   bool carried = false;      // a retry: kept by a unit of the previous instance and carried; answered keep, not asked
+  bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
@@ -650,6 +657,14 @@ struct Instance {
   std::vector<ProductAnswer> answers;  // per plan product
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
+  /// Per canonical node, what the frame's attempts so far, this one included, settled, which a retry holds to (retry).
+  struct Settled {
+    bool picked = false;      // its member (`picks`), among those that fit
+    bool ran = false;         // an attempt lowered a work that makes its main product or elides it: `chain`'s
+    std::int32_t chain = -1;  // the plan's match; -1: its own work
+    bool operator==(const Settled&) const = default;
+  };
+  std::vector<Settled> settled;
   std::vector<CapacityId> capacities;
   /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or a pass on a class other
   /// than apple_tile, with no estimate; and each pass over dispatch_ns at the finest cut its axis allows, below its
@@ -773,6 +788,11 @@ std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 /// its accepted products carried whole (L7) and every demand used for new production; a unit with no cutoff is
 /// done and gone. The resolver is asked again for every product the new units read or publish. Every demand is also
 /// in Instance::demands, for the caller to learn into its table.
+/// A frame's stream regions are keyed by node and slot, and another member or fused form could want other bytes under
+/// the same key. So a retry keeps every pick an earlier attempt made, and of the nodes an attempt lowered it takes
+/// exactly the matches that attempt took: no other match over any of them, and no question to the resolver for a product
+/// those matches elide. A node no attempt lowered (it lay under a product that is no longer stored) is picked and
+/// matched as in a fresh instance. Neither a chooser nor a fit check is asked again of what is settled.
 Instantiated retry(const Instance& previous, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx);
 
 }  // namespace palladion::graph

@@ -6665,15 +6665,16 @@ TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
   }
 }
 
-// ---- A chain taken on a later retry -----------------------------------------------------------------------------
+// ---- A chain open only on a later retry -------------------------------------------------------------------------
 
 /// X -> A -> B, all with ids (t.ids_offset, t.ids_shared, t.ids_offset), ids roots on A and B; t.ids_* judged, each
 /// reporting after its outputs, so each ends a segment. The resolver answers Read for A's shared product on the first
-/// two attempts and Keep on the third, so A and B do not fuse until then (t.fuse.ids_shared_offset, with ids). Each of
-/// the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them before B), and
-/// the first retry, whose B reads A's ids, no longer reads X's. On the second retry A and B fuse, and the fused form's
-/// ids fragment writes A's ids again from X's: X's ids must be demanded and written, though A's are carried.
-TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
+/// two attempts and Keep on the third, so a fresh instance would fuse A and B then (t.fuse.ids_shared_offset, with
+/// ids). Each of the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them
+/// before B), and the first retry, whose B reads A's ids, no longer reads X's. The second retry makes A's main product
+/// by A's own work and B's by B's: B ran on its own before, and a retry takes no match over such a node (another form
+/// could want other bytes in the stream regions B left). It reads A's carried ids, so nothing writes them or X's again.
+TEST(FusedRetry, AChainOpenOnlyOnALaterRetryIsNotTakenAndTheCarriedIdsAreRead) {
   constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
   ExecOptions o;
   o.fused_ids = true;
@@ -6800,13 +6801,20 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
       made.push_back(retry(in, out, ctx));
       continue;
     }
-    // The second retry: A kept, so A and B fuse; the fused form writes A's ids again from X's, which X writes.
-    ASSERT_EQ(in.chains.size(), 1u) << in.print();
+    // The second retry: A kept. Its match with B is open to a fresh instance, and not to this one.
+    EXPECT_TRUE(in.chains.empty()) << in.print();
     EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
-    bool x_ids = false;
+    EXPECT_FALSE(has(u, ids_x)) << in.print();
+    std::vector<std::string> made_by;
     for (std::uint32_t wk : u.works)
-      if (in.works[wk].node == *nx) x_ids = in.works[wk].ids;
-    EXPECT_TRUE(x_ids) << "X's work writes its ids\n" << in.print();
+      if (in.works[wk].node == *na || in.works[wk].node == *nb)
+        made_by.push_back(in.works[wk].implementation + (in.works[wk].ids ? "+ids" : ""));
+    EXPECT_EQ(made_by, (std::vector<std::string>{"t.ids_shared", "t.ids_offset+ids"})) << in.print();
+    {
+      const Instantiated f = instantiate(ctx);
+      ASSERT_TRUE(f.instance) << f.error;
+      EXPECT_EQ(f.instance->chains.size(), 1u) << "open to a fresh instance";
+    }
     run.before = nullptr;
     const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
     ASSERT_EQ(out.size(), 1u) << e;
