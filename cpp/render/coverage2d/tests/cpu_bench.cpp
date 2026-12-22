@@ -305,6 +305,7 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
 // Where the time goes: alternating laps in one process, no guard and no
 // hash. For finding work to remove, not for a result to report.
 void loop(const std::string& file, uint32_t fr, int scale, int threads, int laps) {
+  require(laps > 0, "LAPS must be positive");
   Corpus input(file);
   const auto bg = pdl::background(input.source);
   auto [list, desc] = input.picture(fr, float(scale));
