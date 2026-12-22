@@ -61,7 +61,7 @@ def packages(names: list[str], at: Path, base: dict[str, str]) -> dict[str, Path
                 script = at / f"{name}.py"
                 script.write_text(SHOT.format(classroom=ROOT / "perf/c11/library/classroom", titled=name == "titled"))
                 out_of([sys.executable, script, "--build", "--out", at / name], env=env)
-                found[name] = at / name / "scene.pldn"
+                found[name] = at / name / f"{name}.pldn"
     finally:
         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, check=False, capture_output=True)
         shutil.rmtree(runtime, ignore_errors=True)
