@@ -2585,7 +2585,7 @@ void World::apply(Core& core, const Action& a) {
       const auto headBefore = winnerPosition(core);
       const AttemptId winnerBefore = core.winnerAttempt();
       const bool inPlacement = core.deviceTurn(), inTurn = core.productTurn();
-      const std::uint64_t taken = counters(core).editTakeovers;
+      const std::uint64_t taken = counters(core).editTakeovers, parks = counters(core).parkUnwinds;
       bool candidateBefore = false;  // a candidate that has not lost to the winner
       if (waitingForRetryAnswer && !holdOff(cfg.core.mutation))
         for (const auto& [id, r] : core.attemptRecords())
@@ -2654,11 +2654,12 @@ void World::apply(Core& core, const Action& a) {
         const bool refused = e.kind == Event::Kind::Recorded && e.att == id && e.refusal != Refusal::None &&
                              (r.cause == Cause::BindRefused || r.cause == Cause::HolderEnds);
         const bool revoked = r.cause == Cause::Revoked && !(e.kind == Event::Kind::Revoke && e.att == id);
-        if (!core.attemptDead(id) || !(refused || revoked)) continue;
+        const bool parked = r.cause == Cause::OverflowGrowth && counters(core).parkUnwinds != parks;
+        if (!core.attemptDead(id) || !(refused || revoked || parked)) continue;
         if (lostTo != head) lostOut.clear();
         lostTo = head;
         lostOut.insert(pk(r.job, r.stream, r.pos));
-        ++(refused ? witness_.heldAtBind : witness_.heldRevoked);
+        ++(refused ? witness_.heldAtBind : parked ? witness_.heldParked : witness_.heldRevoked);
         if (cfg.countRevocations && revoked) {
           auto& by = revokedFor[pk(r.job, r.stream, r.pos)];
           if (by.contains(core.jobOf(placing))) ++witness_.revokedAgain;

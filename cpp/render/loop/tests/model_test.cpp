@@ -4335,6 +4335,26 @@ TEST(DeviceRoom, StaleProduct) {
   }
 }
 
+// The head's placement waits on the device. The position behind it, let in between two of the head's asks, takes that room
+// with its first unit and is unwound at its second, for holding memory behind a refused bind. It lost to the head as a
+// revoked position does, and waits the head's round out. Started again at once it was back before every ask, for ever;
+// its product's generation grew with each attempt, so no state repeated and the run went on to the depth bound.
+WorldConfig parkedLoser() {
+  WorldConfig w = staleProduct();
+  w.name = "device/parked-loser";
+  w.cancels = 0;
+  w.delayTrust = false;
+  return w;
+}
+TEST(DeviceRoom, ParkedLoserWaits) {
+  const Result r = run(parkedLoser());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.heldParked, 0u);
+}
+TEST(DeviceRoom, ParkedReturnsEarly) { expectRed(parkedLoser(), Mutation::ParkedReturnsEarly, "hold: "); }
+
 // Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent
 // resident. With no layer reclaim to report, the drop's Room must beat the finality judgement.
 WorldConfig evictionOnly() {

@@ -256,7 +256,7 @@ struct Witness {
                 // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
                 // products a served winner had made anew; and, with countRevocations, a position revoked twice for one
                 // winner and the most any was revoked.
-                deviceTurns = 0, heldRevoked = 0, heldAtBind = 0, holdsServed = 0, holdsCancelled = 0,
+                deviceTurns = 0, heldRevoked = 0, heldParked = 0, heldAtBind = 0, holdsServed = 0, holdsCancelled = 0,
                 holdsEndedByName = 0, holdsStopped = 0, holdsDisplaced = 0, madeByWinner = 0, revokedAgain = 0,
                 mostRevocations = 0,
                 deviceAdmitWaits = 0,  // admissions the device refused

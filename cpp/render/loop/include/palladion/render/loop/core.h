@@ -235,6 +235,7 @@ enum class Mutation : std::uint8_t {
   LastCauseWins,             // an attempt's record keeps its last cause, not its first                  -> cause
   CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
   LoserReturnsEarly,         // a position that lost on the device starts again beside the winner's wait      -> hold
+  ParkedReturnsEarly,        // ... one unwound because it held memory behind the winner's refused bind      -> hold
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
   HoldOutlivesWinner,        // a hold stands after its winner ended or was displaced                        -> hold
   HeldClaimKept,             // a held producer keeps its claim, and the winner waits on it                  -> progress
