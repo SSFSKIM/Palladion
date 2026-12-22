@@ -2136,6 +2136,230 @@ TEST(RecycleNeeded, ARetryDecidesAgainAndCarriesNothingGranted) {
   }
 }
 
+// The per-lifetime fill (InstanceContext::lifetime_fill) under a grant, structurally (graph-check's needed arm holds its
+// bytes): every slot of a recycled view, textures too, is filled before the first Write of each view's lifetime, before
+// a cut Write's first chunk and between no two of them; the integer texture with 0, every other with a finite value of
+// its own per lifetime and per fill; a texture by a clear, for which its slot alone gains the target usage. Off, there
+// is none and no slot gains it.
+TEST(RecycleNeeded, TheFillReachesEveryLifetimeOfEverySlotOfAView) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool cut : {false, true})
+      for (const bool state : {false, true}) {
+        std::map<std::uint32_t, std::set<std::uint32_t>> values;  // per component: every value a fill gave it
+        for (const std::uint32_t fill : {0u, 1u, 2u}) {
+          SCOPED_TRACE(std::string(gpu::className(cls)) + (cut ? " cut" : "") + (state ? " granted" : " nothing stated") +
+                       " fill " + std::to_string(fill));
+          Options o;
+          o.cut = cut;
+          if (cut) o.view_ps = 50'000;
+          if (state) o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return of_element(e); };
+          RWorld w(cls, o);
+          std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}};
+          if (cut) tuning.push_back({"dispatch_ns", 100'000});
+          const auto m = make(w, Shape{}, tuning, [fill](InstanceContext& x) { x.lifetime_fill = fill; });
+          ASSERT_TRUE(m->in.instance) << m->in.error;
+          const Instance& in = *m->in.instance;
+          const Unit& u = frame_unit(in);
+          const Plan& p = *m->planned.plan;
+          ASSERT_EQ(u.recycling.views, 8u) << u.recycling.declined;
+          sites_follow_the_data(in, p, u);
+          const auto held = view_slots(u, p);
+          ASSERT_EQ(held.size(), 5u);
+          for (const auto& [s, n] : held) {
+            SCOPED_TRACE(u.labels.slots[s]);
+            const gpu::SlotDecl& d = u.graph.slots[s];
+            const std::uint32_t c = u.slots[s].component;
+            const bool texture = d.kind == gpu::SlotKind::Texture;
+            EXPECT_EQ(texture, c != 4);
+            EXPECT_EQ((d.texture.usage & gpu::kTexColorTarget) != 0, texture && fill);
+            // The slot's uses in order: a fill, then its view's own passes, then the fold's reads, eight times.
+            std::uint32_t views = 0;
+            bool filled = false;
+            for (std::uint32_t i = 0; i < u.passes.size(); ++i)
+              for (std::uint32_t k = u.graph.passes[i].firstUse; k < u.graph.passes[i].firstUse + u.graph.passes[i].useCount; ++k) {
+                if (u.graph.uses[k].slot != s) continue;
+                const PassSite& site = u.passes[i];
+                if (site.kind == PassSite::Kind::LifetimeFill) {
+                  EXPECT_FALSE(filled) << "two fills before one lifetime, at pass " << i;
+                  filled = true;
+                  ASSERT_LT(views, 8u);
+                  EXPECT_EQ(u.graph.passes[i].useCount, 1u);
+                  EXPECT_EQ(u.graph.passes[i].kind, texture ? gpu::PassKind::Render : gpu::PassKind::Fill);
+                  EXPECT_EQ(u.graph.uses[k].access, W);
+                  EXPECT_EQ(u.graph.uses[k].stages, std::uint32_t(texture ? gpu::kStageColorTarget : gpu::kStageCopy));
+                  float v = 0;
+                  std::memcpy(&v, &site.pattern, 4);
+                  if (c == 2) EXPECT_EQ(site.pattern, 0u) << "an integer texture's fill is an index a kernel may follow";
+                  else if (texture) EXPECT_TRUE(v >= 1024 && v < 2048) << v;
+                  else EXPECT_EQ(site.pattern, lifetime_fill_pattern(fill, views));
+                  if (c != 2) EXPECT_TRUE(values[c].insert(site.pattern).second) << "a value given twice: " << site.pattern;
+                  continue;
+                }
+                ASSERT_EQ(site.kind, PassSite::Kind::Work);
+                const Work& work = in.works[site.work];
+                const bool first = work.implementation == "rv.view" && work.fragment->passes[site.tmpl].name == "render" &&
+                                   site.chunk.index == 0;
+                EXPECT_EQ(filled, fill && first) << u.labels.passes[i] << ": filled just before it, or not where it begins "
+                                                    "a lifetime";
+                filled = false;
+                if (!first) continue;
+                EXPECT_EQ(u.graph.uses[k].access, W);
+                EXPECT_EQ(work.node, p.nodes[fold_node(p, 8)].wiring[0][views].node);
+                ++views;
+              }
+            EXPECT_EQ(views, 8u);
+            EXPECT_FALSE(filled);
+          }
+          if (!fill)
+            for (const PassSite& x : u.passes) EXPECT_NE(x.kind, PassSite::Kind::LifetimeFill);
+          EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+          EXPECT_EQ(check_unit(u, cls), "");
+          const gpu::Reservation need = w.td->device().need(u.graph);
+          EXPECT_EQ(u.reservation.textures, need.textures);
+          EXPECT_EQ(u.reservation.scratch, need.scratch);
+          Runner run(*w.td);
+          std::string e;
+          const std::vector<UnitOutcome> out = run.run(in, m->ctx, &e);
+          ASSERT_FALSE(out.empty()) << e;
+          for (const UnitOutcome& x : out) EXPECT_FALSE(cutoff(x));
+          run.release();
+        }
+      }
+}
+
+// A granted view alone in its slots (one step: no lifetime before it, none after) is filled all the same, since what it
+// leaves unwritten is whatever the memory held; a view needed whole, alone in its slots, is not.
+TEST(RecycleNeeded, TheFillReachesAGrantedViewWithOneLifetime) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool part : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (part ? " granted" : " needed whole"));
+      Options o;
+      o.reads = [part](const SizeContext&, std::uint32_t, std::uint32_t) { return part ? Region{1, 2, 8, 8} : kWhole; };
+      RWorld w(cls, o);
+      Shape sh;
+      sh.steps = 1;
+      const auto m = make(w, sh, {}, [](InstanceContext& x) { x.lifetime_fill = 1; });
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const Unit& u = frame_unit(*m->in.instance);
+      ASSERT_EQ(u.needed.size(), 1u);
+      EXPECT_EQ(u.needed[0].verdict, part ? Verdict::Granted : Verdict::AnsweredWhole) << u.needed[0].why;
+      std::set<std::uint32_t> filled;
+      for (std::uint32_t i = 0; i < u.passes.size(); ++i)
+        if (u.passes[i].kind == PassSite::Kind::LifetimeFill) {
+          const std::uint32_t s = u.graph.uses[u.graph.passes[i].firstUse].slot;
+          EXPECT_TRUE(is_view_product(u, *m->planned.plan, s)) << u.labels.slots[s];
+          EXPECT_TRUE(filled.insert(u.slots[s].component).second);
+        }
+      EXPECT_EQ(filled, part ? (std::set<std::uint32_t>{0, 1, 2, 3, 4}) : std::set<std::uint32_t>{});
+      Runner run(*w.td);
+      std::string e;
+      ASSERT_FALSE(run.run(*m->in.instance, m->ctx, &e).empty()) << e;
+      run.release();
+    }
+}
+
+// What a texture is cleared to: 0 for the integer format; else finite, exact in the format, and different for every
+// lifetime and every fill over the ranges its declaration names.
+TEST(RecycleNeeded, AFillsTexelIsSafeInAnIntegerAndDistinctInTheRest) {
+  using F = gpu::Format;
+  for (const F f : {F::R8Unorm, F::RG8Unorm, F::RGBA8Unorm, F::BGRA8Unorm, F::R16Unorm, F::RG16Unorm, F::R16Float,
+                    F::RG16Float, F::RGBA16Float, F::R32Uint, F::R32Float, F::RG32Float, F::RGBA32Float, F::Depth32Float}) {
+    const bool wide = f == F::R16Float || f == F::RG16Float || f == F::RGBA16Float || f == F::R32Float || f == F::RG32Float ||
+                      f == F::RGBA32Float;
+    std::set<float> seen;
+    std::size_t n = 0;
+    for (std::uint32_t fill = 1; fill < (wide ? 16u : 4u); ++fill)
+      for (std::uint32_t k = 0; k < 64; ++k) {
+        const float v = lifetime_fill_texel(fill, k, f);
+        if (f == F::R32Uint) {
+          EXPECT_EQ(v, 0.0f);
+          continue;
+        }
+        EXPECT_TRUE(wide ? v >= 1024 && v < 2048 && v == float(int(v)) : v > 0 && v <= 1) << int(f) << ": " << v;
+        seen.insert(v);
+        ++n;
+      }
+    EXPECT_EQ(seen.size(), n) << "format " << int(f);
+  }
+}
+
+/// Everything a unit records, beside its print: each slot's declaration (a texture's usage, which no print shows), each
+/// use, pass, list and segment, what each pass is handed, and the reservation.
+std::string recorded(const Unit& u) {
+  std::string o;
+  const auto put = [&](std::initializer_list<std::uint64_t> v) {
+    for (std::uint64_t x : v) o += std::to_string(x) + " ";
+    o += "\n";
+  };
+  for (const gpu::SlotDecl& d : u.graph.slots)
+    put({std::uint64_t(d.own), std::uint64_t(d.kind), std::uint64_t(d.memory), d.key, d.carried, d.kept, d.produced, d.bytes,
+         std::uint64_t(d.texture.format), d.texture.width, d.texture.height, d.texture.layers, d.texture.levels,
+         d.texture.samples, d.texture.usage});
+  for (const gpu::UseDecl& x : u.graph.uses) put({x.slot, std::uint64_t(x.access), x.stages});
+  for (const gpu::PassDecl& x : u.graph.passes) put({std::uint64_t(x.kind), x.firstUse, x.useCount, x.flags});
+  for (const gpu::ListDecl& x : u.graph.lists) put({x.firstPass, x.passCount});
+  for (const gpu::SegmentDecl& x : u.graph.segments) put({x.firstList, x.listCount});
+  for (const PassSite& x : u.passes)
+    put({std::uint64_t(x.kind), x.work, x.tmpl, x.repetition, x.count, x.region.x, x.region.y, x.region.width,
+         x.region.height, x.chunk.begin, x.chunk.end, x.chunk.index, x.chunk.count, x.needed.x, x.needed.y, x.needed.width,
+         x.needed.height, x.pattern});
+  put({u.reservation.scratch, u.reservation.stream, u.reservation.readback, u.reservation.textures});
+  return o;
+}
+
+/// The plan's hash, and the hashes of the instance's print and of what its frame unit records (`recorded`), of frames
+/// whose fold states what it reads, with the per-lifetime fill off (InstanceContext::lifetime_fill). Pinned at
+/// 25e7b850f, before the fill reached a texture or a granted view.
+TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
+  struct Case {
+    std::string name;
+    std::function<void(Options&, Shape&)> set;
+    std::vector<std::pair<std::string, std::uint64_t>> tuning;
+  };
+  const std::vector<Case> cases{
+      {"granted", [](Options&, Shape&) {}, {}},
+      {"granted lists", [](Options&, Shape&) {}, {{"lists_per_frame", 4}, {"stream_steps", 1}}},
+      {"acc ids", [](Options& o, Shape& s) { o.accumulate = true, s.ids = true; }, {}},
+      {"judged ids", [](Options& o, Shape& s) { o.judged = true, s.ids = true; }, {{"lists_per_frame", 2}}},
+      {"cut", [](Options& o, Shape&) { o.cut = true, o.view_ps = 50'000; }, {{"dispatch_ns", 100'000}}},
+      {"undeclared", [](Options& o, Shape&) { o.declare = false; }, {}},
+      {"reverse", [](Options& o, Shape&) { o.reverse = true; }, {}},
+      {"nothing stated", [](Options& o, Shape&) { o.reads = nullptr; }, {}},
+  };
+  std::vector<std::string> got;
+  for (const Case& c : cases)
+    for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+      Options o;
+      o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return of_element(e); };
+      Shape sh;
+      c.set(o, sh);
+      RWorld w(cls, o);
+      const auto m = make(w, sh, c.tuning);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      got.push_back(c.name + " " + gpu::className(cls) + " " + m->planned.plan->hash().hex().substr(0, 16) + " " +
+                    short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
+    }
+  const std::vector<std::string> pinned{
+      "granted vulkan_core 813cb0270f873953 1979e3e30f91f704 064a35210ffced36",
+      "granted apple_tile 40c859bb8be1bdec 1979e3e30f91f704 064a35210ffced36",
+      "granted lists vulkan_core 12f2fa5c3e24e5ce d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "granted lists apple_tile 96201c4f97735e45 d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "acc ids vulkan_core 8a0648a9526b56d3 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "acc ids apple_tile 7bea95c2b00bfe09 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "judged ids vulkan_core 863f1b1c459f7de3 b713594fe74548bf 4558f9d0c308e1da",
+      "judged ids apple_tile a857c101a067c705 b713594fe74548bf 4558f9d0c308e1da",
+      "cut vulkan_core 7697ce928f3d1bfd 908fa813fdda4246 c4b57063eed7e9d7",
+      "cut apple_tile 4d409af036feef07 908fa813fdda4246 c4b57063eed7e9d7",
+      "undeclared vulkan_core 1c704c6fc5aa0683 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "undeclared apple_tile 4227b5f50eee3404 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "reverse vulkan_core f3f83d2bbb291d2a 98174fa5249c45f3 0ba6e3844dc7e9a0",
+      "reverse apple_tile 4f3ebb5fa39635bd 98174fa5249c45f3 0ba6e3844dc7e9a0",
+      "nothing stated vulkan_core 813cb0270f873953 0b02309d4b04e59e 45df77e15194594f",
+      "nothing stated apple_tile 40c859bb8be1bdec 0b02309d4b04e59e 45df77e15194594f",
+  };
+  EXPECT_EQ(got, pinned);
+}
+
 // ---- Graphs that declare nothing ----------------------------------------------------------------------------------
 
 /// The plan's and the instance print's hashes of graphs whose views are declared recyclable (or not) and whose reader

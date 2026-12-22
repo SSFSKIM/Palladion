@@ -93,6 +93,12 @@ PLD_ARM(Runs, runs_at_sizes)
 void recycle_cells(const Exec& ex) { recycle_arm(ex); }
 PLD_ARM(Recycle, recycle_cells)
 
+// What is needed of a view, on the same cells: a view that leaves the rest unwritten changes no byte under a fold that
+// states what it reads, and under one that states less the per-lifetime fill shows every pixel it lied about
+// (needed_arm).
+void needed_cells(const Exec& ex) { needed_arm(ex); }
+PLD_ARM(NeededAndALyingReader, needed_cells)
+
 // The bound on one dispatch (case f): each dispatch's GPU interval against its estimate, at 1440p and 4K. Every case
 // here runs under validation, so this one records each ratio and judges none (dispatch_timing.h); the judged form is
 // graph-cost's GraphCost.TimestampsAgainstEstimates, unvalidated.
