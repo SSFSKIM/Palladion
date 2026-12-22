@@ -964,7 +964,7 @@ TEST(FusedOutputs, TheEnginesFramesTakeTheForm) {
       for (Class of : {Class::Master, Class::Edit}) {
         SCOPED_TRACE(std::string(gpu::className(cls)) + " " + name(form_of(k, cls)) + (of == Class::Edit ? " edit" : " master"));
         const FusedWorld f(cls);
-        const EngineRun r = run_engine(f.w, {k}, 2, false, 3, {}, 0, 0, 64, 64, of);
+        const EngineRun r = run_engine(f.w, {k}, k == OutputKind::Surface ? 2 : 0, false, 3, {}, 0, 0, 64, 64, of);
         EXPECT_EQ(r.failure, Failure::None) << r.text;
         EXPECT_EQ(r.committed.size(), 3u);
         EXPECT_GE(f.counts->fused, 3u);
