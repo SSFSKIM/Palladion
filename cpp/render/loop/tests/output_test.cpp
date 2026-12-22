@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "exec_kinds.h"
+#include "frame_context.h"
 #include "output_reference.h"
 #include "output_world.h"
 #include "palladion/gpu/trace.h"
@@ -122,7 +123,7 @@ TEST(OutputKinds, ModuleIsPinned) {
   const auto m = shaders::outputs();
   ASSERT_TRUE(m);
   EXPECT_TRUE(m->noContract) << "shaders/loop/outputs.slang must be built with NO_CONTRACT";
-  for (const char* entry : {"csRgba8", "csNv12", "csPlanes"}) {
+  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPlanes"}) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
   }
@@ -134,7 +135,8 @@ TEST(OutputKinds, GroupSizesAreTheKernels) {
   const auto m = shaders::outputs();
   ASSERT_TRUE(m);
   const std::pair<const char*, const U*> kernels[] = {
-      {"csRgba8", abi::kRgba8Group}, {"csNv12", abi::kNv12Group}, {"csPlanes", abi::kPlanesGroup}};
+      {"csRgba8", abi::kRgba8Group}, {"csRgba32", abi::kWideGroup}, {"csNv12", abi::kNv12Group},
+      {"csPack32", abi::kWideGroup}, {"csPlanes", abi::kPlanesGroup}};
   for (const auto& [name, group] : kernels) {
     const auto e = std::ranges::find_if(m->entries, [&](const gpu::ShaderEntry& x) { return x.name == name; });
     ASSERT_NE(e, m->entries.end()) << name;
@@ -208,6 +210,7 @@ TEST(OutputKinds, DeclaredCostsLower) {
 
 // What one record call dispatched, captured by a list of the test's own around the production record callback.
 struct Dispatch {
+  gpu::Pipeline* pipeline = nullptr;
   std::vector<std::byte> push;
   U x = 0, y = 0, z = 0;
 };
@@ -217,8 +220,9 @@ class CaptureEncoder final : public gpu::PassEncoder {
   std::uint64_t address(std::uint32_t use) const override { return 0x10000 + use; }
   std::uint64_t handle(std::uint32_t use) const override { return 0x20000 + use; }
   gpu::Location location(std::uint32_t) const override { return {}; }
-  void dispatch(gpu::Pipeline*, const void* push, std::uint32_t bytes, U x, U y, U z) override {
+  void dispatch(gpu::Pipeline* pipeline, const void* push, std::uint32_t bytes, U x, U y, U z) override {
     Dispatch d;
+    d.pipeline = pipeline;
     d.push.resize(bytes);
     std::memcpy(d.push.data(), push, bytes);
     d.x = x, d.y = y, d.z = z;
@@ -314,6 +318,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
   const Extent even = even_extent(c.width, c.height);
+  const bool vk = cls == gpu::DeviceClass::VulkanCore;
+  const bool packed = vk && c.kind == OutputKind::Nv12 && even.width % 4 == 0;
   const U units = c.kind == OutputKind::Rgba8 ? c.height : even.height / 2;
   EXPECT_EQ(cut.axis, graph::PassCut::Axis::Own);
   EXPECT_EQ(cut.extent, units);
@@ -322,11 +328,19 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   // The most units a chunk may hold, from the declared figures alone: the largest e whose one dispatch, the fixed term
   // with the pixels of e units (each unit's rows: one picture row, or two even rows), stays within the bound.
   const std::uint64_t unit_pixels = c.kind == OutputKind::Rgba8 ? c.width : 2ull * even.width;
+  // Vulkan raw NV12 prices texel conversions. The worst fallback pair owns a straddling CbCr word:
+  // the next row's first 2x2 block is charged here, not twice in the total.
+  const bool word = vk && c.kind == OutputKind::Nv12 && !packed;
+  const auto total = unit_pixels * units * (word ? 2 : 1);
+  const auto worst = word ? unit_pixels * 2 + (units > 1 ? 4 : 0) : unit_pixels;
+  ASSERT_EQ(cut.terms.size(), 1u);
+  EXPECT_EQ(cut.terms[0].total, total);
+  EXPECT_EQ(cut.terms[0].per_unit, worst);
   const std::uint64_t bound_ps = p->tuning("dispatch_ns").value_or(0) * 1000;
   std::uint64_t most = units;
   if (bound_ps) {
     const auto ps = [&](std::uint64_t e) {
-      const std::uint64_t f = declared.fixed.value() + declared.counts[0].price.value() * e * unit_pixels;
+      const std::uint64_t f = declared.fixed.value() + declared.counts[0].price.value() * std::min(total, e * worst);
       return (f + 999) / 1000;
     };
     most = 1;
@@ -361,14 +375,17 @@ void drift(gpu::DeviceClass cls, const Case& c) {
     const Dispatch& d = list.encoder.dispatches[0];
     const U count = U(s.chunk.end - s.chunk.begin);
     EXPECT_EQ(d.z, 1u);
+    const bool wide = packed || (vk && c.kind == OutputKind::Rgba8);
+    ASSERT_GT(work->pipelines.size(), U(wide));
+    EXPECT_EQ(d.pipeline, work->pipelines[U(wide)]);
     if (c.kind == OutputKind::Rgba8) {
       const abi::Rgba8 q = push_of<abi::Rgba8>(d);
       EXPECT_EQ(q.row0, s.chunk.begin);
       EXPECT_EQ(q.rows, count);
       EXPECT_EQ(q.width, c.width);
       EXPECT_EQ(q.height, c.height);
-      EXPECT_EQ(d.x, (c.width + abi::kRgba8Group[0] - 1) / abi::kRgba8Group[0]);
-      EXPECT_EQ(d.y, (count + abi::kRgba8Group[1] - 1) / abi::kRgba8Group[1]);
+      EXPECT_EQ(d.x, vk ? (c.width + 31) / 32 : (c.width + 7) / 8);
+      EXPECT_EQ(d.y, vk ? (count + 1) / 2 : (count + 7) / 8);
     } else if (c.kind == OutputKind::Nv12) {
       const abi::Nv12 q = push_of<abi::Nv12>(d);
       EXPECT_EQ(q.pair0, s.chunk.begin);
@@ -377,10 +394,10 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       EXPECT_EQ(q.height, even.height);
       EXPECT_EQ(q.src_width, c.width);
       EXPECT_EQ(q.src_height, c.height);
-      // A thread a word: the pair's luma words, then the most CbCr words a pair owns.
-      const U threads = even.width / 2 + (even.width + 3) / 4;
-      EXPECT_EQ(d.x, (threads + abi::kNv12Group[0] - 1) / abi::kNv12Group[0]);
-      EXPECT_EQ(d.y, (count + abi::kNv12Group[1] - 1) / abi::kNv12Group[1]);
+      // A packed group covers 128 columns of two pairs. Otherwise each lane owns one word.
+      const U words = even.width / 2 + (even.width + 3) / 4;
+      EXPECT_EQ(d.x, packed ? (even.width + 127) / 128 : (words + 63) / 64);
+      EXPECT_EQ(d.y, packed ? (count + 1) / 2 : count);
     } else {
       const abi::Planes q = push_of<abi::Planes>(d);
       EXPECT_EQ(q.pair0, s.chunk.begin);
@@ -420,7 +437,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
 TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
   for (gpu::DeviceClass cls : kClasses)
     for (OutputKind k : kKinds)
-      for (const auto& [wd, ht] : std::vector<std::pair<U, U>>{{64, 48}, {1366, 10}, {65, 33}, {1, 1}, {130, 7}})
+      for (const auto& [wd, ht] : std::vector<std::pair<U, U>>{{64, 48}, {1366, 11}, {1367, 13}, {1368, 11},
+                                                               {65, 33}, {1, 1}, {130, 7}})
         for (std::uint64_t ns : {0, 7'000, 9'000, 20'000}) {
           drift(cls, {k, wd, ht, ns});
           if (HasFatalFailure()) return;
@@ -611,7 +629,7 @@ class Source final : public JobSource {
       : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)) {}
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     auto d = std::make_shared<Described>();
-    d->context = std::make_shared<standin::FrameContext>();
+    d->context = test::frame_context(pos);
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;

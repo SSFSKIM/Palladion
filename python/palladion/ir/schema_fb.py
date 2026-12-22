@@ -5696,12 +5696,48 @@ def TrackEnd(builder):
 
 
 
+# A spoken word: its code points [c0, c1) in NarrationClip.text, and its time in Flicks from
+# the audio's first sample, t0 <= t1.
+class SpokenWord(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 24
+
+    # SpokenWord
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SpokenWord
+    def C0(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # SpokenWord
+    def C1(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # SpokenWord
+    def T0(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # SpokenWord
+    def T1(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(16))
+
+def CreateSpokenWord(builder, c0, c1, t0, t1):
+    builder.Prep(8, 24)
+    builder.PrependInt64(t1)
+    builder.PrependInt64(t0)
+    builder.PrependUint32(c1)
+    builder.PrependUint32(c0)
+    return builder.Offset()
+
+
 # A narration's audio on the timeline (C1 FD3; C3 AD12 `Narration`): blob `blob` (an index
 # into ScenePackage.blobs, role "narration") plays from the solved start of `interval`, a
 # Leaf under Timing.root whose min, preferred and max are `duration` rounded up to the frame
 # grid. A pin at a word is a Constraint from that leaf's start, its offset rounded to the
-# nearest whole frame (ties to the later); words are not in the package. The muxer
-# reads it; rendering does not. Two narrations may not overlap (mixing is undefined).
+# nearest whole frame (ties to the later). The muxer reads it;
+# rendering does not. Two narrations may not overlap (mixing is undefined).
+# `text` is what is spoken (UTF-8) and `words` its words, their ranges ascending and disjoint
+# and their times within the audio, as the lock entry's `speech.words` gives them. Captions and
+# the review timeline are made from them (C7, C8), so they are inside the package hash; no
+# frame key reads them. Both are empty in a clip made without words. `cue_grade`: the times
+# are measured closely enough to place a visual event at (the lock entry's trust `cue`).
 class NarrationClip(object):
     __slots__ = ['_tab']
 
@@ -5752,8 +5788,45 @@ class NarrationClip(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # NarrationClip
+    def Text(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # NarrationClip
+    def Words(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 24
+            obj = SpokenWord()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # NarrationClip
+    def WordsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # NarrationClip
+    def WordsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
+    # NarrationClip
+    def CueGrade(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def NarrationClipStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(7)
 
 def NarrationClipAddBlob(builder, blob):
     builder.PrependUint32Slot(0, blob, 0)
@@ -5766,6 +5839,18 @@ def NarrationClipAddDuration(builder, duration):
 
 def NarrationClipAddKey(builder, key):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
+
+def NarrationClipAddText(builder, text):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(text), 0)
+
+def NarrationClipAddWords(builder, words):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(words), 0)
+
+def NarrationClipStartWordsVector(builder, numElems):
+    return builder.StartVector(24, numElems, 8)
+
+def NarrationClipAddCueGrade(builder, cueGrade):
+    builder.PrependBoolSlot(6, cueGrade, 0)
 
 def NarrationClipEnd(builder):
     return builder.EndObject()

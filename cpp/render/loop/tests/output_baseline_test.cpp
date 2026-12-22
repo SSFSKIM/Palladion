@@ -154,10 +154,11 @@ TEST(OutputBaseline, ReportedDifferencesFromThePresentConverter) {
     for (U y = 0; y < height; ++y) l.insert(l.end(), lp + std::size_t(y) * lumaRow, lp + std::size_t(y) * lumaRow + width);
     for (U y = 0; y < height / 2; ++y) c.insert(c.end(), cp + std::size_t(y) * chromaRow, cp + std::size_t(y) * chromaRow + width);
     const Compared pl = compare(l.data(), planes.luma.data(), l.size()), pc = compare(c.data(), planes.chroma.data(), c.size());
-    std::printf("[outputs] present Converter against the kinds on %s, %ux%u: NV12 bytes %zu of %zu differ (at most %u); "
+    std::printf("[outputs] present Converter against the kinds on %s (validation %s), %ux%u: "
+                "NV12 bytes %zu of %zu differ (at most %u); "
                 "planes: luma %zu of %zu (at most %u), CbCr %zu of %zu (at most %u)\n",
-                backend == rhi::Backend::Metal ? "metal" : "vulkan", width, height, b.differ, b.bytes, b.most, pl.differ,
-                pl.bytes, pl.most, pc.differ, pc.bytes, pc.most);
+                backend == rhi::Backend::Metal ? "metal" : "vulkan", dev->caps().validation ? "on" : "off", width,
+                height, b.differ, b.bytes, b.most, pl.differ, pl.bytes, pl.most, pc.differ, pc.bytes, pc.most);
     EXPECT_LE(std::max({b.most, pl.most, pc.most}), 1u) << "more than a tie";
     for (rhi::BindGroup* g : {toBuffer, toPlanes}) dev->destroy(g);
     for (rhi::Texture* t : {src, luma, chroma}) dev->destroy(t);

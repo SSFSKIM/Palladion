@@ -1029,8 +1029,7 @@ def _drop_script(new, site=None) -> None:
     of `new`) as `new`'s script takes over the reads at that play. Where a scene that played
     and was not handed over still answers reads (`plain_reads.HOOK`), its reads after this
     line answer the bases, not where its plays leave its objects: named once, at that line."""
-    import warnings
-
+    from palladion.ir.diagnostics import warn_at
     from palladion.mobject import plain_reads
 
     state = plain_reads.HOOK[0]
@@ -1053,7 +1052,7 @@ def _drop_script(new, site=None) -> None:
                f"handed over: from here, a plain read of that scene's objects answers where they are before its "
                f"timeline, not where its plays leave them, as one scene's script is read at a time. Build one scene "
                f"per script, or hand the first over (first.to_wire(), or run it) before making the next")
-    warnings.warn_explicit(ScriptDroppedWarning(message), ScriptDroppedWarning, file, line)
+    warn_at(ScriptDroppedWarning(message), file, line)
 
 
 def run_construct(scene) -> bool:

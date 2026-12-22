@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <random>
+#include <type_traits>
 #include <algorithm>
 #include "palladion/render/regions/regions.h"
 
@@ -30,12 +32,13 @@ TEST_F(Motion, VisitsOnlyMoversAndIncludesOldAndIntermediateFootprints) {
   scene3->draws[1].model.resize(3);
   Region poses{{3, 1, 5, 6}, {94, 2, 100, 7}, {8, 2, 15, 5}};
   U calls = 0;
-  auto c = changes(frame, preset, [&](size_t i, U k) {
+  auto c = changes(frame, preset, [&](size_t i, Region& out) {
     EXPECT_EQ(i, 1u);
     ++calls;
-    return poses.at(k);
+    out.insert(out.end(), poses.begin(), poses.end());
+    return true;
   });
-  EXPECT_EQ(calls, 3u);
+  EXPECT_EQ(calls, 1u);
   EXPECT_EQ(c.backdrop, poses);
   EXPECT_EQ(c.composite, poses);
 }
@@ -58,28 +61,168 @@ TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {
   EXPECT_EQ(changes3d.composite, full);
 }
 
-TEST_F(Motion, NoBoundsOrMovingCameraCardOrDeformationForcesWhole) {
-  auto offscreen = [](size_t, U) { return Rect{}; };
+TEST_F(Motion, NoBoundsOrDeformationForcesWhole) {
+  auto offscreen = [](size_t, Region&) { return true; };
   auto& d = scene3->draws[0];
   d.model.resize(3);
   EXPECT_TRUE(changes(frame, preset, offscreen).backdrop.empty());
   EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
-  EXPECT_EQ(changes(frame, preset, [](size_t, U k) -> std::optional<Rect> {
-    if (k == 1) return std::nullopt;
-    return Rect{};
-  }).composite, full);
-  view->steps.resize(3);
-  EXPECT_EQ(changes(frame, preset, offscreen).backdrop, full);
-  view->steps.resize(1);
-  scene3->cards.resize(1);
-  scene3->cards[0].plane.resize(3);
-  EXPECT_EQ(changes(frame, preset, offscreen).backdrop, full);
-  scene3->cards.clear();
+  EXPECT_EQ(changes(frame, preset, [](size_t, Region&) { return false; }).composite, full);
   d.model.resize(1);
   d.kind = scene::Draw3::Kind::Kernel;
   d.kernel.leaf_count = 2;
   d.kernel.params.resize(6);
   EXPECT_EQ(changes(frame, preset, offscreen).backdrop, full);
+}
+
+// A pixel no draw or card reaches at any pose is the background at every pose. View and Scene3
+// have one background, environment and light list for the whole shutter; a per-step one would
+// break this, and needs the full path.
+TEST_F(Motion, MovingCameraChangesOnlyWhatSomeDrawOrCardReaches) {
+  static_assert(std::is_same_v<decltype(scene::View::background), scene::Vec3>);
+  static_assert(std::is_same_v<decltype(scene::Scene3::environment), scene::Vec3>);
+  view->steps.resize(3);
+  scene3->cards.resize(1);
+  scene3->cards[0].plane.resize(3);
+  std::vector<size_t> asked;
+  auto at = [&](size_t i, Region& out) {
+    asked.push_back(i);
+    out.push_back({U(10 * i), 1, U(10 * i + 5), 2});
+    return true;
+  };
+  const auto c = changes(frame, preset, at);
+  // Static models move on screen too, and the card follows the draws' ordinals.
+  EXPECT_EQ(asked, (std::vector<size_t>{0, 1, 2}));
+  EXPECT_EQ(c.backdrop, (Region{{0, 1, 5, 2}, {10, 1, 15, 2}, {20, 1, 25, 2}}));
+  EXPECT_EQ(c.composite, c.backdrop);
+  for (size_t bad : {0u, 1u, 2u})
+    EXPECT_EQ(changes(frame, preset, [&](size_t i, Region&) { return i != bad; }).backdrop, full);
+  // A lone moving card under a fixed camera leaves the draws held.
+  view->steps.resize(1);
+  asked.clear();
+  EXPECT_EQ(changes(frame, preset, at).backdrop.size(), 1u);
+  EXPECT_EQ(asked, std::vector<size_t>{2});
+  // Pose counts that are neither held nor one per step are not ours to interpret.
+  scene3->cards[0].plane.resize(2);
+  EXPECT_EQ(changes(frame, preset, at).backdrop, full);
+  scene3->cards.clear();
+  view->steps.resize(2);
+  EXPECT_EQ(changes(frame, preset, at).backdrop, full);
+}
+
+// Random boxes under perspective, at one to four poses from a slow drift to a jump: every vertex a
+// float shader can compute at any pose, with its pixel's four sample positions, lies in the spans.
+// The spans stay near project()'s rectangles, and refuse exactly when one of those does.
+TEST(Regions, SpansContainFloatVerticesOfEveryPoseAndRefuseTheNearPlane) {
+  constexpr U w = 640, h = 360;
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<float> unit(0, 1);
+  U refused = 0, tested = 0;
+  double spans_area = 0, rect_area = 0;
+  for (U n = 0; n < 6000; ++n) {
+    Box b;
+    for (int j = 0; j < 3; ++j) {
+      const float c = 6 * unit(rng) - 3, r = (n % 3 == U(j) ? 0 : 2 * unit(rng));
+      b.lo[j] = c - r;
+      b.hi[j] = c + r;
+    }
+    // A rotated view, w = distance along the third row. A near distance puts some boxes behind it.
+    const float turn = 6.28f * unit(rng), t = unit(rng) - .5f, near = n % 2 ? 7 : 2 + 2 * unit(rng);
+    const float drift = std::array{0.f, .0005f, .004f, .3f}[n / 3 % 4];
+    std::vector<scene::Mat4> clips(1 + n % 4);
+    for (U k = 0; k < clips.size(); ++k) {
+      const float a = turn + k * drift, ca = std::cos(a), sa = std::sin(a), ct = std::cos(t), st = std::sin(t);
+      const float row[3][3] = {{ca, sa, 0}, {-sa * st, ca * st, ct}, {-sa * ct, ca * ct, -st}};
+      auto& m = clips[k];
+      for (int j = 0; j < 3; ++j) {
+        m[4 * j] = 1.5f * row[0][j];
+        m[4 * j + 1] = 2.7f * row[1][j];
+        m[4 * j + 3] = row[2][j];
+      }
+      m[14] = .1f;
+      m[15] = near - k * drift;
+    }
+    Region out{{1, 2, 3, 4}};  // appended to, never replaced
+    const bool ok = project_spans(b, clips, w, h, 8, out);
+    ASSERT_EQ(ok, std::ranges::all_of(clips, [&](const auto& m) { return bool(project({&b, 1}, m, w, h)); })) << n;
+    ASSERT_EQ(out.front(), (Rect{1, 2, 3, 4}));
+    out.erase(out.begin());
+    if (!ok) {
+      ++refused;
+      ASSERT_TRUE(out.empty());
+      continue;
+    }
+    for (Rect s : out) ASSERT_TRUE(!s.empty() && s.x1 <= w && s.y1 <= h && s.y0 % 8 == 0);
+    if (clips.size() == 1) {
+      const auto r = *project({&b, 1}, clips[0], w, h);
+      for (Rect s : out) spans_area += double(s.x1 - s.x0) * (s.y1 - s.y0);
+      rect_area += double(r.x1 - r.x0) * (r.y1 - r.y0);
+    }
+    for (const auto& m : clips) for (U q = 0; q < 48; ++q) {
+      float p[3], c[4];
+      for (int j = 0; j < 3; ++j) p[j] = q < 8 ? (q >> j & 1 ? b.hi[j] : b.lo[j]) : b.lo[j] + unit(rng) * (b.hi[j] - b.lo[j]);
+      for (int i = 0; i < 4; ++i) c[i] = m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i];
+      const float px = (.5f + .5f * c[0] / c[3]) * w, py = (.5f - .5f * c[1] / c[3]) * h;
+      if (!(px >= 0 && py >= 0 && px < w && py < h)) continue;
+      // One pixel each way: a covered pixel's samples, and the snap, lie nearer than that.
+      for (float dx : {-1.f, 1.f}) for (float dy : {-1.f, 1.f}) {
+        const float x = px + dx, y = py + dy;
+        if (!(x >= 0 && y >= 0 && x < w && y < h)) continue;
+        ++tested;
+        ASSERT_TRUE(std::ranges::any_of(out, [&](Rect s) { return x >= s.x0 && x < s.x1 && y >= s.y0 && y < s.y1; }))
+            << "box " << n << " at " << x << "," << y;
+      }
+    }
+  }
+  EXPECT_GT(refused, 100u);
+  EXPECT_GT(tested, 100000u);
+  EXPECT_LT(spans_area, .85 * rect_area);  // not the rectangle again
+}
+
+// Refusal agrees with project() where the random boxes do not reach.
+TEST(Regions, SpansRefuseAnUnsafeDepthButNotAFarOffscreenTranslation) {
+  scene::Mat4 m{};
+  m[0] = m[5] = m[10] = m[15] = 1;
+  const Box box{{-.1f, -.1f, 0}, {.1f, .1f, 2}};
+  Region out;
+  m[10] = 0x1p127f;  // the shader's z overflows, though x, y and w are safe
+  EXPECT_FALSE(project({&box, 1}, m, 800, 800));
+  EXPECT_FALSE(project_spans(box, {&m, 1}, 800, 800, 8, out));
+  m[10] = 1;
+  m[12] = 0x1p20f;  // x's error exceeds w = 1, whose own error is tiny
+  ASSERT_TRUE(project({&box, 1}, m, 800, 800));
+  EXPECT_TRUE(project_spans(box, {&m, 1}, 800, 800, 8, out));
+  EXPECT_TRUE(out.empty());
+}
+
+// The case the rectangle cannot express: a flat square seen edge to edge along its diagonal.
+TEST(Regions, SpansFollowADiagonalThatFillsItsRectangleCornerToCorner) {
+  const Box box{{-1, -.02f, 0}, {1, .02f, 0}};
+  const float s = std::sqrt(.5f);
+  scene::Mat4 m{};
+  m[0] = m[1] = m[5] = s;
+  m[4] = -s;
+  m[10] = m[15] = 1;
+  Region out;
+  ASSERT_TRUE(project_spans(box, {&m, 1}, 800, 800, 8, out));
+  U area = 0;
+  for (Rect r : out) area += (r.x1 - r.x0) * (r.y1 - r.y0);
+  EXPECT_LT(area, 800u * 800 / 10);
+  EXPECT_FALSE(std::ranges::any_of(out, [](Rect r) { return r.y0 <= 200 && r.y1 > 200 && r.x0 < 300; }));
+  // Two poses a frame apart keep the gap between them; two within a band merge into one set.
+  const Box dot{{-.1f, -.1f, 0}, {.1f, .1f, 0}};
+  std::array<scene::Mat4, 2> poses{};
+  for (auto& p : poses) p[0] = p[5] = p[10] = p[15] = 1;
+  poses[0][12] = -.8f;
+  poses[1][12] = .8f;
+  out.clear();
+  ASSERT_TRUE(project_spans(dot, poses, 800, 800, 8, out));
+  EXPECT_FALSE(std::ranges::any_of(out, [](Rect r) { return r.x0 <= 400 && r.x1 > 400; }));
+  EXPECT_TRUE(std::ranges::any_of(out, [](Rect r) { return r.x1 > 700; }));
+  poses[1][12] = -.79f;
+  out.clear();
+  ASSERT_TRUE(project_spans(dot, poses, 800, 800, 8, out));
+  EXPECT_EQ(out.size(), 1u);
 }
 
 TEST(Regions, BandsPartitionTheUnionEvenWithOverlappingHalosAndRaggedEdges) {

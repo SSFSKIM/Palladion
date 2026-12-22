@@ -41,8 +41,10 @@ constexpr char kPlanesForm[] = "loop.check.planes";  // the surface kind's plane
 // L4's readback envelope; a test pass, never a node's estimate.
 Cost fixture_cost(const PlanContext& pc) {
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-  return Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {},
-              {{std::string(kTexels), Cost::Fs::fs(apple ? 320'000 : 19'000'000)}}};
+  Cost c;
+  c.fixed = Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull);
+  c.counts = {{std::string(kTexels), Cost::Fs::fs(apple ? 320'000 : 19'000'000)}};
+  return c;
 }
 
 // The picture, from the test's stream data: its frame data is a reference::Picture.
@@ -155,13 +157,21 @@ Implementation planes_check() {
 
 // The present writeFinal (present.slang), as an implementation of engine.out.rgba8 with the production one's cut.
 Implementation present_rgba8() {
-  Implementation base = output_implementation_of(OutputKind::Rgba8);
-  Implementation i = base;
+  Implementation i = output_implementation_of(OutputKind::Rgba8);
   i.id = "check.out.rgba8.present";
   auto m = present::present();
   i.exec.modules = {m};
   i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csWriteFinal", i.id}};
-  return i;  // its record pushes abi::Rgba8, which present.slang's block shares
+  // present.slang has only the 8x8 kernel, including on Vulkan.
+  i.exec.record = [](RecordContext& c) {
+    auto* e = c.open();
+    if (!e) return;
+    const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin),
+                       e->handle(c.uses[0][0])};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (p.rows + 7) / 8);
+    e->end();
+  };
+  return i;
 }
 
 enum class World { Production, Present };
@@ -334,10 +344,20 @@ std::string first_difference(const std::vector<std::uint8_t>& got, const std::ve
 struct Extents {
   U width, height;
 };
-constexpr Extents kExtents[] = {{64, 48}, {1366, 10}, {65, 33}, {1, 1}, {2, 2}, {130, 7}, {17, 9}};
+constexpr Extents kExtents[] = {{64, 48}, {1366, 11}, {1367, 13}, {1368, 11}, {65, 33},
+                                {1, 1}, {2, 2}, {130, 7}, {17, 9}};
+
+// Says in the log whether the device validated, and holds it to what the run asked for (check_outputs.sh reads the line).
+void expectValidated(const gpu::Device& d) {
+  std::printf("[outputs] device %s\n", tk::validationTag(d).c_str());
+  if (!tk::options().validation) return;
+  EXPECT_TRUE(d.validationState().api) << tk::validationTag(d);
+  if (d.facts().backend == gpu::Backend::Metal) EXPECT_TRUE(d.validationState().shader) << tk::validationTag(d);
+}
 
 TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
   PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
   const auto reg = registry(World::Production);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
@@ -366,7 +386,7 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
         for (U c = 0; c < e.width && (x.height & 1); ++c)
           EXPECT_EQ(n[std::size_t(x.height) * e.width + c], n[std::size_t(x.height - 1) * e.width + c]) << "column " << c;
       }
-      if (ns == 9'000 && x.width == 1366) EXPECT_GT(got.chunks, 3u);  // the bound cut the kinds into chunks
+      if (ns == 9'000 && x.width >= 1366) EXPECT_GT(got.chunks, 3u);  // the bound cut the kinds into chunks
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -375,6 +395,7 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
 // and the column order (Y 148, Cb 109), the planes division and the row order (Cb 108), as the reference does.
 TEST(OutputKindsGpu, RoundingWitnesses) {
   PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
   const auto reg = registry(World::Production);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
@@ -401,6 +422,7 @@ TEST(OutputKindsGpu, RoundingWitnesses) {
 // every threshold (4,096 values each side), where alone the two can differ (pow's error is a few ulps of its result).
 TEST(OutputKindsGpu, ReportedDifferencesFromThePresentWriteFinal) {
   PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
   const auto reg = registry(World::Present);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);

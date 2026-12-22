@@ -1,0 +1,144 @@
+#include <future>
+#include <gtest/gtest.h>
+
+#include "fixed_store.h"
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/key.h"
+#include "palladion/render/loop/outputs.h"
+#include "palladion/render/source/package.h"
+#include "palladion/render/view3d/view.h"
+#include "scene_build.h"
+
+namespace palladion::render::source::test {
+namespace {
+
+class PackageTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    using eval::test::constant;
+    eval::test::Package p;
+    const auto span = p.frames(10);
+    p.t().root = span;
+    p.camera();
+    p.tween(p.mesh(0), schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(opened) << eval::test::messages(diag);
+    workers = std::make_shared<SceneWorkers>(opened);
+    graph::Registry r;
+    graph::register_today_kinds(r);
+    graph::register_engine_forms(r);
+    graph::register_graph_tuning(r);
+    view3d::register_view3d(r);
+    regions::register_composite(r);
+    loop::register_output_kinds(r);
+    registry = r.freeze();
+    auto input = graph::builtin_preset("preview", *registry).value();
+    input.settings->shutter_steps = 2;
+    auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
+    ASSERT_TRUE(resolved);
+    preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  }
+
+  static constexpr auto cls = gpu::DeviceClass::VulkanCore;
+  std::shared_ptr<const scene::OpenedScene> opened;
+  std::shared_ptr<SceneWorkers> workers;
+  std::shared_ptr<const graph::RegistrySnapshot> registry;
+  std::shared_ptr<const graph::ResolvedPreset> preset;
+};
+
+TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  auto source = std::make_unique<PackageSource>(workers, std::vector<std::int64_t>{8, 1, 8}, registry, preset, store);
+  auto first = source->describe(0, 0);
+  ASSERT_TRUE(first->refusal.empty()) << first->refusal;
+  store->seal();
+  auto earlier = std::async(std::launch::async, [&] { return source->describe(0, 1); });
+  auto again = source->describe(0, 2);
+  auto other = earlier.get();
+  ASSERT_TRUE(again->refusal.empty()) << again->refusal;
+  ASSERT_TRUE(other->refusal.empty()) << other->refusal;
+  EXPECT_EQ(first->frameKey, again->frameKey);
+  EXPECT_NE(first->frameKey, other->frameKey);
+  EXPECT_EQ(graph::frame_key(*first->graph), graph::frame_key(*again->graph));
+  EXPECT_TRUE(first->ranges.empty());
+  EXPECT_TRUE(other->ranges.empty());
+  EXPECT_EQ(other->context->description->digest, scene::Worker(opened).describe_oracle(1, 2)->digest);
+  EXPECT_EQ(first->context->description->digest, scene::Worker(opened).describe_oracle(8, 2)->digest);
+  EXPECT_EQ(first->context->producers.view->mesh(0).entry, other->context->producers.view->mesh(0).entry);
+
+  source.reset();
+  workers.reset();
+  opened.reset();
+  store.reset();
+  first.reset();
+  other.reset();
+  auto& ctx = *again->context;
+  const auto& mesh = ctx.producers.view->mesh(0);
+  EXPECT_EQ(mesh.index_count, 3u);
+  EXPECT_EQ(ir::blake3(ctx.resources(mesh.entry->key().content)), mesh.entry->key().content);
+  EXPECT_EQ(ctx.producers.view->source, ctx.description);
+  EXPECT_EQ(ctx.steps(), 2u);
+}
+
+TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
+  std::weak_ptr<const scene::OpenedScene> lifetime = opened;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  {
+    // Only one N1 call is ever live: force the warm worker to move
+    // from this thread to the other and back, with a backwards seek.
+    PackageSource a(workers, {7, 9}, registry, preset, store);
+    PackageSource b(workers, {2}, registry, preset, store);
+    auto before = a.describe(0, 0);
+    ASSERT_TRUE(before->refusal.empty()) << before->refusal;
+    store->seal();
+    auto between = std::async(std::launch::async, [&] { return b.describe(0, 0); }).get();
+    auto after = a.describe(0, 1);
+    ASSERT_TRUE(between->refusal.empty()) << between->refusal;
+    ASSERT_TRUE(after->refusal.empty()) << after->refusal;
+    scene::Worker oracle(opened);
+    EXPECT_EQ(before->context->description->digest, oracle.describe_oracle(7, 2)->digest);
+    EXPECT_EQ(between->context->description->digest, oracle.describe_oracle(2, 2)->digest);
+    EXPECT_EQ(after->context->description->digest, oracle.describe_oracle(9, 2)->digest);
+  }
+  opened.reset();
+  workers.reset();
+  EXPECT_TRUE(lifetime.expired());
+}
+
+TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
+  gpu::DeviceOptions options;
+  options.budgets.resident = 1;
+  auto device = gpu::trace::TraceDevice::running(cls, options);
+  auto store = std::make_shared<FixedStore>(*device);
+  PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, store);
+  for (auto pos : {1u, 2u}) EXPECT_TRUE(source.describe(0, pos)->refusal.contains("duration"));
+  EXPECT_TRUE(source.describe(0, 3)->refusal.contains("position"));
+  EXPECT_TRUE(source.describe(1, 0)->refusal.contains("stream"));
+  const auto refusal = source.describe(0, 0)->refusal;
+  EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
+  EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
+  EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  auto input = graph::builtin_preset("preview", *registry).value();
+  input.settings->output_transform = "Rec.709";
+  auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
+  ASSERT_TRUE(resolved);
+  PackageSource source(workers, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)),
+                       store);
+  auto frame = source.describe(0, 0);
+  EXPECT_TRUE(frame->refusal.contains("Rec.709")) << frame->refusal;
+  EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+}  // namespace
+}  // namespace palladion::render::source::test
