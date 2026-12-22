@@ -1047,10 +1047,10 @@ bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t a
     }
     return false;
 }
-// Else a new chunk: of the block's size class where the reservation still holds that much beyond the frame's arenas,
-// else of the block's size.
+// Else a new chunk: of the block's size class (framepool::placedSize) where the reservation still holds that much
+// beyond the frame's arenas, else of the block's size.
 uint64_t newChunk(uint64_t size, uint64_t physical, uint64_t reserved) {
-    const uint64_t chunk = framepool::chunkSize(size);
+    const uint64_t chunk = framepool::placedSize(size);
     return satAdd(physical, chunk) > reserved ? size : chunk;
 }
 
@@ -3962,8 +3962,8 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) continue;
         const uint64_t chunk = newChunk(size, physical, reservedAt);
         // A block given its size where its size class is larger would take the class at a reservation of this much.
-        if (chunk == size && framepool::chunkSize(size) > size)
-            t.next = std::min(t.next, satAdd(physical, framepool::chunkSize(size)));
+        if (chunk == size && framepool::placedSize(size) > size)
+            t.next = std::min(t.next, satAdd(physical, framepool::placedSize(size)));
         Arena ar;
         ar.alloc.kind = p.kind;
         if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head

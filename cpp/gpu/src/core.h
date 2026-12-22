@@ -36,23 +36,29 @@ inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? 
 // device. Only the reclaim step frees them (core.cpp).
 namespace framepool {
 // A chunk's size is one of few, so that frames whose parts differ take the same chunks and a steady loop makes none. Up
-// to this size it is a power of two, from kAlign: a small part follows its frame's content and may change size every
-// frame, over several doublings, and the bytes at stake are few. Above, one of kSizesPerDoubling sizes per doubling, at
-// most 12.5% over.
-inline constexpr uint64_t kPowersUpTo = uint64_t(1) << 20;
+// to this size an admission's chunk is a power of two, from kAlign: a small part follows its frame's content and may
+// change size every frame, over several doublings, and the bytes at stake are few. Above, one of kSizesPerDoubling
+// sizes per doubling, at most 12.5% over.
+inline constexpr uint64_t kSmall = uint64_t(1) << 20;
 inline constexpr uint64_t kSizesPerDoubling = 8;
 // Once the device has been idle for DeviceOptions::reclaimIdleMs, the reclaim step trims to this many bytes each root's
 // idle chunks, the most recently used staying, and the idle staging and kept ranges together.
 inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
-// The size of the chunk a part of `bytes` takes, saturating at UINT64_MAX.
-inline uint64_t chunkSize(uint64_t bytes) {
+// The size class of a chunk made as a frame places a slot or a stream region, saturating at UINT64_MAX: up to kSmall
+// the bytes themselves, 256-byte aligned, since a growth reserves its bytes and no rounding of them.
+inline uint64_t placedSize(uint64_t bytes) {
     const uint64_t b = alignUpSat(bytes);
-    if (b <= kPowersUpTo) return b ? std::bit_ceil(b) : 0;
+    if (b <= kSmall) return b;
     uint64_t top = uint64_t(1) << 63;
     while (!(b & top)) top >>= 1;
     const uint64_t step = top / kSizesPerDoubling;
     if (b > UINT64_MAX - (step - 1)) return UINT64_MAX;
     return (b + step - 1) / step * step;
+}
+// The size of the chunk a reservation's part of `bytes` takes, likewise.
+inline uint64_t chunkSize(uint64_t bytes) {
+    const uint64_t b = placedSize(bytes);
+    return b && b <= kSmall ? std::bit_ceil(b) : b;
 }
 }  // namespace framepool
 

@@ -787,16 +787,17 @@ struct SurfaceAnswer {
 //
 // Release (the frame pool, the staging pool and the reclaim step; tests/core_test.cpp FramePool.*, the battery's
 // Budget.* and SteadyFrame.*). A frame holds its memory in chunks: one per kind its reservation names, and one per
-// growth that needs a new arena, never more than its reservation. A chunk is made at the part's size rounded up, to
-// a power of two up to 1 MiB (from 256 bytes: small parts follow a frame's content, and few sizes serve them all)
-// and above it to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly take
-// the same chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for
-// (Device::frameCharge is the figure) and the frame may use the rest. The pool keeps a finished frame's chunks for
-// the next frame of the same kind and size, and never holds more than its root budget's limit, counting a chunk
-// whether a frame holds it or it sits idle. A frame's textures stay placed between frames: a slot's image is kept
-// where it sits in its chunk and bound again by a later slot of the same place and description, its contents dead at
-// that first use (a clear, a discard or a write, NX4 rule 3). Staged copies take their memory from a staging pool at
-// Device::stage and return it when the copy completes.
+// growth that needs a new arena, never more than its reservation. An admission's chunk is made at the part's size
+// rounded up, to a power of two up to 1 MiB (from 256 bytes: small parts follow a frame's content, and few sizes serve
+// them all) and above it to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly
+// take the same chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for
+// (Device::frameCharge is the figure) and the frame may use the rest. A growth charges its own bytes, and the chunk a
+// placement makes past the admission's keeps the size it asks up to 1 MiB, the eight sizes above where the reservation
+// holds them. The pool keeps a finished frame's chunks for the next frame of the same kind and size, and never holds
+// more than its root budget's limit, counting a chunk whether a frame holds it or it sits idle. A frame's textures stay
+// placed between frames: a slot's image is kept where it sits in its chunk and bound again by a later slot of the same
+// place and description, its contents dead at that first use (a clear, a discard or a write, NX4 rule 3). Staged copies
+// take their memory from a staging pool at Device::stage and return it when the copy completes.
 // A frame's whole charge returns to its budget at the frame's finish (released, and its last recording done), with no
 // reclaim step; the pool's idle chunks are bounded against the root's limit and are not counted in Budget::used(), so
 // used() before a frame and after its finish are equal.
@@ -839,14 +840,14 @@ struct SurfaceAnswer {
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, or a placement's one chunk),
 // under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
-// part takes an exact idle chunk of its shape when there is one (the one its same request last held, if idle: the
-// images kept in it are that request's; else the most recently used), else fresh memory, else (Reservation::noLoan
-// clear: for an admission, its own; for a placement's chunk, its frame's admission's) the smallest larger idle chunk of
-// its kind, lent. Commit when some combination fits: it makes nothing new (fresh == 0: exact matches and loans only,
-// which a pool over a lowered limit still serves) or held + fresh <= L (the fewest loans first). Else Batch when
-// retiring idle chunks it keeps none of could make one fit (its bytes neither idle nor kept, plus its fresh bytes,
-// within L) and the frees already started do not: it sends exactly the shortfall to their free, the least recently used
-// first, and returns holding nothing. Else Wait.
+// part takes an exact idle chunk of its shape when there is one (one its same request last held, whose kept images are
+// that request's, if one of the 64 most recently used of the shape is; else the most recently used of the shape), else
+// fresh memory, else (Reservation::noLoan clear: for an admission, its own; for a placement's chunk, its frame's
+// admission's) the smallest larger idle chunk of its kind, lent. Commit when some combination fits: it makes nothing
+// new (fresh == 0: exact matches and loans only, which a pool over a lowered limit still serves) or held + fresh <= L
+// (the fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
+// idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the shortfall
+// to their free, the least recently used first, and returns holding nothing. Else Wait.
 // A commit is atomic: under the hold that decided it, the call takes its exact chunks and loans, counts all its fresh
 // bytes in `held` (one reservation, for one call), charges its budget chain and holds its surfaces; only the makes
 // are left, outside the lock, no room returned between them. Only the device refusing a make, or a limit lowered

@@ -14669,6 +14669,46 @@ TEST(Budget, AGrowthForAGraphIsTheLeastFigureThatPlacesIt) {
     leastFigurePlaces({34816 * KiB, 1856 * KiB, 4 * KiB, 184 * KiB}, 36864 * KiB);
 }
 
+// Slots of at most 1 MiB grow a frame by their own bytes: a growth rounds none of them, as an admission's parts are.
+// Were the first's chunk rounded, it would hold no more of the second and the least figure would be 192 KiB.
+TEST(Budget, AGrowthForAGraphOfSmallSlotsTakesTheirBytes) {
+    leastFigurePlaces({65 * KiB, 64 * KiB}, 129 * KiB);
+}
+
+// An admission's chunk is rounded and a growth's is not, on one frame: the budget is charged exactly the chunks the
+// frame holds, the pool counts the same bytes, and all of it comes back at the finish. The frame's own slack, the
+// rounding of its first chunk, is used before anything is grown.
+TEST(Budget, AnAdmissionsRoundedChunkAndAGrowthsExactOneAreChargedWhatThePoolHolds) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = f.d().frameBudget();
+    auto frame = f.admit(65 * KiB);
+    ASSERT_TRUE(frame);
+    const auto lent = [&] { return f.t->framePool().bytes - f.t->framePool().idleBytes; };
+    const auto agree = [&](uint64_t bytes) {
+        EXPECT_EQ(frame->reserved(), bytes);
+        EXPECT_EQ(frame->held(), bytes);
+        EXPECT_EQ(b.used(), bytes);
+        EXPECT_EQ(lent(), bytes);
+    };
+    agree(128 * KiB);
+    Builder g;
+    for (uint64_t bytes : {65 * KiB, 63 * KiB, 70 * KiB}) g.compute({{g.scratch(bytes), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), 70 * KiB) << "the first two fill the rounded chunk";
+    ASSERT_EQ(frame->grow(graph, {}), Grow::Granted);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    agree(198 * KiB);
+    f.submitAll(r);
+    f.t->completeAll();
+    frame->release();
+    EXPECT_EQ(b.used(), 0u);
+    EXPECT_EQ(lent(), 0u);
+    EXPECT_EQ(f.t->framePool().idleBytes, 198 * KiB);
+}
+
 // The least figure sits at a size-class threshold rather than at a trial's requirement: placed at their sizes the
 // three need 35.875 MiB + 512; there the second takes its size class (36 MiB + 256); at 36 MiB, the first's size class,
 // the first's chunk holds the other two.
