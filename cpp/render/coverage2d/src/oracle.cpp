@@ -952,7 +952,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
       const bool cxf = ne >= (sampled ? 1 : 2);
       const bool ext = std::ranges::any_of(steps, [](const Step& st) { return st.handed != kNoGroup; });
       r.push_back(uint32_t(kn));
-      r.push_back((cxf ? kHasComplex : 0) | (ext ? kExtensions : 0));
+      r.push_back((cxf ? kHasComplex : 0) | (ext ? kExtensions : 0) | (sampled ? kSampled : 0));
       if (cxf)
         for (int k = 0; k < 4; ++k) r.push_back(uint32_t(kcx[k])), r.push_back(uint32_t(kcx[k] >> 32));
       for (const Step& st : steps)

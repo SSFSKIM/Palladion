@@ -10,7 +10,7 @@ void require(bool valid) {
 }
 
 size_t prefix(Record r) {
-  require(r.size() >= 2 && r[0] && !(r[1] & ~(kHasComplex | kExtensions)));
+  require(r.size() >= 2 && r[0] && !(r[1] & ~(kHasComplex | kExtensions | kSampled)));
   const size_t n = 2 + (r[1] & kHasComplex ? 8 : 0);
   require(n + size_t(r[0]) * (r[1] & kExtensions ? 2 : 1) <= r.size());
   return n;
@@ -33,7 +33,7 @@ std::vector<uint32_t> canonical(Record r) {
     else ne += entry >> 31;
   }
   const bool block = r[1] & kHasComplex;
-  require(block ? ne >= 1 : ne < 2);
+  require(block == (ne >= (r[1] & kSampled ? 1 : 2)));
   const size_t tables = start + n * (r[1] & kExtensions ? 2 : 1);
   require(ne <= (r.size() - tables) / 8);
   std::vector<uint32_t> out(r.begin(), r.begin() + tables);

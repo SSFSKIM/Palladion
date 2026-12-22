@@ -19,6 +19,7 @@ constexpr int kGrid = 1 << kGridBits;
 constexpr int kFragments = 6;
 constexpr uint32_t kHasComplex = 1;
 constexpr uint32_t kExtensions = 2;
+constexpr uint32_t kSampled = 4;
 constexpr uint32_t kEdged = 1u << 31;
 constexpr uint32_t kOpaqueSolid = 1u << 30;
 constexpr uint32_t kIndexMask = kOpaqueSolid - 1;
@@ -46,6 +47,7 @@ struct Index {
 //   n words in paint order from the cut (kEdged, kOpaqueSolid, draw index),
 //   or kBorder, its kind and a group where a level begins, turns to its mask
 //   or ends (groups.h);
+//   (bit 2: the tile is SAMPLED, see groups.h);
 //   if bit 1, n extension words (0 ordinary; at a draw or an end, 1 + the
 //   outermost group whose opacity and blend mode it took over);
 //   per edged entry, eight chunk offsets LOCAL to this record (0 absent).
@@ -55,7 +57,7 @@ struct Index {
 // A draw is edged where its own edge or its clip's is in the tile; its
 // coverage is what its clips leave of it, and no clip has an entry.
 // Two or more edged entries require the complex block even if all bits
-// are zero, and one does in a tile that is SAMPLED (groups.h). No draw-count ceiling other than representability/resources.
+// are zero, and one does in a SAMPLED tile. No draw-count ceiling other than representability/resources.
 struct Coverage {
   int width, height;
   std::span<const Index> index;

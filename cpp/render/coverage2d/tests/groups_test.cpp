@@ -183,6 +183,12 @@ TEST(Coverage2dGroups, FoldedRecords) {
     s.check();
   }
   {
+    Scene s(16, 16);  // a mask that is taken off a level that stays
+    s.open({.mask = MaskKind::Alpha}), s.draw(some, half), s.draw(all, half, BLEND_MULTIPLY), s.masks(), s.draw(all, full), s.close();
+    EXPECT_EQ(kinds(s), "b 0~ 1 e ");
+    s.check();
+  }
+  {
     Scene s(16, 16);  // a group of opacity 0 is not there
     s.open({.opacity = 0}), s.draw(all, full), s.close();
     EXPECT_EQ(kinds(s), "");
@@ -199,6 +205,23 @@ TEST(Coverage2dGroups, OneEdgeTakesSamplesUnderALuminanceMask) {
   s.close();
   s.check();
   EXPECT_GT(s.complex, 10u);  // no pixel has two edges
+}
+
+// Darken of a mean is no mean of darkens: one edge under it needs samples.
+TEST(Coverage2dGroups, OneEdgeTakesSamplesUnderABlendThatIsNotLinear) {
+  for (const uint32_t mode : {BLEND_PLUS, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT}) {
+    Scene s(16, 16);
+    s.draw(box(-9, -9, 30, 30), {1, 1, 1, 1});
+    s.draw(poly({{1, 1}, {14, 3}, {5, 13}}), {0, 0, 0, 1});
+    s.draw(box(-9, -9, 30, 30), {.5f, .5f, .5f, 1}, mode);
+    s.check();
+    EXPECT_GT(s.complex, 10u) << mode;
+  }
+  Scene s(16, 16);
+  s.draw(poly({{1, 1}, {14, 3}, {5, 13}}), {0, 0, 0, 1});
+  s.draw(box(-9, -9, 30, 30), {.5f, .5f, .5f, 1}, BLEND_MULTIPLY);
+  s.check();
+  EXPECT_EQ(s.complex, 0u);
 }
 
 // Six levels, all of which stay.
@@ -231,7 +254,7 @@ TEST(Coverage2dGroups, RandomScenes) {
   EXPECT_GE(levels, 5u);
 }
 
-// A group over what shows no 3D: its alpha at the four positions.
+// A tile's record under the groups of another frame.
 TEST(Coverage2dGroups, RebaseTakesTheFramesOwnGroups) {
   const auto scene = [](bool before, float opacity) {
     Scene s(16, 16);

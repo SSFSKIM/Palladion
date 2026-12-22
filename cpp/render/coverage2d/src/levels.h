@@ -152,11 +152,11 @@ class PixelWalk {
     points(p, bits);
   }
   void begin() { push(kClear); }
-  void mask() { push(kClear); }
+  void mask() { push(kClear), levels_.back().mask = true; }
   void end(uint32_t g, uint32_t to) {
     const Group& group = groups_->groups[g];
     std::array<float, 4> let{1, 1, 1, 1};
-    const size_t masked = group.mask == MaskKind::None ? 0 : 1;
+    const size_t masked = levels_.back().mask ? 1 : 0;  // folding may have taken it off
     if (levels_.size() < 2 + masked) throw std::invalid_argument("coverage2d: an end without its begin");
     Level& top = levels_[levels_.size() - 1 - masked];
     if (masked) {
@@ -220,10 +220,11 @@ class PixelWalk {
     Frags fr;
     std::array<float, 4> keep;
     uint32_t entity;
+    bool mask;
   };
   void push(const C4& base) {
     Level& l = levels_.emplace_back();
-    l.simple = base, l.keep = {1, 1, 1, 1}, l.entity = kNobody;
+    l.simple = base, l.keep = {1, 1, 1, 1}, l.entity = kNobody, l.mask = false;
     if (complex_) l.fr.reset(base);
   }
   // Through the groups from `from` out to `to`, whose blend mode it takes.
