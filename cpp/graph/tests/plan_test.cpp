@@ -639,7 +639,7 @@ Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::u
       overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size)}));
   for (const auto& k : views)
     if (k && !view.contains(*k))
-      view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}));
+      view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
   for (const auto& k : views) vs.push_back(k ? Input::of(view.at(*k)) : Input::absent());
   for (const auto& k : overlays) os.push_back(k ? Input::of(overlay.at(*k)) : Input::absent());
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
@@ -1426,7 +1426,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
   for (std::size_t k = 0; k < view_of.size(); ++k) {
     const std::uint32_t v = view_of[k], o = overlay_of[k];
     if (!views.contains(v))
-      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}));
+      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}, {{}}));
     if (o != kNone && !overlays.contains(o))
       overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
     vs.push_back(Input::of(views.at(v)));

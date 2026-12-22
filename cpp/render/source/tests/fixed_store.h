@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <tuple>
 #include "palladion/render/loop/residency.h"
+#include "palladion/render/view3d/mesh.h"
+#include "palladion/scene/frame_program.h"
 
 namespace palladion::render::source::test {
 
@@ -53,6 +55,14 @@ class FixedStore final : public loop::ResidentStore {
     if (e->range->state() != gpu::RangeState::Published || device_.errorCount()) return refuse("upload not clean");
     entries_.emplace(key, e);
     return {e, {}};
+  }
+
+  // Every mesh of a scene.
+  void load(const scene::OpenedScene& scene) {
+    for (const auto& mesh : scene.meshes())
+      view3d::acquire_mesh(*this, mesh, [&](const ir::Hash& id) {
+        return scene.evaluator().resource(id).value_or(std::span<const std::uint8_t>{});
+      });
   }
 
   std::uint64_t seal() {

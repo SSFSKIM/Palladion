@@ -27,6 +27,7 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
@@ -97,6 +98,8 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
+  exprnodes::register_kind(registry);
+  exprnodes::register_tape(registry);
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
@@ -131,8 +134,8 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
   const loop::EngineJob base = prepare(device, format, build, passes);
-  // Nothing in a 2D frame is resident. A shot with a mesh is refused by the mesh's name.
   auto store = std::make_shared<source::test::FixedStore>(device);
+  store->load(*scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   loop::EngineOptions options;

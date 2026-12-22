@@ -10,6 +10,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
@@ -46,6 +47,8 @@ class PackageTest : public ::testing::Test {
   static std::shared_ptr<const graph::RegistrySnapshot> registry_for(gpu::DeviceClass c) {
     graph::Registry r;
     graph::register_today_kinds(r);
+    exprnodes::register_kind(r);
+    exprnodes::register_tape(r);
     graph::register_engine_forms(r);
     graph::register_graph_tuning(r);
     view3d::register_view3d(r);

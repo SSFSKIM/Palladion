@@ -747,7 +747,7 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
   const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
   for (std::uint32_t k = 0; k < steps; ++k) {
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(made_up("view")), Value::of(made_up("scene3")),
-                                                      Value::u32(steps == 1 ? 0 : k)})));
+                                                      Value::u32(steps == 1 ? 0 : k)}, {{}})));
     overlays.push_back(Input::of(ov));
   }
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},

@@ -16,6 +16,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
@@ -37,6 +38,8 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Ha
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
+  exprnodes::register_kind(registry);
+  exprnodes::register_tape(registry);
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
@@ -91,8 +94,9 @@ class Keyed final : public loop::Sink {
 std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const std::shared_ptr<source::SceneWorkers>& workers,
                         std::int64_t first, U count, U width, U height, source::Positions positions) {
   auto store = std::make_shared<source::test::FixedStore>(device);
+  store->load(*workers->scene);
   loop::EngineOptions options;
-  options.core.residentLimit = store->seal();  // nothing in a 2D frame is resident
+  options.core.residentLimit = store->seal();
   loop::Engine engine(device, options);
   std::vector<std::int64_t> asked(count);
   std::iota(asked.begin(), asked.end(), first);

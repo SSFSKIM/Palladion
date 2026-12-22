@@ -4,6 +4,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "palladion/graph/today.h"
+
 namespace palladion::render::exprnodes {
 
 using namespace graph;
@@ -85,16 +87,8 @@ Values values_of(std::span<const Value> p) {
 
 Described describe(const scene::Kernel& k) {
   Described d;
-  const std::uint32_t steps = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
   d.leaves = std::span<const float>(k.params);
-  d.params = {Value::of(k.kernel),
-              Value::of(outputs_hash(k.outputs)),
-              Value::u32(k.u_samples),
-              Value::u32(k.v_samples),
-              Value::f32s(k.domain),
-              Value::u32(k.leaf_count),
-              Value::u32(steps),
-              Value::of(leaves_hash(d.leaves))};
+  d.params = graph::expr_surface_params(k);
   return d;
 }
 

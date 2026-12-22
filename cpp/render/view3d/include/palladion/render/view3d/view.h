@@ -15,7 +15,12 @@ struct FrameData final {
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;
+  // Draw i's mesh; for a surface given as a formula, one with no entry.
   const ResidentMesh& mesh(std::size_t i) const { return meshes_.at(i); }
+  std::uint32_t index_count(std::uint32_t draw) const {
+    const auto* s = view3d.surface(draw);
+    return s ? s->indices() : mesh(draw).index_count;
+  }
 
  private:
   std::vector<ResidentMesh> meshes_;

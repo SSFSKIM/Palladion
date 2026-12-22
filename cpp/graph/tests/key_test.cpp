@@ -210,7 +210,7 @@ ir::Hash literal(std::uint8_t first) {
 Graph golden_graph() {
   GraphBuilder b(registry());
   const std::array<float, 2> frame_size{16, 9};
-  const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)});
+  const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)}, {{}});
   const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
   const NodeRef c = b.add("engine.composite",
                           {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
@@ -302,7 +302,7 @@ Graph eight_step_graph(const RegistrySnapshot& r) {
   std::vector<Input> views, overlays;
   std::vector<NodeRef> v;
   for (std::uint32_t k = 0; k < 8; ++k) {
-    v.push_back(b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(k)}));
+    v.push_back(b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(k)}, {{}}));
     views.push_back(Input::of(v.back()));
     overlays.push_back(Input::of(o));
   }

@@ -21,6 +21,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/reference.h"
@@ -158,6 +159,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
+  exprnodes::register_kind(registry);
+  exprnodes::register_tape(registry);
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   const bool restricted = arm == "regions";
