@@ -375,7 +375,7 @@ fn every_host_computes_the_same_bits() {
             }
         }
     }
-    assert_eq!(format!("{digest:016x}"), "d24cc51ac6fee2f4");
+    assert_eq!(format!("{digest:016x}"), "e4b1ac45785c5750");
 }
 
 /// Winding from fine chords; kurbo's own miscounts points level with a vertex.

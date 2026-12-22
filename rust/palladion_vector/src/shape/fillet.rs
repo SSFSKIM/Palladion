@@ -39,7 +39,7 @@ pub fn corners(shape: &Shape) -> Vec<Corner> {
 /// Rounds `corners(shape)` by `radii`, one for each; zero or less leaves a corner as it is. Returns the shape
 /// and the radii the corners got. A radius is reduced only where no circle that size touches both edges, or
 /// where the arcs from both ends of an edge would overlap on it: those two shrink by one factor until they
-/// meet, as `border-radius` does in CSS.
+/// meet, as `border-radius` does in CSS, or one alone where the other's other edge already holds it smaller.
 pub fn fillet(shape: &Shape, radii: &[f64]) -> Result<(Shape, Vec<f64>), ShapeError> {
     let extent = extent(shape);
     let contours: Vec<Vec<Round>> = shape.contours.iter().enumerate().map(|(i, c)| rounds(c, i, SHORT * extent)).collect();
@@ -193,10 +193,10 @@ impl Edge {
         (p.curve.eval(t) + direction * over, direction)
     }
 
-    /// The place nearest to `q`, and how far it is.
-    fn nearest(&self, q: Point) -> (f64, f64) {
+    /// The place nearest to `q`, and how far it is; `on` counts the straight run past the end too.
+    fn nearest(&self, q: Point, on: bool) -> (f64, f64) {
         let (end, direction) = self.at(self.length);
-        let over = (q - end).dot(direction).max(0.0);
+        let over = if on { (q - end).dot(direction).max(0.0) } else { 0.0 };
         let mut best = (self.length + over, (end + direction * over - q).hypot2());
         for p in &self.parts {
             if p.outside(q) < best.1 {
@@ -250,10 +250,12 @@ impl Part {
         // Where the curve's direction is square to the way to `q`, by Newton's method kept to an interval.
         let velocity = self.curve.deriv();
         let slope = |t: f64| (self.curve.eval(t) - q).dot(velocity.eval(t).to_vec2());
-        if slope(0.0) >= 0.0 && slope(1.0) >= 0.0 {
+        // At an end the curve may rest, with a control point on it, and has a direction all the same.
+        let [start, end] = [0.0, 1.0].map(|t| (self.curve.eval(t) - q).dot(self.direction(t)));
+        if start >= 0.0 && end >= 0.0 {
             return 0.0;
         }
-        if slope(1.0) <= 0.0 && slope(0.0) <= 0.0 {
+        if start <= 0.0 && end <= 0.0 {
             return 1.0;
         }
         let (mut low, mut high) = (0.0, 1.0);
@@ -283,7 +285,14 @@ struct Touch {
 
 impl Round {
     /// The circle of radius `r` that touches the edge before (`back`, run backwards) and after the corner.
+    /// Where none does, but one would if the edges went on straight past their ends, it is that one: it says how
+    /// much too short the edges are for it.
     fn touch(&self, back: &Edge, r: f64) -> Option<Touch> {
+        let inside = |t: &Touch| t.before < back.length && t.after < self.edge.length;
+        self.circle(back, r, false).filter(inside).or_else(|| self.circle(back, r, true))
+    }
+
+    fn circle(&self, back: &Edge, r: f64, on: bool) -> Option<Touch> {
         // The direction of travel on the edge before is against `back`'s.
         let normal = |place: f64| {
             let d = back.at(place).1;
@@ -291,7 +300,7 @@ impl Round {
         };
         // How far the second edge is inside the circle that touches the first one there.
         let inside = |centre: Point| {
-            let (place, distance) = self.edge.nearest(centre);
+            let (place, distance) = self.edge.nearest(centre, on);
             let (foot, along) = self.edge.at(place);
             let side = along.cross(centre - foot) * self.hand;
             (if place > 0.0 && side > 0.0 { r - distance } else { r }, place)
@@ -338,10 +347,10 @@ impl Round {
         let turns = from.dot(to) < 1.0 - 1e-14;
         let centre = rolled(if turns { crossing(|w| inside(rolled(w)).0, 0.0, 1.0, 1e-13 * r).1 } else { 1.0 });
         // It may have passed from one part of the second edge to another without touching either.
-        let (after, distance) = self.edge.nearest(centre);
+        let (after, distance) = self.edge.nearest(centre, on);
         // Where the edges bend against the corner's turn, the arc between the two would run the other way.
         let onward = (at - centre).cross(self.edge.at(after).0 - centre) * self.hand > 0.0;
-        let fits = onward && (distance - r).abs() <= r * DIP && back.nearest(centre).1 >= r * (1.0 - DIP);
+        let fits = onward && (distance - r).abs() <= r * DIP && back.nearest(centre, on).1 >= r * (1.0 - DIP);
         fits.then_some(Touch { centre, before: high, after })
     }
 }
@@ -395,30 +404,56 @@ fn share(rounds: &[Round], radii: &[f64], least: f64) -> Vec<(f64, Option<Touch>
     let mut got: Vec<(f64, Option<Touch>)> = (0..n).map(|i| largest(i, radii[i])).collect();
     // Once is enough, except where a smaller circle of a corner between curves reaches farther along them.
     for pass in 0.. {
-        let mut factors = vec![1.0f64; n];
-        for i in 0..n {
-            let j = (i + 1) % n;
-            let length = rounds[i].edge.length;
-            // What is left of the edge between the two circles.
-            let left = |after: Option<&Touch>, before: Option<&Touch>| {
-                length - after.map_or(0.0, |t| t.after) - before.map_or(0.0, |t| t.before)
-            };
-            if left(got[i].1.as_ref(), got[j].1.as_ref()) >= -1e-12 * length {
-                continue;
-            }
-            let scaled = |f: f64| {
-                let [a, b] = [i, j].map(|k| (f * got[k].0 > least).then(|| touch(k, f * got[k].0)));
-                if matches!(a, Some(None)) || matches!(b, Some(None)) { -length } else { left(a.flatten().as_ref(), b.flatten().as_ref()) }
-            };
-            let factor = if pass < 8 { crossing(scaled, 0.0, 1.0, 1e-13 * length).0 } else { 0.0 };
-            factors[i] = factors[i].min(factor);
-            factors[j] = factors[j].min(factor);
-        }
-        if factors.iter().all(|&f| f == 1.0) {
+        let left = |i: usize, after: Option<&Touch>, before: Option<&Touch>| {
+            rounds[i].edge.length - after.map_or(0.0, |t| t.after) - before.map_or(0.0, |t| t.before)
+        };
+        let fits = |i: usize| left(i, got[i].1.as_ref(), got[(i + 1) % n].1.as_ref()) >= -1e-12 * rounds[i].edge.length;
+        let tight: Vec<bool> = (0..n).map(|i| !fits(i)).collect();
+        if !tight.contains(&true) {
             break;
         }
-        for i in (0..n).filter(|&i| factors[i] < 1.0) {
-            got[i] = largest(i, got[i].0 * factors[i]);
+        // All radii grow from nothing by one factor. Where an edge is full its two corners stop, and the rest go
+        // on: a corner is held back only by its own edges, and no more than they need.
+        let mut stopped: Vec<Option<f64>> = vec![None; n];
+        // The factor at which edge `i` is full.
+        let full = |i: usize, stopped: &[Option<f64>]| {
+            let j = (i + 1) % n;
+            let grown = |f: f64| {
+                let [a, b] = [i, j].map(|k| {
+                    let r = stopped[k].unwrap_or(f) * got[k].0;
+                    (r > least).then(|| touch(k, r))
+                });
+                if matches!(a, Some(None)) || matches!(b, Some(None)) {
+                    return -rounds[i].edge.length;
+                }
+                left(i, a.flatten().as_ref(), b.flatten().as_ref())
+            };
+            if stopped[i].is_some() && stopped[j].is_some() || grown(1.0) >= 0.0 {
+                return 1.0;
+            }
+            crossing(grown, 0.0, 1.0, 1e-13 * rounds[i].edge.length).0
+        };
+        let mut factors: Vec<f64> = (0..n).map(|i| if tight[i] { full(i, &stopped) } else { 1.0 }).collect();
+        loop {
+            let i = (0..n).min_by(|&a, &b| factors[a].total_cmp(&factors[b])).unwrap();
+            let factor = factors[i];
+            if factor >= 1.0 {
+                break;
+            }
+            for k in [i, (i + 1) % n] {
+                stopped[k].get_or_insert(if pass < 8 { factor } else { 0.0 });
+            }
+            factors[i] = 1.0;
+            for k in [(i + n - 1) % n, (i + 1) % n] {
+                if factors[k] < 1.0 {
+                    factors[k] = full(k, &stopped).max(factor);
+                }
+            }
+        }
+        for i in 0..n {
+            if let Some(f) = stopped[i] {
+                got[i] = largest(i, got[i].0 * f);
+            }
         }
     }
     got

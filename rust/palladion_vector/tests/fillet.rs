@@ -156,6 +156,17 @@ fn corners_share_an_edge() {
         near("the others", got(4. - a.0, a.1), 0.5, 0.);
         near("area", s.path().area(), 12. - cut(2., PI / 2.) - cut(1., PI / 2.) - 2. * cut(0.5, PI / 2.), 1e-6);
     }
+    // A corner held back by one edge leaves the other edge's corner its room.
+    let long = solid(rect(0., 0., 10., 2.));
+    let ask = |p: Point| if p == Point::ZERO { 20. } else if p == Point::new(10., 0.) { 1. } else { 0. };
+    let radii: Vec<f64> = corners(&long).iter().map(|c| ask(c.at)).collect();
+    let got = fillet(&long, &radii).unwrap().1;
+    near("held by the short side", got[at_index(&corners(&long), 0., 0.)], 2., 1e-9);
+    near("room enough", got[at_index(&corners(&long), 10., 0.)], 1., 0.);
+    // All corners of a regular shape get the same, whatever their number.
+    let point = |k: i32| Point::new((k as f64 * 0.4 * PI).cos(), (k as f64 * 0.4 * PI).sin());
+    let pentagon = svg(&format!("M{} L{} L{} L{} L{} Z", xy(point(0)), xy(point(1)), xy(point(2)), xy(point(3)), xy(point(4))));
+    all(&pentagon, 100.).1.iter().for_each(|&g| near("a pentagon's inscribed circle", g, (0.2 * PI).cos(), 1e-7));
     // One corner alone, both of whose edges are one curve.
     let drop = svg("M0,0 C4,3 -4,3 0,0 Z");
     assert_eq!(corners(&drop).len(), 1);
@@ -165,6 +176,10 @@ fn corners_share_an_edge() {
     near("a drop", small[0], 0.2, 1e-12);
     let (s, large) = all(&drop, 50.);
     assert!(large[0] > 0.5 && large[0] < 1.2 && s.contours.len() == 1, "{large:?} {}", s.path().to_svg());
+}
+
+fn xy(p: Point) -> String {
+    format!("{},{}", p.x, p.y)
 }
 
 fn at_index(corners: &[palladion_vector::shape::Corner], x: f64, y: f64) -> usize {
@@ -190,6 +205,22 @@ fn a_smooth_join_is_no_corner() {
     assert_eq!(corners(&bent).len(), 4);
     let (_, got) = all(&bent, 1.4999);
     assert!(got.iter().all(|&r| r > 1.45), "{got:?}");
+}
+
+#[test]
+fn edges_that_rest_or_come_back() {
+    // Control points on the corner, at the start of one edge and the end of the other.
+    for d in ["M0,0 C0,0 3,0 4,0.125 V5 H0 Z", "M0,0 H5 V4 C5,4 0.125,4 0.125,4 C0,3 0,0 0,0 Z"] {
+        let s = svg(d);
+        let radii: Vec<f64> = corners(&s).iter().map(|c| if c.at == Point::ZERO { 0.5 } else { 0. }).collect();
+        assert_eq!(fillet(&s, &radii).unwrap().1, radii, "{d}");
+    }
+    // An edge that turns round and ends facing the corner, above the circle's top.
+    let hook = svg("M0,0 H5 C6,0 6,2 5,2 H4 V5 H0 Z");
+    let radii: Vec<f64> = corners(&hook).iter().map(|c| if c.at == Point::ZERO { 1.5 } else { 0. }).collect();
+    let (s, got) = fillet(&hook, &radii).unwrap();
+    assert_eq!(got, radii);
+    near("the hook", hook.path().area() - s.path().area(), cut(1.5, PI / 2.), 1e-6);
 }
 
 #[test]
