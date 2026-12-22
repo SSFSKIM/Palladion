@@ -2523,7 +2523,17 @@ ImportedSurface importSurface(Device& d, IOSurfaceRef memory, std::string label)
         return never("an IOSurface of " + std::to_string(n) + " planes, not two");
     detail::Core::SurfaceImport in;
     const Format formats[] = {Format::R8Unorm, Format::RG8Unorm};
+    const size_t width = IOSurfaceGetWidth(memory), height = IOSurfaceGetHeight(memory);
     for (size_t i = 0; i < 2; ++i) {
+        // The format's planes, which the IOSurface's maker states apart from it.
+        const size_t w = i ? (width + 1) / 2 : width, h = i ? (height + 1) / 2 : height, element = i + 1;
+        const size_t pw = IOSurfaceGetWidthOfPlane(memory, i), ph = IOSurfaceGetHeightOfPlane(memory, i);
+        const size_t pe = IOSurfaceGetBytesPerElementOfPlane(memory, i), row = IOSurfaceGetBytesPerRowOfPlane(memory, i);
+        if (!w || !h || pw != w || ph != h || pe != element || row < w * element)
+            return never("plane " + std::to_string(i) + " is " + std::to_string(pw) + "x" + std::to_string(ph) + " of " +
+                         std::to_string(pe) + "-byte elements in rows of " + std::to_string(row) + " bytes, where an IOSurface of " +
+                         std::to_string(width) + "x" + std::to_string(height) + " has " + std::to_string(w) + "x" +
+                         std::to_string(h) + " of " + std::to_string(element));
         PlaneDesc p;
         p.texture.format = formats[i];
         p.texture.width = uint32_t(IOSurfaceGetWidthOfPlane(memory, i));
