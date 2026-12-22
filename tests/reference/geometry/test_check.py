@@ -63,3 +63,13 @@ def test_a_curve_stroke_with_a_handle_on_its_end_has_an_outline():
     cases.stroke_outline(d)
     c['segs'][0] = c['p'] * 3  # and one with no length at all
     cases.stroke_outline(d)
+
+
+def test_bleed_is_judged_inside_the_union_as_pld_compare_does():
+    ref = np.ones((cases.H, cases.W, 4))
+    case = {'id': 'seam', 'family': 'abutting', 'judge': 'abutting', 'draws': []}
+    none = (np.empty((0, 4, 2)), np.empty((0, 4, 2)))
+    for row, bleed in ((0, 0), (1, 4)):
+        cand = ref.copy()
+        cand[row, 100, :3] = 251 / 255
+        assert check.judge(case, ref, ref[..., 0], cand, none)['checks']['bleed']['value'] == bleed

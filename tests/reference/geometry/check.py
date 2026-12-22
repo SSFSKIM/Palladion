@@ -159,10 +159,11 @@ def codes(image):
 
 
 def shrink(mask):
-    """Pixels whose neighbours (those inside the frame) are all in `mask`, and themselves."""
+    """Pixels whose eight neighbours are all in `mask`, and themselves; none on the frame's border, as in
+    pld-compare's bleed measure (what the shapes do beyond the frame is not known)."""
     out = mask.copy()
     for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
-        moved = np.ones_like(mask)
+        moved = np.zeros_like(mask)
         moved[max(0, dy):H + min(0, dy), max(0, dx):W + min(0, dx)] = \
             mask[max(0, -dy):H + min(0, -dy), max(0, -dx):W + min(0, -dx)]
         out &= moved
