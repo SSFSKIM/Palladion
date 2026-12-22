@@ -256,6 +256,8 @@ enum class Mutation : std::uint8_t {
   DerivedTicketNoTurn,       // ... walks beside the winner's queued retry at the derived budget             -> return
   SupersededLosesTurn,       // the winner's superseded walk starts again without the turn its ticket began     -> return
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
+  SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
+  RestartWaitsAPass,         // a superseded walk that was parked asks again after the attempts behind it      -> return
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
   SettledRangeStaysOpen,     // a published range stays among those a step walks                               -> index

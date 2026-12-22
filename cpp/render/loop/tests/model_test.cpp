@@ -4403,6 +4403,43 @@ TEST(Layout, LeftBesideADeviceWait) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   EXPECT_GT(r.witness.leftBesideDeviceWait, 0u);
 }
+// The store holds just what a frame's products need, and one is asked for with room to spare until its position's last
+// ask: the refusal of that is no verdict on the frame. `beside`: it waits beside the frame's other product, which no
+// return can change; else it is alone larger than the store, and refused for good. Another job reads it too, so the two
+// sizes meet at one claim.
+WorldConfig spared(bool beside) {
+  WorldConfig w = world(beside ? "layout/spare-beside" : "layout/spare-alone", 16);
+  w.pooled = true;
+  w.productBytes = 1;
+  w.derivedLimit = beside ? 2 : 1;
+  w.jobs = {job(1, 1), job(2, 1)};
+  const Key spared = beside ? kK + 1 : kK;
+  if (beside) w.jobs[0].positions[0].reads = {kK}, w.products[kK] = UnitPlan{};
+  w.products[spared] = UnitPlan{};
+  for (JobPlan& j : w.jobs) j.positions[0].reads.push_back(spared);
+  w.spareSizes[spared] = 2;
+  return w;
+}
+TEST(Layout, SpareRefused) {
+  for (const bool beside : {false, true}) {
+    const Result r = run(spared(beside));
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.lastAsks, 0u);
+  }
+}
+TEST(Layout, SpareEndsJob) {
+  expectRed(spared(false), Mutation::SpareEndsJob, "progress: a job failed by");
+  expectRed(spared(true), Mutation::SpareEndsJob, "progress: a job failed as impossible");
+}
+// With both products read by both jobs (a world too large to close), the job behind can hold what the winner waits for;
+// the winner takes it over, and its walk starts again.
+TEST(Layout, RestartWaitsAPass) {
+  WorldConfig w = spared(true);
+  w.jobs[1].positions[0].reads = w.jobs[0].positions[0].reads;
+  expectRed(w, Mutation::RestartWaitsAPass, "return: non-winner's product walk started");
+}
 TEST(Layout, EndsJob) {
   expectRed(resized(false), Mutation::LayoutEndsJob, "progress: a job failed");
   expectRed(resized(true), Mutation::LayoutEndsJob, "progress: a job failed");
