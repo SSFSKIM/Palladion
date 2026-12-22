@@ -127,9 +127,9 @@ class LoopChunks final : public ChunkPath {
     o.host = g_.host;
     return o;
   }
-  // Makes this encoder, or keeps the last one where it is of this video's kind and nothing refused it: what refused a
-  // session then may be over.
-  bool open_encoder(std::string* why, std::size_t which = 0) {
+  // Makes the first encoder, or keeps the last one, and the second, where they are of this video's kind and nothing refused
+  // them: what refused a session then may be over.
+  bool open_encoder(std::string* why) {
     const auto same = [&](const media::LoopEncoder& e, const media::LoopEncoderOptions& o) {
       const media::VideoFormat& f = e.format();
       return f.width == o.format.width && f.height == o.format.height && f.rate.num == o.format.rate.num &&
@@ -143,15 +143,18 @@ class LoopChunks final : public ChunkPath {
     const media::LoopEncoderOptions o = session();
     for (auto& e : g_.encoders)
       if (e && !same(*e, o)) e.reset();
-    if (!g_.encoders[which]) g_.encoders[which] = media::createLoopEncoder(*g_.device, o, why);
-    return g_.encoders[which] != nullptr;
+    if (!g_.encoders[0]) g_.encoders[0] = media::createLoopEncoder(*g_.device, o, why);
+    return g_.encoders[0] != nullptr;
   }
-  // Whether to code these files with two encoders side by side.
+  // Whether to code these files with two encoders side by side. After open_encoder().
   bool two(std::span<const ChunkFile> files) {
     if (files.size() < 2 || g_.host->sessions(m_.format) < 2) return false;
     std::string why;
-    // Waited for, once in the daemon's life: a card with no room for a second session still makes the video.
-    if (open_encoder(&why, 1) && (why = g_.encoders[1]->opened()).empty()) return true;
+    // Both are waited for, which costs a daemon's first video alone: a card with no room for a second session still makes
+    // the video, and the first encoder has the room there is.
+    if (!g_.encoders[0]->opened().empty()) return false;  // the job says why
+    if (!g_.encoders[1]) g_.encoders[1] = media::createLoopEncoder(*g_.device, session(), &why);
+    if (g_.encoders[1] && (why = g_.encoders[1]->opened()).empty()) return true;
     std::fprintf(stderr, "palladiond: %s: one encoder session, which is slower: no second one: %s\n", a_.job, why.c_str());
     return false;
   }
