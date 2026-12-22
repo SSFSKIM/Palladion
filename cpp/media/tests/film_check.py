@@ -159,7 +159,7 @@ def main() -> int:
         moved, after, _ = b.master(film("moved", [dense, seams, quiet, area]), scratch / "moved.mp4")
         hold(not made(after) and moved["encode"]["rendered"] == 0 and len(frame_md5(scratch / "moved.mp4")) == total - 390,
              f"the shots in another order, one of them once: {len(after['chunks'])} chunks, none encoded")
-        cut, after, _ = b.master(film("cut", [{**dense, "end": 330}, *shots[1:]]), scratch / "cut.mp4")
+        cut, after, _ = b.master(film("cut", [dense | {"end": 330}, seams, quiet, area]), scratch / "cut.mp4")
         hold(all(c["first"] < 330 for c in made(after)) and len(made(after)) <= 2,
              f"a shot cut 2 s earlier: {len(made(after))} chunks encoded, its own last")
         edited = shot("dense", b.beats("edited", [(n, 9) for n in range(10, 59)] + [(99, 9)]), 0, 450)
