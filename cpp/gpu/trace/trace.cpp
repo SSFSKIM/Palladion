@@ -453,10 +453,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t textureHandle(uint64_t texture, bool storage) override {
         return texture | (storage ? uint64_t(1) << 63 : 0);
     }
-    uint64_t timestamp(Serial serial, uint32_t pass) override {
+    uint64_t timestamp(const detail::StampKey& k) override {
         std::lock_guard<std::mutex> l(m);
         if (timestampsRefused) return 0;
-        return timestampsHeld ? kTimestampNotYet : (serial << 20) + pass + 1;
+        return timestampsHeld ? kTimestampNotYet : (k.serial << 20) + k.pass + 1;
     }
     bool timestampsHeld = false, timestampsRefused = false;
     ValidationState validation;
