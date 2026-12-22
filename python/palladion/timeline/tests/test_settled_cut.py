@@ -32,7 +32,7 @@ def answers(a):
 
 
 @pytest.mark.parametrize("action", ["shift", "skip", "pivot", "group", "lag", "succession"])
-def test_a_bound_translation_releases_or_never_writes_at_the_cut(pld_ir, action):
+def test_a_bound_translation_keeps_its_map_unless_suppressed(pld_ir, action):
     s = P.Scene(fps=10)
     t = P.ValueTracker(0)
     a, mate = P.Dot((t.value, 0, 0), key="a"), P.Dot(P.RIGHT, key="mate")
@@ -55,7 +55,7 @@ def test_a_bound_translation_releases_or_never_writes_at_the_cut(pld_ir, action)
     s.wait(.1)
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     assert mate_y == pytest.approx(center(ev, "mate")[1])
-    assert center(ev, "a")[1] == pytest.approx(0)
+    assert center(ev, "a")[1] == pytest.approx({"pivot": -.08, "skip": 0}.get(action, 1))
     for value in values:
         assert float(value) == pytest.approx(center(ev, "a")[1])
 
@@ -200,7 +200,7 @@ def test_the_copy_of_a_capture_does_not_follow_later_changes(pld_ir, kind):
 
 
 @pytest.mark.parametrize("method", ["set_y", "move_to", "next_to"])
-def test_placement_that_only_writes_a_released_translation_keeps_the_pose(pld_ir, method):
+def test_placement_of_a_bound_translation_keeps_the_pose(pld_ir, method):
     s = P.Scene(fps=10)
     t = P.ValueTracker(.25)
     a = P.Dot((t.value, 0, 0), key="a")
@@ -496,7 +496,7 @@ def test_a_translation_capture_can_only_change_one_coordinate(pld_ir):
 
 
 @pytest.mark.parametrize("kind", ["set_y", "move_to", "next_to", "shift"])
-def test_a_typeset_keeps_its_size_when_translation_resumes(kind):
+def test_a_typeset_keeps_its_size_when_its_binding_moves(kind):
     from palladion.mobject import using_measure_provider
     from palladion.tex.tests.conftest import FakeStructures
 
@@ -508,7 +508,7 @@ def test_a_typeset_keeps_its_size_when_translation_resumes(kind):
         s.add(a, t)
         s.play(getattr(a.animate, kind)(1. if kind == "set_y" else P.RIGHT))
         assert a.width == pytest.approx(width)
-        assert a.copy().get_y() == pytest.approx(0.)
+        assert a.copy().get_y() == pytest.approx(1. if kind == "set_y" else 0.)
         s.wait(.1)
         assert s.to_wire()
 
@@ -592,7 +592,7 @@ def test_capture_sees_the_typesets_automatic_centering(declared):
 
 
 @pytest.mark.parametrize("action", ["ends", "size"])
-def test_a_resuming_offset_does_not_hide_a_constant_extent(pld_ir, action):
+def test_a_moved_binding_does_not_hide_a_constant_extent(pld_ir, action):
     a, t = P.Line(P.LEFT, P.RIGHT, key="a"), P.ValueTracker(.25)
     a.shift((t.value, 0, 0))
     s = P.Scene(fps=10)

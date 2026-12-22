@@ -149,8 +149,14 @@ def _path_arc(path_arc, axis) -> float | None:
 
 
 class AnimationBuilder(Animation):
-    """`mob.animate`: records Manim's methods as one change of `mob`'s family."""
+    """`mob.animate`: records the methods as one change of `mob`'s family.
 
+    On the native timeline, shift, turn, stretch and scale map a live place,
+    even after the play. To replace it instead, use `mob.animate.move_to(point)`
+    (or `set_x` for x alone). An explicit hold resumes the binding at the cut.
+    """
+
+    _mapped_props = ("translation", "angle", "rotation", "scale")
     _path_arc = None  # Manim's `path_arc`, signed about OUT; None for the straight path (`_path_arc`)
 
     def __init__(self, mobject):
@@ -217,7 +223,7 @@ class AnimationBuilder(Animation):
 
         for v in self._views.views.values():
             node = v._real.node
-            if not v._ops or v._ops[0][0] == "ends" or node is None or node.parent is None \
+            if not v._ops or node is None or node.parent is None \
                     or _is_root(node.parent):
                 continue
             for n in _chain(node):
@@ -637,6 +643,8 @@ class AnimationBuilder(Animation):
         # Intent survives lowering: a scale or turn about the subject's own
         # box is local. A shift, endpoint edit or fixed pivot in the same
         # chain makes the resulting translation a position in its own right.
+        from palladion.timeline.animation import moved
+
         self._local_placements = set()
         ordered = self.__dict__.get("_order", [])
         count = len(ordered)
@@ -664,6 +672,7 @@ class AnimationBuilder(Animation):
                 if n is not own:
                     out.extend(c for c in v._paint_changes(self, index, count, n)
                                if (id(n), c.prop) not in written and c.prop in v._drawn_whole)
+        self._moved = moved(out)
         return out
 
     def _chain_order(self) -> list:
@@ -940,6 +949,8 @@ class _Views:
 
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""
+
+    _IS_VIEW = True  # `handle.is_view`
 
     # -- members -------------------------------------------------------------------------------
     @property
@@ -1283,6 +1294,14 @@ class _View:
         """The line's start and end when the animation starts, through the class's own
         `get_start` and `get_end` (an arrow's tip-aware ones), the only reads of the
         points the chain answers."""
+        real = self._real
+        if any(is_expr(c) for c in getattr(real.node, "points", ())):
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {real!r}, whose own ends are expressions: its "
+                                      "shape is drawn from what they read, which the edit cannot take over. Animate "
+                                      "what the ends "
+                                      "follow (a tracker, or two dots: `P.Line(a.live.get_center(), "
+                                      "b.live.get_center())`), or draw the line between fixed ends and give only its "
+                                      "place a driver, `P.Line(a, b).shift((x.value, 0, 0))`")
         vs = self._vs
         vs.reading_ends = True
         try:

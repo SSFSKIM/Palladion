@@ -157,13 +157,7 @@ def list_update(l1, l2) -> list:
 
 def _remove_list_redundancies(items) -> list:
     """Manim's `remove_list_redundancies`: each object once, at its last place (identity)."""
-    seen, out = set(), []
-    for x in reversed(list(items)):
-        if id(x) not in seen:
-            seen.add(id(x))
-            out.append(x)
-    out.reverse()
-    return out
+    return [*{id(x): x for x in reversed(list(items))}.values()][::-1]
 
 
 def _authored(h) -> tuple:
@@ -2633,7 +2627,7 @@ _WINDOW_LEAVES = frozenset({"FadeIn", "FadeOut", "ReplacementTransform", "Transf
                             "FadeTransformPieces", "TransformMatchingShapes", "Indicate", "Wait",
                             "AnimationBuilder", "Create", "Uncreate", "DrawBorderThenFill", "Write",
                             "ShowPassingFlash", "GrowArrow", "GrowFromCenter", "GrowFromEdge", "GrowFromPoint",
-                            "Rotate", "Wiggle", "MoveAlongPath", "ApplyMatrix"})
+                            "GrowBars", "Rotate", "Wiggle", "MoveAlongPath", "ApplyMatrix"})
 # The animation groups it covered, each with its defaults only (lag ratio, a linear rate
 # function, its members' run time, no `group`), over members that are allowed.
 _WINDOW_GROUPS = {"AnimationGroup": 0, "LaggedStart": 0.05, "Succession": 1}

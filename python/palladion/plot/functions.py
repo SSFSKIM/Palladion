@@ -454,6 +454,11 @@ class ParametricFunction(Mobject):
         from palladion.ir import schema_fb as fb
         from palladion.timeline.animation import Change
 
+        if getattr(self, "_windowed", False):
+            # Parameterized over the visible interval, so a trim already measures
+            # the proportion drawn, even while the window changes.
+            return [Change(self.node, prop, lambda p, cur, f=f: (_clamped(f(p)),))
+                    for prop, f in (("trim_start", start), ("trim_end", end)) if f is not None]
         if self._ranged():
             raise NotImplementedError(
                 f"a reveal of {self!r}: its range reads a value that varies, which already shows the part of the "

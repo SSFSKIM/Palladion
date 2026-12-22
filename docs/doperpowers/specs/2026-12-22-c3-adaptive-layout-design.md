@@ -44,11 +44,23 @@ longer = math.place(P.MathTex(...), align=P.UL)     # replaces it later, at the 
 P.LabelColumn({dot: label, ...}, side=P.RIGHT, within=page.area("ends"))
 ```
 
-Each label stands level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. The order is the marks' order at the start, and the given order where they coincide. A change of order during the scene stops the build unless the author allows crossed leaders. The ranked charts contain a private version of this rule; both should share one.
+Each label stands level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. The order is the marks' order when the labels first show, and the given order where they coincide or can't be known. If marks change places later, the labels keep their order and the leaders cross. (The draft stopped the build there; that needed a second evaluation of the timeline in Python, which kept producing wrong answers.) Once one label has to move, every label gets a leader, so a column never shows some and not others. The ranked charts contain a private version of this rule; both should share one.
 
 `Axes` checks its own labels: numbers never touch each other or the axis name.
 
 Choosing a clear side for a single label stays with the existing `avoid`. A label riding a moving point is not in this design: one side rarely stays clear for a whole sweep.
+
+### 2b. Labels beside curves
+
+```python
+P.CurveLabels({curve: label, ...}, within=ax)
+```
+
+Asked for by the lesson trials: a projectile film searched for places by hand, and one more path broke the search. Each label stands beside its own curve, nearer to it than to any other, off everything drawn and the axes' numbers and names, near the crest or the end, on one side for the family. The search is over places along the curves, on numbers. No clear place: the labels get smaller, down to 85%, then the build stops.
+
+- **It does not use the engine's `Avoid`.** `Avoid` refuses a curve whose formula reads a value, and that is how these films draw curves; and nearer-than-any-other is not a clearance.
+- **A curve that a value draws** is known only once the timeline says how far the value goes. The places are then found at the compile, against everything the curve draws over all the values it is ever given, in no order: no evaluation of the timeline.
+- **A label does not move.** A curve that bends, or is moved or morphed without its label, stops the build while the label is on screen.
 
 ### 3. Second stage: ranges that follow a value
 
@@ -63,6 +75,22 @@ The plot stays in its area; curves, marks and everything placed through the axes
 What leaves the range: a curve is cut at the plot's edge and a mark fades there. The engine has no general clip, so the cut is made on the curve's own domain.
 
 Scope: linear `Axes` and `NumberLine`, with plots, marks and fills under one curve. Logarithmic axes, `NumberPlane` and Riemann strips refuse a live range by name. Before the syntax is promised, one shot must work: draw the curve with `Create`, change the range, then fill under it. Today each step meets a refusal or a constant path (`functions.py`, `graphing.py`, `axes.py`).
+
+### 3b. Bars, where axes cross, and plots that share edges
+
+```python
+ax = P.Axes(x_range=P.bar_range(chances), y_range=P.data_range(chances, zero=True), within=page.area("plot"), numbers=True)
+bars = ax.plot_bars(chances)
+rows = P.aligned_axes([page.area("top"), page.area("bottom")], x_range=..., y_range=[..., ...], numbers=True)
+```
+
+Asked for by the sampling trial, whose revision (another share, larger samples) repaired 21 lines of bars and axes drawn by hand.
+
+- **The axis is made from the bars**, so `bar_range` carries what the axes must know: half a bar of room at each end, ticks that fall on bars, and the names of named bars. With it the vertical axis stands at the left and, where bars go below 0, the horizontal one lies along the bottom with a line at 0. `cross_at=` overrides that, for any axes.
+- **Bars finer than their gaps** are one outline, since two-pixel gaps shimmer. A bar or a range is still taken by key: the outline is cut there, which is possible only before the first animation has it.
+- **A change of the number of bars** is matched by place: both sets are cut at the edges of all their bars, and each piece changes height where it stands. A morph in Manim's order would slide bars along the axis, which says something false about the data. Named bars are matched by name.
+- **Edges** are shared by fitting each plot alone, taking the innermost edges, and fitting again between them, so `aligned_axes` makes the plots together: a plot made alone cannot know what another's numbers need.
+- **`BarChart`** exists for authors who know Manim CE: its arguments and look over the same bars. It is a group of the axes and the bars and not axes that hold bars, since a replacement inside axes leaves them unusable as one object after it, and a group follows it. It does not animate `change_bar_values`; `ReplacementTransform(chart.bars, chart.plot_bars(values))` does.
 
 ### 4. The guide teaches this first
 

@@ -172,9 +172,11 @@ def _check_whole(anim, compiler) -> None:
             seen.add(id(node))
             for prop, k, name, covers in ends:
                 writers = [w for w in compiler.writers(node, prop) if w is not anim]
+                order = ""
                 beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
                 if beside:
                     why = f"{type(beside[0]).__name__} changes its {name} beside it"
+                    order = f". Or play them one after the other: {compiler.put_in_order(anim, beside[0])}"
                 elif any(compiler.before(w, anim) for w in writers):
                     held = compiler.held(node, prop, at=anim)
                     if held is not None and covers(held[k]):
@@ -188,7 +190,8 @@ def _check_whole(anim, compiler) -> None:
                     f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
                     + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
                     "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
-                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
+                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole"
+                    + order)
 
 
 def _check_dashes(anim, compiler) -> None:
@@ -678,7 +681,7 @@ def _center_of_mass(shape):
     total, count = [0.0, 0.0, 0.0], 0
     for m in shape.family_members_with_points():  # what it holds now: no glyph is declared for it
         pts = getattr(m, "_pts", None)
-        if pts is None or pts.dtype == object:
+        if pts is None or pts.dtype == object or not len(pts):
             raise NotImplementedError(f"SpiralIn turns each shape about its centre of mass, the mean of its control "
                                       f"points, and Python does not hold the points of {m!r}: spiral in paths")
         s, k = pts.sum(axis=0), len(pts)

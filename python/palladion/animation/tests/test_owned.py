@@ -207,16 +207,11 @@ def test_a_turn_of_a_member_out_of_the_plane_is_refused(make) -> None:
 
 @pytest.mark.parametrize("make", [lambda a, b, box: Wiggle(a), lambda a, b, box: SpinInFromNothing(a)],
                          ids=["Wiggle", "SpinInFromNothing"])
-def test_a_turn_or_scale_of_a_layout_item_is_refused_and_a_move_builds(make) -> None:
+def test_a_turn_or_scale_of_a_layout_item_is_written_on_the_item(make) -> None:
     from palladion.layout import Flex
 
-    def flex(*items):
-        return Flex(*items, gap=0.25)
-
-    with pytest.raises(NotImplementedError, match=r"turns or sizes <.*>, an item of a layout container: only a move "
-                                                  r"is available"):
-        _member_scene(make, owner=flex, pose=lambda o: o).to_wire()
-    _member_scene(lambda a, b, box: CyclicReplace(a, b), owner=flex, pose=lambda o: o).to_wire()
+    s = _member_scene(make, owner=lambda *items: Flex(*items, gap=0.25), pose=lambda o: o)
+    s.to_wire()
 
 
 def test_a_turn_under_an_owner_stretched_unevenly_is_refused() -> None:

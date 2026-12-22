@@ -3,24 +3,15 @@
 from __future__ import annotations
 
 from fractions import Fraction
-import math
 
+from palladion.plot._ranges import around, round_step
 from palladion.text import Text
 
 
 def _ticks(low, high, count):
-    step = (high - low) / count
-    if not math.isfinite(step) or not 1e-300 <= step <= 1e300:
-        raise ValueError("rescale the data into a finite plotting range")
-    unit = 10. ** math.floor(math.log10(step))
-    spacing = next(m * unit for m in (1, 2, 5, 10) if m * unit >= step)
-    first, last = math.floor(low / spacing), math.ceil(high / spacing)
-    # Avoid extending the axis by a whole interval due to division rounding;
-    # never let rounding exclude an actual data point.
-    if first * spacing > low:
-        first -= 1
-    if last * spacing < high:
-        last += 1
+    digit, exponent = round_step((high - low) / count)
+    spacing = digit * 10. ** exponent
+    first, last = around(low, high, lambda i: i * spacing, spacing)
     return tuple(i * spacing for i in range(first, last + 1))
 
 

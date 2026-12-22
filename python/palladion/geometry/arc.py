@@ -544,6 +544,7 @@ class Dot(Circle):
                  fill_opacity: float = 1.0, color=WHITE, **kwargs) -> None:
         super().__init__(arc_center=point, radius=radius, stroke_width=stroke_width, fill_opacity=fill_opacity,
                          color=color, **kwargs)
+        self._at_plot_point(point)
 
 
 class AnnotationDot(Dot):
