@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Seeds of the package and typeset targets, written under --out: the wire package of every scene in
-examples/, and the LaTeX those packages hold. Needs a built palladiond (sizes are measured).
+examples/, and the LaTeX those packages hold. With --tests also every package the SDK's own tests make,
+thousands of small ones, for what no example uses (rigs, trails, external steps, dashes): the first run
+over them should be `run_fuzz.sh --reduce`. Needs a built palladiond and pld-ir.
 
-    tools/env python3 tests/fuzz/seeds/make_seeds.py --out DIR
+    tools/env python3 tests/fuzz/seeds/make_seeds.py [--tests] --out DIR
 """
 import argparse
 import os
@@ -18,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[3]
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", type=Path, required=True)
-    out = ap.parse_args().out.resolve()
+    ap.add_argument("--tests", action="store_true")
+    args = ap.parse_args()
+    out = args.out.resolve()
     packages, typeset = out / "package", out / "typeset"
     packages.mkdir(parents=True, exist_ok=True)
     typeset.mkdir(parents=True, exist_ok=True)
@@ -36,6 +40,11 @@ def main() -> int:
         try:
             with ThreadPoolExecutor(4) as pool:
                 missing = [m for m in pool.map(wire, sorted((ROOT / "examples").glob("*/scene.py"))) if m]
+            if args.tests:  # their verdict is not asked for: what they built is
+                env = os.environ | {"PLD_SEED_DIR": str(packages), "PALLADION_REQUIRE_TYPESET_TOOL": "1",
+                                    "PYTHONPATH": f"{Path(__file__).parent}:{os.environ['PYTHONPATH']}"}
+                subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "8", "-p", "no:cacheprovider", "python/palladion",
+                                "tests/parity"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL)
         finally:
             subprocess.run([str(ROOT / "build/release/bin/palladion"), "daemon", "stop"], check=True)
 

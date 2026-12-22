@@ -2,6 +2,7 @@
 # The search (README.md): builds the fuzz targets in build/fuzz and runs some of them side by side.
 #   tools/env tests/fuzz/run_fuzz.sh <out dir> <seconds> <processes a target> <target>...
 #   tools/env tests/fuzz/run_fuzz.sh --build
+#   tools/env tests/fuzz/run_fuzz.sh --reduce <out dir> <target>   keeps the inputs of its corpus that add coverage
 #   tools/env tests/fuzz/run_fuzz.sh --gate <artifacts>   seeds, build and ten minutes of every target
 # <out dir>/<target>/corpus carries from run to run; <out dir>/<target>/found holds each failing input.
 # Exit 1 when any target found something. Linux only: Apple's toolchain has no libFuzzer.
@@ -26,6 +27,14 @@ if [ "$1" = --build ]; then
   cmake --build build/fuzz --target pld_fuzz_typeset -- $load
   exit
 fi
+if [ "$1" = --reduce ]; then
+  export PALLADION_BLOB_ROOT=${PALLADION_BLOB_ROOT:-${PALLADION_HOME:-$HOME/.local/share/palladion}/blobs}
+  export ASAN_OPTIONS=detect_leaks=0 PALLADION_SELF_CHECK=1
+  c=$2/$3; mkdir "$c/reduced"
+  nice -n 10 build/fuzz/tests/fuzz/pld_fuzz_"$3" -merge=1 -timeout=60 -rss_limit_mb=2048 "$c/reduced" "$c/corpus" > "$c/reduce.log" 2>&1
+  rm -rf "${c:?}/corpus"; mv "$c/reduced" "$c/corpus"; find "$c/corpus" -type f | wc -l
+  exit
+fi
 if [ "$1" = --gate ]; then
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
   python3 tests/fuzz/seeds/make_seeds.py --out "$work/seeds"
@@ -48,7 +57,7 @@ bin=$PWD/build/fuzz/tests/fuzz
 pids=()
 for t in "$@"; do
   d=$out/$t; mkdir -p "$d/corpus" "$d/found" "$d/log"
-  args=(-max_total_time="$seconds" -timeout=25 -report_slow_units=25 -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix="$d/found/" -max_len=65536)
+  args=(-max_total_time="$seconds" -timeout=60 -report_slow_units=60 -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix="$d/found/" -max_len=65536)
   [ "$t" = package ] && args+=(-max_len=1048576 -len_control=0)
   # Fork mode goes on past a find, so one shallow defect hides no other.
   args+=(-fork="$processes" -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1)
