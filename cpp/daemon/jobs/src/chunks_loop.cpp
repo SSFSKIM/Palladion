@@ -98,7 +98,7 @@ void tell_errors(const gpu::Device& device, std::uint64_t before) {
 // that meets the failure may count its errors from after it.
 LoopGpu::Pipelines warm(LoopGpu& g, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
   std::string groups;
-  for (const auto& i : preset->table.implementations) groups += i.node + "=" + i.group + ";";
+  for (const auto& i : preset->table.implementations) groups += i->node + "=" + i->group + ";";
   // Where they are there; null while they are made, or where that failed.
   const auto made_by = [](const LoopGpu::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
     if (p.wait_for(0s) == std::future_status::ready) try {
