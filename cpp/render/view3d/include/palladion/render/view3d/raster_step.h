@@ -14,7 +14,7 @@ namespace palladion::render::view3d::raster_step {
 /// The form's own first slots, and the index of the raster among them: RGBA16Float at 4x, RGB the colour as halves,
 /// alpha 1 where it is radiance and 0 where it is display-linear, the background included.
 std::vector<graph::SlotTemplate> slots();
-inline constexpr std::uint32_t kSlots = 4, kColor = 2;
+inline constexpr std::uint32_t kSlots = 4, kColor = 2, kDepth = 3;
 /// The pass that draws it, for the first link's shape, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
@@ -28,6 +28,7 @@ std::vector<graph::Count> counts(const void* frame, std::uint32_t width, std::ui
 /// The bytes of the slots, or why this frame's view cannot be drawn. No counts.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-void record(graph::RecordContext&, gpu::Pipeline* pipeline);
+/// `keep_depth`: for a later pass to read.
+void record(graph::RecordContext&, gpu::Pipeline* pipeline, bool keep_depth = false);
 
 }  // namespace palladion::render::view3d::raster_step

@@ -12,6 +12,8 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/regions/shutter.h"
+#include "palladion/render/view3d/moving.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
@@ -34,6 +36,10 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     // class only the fold of one view, until the others have been timed on a Mac: they work there.
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
+  }
+  if (parts.two_views) {
+    view3d::register_moving_view(r);
+    regions::register_shutter(r);
   }
   overlay2d::register_overlay2d(r);
   if (parts.outputs) {

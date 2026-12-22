@@ -1,0 +1,11 @@
+// The opaque raster of a view that knows its motion keeps, beside a sample's colour, which draw it is of: in the
+// colour's alpha, as one of the normal halves, which no store rounds or flushes. Positive where the colour is radiance,
+// negative where it is display-linear, and 0, which the clear leaves, where nothing is drawn. So the raster has one
+// target where the stored view's has two.
+#pragma once
+static const uint kMovingDraws = 30720u;  // the positive normal halves; view3d/moving.h's
+float drawCode(uint draw, bool display) {
+    const float code = f16tof32(0x400u + draw);
+    return display ? -code : code;
+}
+uint drawOf(float code) { return (f32tof16(abs(code)) & 0x7fffu) - 0x400u; }

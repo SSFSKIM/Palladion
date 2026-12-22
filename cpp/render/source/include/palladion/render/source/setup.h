@@ -20,6 +20,8 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
+  // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
+  bool two_views = false;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
 };

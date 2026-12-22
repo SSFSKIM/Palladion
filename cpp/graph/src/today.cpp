@@ -129,7 +129,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const scene::Draw3& draw : s3.draws)
     if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-  if (has3d)
+  const std::uint32_t half = std::uint32_t(steps3 / 2);
+  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
+  if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k)
       v3[k] = b.add("engine.view3d",
                     {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(steps3 == 1 ? 0 : k))},
@@ -160,8 +162,24 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     view_in.push_back(at(v3, k));
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size)},
-                             {std::move(view_in), std::move(overlay_in)});
+  NodeRef comp;
+  if (pair) {
+    // Each view in the middle of its half of the shutter. Step s opens at s / steps3, so the shutter's end lies one past
+    // the last step: what moves goes on for that long as it went since the middle.
+    std::vector<Input> views;
+    for (std::uint32_t v = 0; v < 2; ++v)
+      views.push_back(Input::of(b.add("engine.view3d.moving",
+                                      {Value::of(view.hash), Value::of(s3.hash), Value::u32(v * half + half / 2), Value::u32(v * half),
+                                       Value::u32(v ? 2 * half - 1 : half), Value::f32(v ? float(half) / float(half - 1) : 1.f)},
+                                      {surfaces})));
+    std::vector<Input> over{ov.empty() ? Input::absent() : at(ov, 0)};
+    comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size),
+                                    Value::f32s(std::array{.25f, 0.f, .5f, .75f, .5f, 1.f})},
+                 {std::move(views), std::move(over)});
+  } else {
+    comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size)},
+                 {std::move(view_in), std::move(overlay_in)});
+  }
   b.picture(comp);
   // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
   // when both are asked (one node: equal hashes merge).

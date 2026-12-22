@@ -412,6 +412,79 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 
 }  // namespace
 
+namespace {
+// Of a flat object's matrix the inverse of the one that keeps its plane and gives it a thickness: what it says of the
+// points of the plane is the same.
+M4 inverse_on_surface(M4 a) {
+  std::array<double, 3> c[3];
+  double size[3], most = 0;
+  for (int k = 0; k < 3; ++k) {
+    c[k] = {a.at(0, k), a.at(1, k), a.at(2, k)};
+    size[k] = std::hypot(c[k][0], c[k][1], c[k][2]);
+    most = std::max(most, size[k]);
+  }
+  if (std::fabs(det3(a)) > 1e-9 * most * most * most) return inverse(a);
+  const auto cross = [](const auto& x, const auto& y) {
+    return std::array<double, 3>{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+  };
+  // The directions that the matrix loses, and that no point of the surface has: the longest of the cross products.
+  const auto lost = [&](const std::array<double, 3> (&v)[3]) {
+    std::array<double, 3> best{};
+    double longest = 0;
+    for (int i = 0; i < 3; ++i) {
+      const auto n = cross(v[i], v[(i + 1) % 3]);
+      if (const double l = std::hypot(n[0], n[1], n[2]); l > longest) longest = l, best = {n[0] / l, n[1] / l, n[2] / l};
+    }
+    return best;
+  };
+  const std::array<double, 3> rows[3] = {{a.at(0, 0), a.at(0, 1), a.at(0, 2)}, {a.at(1, 0), a.at(1, 1), a.at(1, 2)}, {a.at(2, 0), a.at(2, 1), a.at(2, 2)}};
+  const auto normal = lost(c), given = lost(rows);
+  for (int r = 0; r < 3; ++r)
+    for (int k = 0; k < 3; ++k) a.at(r, k) += most * normal[size_t(r)] * given[size_t(k)];
+  return inverse(a);
+}
+}  // namespace
+
+std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t at,
+                                       uint32_t from, uint32_t to) {
+  const auto& cameras = d.view->steps;
+  const double aspect = double(width) / height;
+  M4 raster, back;  // clip to pixels, and pixels to clip
+  raster.at(0, 0) = raster.at(0, 3) = .5 * width;
+  raster.at(1, 1) = -.5 * height, raster.at(1, 3) = .5 * height;
+  raster.at(2, 2) = raster.at(3, 3) = 1;
+  back.at(0, 0) = 2. / width, back.at(0, 3) = -1;
+  back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
+  back.at(2, 2) = back.at(3, 3) = 1;
+  const auto pixels = [&](uint32_t step) {
+    const auto& cam = at_step(cameras, step);
+    return mul(raster, mul(projection(cam, aspect), of(cam.view_from_world)));
+  };
+  std::vector<DrawMotion> out(d.scene3->draws.size());
+  if (out.empty()) return out;
+  const uint32_t ends[2] = {from, to};
+  const auto& cam = at_step(cameras, at);
+  // Of the camera by itself, for a draw that stands still.
+  const M4 unview = mul(inverse(of(cam.view_from_world)), mul(inverse(projection(cam, aspect)), back));
+  const M4 there[2] = {pixels(from), pixels(to)};
+  const M4 still[2] = {mul(there[0], unview), mul(there[1], unview)};
+  for (size_t i = 0; i < out.size(); ++i) {
+    const auto& model = d.scene3->draws[i].model;
+    const bool moves = model.size() > 1;
+    if (!moves && cameras.size() == 1) continue;
+    for (int e = 0; e < 2; ++e) {
+      const M4 m = moves ? mul(there[e], mul(of(model[ends[e]]), mul(inverse_on_surface(of(model[at])), unview))) : still[e];
+      auto* row = out[i].end[e];
+      for (int c = 0; c < 4; ++c) {
+        row[0][c] = float(m.at(0, c) - (c == 0));
+        row[1][c] = float(m.at(1, c) - (c == 1));
+        row[2][c] = float(m.at(3, c) - (c == 3));
+      }
+    }
+  }
+  return out;
+}
+
 const PreparedView::Surface* PreparedView::surface(std::uint32_t draw) const {
   const auto it = std::ranges::lower_bound(surfaces, draw, {}, &Surface::draw);
   return it != surfaces.end() && it->draw == draw ? &*it : nullptr;

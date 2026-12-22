@@ -48,6 +48,11 @@ struct TodayRoots {
   std::set<OutputKind> outputs;
   bool cache_write = false;
   bool ids = false;
+  /// A shutter whose 3D view moves is looked up in two views that know their motion (engine.view3d.moving read by
+  /// engine.shutter, cpp/render/view3d and regions) instead of one for each step, where the description is one that
+  /// takes it: four steps or a multiple of it, one overlay at most, and no ids asked for. What the two nodes can draw
+  /// beside is the caller's to ask first (view3d::moving_view_draws, regions::shutter_extent).
+  bool two_views = false;
 };
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.

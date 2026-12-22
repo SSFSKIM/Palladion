@@ -83,6 +83,16 @@ struct PreparedView {
   std::vector<std::uint32_t> words;
 };
 
+// Where a mesh draw's surface is at the two ends of a part of the shutter, from where step `at` shows it:
+// moving.slang's DrawMotion. Rows of what is added to x, y and 1 (moving.slang's End); all zero for one that stands still.
+struct DrawMotion {
+  float end[2][3][4]{};
+};
+static_assert(sizeof(DrawMotion) == 96);
+// One for each of the scene's draws. `from` and `to` are steps.
+std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                                       std::uint32_t at, std::uint32_t from, std::uint32_t to);
+
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
 // or a view exceeding the shader's limits.

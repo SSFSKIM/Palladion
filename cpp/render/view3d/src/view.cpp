@@ -773,9 +773,9 @@ void upload(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof(StepUniforms) + records.size();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline) {
+void record(RecordContext& c, gpu::Pipeline* pipeline, bool keep_depth) {
   const auto& f = frame(c.frame);
-  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   std::ranges::copy(std::span(f.view3d.steps[c.nodes.front()->params[2].u].background).first(3), targets[0].clear);
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
