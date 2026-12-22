@@ -1,0 +1,50 @@
+# C12 N4: the overlay's calibration sitting on Apple, kept and not adopted
+
+The boundary form of today's 2D resolve (`engine.overlay2d`, two passes, one a tile list) was priced on the mini on 2026-12-22. The measurement is good and both rows fit, and neither is in the production table.
+
+**Ruling (coordinator, 2026-12-22): not pursued further.** `N5` replaces this node's coverage work, so Calibrated rows would serve a node with a short life. The table keeps its provisional ceiling and `apple_tile` keeps the fused form. One condition reopens it: this node is still the one the Mac renders 2D with when `N7` cuts over. What remains then is the chain verdict (a timed, guarded job at the head carrying the rows, which needs a separate chain-verdict writer in `N3`'s check library), moving the bound walk off the serial path, and the default form.
+
+## The run
+
+`20261222-012630-c12-n4-2d-mini2-9fb7881-53849`, job `n4-2d-resit`, head `9fb78818d`, Metal on the mini.
+
+- **The sitting.** 189 points in two passes (74 simple, 115 complex), 45 s. Preflight 50 of 50 within 20 µs of a 10,667 ns floor; gpu-quiet clear before and after; no swapouts.
+- **The passes agree under the band, and only under it.** 0 of 189 points disagree at the band of 6,458 ns, the sitting's own preflight spread. By the earlier bar, 10% alone, 13 would have, which refuses a sitting. The largest gap among the 13 is 4.25 µs; no point over 60 µs differs by more than 6%.
+- **The slow mode is still there.** 21 of the 50 preflight executions, and 39% of the samples at small points, sit more than 3 µs above the fastest (27 of 50 and 42% on 2026-12-21). Each point enters the fit at its slower pass, so the prices carry it.
+- **The cover, same job and head.** 18 scenes, 700 frames, validated: nine identity arms with 0 words differing (node; finest and straddling cuts; boundary with its two cuts; widths 8, 16, 32); three negative controls, each failing its own comparison only.
+
+The sealed points are `cpp/render/overlay2d/calibration/overlay2d.{simple,complex}.<run id>.points.txt`. `pld-overlay2d-refit <simple> <complex>` reproduces both rows and exits 6 ("chain verdict owed"). palladion-eng1's refit was byte-identical to the mini's.
+
+## The rows
+
+Fitted prices before the 10% headroom. The second figure refits the 2026-12-21 points (run `20261221-061807-…-40604`) the same way.
+
+| term | simple | 12-21 | complex | 12-21 |
+|---|---|---|---|---|
+| fixed, a dispatch | 6.79 µs | 6.86 µs | 10.70 µs | 9.88 µs |
+| unit, a group | 37.5 ns | 38.1 ns | 278 ns | 274 ns |
+| data words | 8.2 ps | 28.8 ps | 128.6 ps | 124.7 ps |
+| bound blends | | | 44.5 ps | 45.0 ps |
+| bound cuts | | | 766 ps | 739 ps |
+| deepest thread's commands | 4.38 µs | 4.32 µs | 207 ns | 191 ns |
+| deepest thread's data words | not in the row | | 2.21 µs | 2.47 µs |
+
+- **Both rows took their fallback.** The full simple row priced the deepest thread's data words at zero, and the full complex row priced `fixed` and the bound cuts at zero.
+- **The simple fallback costs nothing over the full row here:** the dropped term was priced at zero, so the other prices are identical. The 16 points that carry the term are charged 1.10 to 2.71 times their measured time, 1.25 summed.
+- **Charge over measured time, all points:** simple 1.49 summed, median 1.62, largest 7.4 (48 solid layers in one group); complex 1.81 summed, median 1.88, largest 6.0 (48 opaque stripe layers), 22 of 115 over 3. No point is under-charged (least 1.10, the headroom).
+- **Commands.** Beside the depth terms, the simple list prices total commands at 74 ps each (84 ps on 2026-12-19), about 10 µs at the largest swept chunk; the complex list prices them at zero. The published rows leave the term out, by the ruling of 2026-12-16, and still cover every point.
+- **B** is 2,792 ns for the simple row and 2,833 ns for the complex. `kOverlay2dBracketNs` holds one figure; adoption takes the smaller, which subtracts less.
+
+## Fused against boundary on Apple
+
+Interleaved in the same sitting, 3 rounds of 7. Report only.
+
+| frame | fused | boundary | boundary over fused | by round |
+|---|---|---|---|---|
+| simple tiles only, 64 groups | 35.7 µs | 22.3 µs | 0.62 | 0.53–0.68 |
+| complex tiles only, 64 groups | 385.8 µs | 418.3 µs | 1.08 | 1.07–1.10 |
+| mixed, 640x360 | 458.7 µs | 394.1 µs | 0.86 | 0.86 |
+| mixed, 5440x3084 | 32.81 ms | 27.06 ms | 0.83 | 0.82–0.83 |
+| mixed, 5440x3088 | 35.09 ms | 27.15 ms | 0.77 | 0.77 |
+
+The fused entry runs simple tiles at the complex body's occupancy, so separate dispatches win unless nearly every tile is complex. The crossover was not measured: at 41% complex groups (mixed, 640x360) boundary takes 14% less time, and at 100% it takes 8% more. On a third NVIDIA L4 (2026-12-17) the same frames read 0.936, 1.015, 1.016 and 0.918–0.919 (both 5440-wide frames), so there the small mixed frame does not favour boundary.
