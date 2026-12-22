@@ -3,10 +3,10 @@
 // rhi::Device may stand beside it with memory of its own (render_job.h, gpu()).
 //
 // The engine stays from one request to the next, with the meshes it loaded, its products and the buffer sizes it learned,
-// and so do the pipelines, the strokes' outlines, the encoder's host and its last session. While a job runs, nothing but the engine allocates on
-// the device: what a sink needs is made before its job is added, and where the device has no room for that, the engine
-// lets go of all that nobody reads (LoopRequest::let_go). An engine that nobody asks does the same
-// after a while (loop_request.cpp, rest).
+// and so do the pipelines, the strokes' outlines, the encoders' host and the last video's encoders. While a job runs,
+// nothing but the engine allocates on the device: what a sink needs is made before its job is added, and where the device
+// has no room for that, the engine lets go of all that nobody reads (LoopRequest::let_go). It does the same after a while
+// in which nobody asked, and then the encoders go too (loop_request.cpp, rest).
 #pragma once
 #include <array>
 #include <atomic>
