@@ -71,8 +71,8 @@ struct Picture {
 std::optional<Picture> make_picture(Client& client, const PictureOptions& options);
 
 /// The pictures of a film's shots, in order: make_picture for each, with `options` but for the package and its frames.
-/// `options.range` is the film's: a shot outside it has a picture of no chunks. Nothing as make_picture, and when two
-/// shots' pictures are not of one size and rate.
+/// `options.range` is the film's: a shot outside it has a picture of no chunks. A package that is the whole video may be
+/// a shot from 0 to 0. Nothing as make_picture, and when two shots' pictures are not of one size and rate.
 std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
                                                   const std::vector<Film::Shot>& shots);
 

@@ -229,7 +229,7 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     o.first = s.first, o.end = s.end;
     if (options.range) {
       o.range = {options.range->first - s.at, options.range->second - s.at};
-      if (o.range->second <= 0 || o.range->first >= s.frames()) {
+      if (o.range->second <= 0 || (s.end && o.range->first >= s.frames())) {
         out.emplace_back();
         continue;
       }
