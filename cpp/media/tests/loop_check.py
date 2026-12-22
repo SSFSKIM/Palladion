@@ -230,7 +230,8 @@ def main() -> int:
                  "neighbour's")
             measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
             listing = json.loads(Path(f"{finished}.json").read_text())
-            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"][:1]),
+            starts = listing["chunks"]  # two encoders, where the card has two engines: one cut more
+            hold(encode["jobs"] == 1 and encode["rendered"] in {rows(listing, [starts[0], c]) for c in starts},
                  f"{name}: {encode['rendered']} drawn for the finished video: one for each row, over the cuts too")
 
         p = run("master", packages["shapes"], "--size", "320x180", "--sink", "readback", "--cache-write", "--out",

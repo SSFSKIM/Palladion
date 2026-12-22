@@ -8,6 +8,7 @@
 // lets go of all that nobody reads (LoopRequest::let_go). An engine that nobody asks does the same
 // after a while (loop_request.cpp, rest).
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -55,7 +56,8 @@ struct LoopGpu {
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
-  std::shared_ptr<media::LoopEncoder> encoder;
+  // Of one kind, for the last video's size, rate and depth. The second only where the card codes that faster with two.
+  std::array<std::shared_ptr<media::LoopEncoder>, 2> encoders;
 #endif
 };
 
@@ -135,7 +137,7 @@ class Running {
 
  private:
   LoopRequest& by_;
-  render::loop::JobId last_ = 0;
+  render::loop::JobId first_ = 0, last_ = 0;  // one after another; none: 0
 };
 
 }  // namespace palladion::daemon::jobs::detail

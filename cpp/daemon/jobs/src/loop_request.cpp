@@ -177,13 +177,20 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 
 Running::~Running() {
   if (last_) {
-    const bool ended = engine.wait(last_, 0ms);
-    if (!ended) engine.cancel(last_);
+    bool well = true, learned = true;
+    for (loop::JobId id = first_; id <= last_; ++id) {
+      const bool ended = engine.wait(id, 0ms);
+      if (!ended) engine.cancel(id);
+      well &= ended && engine.failure(id) == loop::Failure::None;
+    }
     // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
     // would be the next request's.
-    if (!ended || engine.failure(last_) != loop::Failure::None) settle();
-    const loop::Failure failure = engine.failure(last_);
-    engine.requestEnded(failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation);
+    if (!well) settle();
+    for (loop::JobId id = first_; id <= last_; ++id) {
+      const loop::Failure failure = engine.failure(id);
+      learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
+    }
+    engine.requestEnded(learned);
   }
   by_.g.held = nullptr;
 }
@@ -191,6 +198,7 @@ Running::~Running() {
 loop::JobId Running::add(loop::EngineJob job) {
   const bool guarded = job.spec.cls == loop::Class::Master;
   job.spec.id = last_ = ++by_.g.last_job;
+  if (!first_) first_ = last_;
   for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
   by_.g.held = guarded ? by_.job : nullptr;
   bool paused = false;
