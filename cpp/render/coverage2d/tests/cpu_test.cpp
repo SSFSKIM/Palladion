@@ -551,7 +551,7 @@ TEST(CoverageCpu, TheCheckCatchesAWrongDraw) {
   CpuExecutor worker(2);
   auto pack = [](std::vector<double> points) {
     schema::PathDataT path;
-    path.verbs = {0,1,1,4};
+    if (!points.empty()) path.verbs = {0,1,1,4};
     path.points = std::move(points);
     flatbuffers::FlatBufferBuilder buf;
     buf.Finish(schema::PathData::Pack(buf, &path));
@@ -570,7 +570,10 @@ TEST(CoverageCpu, TheCheckCatchesAWrongDraw) {
     EXPECT_EQ(draw(right), 0u);
     EXPECT_EQ(draw(right), 0u);
     EXPECT_EQ(draw(right), 1u);
-    if (mode == CpuReuse::Mode::Check) EXPECT_THROW(draw(wrong), std::logic_error);
+    if (mode == CpuReuse::Mode::Check) {
+      EXPECT_THROW(draw(wrong), std::logic_error);
+      EXPECT_THROW(draw(pack({})), std::logic_error);
+    }
     else EXPECT_EQ(draw({}), 1u);  // not even read
   }
 }

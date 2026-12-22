@@ -1142,7 +1142,7 @@ struct CpuExecutor::Impl {
         if (inserted) it->second = resource_path(resources, ref.hash);
         path = &it->second;
       }
-      if (!path && !clear && !held) throw std::invalid_argument("coverage2d: missing Path32");
+      if (!path && !clear && (!held || check)) throw std::invalid_argument("coverage2d: missing Path32");
       inputs.push_back({d, path});
     }
     const size_t ND = inputs.size();
@@ -1181,7 +1181,10 @@ struct CpuExecutor::Impl {
         if (!p) continue;
         // plan_stroke and build_outline check a stroke's path.
         if ((!d.stroke || p->verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated) check_path(*p);
-        if (p->verbs.empty()) continue;
+        if (p->verbs.empty()) {
+          if (mine && mine->kept && mine->kept->visible) throw std::logic_error("coverage2d: a reused draw differs");
+          continue;
+        }
         w.rule = !d.stroke && d.fill_rule == schema::FillRule::EvenOdd;
         if (d.stroke) {
           plan_stroke(d, step.header, *p, scale, W, H, tolerance, s.plan);
@@ -1489,14 +1492,14 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
     if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
     worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
                         turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check, *value, profile);
+    if (keep) {
+      keep->step = value;
+      keep->index();
+    }
     const auto n = value->bytes();
     f.retained += sizeof(CpuStep) + n.index + n.words + n.paint;
-    slot.value = value;
-    if (keep) {
-      keep->step = std::move(value);
-      keep->index();
-      f.reuse->finished(turn.number, std::move(keep));
-    }
+    slot.value = std::move(value);
+    if (keep) f.reuse->finished(turn.number, std::move(keep));
     slot.ready.store(true, std::memory_order_release);
   });
   return *slot.value;

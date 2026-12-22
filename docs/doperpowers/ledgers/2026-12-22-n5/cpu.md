@@ -326,4 +326,7 @@ its row stays closed.
 segments, and compares the copied keys. Unit tests change each field of a draw and the camera in
 turn, and compare with F. Eight deliberate faults (a field left out of the name, the header ignored,
 two draws without segments taken for the same one, a comparison left out) each fail a test.
-`n5-cpu-pairs` draws the frame before twice for `reuse_ns`, so that its draws are kept.
+`n5-cpu-pairs` draws the frame before twice for `reuse_ns`, so that its draws are kept. The
+thread and address sanitizers report nothing on the unit tests (three runs each) or on three videos
+with eight workers. An independent review found one gap in `Check`, a kept draw whose path comes back
+empty, now closed with its test. Not run: ARM, the L4.
