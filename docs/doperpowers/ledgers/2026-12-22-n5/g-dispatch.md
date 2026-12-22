@@ -153,6 +153,27 @@ Assumptions, none of them measured on the L4:
 - Nothing is charged for what G.2 adds to the spike: half rounding, the
   pinned transfer, clears and checked sizes. Those can use up the gain.
 
+### The real illustration video is lighter than its test file
+
+Six frames of the illustration package at 1080p, counted with a scratch copy
+of P (`9ac7b045a`) on palladion-cpu:
+
+| Per frame | Real video | `W-illus-flat` |
+|---|---|---|
+| Edged entries | 8,700–9,000 | about 44,000 |
+| Segments × tiles | 73,000–76,000 | 593,958 |
+| Edge pixels hidden by a later opaque draw | 14–15% | 25% |
+
+- **At the test file's 72 ns an edged entry, P6 would take about 0.65 ms on
+  a real frame,** and the whole GPU frame perhaps 1–1.5 ms. That is an
+  estimate from counts. P needs about 39 ms of one L4 core for the same
+  tiles, so what G.2 saves on this video is mostly CPU time.
+- **Skipping hidden pixels is exact:** 0 pixels and ids differ on all six
+  frames. In P it saves about 8% of the tile time (18.6 to 17.1 ms on that
+  machine). A skipped record can't be kept or compared with F's, because
+  what is hidden depends on opacity, which the key leaves out.
+- On this video item 1's ceiling for P6 is therefore nearer 6% than 10%.
+
 ### If the segment walk or the sampling holds most of P6
 
 **Fewer samples are already ruled out.** 64 samples stay (findings §22.2,
