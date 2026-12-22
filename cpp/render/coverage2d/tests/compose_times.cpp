@@ -116,8 +116,8 @@ int main(int argc, char** argv) try {
     std::fflush(stdout);
   };
   constexpr test::Size kSizes[]{{1920, 1080}, {3840, 2160}};
-  for (const auto& p : testing::kPairs) {
-    testing::Video video(argv[2], p.scene);
+  for (const auto& p : palladion::render::coverage2d::testing::kPairs) {
+    palladion::render::coverage2d::testing::Video video(argv[2], p.scene);
     for (const auto size : kSizes)
       measure(std::string(p.scene) + "@" + std::to_string(p.frame), video.frame(p.frame), size, video.resources());
   }
