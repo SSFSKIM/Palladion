@@ -283,7 +283,6 @@ loop::Engine& LoopRequest::engine() {
                                 : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
                    name, load, setting("PALLADION_LOAD_CEILING").c_str());
   };
-  g.window = loop::defaultWindow(o.poolThreads, 1);
   g.positions = 0;
   g.engine = std::make_unique<loop::Engine>(*g.device, std::move(o));
   return *g.engine;
@@ -300,6 +299,8 @@ void LoopRequest::let_go() {
   g.device->reclaim();
 }
 
+std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
+
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::PackageSource> from,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {
   loop::EngineJob out;
@@ -308,7 +309,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::Pa
   out.pipelines = by.pipelines;
   out.renderEpoch = render_epoch;
   out.spec.cls = cls;
-  out.spec.window = std::min(g.window, from->positions());
+  out.spec.window = std::min(window(), from->positions());
   out.spec.streams.push_back({from->positions(), 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));

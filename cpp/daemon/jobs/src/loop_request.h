@@ -51,7 +51,6 @@ struct LoopGpu {
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
-  std::uint32_t window = 0;     // a stream's, for the engine's threads
   std::chrono::steady_clock::time_point last_request = {};  // when it ended; none since the engine let go: 0
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 #ifdef PLD_LOOP_ENCODER
@@ -97,6 +96,8 @@ class LoopRequest {
   render::loop::Engine& engine();
   // Has the engine give the device back what nobody reads. No job may be running.
   void let_go();
+  // A stream's window in the engine: this machine's.
+  static std::uint32_t window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::source::PackageSource>,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
