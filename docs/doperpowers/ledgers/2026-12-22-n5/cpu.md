@@ -113,6 +113,8 @@ median and 90th percentile by `segments × tiles` among those that differ from t
 
 * `check` runs first: keys, records, Y5 and ids of both frames equal F's, reached through the
   snapshot and the display list. All 14 frames passed on x86.
+* The packages carry the schema of the engine that opens them. For schema 36 all four were built
+  anew with their `scene.py --build` (`perf/c11/library`); the seven pairs passed again on x86.
 * `same_key_tile_ns / tile_sum_ns` is the share of tile time in tiles whose key the frame before
   already holds. It bounds the saving. A hit still pays for geometry, lists, its key and a copy.
 * `whole_frame_same=1` marks a frame where every key matches, so one lookup could serve it all.
