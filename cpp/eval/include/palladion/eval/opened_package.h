@@ -2,6 +2,8 @@
 // What renders its frames, the scene a frame loop describes them from (scene/frame_program.h) and a daemon that is asked
 // for the same package again hold the one object, so none of them copies the bytes or prepares a second evaluator.
 #pragma once
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -31,7 +33,7 @@ class OpenedPackage {
   /// Lives as long as this. Thread-safe: callers beside the first wait for it.
   const SceneEvaluator* evaluator(ir::Diagnostics& diagnostics) const;
   /// About what this holds in memory: the bytes and, once it is made, the evaluator's nodes, clips and steps.
-  std::size_t held_bytes() const;
+  std::size_t held_bytes() const { return bytes_.capacity() + evaluator_bytes_; }
 
  private:
   OpenedPackage() = default;
@@ -39,7 +41,7 @@ class OpenedPackage {
   ir::Container container_;
   mutable std::mutex mutex_;
   mutable bool made_ = false;
-  mutable std::size_t evaluator_bytes_ = 0;
+  mutable std::atomic<std::size_t> evaluator_bytes_ = 0;
   mutable std::optional<SceneEvaluator> evaluator_;
   mutable ir::Diagnostics said_;
 };

@@ -26,18 +26,14 @@ const SceneEvaluator* OpenedPackage::evaluator(ir::Diagnostics& diagnostics) con
     said_ = std::move(said);
     if (evaluator_) {
       const SceneEvaluator::Impl& e = impl_of(*evaluator_);
-      evaluator_bytes_ = e.nodes.capacity() * sizeof(NodePrep) + e.order.capacity() * sizeof(EvalStep);
-      for (const TrackEval& t : e.tracks) evaluator_bytes_ += t.clips.capacity() * sizeof(ClipEval);
+      std::size_t bytes = e.nodes.capacity() * sizeof(NodePrep) + e.order.capacity() * sizeof(EvalStep);
+      for (const TrackEval& t : e.tracks) bytes += t.clips.capacity() * sizeof(ClipEval);
+      evaluator_bytes_ = bytes;
     }
     made_ = true;
   }
   for (const ir::Diagnostic& x : said_.items()) diagnostics.add(*x.code, x.message) = x;
   return evaluator_ ? &*evaluator_ : nullptr;
-}
-
-std::size_t OpenedPackage::held_bytes() const {
-  std::lock_guard lock(mutex_);
-  return bytes_.capacity() + evaluator_bytes_;
 }
 
 }  // namespace palladion::eval

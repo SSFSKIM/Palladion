@@ -272,13 +272,16 @@ class Preparer {
 
   std::shared_ptr<const Program> compile(std::span<const std::uint32_t> outputs, std::uint32_t params,
                                          const std::string& what, std::int32_t node) {
+    // A package's clips share many expressions, a rate above all: each is compiled once.
+    std::shared_ptr<const Program>& known = programs_[{params, {outputs.begin(), outputs.end()}}];
+    if (known) return known;
     std::string error;
-    auto p = Program::compile(e_.graph, outputs, params, error);
+    auto p = Program::compile(e_.graph, outputs, params, error, facts_);
     if (!p) {
       invalid(what + ": " + error, node);
       return nullptr;
     }
-    return std::make_shared<const Program>(std::move(*p));
+    return known = std::make_shared<const Program>(std::move(*p));
   }
   /// Whether the value changes with time, or reads another node (whose value only an
   /// evaluation at an instant gives).
@@ -391,6 +394,7 @@ class Preparer {
   ir::Diagnostics& d_;
   const S::Composition* comp_ = nullptr;
   std::vector<NodeFacts> facts_;
+  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::shared_ptr<const Program>> programs_;  // by parameters and outputs
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;

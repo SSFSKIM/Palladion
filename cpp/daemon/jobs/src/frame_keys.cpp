@@ -15,7 +15,16 @@
 namespace palladion::daemon::jobs::detail {
 
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
-  static scene::SceneCache cache(ipc::frame_path_from_env() == ipc::FramePath::Loop ? 2 : 0);
+  static scene::SceneCache& cache = [&]() -> scene::SceneCache& {
+    const bool loop = ipc::frame_path_from_env() == ipc::FramePath::Loop;
+    auto& made = *new scene::SceneCache(loop ? 2 : 0);  // never destroyed: a package may be being opened at the process's end
+    if (loop)
+      opened_packages().ahead([&made](const std::shared_ptr<const eval::OpenedPackage>& next) {
+        ir::Diagnostics said;
+        made.open(next, said);
+      });
+    return made;
+  }();
   ir::Diagnostics d;
   std::shared_ptr<const scene::OpenedScene> scene = cache.open(package.package(), d);
   if (scene) return scene;

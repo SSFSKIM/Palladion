@@ -299,11 +299,12 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     // the destination), then the commit point: the session is checked just before the rename
     // that publishes, so a session over by then publishes nothing, and the staged file is
     // removed.
+    const auto opened = opened_packages().built(std::move(built->file));
     const auto write_start = std::chrono::steady_clock::now();
     std::error_code ec;
     fs::create_directories(out.parent_path(), ec);
     const fs::path staged = staging_path(out);
-    if (std::string error; !ir::write_file_atomic(staged, built->file, error)) {
+    if (std::string error; !ir::write_file_atomic(staged, opened->container().file, error)) {
       throw JobError("writing " + out.string() + ": " + error);
     }
     try {
@@ -318,16 +319,14 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
       throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + why);
     }
     write_seconds = seconds_since(write_start);
-    if (const auto opened = opened_packages().built(std::move(built->file))) {
-      const schema::ScenePackage& package = *opened->container().package();
-      if (package.frame_rate()) {
-        num = package.frame_rate()->num();
-        den = package.frame_rate()->den();
-      }
-      if (const auto* b = package.baked(); b && b->solved() && package.composition() && package.composition()->timing()) {
-        const std::uint32_t root = package.composition()->timing()->root();
-        if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
-      }
+    const schema::ScenePackage& package = *opened->container().package();
+    if (package.frame_rate()) {
+      num = package.frame_rate()->num();
+      den = package.frame_rate()->den();
+    }
+    if (const auto* b = package.baked(); b && b->solved() && package.composition() && package.composition()->timing()) {
+      const std::uint32_t root = package.composition()->timing()->root();
+      if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
     }
     path = fbb.CreateString(out.string());
     ph = fbb.CreateString(built->package_hash.hex());
