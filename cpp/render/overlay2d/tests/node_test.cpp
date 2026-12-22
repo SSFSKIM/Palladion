@@ -442,7 +442,7 @@ TEST(Overlay2dNode, ThePlansGuardListsTheResolvesProvisionalRowWhereTheBoundIsHe
 // `n` small translucent fills, spread over the frame or stacked in one place (so in one tile, one workgroup).
 // - The command loop at wide-tile width 64 (resolveTile's staged chunks) and at width 8 (its per-thread loop): stacked,
 //   the heaviest group holds every command, and the finest chunk's estimate rises with it (the lowering's own PassCut,
-//   equal to finest.h's); past the bound on its own, apple_tile refuses the frame by name with DispatchBound, and
+//   equal to finest.h's); past the hard ceiling on its own, apple_tile refuses the frame by name with DispatchBound, and
 //   vulkan_core (no Cost) still instantiates it.
 // - The data words a command reads (cover's mask and alpha reads): stars' edges read mask data and pixel-aligned squares
 //   none; the estimate's data-word part is the heaviest group's words times the term, and the stars' is the larger.
@@ -523,7 +523,8 @@ TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBo
     const Finest squares = finest(frame(12, true, true), wide_w);
     EXPECT_GT(stacked.words, squares.words) << "the stars' edges read mask data; aligned squares read less";
     EXPECT_GT(per_word * stacked.words, 0u);
-    const auto heavy = frame(400, true);  // 400 commands in one group: 400 x 47 us is over 8 ms on its own
+    // 800 masks over one pixel: its deepest thread's 1,600 words alone are 32 ms, past the class's hard ceiling (25 ms).
+    const auto heavy = frame(800, true);
     {
       auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
       FrameSetup f(*dev, registry(), heavy, std::cref(res), true, Answer::Keep, 1, 160, 90, {}, {}, wide_w);
@@ -532,7 +533,7 @@ TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBo
       ASSERT_FALSE(in.instance);
       ASSERT_TRUE(in.refusal) << in.error;
       EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
-      EXPECT_GT(in.refusal->estimate_ps, bound_ps);
+      EXPECT_GT(in.refusal->estimate_ps, graph::kAppleTileHardDispatchNs * 1000);
       EXPECT_NE(in.error.find(kResolvePass), std::string::npos) << in.error;
     }
     {
