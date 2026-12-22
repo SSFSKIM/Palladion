@@ -1024,7 +1024,7 @@ TEST(OutputKinds, ASurfaceSinkWithoutASurfaceRootFailsByName) {
     SCOPED_TRACE(gpu::className(cls));
     const EngineRun none = run_engine(World(cls), {OutputKind::Rgba8}, 2, false, 2);
     EXPECT_NE(none.failure, Failure::None);
-    EXPECT_NE(none.text.find("the plan has no engine.out.surface root"), std::string::npos) << none.text;
+    EXPECT_NE(none.text.find("the plan has no engine.out.surface or engine.out.surface10 root"), std::string::npos) << none.text;
     EXPECT_TRUE(none.committed.empty());
   }
 }
