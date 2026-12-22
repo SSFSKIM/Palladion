@@ -71,6 +71,16 @@ bool readsTag(const Event& e) {
   return e.kind == Event::Kind::CountRead ||
          (e.kind == Event::Kind::Committed && (e.commit == CommitResult::Done || e.commit == CommitResult::Gate));
 }
+
+// The claim of a generation that has not ended: null once it failed, was abandoned or passed, its claim gone or not.
+const Claim* standing(const Core& core, const std::pair<Key, std::uint64_t>& kg) {
+  const auto it = core.claims().find(kg.first);
+  if (it == core.claims().end() || it->second.gen != kg.second || it->second.state == ClaimState::Abandoned ||
+      it->second.state == ClaimState::Failed)
+    return nullptr;
+  return &it->second;
+}
+
 }  // namespace
 
 World::World(const WorldConfig& config) : cfg(config) {
@@ -398,13 +408,12 @@ std::vector<Action> World::actions(const Core& core) const {
   if (cfg.productBytes) {
     std::uint32_t i = 0;
     for (const auto& [kg, product] : products) {
-      const auto& c = core.claims().at(kg.first);
-      bool free = c.gen != kg.second || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned ||
-                  c.state == ClaimState::Trusted;
+      const Claim* c = standing(core, kg);
+      bool free = !c || c->state == ClaimState::Trusted;
       if (free)
         for (const auto& [id, inst] : insts)
           if (core.needsInstance(id) && std::ranges::find(inst.reads, kg) != inst.reads.end()) free = false;
-      if (free && c.gen == kg.second && c.state == ClaimState::Trusted) {
+      if (free && c) {
         // A resolver can already own a read before publishing its instance.
         // Offer no action for an entry whose store pin check still refuses it.
         Core trial = core;
@@ -870,8 +879,7 @@ bool World::collectProducts(Core& core, std::optional<std::uint32_t> spontaneous
       continue;
     }
     const auto [key, gen] = it->first;
-    const Claim& c = core.claims().at(key);
-    const bool passed = c.gen != gen || c.state == ClaimState::Abandoned || c.state == ClaimState::Failed;
+    const bool passed = !standing(core, it->first);
     bool live = false;
     for (const auto& [att, inst] : insts)
       if (core.needsInstance(att) && std::ranges::find(inst.reads, it->first) != inst.reads.end()) live = true;
@@ -1160,10 +1168,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           if (!productWaiters.erase(q)) continue;  // Room already in the FIFO
           if (!deviceProducts.erase(q)) violation = "return: detached a non-Device product";
           if (auto t = tickets.find(q); t != tickets.end() && !core.attemptDead(t->second.att) &&
-              std::ranges::all_of(asked.at(q), [&](const auto& kg) {  // nothing it asked for was replaced or abandoned
-                const Claim& c = core.claims().at(kg.first);
-                return c.gen == kg.second && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed;
-              }))
+              std::ranges::all_of(asked.at(q), [&](const auto& kg) { return standing(core, kg); }))  // nothing replaced
             violation = "return: stranded wait: detached a live product";
           lateAccess = cfg.core.mutation == Mutation::RawProductCallback ? LateAccess::Borrowed : LateAccess::Weak;
           r.detached.push_back(q);
@@ -3228,7 +3233,8 @@ void World::settleLost(const Core& core) {
   if (same && !(w && !core.attemptDead(w) && core.phase(w) >= Phase::Recorded)) return;
   if (!lostOut.empty()) {
     if (same)
-      for (const auto& [k, c] : core.claims()) witness_.madeByWinner += c.producer == w && c.gen > 1;
+      for (const auto& [k, c] : core.claims())
+        witness_.madeByWinner += c.producer == w && std::ranges::count(core.readers(), k, &ReaderCount::key) > 1;
     const Failure f = core.failure(std::get<0>(*lostTo));
     ++(same ? witness_.holdsServed : f == Failure::Cancelled ? witness_.holdsCancelled :
        f == Failure::Impossible ? witness_.holdsEndedByName : f != Failure::None ? witness_.holdsStopped :
@@ -3444,16 +3450,15 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
     if (jobPlan(a.job).spec.cls == Class::Master && jobPlan(core.jobOf(winner)).spec.cls == Class::Edit) return done(false);
     if (const auto ii = insts.find(id); ii != insts.end())
       for (const auto& [key, gen] : ii->second.reads) {
-        const auto& c = core.claims().at(key);
-        if (c.gen == gen && c.producer != id && c.state != ClaimState::Trusted && !self(self, c.producer))
+        const Claim* c = standing(core, {key, gen});
+        if (c && c->producer != id && c->state != ClaimState::Trusted && !self(self, c->producer))
           return done(false);
       }
     return done(true);
   };
   for (const auto& [kg, product] : products) {
-    const auto& claim = core.claims().at(kg.first);
-    const bool passed = claim.gen != kg.second || claim.state == ClaimState::Abandoned || claim.state == ClaimState::Failed;
-    if (passed) {
+    const Claim* claim = standing(core, kg);
+    if (!claim) {
       for (const auto& [id, inst] : insts)
         if (core.phase(id) == Phase::Draining && std::ranges::find(inst.reads, kg) != inst.reads.end() &&
             std::ranges::none_of(pool, [&](const Effect& x) { return x.att == id && !workerRuns(core, x); }))
@@ -3470,7 +3475,7 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
       if (judging || probe(true)) return true;
       continue;
     }
-    if (claim.producer == winner) continue;
+    if (claim->producer == winner) continue;
     bool pinned = false, retiring = false;
     for (const auto& [id, inst] : insts) {
       if (!core.needsInstance(id) || std::ranges::find(inst.reads, kg) == inst.reads.end()) continue;
@@ -3481,9 +3486,9 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
       retiring = true;
     }
     if (pinned) continue;
-    if (claim.state == ClaimState::Trusted) {
+    if (claim->state == ClaimState::Trusted) {
       if (judging || probe(true) || retiring) return true;
-    } else if (drains(drains, claim.producer)) return true;
+    } else if (drains(drains, claim->producer)) return true;
   }
   return false;
 }
@@ -3516,7 +3521,7 @@ std::string World::finalError(const Core& core, const Ticket& t) const {
   if (scope == Derived) {
     std::uint64_t sum = 0;
     for (const auto& [key, gen] : asked.at(t.request)) {
-      if (core.claims().at(key).gen != gen) return "return: false product finality: superseded resolution";
+      if (const auto c = core.claims().find(key); c == core.claims().end() || c->second.gen != gen) return "return: false product finality: superseded resolution";
       sum += heldBytes({key, gen}, 0);
     }
     if (sum + refusedBytes.at(t.request) <= cfg.derivedLimit)
@@ -3561,6 +3566,9 @@ std::string World::check(const Core& core) const {
     if (placement && grow) return "two waits: the layer holds the winner's growth and placement";
   }
   if (std::string v = core.waitHolds(); !v.empty()) return v;  // S4's waits
+  if (std::string v = core.indexFault(); !v.empty()) return "index: " + v + " are not what a step walks";
+  if (const auto left = core.finishedClaims(); !left.empty())
+    return "claims: key " + std::to_string(left.front()) + "'s generation has ended and no attempt names it, and its claim stands";
   if (cfg.requireKeptRetry && counters(core).cold) return "device retry: judged final before a completed return's Room";
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
   // A commit cannot be recalled once its check has run: a position whose commit won is delivered by an attempt that

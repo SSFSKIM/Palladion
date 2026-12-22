@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -88,6 +89,7 @@ struct EngineTestPeer {
     Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
     const Core& core() const { return engine->core_; }
     void learn(const graph::CapacityId& id, std::uint64_t demand) { engine->learnCapacity(id, demand); }
+    void reclaim() { engine->reclaim(); }
     void beforeProduct(std::function<void()> f) { probe.before = [f = std::move(f)](Key) { f(); }; }
     void run(const Effect& x) {
       if (x.lane == Lane::Stream) engine->execStream(*engine->streams_.at(x.stream), x);
@@ -1507,13 +1509,8 @@ void productWaitEvicts(bool reclaimThread) {
   EXPECT_EQ(next->committed(), std::vector<std::uint32_t>{0});
   EXPECT_EQ(derived.used(), charge);
   r.engine->read([&](const Core& c) {
-    std::size_t evicted = 0, trusted = 0;
-    for (const auto& [key, claim] : c.claims()) {
-      evicted += claim.state == ClaimState::Abandoned;
-      trusted += claim.state == ClaimState::Trusted;
-    }
-    EXPECT_EQ(evicted, 1u);
-    EXPECT_EQ(trusted, 1u);
+    EXPECT_EQ(std::ranges::count_if(c.claims(), [](const auto& kc) { return kc.second.state == ClaimState::Trusted; }), 1);
+    EXPECT_EQ(c.readers().size(), 2u);  // and the generation evicted for it
   });
 }
 
@@ -2472,8 +2469,8 @@ TEST(TraceLoop, AFullStoreWithNothingToEvictIsNotWaitedFor) {
   }
 }
 
-// A long job over a small store: what the engine's reclaim looks at follows the products held, though the core remembers
-// a claim for each of the job's hundreds.
+// A long job over a small store: what the engine's reclaim looks at follows the products held, not the hundreds the
+// job published.
 TEST(TraceLoop, ReclaimLooksAtWhatIsHeld) {
   constexpr std::uint32_t kPositions = 300;
   gpu::DeviceOptions device;
@@ -2488,9 +2485,9 @@ TEST(TraceLoop, ReclaimLooksAtWhatIsHeld) {
     looked = std::max(looked, h.claimsLooked);
   });
   w.delivered(1, *sink, kPositions);
-  std::size_t claims = 0;
-  engine->read([&](const Core& c) { claims = c.claims().size(); });
-  std::printf("[trace] LongJob of %u positions: %zu claims, at most %zu products held, %zu claims looked at\n", kPositions,
+  std::size_t claims = 0;  // published over the job
+  engine->read([&](const Core& c) { claims = c.readers().size(); });
+  std::printf("[trace] LongJob of %u positions: %zu products, at most %zu products held, %zu claims looked at\n", kPositions,
               claims, held, looked);
   EXPECT_GT(claims, kPositions);
   EXPECT_GT(looked, 0u);
@@ -3116,6 +3113,57 @@ std::vector<RangeNeed> rangesFrom(RangeId first, std::uint32_t n) {
     out[i].bytes = 256;
   }
   return out;
+}
+
+// A product whose claim has left the core (its generation ended and no attempt names it) leaves the store: the reclaim
+// that comes after both finds no claim to ask.
+TEST(TraceLoop, AProductLeavesTheStoreAfterItsClaim) {
+  Rig r;
+  r.engine.reset();
+  EngineOptions o;
+  o.publishAll = true;
+  EngineTestPeer::Sync s(r.w.td->device(), std::move(o));
+  s.reclaimEvery = std::numeric_limits<std::uint32_t>::max();
+  s.engine->add(framesJob(r, 1, {1}));
+  while (s.engine->holding().products == 0) ASSERT_TRUE(s.next());
+  s.engine->cancel(1);
+  while (!s.core().jobDone(1) || !s.core().claims().empty()) ASSERT_TRUE(s.next() || r.w.td->complete());
+  EXPECT_EQ(s.engine->holding().products, 1u);
+  s.reclaim();
+  EXPECT_EQ(s.engine->holding().products, 0u);
+  while (s.next() || r.w.td->complete()) {}
+}
+
+// What the core's steps walk of the engine's past for a frame does not grow: from a short job to a long one, for a job
+// after a long one, after jobs that left ranges resident, and after many jobs. Each against the same job as an engine's
+// first; the engine's own reclaim is not counted here.
+TEST(TraceLoop, WhatAFrameWalksStaysFlat) {
+  const auto same = [](const char* what, Growth& g, Frames f, std::uint32_t frames = 0) {
+    const double first = Growth().run(f, 50).past();
+    if (frames) f.positions = frames;
+    const Growth::Cost c = g.run(std::move(f), 50);
+    g.report(what, c);
+    EXPECT_LE(c.past(), first * 1.1) << what;
+  };
+  {
+    Growth g;
+    same("a job of 1,000, its last 50", g, {100}, 1000);
+    same("a job of 100 after it, its last 50", g, {100});
+  }
+  {
+    Growth g;
+    for (std::uint32_t i = 0; i < 20; ++i) g.run({1, 4, false, rangesFrom(1 + i * 50, 50)});
+    same("a job of 100 after jobs that left 1,000 ranges, its last 50", g, {100, 4, false, rangesFrom(1'000'000, 4)});
+  }
+  {
+    Growth g;
+    for (std::uint32_t i = 0; i < 500; ++i) g.run({1});
+    same("a job of 100 after 500 jobs of one frame, its last 50", g, {100});
+  }
+  // One walk brought back: an attempt's start looks for its position in every attempt's record.
+  Growth g(Mutation::AttemptSearchesRecords);
+  const double first = Growth().run({100}, 50).past();
+  EXPECT_GT(g.run({1000}, 50).past(), first + 500);
 }
 
 // A hand run, in release (--gtest_also_run_disabled_tests): what a frame costs the scheduler as the engine's past grows.

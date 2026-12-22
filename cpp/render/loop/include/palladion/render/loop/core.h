@@ -246,6 +246,10 @@ enum class Mutation : std::uint8_t {
   DerivedTicketNoTurn,       // ... walks beside the winner's queued retry at the derived budget             -> return
   SupersededLosesTurn,       // the winner's superseded walk starts again without the turn its ticket began     -> return
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
+  KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
+  GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
+  SettledRangeStaysOpen,     // a published range stays among those a step walks                               -> index
+  AttemptSearchesRecords,    // an attempt's start looks for its position in every attempt's record            -> growth
   // One item of what the winner has only by leading (Core::Lead) not let go when the lead passes (its other three are
   // HoldOutlivesWinner, DisplacedPlacementWaits and DisplacedGrowerWaits):
   DeviceTurnOutlivesWinner,  // a placement's turn                                                          -> lead
@@ -938,6 +942,11 @@ class Core {
   const Counted<std::map<AttemptId, AttemptRecord>>& attemptRecords() const { return attRecords_; }
   const std::vector<LogLine>& log() const { return log_; }
   std::vector<ReaderCount> readers() const;
+  // A product's generation that failed or was abandoned, whose claim no attempt names: none stands after a step.
+  std::vector<Key> finishedClaims() const;
+  // What a step walks in place of the whole (openJobs_, openStreams_, making_, unfinished_), against the whole: empty
+  // while they agree, else what differs.
+  std::string indexFault() const;
   Visits visits() const;
   static PositionKey positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) { return {j, stream, pos}; }
 
@@ -1030,6 +1039,7 @@ class Core {
   struct Position {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
+    bool tried = false;  // an attempt of it was started: the next is cold
     std::vector<RangeNeed> ranges;
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
     std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
@@ -1064,7 +1074,7 @@ class Core {
     JobId job = 0;
     std::uint32_t index = 0;
     Counted<std::vector<Position>> positions;
-    std::uint32_t head = 0;
+    std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1286,6 +1296,12 @@ class Core {
   void abandonClaims(Attempt& a);
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
   void wakeWaiters(Claim& c);
+  void stopWaiting(const Attempt& a);  // it waits on no claim it reads any more
+  void letNames(const Attempt& a);     // it is about to name none of its generations: their claims may be finished
+  static bool names(const Attempt& a, Key key);
+  void rangeState(Range& r, Range::State s);  // every change of a range's state, but Queued to Carried
+  void carryCopies(const Event&);
+  Submission& submission(Serial s);  // its entry, made unfinished
   void stopJob(Job& j, Failure f, const std::string& text);
   void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
   void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
@@ -1316,13 +1332,24 @@ class Core {
   std::uint64_t jobOrder_ = 0;
   Counted<std::map<JobId, Job>> jobs_;
   Counted<std::vector<Stream>> streams_;
+  // The ones a step walks: every other is finished.
+  std::set<JobId> openJobs_;
+  std::set<std::uint32_t> openStreams_;
   Counted<std::map<AttemptId, Attempt>> attempts_;
   bool outsideLock_ = false;  // the mutant StopOutsideLock only
   std::uint64_t pendingGen_ = 0;  // not hashed: no decision of the core reads it
   std::vector<AttemptId> gone_;  // attempts done with, erased at the end of the step
+  // A claim leaves once its generation failed or was abandoned and no attempt names it (collect). Its key may come back:
+  // its next generation is above every one a claim left with, so a generation is never named twice.
   Counted<std::map<Key, Claim>> claims_;
+  std::uint64_t genFloor_ = 0;
+  std::vector<Key> loose_;  // keys whose claim may be finished: a generation of theirs ended, or an attempt let it go
   Counted<std::map<RangeId, Range>> ranges_;
+  std::set<RangeId> making_;           // ranges between Absent and Published (or Failed): what a step walks
+  std::uint64_t publishedBytes_ = 0;   // what the Published ones hold
+  std::set<RangeId> masterRanges_;     // ranges a described position of a master job needs
   Counted<std::map<Serial, Submission>> submissions_;
+  std::set<Serial> unfinished_;        // ... whose final completion has not come
   std::map<FrameId, FrameRec> frames_;
   std::map<AttemptId, HoldRec> holds_;
   std::map<Req, Pending> pending_;

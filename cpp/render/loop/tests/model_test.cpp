@@ -4335,6 +4335,12 @@ TEST(DeviceRoom, StaleProduct) {
   }
 }
 
+// What the core holds of its past: a claim leaves with its last name, its key's next generation is a new one, and a
+// step walks only the ranges being made.
+TEST(Past, KeepFinishedClaims) { expectRed(staleProduct(), Mutation::KeepFinishedClaims, "claims: "); }
+TEST(Past, GenerationStartsOver) { expectRed(staleProduct(), Mutation::GenerationStartsOver, "progress: job 1 never finished"); }
+TEST(Past, SettledRangeStaysOpen) { expectRed(deviceWorld(true), Mutation::SettledRangeStaysOpen, "index: the ranges being made"); }
+
 // Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent
 // resident. With no layer reclaim to report, the drop's Room must beat the finality judgement.
 WorldConfig evictionOnly() {

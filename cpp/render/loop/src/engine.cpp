@@ -1276,9 +1276,9 @@ void Engine::reclaim() {
       const auto& [key, gen] = it->first;
       const auto c = core_.claims().find(key);
       ++claimsLooked_;
-      const bool passed = c != core_.claims().end() &&
-                          (gen != c->second.gen || c->second.state == ClaimState::Failed ||
-                           c->second.state == ClaimState::Abandoned);
+      // A claim leaves the core once its generation has ended and no attempt names it: one that isn't there has passed.
+      const bool passed = c == core_.claims().end() || gen != c->second.gen || c->second.state == ClaimState::Failed ||
+                          c->second.state == ClaimState::Abandoned;
       if (!passed) {
         ++it;
       } else {
