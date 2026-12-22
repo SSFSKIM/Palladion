@@ -1,7 +1,8 @@
 // The frame loop's VideoToolbox sink (loop_encoder.h). The session's settings are vt_sink.mm's (the present path's).
 //
-// The ring's IOSurfaces are the encoder's own for its life, made with the attributes of the session's pool, so a ring
-// index is one IOSurface and one Surface throughout. A picture is a CVPixelBuffer made around its IOSurface for the one
+// The ring's IOSurfaces come once from the pool of a session of these settings, which makes them as the encoder reads them
+// with no copy of its own, and are then the encoder's for its life: a ring index is one IOSurface and one Surface
+// throughout, and that pool, gone with its session, hands out none of them again. A picture is a CVPixelBuffer made around its IOSurface for the one
 // call that queues it; VideoToolbox keeps what it needs. What says that it has let go is the IOSurface's use count
 // (IOSurfaceIsInUse, "the only call that should be used for that purpose", IOSurfaceRef.h; what a CVPixelBufferPool
 // recycles by): without reordering it falls in submission order, just before the picture's output comes
@@ -198,10 +199,12 @@ public:
         return {};
     }
 
-    // The attributes of the pixel buffers the session's pool makes: what this encoder reads with no copy of its own.
-    CFDictionaryRef bufferAttributes() const {
+    // A buffer of the session's own pool. Its IOSurface is in use while it lives.
+    std::string buffer(Cf<CVPixelBufferRef>& out) const {
         CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(session_);
-        return pool ? CVPixelBufferPoolGetPixelBufferAttributes(pool) : nullptr;
+        if (!pool) return "the encoder's session has no pixel-buffer pool";
+        const CVReturn r = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, out.out());
+        return r == kCVReturnSuccess ? std::string() : failed("CVPixelBufferPoolCreatePixelBuffer", r);
     }
 
     // Queues the memory's contents as picture `picture`, shown from frame `first`. Empty, or why it was refused: then no
@@ -271,11 +274,14 @@ public:
                                        : annexB(c.sample.get(), sets);
         });
         if (!why.empty()) return why;
-        CFDictionaryRef attributes = probe.bufferAttributes();
-        if (!attributes) return "the encoder's session has no pixel-buffer pool";
         slots.resize(std::max(o_.ring, 1u));
-        for (size_t i = 0; i < slots.size(); ++i)
-            if (why = openSlot(d, slots[i], i, attributes); !why.empty()) return why;
+        {
+            std::vector<Cf<CVPixelBufferRef>> buffers(slots.size());  // all at once, so that each is another IOSurface
+            for (size_t i = 0; i < slots.size(); ++i) {
+                if (why = probe.buffer(buffers[i]); !why.empty()) return why;
+                if (why = openSlot(d, slots[i], i, buffers[i].get()); !why.empty()) return why;
+            }
+        }
         if (why = probe.encode(slots[0].memory.get(), 0, 0, false); !why.empty()) return why;
         if (why = probe.complete(); !why.empty()) return why;
         if (!probed.empty()) return probed;
@@ -313,14 +319,9 @@ public:
     std::string noRepeats;             // why every frame of a run is encoded; empty: the writer repeats
 
 private:
-    std::string openSlot(gpu::Device& d, Slot& s, size_t i, CFDictionaryRef attributes) {
-        Cf<CVPixelBufferRef> buffer;
-        if (CVReturn r = CVPixelBufferCreate(kCFAllocatorDefault, o_.format.width, o_.format.height,
-                                             kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, buffer.out());
-            r != kCVReturnSuccess)
-            return failed("CVPixelBufferCreate", r);
-        IOSurfaceRef io = CVPixelBufferGetIOSurface(buffer.get());
-        if (!io) return "a pixel buffer of the encoder's attributes has no IOSurface";
+    std::string openSlot(gpu::Device& d, Slot& s, size_t i, CVPixelBufferRef buffer) {
+        IOSurfaceRef io = CVPixelBufferGetIOSurface(buffer);
+        if (!io) return "a pixel buffer of the encoder's pool has no IOSurface";
         s.memory = Cf<IOSurfaceRef>(static_cast<IOSurfaceRef>(const_cast<void*>(CFRetain(io))));
         gpu::ImportedSurface x = gpu::importSurface(d, io, "videotoolbox ring " + std::to_string(i));
         if (!x.surface)
