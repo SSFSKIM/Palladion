@@ -35,6 +35,7 @@
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
+#include "hang_report.h"
 
 namespace palladion::daemon::jobs {
 
@@ -385,6 +386,7 @@ JobReply build_job(const JobRequest& q) {
   o.blob_root = q.roots.blobs;
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
+  const detail::HangReport hang(q.hung);
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
   flatbuffers::FlatBufferBuilder fbb;
   auto stages = [&] {
