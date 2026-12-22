@@ -56,44 +56,34 @@ std::string settings_of(Gpu& g, const std::string& sink, const media::VideoForma
                             : media::streamSettings(lossless(format));
 }
 
-// What the frames `ranges` name show, each frame's description digest (scene/description.h): equal digests are equal
-// snapshots, so equal pictures. Shared out among threads in blocks, since a shot's frames cost many times another's; a
-// worker describes a frame by what changed since its last one, so a block is long. Null when a frame has none.
-std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, const ir::Hash& hash,
-                                                     std::span<const media::ChunkRange> ranges, std::uint32_t steps,
+// What every frame shows: its description's digest (scene/description.h). Frames share one when their pictures are the
+// same; their snapshots then differ at most in the last place of a product (scene/compose.h). Shared out among threads in
+// blocks, since a shot's frames cost many times another's; a worker describes a frame by what changed since its last
+// one, so a block is long. Nothing when a frame has none.
+std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, const ir::Hash& hash, std::uint32_t steps,
                                                      ir::Diagnostics& d) {
   constexpr std::int64_t kBlock = 128;
   const std::shared_ptr<const scene::OpenedScene> opened = scene::OpenedScene::open_file(package, d);
   if (!opened) return std::nullopt;
   if (opened->package_hash() != hash) throw JobError("the package at " + package.string() + " changed while it was read");
-  struct Block {
-    std::int64_t first, count;
-    std::size_t at;
-  };
-  std::vector<Block> blocks;
-  std::size_t total = 0;
-  for (const media::ChunkRange& r : ranges)
-    for (std::int64_t i = 0; i < r.count; i += kBlock) {
-      blocks.push_back({r.first + i, std::min(kBlock, r.count - i), total});
-      total += std::size_t(blocks.back().count);
-    }
-  std::vector<ir::Hash> keys(total);
-  const std::size_t n = std::min<std::size_t>(blocks.size(), std::max(1u, std::thread::hardware_concurrency()));
+  const std::int64_t count = opened->duration();
+  std::vector<ir::Hash> keys(static_cast<std::size_t>(count));
+  const std::size_t n = std::size_t(std::clamp<std::int64_t>((count + kBlock - 1) / kBlock, 1,
+                                                             std::max(1u, std::thread::hardware_concurrency())));
   std::vector<std::exception_ptr> thrown(n);
   std::vector<ir::Diagnostics> said(n);
-  std::atomic<std::size_t> next{0};
+  std::atomic<std::int64_t> next{0};
   std::atomic<bool> failed{false};
   std::vector<std::thread> threads;
   for (std::size_t t = 0; t < n; ++t)
     threads.emplace_back([&, t] {
       try {
         scene::Worker worker(opened, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
-        for (std::size_t b; !failed && (b = next++) < blocks.size();)
-          for (std::int64_t i = 0; i < blocks[b].count && !failed; ++i) {
-            const std::int64_t f = blocks[b].first + i;
-            ir::Hash& key = keys[blocks[b].at + std::size_t(i)];
-            if (i > 0 && opened->holds_between(f - 1, f, steps))
-              key = keys[blocks[b].at + std::size_t(i) - 1];
+        for (std::int64_t first; !failed && (first = next.fetch_add(kBlock)) < count;)
+          for (std::int64_t f = first; f < std::min(first + kBlock, count) && !failed; ++f) {
+            ir::Hash& key = keys[std::size_t(f)];
+            if (f > first && opened->holds_between(f - 1, f, steps))
+              key = keys[std::size_t(f) - 1];
             else if (const auto shown = worker.describe(f, steps, said[t]))
               key = scene::sections_digest(*shown);
             else
@@ -115,38 +105,33 @@ std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, co
 
 using FrameKeys = std::shared_ptr<const std::vector<ir::Hash>>;
 
-// Every frame's, those of the last few packages remembered: they follow from the package and the shutter's steps alone,
-// so a master run again, resumed, or made at another size does not describe a long video twice.
-class KeptKeys {
-public:
-  FrameKeys find(const ir::Hash& package, std::uint32_t steps) {
-    std::lock_guard lock(m_);
-    for (auto it = kept_.begin(); it != kept_.end(); ++it)
-      if (it->package == package && it->steps == steps) {
-        std::rotate(kept_.begin(), it, it + 1);
-        return kept_.front().keys;
-      }
-    return nullptr;
-  }
-  void keep(const ir::Hash& package, std::uint32_t steps, FrameKeys keys) {
-    if (find(package, steps)) return;
-    std::lock_guard lock(m_);
-    kept_.insert(kept_.begin(), {package, steps, std::move(keys)});
-    if (kept_.size() > 8) kept_.pop_back();
-  }
-
-private:
+// The same, those of the last few packages remembered: they follow from the package and the shutter's steps alone, so a
+// master run again, resumed, or made at another size does not describe a long video twice.
+FrameKeys frame_keys(const fs::path& path, const ir::Hash& package, std::uint32_t steps, ir::Diagnostics& d) {
   struct Kept {
     ir::Hash package;
     std::uint32_t steps;
     FrameKeys keys;  // 32 bytes a frame
   };
-  std::mutex m_;
-  std::vector<Kept> kept_;  // the last used first
-};
-KeptKeys& kept_keys() {
-  static KeptKeys k;
-  return k;
+  static std::mutex m;
+  static std::vector<Kept> kept;  // the last used first
+  const auto find = [&]() -> FrameKeys {
+    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.steps == steps; });
+    if (it == kept.end()) return nullptr;
+    std::rotate(kept.begin(), it, it + 1);
+    return kept.front().keys;
+  };
+  {
+    std::lock_guard lock(m);
+    if (FrameKeys keys = find()) return keys;
+  }
+  std::optional<std::vector<ir::Hash>> all = describe_frames(path, package, steps, d);
+  if (!all) return nullptr;
+  std::lock_guard lock(m);
+  if (FrameKeys keys = find()) return keys;
+  kept.insert(kept.begin(), {package, steps, std::make_shared<const std::vector<ir::Hash>>(std::move(*all))});
+  if (kept.size() > 8) kept.pop_back();
+  return kept.front().keys;
 }
 
 // The frames where a beat starts or ends: the solved edges of the intervals that hold no others.
@@ -183,15 +168,8 @@ JobReply chunk_plan_job(const JobRequest& q) {
   Gpu& g = gpu();
   const rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
   const media::VideoFormat format = video_format(*pkg, preset, "chunk_plan");
-  const std::uint32_t steps = std::max(1u, preset.table.settings->shutter_steps);
-  const ir::Hash& package_hash = pkg->container().package_hash;
-  FrameKeys keys = kept_keys().find(package_hash, steps);
-  if (!keys) {
-    const media::ChunkRange every{0, pkg->frame_count()};
-    std::optional<std::vector<ir::Hash>> all =
-        describe_frames(resolve(q, r.package(), "package"), package_hash, {&every, 1}, steps, d);
-    if (all) kept_keys().keep(package_hash, steps, keys = std::make_shared<const std::vector<ir::Hash>>(std::move(*all)));
-  }
+  const FrameKeys keys = frame_keys(resolve(q, r.package(), "package"), pkg->container().package_hash,
+                                    std::max(1u, preset.table.settings->shutter_steps), d);
   if (!keys) return refused();
   const std::string settings = settings_of(g, sink, format);
   const std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
@@ -352,25 +330,15 @@ JobReply chunk_encode_job(const JobRequest& q) {
     if (!finished) throw JobError("chunk_encode: the " + sink_kind + " sink failed: " + why);
   };
 
-  // A chunk under a key its frames do not have is never made: the plan's frames are described again unless remembered.
+  // A chunk under a key its frames do not have is never made.
   if (!todo.empty()) {
-    const std::uint32_t steps = std::max(1u, delegate.preset().table.settings->shutter_steps);
-    const ir::Hash& package_hash = pkg->container().package_hash;
-    const FrameKeys all = kept_keys().find(package_hash, steps);
-    std::vector<media::ChunkRange> ranges;
-    for (const Chunk* c : todo) ranges.push_back({c->first, c->count});
-    std::optional<std::vector<ir::Hash>> some;
-    if (!all) {
-      some = describe_frames(resolve(q, r.package(), "package"), package_hash, ranges, steps, d);
-      if (!some) throw JobError("chunk_encode: a frame of the package cannot be drawn");
-    }
-    std::size_t at = 0;
-    for (const Chunk* c : todo) {
-      const std::span<const ir::Hash> keys = std::span(all ? *all : *some).subspan(all ? std::size_t(c->first) : at, std::size_t(c->count));
-      if (media::chunkKey(settings, delegate.preset().key, keys).hex() != c->key)
+    const FrameKeys keys = frame_keys(resolve(q, r.package(), "package"), pkg->container().package_hash,
+                                      std::max(1u, delegate.preset().table.settings->shutter_steps), d);
+    if (!keys) throw JobError("chunk_encode: the package has a frame that cannot be drawn");
+    for (const Chunk* c : todo)
+      if (media::chunkKey(settings, delegate.preset().key,
+                          std::span(*keys).subspan(std::size_t(c->first), std::size_t(c->count))).hex() != c->key)
         throw JobError("chunk_encode: the frames from " + std::to_string(c->first) + " on are not those of chunk " + c->key);
-      at += std::size_t(c->count);
-    }
   }
 
   try {
