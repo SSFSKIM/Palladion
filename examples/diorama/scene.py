@@ -289,13 +289,14 @@ for k, (x, y, z, size) in enumerate(((-2.35, 1.35, 4.55, 1.0), (0.75, 3.2, 4.15,
     sky.append(cloud)
 
 # Each column of drops repeats itself every SPAN, so it may fall by one span and start again: the
-# drops come out of the cloud and go into the mountain, and the seam is never seen.
+# drops come out of the cloud and go into the land, and the seam is never seen.
 SPAN = 0.48
 drops = []
-while len(drops) < 4 * 24:
-    x, y, z, long = rng.uniform(-0.62, 0.62), rng.uniform(-0.42, 0.34), rng.uniform(0, SPAN), rng.uniform(0.12, 0.20)
-    if land(x - 2.35, y + 1.35) > 3:  # over the mountain only
-        drops += [moved(lathe([(0, 0), (0.013, 0.02), (0.008, long), (0, long + 0.02)], 8), (x, y, z - 1.85 + SPAN * j)) for j in range(4)]
+for _ in range(24):
+    x, y, low, long = rng.uniform(-0.62, 0.62), rng.uniform(-0.42, 0.34), rng.uniform(0, SPAN), rng.uniform(0.12, 0.20)
+    top = -0.41 + low  # inside the cloud, from its middle
+    fall_to = land(x - 2.35, y + 1.35) - 4.55 - SPAN
+    drops += [moved(lathe([(0, 0), (0.013, 0.02), (0.008, long), (0, long + 0.02)], 8), (x, y, z)) for z in np.arange(top, fall_to, -SPAN)]
 rain = solid(join(*drops), key="rain", **PAINT["rain"])
 rain.translation = (-2.35 + 0.03 * t, 1.35 - 0.0105 * t, 4.55 - mod(2.2 * t, SPAN))
 

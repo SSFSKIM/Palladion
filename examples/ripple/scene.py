@@ -30,7 +30,7 @@ X_POINT, BALL = 1.18, 0.085
 INK = "#dfe6ee"
 
 scene = Scene(fps=60, background="#000000")
-view = Orbit(eye=(4.5, -5.6, 3.55), look=(0.10, 0.12, -0.30), fov_degrees=33, azimuth=0.03 * time())
+view = Orbit(eye=(4.5, -5.6, 3.55), look=(0.10, 0.12, -0.30), fov_degrees=33, azimuth=-0.03 * time())
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
 sun = Light(kind="directional", key="sun")  # becomes three large lamps: a warm key, a blue rim, a soft fill
