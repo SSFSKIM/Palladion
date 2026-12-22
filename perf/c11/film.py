@@ -147,20 +147,24 @@ def keys(package, frames, jobs):
     return [r["frame_key"] for r in rows]
 
 
-def check(built, jobs):
-    """{shot: every frame whose key in the film isn't its own alone: [frame, pixels that differ, largest difference]}.
-    A frame's key covers all it shows and none of its scene's names or times."""
+def unlike(built, jobs):
+    """{shot: its frames whose key in the film isn't its own alone}. A frame's key covers all it shows and none of its
+    scene's names or times."""
     whole = keys(built.film, sum(s["frames"] for s in built.shots), jobs)
-    def look(name, start, f):
-        a, b = (picture(p, i, built.env) for p, i in ((built.package(name), f), (built.film, start + f)))
+    return {name: [i for i, k in enumerate(keys(built.package(name), frames, jobs)) if k != whole[start + i]]
+            for name, start, frames in built.spans()}
+
+
+def check(built, jobs):
+    """{shot: [frame, pixels that differ, largest difference] for each frame of `unlike`}. Flat shots only."""
+    start = {name: at for name, at, _ in built.spans()}
+    def look(at):
+        name, f = at
+        a, b = (picture(p, i, built.env) for p, i in ((built.package(name), f), (built.film, start[name] + f)))
         gap = np.abs(a.astype(np.int16) - b).max(axis=2)
         return [f, int(np.count_nonzero(gap)), int(gap.max())]
-    out = {}
     with ThreadPoolExecutor(jobs) as pool:
-        for name, start, frames in built.spans():
-            other = [i for i, k in enumerate(keys(built.package(name), frames, jobs)) if k != whole[start + i]]
-            out[name] = list(pool.map(lambda f: look(name, start, f), other))
-    return out
+        return {name: list(pool.map(look, [(name, f) for f in frames])) for name, frames in unlike(built, jobs).items()}
 
 
 def describe(package, first, count):

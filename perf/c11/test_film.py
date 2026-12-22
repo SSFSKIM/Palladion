@@ -62,8 +62,8 @@ def test_a_shot_shows_the_same_in_the_film_as_alone():
 @needs_tools
 def test_a_3d_shot_leaves_the_flat_ones_beside_it_as_they_are():
     with film.Built(film.MIXED) as built:
-        rows = film.check(built, jobs=4)
-    assert rows["recap_native"] == rows["worked"] == []
+        other = film.unlike(built, jobs=4)
+    assert other["recap_native"] == other["worked"] == []
 
 
 @needs_tools
