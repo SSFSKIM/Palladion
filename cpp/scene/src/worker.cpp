@@ -359,11 +359,17 @@ struct Worker::State {
     const std::uint32_t i = step.node;
     const std::int32_t g = o.geometry_slot[i];
     if (step.kind == eval::EvalStep::Kind::Geometry && g >= 0) {
-      // The table's points first: they cost less than the memo's key, so no memo is asked and none keeps them (the
-      // narrowing's neither: it goes by this identity). The memo's gate then covers what the table does not hold.
+      // The table's points first: they cost less than the memo's key, so no memo is asked and none keeps them. The
+      // path is left unkeyed as one the gate ran past is (through_memo), so the narrowing keeps it once it holds; the
+      // table's bits are the interpreter's (formulas.h), so its key names the same path by either route. The memo's
+      // gate then covers what the table does not hold.
       if (table.holds_path(s, t)) {
         o.e->run_step(sc, s, t, {}, &table);
         clock.identity[std::size_t(g)] = {};
+        if (memos.geometry.on()) {
+          clock.unkeyed_step[std::size_t(g)] = s + 1;
+          clock.unkeyed_at[std::size_t(g)] = clock.advance;
+        }
       } else if (!memos.geometry.on() || !through_memo(s, t, std::size_t(g))) {
         o.e->run_step(sc, s, t, {});
         clock.identity[std::size_t(g)] = {};
@@ -399,6 +405,7 @@ struct Worker::State {
   /// The geometry step of slot g through the memo, unless its gate is shut (Gate): false then, and the step is the
   /// caller's to run.
   bool through_memo(std::uint32_t s, std::int64_t t, std::size_t g) {
+    clock.unkeyed_step[g] = 0;
     if (!memo_gate) {
       geometry(s, t, g);
       return true;
@@ -411,7 +418,6 @@ struct Worker::State {
       clock.unkeyed_at[g] = clock.advance;
       return false;
     }
-    clock.unkeyed_step[g] = 0;
     if (geometry(s, t, g)) {
       gate = {};
     } else if (++gate.misses >= kMissRun) {
