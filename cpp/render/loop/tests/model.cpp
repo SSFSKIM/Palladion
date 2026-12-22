@@ -1367,6 +1367,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
         } else {
           r.staged = true;
           r.staging = bytes;
+          r.maker = e.att;  // a winner may have taken it over from the attempt that allocated it
         }
       } else {
         a.answer = Answer::Wait;

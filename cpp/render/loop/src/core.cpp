@@ -105,6 +105,7 @@ const char* name(Mutation m) {
     case Mutation::RangeMakerKept: return "range-maker-kept";
     case Mutation::RangeBesideFrames: return "range-beside-frames";
     case Mutation::TurnWithoutRange: return "turn-without-range";
+    case Mutation::LaterRangeTakesTurn: return "later-range-takes-turn";
     case Mutation::HoldNamesAttempt: return "hold-names-attempt";
     case Mutation::HoldOutlivesWinner: return "hold-outlives-winner";
     case Mutation::HeldClaimKept: return "held-claim-kept";
@@ -1821,15 +1822,19 @@ Req Core::deviceWait() const {
   return {};
 }
 
-// The range the winner's position waits for that the device refused, or whose staging copy it did, whoever asked.
+// The range the winner's walk stands at (it takes them one at a time, in order), when the device refused it or its staging
+// copy, whoever asked.
 const Core::Range* Core::deviceRange() const {
   const Attempt* w = ticketWaiters_ ? attempt(winnerAttempt()) : nullptr;
   if (!w || w->death != Death::None) return nullptr;
-  for (const RangeNeed& n : streams_[w->stream].positions[w->pos].ranges)
-    if (!w->pinned.count(n.id))
-      if (const auto r = ranges_.find(n.id); r != ranges_.end() && r->second.waiting &&
-                                             r->second.obstacle == Obstacle::Device)
-        return &r->second;
+  for (const RangeNeed& n : streams_[w->stream].positions[w->pos].ranges) {
+    const auto it = ranges_.find(n.id);
+    if (it == ranges_.end()) return nullptr;
+    const Range& r = it->second;
+    if (r.waiting && r.obstacle == Obstacle::Device) return &r;
+    const bool taken = r.state == Range::State::Queued || r.state == Range::State::Carried || r.state == Range::State::Published;
+    if (!taken && config_.mutation != Mutation::LaterRangeTakesTurn) return nullptr;
+  }
   return nullptr;
 }
 
@@ -1870,6 +1875,8 @@ bool Core::revokeDeviceHolders(Attempt& w) {
                                r.state == Range::State::Staged ||
                                // It holds nothing, but the winner's own refusal is what is judged: it asks itself.
                                (&r == asked && config_.mutation != Mutation::RangeMakerKept))) holds = true;
+    // An edit's gate can keep a frame from its submission for as long as the edit waits for the range.
+    holds |= asked && heldBy(*a) > 0 && config_.mutation != Mutation::RangeBesideFrames;
     if (!holds) continue;
     lostToWinner(*a);
     cause(*a, Cause::Revoked);
@@ -1899,6 +1906,12 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   const bool placement = u && !admission;  // the one of the four with a frame of its own
   if (!creation && !u && !range) return;
   if (placement && !frames_.contains(u->frame)) return;
+  // For a range the frames others hold are revoked with the rest, unless one is on its way back already.
+  if (range && !holdReturning() && std::ranges::none_of(frames_, [](const auto& f) { return f.second.releasing; }) &&
+      revokeDeviceHolders(w)) {
+    reclaimDue_ = true;
+    return;
+  }
   // S3 records the entire round before submitting any unit. Its sibling frames cannot
   // return independently. A frame outside this set (even one draining) still can.
   for (const auto& [id, f] : frames_)
@@ -2492,7 +2505,7 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
 // from its head first being all of them. Each firing is counted in the winner's job.
 void Core::poolFallback() {
   if (config_.mutation == Mutation::NoPoolFallback || config_.mutation == Mutation::CoverAtAnswerOnly ||
-      !(winnerRoomWait() || (deviceRange() && config_.mutation != Mutation::RangeBesideFrames)) || inFlight())
+      !winnerRoomWait() || inFlight())
     return;
   for (const auto& [id, f] : frames_)
     if (f.releasing) return;  // a return is under way
@@ -4060,6 +4073,7 @@ void Core::onCopyQueued(const Event& e) {
     r.state = Range::State::Staged;
     return;
   }
+  reclaimDue_ |= ticketWaiters_ > 0;  // a walk that stood at it goes on to its next range, which the device may have refused
   r.countBefore = e.value;
   r.debt = e.req;
   if (config_.mutation == Mutation::RefundDebt) ledger_.refund(e.req);

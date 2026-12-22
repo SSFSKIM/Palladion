@@ -3537,6 +3537,31 @@ WorldConfig rangeShared(bool returns, bool staging = false) {
   w.jobs.push_back(e);
   return w;
 }
+// The edit needs two ranges, each being made by a master's position. The first range's copy waits for credit, which the
+// copy before it holds, when the device calls the second's staging copy: that is not where the edit's walk stands, so it
+// is no turn of the edit's, which would keep the first's maker from committing it.
+WorldConfig rangeSecondWaits() {
+  WorldConfig w = world("range/second-waits", 8);
+  w.core.residentLimit = 16;
+  w.pooled = true;
+  w.deviceLimit = 11;
+  w.initialPending = 4;
+  JobPlan m = job(1, 2);
+  m.positions[0].ranges = {RangeNeed{10, 1, true, false, 4}, RangeNeed{11, 1, true, false, 1}};
+  m.positions[1].ranges = {RangeNeed{12, 3, true, false, 1}};
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {m.positions[0].ranges[1], m.positions[1].ranges[0]};
+  w.jobs = {m, e};
+  return w;
+}
+// The edit takes over the staging of the master's range, and its frame then fits beside nothing.
+WorldConfig rangeTakenOver() {
+  WorldConfig w = rangeShared(true, true);
+  w.name = "range/taken-over";
+  w.jobs[1].positions[0].frame.bytes = 3;
+  w.impossibleAllowed = true;
+  return w;
+}
 // Its job is cancelled at any point of the wait, which nothing calls: the request is detached.
 WorldConfig rangeCancelled() {
   WorldConfig w = rangeShared(false);
@@ -3556,13 +3581,16 @@ TEST(DeviceRange, Worlds) {
            {rangeShared(false), {"impossible;impossible;"}},
            {rangeShared(true), {"none;none;"}},
            {rangeShared(true, true), {"none;none;"}},
+           {rangeTakenOver(), {"none;impossible;"}},
            {rangeBesideFrame(), {"impossible;none;", "none;none;"}},
            {rangeCancelled(), {"cancelled;impossible;", "impossible;impossible;"}}}) {
     const Result r = run(w);
     EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
     expectComplete(r);
     EXPECT_EQ(r.witness.ends, ends) << w.name;
-    EXPECT_GT(w.name.starts_with("range/staging") ? r.witness.deviceStageWaits : r.witness.deviceRangeWaits, 0u) << w.name;
+    EXPECT_GT(w.jobs[0].positions[0].ranges.empty() || !w.jobs[0].positions[0].ranges[0].staged ? r.witness.deviceRangeWaits
+                                                                                               : r.witness.deviceStageWaits,
+              0u) << w.name;
   }
 }
 TEST(DeviceRange, AsResident) {
@@ -3573,6 +3601,40 @@ TEST(DeviceRange, DetachedWaits) { expectRed(rangeAlone(false), Mutation::Detach
 TEST(DeviceRange, MakerKept) { expectRed(rangeShared(false), Mutation::RangeMakerKept, "device finality"); }
 TEST(DeviceRange, BesideFrames) { expectRed(rangeBesideFrame(), Mutation::RangeBesideFrames, "return: stranded Device ticket"); }
 TEST(DeviceRange, TurnWithoutRange) { expectRed(rangeShared(true, true), Mutation::TurnWithoutRange, "progress"); }
+// A walk to where both wait and the edit has come: the second's free is still to end, and so is the copy that holds the credit.
+std::optional<std::vector<Action>> toTheSecondWait(const WorldConfig& w) {
+  const Goal waits = [](const World& x, const Core& core) {
+    return counters(core).creditWaits && x.witness().deviceStageWaits && x.pendingDevice;
+  };
+  return steer(w, [waits](const World& x, const Core& core, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i)
+      switch (acts[i].kind) {
+        case Action::Kind::CoreStep:
+        case Action::Kind::Sched:
+        case Action::Kind::Pool:
+        case Action::Kind::PoolEnd: return i;
+        case Action::Kind::AddJob:
+          if (waits(x, core)) return i;
+          break;
+        default: break;
+      }
+    return acts.size();
+  }, [waits](const World& x, const Core& core) { return waits(x, core) && x.witness().lateJobs && core.current(2, 0, 0); });
+}
+TEST(DeviceRange, SecondWaits) {
+  for (const Mutation m : {Mutation::None, Mutation::LaterRangeTakesTurn}) {
+    if (coverageRun() && m != Mutation::None) continue;
+    WorldConfig w = rangeSecondWaits();
+    w.core.mutation = m;
+    const auto prefix = toTheSecondWait(w);
+    ASSERT_TRUE(prefix) << "the walk did not reach the second range's wait";
+    if (m != Mutation::None) w.name += std::string("/") + name(m);
+    const Result r = m == Mutation::None ? run(longWorld(w), *prefix) : explore(w, *prefix);
+    EXPECT_EQ(r.ok, m == Mutation::None) << r.violation.substr(0, 1400);
+    if (m == Mutation::None) expectClosed(r, true);
+    else EXPECT_TRUE(r.violation.starts_with("progress")) << r.violation.substr(0, 400);
+  }
+}
 TEST(DeviceRange, TurnEndsAtRoom) { expectRed(rangeBesideRange(), Mutation::DeviceTurnEndsAtRoom, "return: non-winner admitted"); }
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
