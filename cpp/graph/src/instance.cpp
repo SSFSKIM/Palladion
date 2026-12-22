@@ -9,6 +9,7 @@
 #include <mutex>
 #include <numeric>
 #include <set>
+#include <utility>
 
 #include "palladion/graph/key.h"
 #include "palladion/graph/registry.h"
@@ -1111,14 +1112,13 @@ class Build {
     const std::vector<std::uint32_t>& e = ctx_.plan->chains[std::size_t(s.chain)].elides;
     return std::find(e.begin(), e.end(), q) != e.end() ? std::optional(std::uint32_t(s.chain)) : std::nullopt;
   }
-  /// Whether nothing decided so far keeps match `c` from being taken: its form fits, a retry is not barred from it, no
-  /// product of `shared` storage it elides was answered other than keep, and a retry carries none it elides.
+  /// Whether nothing decided so far keeps match `c` from being taken: its form fits, a retry is not barred from it, and
+  /// no product of `shared` storage it elides was answered other than keep. A retry carries none it elides: an attempt
+  /// that wrote one lowered its node, which bars the match or took it.
   bool open(std::uint32_t c) const {
     if (unfit_match_[c] || held(c) == Held::Barred) return false;
     for (std::uint32_t q : ctx_.plan->chains[c].shared)
       if (I_.answers[q].asked && I_.answers[q].answer != Answer::Keep) return false;
-    for (std::uint32_t q : ctx_.plan->chains[c].elides)
-      if (carried_anywhere(q)) return false;
     return true;
   }
 
@@ -1624,11 +1624,8 @@ class Build {
           }
       }
       // A chain with a demanded link runs with ids, writing every link's ids the plan demands: those are produced here.
-      // It matters where a link's ids are carried and the chain was not taken before, which only a retry over nodes no
-      // attempt lowered meets. No graph is known to need it today: such an attempt writes the carried ids again (the
-      // carry of a product not yet laid out is not seen: carried_in), and so holds the ids they are made from. That
-      // rewriting is no promise, and with it spared the unit reads ids nothing wrote unless they are demanded here
-      // (FusedRetry.AChainOverNodesNoAttemptLoweredHoldsTheIdsItReadsThroughACarriedLink).
+      // It matters where a link's ids are carried and the chain was not taken before: a retry over nodes no attempt
+      // lowered, whose ids an earlier one made by shadow productions.
       bool grew = false;
       for (std::uint32_t w : works) {
         const Work& W = I_.works[w];
@@ -1652,6 +1649,12 @@ class Build {
   std::string ids_side(std::vector<std::uint32_t>& works) {
     const Plan& P = *ctx_.plan;
     const std::uint32_t N = std::uint32_t(P.nodes.size());
+    // What the unit carries is laid out first, the walk having come to its node or not: a product is seen to be carried
+    // once it is laid out (carried_in), and what is carried is not made again.
+    if (carry_)
+      if (const auto kept = carry_->units.find(kFrameUnit); kept != carry_->units.end())
+        for (const auto& [q, pieces] : kept->second)
+          if (std::string e = ensure(P.products[q].node); !e.empty()) return e;
     const std::vector<std::uint8_t> demanded = ids_demand(works);
     main_here_.assign(N, 0);
     std::vector<std::uint8_t> ids_written(N, 0);

@@ -823,7 +823,7 @@ std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 
 /// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with
 /// its accepted products carried whole (L7) and every demand used for new production; a unit with no cutoff is
-/// done and gone. The resolver is asked again for every product the new units read or publish. Every demand is also
+/// done and gone. What is carried, a main product or ids, is not made again. The resolver is asked again for every product the new units read or publish. Every demand is also
 /// in Instance::demands, for the caller to learn into its table.
 /// A frame's stream regions are keyed by node and slot, and another member or fused form could want other bytes under
 /// the same key. So a retry keeps every pick an earlier attempt made, and of the nodes an attempt lowered it takes

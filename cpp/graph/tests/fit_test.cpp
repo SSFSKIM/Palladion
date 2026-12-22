@@ -297,6 +297,20 @@ TEST(Fit, SeesTheFrameTheRasterAndTheLimitsAndPricesAsTheCutDoes) {
   }
 }
 
+// The ceiling holds compute passes: a render pass at any price fits, as the lowering lets it run.
+TEST(Fit, ARenderPassIsNotHeldToTheCeiling) {
+  for (const gpu::PassKind kind : {gpu::PassKind::Compute, gpu::PassKind::Render}) {
+    Fragment f;
+    f.passes = {pass("main", kind, {})};
+    f.passes[0].cost = Cost{};
+    f.passes[0].cost->counts = {{"items", Cost::Fs::fs(1'000'000'000)}};
+    const FitContext c{.nodes = {}, .fragment = f, .width = 64, .height = 64, .hard_ceiling_ps = us(25'000)};
+    EXPECT_TRUE(c.within(items(25'000)));
+    EXPECT_EQ(c.within(items(25'001)), kind == gpu::PassKind::Render);
+    EXPECT_EQ(c.misfit.pass, kind == gpu::PassKind::Render ? ~0u : 0u);
+  }
+}
+
 // ---- No member fits ------------------------------------------------------------------------------------------------
 
 // A stored product serves the node as it would were nothing checked; where the frame has to produce it, it is refused
@@ -730,6 +744,7 @@ TEST(FitRetry, TakesTheSamePicksAndMatchesAndDoesNotAskForWhatTheyElide) {
     EXPECT_TRUE(J.answers[q].elided);
     EXPECT_TRUE(J.answers[q].held);
     EXPECT_FALSE(J.answers[q].asked);
+    EXPECT_NE(J.print().find("product " + std::to_string(q) + " keep elided"), std::string::npos) << J.print();
     EXPECT_EQ(J.answers[q].answer, Answer::Keep);
 
     // And the retry's own retry holds to the same.
@@ -823,6 +838,47 @@ TEST(FitRetry, ANodeNoMemberFitsIsRefusedOnceTheStoreNoLongerServesIt) {
   f.answer([](const ProductRequest&) { return Answer::Keep; });
   const Instantiated again = retry(*first.instance, overflowed(*first.instance), f.ctx);
   refused(again, Refusal::Kind::DispatchBound, f.node("t.job_shared"), {"promised at 40001000 ns"});
+}
+
+// Ids a form wrote stay the frame's in a retry that reads the product above them from the store: they are carried through,
+// not made again, which no member of their node could do.
+TEST(FitRetry, CarriedIdsUnderAProductNowStoredAreNotMadeAgain) {
+  ExecOptions o;
+  o.fused_ids = true;
+  Fit w(DeviceClass::VulkanCore, {{"t.ids_offset", no}, {"t.fuse.ids_shared_offset", yes}}, o);
+  GraphBuilder b(*w.snapshot());
+  const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(b.add("t.fill", den1()))}});
+  const NodeRef c = b.add("t.ids_offset", amount(0.3f), {{Input::of(a)}});
+  const NodeRef first_pool = b.add("t.pool", seed(1), {{Input::of(c)}});  // ends the segment of the ids
+  const NodeRef stored = b.add("t.tint_shared", tint(0.1f), {{Input::of(first_pool)}});
+  const NodeRef pic = b.add("t.pool", seed(2), {{Input::of(stored)}});
+  b.picture(pic);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(pic)}}));
+  b.root(RootKind::Ids, c);
+  Frame f(w, built(b.build()));
+  const Instantiated first = f.make();
+  ASSERT_TRUE(first.instance) << first.error;
+  ASSERT_EQ(f.taken(*first.instance), (Ids{"t.fuse.ids_shared_offset"}));
+  ASSERT_GE(first.instance->units[0].graph.segments.size(), 2u);
+  f.answer([](const ProductRequest&) { return Answer::Read; });
+  const std::uint32_t ids = *f.p.plan->nodes[f.node("t.ids_offset")].ids;
+  std::vector<Instantiated> made;
+  made.push_back(retry(*first.instance, overflowed(*first.instance, 0, 1), f.ctx));
+  for (std::uint32_t again = 0;; ++again) {
+    ASSERT_TRUE(made.back().instance) << made.back().error;
+    const Instance& in = *made.back().instance;
+    std::vector<std::string> ran;
+    for (std::uint32_t x : in.units[0].works) ran.push_back(in.works[x].implementation);
+    EXPECT_EQ(ran, (Ids{"t.pool", "t.encode"})) << in.print();
+    bool held = false;  // the ids root is the unit's still, for whoever reads the frame's ids
+    for (std::uint32_t s = 0; s < in.units[0].slots.size(); ++s) {
+      const SlotSite& x = in.units[0].slots[s];
+      held |= x.role == SlotSite::Role::Product && !x.shadow && x.index == ids && in.units[0].graph.slots[s].carried;
+    }
+    EXPECT_TRUE(held) << in.print();
+    if (again) break;
+    made.push_back(retry(in, overflowed(in, 0, 0, 2'000), f.ctx));
+  }
 }
 
 // The picture elided by a match whose own product a retry carries, or reads from the store: nothing in the frame reads
@@ -984,13 +1040,15 @@ TEST(ElidableProducts, AreNoneWhereTheMatchIsMadeForIdsAlone) {
   }
 }
 
-// The keys of the plan's: every product a match elides, by the key it is asked for by, whatever fits or was answered.
+// The keys of the plan's: every shared product a match elides, by the key it is asked for by, whatever fits or was
+// answered. One elided and not shared (t.job's here) is never asked for.
 TEST(ElidableProducts, KeysAreTheOnesAskedForAndDoNotFollowWhatFits) {
   std::vector<ir::Hash> first;
   for (const Check& form : {Check(yes), Check(no)})
     for (const Answer a : {Answer::Keep, Answer::Read}) {
       Fit w(DeviceClass::VulkanCore, job_checks(yes, yes, form));
-      Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 1)}, {"t.offset", amount(0.1f)}, {"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)},
+      Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.3f)},
+                                       {"t.job_shared", job(1, 1)}, {"t.offset", amount(0.1f)}, {"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)},
                                        {"t.tint_shared", tint(0.2f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}), a);
       f.ctx.render_epoch = f.g.nodes()[0].hash;
       const Instantiated in = f.make();

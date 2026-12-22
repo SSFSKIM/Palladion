@@ -6685,9 +6685,8 @@ TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
 /// With `under`, B is read only by a shared product under a judged picture (B -> t.tint_shared -> t.pool), which the
 /// resolver answers Read twice and then Keep, and A is kept: the first two attempts make A and B for their ids alone, by
 /// shadow productions, so no attempt lowered them and the second retry takes the match. Its ids fragment writes A's ids,
-/// though they are carried, from X's, so the unit has to hold X's: carried, or demanded for that (ids_demand). Today they
-/// are carried, because an attempt that does not lower A writes A's carried ids again and so reads X's; were that spared,
-/// the demand alone would make them.
+/// though they are carried, from X's, which the first retry, reading A's, did not hold: the unit makes them again for that
+/// alone (ids_demand).
 void check_late_match(bool under) {
   constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
   ExecOptions o;
@@ -6806,7 +6805,7 @@ void check_late_match(bool under) {
         EXPECT_TRUE(kept_before) << s << "\n" << in.print();
       } else {
         EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
-        if (!under) EXPECT_FALSE(has(u, ids_x)) << "the first retry reads no ids of X\n" << in.print();
+        EXPECT_FALSE(has(u, ids_x)) << "the first retry reads no ids of X\n" << in.print();
       }
       run.before = [&, at](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
         if (seg == at->segment) run.words(rec, at->readbacks[0], over(1024, 500));
