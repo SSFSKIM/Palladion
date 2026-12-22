@@ -39,9 +39,10 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   renderer gets a prebuilt list of measured render commands or snapshots.
 - Inside: dispatch through last ordered delivery and sink drain, including
   evaluation, snapshots or frame descriptions, preparation, scheduling,
-  actual rendering, retries and readback. Each raw callback copies tightly
-  packed RGBA8 once to a separate slot in an already allocated host buffer
-  (~3.19 GB for 96 frames at 4K). That common memory cost is deliberate.
+  actual rendering, retries and readback. Each raw callback reads 512 words of the frame
+  where it lies and copies only the last 16 frames, to check them. Copying them all takes
+  one thread 1.7 ms at 1080p and 6.5 ms at 4K on the L4, which caps any renderer near 600
+  and 150 frames a second; `--copy` does it, for a consumer that keeps the frames.
 - Legacy uses the daemon's default FrameOptions and preset tuning. Report
   slots and Tier 0 pool size (including the caller, resolving automatic
   to hardware concurrency), not a limit on all CPU threads. K7's raw sink
@@ -71,6 +72,8 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   legacy-vs-loop arithmetic differences are not a same-arm stability test.
   Before timing, the regions reference must also match plain exactly:
   restricting work is not a change of arithmetic.
+  Both use the smaller fold, so this says nothing about the fold itself:
+  `RegionsGpu` compares that with the general one.
 
 ## What the frames were made of
 
@@ -120,13 +123,25 @@ front of the loader's. In a warm loop they should be near zero.
 An idle card slows down, and an arm that leaves gaps lets it idle. Around every timed
 sample and profile, of today's renderer too, `nvidia-smi` is read every 100 ms, and
 `clocks` gives the P-state, core and memory clock over the measured stream alone: lowest,
-median, and the most the card allows. Nothing holds them, since nothing does for a user. If an
+median, and the most the card allows, with the power drawn and NVML's reasons for a lower clock. Nothing holds them, since nothing does for a user. If an
 arm's are below the most, its fps is not its work's alone: repeat it with the clocks held.
 
 After each case one line an arm says first whether the loop did what it should (`units` a
 frame, one frame's charge, the budget they share, allocations), then its speed, then what may have held it back.
 `estimated/one frame` is the GPU time the loop expects of a unit, by which it fills the
 queue, beside the median frame's measured time.
+
+## Which node
+
+At the end of a case plain runs once more with the graph's own timestamps around each
+node, and `nodes` gives the median frame's GPU ms: the views, the composite and the output
+encoding apart. It runs in program order, so the sum is not a production frame. A recycled
+view cannot be timed this way, so regions is not, nor 4K at eight steps, where plain does not fit.
+The clocks of each of these runs are in `node_clocks`: compare two only if they agree. Both arms
+fold the steps with the same 32-byte record a pixel, but regions may skip tiles where nothing moves,
+so its composite at eight steps can cost less than plain's.
+Today's renderer gives its own passes: `step3d` contains the ones listed after it but `composite`.
+Its copy out is not among them.
 
 ## The long job
 
@@ -143,7 +158,8 @@ the milliseconds, across machines.
 
 Whole-job fps includes fill and drain. First delivery is time to CPU
 RGBA8, not time to submit. Steady fps is the slope between delivery
-timestamps after trimming eight frames at each end. Wall and process CPU
+timestamps without the first third of the frames and the last sixth: a wide window delivers its
+first frames in a burst. A long video runs at the steady rate; a short one gains from an early first frame. Wall and process CPU
 are reported separately: process time sums all threads and can exceed
 elapsed time. Pair ratios by block, never the two best runs. The
 order of the arms is balanced: over the blocks each takes every place, and follows

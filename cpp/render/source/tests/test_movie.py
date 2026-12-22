@@ -27,10 +27,11 @@ class MovieTest(unittest.TestCase):
                 movie.match(good, movie.identity(video(**{key: "x"}), 4))
 
     def test_engine_load_covers_only_the_encode(self):
-        samples = [(t / 10, 0, 0) for t in range(50)] + [(5 + t / 10, 80, 40) for t in range(50)]
+        samples = [(t / 10, 0, 0, "0") for t in range(50)] + [(5 + t / 10, 80, 40, "0") for t in range(50)]
         load = movie.engine_load(samples, 5, 10)
         self.assertEqual((load["samples"], load["gpu_percent"], load["encoder_percent"]), (50, 80, 40))
         self.assertIsNone(movie.engine_load(samples, 9.9, 10))  # too short to read
+        self.assertIsNone(movie.engine_load([*samples, (7, 0, 0, "1")], 5, 10))  # which GPU?
 
     def test_whole_job_and_encode_rates_stay_apart(self):
         takes = [dict(elapsed_ns=ns, encode_job_ns=ns // 2, stages={}, daemon_cpu_ns=ns, client_cpu_ns=ns // 4, threads={})
