@@ -18,7 +18,7 @@ bool deferred(int2 p, uint s, uint width) {
         if (work == 5) gRes.report->truncated.max(1u);
         else {
             BumpCounter* queues = (BumpCounter*)((uint*)gRes.report + 6);
-            #ifdef VIEW_COMPOSED
+#ifdef VIEW_COMPOSED
             // The heads outlive the tail, whose largest class takes only what follows them.
             const uint scratch = pixels + max(pixels, 5u * 4096u);
 #else
