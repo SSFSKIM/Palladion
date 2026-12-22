@@ -17,11 +17,14 @@ target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_loop_engine pl
 add_executable(pld-source-2d tests/video_2d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_loop_engine pld_loop_outputs
   pld_loop_sinks pld_overlay2d pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})
+add_executable(pld-source-runs tests/runs.cpp)
+target_link_libraries(pld-source-runs PRIVATE pld_package_source pld_loop_engine pld_loop_outputs
+  pld_loop_sinks pld_overlay2d pld_view3d)
 add_executable(pld-source-legacy tests/legacy.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate pld_media ${CMAKE_DL_LIBS})
 # driver_memory.cpp stands in front of two loader entry points, also for a shared library's calls.
 set_target_properties(pld-first-3d pld-source-2d pld-source-legacy PROPERTIES ENABLE_EXPORTS ON)
-foreach(target pld-first-3d pld-source-2d pld-source-legacy)
+foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-legacy)
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()

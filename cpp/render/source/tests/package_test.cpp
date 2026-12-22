@@ -1,4 +1,5 @@
 #include <future>
+#include <numeric>
 #include <gtest/gtest.h>
 
 #include "fixed_store.h"
@@ -89,6 +90,102 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
 }
 
+TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
+  {  // moves over frames 0 to 3, then holds to frame 9
+    using eval::test::constant;
+    eval::test::Package p;
+    const auto span = p.frames(4);
+    p.t().root = p.seq({span, p.frames(6)});
+    p.camera();
+    p.tween(p.mesh(0), schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(opened) << eval::test::messages(diag);
+    workers = std::make_shared<SceneWorkers>(opened);
+  }
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  const std::int64_t end = opened->duration();
+  std::vector<std::int64_t> all(end), around{end - 1, end, 0, 1, 3, 3, 4};
+  std::iota(all.begin(), all.end(), 0);
+  PackageSource runs(workers, all, registry, preset, store);
+  PackageSource frames(workers, all, registry, preset, store, {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole,
+                       Positions::Frames);
+  EXPECT_EQ(frames.positions(), end);
+  EXPECT_EQ(runs.positions(), 5u);
+  EXPECT_EQ(runs.frames(0, 4), 6u);
+  std::int64_t at = 0;
+  for (std::uint32_t p = 0; p < runs.positions(); ++p) {
+    const std::uint32_t n = runs.frames(0, p);
+    const auto run = runs.describe(0, p);
+    ASSERT_TRUE(run->refusal.empty()) << run->refusal;
+    for (std::uint32_t k = 0; k < n; ++k, ++at) {
+      EXPECT_EQ(frames.frames(0, at), 1u);
+      EXPECT_EQ(run->frameKey, frames.describe(0, at)->frameKey) << "frame " << at;
+      EXPECT_EQ(run->context->description->digest, scene::Worker(opened).describe_oracle(at, 2)->digest) << "frame " << at;
+    }
+  }
+  EXPECT_EQ(at, end);
+  // Only the frames asked for, and never across the scene's end, a jump or a frame asked for twice.
+  PackageSource some(workers, around, registry, preset, store);
+  std::int64_t covered = 0;
+  for (std::uint32_t p = 0; p < some.positions(); ++p) covered += some.frames(0, p);
+  EXPECT_EQ(covered, std::int64_t(around.size()));
+  EXPECT_EQ(some.frames(0, 0), 1u);
+  EXPECT_TRUE(some.describe(0, 1)->refusal.contains("duration"));
+  // A range that ends inside a hold ends its run there, as a file made in chunks does, and the next one takes it up.
+  PackageSource one(workers, {0, 1, 2, 3, 4, 5}, registry, preset, store), two(workers, {6, 7, 8, 9}, registry, preset, store);
+  EXPECT_EQ(one.frames(0, one.positions() - 1), 2u);
+  ASSERT_EQ(two.positions(), 1u);
+  EXPECT_EQ(two.frames(0, 0), 4u);
+  EXPECT_EQ(two.describe(0, 0)->frameKey, one.describe(0, one.positions() - 1)->frameKey);
+  // One frame inside a hold, and frames backwards.
+  PackageSource inside(workers, {7}, registry, preset, store), back(workers, {9, 8, 7, 6}, registry, preset, store);
+  EXPECT_EQ(inside.positions(), 1u);
+  EXPECT_EQ(inside.describe(0, 0)->frameKey, two.describe(0, 0)->frameKey);
+  EXPECT_EQ(back.positions(), 4u);
+}
+
+TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
+  {  // rests over frames 0 to 3, is somewhere else over 4 and 5, and rests where it was from 6 to 9
+    using eval::test::constant;
+    eval::test::Package p;
+    const auto out = p.frames(1), back = p.frames(1);
+    p.t().root = p.seq({p.frames(4), out, back, p.frames(4)});
+    p.camera();
+    const auto mesh = p.mesh(0);
+    p.tween(mesh, schema::PropertyId::Translation, out, constant({0, 0, 0}), constant({3, 0, 0}));
+    p.tween(mesh, schema::PropertyId::Translation, back, constant({3, 0, 0}), constant({0, 0, 0}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(opened) << eval::test::messages(diag);
+    workers = std::make_shared<SceneWorkers>(opened);
+  }
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  std::vector<std::int64_t> all(opened->duration());
+  std::iota(all.begin(), all.end(), 0);
+  PackageSource runs(workers, all, registry, preset, store);
+  PackageSource frames(workers, all, registry, preset, store, {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole,
+                       Positions::Frames);
+  EXPECT_EQ(frames.describe(0, 3)->frameKey, frames.describe(0, 7)->frameKey) << "the fixture's holds differ";
+  std::vector<std::uint32_t> lengths;
+  std::uint32_t at = 0;
+  for (std::uint32_t p = 0; p < runs.positions(); ++p) {
+    lengths.push_back(runs.frames(0, p));
+    const auto key = runs.describe(0, p)->frameKey;
+    for (std::uint32_t k = 0; k < lengths.back(); ++k, ++at) EXPECT_EQ(frames.describe(0, at)->frameKey, key) << at;
+  }
+  EXPECT_EQ(at, all.size());
+  EXPECT_GE(lengths.size(), 4u) << "the two holds, and the frames between them";
+  EXPECT_GE(lengths.front(), 3u);
+  EXPECT_GE(lengths.back(), 3u);
+}
+
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
   std::weak_ptr<const scene::OpenedScene> lifetime = opened;
   auto device = gpu::trace::TraceDevice::running(cls);
@@ -148,7 +245,8 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   auto device = gpu::trace::TraceDevice::running(cls);
   auto store = std::make_shared<FixedStore>(*device);
   store->seal();
-  PackageSource source(std::make_shared<SceneWorkers>(flat), {1, 7, 8}, registry, preset, store);
+  PackageSource source(std::make_shared<SceneWorkers>(flat), {1, 7, 8}, registry, preset, store,
+                       {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole, Positions::Frames);
   const auto moving = source.describe(0, 0), held = source.describe(0, 1), again = source.describe(0, 2);
   for (const auto& frame : {moving, held, again}) {
     ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
