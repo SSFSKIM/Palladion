@@ -85,14 +85,15 @@ def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> 
         return ROOT
     framed = _FRAMING.get()
     if framed is not None:
-        framed.append((node, handle))
-    if tilts:
+        framed.append((node, handle, tilts))
+    if tilts and not _only_laid_out(node):
         raise NotImplementedError(
             f"{what} turns {handle!r} out of the plane, drawn inside {node.parent.type_name}: through the owner's "
             "transform the turn is taken into the owner's coordinates as they stand when it starts, which holds only "
             "while nothing stretches the owner unevenly, even in depth alone, before or beside it, and the compile "
             "does not weigh that for a turn out of the plane yet: no form here turns a member out of the plane; "
-            "turn the owner, or turn the member before the timeline")
+            "turn the owner, or turn the member before the timeline; an item of a Flex or Grid that is not turned "
+            "itself does turn")
     card = _card_above(node)
     if card is not None and _draws_flat(node):
         raise NotImplementedError(f"{what} moves {handle!r}, drawn on the in-world plane of "
@@ -105,9 +106,26 @@ def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> 
     return Frame(read)
 
 
+def _only_laid_out(node) -> bool:
+    """Whether nothing above `node` but layout containers draws it, none turned or stretched as
+    authored: a turn about any axis of the scene is then the same turn in its coordinates."""
+    from palladion.mobject.membership import _OWNER, _is_root
+    from palladion.mobject.values import fold, is_expr
+
+    n = node.parent
+    while n is not None and not _is_root(n):
+        turn = [fold(c) for c in (*n.current("rotation")[:3], n.current("angle"))]
+        size = [fold(c) for c in n.current("scale")]
+        if not getattr(getattr(n, _OWNER, None), "LAYS_OUT", False) or any(map(is_expr, (*turn, *size))) \
+                or any(turn) or not size[0] == size[1] == size[2] > 0:
+            return False
+        n = n.parent
+    return True
+
+
 @contextlib.contextmanager
 def framing():
-    """Collects `(node, handle)` of each member framed inside an owner while an
+    """Collects `(node, handle, tilts)` of each member framed inside an owner while an
     animation is set up at the hand-over (`HandOver._prepare`)."""
     framed: list = []
     token = _FRAMING.set(framed)
@@ -129,10 +147,16 @@ def uncollapsed(anim, compiler) -> None:
 
     what = type(anim).__name__
     where = f" at {anim.site[0]}:{anim.site[1]}" if anim.site is not None else ""
-    for node, handle in anim.__dict__.get("_framed", ()):
+    for node, handle, tilts in anim.__dict__.get("_framed", ()):
         n = node.parent
         while n is not None and not _is_root(n):
             inside = f"{n.type_name} {n.key or ''}".rstrip()
+            for w in (w for prop in ("angle", "rotation", "scale") for w in compiler.writers(n, prop)) if tilts else ():
+                if w is not anim and not compiler.before(anim, w):
+                    raise NotImplementedError(
+                        f"{what}{where} turns {handle!r} out of the plane inside {inside}, which {type(w).__name__} "
+                        "turns or sizes before it or beside it: the turn is written in the container's coordinates "
+                        "as authored. Turn the item first, or turn the container whole")
             held = compiler.held(n, "scale", at=anim)
             if held is not None and any(c == 0 for c in held):
                 raise NotImplementedError(

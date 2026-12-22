@@ -179,6 +179,31 @@ def test_an_items_line_is_put_on_new_ends(pld_ir, tmp_path) -> None:  # noqa: F8
         np.testing.assert_allclose(ev.points("it", 2 + k)[[0, -1]], (1 - t) * first + t * np.array([a, b]), atol=1e-6)
 
 
+@pytest.mark.parametrize("small", [1., .5])
+def test_an_item_turns_over_about_an_axis_in_the_plane(small, pld_ir, tmp_path) -> None:  # noqa: F811
+    it = shape()
+    box = nested(it).scale(small, about_point=P.ORIGIN)
+    ev = play(box, P.Rotate(it, P.PI, axis=P.UP, rate_func=linear), pld_ir, tmp_path)
+    start = ev.points("it", 0)
+    for k in (2, 5, LAST):
+        want = start.copy()
+        x = start[:, 0] - middle(start)[0]
+        want[:, 0], want[:, 2] = middle(start)[0] + x * math.cos(P.PI * k / LAST), -x * math.sin(P.PI * k / LAST)
+        np.testing.assert_allclose(ev.points("it", 2 + k), want, atol=1e-6)
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_an_item_turned_over_in_a_container_that_turns_is_refused(before) -> None:
+    it = shape()
+    box = row(it)
+    s = P.Scene(fps=8)
+    s.add(box)
+    turn, over = box.animate.rotate(1.), P.Rotate(it, 1., axis=P.UP)
+    s.timeline = P.Sequential(turn, over) if before else P.Parallel(over, turn)
+    with pytest.raises(NotImplementedError, match="Rotate.* turns .* out of the plane inside Flex.*Turn the item first"):
+        s.to_wire()
+
+
 def test_an_item_moves_along_an_arc(pld_ir, tmp_path) -> None:  # noqa: F811
     it = shape()
     ev = play(turned_and_small(it), it.animate(rate_func=linear, path_arc=P.PI).shift(2 * P.RIGHT), pld_ir, tmp_path)
@@ -244,6 +269,7 @@ ACTS = {
     "FadeIn": lambda m, o: P.FadeIn(m, scale=.3, shift=P.UP),
     "FadeOut": lambda m, o: P.FadeOut(m, scale=2, target_position=o),
     "Rotate": lambda m, o: P.Rotate(m, 1., about_point=(1, 1, 0)),
+    "Rotate out of the plane": lambda m, o: P.Rotate(m, 2., axis=P.UP + P.RIGHT),
     "ShrinkToCenter": lambda m, o: P.ShrinkToCenter(m),
     "Write": lambda m, o: P.Write(m),
     "Transform": lambda m, o: P.Transform(m, m.copy().scale(1.4).shift(2 * P.UP)),
