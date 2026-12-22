@@ -1,12 +1,13 @@
 """Banding: 16-bit pictures coded by NVENC as today, in one rounding, dithered and at 10 bits, judged after the decoder.
 
     python3 spikes/deep/judge.py OUT WIDTH HEIGHT NAME.rgb48 ...      (the synthetic pictures are added)
+    python3 spikes/deep/judge.py OUT WIDTH HEIGHT NAME.npy ...        (one picture of 16 bits, moved a pixel a frame; no others)
 
 Per picture set and variant: the file's bytes, and in the smooth parts of the pictures the error that is left after
 averaging over a few pixels (a band's step stays, a dither's grain goes), in 8-bit codes, both of the decoded values and of
 those rounded to 8-bit R'G'B' as a player without a dither shows them.
 """
-import json, pathlib, subprocess, sys
+import json, os, pathlib, subprocess, sys
 import numpy as np
 
 out, (W, H) = pathlib.Path(sys.argv[1]).resolve(), map(int, sys.argv[2:4])
@@ -87,6 +88,10 @@ VARIANTS = {  # bits, rounded to R'G'B' first, dither in codes, QP
     "dither-qp8": (8, False, 1, 8), "today-qp14": (8, True, 0, 14), "10-bit": (10, False, 0, 20), "10-bit-dither": (10, False, 1, 20)}
 
 
+if only := os.getenv("DEEP_VARIANTS"):
+    VARIANTS = {v: VARIANTS[v] for v in only.split(",")}
+
+
 def blur(a, n=4):
     for axis in (0, 1):
         k = np.exp(-np.arange(-3 * n, 3 * n + 1) ** 2 / (2 * n * n))
@@ -162,7 +167,12 @@ def judge(name, frames):
 
 report = {}
 sets = {"sky": sky, "glow": glow}
+if any(a.endswith(".npy") for a in sys.argv[4:]):
+    sets = {}
 for path in map(pathlib.Path, sys.argv[4:]):
+    if path.suffix == ".npy":
+        sets[path.stem] = lambda path=path: (np.roll(np.load(path), n, axis=1) / 65535 for n in range(FRAMES))
+        continue
     sets[path.stem] = lambda path=path: (f / 65535 for f in np.fromfile(path, np.uint16).reshape(-1, H, W, 3)[:FRAMES])
 for name, make in sets.items():
     report[name] = judge(name, make())
