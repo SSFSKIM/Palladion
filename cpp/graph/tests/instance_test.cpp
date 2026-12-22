@@ -697,6 +697,12 @@ struct Tap {
           std::to_string(at));
       in->drawIndirect(p, push, n, use, at);
     }
+    void drawIndexed(gpu::Pipeline* p, const void* push, std::uint32_t n, const gpu::IndexSource& src,
+                     std::uint32_t count, std::uint32_t i) override {
+      put("drawIndexed " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(src.offset) +
+          " " + std::to_string(count) + " " + std::to_string(i));
+      in->drawIndexed(p, push, n, src, count, i);
+    }
     void bump(const gpu::BumpPool& b) override {
       put("bump " + std::to_string(b.use) + " " + std::to_string(b.offset) + " " + std::to_string(b.capacity));
       in->bump(b);
@@ -3337,10 +3343,11 @@ class CountingDevice final : public gpu::Device {
   gpu::Serial mark() override { return d_->mark(); }
   gpu::Completion wait(gpu::Serial s) override { return d_->wait(s); }
   gpu::Serial finished() const override { return d_->finished(); }
+  using gpu::Device::allocate;
   std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l,
-                                               gpu::Lineage retryOf = {}) override {
+                                               gpu::Lineage retryOf, gpu::ResidentUsage usage) override {
     ++created;
-    return d_->allocate(b, n, std::move(l), retryOf);
+    return d_->allocate(b, n, std::move(l), retryOf, usage);
   }
   std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l,
                                                       gpu::Lineage retryOf = {}) override {
