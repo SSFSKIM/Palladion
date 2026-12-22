@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -111,6 +112,17 @@ std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width,
   luma.texture = {gpu::Format::R8Unorm, luma_width ? luma_width : e.width, e.height, 1, 1, 1, gpu::kTexStorage};
   chroma.texture = {gpu::Format::RG8Unorm, (luma_width ? luma_width : e.width) / 2, e.height / 2, 1, 1, 1, gpu::kTexStorage};
   auto a = td.surface({luma, chroma}, "nv12 surface");
+  EXPECT_TRUE(a.surface) << a.what;
+  return a.surface;
+}
+
+// The surface engine.out.surface writes on a class: the two planes, or on vulkan_core NVENC's one padded buffer.
+std::shared_ptr<gpu::Surface> encoder_surface(gpu::trace::TraceDevice& td, U width, U height) {
+  if (td.device().deviceClass() == gpu::DeviceClass::AppleTile) return nv12_surface(td, width, height);
+  gpu::PlaneDesc p;
+  p.kind = gpu::SlotKind::Bytes;
+  p.bytes = linear_surface_bytes(width, height);
+  auto a = td.surface({p}, "linear nv12 surface");
   EXPECT_TRUE(a.surface) << a.what;
   return a.surface;
 }
@@ -295,7 +307,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
     std::lock_guard l(m);
     counted[pass].push_back(n);
   };
-  if (c.kind == OutputKind::Surface) ctx.surfaces = {nv12_surface(*w.td, c.width, c.height)};
+  if (c.kind == OutputKind::Surface) ctx.surfaces = {encoder_surface(*w.td, c.width, c.height)};
   graph::Instantiated inst = graph::instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   const graph::Instance& I = *inst.instance;
@@ -471,26 +483,32 @@ TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
       EXPECT_FALSE(none.instance);
       EXPECT_NE(none.error.find("has no surface to bind"), std::string::npos) << none.error;
     }
-    auto surface = nv12_surface(*w.td, 65, 33);
+    auto surface = encoder_surface(*w.td, 65, 33);
     ctx.surfaces = {surface};
     graph::Instantiated inst = graph::instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     const graph::Unit& unit = inst.instance->units.at(0);
-    // Both planes are the surface's, and one HandOff names both, after the planes' last write.
+    // Every plane is the surface's, and one HandOff names them all, after their last write.
     std::vector<U> planes;
     for (U s = 0; s < unit.graph.slots.size(); ++s)
       if (unit.graph.slots[s].own == gpu::Ownership::EncoderSurface) planes.push_back(s);
-    ASSERT_EQ(planes.size(), 2u);
-    EXPECT_EQ(unit.graph.slots[planes[0]].texture.format, gpu::Format::R8Unorm);
-    EXPECT_EQ(unit.graph.slots[planes[0]].texture.width, 66u);
-    EXPECT_EQ(unit.graph.slots[planes[1]].texture.format, gpu::Format::RG8Unorm);
-    EXPECT_EQ(unit.graph.slots[planes[1]].texture.height, 17u);
+    if (cls == gpu::DeviceClass::AppleTile) {
+      ASSERT_EQ(planes.size(), 2u);
+      EXPECT_EQ(unit.graph.slots[planes[0]].texture.format, gpu::Format::R8Unorm);
+      EXPECT_EQ(unit.graph.slots[planes[0]].texture.width, 66u);
+      EXPECT_EQ(unit.graph.slots[planes[1]].texture.format, gpu::Format::RG8Unorm);
+      EXPECT_EQ(unit.graph.slots[planes[1]].texture.height, 17u);
+    } else {
+      ASSERT_EQ(planes.size(), 1u);
+      EXPECT_EQ(unit.graph.slots[planes[0]].kind, gpu::SlotKind::Bytes);
+      EXPECT_EQ(unit.graph.slots[planes[0]].bytes, 256u * 34 * 3 / 2);
+    }
     std::int64_t last_write = -1, handoff = -1;
     for (U i = 0; i < unit.graph.passes.size(); ++i) {
       const gpu::PassDecl& pd = unit.graph.passes[i];
       std::set<U> named;
       for (U u = 0; u < pd.useCount; ++u) named.insert(unit.graph.uses[pd.firstUse + u].slot);
-      const bool both = named.count(planes[0]) && named.count(planes[1]);
+      const bool both = named.count(planes.front()) && named.count(planes.back());
       if (pd.kind == gpu::PassKind::HandOff) {
         EXPECT_TRUE(both);
         handoff = i;
@@ -519,7 +537,7 @@ TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
 // A surface whose planes are not the picture's even extent is refused when recorded, by name, rather than written past
 // or short of.
 TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
-  World w(gpu::DeviceClass::VulkanCore);
+  World w(gpu::DeviceClass::AppleTile);
   auto p = w.preset(64, 32);
   ASSERT_TRUE(p);
   const Planned pl = plan_of(w, *p, {OutputKind::Surface}, 64, 32);
@@ -558,16 +576,17 @@ TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
 
 // ---- The engine gives a surface root the attempt's ring surface ------------------------------------------------------
 
-// A sink of two-plane surfaces whose consumer releases each committed one at once. Giving a Finished surface to the
-// consumer (Surface::give) is the sink side's, at the commit, before the frame's release returns it (M1's sinks, M4's
-// encoders): the engine does not give one yet, so this sink tries and counts, and wakes the ring either way.
+// A sink of encoder surfaces whose consumer keeps the last `hold` committed ones and releases an older one as a new one
+// comes, or when it is drained. The engine gave each before its commit (`given` counts those that were the consumer's).
 using MakeSurface = std::function<std::shared_ptr<gpu::Surface>(gpu::trace::TraceDevice&, U width, U height)>;
 
 class SurfaceSink final : public Sink {
  public:
-  SurfaceSink(gpu::trace::TraceDevice& td, U ring, U width, U height, bool tokens = false, const MakeSurface& make = {}) {
+  SurfaceSink(gpu::trace::TraceDevice& td, U ring, U width, U height, bool tokens = false, const MakeSurface& make = {},
+              U hold = 0)
+      : hold_(hold) {
     for (U i = 0; i < ring; ++i)
-      surfaces_.push_back(tokens ? nullptr : make ? make(td, width, height) : nv12_surface(td, width, height));
+      surfaces_.push_back(tokens ? nullptr : make ? make(td, width, height) : encoder_surface(td, width, height));
   }
   std::uint32_t ring() const override { return U(surfaces_.size()); }
   std::shared_ptr<gpu::Surface> surface(std::uint32_t i) override { return surfaces_.at(i); }
@@ -576,22 +595,28 @@ class SurfaceSink final : public Sink {
     wake_ = std::move(wake);
   }
   void commit(const Output& o) override {
-    std::function<void(std::uint32_t)> wake;
     {
       std::lock_guard l(m_);
       committed_.push_back(o.position);
       used_.push_back(o.surface);
-      if (o.surface >= 0) {
-        if (auto& s = surfaces_.at(U(o.surface))) {
-          given_ += s->give();
-          released_ += s->released();
-        }
-      }
-      wake = wake_;
+      if (o.surface < 0) return;
+      if (const auto& s = surfaces_.at(U(o.surface))) given_ += s->state() == gpu::SurfaceState::ConsumerHeld;
+      held_.push_back(U(o.surface));
     }
-    if (wake && o.surface >= 0) wake(U(o.surface));
+    let_go(hold_);
   }
-  bool drain() override { return false; }
+  bool drain() override {
+    ++drains_;
+    return let_go(0);
+  }
+  U drains() const { return drains_; }
+  // The states of the ring's surfaces, once the job has ended and the consumer has let go of what it held.
+  std::vector<gpu::SurfaceState> states() {
+    let_go(0);
+    std::vector<gpu::SurfaceState> out;
+    for (const auto& s : surfaces_) out.push_back(s ? s->state() : gpu::SurfaceState::Free);
+    return out;
+  }
   std::uint32_t finish() override {
     std::lock_guard l(m_);
     return U(committed_.size());
@@ -614,6 +639,26 @@ class SurfaceSink final : public Sink {
   }
 
  private:
+  // Releases the oldest held surfaces down to `keep`: the surface first, then the ring's wake. Whether any was.
+  bool let_go(U keep) {
+    std::vector<U> gone;
+    std::function<void(std::uint32_t)> wake;
+    {
+      std::lock_guard l(m_);
+      while (held_.size() > keep) {
+        if (const auto& s = surfaces_.at(held_.front())) released_ += s->released();
+        gone.push_back(held_.front());
+        held_.pop_front();
+      }
+      wake = wake_;
+    }
+    if (wake)
+      for (U i : gone) wake(i);
+    return !gone.empty();
+  }
+  const U hold_;
+  std::atomic<U> drains_{0};
+  std::deque<U> held_;
   mutable std::mutex m_;
   std::vector<std::shared_ptr<gpu::Surface>> surfaces_;
   std::function<void(std::uint32_t)> wake_;
@@ -668,11 +713,12 @@ struct EngineRun {
   std::string text;
   std::vector<std::uint32_t> committed;
   std::vector<std::int32_t> used;
-  U given = 0, released = 0;
+  U given = 0, released = 0, drains = 0;
+  std::vector<gpu::SurfaceState> ring;  // at the end
 };
 
 EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions,
-                     const MakeSurface& make = {}) {
+                     const MakeSurface& make = {}, U hold = 0, U cancel_after = 0) {
   World w(cls);
   auto p = w.preset(65, 33);
   EngineRun out;
@@ -680,7 +726,7 @@ EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U 
   Planned pl = plan_of(w, *p, kinds, 65, 33);
   EXPECT_TRUE(pl.plan) << pl.error;
   if (!pl.plan) return out;
-  auto sink = std::make_shared<SurfaceSink>(*w.td, ring, 65, 33, tokens, make);
+  auto sink = std::make_shared<SurfaceSink>(*w.td, ring, 65, 33, tokens, make, hold);
   Gpu gpu(*w.td);
   {
     EngineOptions o;
@@ -697,6 +743,10 @@ EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U 
     job.sinks = {sink};
     job.estimateNs = 1000;
     engine.add(std::move(job));
+    if (cancel_after) {
+      while (sink->committed().size() < cancel_after) std::this_thread::sleep_for(20us);
+      engine.cancel(1);
+    }
     EXPECT_TRUE(engine.wait(1, 20s));
     out.failure = engine.failure(1);
     out.text = engine.failureText(1);
@@ -705,7 +755,9 @@ EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U 
   out.committed = sink->committed();
   out.used = sink->used();
   out.given = sink->given();
+  out.ring = sink->states();
   out.released = sink->released();
+  out.drains = sink->drains();
   return out;
 }
 
@@ -718,9 +770,39 @@ TEST(OutputKinds, EngineBindsTheAttemptsSurface) {
     for (U i = 0; i < 6; ++i) EXPECT_EQ(r.committed[i], i);
     ASSERT_EQ(r.used.size(), 6u);
     for (std::int32_t s : r.used) EXPECT_TRUE(s == 0 || s == 1) << s;
-    std::printf("[outputs] engine on %s: %u of 6 committed surfaces could be given at the sink's commit\n",
-                gpu::className(cls), r.given);
+    EXPECT_EQ(r.given, 6u);  // every one the consumer's when its commit came
+    EXPECT_EQ(r.released, 6u);
+    for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
   }
+}
+
+// The smallest rings under a consumer that keeps every surface it can: the loop drains it when a frame needs one, and
+// every position still reaches it.
+TEST(OutputKinds, AConsumerThatHoldsEverySurfaceIsDrained) {
+  for (gpu::DeviceClass cls : kClasses)
+    for (U ring : {1u, 2u, 3u}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + " ring " + std::to_string(ring));
+      const EngineRun r = run_engine(cls, {OutputKind::Surface}, ring, false, 12, {}, /*hold=*/ring);
+      EXPECT_EQ(r.failure, Failure::None) << r.text;
+      ASSERT_EQ(r.committed.size(), 12u);
+      for (U i = 0; i < 12; ++i) EXPECT_EQ(r.committed[i], i);
+      EXPECT_EQ(r.given, 12u);
+      EXPECT_EQ(r.released, 12u);
+      EXPECT_GE(r.drains, 1u);
+      for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
+    }
+}
+
+// A cancelled job's surfaces all come back: those given and never committed, and those never given.
+TEST(OutputKinds, ACancelledJobLeavesEverySurfaceFree) {
+  for (gpu::DeviceClass cls : kClasses)
+    for (U after : {1u, 3u, 9u, 20u}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + " after " + std::to_string(after));
+      const EngineRun r = run_engine(cls, {OutputKind::Surface}, 6, false, 400, {}, /*hold=*/1, after);
+      EXPECT_LT(r.committed.size(), 400u);
+      EXPECT_EQ(r.given, r.committed.size());
+      for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
+    }
 }
 
 // A ring of tokens (a sink that hands out no surface) under a surface root: the instance is refused by name, never run.
@@ -747,11 +829,18 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
     };
   };
   const Extent e = even_extent(65, 33);
+  gpu::PlaneDesc tight;
+  tight.kind = gpu::SlotKind::Bytes;
+  tight.bytes = nv12_bytes(65, 33);
+  using enum gpu::DeviceClass;
   const struct {
     const char* name;
     MakeSurface make;
     const char* why;
+    gpu::DeviceClass cls = AppleTile;
   } cases[] = {
+      {"rows that are not padded", make({tight}), "of rows 256 bytes apart", VulkanCore},
+      {"textures for the linear plane", make({plane(gpu::Format::R8Unorm, e.width, e.height)}), "is not of the component's kind", VulkanCore},
       {"one plane", make({plane(gpu::Format::R8Unorm, e.width, e.height)}), "has 1 planes, not the form's 2"},
       {"a chroma plane of R8", make({plane(gpu::Format::R8Unorm, e.width, e.height),
                                      plane(gpu::Format::R8Unorm, e.width / 2, e.height / 2)}), "is of format"},
@@ -764,7 +853,7 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
   };
   for (const auto& c : cases) {
     SCOPED_TRACE(c.name);
-    const EngineRun r = run_engine(gpu::DeviceClass::VulkanCore, {OutputKind::Surface}, 2, false, 2, c.make);
+    const EngineRun r = run_engine(c.cls, {OutputKind::Surface}, 2, false, 2, c.make);
     EXPECT_NE(r.failure, Failure::None);
     EXPECT_NE(r.text.find(c.why), std::string::npos) << r.text;
     EXPECT_TRUE(r.committed.empty());
