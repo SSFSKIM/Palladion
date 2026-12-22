@@ -95,8 +95,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return result;
   }
   const auto frame = runs_[pos].first;
+  result->name = "scene frame " + std::to_string(frame);
   auto refuse = [&](const std::string& why) {
-    result->refusal = "scene frame " + std::to_string(frame) + ": " + why;
+    result->refusal = result->name + ": " + why;
     return result;
   };
   if (frame < 0 || frame >= workers_->scene->duration()) return refuse("outside package duration");

@@ -359,7 +359,7 @@ def main() -> int:
         full = run("render", packages["both"], "--preset", "preview", "--size", small, "--out", scratch / "full", env=its)
         after = run("render", packages["shapes"], "--preset", "preview", "--size", small, "--out", scratch / "after", env=its)
         hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
-             all(w in full.stderr for w in ("over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
+             all(w in full.stderr for w in ("scene frame ", "over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
              f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",

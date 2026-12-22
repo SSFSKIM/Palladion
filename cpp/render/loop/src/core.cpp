@@ -1482,8 +1482,8 @@ void Core::onDescribed(const Event& e) {
   }
   if (bytes + staging > config_.residentLimit) {
     failJob(jobs_.at(streams_[e.stream].job), Failure::Impossible,
-            "position " + std::to_string(e.pos) + " needs " + std::to_string(bytes) + " resident bytes in " +
-                std::to_string(e.set->needs.size()) + " ranges" +
+            "position " + std::to_string(e.pos) + (e.text.empty() ? "" : " (" + e.text + ")") + " needs " +
+                std::to_string(bytes) + " resident bytes in " + std::to_string(e.set->needs.size()) + " ranges" +
                 (staging ? " and " + std::to_string(staging) + " to stage them" : "") + ", over the resident limit of " +
                 std::to_string(config_.residentLimit) + (e.set->what.empty() ? "" : "; the largest: " + e.set->what));
     return;

@@ -2196,6 +2196,7 @@ void Engine::execPool(const Effect& e) {
         std::string refusal = desc->refusal;
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           refusal = "its resident set is not of this engine's store";
+        d.text = desc->name;
         std::vector<Key> wants;
         if (refusal.empty())
           for (const ir::Hash& key : sharedKeys(*desc, preset.get(), epoch)) wants.push_back(keyOf(key));

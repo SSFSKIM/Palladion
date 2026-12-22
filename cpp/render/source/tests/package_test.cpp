@@ -192,7 +192,7 @@ TEST_F(PackageTest, TheEngineLoadsAFramesMeshesOnceOrSaysWhatTheyTake) {
       const std::string text = engine.failureText(id);
       if (!fits) {
         EXPECT_EQ(engine.failure(id), loop::Failure::Impossible);
-        EXPECT_TRUE(text.contains("over the resident limit of 64") &&
+        EXPECT_TRUE(text.contains("(scene frame ") && text.contains("over the resident limit of 64") &&
                     text.contains("view3d.mesh.packed " + opened->meshes()[0].hex() + " of 84 bytes")) << text;
       }
     }

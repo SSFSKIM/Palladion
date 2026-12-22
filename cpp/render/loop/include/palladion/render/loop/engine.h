@@ -98,6 +98,7 @@ struct Described {
   // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
   std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  std::string name;               // the position to a person, where a refusal of its resident set says it: "scene frame 42"
   // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
   // depend on. Null, for a sink to take the whole picture as changed, is always right.
   std::shared_ptr<const RowHashes> rows;

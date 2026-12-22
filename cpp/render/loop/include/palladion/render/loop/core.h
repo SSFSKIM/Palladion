@@ -525,7 +525,7 @@ struct Event {
   enum class Kind : std::uint8_t {
     AddJob,          // spec
     Cancel,          // job
-    Described,       // stream, pos; the set of ranges the position needs
+    Described,       // stream, pos; the set of ranges the position needs; text: its name to a person
     Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket
                      // kept); flag: a product was refused, and it had asked for more than it needs (its last ask does not)
     Admitted,        // att, req; answer; frame; value = reserved bytes, or a Wait's whole charge; its obstacle
