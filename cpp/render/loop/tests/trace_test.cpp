@@ -67,6 +67,33 @@ struct EngineTestPeer {
     std::lock_guard l(e.pM_);
     return {e.pq_[0].size(), e.pq_[1].size()};
   }
+  static std::size_t overQueued(Engine& e) {  // what is over and waits for a thread to destroy it
+    std::lock_guard l(e.pM_);
+    std::size_t n = 0;
+    for (const Engine::Over& o : e.over_) n += o.size();
+    return n;
+  }
+  // Something that is over, whose destruction runs `first` and then lets go of every product in the store; `taken`: they
+  // have left the store for it. `here`: this thread destroys it, not the pool.
+  static void queueOver(Engine& e, std::function<void()> first, bool taken = false, bool here = false) {
+    Engine::Over o;
+    {
+      std::lock_guard cl(e.coreM_);
+      std::lock_guard l(e.eM_);
+      o.products.emplace_back(static_cast<gpu::Product*>(nullptr), [first = std::move(first)](gpu::Product*) { first(); });
+      for (const auto& [which, p] : e.products_) {
+        o.products.push_back(p.product);
+        if (taken) e.core_.evictProduct(which.first, which.second);
+      }
+      if (taken) e.products_.clear();
+      e.dropping_ += o.size();
+      std::lock_guard pl(e.pM_);
+      if (!here) e.over_.push_back(std::exchange(o, {}));
+    }
+    e.pCv_.notify_one();
+    if (here) e.destroy(std::move(o));
+  }
+  static void evict(Engine& e) { e.evictProducts(); }
   static std::uint64_t schedulerCpuNs(Engine& e) {  // 0 where the platform has no clock for another thread's time
 #ifdef __linux__
     clockid_t clock;
@@ -2073,6 +2100,70 @@ void slowSourceHoldsUpNoOtherJob(bool inside) {
 TEST(TraceLoop, ASlowSourceHoldsUpNoOtherJob) { slowSourceHoldsUpNoOtherJob(false); }
 TEST(TraceLoop, ASlowSourceEndedInsideDescribeHoldsUpNoOtherJob) { slowSourceHoldsUpNoOtherJob(true); }
 
+bool within(std::chrono::seconds bound, const std::function<bool()>& f) {
+  const auto until = std::chrono::steady_clock::now() + bound;
+  while (!f() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+  return f();
+}
+
+// A frame's data can take long to destroy, as a frame of thousands of shapes does: the job's other frames are made and
+// delivered meanwhile, and the job is let go of only after it.
+TEST(TraceLoop, AFrameSlowToDestroyHoldsUpNoOther) {
+  struct Slow final : JobSource {
+    std::shared_ptr<JobSource> rest;
+    std::function<void()> atEnd;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = rest->describe(s, pos);
+      if (pos) return d;
+      return {new Described(*d), [f = atEnd](const Described* x) {
+                f();
+                delete x;
+              }};
+    }
+  };
+  std::atomic<bool> going{false}, go{false};
+  Rig r(0, 0, /*threads=*/2);
+  r.gpu->start();
+  const auto slow = std::make_shared<Slow>();
+  slow->rest = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  slow->atEnd = [&] {
+    going = true;
+    within(20s, [&] { return go.load(); });
+  };
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob j = jobAt(r, 1, Class::Master, 64, 100, 3, sink);
+  j.source = slow;
+  r.engine->add(std::move(j));
+  EXPECT_TRUE(r.engine->wait(1, 10s)) << "a frame waited for another's data to be destroyed";
+  EXPECT_TRUE(going);
+  EXPECT_EQ(sink->committed().size(), 100u);
+  EXPECT_FALSE(r.engine->settle(50ms));
+  EXPECT_EQ(r.engine->holding().jobs, 1u);
+  go = true;
+  EXPECT_TRUE(r.engine->settle(10s));
+}
+
+// An edit's tasks go before what waits to be destroyed, until more of it waits than there are threads: an edit that never
+// leaves a thread free would otherwise hold all it has drawn.
+TEST(TraceLoop, ABacklogToDestroyIsServedUnderAnEdit) {
+  Rig r;
+  r.reopen([](EngineOptions& o) { o.poolThreads = 1, o.narrowStart = false; });
+  r.gpu->start();
+  std::string order;  // the one pool thread's
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob j = jobAt(r, 1, Class::Edit, 64, 3, 3, sink);
+  const auto second = std::make_shared<HookedSource>(j.source, 1, [&] { order += 'e'; });
+  j.source = std::make_shared<HookedSource>(second, 0, [&] {
+    EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(*r.engine).first == 2; }));
+    for (int k = 0; k < 3; ++k) EngineTestPeer::queueOver(*r.engine, [&] { order += 'd'; });
+  });
+  r.engine->add(std::move(j));
+  ASSERT_TRUE(r.engine->wait(1, 10s));
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(order, "dded");  // two of the three, the edit's next task, and the last once the edit leaves the thread free
+  EXPECT_EQ(sink->committed().size(), 3u);
+}
+
 // ---- What a frame stores (S3) ---------------------------------------------------------------------------------------
 
 graph::Value hashOf(const std::string& s) {
@@ -2789,6 +2880,116 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_EQ(waits, 0u);
   EXPECT_EQ(reclaims, 0u);
   EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
+}
+
+// A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
+// only thread on its way to the edit's ask, which destroys it itself; or being destroyed by another thread, when the ask
+// waits for that thread. The scheduler, which would empty the store, is not asked for room.
+TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
+  constexpr std::uint32_t kSteps = 4;
+  const auto oneFrame = [&] {
+    ShotRig w(false, {}, [](EngineOptions& o) { o.publishAll = true; });
+    const auto sink = w.add(1, Class::Master, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *sink, 1);
+    return w.r.w.td->device().derivedBudget().used();
+  }();
+  const auto waits = [](ShotRig& w) {
+    std::uint32_t n = 0;
+    w.r.engine->read([&](const Core& c) {
+      for (const auto& [k, p] : c.positionRecords())
+        for (const StageNote& s : p.stages) n += s.reason == "a derived product waits for room";
+    });
+    return n;
+  };
+  gpu::DeviceOptions device;
+  device.budgets.derived = oneFrame;
+  {
+    SCOPED_TRACE("queued");
+    gpu::DeviceOptions two = device;
+    two.budgets.derived = 2 * oneFrame;
+    ShotRig w(false, two, [](EngineOptions& o) { o.publishAll = true, o.narrowStart = false, o.poolThreads = 1; });
+    const auto first = w.add(1, Class::Master, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *first, 1);
+    // The edit's first position is being made, and its second waits for the thread, when what is over is queued.
+    std::size_t queued = 0;
+    w.onWalk = [&](std::uint32_t pos) {
+      if (pos == 0) {
+        EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(*w.r.engine).first != 0; }));
+        EngineTestPeer::queueOver(*w.r.engine, [] {});
+      } else {
+        queued = EngineTestPeer::overQueued(*w.r.engine);  // after its asks
+      }
+    };
+    const auto sink = w.add(2, Class::Edit, kSteps, 2, 2, kMoving, kMoving);
+    w.delivered(2, *sink, 2);
+    EXPECT_EQ(queued, 0u);
+    EXPECT_EQ(waits(w), 0u);
+  }
+  // ... whether or not the edit could keep what the store has no room for, and with what fills it still in it or not.
+  for (const auto& [all, taken] : {std::pair{true, false}, {false, false}, {false, true}}) {
+    SCOPED_TRACE(std::string("being destroyed, ") + (all ? "published" : "kept or published") + (taken ? ", taken" : ""));
+    std::atomic<bool> going{false}, go{false};
+    ShotRig w(false, device, [all = all](EngineOptions& o) { o.publishAll = all; });
+    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *first, 1);
+    EngineTestPeer::queueOver(*w.r.engine, [&] {
+      going = true;
+      within(20s, [&] { return go.load(); });
+    }, taken);
+    EXPECT_TRUE(within(10s, [&] { return going.load(); }));
+    const auto sink = w.add(2, Class::Edit, kSteps, 1, 1, named("b"), named("b"));
+    EXPECT_FALSE(w.r.engine->wait(2, 50ms));
+    EXPECT_TRUE(w.of(2).empty()) << "the edit did not wait for the store's room";
+    go = true;
+    w.delivered(2, *sink, 1);
+    EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
+    EXPECT_GT(w.of(2).back().units, 1u) << "the edit published nothing";
+  }
+  {
+    // The pool's only thread waits in the ask for a destruction outside the pool, and more is queued meanwhile, which no
+    // other thread can take: the ask waits for the first alone, and destroys the rest itself.
+    SCOPED_TRACE("queued behind the wait");
+    std::atomic<bool> going{false}, go{false};
+    ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true, o.poolThreads = 1; });
+    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *first, 1);
+    std::thread outside([&] {
+      EngineTestPeer::queueOver(*w.r.engine, [&] {
+        going = true;
+        within(20s, [&] { return go.load(); });
+      }, false, /*here=*/true);
+    });
+    EXPECT_TRUE(within(10s, [&] { return going.load(); }));
+    const auto sink = w.add(2, Class::Edit, kSteps, 1, 1, named("b"), named("b"));
+    EXPECT_FALSE(w.r.engine->wait(2, 50ms));
+    EngineTestPeer::queueOver(*w.r.engine, [] {});
+    EXPECT_NE(EngineTestPeer::overQueued(*w.r.engine), 0u) << "the pool's thread was free";
+    go = true;
+    outside.join();
+    w.delivered(2, *sink, 1);
+    EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
+  }
+  {
+    // The scheduler's own eviction, which a refused device allocation asks for: what is being destroyed still pins the
+    // store, and is waited for.
+    SCOPED_TRACE("under the scheduler's eviction");
+    std::atomic<bool> going{false}, go{false};
+    ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true; });
+    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *first, 1);
+    EngineTestPeer::queueOver(*w.r.engine, [&] {
+      going = true;
+      within(20s, [&] { return go.load(); });
+    });
+    EXPECT_TRUE(within(10s, [&] { return going.load(); }));
+    std::thread later([&] {
+      std::this_thread::sleep_for(50ms);
+      go = true;
+    });
+    EngineTestPeer::evict(*w.r.engine);
+    EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), 0u);
+    later.join();
+  }
 }
 
 // A full store in which all that could go is a view the frame reads after the product it adds: the frame keeps the new
