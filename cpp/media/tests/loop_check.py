@@ -220,7 +220,7 @@ def main() -> int:
         n5 = {**env, "PALLADION_2D": "coverage2d"}
         for name in ("shapes", "both", "curved"):
             before, video = pid(env), scratch / f"{name}-n5.mkv"
-            ours = json.loads((scratch / f"{name}.mkv.json").read_text())
+            _, ours, _ = b.master(packages[name], video, "--sink", "readback")  # its chunks are in the store from here on
             result, listing, _ = Bench(scratch, n5, "preview", a.size).master(packages[name], video, "--sink", "readback")
             by = np.abs(pixels(video).astype(np.int16) - drawn[name])
             rms, own = float(np.sqrt(np.mean(by.astype(np.float32) ** 2))), {f["render_key"] for f in listing["frames"]}
