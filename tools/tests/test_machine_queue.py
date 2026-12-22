@@ -85,8 +85,8 @@ def test_waiters_start_in_order_of_arrival_and_a_landing_before_them(tmp_path):
     assert q.waiting() == [] and q.running() == []
 
 
-def test_a_dead_waiter_blocks_nobody(tmp_path, clock):
-    q = queue(tmp_path, clock)
+def test_a_dead_waiter_blocks_nobody(tmp_path):
+    q = mq.Queue(tmp_path / "slots")
     p = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path\n"
                           "import machine_queue as mq, time\nq = mq.Queue(Path(sys.argv[2]))\n"
                           "with q.ticket(mq.Who('gone', 'j', 1, True, 0)):\n    print('in', flush=True); time.sleep(60)\n",
@@ -94,9 +94,8 @@ def test_a_dead_waiter_blocks_nobody(tmp_path, clock):
     assert p.stdout.readline() == "in\n" and len(q.waiting()) == 1
     p.kill()
     p.wait()
-    t = clock.now()
-    q.take(who(clock), quiet).close()
-    assert clock.now() == t and q.waiting() == []
+    assert q.waiting() == [] and list(q.q.glob("0-*")) == []
+    q.take(mq.Who("next", "j", 1), quiet).close()
 
 
 def test_a_landing_keeps_the_machine_between_its_jobs_and_no_longer(tmp_path, clock):
