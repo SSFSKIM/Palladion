@@ -26,7 +26,7 @@ CLOCK = ("physics", "impulse", "squeeze")  # an expression of theirs reads the s
 TAKES = dict(seams=suite.ROOT/"examples/foundation_seams/scene.lock/assets/narr/seams.json",
              area=suite.ROOT/"examples/circle_area/scene.lock/assets/narr/area.json")
 FLICKS, FPS = 705_600_000, 30
-SCENE = Path(__file__).with_name("film")/"scene.py"
+SCRIPTS = dict(scene=Path(__file__).with_name("film")/"scene.py", list=Path(__file__).with_name("film")/"film.py")
 TOOL = suite.BIN/"pld-scene"
 
 
@@ -44,10 +44,12 @@ def speech(shots, seconds):
     return out
 
 
-def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene"):
+def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene", form="scene"):
     """An author's project: the film's script, the shots' own scripts, and the narration's lock. `edit` names a shot to
     revise; `longer` holds the first shot's last picture that many frames more, so that everything after it moves;
-    `clock="own"` gives each shot a clock of its own, driven by an animation, in place of the scene's."""
+    `clock="own"` gives each shot a clock of its own, driven by an animation, in place of the scene's. `form="list"` writes
+    the same lesson as a list of shots, each a scene of its own with what is said over it."""
+    require(form == "scene" or clock == "scene", "a shot of a list has a clock of its own already")
     takes = {name: json.loads(path.read_text()) for name, path in TAKES.items()}
     data = suite.catalog(list(names))
     require(not data["gaps"] and all(s["fps"] == FPS for s in data["shots"]), "a shot is missing or at another rate")
@@ -56,22 +58,24 @@ def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene"):
         if shot["name"] == edit:
             suite.edit(shot, script)
     require(edit is None or edit in names, "the edited shot is not in the film")
-    shots = [dict(name=s["name"], script=s["script"], frames=s["frames"]) for s in data["shots"]]
-    shots[0]["frames"] += longer
+    shots = [dict(name=s["name"], script=s["script"], frames=s["frames"], held=0) for s in data["shots"]]
+    shots[0].update(frames=shots[0]["frames"] + longer, held=longer)
     said = speech(shots, {k: t["media"]["duration_flicks"]/FLICKS for k, t in takes.items()})
+    require(said, "no shot is long enough for a take")
+    project, starts = "palladion-c11-film", np.cumsum([0, *(s["frames"] for s in shots)]).tolist()
     for n in said:
         spec = dict(takes[n["take"]]["request"]["spec"])
-        n.update(text=spec.pop("text"), voice=spec)
-        lock = root/"scene.lock/assets/narr"/f"{n['id']}.json"
+        at = int(np.searchsorted(starts, n["frame"], "right")) - 1
+        n.update(text=spec.pop("text"), voice=spec, shot=shots[at]["name"], in_shot=n["frame"] - starts[at])
+        scene = "scene" if form == "scene" else f"film.{n['shot']}"
+        lock = root/f"{scene}.lock/assets/narr"/f"{n['id']}.json"
         lock.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(TAKES[n["take"]], lock)
-    require(said, "no shot is long enough for a take")
-    project = "palladion-c11-film"
-    (root/"scene.lock/lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene="scene")))
+        (lock.parents[2]/"lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene=scene)))
     (root/"palladion.json").write_text(json.dumps(dict(format="palladion.project/1", project=project)))
     (root/"film.json").write_text(json.dumps(dict(shots=shots, narration=said, clock=clock)))
-    shutil.copyfile(SCENE, root/"scene.py")
-    return root/"scene.py", shots
+    shutil.copyfile(SCRIPTS[form], root/SCRIPTS[form].name)
+    return root/SCRIPTS[form].name, shots
 
 
 class Built:
