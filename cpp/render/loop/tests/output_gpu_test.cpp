@@ -174,7 +174,19 @@ Implementation present_rgba8() {
   return i;
 }
 
-enum class World { Production, Present };
+// engine.out.surface's linear implementation writing its padded buffer into Readback memory, on both classes: the
+// kernel and its record are the production ones, only where the bytes live differs (a sink's surface on a real device
+// is the encoder sink's test).
+constexpr char kLinearForm[] = "loop.check.linear";
+Implementation linear_check() {
+  Implementation i = linear_surface_implementation();
+  i.id = "check.out.surface.linear";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms.main = kLinearForm;
+  return i;
+}
+
+enum class World { Production, Present, Linear };
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
   Registry r;
@@ -187,8 +199,11 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
     c.memory = gpu::Memory::Readback;
     std::string error;
     ASSERT_TRUE(r.add_form({kPlanesForm, {c}, "", false}, &error)) << error;
+    c.name = "linear";
+    ASSERT_TRUE(r.add_form({kLinearForm, {c}, "", false}, &error)) << error;
     for (Implementation i : {which == World::Present ? present_rgba8() : output_implementation_of(OutputKind::Rgba8),
-                             output_implementation_of(OutputKind::Nv12), planes_check()}) {
+                             output_implementation_of(OutputKind::Nv12),
+                             which == World::Linear ? linear_check() : planes_check()}) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
     }
@@ -387,6 +402,38 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
           EXPECT_EQ(n[std::size_t(x.height) * e.width + c], n[std::size_t(x.height - 1) * e.width + c]) << "column " << c;
       }
       if (ns == 9'000 && x.width >= 1366) EXPECT_GT(got.chunks, 3u);  // the bound cut the kinds into chunks
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The padded buffer NVENC reads: every row's bytes are the reference's NV12 (the readback kind's order of sums, today's
+// encoder's), `surface_pitch` bytes apart, whole and cut into chunks. What lies past a row's width is unspecified.
+TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
+  PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
+  const auto reg = registry(World::Linear);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  U seed = 100;
+  const auto rows = [](const std::vector<std::uint8_t>& bytes, U width, U height, U pitch) {
+    std::vector<std::uint8_t> out;
+    for (U y = 0; y < height * 3 / 2; ++y)
+      for (U x = 0; x < width; ++x) out.push_back(bytes.at(std::size_t(y) * pitch + x));
+    return out;
+  };
+  for (const Extents& x : kExtents)
+    for (std::uint64_t ns : {0, 9'000}) {
+      SCOPED_TRACE(std::to_string(x.width) + "x" + std::to_string(x.height) + " dispatch_ns " + std::to_string(ns));
+      const reference::Picture pic = picture(x.width, x.height, seed++);
+      Captured got;
+      ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got));
+      const Extent e = even_extent(x.width, x.height);
+      const auto& linear = got.bytes["engine.out.surface"];
+      ASSERT_EQ(linear.size(), linear_surface_bytes(x.width, x.height));
+      EXPECT_EQ(first_difference(rows(linear, e.width, e.height, surface_pitch(x.width)),
+                                 rows(reference::nv12(pic), e.width, e.height, e.width)),
+                "");
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

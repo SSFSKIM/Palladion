@@ -12,13 +12,18 @@
 #include <string_view>
 #include <vector>
 
+#include "encoded.h"
 #include "fixed_store.h"
 #include "loop_rate.h"
 #include "loop_threads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/today.h"
 #include "palladion/ir/container.h"
+#ifdef PLD_LOOP_ENCODER
+#include "palladion/media/loop_encoder.h"
+#endif
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
@@ -144,7 +149,10 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     if (!measured) job.renderEpoch = ir::blake3(base.renderEpoch.bytes);
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), 0);
-    job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store);
+    // Every frame a position of its own: this row times drawing, beside a renderer that is asked for every frame too.
+    job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
+                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                         source::ViewBounds::Whole, source::Positions::Frames);
     std::shared_ptr<Counted> counted;
     if (verify) job.source = counted = std::make_shared<Counted>(job.source);
     media::LoopRawSinkOptions raw;
@@ -214,16 +222,114 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   measured.write(output, mode, "core", scene->package_hash().hex(), device.facts().adapter, window, pool,
                  times ? times->busy() : 0, after.retries - before.retries, extra);
 }
+
+// The same video into a finished file, through the loop's own encoder: no frame passes through the CPU.
+void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::shared_ptr<const scene::OpenedScene>& scene,
+            [[maybe_unused]] const media::VideoFormat& format, [[maybe_unused]] U count,
+            [[maybe_unused]] const std::filesystem::path& output, [[maybe_unused]] const std::string& mode,
+            [[maybe_unused]] const ir::Hash& build, [[maybe_unused]] U pool, [[maybe_unused]] U window,
+            [[maybe_unused]] U queueMs, [[maybe_unused]] source::Positions positions) {
+#ifdef PLD_LOOP_ENCODER
+  constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
+  const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
+  for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
+  const loop::EngineJob base = prepare(device, format, build, false);
+  auto store = std::make_shared<source::test::FixedStore>(device);
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
+
+  rate::Encoded clock;
+  std::string why;
+  media::LoopEncoderOptions session;
+  session.format = format;
+  session.ring = window + kEncoderDepth;
+  auto encoder = rate::Encoded::span(clock.open, [&] { return media::createLoopEncoder(device, session, &why); });
+  require(encoder != nullptr, why);
+
+  rate::Used used;
+  media::LoopEncoderStats stats;
+  std::uint64_t starts = 0;  // starting the muxer, which today's sink does as it opens
+  std::uint32_t retries = 0, drawn = 0;
+  {
+    loop::EngineOptions options;
+    options.core.residentLimit = store->seal();
+    options.poolThreads = pool;
+    options.core.tq = std::uint64_t(queueMs) * 1'000'000;
+    rate::LoopThreads threads;
+    loop::Engine engine(device, options);
+    threads.engine_made(options.poolThreads);
+    const auto submit = [&](U id, U n, const std::filesystem::path& path, bool measured) {
+      loop::EngineJob job = base;
+      job.spec.id = id;
+      job.spec.window = window;
+      if (!measured) job.renderEpoch = ir::blake3(base.renderEpoch.bytes);  // as in run()
+      std::vector<std::int64_t> frames(n);
+      std::iota(frames.begin(), frames.end(), 0);
+      auto source = std::make_shared<source::PackageSource>(
+          workers, std::move(frames), base.registry, base.preset, store,
+          graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions);
+      job.spec.streams.push_back({drawn = source->positions(), 0});
+      job.source = std::move(source);
+      media::LoopEncoderSinkOptions file;
+      file.output = path.string();
+      std::uint64_t spent = 0;
+      auto sink = rate::Encoded::span(spent, [&] { return media::createLoopEncoderSink(encoder, file, &why); });
+      require(sink != nullptr, why);
+      job.sinks.push_back(sink);
+      if (measured) rate::require_counting(), used.start(), clock.start(), starts = spent;
+      engine.add(std::move(job));
+      bool done = engine.wait(id, 1700s);
+      const U written = done ? sink->finish() : 0;  // the engine's own call came first; this one only reads
+      if (measured) clock.stop(), used.stop();
+      if (!done || !engine.settle(300s)) {
+        std::cerr << "the video did not end and settle; nothing recorded\n";
+        std::_Exit(2);
+      }
+      require(engine.failure(id) == loop::Failure::None, engine.failureText(id));
+      require(sink->failure().empty(), sink->failure());
+      require(!device.errorCount() && written == n, "incomplete file");
+      if (measured) stats = sink->stats();
+    };
+    const auto counters = [&] {
+      loop::CoreCounters c;
+      engine.read([&](const loop::Core& core) { c = loop::counters(core); });
+      return c;
+    };
+    submit(1, std::min(std::max(6u, 2 * window), count), warming, false);
+    std::filesystem::remove(warming);
+    const auto before = counters();
+    submit(2, count, movie, true);
+    const auto after = counters();
+    require(!after.loadPauses, "load guard interrupted measurement");
+    retries = after.retries - before.retries;
+  }
+  rate::Encoded::span(clock.close, [&] { encoder.reset(); });
+  clock.write(output, movie,
+              {mode, "core", "core", scene->package_hash().hex(), device.facts().adapter, count, format.width,
+               format.height, drawn, stats.bitstreamBytes},
+              ",\"workers\":" + std::to_string(pool) + ",\"slots\":" + std::to_string(window) + ",\"ring\":" +
+                  std::to_string(session.ring) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"retries\":" +
+                  std::to_string(retries) + ",\"start_ns\":" + std::to_string(starts) + ",\"encoder\":{\"submit_ns\":" +
+                  std::to_string(stats.submitNs) + ",\"submit_cpu_ns\":" + std::to_string(stats.submitCpuNs) +
+                  ",\"collect_cpu_ns\":" + std::to_string(stats.collectCpuNs) + ",\"wait_ns\":" + std::to_string(stats.waitNs) + ",\"write_ns\":" +
+                  std::to_string(stats.writeNs) + ",\"most_queued\":" + std::to_string(stats.mostQueued) +
+                  ",\"coded\":" + std::to_string(stats.coded) + ",\"repeats_refused\":" +
+                  (stats.repeatsRefused.empty() ? "false" : "true") + "}" + used.json());
+#else
+  throw std::runtime_error("this build has no encoder for the frame loop");
+#endif
+}
 }  // namespace
 
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 7 ? argv[6] : "", executor = argc >= 8 ? argv[7] : "";
-  require((argc == 11 || argc == 12) && (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes") &&
-              (executor == "hardware" || executor == "cpu") && (argc == 11 || mode == "verify"),
-          "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes hardware|cpu POOL_THREADS WINDOW QUEUE_MS "
-          "[write:FD|compare:FD]");
+  const bool encoding = mode == "encode" || mode == "encode-verify", validated = mode == "verify" || mode == "encode-verify";
+  require((argc == 11 || argc == 12) &&
+              (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes" || encoding) &&
+              (executor == "hardware" || executor == "cpu") && (argc == 11 || mode == "verify" || (encoding && std::string_view(argv[11]) == "frames")),
+          "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes|encode|encode-verify hardware|cpu POOL_THREADS WINDOW QUEUE_MS "
+          "[write:FD|compare:FD, or when encoding: frames]");
   std::optional<rate::Pixels> pixels;
-  if (argc == 12) pixels.emplace(argv[11]);
+  if (argc == 12 && !encoding) pixels.emplace(argv[11]);
   const U pool = number(argv[8]), window = number(argv[9]), queueMs = number(argv[10]);
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
@@ -236,7 +342,7 @@ int main(int argc, char** argv) try {
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
-  options.validation = mode == "verify";
+  options.validation = validated;
   options.submissionTiming = mode == "profile" || mode == "passes";
   if (executor == "cpu") options.adapter = "llvmpipe";
   rate::name_this_thread("gpu layer");
@@ -246,11 +352,14 @@ int main(int argc, char** argv) try {
   const auto state = d->validationState();
   std::cerr << mode << " adapter=" << d->facts().adapter << " driver=" << d->facts().driver
             << " validation: api=" << state.api << " shader=" << state.shader << " " << state.detail << '\n';
-  require(mode == "verify" ? state.api && (d->facts().backend != gpu::Backend::Metal || state.shader) : !state.on(),
+  require(validated ? state.api && (d->facts().backend != gpu::Backend::Metal || state.shader) : !state.on(),
           "validated runs need full validation, and timed ones none");
   require(d->facts().executor == (executor == "cpu" ? gpu::Executor::Cpu : gpu::Executor::Hardware), "unexpected executor");
   try {
-    run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, pixels ? &*pixels : nullptr);
+    if (encoding)  // held frames are drawn once and repeated by the writer, unless every frame is asked for
+      encode(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs,
+             argc == 12 ? source::Positions::Frames : source::Positions::Runs);
+    else run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, pixels ? &*pixels : nullptr);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {
