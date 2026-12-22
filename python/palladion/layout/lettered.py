@@ -86,39 +86,47 @@ def wrapped(text) -> str | None:
 def own_lines(scene):
     """A `WIRE_CHECKS` entry: writes each such text on its own lines, in a group, and returns
     what puts the scene back."""
+    found = _found(scene)
+    if not found:
+        return None
     undo = contextlib.ExitStack()
     groups: dict[int, _CoreGroup] = {}
     try:
-        stack = [scene.root]
-        while stack:
-            container = stack.pop()
-            stack.extend(container.children)
-            if container.KIND not in measure._CONTAINERS or not any(map(lettered, container.children)):
-                continue
-            owner = container.__dict__.get("_palladion_owner")
-            handles = {} if owner is None else {id(n): h for h, n in owner._held_items()}
-            for i, node in enumerate(container.children):
-                text = handles.get(id(node)) if lettered(node) else None
-                giver = None if text is None else width_reaches(text)
-                if giver is None:
-                    continue
-                try:
-                    measure_provider()
-                except MeasureProviderUnset:
-                    continue  # nothing to measure with: the build says what it cannot do
-                source = _source(owner, text, giver)
-                group = groups[id(node)] = _group(container, node)
-                undo.callback(_put_back, container, i, node, node.source, node.layout_item)
-                container.children[i], node.parent = group, group
-                node.source, node.layout_item = source, None
-        if groups:
-            undo.callback(setattr, scene, "_layout_poses", scene._layout_poses)
-            scene._layout_poses = [replace(p, sets=tuple((groups.get(id(n), n), *rest) for n, *rest in p.sets))
-                                   for p in scene._layout_poses]
+        for container, i, node, source in found:
+            group = groups[id(node)] = _group(container, node)
+            undo.callback(_put_back, container, i, node, node.source, node.layout_item)
+            container.children[i], node.parent = group, group
+            node.source, node.layout_item = source, None
+        undo.callback(setattr, scene, "_layout_poses", scene._layout_poses)
+        scene._layout_poses = [replace(p, sets=tuple((groups.get(id(n), n), *rest) for n, *rest in p.sets))
+                               for p in scene._layout_poses]
     except BaseException:
         undo.close()
         raise
     return undo.close
+
+
+def _found(scene) -> list:
+    """`(container, index, node, source)` of each such text, all measured before any is written."""
+    out, stack = [], [scene.root]
+    while stack:
+        container = stack.pop()
+        stack.extend(container.children)
+        if container.KIND not in measure._CONTAINERS or not any(map(lettered, container.children)):
+            continue
+        owner = container.__dict__.get("_palladion_owner")
+        handles = {} if owner is None else {id(n): h for h, n in owner._held_items()}
+        for i, node in enumerate(container.children):
+            text = handles.get(id(node)) if lettered(node) else None
+            giver = None if text is None else width_reaches(text)
+            if giver is None:
+                continue
+            try:
+                measure_provider()
+            except MeasureProviderUnset:
+                continue  # nothing to measure with: the build says what it cannot do
+            out.append((container, i, node, _source(owner, text, giver)))
+    return out
 
 
 def _group(container, node):

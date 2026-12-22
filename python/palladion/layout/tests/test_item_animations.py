@@ -389,6 +389,15 @@ def test_letters_are_drawn_on_the_lines_the_stack_gives_them(more, films) -> Non
     assert text.node.source == SAID  # the author's text is as it was
 
 
+def test_two_texts_of_one_stack_are_written(films) -> None:
+    first, second = P.Text(SAID, font_size=40), P.Text(SAID, font_size=30)
+    stack = P.Flex(first, P.Flex(second, direction="column", width=4), direction="column", gap=.3, width=5.)
+    film = films(P.Sequential(P.Write(first), P.Write(second)), stack)
+    last = drawn(film, -1)[:, :4]
+    still = drawn(films(P.Wait(1), stack.copy()), -1)[:, :4]
+    np.testing.assert_allclose([last.min(0)[:2], last.max(0)[2:]], [still.min(0)[:2], still.max(0)[2:]], atol=2e-3)
+
+
 def test_a_line_of_a_stack_in_an_area_is_a_morphs_target(films) -> None:
     source, target = P.Text("before").shift(2 * P.UP), P.Text(SAID, font_size=40, key="target")
     other = P.Text("under")
@@ -469,7 +478,7 @@ READS = {
     "a part": lambda s, w: s.play(w[1][0].animate.shift(P.UP)),
     "the whole": lambda s, w: s.play(w.animate.scale(1.4)),
     "a neighbour's morph": lambda s, w: s.play(P.Transform(w[0], P.MathTex("a+c", font_size=60).move_to(w[0]))),
-    "a neighbour replaced": lambda s, w: s.play(P.ReplacementTransform(w[0], P.Circle(.3).move_to(w[0]))),
+    "a neighbour replaced": lambda s, w: s.play(P.ReplacementTransform(w[0], P.MathTex("a-b").move_to(w[0]))),
     "both": lambda s, w: (s.play(w[2].animate.scale(2)), s.play(w.animate.shift(P.UP)), s.play(w[1].animate.scale(.5))),
 }
 
