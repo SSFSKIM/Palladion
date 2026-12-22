@@ -123,6 +123,46 @@ TEST(CoverageRows, NeedKeys) {
   EXPECT_THROW(row_hashes(tile_lists(step), step, kRest), std::logic_error);
 }
 
+// How far a stroke reaches beyond its path, and what else of a draw its values say: one change at a time.
+TEST(CoverageRows, KnowAStrokesReachAndADrawsShape) {
+  const auto line = [](std::vector<Vec2> points, Stroke stroke) {
+    auto d = polygon({{0, 0}}, {.9f, .4f, .1f, 1}, 1);
+    std::vector<uint8_t> verbs(points.size(), 1);
+    verbs[0] = 0;
+    d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+    d.stroke = stroke;
+    return d;
+  };
+  using schema::LineCap, schema::LineJoin;
+  const auto all_named = [](const Picture& a, const Picture& b, const char* what) {
+    int changed = 0;
+    for (int r = 0; r < kRows; ++r) {
+      if (!pixels_differ(a, b, r)) continue;
+      ++changed;
+      EXPECT_NE(a.reached[size_t(r)], b.reached[size_t(r)]) << what << ", row " << r;
+      EXPECT_NE(a.rows[size_t(r)], b.rows[size_t(r)]) << what << ", row " << r;
+    }
+    EXPECT_GT(changed, 0) << what;
+  };
+  const auto nothing = draw({});
+  // A sharp corner that points up, its spike some 40 px above the path; caps on a slanted line; a wide round one.
+  const auto spike = line({{-6, -40}, {0, 0}, {6, -40}}, {12, LineJoin::Miter, LineCap::Butt, 20});
+  const auto square = line({{-20, -23.3f}, {-6, -9}}, {34, LineJoin::Round, LineCap::Square, 4});
+  const auto round = line({{-20, -6}, {20, -6}}, {60, LineJoin::Round, LineCap::Round, 4});
+  all_named(nothing, draw({spike}), "a spike");
+  all_named(nothing, draw({square}), "square caps");
+  all_named(nothing, draw({round}), "a wide line");
+  auto thin = round, flat = spike, butt = square, other = spike;
+  thin.stroke->width = 50;
+  flat.stroke->miter_limit = 1;
+  butt.stroke->cap = LineCap::Butt;
+  other.geometry = line({{-6, -40}, {2, 0}, {6, -40}}, *spike.stroke).geometry;
+  all_named(draw({round}), draw({thin}), "another width");
+  all_named(draw({spike}), draw({flat}), "another miter limit");
+  all_named(draw({square}), draw({butt}), "another cap");
+  all_named(draw({spike}), draw({other}), "another path");
+}
+
 // A film of random edits: a row whose pixels change is always named, whatever the stores hold, and a row that no
 // edited draw touches never is.
 TEST(CoverageRows, NeverMissAChangedPixel) {
