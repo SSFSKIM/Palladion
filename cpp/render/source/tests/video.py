@@ -1,7 +1,6 @@
 """Whole 2D videos into CPU memory, on today's renderer. See video.md."""
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 from statistics import median
@@ -115,15 +114,6 @@ def summary(samples):
     return result
 
 
-def environment(verify, out, software):
-    env = rate.environment(verify, out)
-    if software:  # rate.environment dropped VK_*
-        env["VK_DRIVER_FILES"] = os.environ["PALLADION_LAVAPIPE_ICD"]
-        if lib := os.getenv("PALLADION_LAVAPIPE_LIBRARY_PATH"):
-            env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [lib, os.getenv("LD_LIBRARY_PATH")]))
-    return env
-
-
 def build_packages(names, out):
     sys.path.insert(0, str(ROOT / "perf/c11"))
     import suite
@@ -149,7 +139,6 @@ def main():
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
     parser.add_argument("--blocks", type=int, default=6)
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
-    parser.add_argument("--lavapipe", action="store_true", help="software driver: correctness only")
     args = parser.parse_args()
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else SIZES
     if args.blocks < 1 or (args.frames is not None and args.frames < 60):
@@ -166,7 +155,7 @@ def main():
         cmd = [BUILD / "bin/pld-source-legacy", package["path"], path,
                *map(str, (0, len(package["keys"]), width, height, 1)), mode, row]
         with path.with_suffix(".log").open("x") as log:
-            subprocess.run(cmd, env=environment(mode == "verify", out, args.lavapipe), stdout=log,
+            subprocess.run(cmd, env=rate.environment(mode == "verify", out), stdout=log,
                            stderr=subprocess.STDOUT, timeout=1800, check=True)
         got = json.loads(path.read_text())
         if (got["row"], got["mode"], got["count"], got["width"], got["height"]) != (
@@ -176,7 +165,7 @@ def main():
 
     report = dict(shots={k: dict(fps=p["fps"], package=p["hash"], frames=len(p["keys"]), runs=runs(p["keys"]),
                                  distinct=len(set(p["keys"]))) for k, p in packages.items()},
-                  whole=args.frames is None, shutter_steps=1, software=args.lavapipe, sizes={})
+                  whole=args.frames is None, shutter_steps=1, sizes={})
     began = time.monotonic()
     for width, height in sizes:
         refs = {}
@@ -195,6 +184,8 @@ def main():
             match(refs[shot][row], got)
             return metrics(got, kinds(packages[shot]["keys"]))
 
+        # Profiles first: one that cannot be read should fail before the timed blocks are spent.
+        profiles = {shot: {row: sample(shot, row, "profile", 0) for row in ROWS} for shot in packages}
         samples = {shot: {row: [] for row in ROWS} for shot in packages}
         for i, block in enumerate(schedule(list(packages), list(ROWS), args.blocks)):
             for shot, row in block:
@@ -204,7 +195,7 @@ def main():
         for shot in packages:
             data["rows"][shot] = {}
             for row in ROWS:
-                profile = sample(shot, row, "profile", 0)
+                profile = profiles[shot][row]
                 result = dict(summary(samples[shot][row]), samples=samples[shot][row], profile=profile,
                               pressure=rate.pressure(samples[shot][row], profile))
                 data["rows"][shot][row] = result

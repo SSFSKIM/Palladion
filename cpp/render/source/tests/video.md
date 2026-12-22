@@ -12,13 +12,14 @@ every shipped preset. No daemon and no frame cache during a render.
 ```sh
 cmake --build --preset release --target pld-source-legacy palladion palladiond pld-ir \
   ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}
-# Correctness without a GPU:
-python3 -u cpp/render/source/tests/video.py build/video-cpu --lavapipe --size 320x180 --verify-only
+# Correctness alone, on a native GPU:
+python3 -u cpp/render/source/tests/video.py build/video-check --verify-only
 # A booked, otherwise idle native host, at 1080p and 4K:
 python3 -u cpp/render/source/tests/video.py build/video
 ```
 
-The output directory must not exist. `--frames N` cuts every shot short and marks the
+Today's renderer refuses lavapipe, which has no 4x integer colour targets, so there is no
+check without a GPU. The output directory must not exist. `--frames N` cuts every shot short and marks the
 report `"whole": false`; use it to check the program, not to quote a rate.
 
 ## Rows

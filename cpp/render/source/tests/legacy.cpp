@@ -245,7 +245,9 @@ int main(int argc, char** argv) try {
   for (const auto& d : diagnostics.items()) std::cerr << d.to_json() << '\n';
   if (!package || diagnostics.has_errors()) throw std::runtime_error("cannot open built package");
   const auto* fps = package->container().package()->frame_rate();
-  if (!fps || fps->den() <= 0 || fps->num() <= 0 || fps->num() > UINT32_MAX || fps->den() > UINT32_MAX) throw std::runtime_error("package has no frame rate");
+  if (!fps || fps->den() <= 0 || fps->num() <= 0 || fps->num() > UINT32_MAX ||
+      fps->den() > UINT32_MAX)
+    throw std::runtime_error("package has no frame rate");
   if (row.empty() && (fps->num() % 30 != 0 || fps->num() / 30 != fps->den()))
     throw std::runtime_error("expected a 30 fps package");
   if (first + count > package->frame_count()) throw std::runtime_error("frame range outside package");
