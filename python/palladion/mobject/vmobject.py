@@ -569,15 +569,16 @@ class VMobject(VectorFamily, Mobject):
         P = self._pts
         if len(P) == 0:
             return np.zeros(0, dtype=np.uint8), np.zeros(0, dtype=P.dtype)
-        verbs, out = [], []
-        for i1, i2 in self._structure(P):
-            m = (i2 - i1) // 4
-            quads = P[i1:i2].reshape(m, 4, 3)
-            verbs.append([V.MoveTo] + [V.CubicTo] * m)
-            out.append(P[i1:i1 + 1, :2])
-            out.append(quads[:, 1:, :2].reshape(-1, 2))
-        return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
-                np.concatenate(out).reshape(-1) if out else np.zeros(0, dtype=P.dtype))
+        spans = np.array(self._structure(P), dtype=int).reshape(-1, 2)
+        curves = (spans[:, 1] - spans[:, 0]) // 4
+        moves = np.cumsum(curves + 1) - curves - 1  # the place of each subpath's MoveTo among the verbs
+        verbs = np.full(curves.sum() + len(spans), V.CubicTo, dtype=np.uint8)
+        verbs[moves] = V.MoveTo
+        # A subpath's points, but for the first of each of its curves after the first, which the last one ends in.
+        first = np.repeat(spans[:, 0] - 4 * (np.cumsum(curves) - curves), curves) + 4 * np.arange(curves.sum())
+        rows = np.repeat(first, 3) + np.tile([1, 2, 3], len(first))
+        rows = np.insert(rows, 3 * (np.cumsum(curves) - curves), spans[:, 0])
+        return verbs, P[rows, :2].reshape(-1)
 
     def _reveal(self, start, end) -> list:
         """A path shows a part of itself by its visible range (`Mobject._reveal`): the
@@ -721,13 +722,13 @@ class VMobject(VectorFamily, Mobject):
         P = self._pts
         if not anchors or P.shape[0] <= 1:
             return P
-        return np.array(list(zip(P[::4], P[3::4], strict=True))).reshape(-1, 3)
+        return np.stack([P[::4], P[3::4]], axis=1).reshape(-1, 3)
 
     def _anchor_array(self) -> np.ndarray:
         if self._points.shape[0] == 1:
             return self._points
         s, e = self._points[::4], self._points[3::4]
-        return np.array(list(zip(s, e, strict=True))).reshape(-1, 3)
+        return np.stack([s, e], axis=1).reshape(-1, 3)
 
     # -- building points (Manim's names) ------------------------------------------------
     def set_anchors_and_handles(self, anchors1, handles1, handles2, anchors2) -> VMobject:
