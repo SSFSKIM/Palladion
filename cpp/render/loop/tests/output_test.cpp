@@ -1066,7 +1066,8 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
   }
 }
 
-// An encoder of 10-bit samples: a job in 10 bits has its surfaces, and neither depth takes the other's ring.
+// An encoder of 10-bit samples: a job in 10 bits has its surfaces, and neither depth takes the other's ring:
+// rows of more than 128 samples are longer in 10 bits.
 TEST(OutputKinds, AnotherDepthsSurfaceFailsByName) {
   const auto ring = [](U bits) -> MakeSurface {
     return [bits](gpu::trace::TraceDevice& td, U width, U height) { return encoder_surface(td, width, height, bits); };
@@ -1075,7 +1076,7 @@ TEST(OutputKinds, AnotherDepthsSurfaceFailsByName) {
     for (U surface : {8u, 10u}) {
       SCOPED_TRACE(std::to_string(kind) + " bits into a ring of " + std::to_string(surface));
       const EngineRun r = run_engine(World(gpu::DeviceClass::VulkanCore), {kind == 10 ? OutputKind::Surface10 : OutputKind::Surface},
-                                     2, false, 3, ring(surface));
+                                     2, false, 3, ring(surface), 0, 0, {}, 130, 34);
       if (kind == surface) {
         EXPECT_EQ(r.failure, Failure::None) << r.text;
         EXPECT_EQ(r.given, 3u);
