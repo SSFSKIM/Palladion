@@ -63,36 +63,93 @@ time follows the entry or the edge-pixel share, which is not measured.
 One-solid tiles are common but hold almost no segments: the cut has already
 taken them.
 
-**The larger gap is the cost of a visible edged entry.**
+**The larger cost is what each visible edged entry takes.** P6 takes 72 ns
+per evaluated edged entry at 1080p and 79 ns at 4K, on both illustration
+files, although one evaluates 1.4–1.6 times as many as the other (stress:
+65 / 84 ns). On `-paint` frame 1, P6 takes 4.56 / 10.06 ms, and compositing
+the same frame from kept records takes 0.78 / 1.71 ms, so about 83% is
+coverage.
 
-- P6 takes 72 ns per evaluated edged entry at 1080p and 79 ns at 4K, on both
-  illustration files, although one evaluates 1.4–1.6 times as many as the
-  other. On the stress file it is 65 / 84 ns.
-- Such an entry has about **17 edge pixels in a tile of 256**. The spike
-  runs its phases once per entry with the whole group, so most lanes have no
-  edge pixel to work on in most phases.
-- Computing coverage is most of it. On `-paint` frame 1, P6 takes
-  4.56 / 10.06 ms, and compositing the same frame from kept records takes
-  0.78 / 1.71 ms.
+### Where the lanes go
 
-**So G tries these in order,** each timed alone against the spike's form,
-with F's bytes unchanged:
+One tile is a group of 256 lanes, or eight subgroups of 32. The spike's
+kernel (`g2_fine.slang`) goes through these phases for each entry. A *slot*
+is one subgroup for one round, counting subgroups that wait at the barrier.
+Counted with F's reference, not timed; a slot's length differs by phase.
 
-1. **One queue of edge pixels per tile, not one pass per entry.** Mark all
-   entries' edge pixels, evaluate the queue across all lanes, then composite
-   once in paint order. This goes after the 83% that is coverage, and it
-   works without any opaque draw. Its cost is group memory: a mask is 8 B,
-   and a tile with an edged entry averages 145 / 95 edge pixels on
-   `W-illus-flat` but can hold thousands, so the queue needs batches.
-2. **Skip hidden edge pixels in that queue.** Find each pixel's last fully
-   covering opaque draw first. This is exact: such a draw resets the colour,
-   all four point alphas and the id. A hidden draw's edges **still count**
-   when deciding whether the pixel is complex. Kept records and the test
-   that compares records need the hidden coverage too, so the skip is only
-   for fresh frames that write no record.
-3. **Tiles showing only solids:** one evaluation for the whole tile. They are
-   37% / 56% of tiles here but have no coverage to compute, so the gain is
-   in compositing only.
+| Phase, per entry | Lanes | `W-illus-flat` slots, 1080p / 4K | Lanes with work |
+|---|---|---|---|
+| A: each segment on each of 16 pixel rows | 16 per segment | 22% / 18% | **about 6%**: a segment reaches 1.8 / 2.2 rows |
+| B1: corner winding of each pixel | 256 | 16% / 14% | all |
+| B2: edge pixels | **already queued**, one subgroup per pixel | 39% / 37% | see below |
+| Composite, solids included | 256 | 22% / 29% | about half: pixels the entry covers |
+| Complexity, once per tile | one per segment | 2% / 2% | nearly all |
+
+**Edge pixels are already packed within an entry.** What a queue shared by
+the whole tile can still remove is the last, partly filled round of each
+entry, and waiting for the slowest pixel:
+
+| Edge-pixel phase, 1080p / 4K | `W-illus-flat` | `-paint` | `S-60k` | `W-math` |
+|---|---|---|---|---|
+| Slots today ÷ one queue per tile | 1.17 / 1.14 | 1.16 / 1.14 | 1.25 / 1.24 | 1.02 / 1.02 |
+| The same, each entry weighted by its segments | 1.12 / 1.11 | 1.12 / 1.12 | 1.20 / 1.20 | 1.08 / 1.10 |
+| Segment tests on the slowest subgroup, today ÷ per tile | 1.34 / 1.24 | 1.32 / 1.23 | 1.41 / 1.43 | 1.03 / 1.03 |
+| One queue per tile ÷ perfect packing across tiles | 1.02 / 1.03 | 1.02 / 1.03 | 1.02 / 1.03 | 1.07 / 1.07 |
+| Edged tiles with 16 edge pixels or fewer | 12% / 15% | 9% / 9% | 0.3% / 6% | 23% / 24% |
+| share of the segments they hold | 1% / 2% | 1% / 1% | 0% / 1% | 10% / 12% |
+
+The weighted row compares with one subgroup per edge pixel, without rounding.
+
+- **The tile queue's ceiling is small:** 4–6% of all slots on illustration
+  and 9% on stress. Waiting subgroups may also be free lanes for another
+  tile, so the real gain can be lower.
+- **Packing per tile is enough.** Packing across tiles adds 2–3%, and 7% on
+  `W-math`, where P6 is not the limit.
+- **Phase A has more idle lanes than B2.** One lane per row a segment
+  reaches, in place of 16 per segment, would need 28,401 / 44,230
+  subgroups in place of 486,100 / 777,292 slots. That is a ceiling of
+  about 20% / 17% of all slots. It needs a prefix sum over the segments,
+  and the corner corrections of segments left of the tile need their rows.
+
+**No phase has a time of its own yet, so the order below is provisional.**
+The spike can already switch phases off (`--knob` 1, 2, 4, 8, 0x1000) and
+has a cycle profile per phase. One short L4 run of that existing binary on
+`W-illus-flat` and `-paint` should settle the order before P6 is written.
+
+1. **Skip hidden edge pixels** (25% / 17% above), one subgroup each. Find
+   each pixel's last fully covering opaque draw first. This is exact: such
+   a draw resets the colour, all four point alphas and the id. A hidden
+   draw's edges **still count** when deciding whether the pixel is complex.
+   Kept records and the test that compares records need the hidden coverage
+   too, so the skip is only for fresh frames that write no record.
+2. **Phase A by reached rows.**
+3. **One edge-pixel queue per tile.** It is worth building if the profile
+   shows waiting in B2, or if 1 and 2 need it anyway. 1 does: the last
+   opaque draw is known only after every entry's B1.
+4. **Tiles showing only solids,** one evaluation each. They hold no coverage
+   work, and are 8% of tiles in the counted illustration video and at most
+   0.01% in the three maths ones.
+
+**Order and memory of a shared queue.** Paint order is kept by compositing
+from a small table, never from the queue. Work goes in batches of entries in
+paint order:
+
+- Per entry, 68 B: 256 touched bits, 256 covered bits, and the offset of its
+  first result. A pixel finds its result by counting the touched bits before
+  it, as in an X2 chunk.
+- Per edge pixel, 8 B: the 64-sample mask, or area and point bits.
+- A batch holds at most 32 entries and 512 edge pixels: 2.1 KB + 4 KB of
+  group memory. The per-pixel segment lists come on top, and are the larger
+  part (8 KB for 256 pixels in the spike). Keep the total under Apple's
+  32 KB.
+- **A full batch is not an overflow.** The group evaluates it, composites it,
+  keeps its colour or fragments in registers and goes on with the next. One
+  entry has at most 256 edge pixels, so it always fits. At `W-illus-flat`
+  3.6% / 0.5% of edged tiles need a second batch for their edge pixels, and
+  the largest holds 1,256 / 890.
+- The skip in 1 sees opaque draws in the same batch only. To see later
+  batches, run B1 for the whole tile first and keep one word per pixel: the
+  rank of its last covering opaque draw (1 KB).
 
 **F's closed tile edges add work on the stress file.** `S-60k` now has
 123,457 / 206,693 entries a frame, against 109,632 / 171,568 in the timed
@@ -134,6 +191,29 @@ What this asks of G now, so that R adds a branch and not a rewrite:
 A hit saves P6's coverage only: P0–P5 have already run for this frame. When
 all geometry is equal, R skips those too and only composites. Where the GPU
 keeps the records is N3's request D.
+
+**R can serve the CPU executor alone, before any GPU lookup exists.** The
+advisor's order on 2026-12-22: the CPU half right after G.1 if P's timings on
+the real videos justify it, the GPU half after G.2's timings.
+
+- P already keeps both parts in host memory, and computes a tile's key
+  before its coverage. A hit copies the record and rewrites its draw indices.
+- G.1 receives the same `Index` and records whether a tile was computed or
+  reused. No shader, stream layout or fused form changes, and request D is
+  not needed.
+- **One F helper is missing.** `rebase` takes this frame's finished record
+  as its witness, which is the work R wants to skip. R needs a form that
+  takes the reference record and this frame's surviving entries in paint
+  order (draw index and the two flags), checks count and flags, and returns
+  the record with the new indices. F adds it when R starts, tested against
+  today's `rebase` on every tile of the 142 frozen frames.
+- A frame whose geometry is wholly unchanged should share the whole step
+  with new paints, and skip flattening and binning too.
+
+What it can save, from gpu-driven-rendering's count at 1080p against the
+frame before: unchanged geometry holds 78% of the segments × tiles on
+linearity, 84% on recap, 96% on projectile and 14% on illustration. These
+are shares of work, not times.
 
 ## Fully transparent draws
 
