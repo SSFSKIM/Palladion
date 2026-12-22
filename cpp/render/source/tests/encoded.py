@@ -133,12 +133,10 @@ def main():
                               timeout=1800).returncode:
                 raise RuntimeError(f"{path.stem} failed: {path.with_suffix('.log').read_text()[-2000:]}")
         got = json.loads(path.read_text())
-        # Equal keys side by side are the fewest that can be drawn. The new core joins only the frames the scene proves
-        # equal, which can be fewer.
-        least = video.runs(package["keys"])
-        wants = (least,) if row == "reuse" else range(least, count + 1) if row in core and row[-5:] != "-each" else (count,)
-        if got["package"] != package["hash"] or got["count"] != count or got["drawn"] not in wants:
-            raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {wants}")
+        # Neighbours with equal keys are drawn once, by today's `reuse` and by the new core.
+        want = video.runs(package["keys"]) if row == "reuse" or (row in core and row[-5:] != "-each") else count
+        if got["package"] != package["hash"] or got["count"] != count or got["drawn"] != want:
+            raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {want}")
         if row in core and got["overlay"] != core[row][-2]:
             raise ValueError(f"{path.name}: drawn by {got['overlay']}")
         if got.get("encoder", {}).get("repeats_refused"):
