@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "fixed_store.h"
+#include "folds.h"
 #include "loop_rate.h"
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
@@ -163,9 +164,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   if (mode == "default-contraction" || mode == "both") {
     regions::testing::default_contraction(registry);
   } else {
-    const auto reads = restricted ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole;
-    regions::register_composite(registry, reads);
-    regions::register_composite_views(registry, reads);
+    source::test::register_folds(registry, d.deviceClass(),
+                                 restricted ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
   }
   if (mode == "old-encode" || mode == "both")
     register_old_encode(registry);
