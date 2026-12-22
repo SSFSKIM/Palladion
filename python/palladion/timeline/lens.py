@@ -367,6 +367,10 @@ class Lens:
                 if version.result is not None:
                     yield version.result.node
 
+    def versions(self) -> list:
+        """Every version of every handle a Transform redraws."""
+        return [v for vs in self._versions.values() for v in vs]
+
     def bind_live_boxes(self):
         """Lower live roles after camera framing, inside the compile transaction.
 

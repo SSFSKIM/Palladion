@@ -778,7 +778,8 @@ class Scene:
         all plays and waits before the first hand-over.
         `at` (a `Fraction` of seconds) asks for the wire of the frame on screen then and
         nothing else, sooner (`timeline/oneframe.py`). What refuses or warns is left to the
-        whole wire, so ask for that one after it."""
+        whole wire, and what the script gives once (its random draws, a take of `bake.provide`,
+        the edits it is warned of) is spent: ask in a copy of the process (`runner/first.py`)."""
         with scene_scope(self):
             return self._to_wire(for_build=for_build, at=at)
 

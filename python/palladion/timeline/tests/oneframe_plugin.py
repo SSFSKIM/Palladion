@@ -86,8 +86,9 @@ def _to_wire(self, arm=None, *, for_build=False, at=None):
         try:
             if not _builder:
                 folder = tempfile.TemporaryDirectory()
-                atexit.register(folder.cleanup)
                 _builder.append(Builder(Path(folder.name).resolve()))
+                atexit.register(folder.cleanup)
+                atexit.register(lambda: _builder[0].runner.client and _builder[0].runner.client.stop())
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 row = compare(self, _builder[0], int(os.environ.get("ONE_FRAME_N", 4)), for_build)

@@ -391,6 +391,7 @@ class Runner:
     peer: Runner | None = None
     handed: int = 0  # how many of the client lines a run's report has taken (`take_lines`)
     provider: DaemonMeasure | None = None  # the default measure provider's, the one made over its client
+    first: object = None  # the process drawing `--at`'s frame, while it runs (`first_frame`)
     # The usage status of a manifest refused while the body's raise was being reported
     # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
     refused: int | None = None
@@ -686,51 +687,42 @@ class Runner:
         self._record("keys", dt, oc, {"frame": index})
         return r.RenderKeys(0).decode() if oc and oc.Ok() else ""
 
-    def first_frame(self, scene, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+    def first_frame(self, scene, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
                     cache: bool = True) -> None:
-        """The frame at `at` seconds, sooner than the scene's whole build gives it: the wire of that
-        frame alone (`Scene.to_wire(at=...)`), built and drawn. The whole build follows, and says
-        whether this was the frame (`frame_again`), and everything that is wrong with the scene;
-        so nothing here is shown but the picture, and any failure only leaves it to that build.
-        Reported as `first_frame`: its jobs, or why there is none."""
-        import warnings
+        """Starts on the frame at `at` seconds before the scene is built whole, in a copy of this
+        process (`runner/first.py`)."""
+        from .first import FirstFrame
 
-        from palladion.ir.diagnostics import given
-
-        said, jobs = len(given), self.report["jobs"]
-        first = self.report["first_frame"] = {"jobs": []}
-        self.report["jobs"] = first["jobs"]
-        t0 = time.perf_counter()
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                wire = scene.to_wire(for_build=True, at=at)
-            first["builder_seconds"] = round(time.perf_counter() - t0, 4)
-            if self.build(wire, package, show=False):
-                self.frame(package, out, preset, size, at, cache=cache)
-            else:
-                first["none"] = "the build refused its package"
-        except JobFailed as e:  # the daemon answered
-            first["none"] = str(e)
-        except (DaemonError, VerifyError):
-            raise
-        except Exception as e:  # noqa: BLE001 - the whole compile meets it again, or it is this one's alone
-            first["none"] = f"{type(e).__name__}: {e}"
-        finally:
-            self.report["jobs"] = jobs
-            del given[said:]
-            package.unlink(missing_ok=True)
+            self.connect()  # here, once: a daemon it starts is announced as without `--at`
+        except Exception as e:  # noqa: BLE001 - met again where the whole scene is built
+            self.report["first_frame"] = {"jobs": [], "none": f"{type(e).__name__}: {e}"}
+            return
+        clients = [r for r in (self, self.peer, _measuring) if r is not None]
+        self.first = FirstFrame(self, scene, at, clients,
+                                lambda package: self.frame(package, out, preset, size, at, cache=cache))
+
+    def first_over(self) -> dict:
+        """The first frame's part of the report, once its process is over."""
+        if self.first is not None:
+            self.report["first_frame"], self.first = self.first.result(), None
+        return self.report.get("first_frame", {"jobs": []})
 
     def frame_again(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
                     cache: bool = True) -> bool:
-        """The frame at `at` of the whole scene: nothing to do where `first_frame` drew the same
-        one, by its render key; else drawn in its place, the difference reported."""
-        first = self.report.get("first_frame", {})
-        drawn = next((j for j in first.get("jobs", ()) if j["job"] == "frame" and j["ok"]), None)
+        """The frame at `at` of the whole scene: the one `first_frame` drew, where its render key is
+        this one's; else drawn in its place, the difference reported."""
+        first, jobs = self.first_over(), self.report["jobs"]
+        drawn = next((j for j in first["jobs"] if j["job"] == "frame" and j["ok"]), None)
         if drawn is not None:
-            key = self.render_key(package, preset, size, drawn["frame"])
-            first["same"] = key == drawn["render_key"]
+            self.report["jobs"] = first["jobs"]
+            try:
+                first["same"] = self.render_key(package, preset, size, drawn["frame"]) == drawn["render_key"]
+            finally:
+                self.report["jobs"] = jobs
             if first["same"]:
+                jobs.append(drawn)
+                first["jobs"].remove(drawn)
                 return True
             print("palladion: the first picture was not this frame's; drawing it again (please report the scene)",
                   file=sys.stderr)
@@ -1302,8 +1294,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect))
             if flags.at is not None and scene is not core:
-                runner.first_frame(scene, out / f".{stem}.frame.pldn", out / f"{stem}.frame.png", flags.preset, size,
-                                   flags.at, cache=cache)
+                runner.first_frame(scene, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
@@ -1366,6 +1357,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         print(f"palladion: the daemon's reply does not verify: {e}", file=sys.stderr)
         status = EXIT_DAEMON
     finally:
+        runner.first_over()  # its picture stands beside an error elsewhere in the scene
         if provide:
             set_measure_provider(None)
         if early is not None:

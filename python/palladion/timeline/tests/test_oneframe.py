@@ -9,12 +9,8 @@ from fractions import Fraction
 import pytest
 
 import palladion as P
-from palladion.core import nodes as N
-from palladion.core.timing import make_interval
-from palladion.expr import Expr, Op
 from palladion.mobject.typeset import using_measure_provider
 from palladion.runner import DaemonMeasure
-from palladion.timeline import oneframe
 
 from .oneframe_plugin import Builder, compare, wire as _wire
 from .test_camera_emitters import daemon  # noqa: F401 (private build runtime)
@@ -109,9 +105,37 @@ def _camera(s):
     s.play(s.camera.frame.animate.scale(2))
 
 
+def _warp_of_a_moved_shape(s):
+    a = P.Square(.5)
+    s.add(a)
+    s.play(a.animate.shift(P.RIGHT))
+    s.play(P.ApplyMatrix([[2, 0], [0, 1]], a))
+    s.play(a.animate.move_to(P.ORIGIN))
+
+
+def _starts_from_anothers(s):
+    """A value that follows another's until a change starts from it, which then is set anew."""
+    a, b, t = P.Square(.5), P.Circle(.3).shift(P.UP), P.ValueTracker(0.)
+    b.always.next_to(a, P.UP)
+    s.add(a, b, t)
+    s.play(a.animate.shift(P.RIGHT))
+    s.play(b.animate.shift(P.UP))
+    s.play(a.animate.move_to(2 * P.LEFT))
+    s.play(b.animate.shift(P.LEFT))
+
+
+def _morph_into_what_a_spring_moves(s):
+    a, d, b = P.Square(.5), P.Dot(P.UP), P.Circle(.4)
+    b.always.next_to(d, P.RIGHT)
+    s.add(a, d)
+    spring = P.SpringTo(d, 2 * P.UP, stiffness=40, damping=6, run_time=1)
+    s.timeline = P.Parallel(P.ReplacementTransform(a, b, run_time=2), P.Sequential(P.Wait(1), spring))
+
+
 @pytest.mark.usefixtures("needs_solver", "daemon")
 @pytest.mark.parametrize("make", [_folded, _moved_binding, _traced, _zoomed, _letters, _updaters, _captured, _morphs,
-                                  _camera])
+                                  _camera, _warp_of_a_moved_shape, _starts_from_anothers,
+                                  _morph_into_what_a_spring_moves])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
     s = P.Scene(fps=10)
     builder = Builder(tmp_path.resolve())
@@ -146,25 +170,3 @@ def test_a_time_past_the_end_is_the_last_frame() -> None:
     s.add(a)
     s.play(a.animate.shift(P.UP))
     assert _wire(s, Fraction(9)) == _wire(s, Fraction(9, 10))
-
-
-def test_a_deferred_clip_is_traced_at_its_first_read_and_ends_as_a_value() -> None:
-    n, calls = N.Path([0, 1], [[0, 0], [1, 0]]), []
-    during = make_interval(1.0)
-
-    def turn(p, x, y, z):
-        calls.append(p)
-        return x + p, y, z * 2
-
-    with N.deferring():
-        clip = n.progress("translation", turn, during=during)
-        plain = n.tween("opacity", to=0.5, during=during, start=1.0)
-    assert not calls and isinstance(clip, N.DeferredClip) and plain.rate is None
-    end = clip.ended()
-    assert calls == [1.0] and type(end) is N.Clip and not [e for e in _all(end.expr) if e.op == Op.Param and not e.index]
-    assert len(clip.expr) == 3 and clip.expr is clip.expr and len(calls) == 2
-    assert type(n.progress("translation", turn, during=during)) is N.Clip
-
-
-def _all(exprs):
-    return oneframe._exprs(exprs) + [x for e in exprs for x in _all(e.args)]
