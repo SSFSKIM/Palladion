@@ -6,10 +6,9 @@
 
 #include <sstream>
 
-#include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/oracle.h"
-#include "palladion/scene/frame_program.h"
 #include "stroke_lists.h"
+#include "video_frames.h"
 
 namespace {
 using namespace palladion;
@@ -18,27 +17,14 @@ using namespace quiet;
 namespace t0 = render::tier0;
 constexpr int kWidth = 1920, kHeight = 1080;
 
-// (i-1, i), i the median and the 90th percentile (nearest rank) of the
-// frames that differ from the one before, by segments x tiles after the
-// opaque cut; counted at c92665a63. illustration has only the median.
-struct Pair {
-  const char* scene;
-  int frame;
-  const char* rank;
-};
-constexpr Pair kPairs[] = {
-    {"linearity_native", 1203, "median"}, {"linearity_native", 2163, "p90"},   {"recap_native", 604, "median"},
-    {"recap_native", 899, "p90"},         {"projectile_native", 1474, "median"}, {"projectile_native", 2628, "p90"},
-    {"illustration", 173, "median"}};
+using testing::kPairs;
+using testing::Pair;
 
 void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, std::ostream& out) {
-  ir::Diagnostics diag;
-  const auto opened = scene::OpenedScene::open_file(dir + "/" + pair.scene + ".pldn", diag);
-  require(opened != nullptr, "cannot open the package");
-  scene::Worker worker(opened);
-  const CpuResources resources = [&](const ir::Hash& h) { return opened->evaluator().resource(h).value(); };
-  const auto before = worker.describe(pair.frame - 1, 1, diag), now = worker.describe(pair.frame, 1, diag);
-  require(before && now && !diag.has_errors() && now->overlay.size() == 1, "cannot describe the frames");
+  testing::Video video(dir, pair.scene);
+  const CpuResources resources = video.resources();
+  const auto before = video.frame(pair.frame - 1), now = video.frame(pair.frame);
+  require(now->overlay.size() == 1, "not one step");
 
   const bool timed = laps > 0;
   t0::ThreadPool pool(guarded ? int(std::thread::hardware_concurrency()) : 4);

@@ -4,6 +4,8 @@
 // ctest.
 //
 //   PLD_N5_PDL     capture files, by ':'; none: the made frames alone
+//   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
+//                  video_frames.h at 1080p and 4K, and three at eight steps
 //   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
 //   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
 #include <chrono>
@@ -16,6 +18,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
+#include "video_frames.h"
 
 namespace palladion::render::coverage2d::test {
 namespace {
@@ -95,6 +98,25 @@ void each_capture(F&& f) {
   });
 }
 
+template <class F>
+void each_video_frame(F&& f) {
+  const char* packages = std::getenv("PLD_N5_VIDEOS");
+  if (!packages || !*packages) return;
+  for (const auto& p : testing::kPairs) {
+    testing::Video video(packages, p.scene);
+    const std::string name = std::string(p.scene) + " frame " + std::to_string(p.frame);
+    for (const Size size : {Size{1920, 1080}, Size{3840, 2160}})
+      f(Input{name + " x" + std::to_string(size.height), video.frame(p.frame), 1, size, video.resources()});
+    if (std::string_view(p.rank) == "median")
+      f(Input{name + " in 8 steps", video.frame(p.frame, 8), 8, {1920, 1080}, video.resources()});
+  }
+}
+template <class F>
+void each_real(F&& f) {
+  each_capture(f);
+  each_video_frame(f);
+}
+
 struct Differences {
   uint64_t frames = 0, colour = 0, points = 0, ids = 0;
   std::string first;
@@ -156,7 +178,7 @@ void say(const char* arm, const Differences& d, double seconds) {
   std::fflush(stdout);
 }
 
-Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, bool captures) {
+Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, bool real) {
   Bench bench(device, arm);
   Differences d;
   const auto start = std::chrono::steady_clock::now();
@@ -164,7 +186,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
     bench.frame(in, [&](const NodeFrame& f, const Pixels& got) { compare(in.name, got, finished(f), d); });
   };
   for (const Input& in : made()) one(in);
-  if (captures) each_capture(one);
+  if (real) each_real(one);
   say(name, d, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   return d;
 }
@@ -222,13 +244,15 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
     const auto first = graph::instantiate(f.ic);
     ASSERT_TRUE(first.instance) << first.error;
     std::string why;
-    run(f, *first.instance, why);
+    std::shared_ptr<gpu::Frame> held;
+    run(f, *first.instance, why, &held);
     ASSERT_TRUE(why.empty()) << why;
     graph::UnitOutcome out(first.instance->units[0].graph.segments.size());
     out.at(0).verdict.retry = true;
     const auto again = graph::retry(*first.instance, std::span(&out, 1), f.ic);
     ASSERT_TRUE(again.instance) << again.error;
-    const Pixels got = run(f, *again.instance, why);
+    const Pixels got = run(f, *again.instance, why, &held);
+    held->release();
     ASSERT_TRUE(why.empty()) << why;
     compare(in.name, got, finished(f), diff);
   }
@@ -277,7 +301,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassesWerePriced) {
     });
   };
   for (const Input& in : made()) one(in);
-  each_capture(one);
+  each_real(one);
   std::printf("{\"arm\": \"found\", \"tiles\": %llu, \"most_entries\": %llu, \"deepest\": %u, \"most_batch_entries\": %llu, "
               "\"deepest_batches\": %llu}\n",
               (unsigned long long)tiles, (unsigned long long)most_edged.entries, most_edged.worst.entries,

@@ -32,7 +32,8 @@ using overlay2d::test::Fixture;
 using overlay2d::test::fixtures;
 using overlay2d::test::PathStore;
 
-inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {}) {
+// `group`: which of the two a preset resolves to, N5's or today's.
+inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {}, const char* group = kGroup) {
   graph::Registry r;
   graph::register_today_kinds(r);
   graph::register_engine_forms(r);
@@ -46,7 +47,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   register_coverage2d(r, o);
   std::string error;
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    if (!r.prefer(kKind, c, {kGroup}, &error)) throw std::logic_error(error);
+    if (!r.prefer(kKind, c, {group}, &error)) throw std::logic_error(error);
   return r.freeze();
 }
 
@@ -56,7 +57,7 @@ struct Member final : graph::Chooser {
   uint32_t asked = 0;
   explicit Member(std::string m) : id(std::move(m)) {}
   uint32_t choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
-    if (kind != kKind) return 0;
+    if (kind != kKind || members.size() < 2) return 0;
     ++asked;
     for (uint32_t i = 0; i < members.size(); ++i)
       if (members[i] == id) return i;
@@ -98,11 +99,12 @@ struct NodeFrame {
   std::unique_ptr<graph::LocalResolver> resolver;
   graph::InstanceContext ic;
   std::string error;
+  bool ids;
 
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
-            graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool ids = true)
-      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)) {
+            graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true)
+      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);
@@ -124,7 +126,8 @@ struct NodeFrame {
     if (!preset) return;
     data = FrameData::make(d);
     regions::Producers producers;
-    producers.coverage = data;
+    if (preset->group(kKind) == kGroup) producers.coverage = data;
+    else producers.overlay = overlay2d::FrameData::make(*d);
     context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
     auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids});
     if (!built.graph) {
@@ -161,6 +164,9 @@ struct Pixels {
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint32_t passes = 0;        // of the node, all steps
+  // Of a frame recorded with the graph's timing on: each bracket's passes,
+  // by the first one's label, and its GPU time.
+  std::vector<std::pair<std::string, uint64_t>> times;
   bool operator==(const Pixels& o) const { return y5 == o.y5 && ids == o.ids; }
 };
 
@@ -177,15 +183,29 @@ struct Recorded {
   std::shared_ptr<gpu::Recording> recording;
   std::string error;
 };
-inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u) {
+// `on`: the frame a retry's unit continues; without one it is admitted.
+inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u, std::shared_ptr<gpu::Frame> on = {}) {
   Recorded r;
   const graph::Unit& unit = in.units[u];
-  auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
-  if (!a.frame) {
-    r.error = "not admitted: " + a.what;
+  if (unit.continues.has_value() != bool(on)) {
+    r.error = on ? "a frame for a unit that continues none" : "no frame for a unit that continues one";
     return r;
   }
-  r.frame = a.frame;
+  if (on) {
+    r.frame = std::move(on);
+    if (const auto more = graph::growth(unit, *r.frame))
+      if (r.frame->grow(gpu::kWholeFrame, more, nullptr) != gpu::Grow::Granted) {
+        r.error = "not grown";
+        return r;
+      }
+  } else {
+    auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
+    if (!a.frame) {
+      r.error = "not admitted: " + a.what;
+      return r;
+    }
+    r.frame = a.frame;
+  }
   if (!graph::prepare(in, u, *a.frame, f.ic, &r.error)) return r;
   r.recording = f.device.record(a.frame, unit.graph, unit.bindings, unit.labels);
   if (r.recording->state() != gpu::RecordingState::Recording) r.error = "refused: " + r.recording->refusal();
@@ -193,18 +213,21 @@ inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u)
   return r;
 }
 
-// Runs an instance to the end and gives what the node wrote.
-inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error) {
-  Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, 0};
+// Runs an instance to the end and gives what the node wrote. With `keep`,
+// it records on that frame if there is one, and leaves the frame there for
+// a retry instead of releasing it.
+inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, std::shared_ptr<gpu::Frame>* keep = nullptr) {
+  Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, 0, {}};
   if (in.units.size() != 1) {
     error = "expected one unit, not " + std::to_string(in.units.size());
     return p;
   }
   const graph::Unit& u = in.units[0];
   p.passes = uint32_t(node_passes(u).size());
-  Recorded r = record_unit(f, in, 0);
+  Recorded r = record_unit(f, in, 0, keep ? std::move(*keep) : nullptr);
   const auto release = [&] {
-    if (r.frame) r.frame->release();
+    if (keep) *keep = r.frame;
+    else if (r.frame) r.frame->release();
   };
   if (!r.error.empty()) {
     error = r.error;
@@ -240,9 +263,20 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error) {
   try {
     const gpu::Completion done = f.device.wait(last);
     if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
-    else if (captured != 3) error = "not captured";
+    else if (captured != (f.ids ? 3 : 1)) error = "not captured";
   } catch (const std::exception& e) {
     error = std::string("not completed: ") + e.what();
+  }
+  for (uint32_t q = 0, open = UINT32_MAX; error.empty() && q < u.passes.size(); ++q) {
+    if (u.passes[q].kind != graph::PassSite::Kind::Timestamp) continue;
+    if (open == UINT32_MAX) {
+      open = q;
+      continue;
+    }
+    const auto a = r.recording->timestamp(open), b = r.recording->timestamp(q);
+    if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet)
+      p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    open = UINT32_MAX;
   }
   release();
   return p;
@@ -263,7 +297,7 @@ inline Pixels run(NodeFrame& f, std::string& error) {
 // The same pixels from P, which finishes every step without a GPU. An
 // absent step is zero, and so are the ids of an absent first one.
 inline Pixels finished(const NodeFrame& f) {
-  Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, 0};
+  Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, 0, {}};
   const uint64_t plane = uint64_t(p.width) * p.height;
   p.y5.assign(plane * 4 * p.steps, 0);
   p.ids.assign(plane, 0);

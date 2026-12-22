@@ -88,7 +88,12 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     return p;
   };
   if (o.one_pass) {
-    f.passes.push_back(pass("coverage2d.all"));
+    PassTemplate p = pass("coverage2d.all");
+    Cost c;  // what the class asks of any dispatch; nothing cuts the arm
+    c.fixed = Cost::Fs::fs(1'000'000'000'000);
+    c.dispatches = 3;
+    p.cost = c;
+    f.passes.push_back(std::move(p));
     return f;
   }
   const CostRow* costs = row(o, pc.device_class);
