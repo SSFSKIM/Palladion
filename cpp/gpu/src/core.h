@@ -5,6 +5,7 @@
 #pragma once
 
 #include "derive.h"
+#include "palladion/gpu/export.h"
 #include "watchdog.h"
 
 #include <atomic>
@@ -823,6 +824,7 @@ struct PassOpen {
     // Copy: from `src` at srcOffset to `dst` at dstOffset, `size` bytes (texture copies: level `level`, rows of
     // `bytesPerRow`). Fill: `size` bytes of `dst` at dstOffset, of the 32-bit `value`.
     SlotView src, dst;
+    std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
 };
@@ -925,6 +927,10 @@ public:
     // of a submission that does not hold it initialises, or memory under one). Deciding and freeing are one
     // step of the backend's, so no submission can come to name it in between.
     virtual Serial free(const Allocation&) = 0;
+    // Surfaces for another API (export.h): whether MemKind::Surface buffers are made exportable, and one's memory as a
+    // new file descriptor (fd -1: refused by the driver, or no such memory).
+    virtual ExportFacts exportFacts() const { return {}; }
+    virtual ExportedPlane exportMemory(const Allocation&) { return {}; }
     // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
     // that releases at once; Metal: a removal parked in the residency set, when it is released), by releasedHere. A
     // backend that does not move it (countsReleases false) has the core count a free answered 0 as released.
@@ -1171,8 +1177,12 @@ public:
 
 // The device's core, for its backend and for tests.
 Core& coreOf(Device&);
-// The device's backend, for the battery's hooks.
+// The device's backend, for the battery's hooks and export.cpp.
 BackendImpl& backendOf(Device&);
+// A surface's plane from its device's backend (export.h, exportFd).
+ExportedPlane exportPlane(Surface&, size_t plane);
+// The answer that nothing will ever serve (Refusal::never), for a refusal made before the core is asked.
+Refusal neverRefusal();
 // Testing: `a` freed as the reclaim step frees a retired allocation (the backend asked, and the release counted by the
 // core for a backend that does not count its own), with no lock of the layer's held. The serial the backend answered
 // (0: freed), and `a` replaced by what the core keeps to ask again (none once freed). For an allocation the test made
