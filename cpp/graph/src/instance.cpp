@@ -462,6 +462,112 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   u.passes = std::move(sites);
 }
 
+// ---- Pricing a pass (exec.h, Cost and CutAxis): what Build::cut and finest_dispatches share ------------------------
+
+/// Whether a pass template has a dispatch or a draw to price: neither a Copy nor a Fill.
+bool has_dispatch(const PassTemplate& pt) { return pt.kind != gpu::PassKind::Copy && pt.kind != gpu::PassKind::Fill; }
+
+/// Whether a Native pass template is a render encoder (gpu::nativeIsRender's rule, on its declared stages).
+bool native_render(const PassTemplate& pt) {
+  for (const UseTemplate& u : pt.uses)
+    if (u.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
+                    gpu::kStageTile))
+      return true;
+  return false;
+}
+
+/// Pass template `t`'s axis and extent, and its estimate's terms from the work's counts, into `c` (a fresh PassCut); or
+/// what cannot be resolved. Of a Copy or a Fill, nothing.
+std::string resolve_cut(const Fragment& f, std::size_t t, std::span<const Count> counts, std::uint32_t width,
+                        std::uint32_t height, bool by_rows, PassCut& c) {
+  const PassTemplate& pt = f.passes[t];
+  if (!has_dispatch(pt)) return {};
+  const auto count = [&](const std::string& name) -> const Count* {
+    for (const Count& x : counts)
+      if (x.name == name) return &x;
+    return nullptr;
+  };
+  if (by_rows) {
+    c.axis = PassCut::Axis::Rows;
+    c.extent = height;
+  } else if (pt.cut) {
+    const Count* e = count(pt.cut->extent);
+    if (!e) return "its cut axis's extent '" + pt.cut->extent + "' is no count its sizes give";
+    c.axis = PassCut::Axis::Own;
+    c.extent = e->total;
+  }
+  if (!pt.cost) return {};
+  c.estimated = true;
+  c.fixed = pt.cost->fixed;
+  c.dispatches = pt.cost->dispatches;
+  c.unit = c.axis == PassCut::Axis::None ? Cost::Fs{} : pt.cost->unit;
+  Count texels{std::string(kTexels), std::uint64_t(width) * height, std::nullopt};
+  if (c.axis == PassCut::Axis::Rows) texels.worst = width;
+  // A count's term: per unit of the axis, the worst unit where it is counted, else the average with a margin; with no
+  // axis the one unit is the whole.
+  const auto term = [&](const std::string& name, Cost::Fs price) -> std::optional<PassCut::Term> {
+    const Count* n = name == kTexels ? &texels : count(name);
+    if (!n) return std::nullopt;
+    std::uint64_t per_unit = n->total;
+    if (c.axis != PassCut::Axis::None)
+      per_unit = n->worst ? *n->worst
+                          : std::uint64_t(std::min<unsigned __int128>(
+                                ((unsigned __int128)(n->total) * kCostMargin + std::max<std::uint64_t>(c.extent, 1) - 1) /
+                                    std::max<std::uint64_t>(c.extent, 1),
+                                std::numeric_limits<std::uint64_t>::max()));
+    return PassCut::Term{price, n->total, per_unit, n->per_dispatch};
+  };
+  for (const auto& [name, price] : pt.cost->counts) {
+    const std::optional<PassCut::Term> x = term(name, price);
+    if (!x) return "its estimate names work count '" + name + "', which its sizes do not give";
+    c.terms.push_back(*x);
+  }
+  // A Calibrated Cost's swept ranges by term index (the lowering checked every name: check_swept), its run range, and its
+  // provisional figure resolved against the same counts.
+  if (!pt.cost->swept.empty()) {
+    c.swept.assign(2 + c.terms.size(), {});
+    for (const Cost::Range& r : pt.cost->swept) {
+      std::size_t k = r.term == "fixed" ? 0 : r.term == "unit" ? 1 : c.swept.size();
+      for (std::size_t i = 0; k == c.swept.size() && i < pt.cost->counts.size(); ++i)
+        if (pt.cost->counts[i].name == r.term) k = 2 + i;
+      if (k == c.swept.size()) return "its swept range names term '" + r.term + "', which its estimate does not have";
+      c.swept[k] = {true, r.min, r.max};
+    }
+  }
+  c.swept_run = pt.cost->swept_run;
+  if (pt.cost->provisional) {
+    PassCut::Provisional pv;
+    pv.fixed = pt.cost->provisional->fixed;
+    pv.unit = c.axis == PassCut::Axis::None ? Cost::Fs{} : pt.cost->provisional->unit;
+    for (const auto& [name, price] : pt.cost->provisional->counts) {
+      const std::optional<PassCut::Term> x = term(name, price);
+      if (!x) return "its provisional figure names work count '" + name + "', which its sizes do not give";
+      pv.terms.push_back(*x);
+    }
+    c.provisional = std::move(pv);
+  }
+  return {};
+}
+
+/// The step chunks of a resolved pass come in, in units of its axis: a regional work's is its row quantum
+/// (Fragment::row_quantum), and a quantum above the bound is one over-bound chunk.
+std::uint64_t finest_step(const Fragment& f, const PassTemplate& pt, const PassCut& c) {
+  return c.axis == PassCut::Axis::Own    ? pt.cut->finest
+         : c.axis == PassCut::Axis::Rows ? std::max<std::uint32_t>(f.row_quantum, 1)
+                                         : 1;
+}
+
+FinestDispatch finest_dispatch(const Fragment& f, std::size_t t, const PassCut& c) {
+  const PassTemplate& pt = f.passes[t];
+  FinestDispatch x;
+  if (!has_dispatch(pt)) return x;
+  x.compute = pt.kind == gpu::PassKind::Compute || (pt.kind == gpu::PassKind::Native && !native_render(pt));
+  x.estimated = c.estimated;
+  x.units = c.axis == PassCut::Axis::None ? 1 : std::min(finest_step(f, pt, c), c.extent);
+  if (x.units && x.estimated) x.ps = c.single(x.units);
+  return x;
+}
+
 class Build {
  public:
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
@@ -690,129 +796,54 @@ class Build {
     for (const Count& c : w.sizes.counts)
       if (c.name == kTexels)
         return refuse(Refusal::Kind::Defect, w.node, where + ": its sizes count '" + c.name + "', which is the lowering's own");
-    const auto count = [&](const std::string& name) -> const Count* {
-      for (const Count& c : w.sizes.counts)
-        if (c.name == name) return &c;
-      return nullptr;
-    };
     w.cuts.assign(f.passes.size(), {});
     for (std::size_t t = 0; t < f.passes.size(); ++t) {
       const PassTemplate& pt = f.passes[t];
+      if (!has_dispatch(pt)) continue;
       PassCut& c = w.cuts[t];
-      if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;  // no dispatch
       const std::string pass = where + ", pass " + std::to_string(t) + " '" + pt.name + "'";
-      if (by_rows(w)) {
-        c.axis = PassCut::Axis::Rows;
-        c.extent = w.height;
-      } else if (pt.cut) {
-        const Count* e = count(pt.cut->extent);
-        if (!e)
-          return refuse(Refusal::Kind::Defect, w.node,
-                        pass + ": its cut axis's extent '" + pt.cut->extent + "' is no count its sizes give");
-        c.axis = PassCut::Axis::Own;
-        c.extent = e->total;
-      }
-      if (pt.cost) {
-        c.estimated = true;
-        c.fixed = pt.cost->fixed;
-        c.dispatches = pt.cost->dispatches;
-        c.unit = c.axis == PassCut::Axis::None ? Cost::Fs{} : pt.cost->unit;
-        Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
-        if (c.axis == PassCut::Axis::Rows) texels.worst = w.width;
-        // A count's term: per unit of the axis, the worst unit where it is counted, else the average with a margin;
-        // with no axis the one unit is the whole.
-        const auto term = [&](const std::string& name, Cost::Fs price) -> std::optional<PassCut::Term> {
-          const Count* n = name == kTexels ? &texels : count(name);
-          if (!n) return std::nullopt;
-          std::uint64_t per_unit = n->total;
-          if (c.axis != PassCut::Axis::None)
-            per_unit = n->worst ? *n->worst
-                                : std::uint64_t(std::min<unsigned __int128>(
-                                      ((unsigned __int128)(n->total) * kCostMargin + std::max<std::uint64_t>(c.extent, 1) - 1) /
-                                          std::max<std::uint64_t>(c.extent, 1),
-                                      std::numeric_limits<std::uint64_t>::max()));
-          return PassCut::Term{price, n->total, per_unit, n->per_dispatch};
-        };
-        for (const auto& [name, price] : pt.cost->counts) {
-          const std::optional<PassCut::Term> x = term(name, price);
-          if (!x)
-            return refuse(Refusal::Kind::Defect, w.node,
-                          pass + ": its estimate names work count '" + name + "', which its sizes do not give");
-          c.terms.push_back(*x);
-        }
-        // A Calibrated Cost's swept ranges by term index (the lowering checked every name: check_swept), its run range,
-        // and its provisional figure resolved against the same counts.
-        if (!pt.cost->swept.empty()) {
-          c.swept.assign(2 + c.terms.size(), {});
-          for (const Cost::Range& r : pt.cost->swept) {
-            std::size_t k = r.term == "fixed" ? 0 : r.term == "unit" ? 1 : c.swept.size();
-            for (std::size_t i = 0; k == c.swept.size() && i < pt.cost->counts.size(); ++i)
-              if (pt.cost->counts[i].name == r.term) k = 2 + i;
-            if (k == c.swept.size())
-              return refuse(Refusal::Kind::Defect, w.node, pass + ": its swept range names term '" + r.term + "', which its estimate does not have");
-            c.swept[k] = {true, r.min, r.max};
-          }
-        }
-        c.swept_run = pt.cost->swept_run;
-        if (pt.cost->provisional) {
-          PassCut::Provisional pv;
-          pv.fixed = pt.cost->provisional->fixed;
-          pv.unit = c.axis == PassCut::Axis::None ? Cost::Fs{} : pt.cost->provisional->unit;
-          for (const auto& [name, price] : pt.cost->provisional->counts) {
-            const std::optional<PassCut::Term> x = term(name, price);
-            if (!x)
-              return refuse(Refusal::Kind::Defect, w.node,
-                            pass + ": its provisional figure names work count '" + name + "', which its sizes do not give");
-            pv.terms.push_back(*x);
-          }
-          c.provisional = std::move(pv);
-        }
-      }
+      if (std::string e = resolve_cut(f, t, w.sizes.counts, w.width, w.height, by_rows(w), c); !e.empty())
+        return refuse(Refusal::Kind::Defect, w.node, pass + ": " + e);
+      const FinestDispatch finest = finest_dispatch(f, t, c);
       // The most units one chunk may hold: the extent with no bound or no estimate; else the largest multiple of the
       // finest chunk (or the extent) whose worst single dispatch (PassCut::single) stays within the bound, found by
       // halving (the estimate grows with the units).
       const std::uint64_t extent = c.axis == PassCut::Axis::None ? 1 : c.extent;
       c.most = std::max<std::uint64_t>(extent, 1);
-      if (c.axis == PassCut::Axis::Own && extent == 0) continue;  // no chunk: nothing dispatched, nothing to bound
-      const bool compute = pt.kind == gpu::PassKind::Compute ||
-                           (pt.kind == gpu::PassKind::Native && !native_render(pt));
+      if (!finest.units) continue;  // no chunk: nothing dispatched, nothing to bound
       if (!bound_ps_) continue;
       if (!c.estimated) {
-        I_.reports.push_back(pass + ": " + (compute ? "a compute dispatch" : "a render pass") +
+        I_.reports.push_back(pass + ": " + (finest.compute ? "a compute dispatch" : "a render pass") +
                              " with no estimate, against dispatch_ns " + std::to_string(bound_ps_ / 1000));
         continue;
       }
-      // A regional work's finest chunk is its row quantum (Fragment::row_quantum): rows per dispatch come in multiples
-      // of it, at least one, and a quantum above the bound is one over-bound chunk.
-      const std::uint64_t step = c.axis == PassCut::Axis::Own    ? pt.cut->finest
-                                 : c.axis == PassCut::Axis::Rows ? std::max<std::uint32_t>(f.row_quantum, 1)
-                                                                 : 1;
+      const std::uint64_t step = finest_step(f, pt, c);
       const std::uint64_t steps = c.axis == PassCut::Axis::None ? 1 : (extent + step - 1) / step;
       const auto units = [&](std::uint64_t k) { return std::min<std::uint64_t>(k * step, extent); };
-      if (c.single(units(1)) > bound_ps_) {
+      if (finest.ps > bound_ps_) {
         c.over = true;
-        c.most = std::max<std::uint64_t>(units(1), 1);
-        const std::string what = pass + ": estimated at " + std::to_string(c.single(units(1)) / 1000) + " ns at its finest " +
+        c.most = finest.units;
+        const std::string what = pass + ": estimated at " + std::to_string(finest.ps / 1000) + " ns at its finest " +
                                  (c.axis == PassCut::Axis::None ? std::string("(it has no cut axis)")
-                                                                : "chunk of " + std::to_string(units(1)) +
+                                                                : "chunk of " + std::to_string(finest.units) +
                                                                       (c.axis == PassCut::Axis::Rows ? " rows" : " units")) +
                                  ", above dispatch_ns " + std::to_string(bound_ps_ / 1000);
         // Above the hard ceiling no dispatch of the class may run: refused. Below it, one over-bound chunk per finest
         // unit, counted where emitted (Instance::over_bound_chunks).
         const std::uint64_t ceiling_ps =
             std::min<std::uint64_t>(hard_dispatch_ns(cls_), std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
-        if (compute && ceiling_ps && c.single(units(1)) > ceiling_ps) {
+        if (finest.compute && ceiling_ps && finest.ps > ceiling_ps) {
           if (!refusal_)
-            refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.single(units(1)), ceiling_ps};
+            refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), finest.ps, ceiling_ps};
           return what + ", and above " + gpu::className(cls_) + "'s hard ceiling of " +
                  std::to_string(ceiling_ps / 1000) +
                  " ns (hard_dispatch_ns), which no dispatch there may pass: give the kind a finer cut axis (CutAxis)";
         }
         I_.reports.push_back("over-bound chunk: kind '" + ctx_.plan->nodes[w.node].shape.kind + "', node " +
                              std::to_string(w.node) + ", implementation '" + w.implementation + "', pass " +
-                             std::to_string(t) + " '" + pt.name + "': " + std::to_string(units(1)) +
+                             std::to_string(t) + " '" + pt.name + "': " + std::to_string(finest.units) +
                              (c.axis == PassCut::Axis::Rows ? " rows" : " units") + " a chunk, estimated at " +
-                             std::to_string(c.single(units(1)) / 1000) + " ns, above dispatch_ns " +
+                             std::to_string(finest.ps / 1000) + " ns, above dispatch_ns " +
                              std::to_string(bound_ps_ / 1000));
         continue;
       }
@@ -831,15 +862,6 @@ class Build {
   /// member of its group is chosen; the type decides, not the group's declarations).
   bool by_rows(const Work& w) const {
     return w.exec->regional && ctx_.plan->nodes[w.node].shape.type.structure != Structure::Records;
-  }
-
-  /// Whether a Native pass template is a render encoder (gpu::nativeIsRender's rule, on its declared stages).
-  static bool native_render(const PassTemplate& pt) {
-    for (const UseTemplate& u : pt.uses)
-      if (u.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
-                      gpu::kStageTile))
-        return true;
-    return false;
   }
 
   /// The most rows one dispatch of a regional work may compute (the time rule): the fewest over its passes.
@@ -3455,6 +3477,20 @@ std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<s
   for (const Term& x : terms) {
     const U n = std::min<U>(U(x.total), sat(U(x.per_unit) * units));
     out.push_back(sat(x.per_dispatch ? n * U(d) : n));
+  }
+  return out;
+}
+
+FinestDispatches finest_dispatches(const Fragment& f, std::span<const Count> counts, std::uint32_t width,
+                                   std::uint32_t height, bool by_rows) {
+  FinestDispatches out;
+  for (const Count& c : counts)
+    if (c.name == kTexels) return {{}, "the counts name '" + c.name + "', which is the lowering's own"};
+  for (std::size_t t = 0; t < f.passes.size(); ++t) {
+    PassCut c;
+    if (std::string e = resolve_cut(f, t, counts, width, height, by_rows, c); !e.empty())
+      return {{}, "pass " + std::to_string(t) + " '" + f.passes[t].name + "': " + e};
+    out.passes.push_back(finest_dispatch(f, t, c));
   }
   return out;
 }

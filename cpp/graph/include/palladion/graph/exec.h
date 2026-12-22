@@ -511,6 +511,29 @@ struct Sizes {
   bool operator==(const Sizes&) const = default;
 };
 
+/// The worst single dispatch of one pass template at the finest chunk its axis allows (the whole pass with no axis, a row
+/// quantum of a regional work): what the lowering compares with dispatch_ns and with the hard ceiling (hard_dispatch_ns).
+struct FinestDispatch {
+  std::uint64_t units = 0;  // the units of that chunk; 0: nothing is dispatched (a Copy or a Fill, or an extent of 0)
+  std::uint64_t ps = 0;     // its estimate, in picoseconds (Cost); 0 where not `estimated`
+  bool estimated = false;   // the template declares a Cost
+  bool compute = false;     // a compute dispatch, which the hard ceiling holds; a render pass is only reported
+  bool operator==(const FinestDispatch&) const = default;
+};
+struct FinestDispatches {
+  std::vector<FinestDispatch> passes;  // per pass template
+  /// What could not be priced ("" when all was): a count named by a pass's estimate or axis that `counts` does not give.
+  std::string error;
+};
+/// Prices every pass of `fragment` at its finest chunk, over a raster of `width` by `height`, for the work counts
+/// `counts`, with the lowering's own arithmetic: the lowering cuts a sized work by this same code, so for the counts its
+/// `sizes` give the two agree to the picosecond. `by_rows`: the work is cut by rows (its implementation is regional and
+/// its node writes no Records). For a promise made before `sizes` runs, give an upper bound of each count, with
+/// Count::worst where the pass has an axis: without it a unit is priced at the average with a margin (Cost), which falls
+/// as a promised extent grows.
+FinestDispatches finest_dispatches(const Fragment& fragment, std::span<const Count> counts, std::uint32_t width,
+                                   std::uint32_t height, bool by_rows);
+
 /// How many parts the lowering cuts a byte component of `bytes` into under `slot_bytes_limit` (0: no limit): parts of
 /// whole records, each at most the limit (at least one record). An implementation that writes such a component per
 /// repetition sets its axis's count to this, and a use declared per repetition then names part r alone, whole.
