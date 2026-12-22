@@ -8,6 +8,7 @@ from palladion.client import Client, Roots
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.typeset import TypesetRequest
 from palladion.runner.measure import DaemonMeasure
+from palladion.runner import measured
 from palladion.runner.measured import Measured
 
 from .test_runner import needs_daemon, runtime  # noqa: F401 (fixture)
@@ -70,6 +71,13 @@ def test_an_edited_text_alone_is_asked_for(tmp_path, client):
 def test_another_build_of_the_daemon_is_asked_again(tmp_path, client):
     a_run(tmp_path, client, requests())
     assert len(a_run(tmp_path, client, requests(), build="another")[1]) == 8
+
+
+@needs_daemon
+def test_changed_code_between_the_reply_and_the_answer_is_asked_again(tmp_path, client, monkeypatch):
+    a_run(tmp_path, client, requests())
+    monkeypatch.setattr(measured, "_code", lambda: b"another")
+    assert len(a_run(tmp_path, client, requests())[1]) == 8
 
 
 @needs_daemon

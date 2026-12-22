@@ -13,7 +13,6 @@ gate's way to know which one they ran).
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -41,9 +40,13 @@ class WireWriterUnavailable(RuntimeError):
     """$PALLADION_WIRE_WRITER asks for the compiled writer, and this tree has none that fits."""
 
 
-@functools.cache  # the spare process has it before its run (`runner.preload`)
+_modules: dict = {}  # directory -> the module: the spare process has it before its run (`runner.preload`)
+
+
 def _loaded(directory: Path):
-    """(the module the build made, "") or (None, why not)."""
+    """(the module the build made, "") or (None, why not), which is looked at again the next time."""
+    if directory in _modules:
+        return _modules[directory], ""
     path = directory / (NAME + sysconfig.get_config_var("EXT_SUFFIX"))
     if not path.is_file():
         return None, f"no compiled writer at {path}: build the release preset to have one"
@@ -53,6 +56,7 @@ def _loaded(directory: Path):
         loader.exec_module(module)
     except ImportError as e:
         return None, f"the compiled writer at {path} does not load: {e}"
+    _modules[directory] = module
     return module, ""
 
 

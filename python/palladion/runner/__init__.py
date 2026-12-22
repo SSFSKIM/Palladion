@@ -138,7 +138,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from . import jobs_fb as J
 from .measure import DaemonMeasure
-from .measured import Measured
+from .measured import Measured, _code
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
@@ -189,7 +189,7 @@ def preload() -> tuple[str, ...]:
     from palladion.timeline.solve import in_process
 
     _schema_id(), _schema(), diagnostics.registry(), protocol.protocol_id(), daemon_schema(protocol.SCHEMA_DIR)
-    _parser(True), _parser(False)
+    _parser(True), _parser(False), _code()
     compiled, _ = builder._compiled(builder.DIRECTORY)
     codes, wire = diagnostics.DEFAULT_DIR, protocol.SCHEMA_DIR
     return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"),

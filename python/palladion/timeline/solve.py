@@ -19,7 +19,6 @@ there instead (`NoSolverAnswered`)."""
 
 from __future__ import annotations
 
-import functools
 import importlib.machinery
 import importlib.util
 import json
@@ -107,10 +106,15 @@ def tool() -> str | None:
     return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
 
 
-@functools.cache
+_module = None  # the extension, once it is loaded
+
+
 def in_process():
     """The release build's own solve as a module of this process (`cpp/pysolve`); None where the
     build has none that loads."""
+    global _module
+    if _module is not None:
+        return _module
     path = _ROOT / "build" / "release" / "python" / (_NAME + sysconfig.get_config_var("EXT_SUFFIX"))
     if not path.is_file():
         return None
@@ -120,6 +124,7 @@ def in_process():
         loader.exec_module(module)
     except ImportError:  # another platform's, or half of a build: `pld-ir` answers
         return None
+    _module = module
     return module
 
 
