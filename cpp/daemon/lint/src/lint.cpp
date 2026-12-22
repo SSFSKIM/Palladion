@@ -42,7 +42,7 @@ struct Elements {
   std::vector<std::int32_t> axes;  // the outermost axes or number line it belongs to, or -1
   std::vector<char> grid;          // a line of a plane's grid
   std::vector<char> into_text;     // a morph that ends as part of a text
-  std::vector<char> helper;        // may be there only to be read, morphed or avoided: hidden, it is not missed
+  std::vector<char> helper;        // may be there only to be read, morphed or avoided: hidden, it is not missed (off the frame, it is)
 
   explicit Elements(const S::Composition& c) : nodes(*c.nodes()) {
     const std::uint32_t n = nodes.size();
@@ -408,7 +408,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       l.reached |= seen.reached[i] != 0;
       l.helper |= e.helper[i] != 0;
     }
-    std::erase_if(lines, [](const auto& l) { return !l.second.painted || l.second.reached || l.second.helper; });
+    std::erase_if(lines, [](const auto& l) { return !l.second.painted || l.second.reached || (l.second.helper && !l.second.drawn); });
     return lines;
   };
   auto unseen = by_line();
