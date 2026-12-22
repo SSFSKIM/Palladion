@@ -312,6 +312,18 @@ class Node:
         self._clips: list[Clip] = []
         self.add(*children)
 
+    @property
+    def __deepcopy__(self):
+        """An owner's node is part of its handle copy, even if reached first. Bare
+        nodes keep Python's default graph copy (including parents, keys and clips).
+        Node.copy() itself always copies the detached subtree below."""
+        owner = getattr(self, "_palladion_owner", None)
+        if owner is None or owner.node is not self:
+            return None
+        from copy import deepcopy
+
+        return lambda memo: deepcopy(owner, memo).node
+
     def copy(self) -> Node:
         """A new, detached node of the same class (Manim's `mob.copy()`): every authored
         property base and what the node owns (path verbs and points, a typeset request, a
@@ -403,6 +415,7 @@ class Node:
         which the engine refuses when it validates the package. Returns self."""
         if candidates is None:
             self.avoid = None
+            AVOIDS[0] += 1
             return self
         if isinstance(self, _Container):
             raise TypeError(f"a Flex or a Grid cannot avoid: its size is solved by the layout, and avoidance "
@@ -432,6 +445,7 @@ class Node:
         if not (math.isfinite(clearance) and clearance > 0):
             raise ValueError(f"avoidance's clearance is finite and positive, not {clearance}")
         self.avoid = Avoid(tuple(cands), obs, float(clearance))
+        AVOIDS[0] += 1
         return self
 
     def _prop(self, name: str) -> Prop:
@@ -830,14 +844,16 @@ class StepTrail(_Path2D):
 
 
 class ParametricCurve(_Path2D):
-    """A curve traced to ExprIR: `fn(t) -> (x, y)` or `(x, y, z)` over `t_range`."""
+    """A curve traced to ExprIR over `t_range`. The optional flat `cuts` sequence
+    gives ascending endpoint pairs of open holes, strictly inside the domain."""
 
-    def __init__(self, fn: Callable, t_range: tuple[float, float], *children: Node, **kw):
+    def __init__(self, fn: Callable, t_range: tuple[float, float], *children: Node, cuts=(), **kw):
         super().__init__(*children, **kw)
         self.components = trace(fn)
         if len(self.components) not in (2, 3):
             raise ValueError("a curve has 2 or 3 components")
         self.t_range = (float(t_range[0]), float(t_range[1]))
+        self.cuts = tuple(map(float, cuts))
 
 
 class LatticeLines(_Path2D):
@@ -904,14 +920,29 @@ class Text(_Shape):
 
 
 class Equation(_Shape):
-    """A LaTeX-syntax equation; engine "typst" (default) or "tex" (root I1's opt-in)."""
+    """A LaTeX-syntax equation; engine "typst" (default) or "tex" (root I1's opt-in).
+
+    `mode` is how the source is set (package.fbs EquationMode): "math" (default), a math
+    body as Manim's MathTex sets it; or "paragraph", a Manim Tex's string set as LaTeX's
+    paragraph in `environment` ("center", "" for tex_environment=None, ...), broken at
+    `markers`, the sorted byte offsets in the source of Manim's group markers. The four
+    are the request every measure and the build make of it."""
 
     KIND = fb.NodeKind.Equation
+    MODES = {"math": fb.EquationMode.Math, "paragraph": fb.EquationMode.TexParagraph}
 
-    def __init__(self, source: str, *children: Node, style: TextStyle = TextStyle(), engine: str = "typst", **kw):
+    def __init__(self, source: str, *children: Node, style: TextStyle = TextStyle(), engine: str = "typst",
+                 mode: str = "math", environment: str = "", markers=(), **kw):
         super().__init__(*children, **kw)
         self.source, self.style = _text(source), style
         self.engine = {"typst": fb.TexEngine.Typst, "tex": fb.TexEngine.Tex}[engine]
+        if mode not in self.MODES:
+            raise ValueError(f"an Equation's mode is one of {sorted(self.MODES)}, not {mode!r}")
+        self.mode = self.MODES[mode]
+        self.environment = _text(environment)
+        self.markers = _markers(markers)
+        if self.mode == fb.EquationMode.Math and (self.environment or self.markers):
+            raise ValueError("an Equation in math mode has no environment or markers: they are a paragraph's")
 
 
 class _Varying:
@@ -930,8 +961,8 @@ class Glyph(_Shape):
     ordinal)` key: the node's own key is choice 0 and `alternates[i]` choice i + 1.
     `choice` selects which one it draws at each instant; a value that is not an
     integer from 0 to len(alternates) draws nothing (package.fbs PropertyId.Choice).
-    `trim_start` and `trim_end` reveal the item's outline by proportion of its curves
-    (package.fbs TrimStart; no trim mode): at exactly [0, 1] it is drawn whole, by its
+    `trim_start` and `trim_end` reveal the chosen outline by curve count
+    (trim_mode="proportion") or distance ("arc_length"). At [0, 1] it is drawn whole, by its
     resource, as it is with no trim (C3 AD8)."""
 
     KIND = fb.NodeKind.Glyph
@@ -942,8 +973,9 @@ class Glyph(_Shape):
     trim_end = Prop(P.TrimEnd, 1)
 
     def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
-                 alternates=(), **kw):
+                 alternates=(), trim_mode: str = "proportion", **kw):
         super().__init__(*children, **kw)
+        self.trim_mode = TRIM_MODES[trim_mode]
         self.source_range = self._range(source_range)
         self.ordinal = int(ordinal)
         alts = []
@@ -1255,6 +1287,11 @@ def field_id(table: str, member: str) -> int:
     return r.slot
 
 
+# Counts the avoidance statements `Node.set_avoid` has made on any node: a read kept while it is
+# the same (the play form's script state, `ScriptState.answer`) knows which objects the build places.
+AVOIDS = [0]
+
+
 @dataclass(frozen=True, eq=False)
 class Avoid:
     """What a node states of its placement by avoidance (package.fbs Avoid; C3 V8), as
@@ -1336,8 +1373,11 @@ class SurfaceKeywordWarning(UserWarning):
     author's line."""
 
     def __init__(self, message: str):
-        self.code = "SURFACE_RESOLUTION_KEYWORD"
-        super().__init__(f"{self.code}: {message}")
+        self.code, self.text = "SURFACE_RESOLUTION_KEYWORD", message
+        super().__init__(message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
 
 
 def _warn_resolution_keyword(written: str) -> None:
@@ -1417,6 +1457,17 @@ def _text(source) -> str:
     if not isinstance(source, str):
         raise TypeError("text source is a str")
     return source
+
+
+def _markers(markers) -> tuple[int, ...]:
+    """A paragraph's markers: byte offsets, each a uint32, in order (the library refuses one
+    that is not a character boundary of the source, naming it)."""
+    out = tuple(markers)
+    if not all(isinstance(m, int) and not isinstance(m, bool) and 0 <= m < 2**32 for m in out):
+        raise TypeError(f"an Equation's markers are byte offsets (non-negative ints), not {out!r}")
+    if list(out) != sorted(out):
+        raise ValueError(f"an Equation's markers are sorted, and {out!r} is not")
+    return out
 
 
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",

@@ -1478,7 +1478,161 @@ TEST(RangeRefusals, ARuntimeInputIsNeverADefaultValue) {
   EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Group (node 2).opacity"})) << messages(d);
 }
 
-TEST(RangeRefusals, GeometryWhosePointsVaryIsRefused) {
+TEST(RangeExprPath, ATrackerShearsAFillBetweenFramesAndItsBoxDrivesOtherPoints) {
+  using V = S::PathVerb;
+  Package s;
+  const auto slope = tracker(s), sweep = s.frames(1), step = s.elastic(0);
+  s.t().root = s.seq({sweep, s.frames(1), step, s.frames(1)});
+  s.tween(slope, P::Value, sweep, constant({0, 0}), constant({1, 0}));
+  s.tween(slope, P::Value, step, constant({-0.5, 0}), constant({-0.5, 0}));
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  // Both frame starts have dx near zero, but halfway across the shutter the right edge reaches 3.
+  const E dx = 3.0 * sin(std::numbers::pi * read(s, slope, C::Property, 0, P::Value));
+  const auto panel = s.expr_path(0, path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}),
+                                 {-one, -one, zero, -one, dx, one, dx - 1.0, one});
+  s.base(panel, P::FillOpacity, constant({1}));
+  s.base(panel, P::StrokeWidth, constant({0}));
+  const E right = read(s, panel, C::PointsBox, 3);
+  const auto arc = s.expr_path(0, path_verbs({V::MoveTo, V::QuadTo, V::LineTo}),
+                               {zero, zero, right + 8.0, s.b.time(), right, one, -one, -one});
+  s.base(arc, P::FillOpacity, constant({0}));
+  s.base(arc, P::StrokeWidth, constant({0.25}));
+  s.base(arc, P::Translation, constant({1, 0, 0}));
+  const auto follow = s.group();
+  s.base(follow, P::Translation,
+         expr({read(s, arc, C::AnchorBox, 3).id, read(s, arc, C::PointsBox, 3).id, zero.id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto full = t.r->footprint(panel, 0, f, d);
+  ASSERT_TRUE(full) << messages(d);
+  ASSERT_EQ(full->size(), 1u);
+  EXPECT_GE(full->front().max[0], 3);
+  EXPECT_LT(full->front().max[0], 3.01);
+  const auto early = t.r->footprint(panel, 0, f / 16, d);
+  ASSERT_TRUE(early && !early->empty()) << messages(d);
+  EXPECT_LT(early->front().max[0], 0.6);
+  const auto edges = t.r->footprint(arc, 0, f, d);
+  ASSERT_TRUE(edges) << messages(d);
+  ASSERT_EQ(edges->size(), 2u);
+  EXPECT_GE(edges->front().max[0], 12.125);
+  EXPECT_LT(edges->back().max[0], 4.13);
+  const auto anchor = t.r->property(follow, P::Translation, 0, 0, f, d);
+  ASSERT_TRUE(anchor) << messages(d);
+  EXPECT_TRUE(anchor->contains(1) && anchor->contains(4)) << show(*anchor);
+  EXPECT_LT(anchor->hi, 4.01);  // not the handle, and not the outer maximum as a point
+  const auto jump = t.r->footprint(panel, f, 3 * f, d);
+  ASSERT_TRUE(jump && !jump->empty()) << messages(d);
+  EXPECT_TRUE(jump->front().may_jump);
+  Tally tally;
+  t.check("expression points, live boxes and a shutter sweep", tally, {0, slope, panel, arc, follow});
+}
+
+TEST(RangeExprPath, ATrimOrDashKeepsTheFootprintButCannotFreezeMovingPointsForABox) {
+  using V = S::PathVerb;
+  Package s;
+  const auto source = tracker(s), sweep = s.frames(4);
+  s.t().root = s.seq({sweep, s.frames(2)});
+  s.tween(source, P::Value, sweep, constant({2, 0}), constant({6, 0}));
+  const E x = read(s, source, C::Property, 0, P::Value), zero = s.b.constant(0);
+  auto line = [&]() {
+    const auto n = s.expr_path(0, path_verbs({V::MoveTo, V::LineTo}), {zero, zero, x, zero});
+    s.base(n, P::StrokeWidth, constant({0.25}));
+    return n;
+  };
+  const auto trim = line(), dash = line(), mode_only = line(), empty_track = line();
+  s.pkg->composition->nodes[mode_only]->kind.AsPath2D()->trim_mode = S::TrimMode::ArcLength;
+  s.track(empty_track, P::TrimEnd);
+  s.base(trim, P::TrimEnd, constant({0.5}));
+  s.pkg->composition->nodes[dash]->kind.AsPath2D()->dash = std::make_unique<S::DashT>();
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  Oracle o(*t.built, *t.e);
+  for (auto n : {mode_only, empty_track}) {
+    ir::Diagnostics d;
+    const auto box = t.r->box(n, 0, 4 * f, d);
+    ASSERT_TRUE(box) << messages(d);
+    EXPECT_TRUE(box->components[3].contains(2) && box->components[3].contains(6));
+  }
+  for (auto n : {trim, dash}) {
+    ir::Diagnostics d;
+    const auto fp = t.r->footprint(n, 0, 4 * f, d);
+    ASSERT_TRUE(fp && !fp->empty()) << messages(d);
+    EXPECT_GE(fp->front().max[0], 6.125);
+    const auto why = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(n, 0, 4 * f, d)); });
+    EXPECT_TRUE(says(why, "LAYOUT_UNSUPPORTED", {"ExprPath", "trim"})) << messages(why);
+    const auto held = t.r->box(n, 4 * f, 6 * f, d);
+    ASSERT_TRUE(held) << messages(d);
+    const double right = o.box(o.at(5 * f), n)[3];
+    EXPECT_TRUE(held->components[3].is_point());
+    EXPECT_EQ(held->components[3].lo, right);
+    if (n == trim) EXPECT_EQ(right, 3);
+  }
+}
+
+TEST(RangeExprPath, AWorldReadInThePointsSeesTrialsAndInvalidatesCachedFootprintsOnPlacement) {
+  using V = S::PathVerb;
+  Package s;
+  const auto g = s.group();
+  const E x = read(s, g, C::World, 12), zero = s.b.constant(0);
+  const auto line = s.expr_path(g, path_verbs({V::MoveTo, V::LineTo}), {zero, zero, x + 1.0, zero});
+  s.base(line, P::StrokeWidth, constant({0.25}));
+  s.t().root = s.frames(2);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const auto before = t.r->footprint(line, 0, s.frame, d);
+  ASSERT_TRUE(before && !before->empty()) << messages(d);
+  EXPECT_LT(before->front().max[0], 1.13);
+  const std::array<Interval, 2> trial{Interval::point(2), Interval::point(0)};
+  const auto tried = t.r->box(g, 0, s.frame, d, &trial);
+  ASSERT_TRUE(tried) << messages(d);
+  EXPECT_EQ(tried->max()[0], 5);
+  const PlacedPose pose[] = {{0, {4, 0}}};
+  ASSERT_TRUE(t.r->place(g, pose, d)) << messages(d);
+  const auto after = t.r->footprint(line, 0, s.frame, d);
+  ASSERT_TRUE(after && !after->empty()) << messages(d);
+  EXPECT_GE(after->front().max[0], 9.125);
+  EXPECT_LT(after->front().max[0], 9.13);
+}
+
+TEST(RangeExprPath, APointCannotBorrowASliderDefaultAnUnbakedSpringOrSkipAPossiblePole) {
+  using V = S::PathVerb;
+  Package s;
+  const auto spring = s.path(0, unit_square()), bounce = s.frames(4), after = s.frames(2);
+  s.t().root = s.seq({bounce, after});
+  s.spring(spring, P::Translation, bounce, constant({3, 0, 0}), 40, 6);
+  const E zero = s.b.constant(0);
+  auto line = [&](E x) {
+    const auto n = s.expr_path(0, path_verbs({V::MoveTo, V::LineTo}), {zero, zero, x, zero});
+    s.base(n, P::StrokeWidth, constant({0.25}));
+    return n;
+  };
+  const auto bounced = line(read(s, spring, C::Property, 0));
+  const auto slider = line(s.slider("k"));
+  const auto pole = line(1.0 / (s.b.time() * 60.0 - 0.5));
+  const auto follow = s.group();
+  progress(s, follow, P::Translation, after, {captured(s, bounced, C::PointsBox, 3), s.b.param(2), s.b.param(3)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(bounced, 0, f, d)); });
+  EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Spring", "ExprPath", "read 0"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(follow, P::Translation, 0, 4 * f, 5 * f, d)); });
+  EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Spring", "ExprPath", "the captures of"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(slider, 0, f, d)); });
+  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"ExprPath"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(pole, 0, f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ExprPath", "finite"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(pole, 0, f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ExprPath", "finite"})) << messages(d);
+  ir::Diagnostics ok;
+  EXPECT_TRUE(t.r->box(pole, f, 2 * f, ok)) << messages(ok);
+}
+
+TEST(RangeRefusals, AWarpMovingPointsIsRefused) {
   // A warp moves points over its clip.
   Package s;
   const auto a = s.path(0, unit_square());
@@ -1593,7 +1747,7 @@ TEST(RangeEvaluator, AStepThatCapturesWhatItWritesTakesTheEvaluatorsValue) {
 
 TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
   // Enclosed, in the corpus's differential test: the clip kinds Tween, ExprClip and
-  // ProgressClip; the path sources PathResource and SampledCurve; the read channels
+  // ProgressClip; the path sources PathResource, ExprPath and SampledCurve; the read channels
   // Property, World, AnchorBox and PointsBox; the values Constant, ExprRef and
   // FromCurrent; both clip modes; every path verb; the node kinds Group, Path2D, Text,
   // FlexContainer and Tracker, and Camera, Light, GridContainer and Equation here; LatticeLines in
@@ -1610,7 +1764,7 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
     bool at_creation = false;  // refused by create(), not by a query
   };
   std::vector<Case> cases;
-  cases.push_back({"ExprPath", "LAYOUT_UNSUPPORTED", {"ExprPath"}, nullptr,
+  cases.push_back({"ExprPath without verbs", "PACKAGE_INVALID", {"verbs resource"}, nullptr,
                    [](S::ScenePackageT& p, std::uint32_t n) {
                      p.composition->nodes[n]->kind.AsPath2D()->source.Set(S::ExprPathT{});
                    }});
@@ -2788,6 +2942,34 @@ TEST(RangeEvaluator, FunctionCurveFootprint) {
   EXPECT_GT(runs->size(), 1u);  // runs of chords, not the whole box
   const auto disc = t.r->footprint(circle, 21 * s.frame, 22 * s.frame, d);
   ASSERT_TRUE(disc && disc->size() == 1) << messages(d);
+}
+
+TEST(RangeEvaluator, CurveCutsExcludeThePoleFromBothChordsAndTheZeroScaleBound) {
+  Package s;
+  const auto iv = s.frames(4);
+  s.t().root = s.seq({iv, s.frames(1)});
+  const E u = s.b.param(0);
+  const auto plot = s.curve(0, u, 1.0 / u, 1, -1, {-0.5, 0.5});
+  s.tween(plot, P::Scale, iv, constant({0, 0, 1}), constant({1, 1, 1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const auto fixed = t.r->footprint(plot, 4 * s.frame, 5 * s.frame, d);
+  ASSERT_TRUE(fixed && !fixed->empty()) << messages(d);
+  bool left = false, right = false, gap = false;
+  for (const auto& box : *fixed) {
+    left |= box.max[0] < -0.4;
+    right |= box.min[0] > 0.4;
+    gap |= box.max[0] >= -0.4 && box.min[0] <= 0.4;
+  }
+  EXPECT_TRUE(left && right);
+  EXPECT_FALSE(gap);
+  const auto growing = t.r->footprint(plot, 0, 4 * s.frame, d);
+  ASSERT_TRUE(growing && !growing->empty()) << messages(d);
+  for (const auto& box : *growing) {
+    EXPECT_GE(box.min[1], -2.1);
+    EXPECT_LE(box.max[1], 2.1);
+  }
 }
 
 TEST(RangeRefusals, AFunctionCurveWhosePointsMoveIsRefused) {

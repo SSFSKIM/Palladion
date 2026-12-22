@@ -124,7 +124,7 @@ def _refused(read_of, timeline_of, match: str, *, after=None):
 def test_a_change_of_the_geometry_is_refused_at_the_read(anim, what) -> None:
     text = _refused(_start, anim, CHANGES + what)
     assert REMEDY in text
-    assert text.startswith(f"get_start at {__file__}:{_start.__code__.co_firstlineno + 1} ")  # the read's own line
+    _at_line(text, "get_start", _start)  # the read's own line
 
 
 def _start(line):
@@ -216,7 +216,7 @@ def test_a_write_the_proof_cannot_classify_is_refused() -> None:
 def test_an_edit_of_the_points_after_the_read_is_refused(edit) -> None:
     text = _refused(lambda l: l.live.get_end(), lambda l, o: [P.Wait(1)],
                     "the path the scene draws for it is not those points", after=edit)
-    assert text.rstrip().endswith("before the read")
+    assert text.rstrip().endswith("before the read Fix: Write the form the message names instead, which builds today.")
 
 
 def test_an_expression_path_keeps_its_refusal() -> None:
@@ -230,8 +230,6 @@ def test_become_and_always_redraw_stay_refused() -> None:
         _line().become(P.Circle())
     with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
         P.always_redraw(lambda: _line())
-    with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
-        P.Transform(_line(), P.Circle())
 
 
 def test_a_captured_read_keeps_its_refusal() -> None:
@@ -246,8 +244,10 @@ OLD_REFUSAL = "reads its points as the engine has them|reads or edits the contro
 
 
 def _at_line(text: str, method: str, fn) -> None:
-    """The refusal names the read and the line it was made on (`fn`'s body's first line)."""
-    assert text.startswith(f"{method} at {__file__}:{fn.__code__.co_firstlineno + 1} "), text[:200]
+    """The refusal names the read and the line it was made on (`fn`'s body's first line), as
+    MANIM_FORM_UNSUPPORTED."""
+    head = f"{__file__}:{fn.__code__.co_firstlineno + 1}: MANIM_FORM_UNSUPPORTED: {method} reads "
+    assert text.startswith(head), text[:200]
 
 
 def test_a_morph_of_an_owner_refuses_a_read_of_what_it_draws() -> None:
@@ -325,16 +325,22 @@ def test_a_read_made_while_presence_runs_is_proved_where_the_wire_is_written() -
     _at_line(str(raised.value), "get_end", _intro_read)
 
 
-def test_a_copy_sharing_the_node_that_edits_it_is_refused() -> None:
-    import copy
+def _alias(line):
+    # copy.copy now creates an independent drawing. An author can still
+    # explicitly give a second handle the same raw node.
+    other = P.Line(P.LEFT, P.RIGHT)
+    other.node = line.node
+    return other
 
+
+def test_a_second_handle_sharing_the_node_that_edits_it_is_refused() -> None:
     a = P.Line(P.LEFT, P.RIGHT)
 
     def read():
         return a.live.get_end()
 
     d = P.Dot().move_to(read())
-    b = copy.copy(a)
+    b = _alias(a)
     b.put_start_and_end_on(P.LEFT, P.UP)
     scene = Scene(fps=10)
     scene.add(b, d)
@@ -449,7 +455,7 @@ def test_a_read_made_while_a_wire_is_written_fails_the_wire() -> None:
     s.add(a)
     core_scene.WIRE_CHECKS.append(late)
     try:
-        with pytest.raises(RuntimeError, match="get_end at .* while a wire is being written"):
+        with pytest.raises(RuntimeError, match="get_end reads the points of .* live while a wire is being written"):
             s.to_wire()
     finally:
         core_scene.WIRE_CHECKS.remove(late)
@@ -587,12 +593,10 @@ def _group_swap():
     return scene, UNTRUSTED + r"\(_Swap at .* declares its own `replaces`\)", a
 
 
-def _shared_copy():
-    import copy
-
+def _shared_node():
     a = P.Line(P.LEFT, P.RIGHT)
     d = P.Dot().move_to(a.live.get_end())
-    b = copy.copy(a)
+    b = _alias(a)
     b.put_start_and_end_on(P.LEFT, P.UP)
     scene = Scene(fps=10)
     scene.add(b, d)
@@ -625,7 +629,7 @@ def _still():
     return s, DRAWS_OTHER, a
 
 
-@pytest.mark.parametrize("make", [_owner_morph, _group_swap, _shared_copy, _node_edit, _core_and_handles, _still],
+@pytest.mark.parametrize("make", [_owner_morph, _group_swap, _shared_node, _node_edit, _core_and_handles, _still],
                          ids=lambda f: f.__name__.strip("_"))
 def test_the_wires_proof_alone_refuses_what_the_compile_would(make, monkeypatch) -> None:
     raised = _wire_only(monkeypatch)

@@ -88,9 +88,9 @@ def test_may_change_during_asks_the_tree_whether_another_leaf_may_overlap() -> N
     assert _probe(lambda p, a, b: TL.Parallel(p, Fade(b))) is False  # another node
     assert _probe(lambda p, a, b: TL.Parallel(p, Fade(a).at(5.0))) is True  # the tree does not order them
     assert _probe(lambda p, a, b: TL.LaggedStart(p, Fade(a))) is True
-    # inside a lagged group a captured read is taken at the group's start: a member before
-    # this one in the group may change the node between that start and this member's end
-    assert _probe(lambda p, a, b: TL.LaggedStart(Fade(a), p, lag_ratio=1)) is True
+    # Overlapping members share a capture; at a full lag the first member has settled.
+    assert _probe(lambda p, a, b: TL.LaggedStart(Fade(a), p, lag_ratio=.5)) is True
+    assert _probe(lambda p, a, b: TL.LaggedStart(Fade(a), p, lag_ratio=1)) is False
     assert _probe(lambda p, a, b: TL.Succession(Fade(a), p)) is False  # a Succession's member starts on its own
     assert _probe(lambda p, a, b: TL.Sequential(TL.Wait(1), p)) is False
 
@@ -703,7 +703,7 @@ def test_a_clocked_warp_of_followed_geometry_is_checked_on_the_clock_it_writes_o
     b = path("b")
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.LaggedStart(Slide(b), Slide(a), lag_ratio=0.5, key="g")
+    s.timeline = TL.LaggedStart(Slide(b), Slide(a), lag_ratio=0.5, key="g", suspend_mobject_updating=True)
     model = Model(s.to_wire())
     (clip,) = model.clips(_index_of(s, a), fb.PropertyId.Geometry)
     assert model.labels[clip.interval] == "g" and clip.release
@@ -712,7 +712,7 @@ def test_a_clocked_warp_of_followed_geometry_is_checked_on_the_clock_it_writes_o
     b2 = path("b2")
     s = TL.Scene(fps=30)
     s.add(a2, b2)
-    s.timeline = TL.LaggedStart(Bend(b2), Bend(a2), lag_ratio=0.5)
+    s.timeline = TL.LaggedStart(Bend(b2), Bend(a2), lag_ratio=0.5, suspend_mobject_updating=True)
     with pytest.raises(NotImplementedError, match="suspends its updating"):
         s.to_wire()
 
@@ -806,7 +806,7 @@ def test_a_clocked_clip_and_another_clip_of_the_property_while_the_group_plays_a
         s.timeline = TL.AnimationGroup(clocked, Dim(a), lag_ratio=1)
         names = r"DimOnClock.*Dim\b"
     elif other == "the group's clip":
-        s.timeline = TL.AnimationGroup(Slide(b), clocked, FadesTo(a), lag_ratio=1)
+        s.timeline = TL.AnimationGroup(Slide(b), clocked, FadesTo(a), lag_ratio=.5)
         names = r"DimOnClock.*AnimationGroup"
     else:
         s.timeline = TL.Parallel(TL.AnimationGroup(Slide(b), clocked, lag_ratio=1), FadesTo(a))
@@ -821,6 +821,8 @@ def test_a_clocked_clip_beside_writers_the_tree_orders_is_written() -> None:
     s.add(a, b)
     s.timeline = TL.Sequential(FadesTo(a), TL.AnimationGroup(Slide(b), DimOnClock(a), lag_ratio=1), Dim(a))
     s.to_wire()
+    s.timeline = TL.AnimationGroup(Slide(b), DimOnClock(a), FadesTo(a), lag_ratio=1)
+    s.to_wire()
 
 
 def test_a_clocked_clip_spans_only_the_suspenders_its_interval_covers() -> None:
@@ -832,7 +834,9 @@ def test_a_clocked_clip_spans_only_the_suspenders_its_interval_covers() -> None:
     s = TL.Scene(fps=30)
     s.add(a, b)
     inner = TL.AnimationGroup(Slide(b), Slide(a), lag_ratio=1)
-    s.timeline = TL.AnimationGroup(TL.Succession(TL.Wait(1), inner), FadesTo(a, run_time=3))
+    outer_hold = FadesTo(a, run_time=3)
+    outer_hold.suspend_mobject_updating = True
+    s.timeline = TL.AnimationGroup(TL.Succession(TL.Wait(1), inner), outer_hold)
     with pytest.raises(NotImplementedError, match="suspends its updating"):
         s.to_wire()
 
@@ -890,6 +894,24 @@ def test_an_additive_clocked_tween_beside_another_clip_of_the_property_is_writte
     s.timeline = TL.AnimationGroup(Slide(b), Lighten(a), FadesTo(a), lag_ratio=1)
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
+
+
+def test_an_additive_tween_does_not_supply_the_base_of_an_explicit_hold(pld_ir) -> None:
+    from palladion import Dot
+    from palladion.animation.tests.golden import Evaluated
+
+    t = M.ValueTracker(1.)
+    dot = Dot(key="dot")
+    dot.node.opacity = t.value
+    lighten = Lighten(dot)
+    lighten.suspend_mobject_updating = False
+    hold = TL.AnimationGroup(TL.Wait(1), group=dot, suspend_mobject_updating=True)
+    s = TL.Scene(fps=30, frame_clock="exact")
+    s.add(dot)
+    s.timeline = TL.Sequential(TL.Parallel(lighten, hold, t.animate(rate_func=linear).set_value(0.4)), TL.Wait(0.1))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert ev.prop("dot", "opacity", 15) == pytest.approx([0.9])  # held 1.0 plus half of -0.2
+    assert ev.prop("dot", "opacity", 30) == pytest.approx([0.4])
 
 
 def test_a_clock_counts_its_whole_frames() -> None:

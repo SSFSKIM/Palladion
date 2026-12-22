@@ -15,7 +15,7 @@ routes every edge, by the classic four steps (Sugiyama, Tagawa and Toda):
    and their two middle values averaged, which draws long edges straight and keeps
    every pair of neighbouring boxes `node_gap` apart, and a passing edge `edge_gap`
    from the boxes and edges beside it.
-4. **Routes.** An edge leaves its source's box at the middle of the side facing the
+4. **Routes.** An edge leaves its source's box at a port (by default the middle) on the side facing the
    next layer, runs straight through each layer it passes (at its waypoint, in the
    space kept for it there) and crosses each gap between layers on one curve that
    stays inside the gap. So a route meets no node's box but its two ends', which it
@@ -356,7 +356,7 @@ def _sizes(sizes, vertices: list) -> list:
 
 def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable, Hashable]], *, sizes=None,
                    direction: str = "down", layer_gap: float = 1.0, node_gap: float = 0.5,
-                   edge_gap: float | None = None, route: str = "smooth") -> LayeredLayout:
+                   edge_gap: float | None = None, route: str = "smooth", port_spacing: float = 0.) -> LayeredLayout:
     """Lays a directed graph out in layers and routes its edges (the module's docstring
     says how).
 
@@ -368,12 +368,16 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
     the space between neighbouring boxes of a layer, and `edge_gap` (half of `node_gap`
     unless given) the space kept around an edge passing through a layer. `route` is
     "smooth" (one S-curve across each gap) or "polyline" (a straight segment there).
+    `port_spacing` spreads the ends on each facing side in the order
+    of their adjacent waypoints, capped so each stays within the box.
     The layout is centred on the origin, in the units of `sizes` and the gaps.
     """
     if direction not in _DIRECTIONS:
         raise ValueError(f"direction is one of {', '.join(_DIRECTIONS)}, not {direction!r}")
     if route not in _ROUTES:
         raise ValueError(f"route is one of {', '.join(_ROUTES)}, not {route!r}")
+    if not 0 <= port_spacing < math.inf:
+        raise ValueError("port_spacing is a finite length, zero or more")
     for name, gap in (("layer_gap", layer_gap), ("node_gap", node_gap), ("edge_gap", edge_gap)):
         if gap is not None and not 0 <= gap < math.inf:
             raise ValueError(f"{name} is a finite length, zero or more, not {gap!r}")
@@ -419,12 +423,29 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
         band = [(a - r_mid, b - r_mid) for a, b in band]
 
     # 4. Routes, in (s, r).
-    def path_of(chain: list) -> list:
+    # Assign ports after cycle breaking: a return edge and a forward
+    # edge can share a side. Keep the straight segment inside each
+    # layer at the port's own coordinate, even for unequal box depths.
+    ports = {}
+    if port_spacing:
+        sides = {}
+        for k, chain in g.chains.items():
+            for end, adjacent in ((0, 1), (-1, -2)):
+                sides.setdefault((chain[end], end), []).append((s[chain[adjacent]], k))
+        for (v, end), neighbours in sides.items():
+            n_ports = len(neighbours)
+            step = min(port_spacing, breadth[v] / n_ports)
+            for j, (_, k) in enumerate(sorted(neighbours)):
+                ports[k, end] = s[v] + step * (j - (n_ports - 1) / 2)
+
+    def path_of(k: int) -> list:
+        chain = g.chains[k]
         a, b = chain[0], chain[-1]
-        pts = [(s[a], r[a] + depth[a] / 2), (s[a], band[g.rank[a]][1])]
+        start, finish = ports.get((k, 0), s[a]), ports.get((k, -1), s[b])
+        pts = [(start, r[a] + depth[a] / 2), (start, band[g.rank[a]][1])]
         for w in chain[1:-1]:
             pts += [(s[w], band[g.rank[w]][0]), (s[w], band[g.rank[w]][1])]
-        pts += [(s[b], band[g.rank[b]][0]), (s[b], r[b] - depth[b] / 2)]
+        pts += [(finish, band[g.rank[b]][0]), (finish, r[b] - depth[b] / 2)]
         return pts
 
     def curves_of(pts: list, bow: float) -> list:
@@ -485,7 +506,7 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
             reach = p[0] + side * size * 4 / 3
             routes_sr.append([p, (reach, p[1] - size), (reach, p[1] + size), p])
             continue
-        curves = curves_of(path_of(g.chains[k]), bow.get(k, 0.0))
+        curves = curves_of(path_of(k), bow.get(k, 0.0))
         routes_sr.append(curves[::-1] if reverse[k] else curves)
 
     def point(c, d) -> list:

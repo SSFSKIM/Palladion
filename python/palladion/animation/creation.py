@@ -24,6 +24,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import at_start
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _paint_color
 from palladion.rate import double_smooth, linear, smooth
@@ -59,7 +60,7 @@ def _member(i: int, n: int):
     return lambda anim, p: anim.alpha(p, i, n)
 
 
-def _revealed(m, start, end, what: str) -> list:
+def _revealed(m, start, end, what: str, site=None) -> list:
     """`m._reveal(start, end)`, refused for a dashed path: Manim reveals a
     `DashedVMobject` dash after dash (its dashes are its members), and here its dashes
     are one path node's pattern laid along the whole path, which the trim cuts, gaps
@@ -67,12 +68,20 @@ def _revealed(m, start, end, what: str) -> list:
     reveals (`DrawBorderThenFill`, `Write`, `ShowPassingFlash`) draw or style several
     dashes at once, each its own way, which one path's trim and paint cannot hold."""
     if dashed_reveal.is_dashed(m):
-        raise NotImplementedError(
-            f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, several at once each its own way, "
-            "and here its dashes are one path's pattern, with one visible range and one paint. Create it (Create "
-            "draws the dashes one after another), reveal a VGroup of the dashes as separate paths (each a path of "
-            "its own), or fade the dashed shape in")
+        from palladion.expr import call_site
+
+        file, line = site if site is not None and site[1] > 0 else call_site()  # the animation's line
+        raise DashedRevealRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{what} of {m!r}, a dashed path: Manim's {what} draws or styles its dashes, its members there, several "
+            "at once each its own way, and here its dashes are one path's pattern, with one visible range and one "
+            f"paint. Write `Create(...)` of the same subject in place of `{what}(...)` (Create draws the dashes one "
+            "after another, as Manim's Create does), or `FadeIn(...)` of it", file, line)
     return m._reveal(start, end)
+
+
+class DashedRevealRefused(DiagnosticError, NotImplementedError):
+    """A reveal of a dashed path other than Create (MANIM_FORM_UNSUPPORTED)."""
 
 
 class ShowPartial(_Prepared):
@@ -109,15 +118,15 @@ class ShowPartial(_Prepared):
         what = type(self).__name__
         if not (self._by_dash and any(dashed_reveal.is_dashed(m) for m in members)):
             n = len(members)
-            return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+            return [(_member(i, n), _revealed(m, start, end, what, self.site)) for i, m in enumerate(members)]
         # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
         # each with its own slot in the lag; the shape itself has no points there.
-        plans = [dashed_reveal.plan(m, what) if dashed_reveal.is_dashed(m) else None for m in members]
+        plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) else None for m in members]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
             if p is None:
-                out.append((_member(k, total), _revealed(m, start, end, what)))
+                out.append((_member(k, total), _revealed(m, start, end, what, self.site)))
                 k += 1
             elif p[0]:
                 spans, offset, equal = p
@@ -307,7 +316,7 @@ class Create(ShowPartial):
 
     def __init__(self, mobject, lag_ratio: float = 1.0, introducer: bool = True, *, run_time=1.0, rate_func=smooth,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
-                 suspend_mobject_updating: bool = True, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, key: str | None = None):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
@@ -325,7 +334,7 @@ class Uncreate(Create):
     shows nothing until it is drawn again."""
 
     def __init__(self, mobject, reverse_rate_function: bool = True, remover: bool = True, *, lag_ratio: float = 1.0,
-                 run_time=1.0, rate_func=smooth, name: str | None = None, suspend_mobject_updating: bool = True,
+                 run_time=1.0, rate_func=smooth, name: str | None = None, suspend_mobject_updating: bool | None = None,
                  key: str | None = None):
         super().__init__(mobject, lag_ratio=lag_ratio, introducer=False, run_time=run_time, rate_func=rate_func,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
@@ -372,7 +381,7 @@ class DrawBorderThenFill(_Prepared):
 
     def __init__(self, vmobject, run_time=2, rate_func=double_smooth, stroke_width: float = 2, stroke_color=None,
                  introducer: bool = True, *, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
-                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
+                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool | None = None,
                  key: str | None = None):
         super().__init__(vmobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
@@ -394,7 +403,7 @@ class DrawBorderThenFill(_Prepared):
         what = type(self).__name__
         out = []
         for i, m in enumerate(members):
-            made = list(_revealed(m, None, _border_end, what))
+            made = list(_revealed(m, None, _border_end, what, self.site))
             source = holder.get(id(m), m)
             for node in m._paint_nodes():
                 made.extend(self._paint(node, None if source is m else source._paint_nodes()[0]))
@@ -473,7 +482,7 @@ class Write(DrawBorderThenFill):
 
     def __init__(self, vmobject, rate_func=linear, reverse: bool = False, *, run_time=None, lag_ratio=None,
                  remover=None, stroke_width: float = 2, stroke_color=None, reverse_rate_function: bool = False,
-                 name: str | None = None, suspend_mobject_updating: bool = True, key: str | None = None):
+                 name: str | None = None, suspend_mobject_updating: bool | None = None, key: str | None = None):
         given = (run_time, lag_ratio)
         super().__init__(vmobject, run_time=1 if run_time is None else run_time, rate_func=rate_func,
                          stroke_width=stroke_width, stroke_color=stroke_color, introducer=not reverse,
@@ -583,7 +592,7 @@ class Unwrite(Write):
 
     def __init__(self, vmobject, rate_func=linear, reverse: bool = True, *, run_time=None, lag_ratio=None,
                  remover=None, stroke_width: float = 2, stroke_color=None, name: str | None = None,
-                 suspend_mobject_updating: bool = True, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, key: str | None = None):
         super().__init__(vmobject, rate_func=rate_func, reverse=reverse, run_time=run_time, lag_ratio=lag_ratio,
                          remover=remover, stroke_width=stroke_width, stroke_color=stroke_color,
                          reverse_rate_function=True, name=name, suspend_mobject_updating=suspend_mobject_updating,
@@ -613,7 +622,7 @@ class SpiralIn(_Prepared):
 
     def __init__(self, shapes, scale_factor: float = 8, fade_in_fraction=0.3, *, run_time=1.0, rate_func=smooth,
                  lag_ratio: float = 0.0, reverse_rate_function: bool = False, name: str | None = None,
-                 remover: bool = False, suspend_mobject_updating: bool = True, key: str | None = None):
+                 remover: bool = False, suspend_mobject_updating: bool | None = None, key: str | None = None):
         super().__init__(shapes, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=True, key=key)

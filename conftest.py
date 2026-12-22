@@ -27,6 +27,17 @@ import pytest
 _made: Path | None = None  # this worker's directory, when it made one
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_setupnodes():
+    """Initialize the SDK once on the controller thread, before workers report.
+
+    xdist imports warning categories on concurrent receiver threads. First
+    imports of different SDK modules can then see a partially initialized
+    package. The normal SDK import covers all but this lazy warning source.
+    """
+    import palladion.generation.generation  # noqa: F401
+
+
 def pytest_configure(config):
     global _made
     worker = os.environ.get("PYTEST_XDIST_WORKER")

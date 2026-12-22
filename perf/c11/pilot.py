@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 import tempfile
 
@@ -13,6 +14,21 @@ else:
     import revision
 
 
+def _refusal(cause):
+    if not (isinstance(cause, subprocess.CalledProcessError) and cause.returncode == 76
+            and isinstance(cause.cmd, list) and len(cause.cmd) == 2
+            and Path(cause.cmd[0]).name == "mark.sh" and cause.cmd[1] == "--edge"):
+        return None
+    line = cause.output or ""
+    if " pld ? " in line:
+        return "process-probe"
+    if " pld none " not in line:
+        return "pld-process" if " pld " in line else "edge-probe"
+    if " apps " in line and not line.rstrip().endswith((" apps ?", " apps none")):
+        return "gpu-client"
+    return "gpu-probe"
+
+
 def failure(folder, jobs, cause=None):
     """Keep the failing position and a public error category, not raw process output."""
     matched = [j for j in jobs if (folder / str(j["index"])).exists()]
@@ -21,14 +37,18 @@ def failure(folder, jobs, cause=None):
     job = matched[-1]
     root = folder / str(job["index"])
     phase = "edit" if (root / "edit.log").exists() else "first"
+    refusal = _refusal(cause)
     if (folder / "complete").exists():
         stage = folder / "checking.json"
-        error = "metal-timeout-341" if (folder/"quality-timeout").exists() else "verification"
+        error = "metal-timeout-341" if (folder/"quality-timeout").exists() else refusal or "verification"
         return dict(error=error, **(json.loads(stage.read_text()) if stage.exists() else {}))
     if (folder / "ready").exists():
         root = folder / "ready"
         job = dict(index=len(jobs), arm="redraw")
         phase = "verified-original"
+    if refusal:
+        edge = "after" if (root/"first.log").exists() or (root/"edit.log").exists() else "before"
+        return dict(index=job["index"], arm=job["arm"], phase=edge, error=refusal)
     if isinstance(cause, revision.HostLoad):
         return dict(index=job["index"], arm=job["arm"], phase=phase, error="host-load")
     if isinstance(cause, revision.CpuSampleError):
@@ -52,6 +72,8 @@ def main(argv=()):
     args = parser.parse_args(argv)
     job = os.environ["PALLADION_GATE_JOB"]
     validate = job == "c11-revision-check"
+    evidence.require(not validate or args.workload != "unroll" or args.decode_quality,
+                     "cue validation requires decoded quality")
     evidence.require(not args.decode_quality or (validate and not args.isolate_cache),
                      "decode quality needs validation with a direct redraw")
     run_id = os.environ["PALLADION_GATE_RUN_ID"]

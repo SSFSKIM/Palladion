@@ -50,7 +50,7 @@ def _copy_value(v, memo: dict):
     from .handle import Mobject
 
     if isinstance(v, Mobject):
-        return copy_handle(v, memo)
+        return _copy_handle(v, memo)
     if isinstance(v, Node):
         return copy_node(v, memo)
     if isinstance(v, np.ndarray):
@@ -64,15 +64,24 @@ def _copy_value(v, memo: dict):
     return v
 
 
-_NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
-
-
 def copy_handle(handle, memo: dict):
+    _prepare(handle, memo)
+    return _copy_handle(handle, memo)
+
+
+def _prepare(handle, memo: dict, family=None):
+    """For each new root, establish shared declarations and nodes before attributes."""
     if _IN_CALL and (call := CALL.get()) is not None:  # a baked call or a Do, whatever route reached the copy
         call.refuse_copy(handle)
-    if _NODES_FIRST not in memo:
-        memo[_NODES_FIRST] = True
-        _copy_top_nodes(handle, memo)
+    if family is None:
+        family = _handles(handle)
+    if memo:
+        _share_declarations(family, memo)
+    _copy_top_nodes(family, memo)
+    return family
+
+
+def _copy_handle(handle, memo: dict):
     got = memo.get(id(handle))
     if got is not None:
         return got
@@ -82,7 +91,8 @@ def copy_handle(handle, memo: dict):
     for name, v in list(vars(handle).items()):
         if name == "_members_view":  # the copy makes its own when read
             continue
-        if name in ("_taken_by", "_read_only"):  # a copy is a new handle: not taken, and the author's to write
+        if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
+            # by no item, and the author's to write
             new.__dict__.pop(name, None)
             continue
         if name == "_held_handles":  # keyed by node: the copies' nodes
@@ -114,11 +124,11 @@ def copy_handle(handle, memo: dict):
     return new
 
 
-def _copy_top_nodes(handle, memo: dict) -> None:
+def _copy_top_nodes(family, memo: dict) -> None:
     """Copies, before any handle, the largest subtrees the family's nodes form (an owner's
     node with its members'), so a member reached as a handle of its own, before or after
     its owner, finds its node inside the owner's copy rather than a second, detached one."""
-    nodes = [h.node for h in _handles(handle) if getattr(h, "node", None) is not None]
+    nodes = [h.node for h in family if getattr(h, "node", None) is not None]
     ids = {id(n) for n in nodes}
     for n in nodes:
         a = n.parent
@@ -128,7 +138,7 @@ def _copy_top_nodes(handle, memo: dict) -> None:
             copy_node(n, memo)
 
 
-def copy_placed(handle, memo: dict | None = None):
+def copy_placed(handle, memo: dict | None = None, *, family=None):
     """`handle.copy()`, `handle.deepcopy()` and `copy.deepcopy(handle)`: a copy of the
     family that sits where the original is drawn. A copied handle whose owner is not
     copied leaves that owner, so the owners' mapping above it is baked into its own
@@ -139,9 +149,12 @@ def copy_placed(handle, memo: dict | None = None):
     from .values import point
 
     memo = {} if memo is None else memo
-    before = set(memo)
-    new = copy_handle(handle, memo)
-    for orig in [h for h in _handles(handle) if h.node is not None]:
+    family = _prepare(handle, memo, family)
+    before = {id(h) for h in family if id(h) in memo}
+    new = _copy_handle(handle, memo)
+    for orig in family:
+        if orig.node is None:
+            continue
         o = owner_of(orig)
         if id(orig) in before:
             # Copied earlier in this deep copy and baked as detached; once its owner is
@@ -161,6 +174,53 @@ def copy_placed(handle, memo: dict | None = None):
         _bake(orig, memo, A, point(b), held)
         memo[("placed", id(orig))] = (A, b)
     return new
+
+
+def _alias(real, new, memo: dict):
+    memo[id(real)] = new
+    if real.node is not None and new.node is not None:
+        memo[id(real.node)] = new.node
+
+
+def _share_declarations(family, memo: dict):
+    """A selection can declare an equation after its copy was made. Extend that
+    same copy (a shadow for a later play, or an author's deepcopy) with its own
+    declaration, matching by typesetter index, not by display or selection order."""
+    from .typeset import Typeset
+
+    for real in family:
+        if id(real) not in memo or not isinstance(real, Typeset):
+            continue
+        glyphs = real.__dict__.get("_glyphs")
+        if not glyphs or all(id(g) in memo for g in glyphs):
+            continue
+        new = memo[id(real)]
+        if type(real) is not type(new) or real.node.source != new.node.source:
+            continue  # a morph's box may be read from its target, but their glyphs don't correspond
+        new._resolve_for_view()
+        for glyph, copied in zip(glyphs, new._glyphs, strict=True):
+            _alias(glyph, copied, memo)
+
+
+def copy_at_poses(handle, family, poses: dict, memo: dict):
+    """Copy the played parts of a graph first, then assemble the rest around them.
+    Both names of a placed object (the authored handle and its shadow) designate
+    one copy, including its node. No copy ever imports the shadow itself."""
+    for real in family:
+        shadow = poses.get(id(real))
+        if shadow is None:
+            continue
+        if id(shadow) not in memo:
+            copy_placed(shadow, memo)
+        new = memo[id(shadow)]
+        # A member played via a collection may already be in scene coordinates
+        # in the shadow graph. Rejoining its real owner must undo that bake too.
+        placed = ("placed", id(real))
+        if id(real) not in memo and placed in poses:
+            memo[placed] = poses[placed]
+        _alias(real, new, memo)
+
+    return copy_placed(handle, memo, family=family)
 
 
 def _handles(handle) -> list:

@@ -27,9 +27,19 @@ pub(crate) fn page_setup() -> String {
 
 /// The equation document; returns it and the byte offset where the math starts.
 pub(crate) fn equation_doc(typst_math: &str) -> (String, usize) {
-    let head = format!("{}#import \"/prelude.typ\": *\n#box[$ ", page_setup());
+    equation_doc_in(typst_math, false)
+}
+
+/// The equation document in display style, or in text style when `inline` (TeX's `$…$` in
+/// a paragraph): the same block equation with its body in `math.inline`, as `\textstyle`
+/// sets it, so that its box is measured as a display's is (Typst's inline equation would
+/// take the text's edges as its height and depth).
+fn equation_doc_in(typst_math: &str, inline: bool) -> (String, usize) {
+    let open = if inline { "#box[$ #math.inline($ " } else { "#box[$ " };
+    let close = if inline { " $.body) $]" } else { " $]" };
+    let head = format!("{}#import \"/prelude.typ\": *\n{open}", page_setup());
     let off = head.len();
-    (format!("{head}{typst_math} $]\n"), off)
+    (format!("{head}{typst_math}{close}\n"), off)
 }
 
 pub(crate) fn compile(w: &EqWorld) -> Result<PagedDocument, TsError> {
@@ -59,19 +69,91 @@ pub(crate) fn raw_box(typst_math: &str) -> Result<([f32; 3], Vec<(f32, f32)>), T
     let (eq, eq_pos) = find_eq_frame(&doc.pages()[0].frame);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
+    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: true }, &mut raw)?;
     let b = [eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT];
     Ok((b.map(|v| v as f32), raw.iter().map(|r| (r.transform[4] as f32, r.transform[5] as f32)).collect()))
 }
 
 pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
+    typeset_in(tex, false)
+}
+
+/// An equation in display style, as `MathTex` sets one, or in text style when `inline`, as
+/// TeX sets a paragraph's `$…$`.
+pub(crate) fn typeset_in(tex: &str, inline: bool) -> Result<Typeset, TsError> {
     if tex.len() > MAX_SOURCE_BYTES {
         return Err(TsError::new(
             ErrorKind::Limit,
             format!("input is {} bytes; the limit is {MAX_SOURCE_BYTES}", tex.len()),
         ));
     }
-    let conv = timed(Phase::Convert, || emitter::convert(tex)).map_err(|e| match e {
+    let conv = timed(Phase::Convert, || emitter::convert_in(tex, inline)).map_err(convert_error)?;
+    let tree = timed(Phase::Convert, || syntax::build(&conv.tree, &conv.offsets, &conv.ligatures, tex.len() as u32));
+    let (doc, off) = equation_doc_in(&conv.typst, inline);
+    let sh = world::shared();
+    let w = sh.world(doc);
+    let doc = timed(Phase::Compile, || compile(&w))?;
+    let page = &doc.pages()[0].frame;
+    let (eq, eq_pos) = find_eq_frame(page);
+    let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
+    let mut raw = Vec::new();
+    let mut marks = Vec::new();
+    frame::collect_marked(page, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: true }, &mut raw, &mut marks)?;
+
+    Ok(timed(Phase::Provenance, || {
+        let spans = span_table(&w);
+        let index = MapIndex::new(&conv.map);
+        let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
+        let mut owners: HashMap<Span, Option<u32>> = HashMap::new();
+        let mut marks = marks.iter().peekable();
+        for (k, item) in raw.into_iter().enumerate() {
+            while let Some(m) = marks.next_if(|m| m.at == k) {
+                place_text_box(&mut ts, m, &conv.text_boxes, &tree);
+            }
+            let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
+                Some((node, src)) => (node, src),
+                None => {
+                    let node = match resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind)) {
+                        Some(n) => Some(n),
+                        // once per definition span: an equation may repeat a command
+                        None => *owners.entry(item.span).or_insert_with(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name))),
+                    };
+                    let node = node.unwrap_or(NONE);
+                    (node, if node == NONE { (NONE, NONE) } else { (tree.nodes[node as usize].start, tree.nodes[node as usize].end) })
+                }
+            };
+            ts.push(item, node, Some(src));
+        }
+        for m in marks {
+            place_text_box(&mut ts, m, &conv.text_boxes, &tree);
+        }
+        ts.content.syntax = tree.nodes;
+        ts
+    }))
+}
+
+/// A text box's glyphs (`emitter::Converted::text_boxes`) where the walk found its box,
+/// each drawn with its character's own outline and attributed to the characters it sets
+/// (one, or the cluster a ligature makes).
+fn place_text_box(ts: &mut Typeset, m: &frame::Mark, boxes: &[(u32, crate::texpar::TextBox)], tree: &syntax::Tree) {
+    let (base, b) = &boxes[m.index];
+    let [a, bb, ..] = m.transform.as_coeffs();
+    let scale = a.hypot(bb);
+    for g in &b.glyphs {
+        let path = crate::tfm::outline(g.font.font.name, g.code).expect("every character of a bundled font has its outline");
+        let size = g.font.size as f64 / crate::tfm::UNITY as f64;
+        // the box's baseline is its height below its top
+        let t = m.transform * Affine::new([size, 0.0, 0.0, -size, g.x, b.h - g.y]);
+        let (s, e) = (base + g.source.0, base + g.source.1);
+        let (node, src) = tree.glyph(s, e).unwrap_or((NONE, (NONE, NONE)));
+        let advance = g.advance * scale;
+        ts.push_text(g.font.font.name, &g.font.font.ps_name, g.code, path, t.as_coeffs(), m.rgba, node, src, advance, NONE);
+    }
+}
+
+/// The library's error for a conversion that failed.
+pub(crate) fn convert_error(e: ConvertFailure) -> TsError {
+    match e {
         ConvertFailure::Limit(mitex_parser::ParseLimit::MacroBudget) => TsError::new(
             ErrorKind::Limit,
             format!(
@@ -91,41 +173,7 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         ),
         ConvertFailure::Convert(msg) => TsError::new(ErrorKind::Convert, msg),
         ConvertFailure::Compile(msg) => TsError::new(ErrorKind::Compile, msg),
-    })?;
-    let tree = timed(Phase::Convert, || syntax::build(&conv.tree, &conv.offsets, &conv.ligatures, tex.len() as u32));
-    let (doc, off) = equation_doc(&conv.typst);
-    let sh = world::shared();
-    let w = sh.world(doc);
-    let doc = timed(Phase::Compile, || compile(&w))?;
-    let page = &doc.pages()[0].frame;
-    let (eq, eq_pos) = find_eq_frame(page);
-    let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
-    let mut raw = Vec::new();
-    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
-
-    Ok(timed(Phase::Provenance, || {
-        let spans = span_table(&w);
-        let index = MapIndex::new(&conv.map);
-        let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
-        let mut owners: HashMap<Span, Option<u32>> = HashMap::new();
-        for item in raw {
-            let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
-                Some((node, src)) => (node, src),
-                None => {
-                    let node = match resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind)) {
-                        Some(n) => Some(n),
-                        // once per definition span: an equation may repeat a command
-                        None => *owners.entry(item.span).or_insert_with(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name))),
-                    };
-                    let node = node.unwrap_or(NONE);
-                    (node, if node == NONE { (NONE, NONE) } else { (tree.nodes[node as usize].start, tree.nodes[node as usize].end) })
-                }
-            };
-            ts.push(item, node, Some(src));
-        }
-        ts.content.syntax = tree.nodes;
-        ts
-    }))
+    }
 }
 
 /// The equation's frame: the first group on the page (the box holding the equation).

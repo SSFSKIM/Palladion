@@ -27,6 +27,8 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
 
 from __future__ import annotations
 
+from palladion.core import Glyph
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
@@ -50,7 +52,7 @@ class ReplacementTransform(Morphing):
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
-                 suspend_mobject_updating: bool = True, introducer: bool = False, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None):
         if remover:  # Manim removes the source, then cannot find it to replace (Scene.replace)
             raise ValueError(f"{type(self).__name__}: remover=True takes the source off before the target replaces "
                              "it, which Manim refuses (Could not find it in scene)")
@@ -77,6 +79,8 @@ class Transform(Morphing):
     item should instead address the target's original family.
     """
 
+    _positional_alignment = True
+
     def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
         if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
             return ReplacementTransform(*args, **kwargs)
@@ -85,7 +89,7 @@ class Transform(Morphing):
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
                  path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
                  rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
-                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
+                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool | None = None,
                  introducer: bool = False, key: str | None = None):
         super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
                          path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
@@ -113,10 +117,25 @@ class Transform(Morphing):
         self._target = compiler.lens.at(self, self.target_mobject)
         super()._prepare()
         compiler.core.enroll(self._stand().node)
+        if self._group is not None:
+            # Result members move through this shell's placement, not
+            # through the original owner (which now draws nothing).
+            from palladion.mobject.membership import register_owner
+            register_owner(self._group)
         super()._plan(compiler)
-        records = [ResultRecord(self, i, node, Result(self, i, node))
-                   for i, node in enumerate(self._nodes)]
-        compiler.lens.give(self, self._aligned, records)
+        # A glyph outline is defined only by its typeset owner. The morph
+        # reads it there and fades the extra pair via node opacity. Either
+        # end may be padding, and the rate may return to the source.
+        records = []
+        for i, pair in enumerate(self._ready()):
+            source = pair.source.faded
+            # Path padding fades by paint on an outline copy; glyph padding
+            # fades by opacity on the pair. Both are transient.
+            target = pair.target.faded or isinstance(pair.target.handle, _FadedCopy)
+            final = self._progress(1., i, len(self._nodes)) if source or target else 1.
+            records.append(ResultRecord(self, i, pair.node, Result(self, i, pair.node),
+                                        faded_source=source, faded_target=target, final_progress=final))
+        compiler.lens.give(self, self._aligned, records, positional=self._positional_alignment)
 
     def _families(self):
         what = type(self).__name__
@@ -125,15 +144,26 @@ class Transform(Morphing):
         self._refuse_inner(source)
         self._refuse_followers(source)
         self._aligned = source
-        return [(s, End(_FadedCopy(t.handle, self)) if t.faded else t)
-                for s, t in align(source, target, what)]
+        return self._pair_ends(source, target)
+
+    def _pair_ends(self, source, target):
+        return [(s, End(_FadedCopy(t.handle, self)) if t.faded and not isinstance(t.handle.node, Glyph) else t)
+                for s, t in align(source, target, type(self).__name__)]
 
     def _end_node(self, end: End):
+        from palladion.core import Group as CoreGroup
+
         if isinstance(end.handle, _FadedCopy):
             node = end.handle.node
             if node.parent is None:
                 self._hidden().node.add(node)
             return node
+        node = None if end.point or end.handle is None else end.handle.node
+        if isinstance(node, CoreGroup) and node.type_name != "Morphs":
+            raise DiagnosticError(
+                "SUBJECT_GEOMETRY_UNAVAILABLE",
+                f"Transform: {end.handle!r} places its members but has no outline of its own. "
+                "Use FadeTransform(source, target) to crossfade the two groups instead.", *self.site)
         return super()._end_node(end)
 
     def _replaced(self):
@@ -154,24 +184,24 @@ class Transform(Morphing):
         for n in nodes:
             p = n.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
-                raise NotImplementedError(
-                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, is drawn inside "
-                    f"{_name(p)}, an owner with a node of its own (a part or letter of an equation or text, a member "
-                    "of a card, a layout container or axes), which would not parent the results. Write "
-                    "ReplacementTransform(a, b).")
+                raise DiagnosticError(
+                    "MORPH_OWNED_SOURCE",
+                    f"Transform: {_name(n)}, part of {self.mobject!r}, is drawn inside {_name(p)}. "
+                    "The new drawing would lose that placement.", *self.site)
 
     def _refuse_followers(self, source) -> None:
         """A drawable of the source, or a group of it with a node, that follows something
         (an `always` placement, a live read in its base) is refused: Manim resumes the
         source's updaters on its new shape, and a result does not inherit the binding. Each
         member the morph pairs is read, a glyph of a text among them."""
-        from palladion.timeline.compile import _followed, _follows
+        from palladion.timeline.compile import _followed, _follows, _function_follows
 
         for m in _walk(source):
             n = getattr(m.handle, "node", None)
             if n is None:
                 continue
-            props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
+            props = (_followed(n) + (["points"] if _follows(n, "geometry") else [])
+                     + (["its function"] if _function_follows(n) else []))
             if props:
                 raise NotImplementedError(
                     f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, follows something "

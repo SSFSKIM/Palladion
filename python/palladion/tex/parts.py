@@ -25,6 +25,25 @@ class TexSelection(GlyphSelection):
         self.tex_string = tex_string
         super().__init__(equation, find, what=what or repr(tex_string), requery=requery)
 
+    # Check public reads of cached members, not the kernel's private walk:
+    # hand-over collects members before it binds their external pages.
+    def split(self):
+        self._equation._check_structure()
+        return super().split()
+
+    def get_family(self, recurse=True):
+        self._equation._check_structure()
+        return super().get_family(recurse)
+
+    def _prepare_family_paint(self):
+        self._equation._check_structure()
+        self._resolve_for_view()
+
+    @GlyphSelection.submobjects.getter
+    def submobjects(self):
+        self._equation._check_structure()
+        return super().submobjects
+
     def get_tex_string(self) -> str | None:
         return self.tex_string
 

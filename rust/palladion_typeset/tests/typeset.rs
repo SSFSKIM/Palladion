@@ -1,7 +1,8 @@
 //! K3.a's acceptance through the Rust API: provenance on S2's 20 amsmath equations,
 //! determinism across processes, the closed list of TeX rules (FD13) against numbers
 //! measured with LaTeX, hardening on the malformed corpus, and S2 section 8's layouts.
-//! Every string here was written for Palladion (none comes from the public corpus).
+//! Every string here was written for Palladion (none comes from the public corpus), but for
+//! the two bodies `radicals_are_set_by_rule_11_on_tex_boxes` names.
 mod common;
 use common::{corpus_tool, crate_dir};
 use std::process::Command;
@@ -61,15 +62,19 @@ fn provenance_is_complete_on_the_amsmath_equations() {
 #[test]
 fn output_is_byte_identical_across_processes() {
     let exe = corpus_tool();
-    let file = format!("{}/corpus/amsmath-20.txt", crate_dir());
-    let run = || {
-        let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        out.stdout
-    };
-    let (a, b) = (run(), run());
-    assert!(a.len() > 10_000);
-    assert!(a == b, "two processes produced different bytes");
+    // math lines, and requests as JSON lines (Tex paragraphs among them)
+    for name in ["amsmath-20.txt", "tex-paragraphs.jsonl"] {
+        let file = format!("{}/corpus/{name}", crate_dir());
+        let run = || {
+            let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        let (a, b) = (run(), run());
+        assert!(a.len() > 10_000, "{name}");
+        assert!(!String::from_utf8_lossy(&a).contains("\"Err\""), "{name}: a request failed");
+        assert!(a == b, "{name}: two processes produced different bytes");
+    }
 }
 
 #[test]
@@ -258,14 +263,14 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     let low = |tex: &str, src: &str, n: usize| ink_of(&inks(tex), src)[n][1];
     // a subscript beside a superscript in script style drops to cmsy7's sub2 (0.285714 at
     // 7 pt), not cmsy10's: the inner y at 0.1104
-    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.003), "{}", low("Q+x^{x^2_y}", "y", 0));
+    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.001), "{}", low("Q+x^{x^2_y}", "y", 0));
     // a superscript of a script-style nucleus rises by cmsy7's sup2 (0.431115): y at 0.6122
-    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.003), "{}", low("Q+x^{x^y}", "y", 0));
+    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.001), "{}", low("Q+x^{x^y}", "y", 0));
     // a text-style superscript (a display fraction's numerator) rises by sup2, not sup1:
     // latex puts the 2 0.3739 above the x's bottom
     let v = inks(r"\frac{x^2}{y}");
     let d = ink_of(&v, "2")[0][1] - ink_of(&v, "x")[0][1];
-    assert!(near(d, 0.3739, 0.003), "{d}");
+    assert!(near(d, 0.3739, 0.001), "{d}");
     // a superscript on a tall nucleus sits sup_drop below its top, sup_drop being cmsy7's
     // (0.353171 at 7 pt = 0.2472 em): latex puts the 2's bottom 0.2472 under the
     // delimiter's top
@@ -273,7 +278,538 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     let top = v.iter().filter(|(s, _)| s.ends_with(')')).map(|(_, i)| i[3]).fold(f64::MIN, f64::max);
     let sup = ink_of(&v, "2").iter().map(|i| i[1]).fold(f64::MIN, f64::max);
     let d = top - sup;
-    assert!(near(d, 0.2472, 0.003), "{d}");
+    // the nucleus's height is the delimiter's TFM box, as TeX's (rule 18a reads boxes)
+    assert!(near(d, 0.2472, 0.0005), "{d}");
+}
+
+/// Each drawn item: its source text and its origin's y (its baseline), in em, y up.
+fn baselines(tex: &str) -> Vec<(String, f64)> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .map(|it| {
+            let (s, e) = it.source;
+            (tex.get(s as usize..e as usize).unwrap_or("").to_string(), f64::from(it.transform[5]))
+        })
+        .collect()
+}
+
+#[test]
+fn scripts_are_placed_by_their_tex_boxes() {
+    // Rule 18 reads boxes: the nucleus's height and depth (18a), the superscript's depth
+    // (18c, 18e) and the subscript's height (18b, 18e), which TeX takes from each
+    // character's TFM box, not its ink. cmsy7's minus is 0.8333 pt deep though its ink
+    // sits on the axis, so in E_{21}^{-1} the scripts are closer than 4θ and rule 18e
+    // fires: the subscript drops to close the gap, then both rise by ψ. Read from the
+    // ink, the superscript stood 0.0149 em low and the subscript 0.0194 em high (C3 V12:
+    // 1.25 px at font size 52, 1080p). Baselines from LaTeX's \showbox (Manim's preamble,
+    // TeX Live 2026), in em from the nucleus's baseline, y up; each source text's
+    // baselines compared in sorted order.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        ("E_{21}^{-1}", &[("E", 0.0), ("-", 0.427776), ("1", 0.427776), ("2", -0.26666), ("1", -0.26666)]),
+        ("E_{32}^{-1}", &[("-", 0.427776), ("3", -0.26666), ("2", -0.26666)]),
+        ("x_1^{-1}", &[("-", 0.427776), ("1", 0.427776), ("1", -0.26666)]),
+        // a superscript alone (18c), a minus in it included
+        ("E^{-1}", &[("-", 0.412892), ("1", 0.412892)]),
+        ("x^2", &[("2", 0.412892)]),
+        ("e^{-x}", &[("-", 0.412892), ("x", 0.412892)]),
+        ("x^{n+1}", &[("n", 0.412892), ("+", 0.412892), ("1", 0.412892)]),
+        // a subscript alone (18b)
+        ("x_1", &[("1", -0.149998)]),
+        ("E_{21}", &[("2", -0.149998), ("1", -0.149998)]),
+        ("a_{n+1}", &[("n", -0.149998), ("+", -0.149998), ("1", -0.149998)]),
+        // both, the gap wide enough (18d) or not (18e)
+        ("x_1^2", &[("2", 0.412892), ("1", -0.247217)]),
+        ("x_{ij}^{2}", &[("2", 0.412892), ("i", -0.247217), ("j", -0.247217)]),
+        ("P^{(k)}_{(j)}", &[("k", 0.519442), ("j", -0.340549)]),
+        ("a_1^{(H)}", &[("H", 0.519442), ("1", -0.26666)]),
+        ("z_{1}^{-}", &[("-", 0.427777), ("1", -0.266659)]),
+        // a tall nucleus (18a): its box's height less sup_drop, its depth plus sub_drop.
+        // The fraction's numerator is read relative to: rule 15 shifts it by the MATH
+        // table's 0.677 where TeX's num1 is 0.676508.
+        (r"{\frac{a}{b}}^2", &[("a", 0.676508), ("2", 0.859842)]),
+        (r"\left(\frac{1}{2}\right)_1^2", &[("2", 1.202791), ("1", -1.00001)]),
+        // a nucleus that is not one character is a box (18a): an operator name, a text
+        (r"\log_2 x", &[("2", -0.244443)]),
+        (r"\log_{10} x", &[("1", -0.244443), ("0", -0.244443)]),
+        (r"\sin^2 x", &[("2", 0.420639)]),
+        (r"\cosh^2 x", &[("2", 0.447224)]),
+        (r"\mathrm{m/s}^2", &[("2", 0.50278)]),
+        (r"\mathrm{min}^{-1}", &[("-", 0.420639)]),
+        // a text's box is its characters', not its line's
+        (r"\text{ m}^2", &[("2", 0.412892)]),
+        // ... but a braced group of one ordinary atom is that atom (TeX §1186), a number's
+        // scripts go on its last digit, and TeX makes one character of a styled letter and
+        // of an accented letter with scripts
+        ("{a}^2", &[("2", 0.412892)]),
+        (r"\textstyle 10^2", &[("2", 0.362892)]),
+        (r"\mathbf{A}^2", &[("2", 0.412892)]),
+        (r"\mathrm{d}^2", &[("2", 0.412892)]),
+        (r"\hat{x}^2", &[("2", 0.412892)]),
+        (r"\hat{A}^2", &[("2", 0.412892)]),
+        (r"\operatorname{sgn}_1", &[("1", -0.244443)]),
+        // a delimiter TeX assembles from pieces: its box spans them all
+        (r"\left(\begin{matrix}a\\b\\c\\d\end{matrix}\right)^2", &[("2", 2.402803)]),
+        // a large operator's scripts in text style, and an integral's, from its TFM box
+        (r"\textstyle\sum_{n=1}^\infty a", &[("\\infty", 0.502786), ("n", -0.300005)]),
+        (r"\oint_C f", &[("C", -0.911122)]),
+        // ... and in script style (cmex7's proportions)
+        (r"x^{\sum_{i=1}^n a}", &[("n", 0.714671), ("i", 0.187887), ("a", 0.412892)]),
+        // each style: the nucleus's style picks the symbol font
+        (r"\textstyle x^2", &[("2", 0.362892)]),
+        (r"\textstyle E_{21}^{-1}", &[("-", 0.427776), ("2", -0.26666)]),
+        (r"\scriptstyle E_{21}^{-1}", &[("-", 0.324446), ("2", -0.217103)]),
+        (r"\scriptscriptstyle E_{21}^{-1}", &[("-", 0.255557), ("2", -0.247137)]),
+        ("x^{E_{21}^{-1}}", &[("E", 0.412892), ("-", 0.737338), ("2", 0.195789)]),
+    ];
+    let mut bad = Vec::new();
+    for (tex, want) in cases {
+        let mut got = baselines(tex);
+        if tex.contains(r"\frac{a}") {
+            // baselines from the numerator's, on both sides
+            let a = got.iter().find(|(s, _)| s == "a").map(|(_, y)| *y).unwrap() - 0.676508;
+            got.iter_mut().for_each(|(_, y)| *y -= a);
+        }
+        let mut texts: Vec<&str> = want.iter().map(|(s, _)| *s).collect();
+        texts.dedup();
+        for text in texts {
+            let mut w: Vec<f64> = want.iter().filter(|(s, _)| *s == text).map(|(_, y)| *y).collect();
+            let mut g: Vec<f64> = got.iter().filter(|(s, _)| s == text).map(|(_, y)| *y).collect();
+            // a text set more often than the case lists (a fraction's digits) is matched by
+            // the listed baselines nearest
+            if g.len() != w.len() {
+                g.retain(|y| w.iter().any(|x| near(*x, *y, 0.01)));
+            }
+            w.sort_by(f64::total_cmp);
+            g.sort_by(f64::total_cmp);
+            let ok = g.len() == w.len() && g.iter().zip(&w).all(|(a, b)| near(*a, *b, 5e-5));
+            if !ok {
+                bad.push(format!("{tex} {text}: latex {w:?}, here {g:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn a_decorated_nucleus_is_a_box() {
+    // TeX's overline and underline are boxes (rules 9 and 10) with θ of clearance beyond the
+    // rule, so a superscript sits sup_drop (cmsy7's, 0.247220 em) below the rule's top plus
+    // θ, a subscript sub_drop (0.05 em) below its bottom less θ. latex: \overline{A}^2
+    // puts the 2 at 0.636101, \underline{y}_1 the 1 at -0.444432, and \sqrt{2}^2 the 2 at
+    // 0.708817; each is read against the rule this layout draws too.
+    let rule = |tex: &str| {
+        let b = typeset_batch(&[Request::Math(tex)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
+        let it = c.items.iter().find(|it| it.rule).expect("a rule");
+        b.outlines[it.outline as usize].path.bounds_through(it.transform.map(f64::from)).unwrap()
+    };
+    let y = |tex: &str, src: &str| baselines(tex).into_iter().find(|(s, _)| s == src).unwrap().1;
+    let u = y(r"\overline{A}^2", "2");
+    assert!(near(u, 0.636101, 5e-5), "{u}");
+    let top = rule(r"\overline{A}^2")[3];
+    assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
+    let v = y(r"\underline{y}_1", "1");
+    assert!(near(v, -0.444432, 5e-5), "{v}");
+    let bottom = rule(r"\underline{y}_1")[1];
+    assert!(near(v, bottom - 0.04 - 0.05, 5e-5), "{v} {bottom}");
+    // a radical's box holds θ of clearance over its rule too (rule 11)
+    let u = baselines(r"\sqrt{2}^2").into_iter().filter(|(s, _)| s == "2").map(|(_, y)| y).fold(f64::MIN, f64::max);
+    assert!(near(u, 0.708817, 5e-5), "{u}");
+    let top = rule(r"\sqrt{2}^2")[3];
+    assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
+}
+
+/// Each drawn mark: its source text, whether it is a rule, and its exact ink box (em, y up).
+fn marks(tex: &str) -> Vec<(String, bool, [f64; 4])> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .filter_map(|it| {
+            let ink = b.outlines[it.outline as usize].path.bounds_through(it.transform.map(f64::from))?;
+            let (s, e) = it.source;
+            Some((tex.get(s as usize..e as usize).unwrap_or("").to_string(), it.rule, ink))
+        })
+        .collect()
+}
+
+/// LaTeX's marks, case by case (the case, its tolerance across, and per mark its source text
+/// here, whether it is a rule, whether its left edge is pinned, and LaTeX's ink box): each
+/// is met by the nearest mark of that source text and kind, its bottom and top within
+/// 5e-5 em and, where pinned, its left edge within the case's tolerance.
+type MarkCase<'a> = (&'a str, f64, &'a [(&'a str, bool, bool, [f64; 4])]);
+
+fn assert_marks(cases: &[MarkCase]) {
+    let mut bad = Vec::new();
+    for (tex, xtol, want) in cases {
+        let mut got = marks(tex);
+        for (src, rule, pin, w) in *want {
+            let best = got
+                .iter()
+                .enumerate()
+                .filter(|(_, (s, r, _))| s == src && r == rule)
+                .min_by(|(_, a), (_, b)| {
+                    let d = |g: &[f64; 4]| g.iter().zip(w).map(|(p, q)| (p - q).abs()).fold(0.0, f64::max);
+                    d(&a.2).total_cmp(&d(&b.2))
+                })
+                .map(|(i, _)| i);
+            let Some(i) = best else {
+                bad.push(format!("{tex}: no mark {src}"));
+                continue;
+            };
+            let (_, _, g) = got.remove(i);
+            let ok = near(g[1], w[1], 5e-5) && near(g[3], w[3], 5e-5) && (!pin || near(g[0], w[0], *xtol));
+            if !ok {
+                bad.push(format!("{tex} {src}{}: latex {w:?}, here {g:?}", if *rule { " (rule)" } else { "" }));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn radicals_are_set_by_rule_11_on_tex_boxes() {
+    // Rule 11 on TeX's boxes (tex.web §737): the radicand's TFM box x, the clearance φ (θ +
+    // σ5/4 in display style, θ + θ/4 otherwise), the first sign of TeX's chain whose TFM
+    // height plus depth covers h + d + φ + θ, φ widened by half of what the sign's depth
+    // exceeds, the rule the sign's TFM height thick on its reference point; an index after
+    // amsmath's \root. Each size of the chain: cmsy10's surd (1 em), cmex10's 1.2, 1.8 (where
+    // the face's ink chose its own 1.4 em size), 2.4 and 3 em, the recipe above it (one
+    // mark, its pieces' union); in text style; in scripts, cmsy7's, then cmsy10's before
+    // cmex's (var_delimiter, tex.web §708), and cmsy5's; with an index; over \rightarrow,
+    // whose negative TFM depth TeX's box does not keep. Then the two bodies
+    // of the public corpus whose radical the placement census found 0.6 px off once the
+    // radicand's script sat by TeX's boxes (the sign was sized by the radicand's ink): their
+    // radical's marks, the fraction inside being rule 15's (its own row).
+    // Marks from LaTeX's \showbox (Manim's preamble, TeX Live 2026) and the characters'
+    // Type 1 ink. A left edge is pinned within 5e-5 em where the face advances before it
+    // are TFM-exact, else 1e-3 (they are TFM widths rounded to 1/1000 em); in the cases
+    // with \Bigg and \left the delimiters' own widths differ (rule 19's row), so only the
+    // radical's marks are pinned across.
+    assert_marks(&[
+        (r"\sqrt{2}", 5e-5, &[
+            (r"\sqrt{2}", false, true, [0.073000, -0.083960, 0.853000, 0.916040]),
+            (r"2", false, true, [0.883336, 0.000000, 1.282336, 0.666000]),
+            (r"\sqrt{2}", true, true, [0.833336, 0.876040, 1.333338, 0.916038]),
+        ]),
+        (r"\textstyle\sqrt{2}", 5e-5, &[
+            (r"\sqrt{2}", false, true, [0.073000, -0.132778, 0.853000, 0.867222]),
+            (r"2", false, true, [0.883336, 0.000000, 1.282336, 0.666000]),
+            (r"\sqrt{2}", true, true, [0.833336, 0.827221, 1.333338, 0.867219]),
+        ]),
+        (r"\sqrt{(x)}", 1e-3, &[
+            (r"\sqrt{(x)}", false, true, [0.110000, -0.256175, 1.020000, 0.943825]),
+            (r"(", false, true, [1.099002, -0.250000, 1.331002, 0.750000]),
+            (r"x", false, true, [1.417892, -0.011000, 1.915892, 0.442000]),
+            (r")", false, true, [2.017420, -0.250000, 2.249420, 0.750000]),
+            (r"\sqrt{(x)}", true, true, [1.000002, 0.903825, 2.349309, 0.943823]),
+        ]),
+        (r"\sqrt{\big(x\big)}", 1e-3, &[
+            (r"\sqrt{\big(x\big)}", false, true, [0.110000, -0.556173, 1.020000, 1.243827]),
+            (r"(", false, true, [1.152002, -0.348993, 1.413002, 0.850007]),
+            (r"x", false, true, [1.487338, -0.011000, 1.985338, 0.442000]),
+            (r")", false, true, [2.073866, -0.348993, 2.334866, 0.850007]),
+            (r"\sqrt{\big(x\big)}", true, true, [1.000002, 1.203827, 2.488201, 1.243825]),
+        ]),
+        (r"\sqrt{\Big(x\Big)}", 1e-3, &[
+            (r"\sqrt{\Big(x\Big)}", false, true, [0.111000, -0.856170, 1.020000, 1.543830]),
+            (r"(", false, true, [1.180002, -0.648990, 1.560002, 1.150010]),
+            (r"x", false, true, [1.626225, -0.011000, 2.124225, 0.442000]),
+            (r")", false, true, [2.204753, -0.648990, 2.584753, 1.150010]),
+            (r"\sqrt{\Big(x\Big)}", true, true, [1.000002, 1.503830, 2.765975, 1.543828]),
+        ]),
+        (r"\sqrt{\bigg(x\bigg)}", 1e-3, &[
+            (r"\sqrt{\bigg(x\bigg)}", false, true, [0.111000, -1.156167, 1.020000, 1.843833]),
+            (r"(", false, true, [1.208002, -0.948986, 1.700002, 1.450014]),
+            (r"x", false, true, [1.765117, -0.010999, 2.263117, 0.442001]),
+            (r")", false, true, [2.342645, -0.948986, 2.834645, 1.450014]),
+            (r"\sqrt{\bigg(x\bigg)}", true, true, [1.000002, 1.803833, 3.043758, 1.843831]),
+        ]),
+        (r"\sqrt{\Bigg(x\Bigg)}", 5e-5, &[
+            (r"(", false, false, [1.291559, -1.248984, 1.812559, 1.750016]),
+            (r"x", false, false, [1.876228, -0.011000, 2.374228, 0.442000]),
+            (r")", false, false, [2.452756, -1.248984, 2.973756, 1.750016]),
+            (r"\sqrt{\Bigg(x\Bigg)}", false, true, [0.111000, -1.456183, 1.076000, 2.143836]),
+            (r"\sqrt{\Bigg(x\Bigg)}", true, true, [1.055559, 2.103836, 3.210424, 2.143834]),
+        ]),
+        (r"x^{\sqrt{2}}", 1e-3, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\sqrt{2}", false, true, [0.637328, 0.326997, 1.244928, 1.026997]),
+            (r"2", false, true, [1.272575, 0.412892, 1.581975, 0.877692]),
+            (r"\sqrt{2}", true, true, [1.228475, 0.992697, 1.627088, 1.026695]),
+        ]),
+        (r"x^{\sqrt{(x)}}", 1e-3, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\sqrt{(x)}", false, true, [0.644528, 0.129142, 1.424528, 1.129142]),
+            (r"(", false, true, [1.485364, 0.238591, 1.667364, 0.937891]),
+            (r"x", false, true, [1.750966, 0.405891, 2.125466, 0.721591]),
+            (r")", false, true, [2.220540, 0.238591, 2.401840, 0.937891]),
+            (r"\sqrt{(x)}", true, true, [1.404864, 1.089141, 2.483340, 1.129139]),
+        ]),
+        (r"x^{y^{\sqrt{2}}}", 1e-3, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"y", false, true, [0.604428, 0.270092, 0.963528, 0.721592]),
+            (r"\sqrt{2}", false, true, [1.074204, 0.654959, 1.565204, 1.154959]),
+            (r"2", false, true, [1.596324, 0.714671, 1.845324, 1.047671]),
+            (r"\sqrt{2}", true, true, [1.550824, 1.126959, 1.891107, 1.154959]),
+        ]),
+        (r"\sqrt[3]{x}", 1e-3, &[
+            (r"3", false, true, [0.317771, 0.383916, 0.577771, 0.727916]),
+            (r"\sqrt[3]{x}", false, true, [0.135512, -0.190904, 0.915512, 0.809096]),
+            (r"x", false, true, [0.924848, -0.011000, 1.422848, 0.442000]),
+            (r"\sqrt[3]{x}", true, true, [0.895848, 0.769096, 1.467375, 0.809094]),
+        ]),
+        (r"\sqrt[n]{a+b}", 1e-3, &[
+            (r"n", false, true, [0.323271, 0.497752, 0.673271, 0.724252]),
+            (r"\sqrt[n]{a+b}", false, true, [0.235628, -0.100625, 1.015628, 0.899375]),
+            (r"a", false, true, [1.035964, -0.011000, 1.493964, 0.442000]),
+            (r"+", false, true, [1.802771, -0.083000, 2.467771, 0.583000]),
+            (r"b", false, true, [2.793769, -0.011000, 3.161769, 0.694000]),
+            (r"\sqrt[n]{a+b}", true, true, [0.995964, 0.859374, 3.175932, 0.899372]),
+        ]),
+        (r"\sqrt[10]{2}", 1e-3, &[
+            (r"1", false, true, [0.349271, 0.523250, 0.554771, 0.856250]),
+            (r"0", false, true, [0.657555, 0.512250, 0.918555, 0.856250]),
+            (r"\sqrt[10]{2}", false, true, [0.475795, -0.083960, 1.255795, 0.916040]),
+            (r"2", false, true, [1.286131, 0.000000, 1.685131, 0.666000]),
+            (r"\sqrt[10]{2}", true, true, [1.236131, 0.876040, 1.736133, 0.916038]),
+        ]),
+        (r"\sqrt{1+\left(\frac{-1}{x^2}\right)^2}", 1e-3, &[
+            (r"\sqrt{1+\left(\frac{-1}{x^2}\right)^2}", false, true, [0.111000, -1.054221, 1.020000, 1.945779]),
+            (r"\sqrt{1+\left(\frac{-1}{x^2}\right)^2}", true, true, [1.000002, 1.905778, 6.160840, 1.945776]),
+        ]),
+        (r"\int_{1}^{\infty} 2\pi\frac{1}{x} \sqrt{1+\left ( \frac{-1}{x^2} \right )^2} dx", 1e-3, &[
+            (r"\sqrt{1+\left ( \frac{-1}{x^2} \right )^2}", false, true, [4.042322, -1.054221, 4.951322, 1.945779]),
+            (r"\sqrt{1+\left ( \frac{-1}{x^2} \right )^2}", true, true, [4.931324, 1.905778, 10.092162, 1.945776]),
+        ]),
+        (r"\sqrt{\rightarrow}", 5e-5, &[
+            (r"\sqrt{\rightarrow}", false, true, [0.073000, -0.222744, 0.853000, 0.777256]),
+            (r"\rightarrow", false, true, [0.888336, -0.011000, 1.776336, 0.511000]),
+            (r"\sqrt{\rightarrow}", true, true, [0.833336, 0.737256, 1.833338, 0.777254]),
+        ]),
+    ]);
+}
+
+#[test]
+fn accents_are_set_by_rule_12_on_tex_boxes() {
+    // Rule 12 (tex.web §738): the accent's box (its character's width plus italic
+    // correction) centred on the base's (a character's holds its italic correction), moved
+    // right by the base character's skew, its kern with its font's skew character (cmmi's
+    // '177, cmsy's '060; none for cmr, cmbx or a box); and set on the base's TeX height h
+    // less min(h, x-height). Short and tall bases, a base with depth, cmmi's \vec (its box
+    // 0.65 em with its italic correction), calligraphic skew, an upright Greek letter (no
+    // skew), a bold letter (no skew, its box holding its italic correction), two letters or
+    // a letter and a space (boxes, no skew), the wide accents (cmex10's, and msbm10's over
+    // a base wider than 2 em, set by msbm's own x-height, 0.462964 em), and an accented
+    // letter with a prime or a subscript; and what follows a bold base: a letter where the
+    // base's box (with its italic correction) ends, a subscript where its character does. Marks as in
+    // radicals_are_set_by_rule_11_on_tex_boxes.
+    assert_marks(&[
+        (r"\hat{x}", 1e-3, &[
+            (r"\hat{x}", false, true, [0.179542, 0.540000, 0.446542, 0.694000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+        ]),
+        (r"\hat{A}", 5e-5, &[
+            (r"\hat{A}", false, true, [0.379893, 0.792777, 0.646893, 0.946777]),
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+        ]),
+        (r"\hat{f}", 1e-3, &[
+            (r"\hat{f}", false, true, [0.331285, 0.803890, 0.598285, 0.957890]),
+            (r"f", false, true, [0.053000, -0.205000, 0.552000, 0.705000]),
+        ]),
+        (r"\vec{v}", 1e-3, &[
+            (r"\vec{v}", false, true, [0.143170, 0.516000, 0.586170, 0.714000]),
+            (r"v", false, true, [0.029000, -0.011000, 0.468000, 0.442000]),
+        ]),
+        (r"\vec{E}", 1e-3, &[
+            (r"\vec{E}", false, true, [0.336343, 0.768777, 0.779343, 0.966777]),
+            (r"E", false, true, [0.038000, 0.000000, 0.763778, 0.680000]),
+        ]),
+        (r"\vec{F}", 5e-5, &[
+            (r"\vec{F}", false, true, [0.329400, 0.768777, 0.772400, 0.966777]),
+            (r"F", false, true, [0.038000, 0.000000, 0.748778, 0.680000]),
+        ]),
+        (r"\dot{R}", 5e-5, &[
+            (r"\dot{R}", false, true, [0.412954, 0.815777, 0.519954, 0.921777]),
+            (r"R", false, true, [0.041000, -0.022000, 0.755000, 0.683000]),
+        ]),
+        (r"\bar{\mathcal{A}}", 1e-3, &[
+            (r"\bar{\mathcal{A}}", false, true, [0.412686, 0.811778, 0.773686, 0.842778]),
+            (r"A", false, true, [0.027000, -0.049999, 0.798000, 0.722001]),
+        ]),
+        (r"\hat{\Gamma}", 5e-5, &[
+            (r"\hat{\Gamma}", false, true, [0.178500, 0.792777, 0.445500, 0.946777]),
+            (r"\Gamma", false, true, [0.033000, 0.000000, 0.582000, 0.680000]),
+        ]),
+        (r"\hat{\mathbf{v}}", 5e-5, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+        ]),
+        (r"\hat{xy}", 1e-3, &[
+            (r"\hat{xy}", false, true, [0.414843, 0.540000, 0.681843, 0.694000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"y", false, true, [0.600528, -0.205000, 1.061528, 0.442000]),
+        ]),
+        (r"\tilde{f}", 1e-3, &[
+            (r"\tilde{f}", false, true, [0.298285, 0.838890, 0.631285, 0.931890]),
+            (r"f", false, true, [0.053000, -0.205000, 0.552000, 0.705000]),
+        ]),
+        (r"\ddot{y}", 5e-5, &[
+            (r"\ddot{y}", false, true, [0.171637, 0.569000, 0.464637, 0.669000]),
+            (r"y", false, true, [0.029000, -0.205000, 0.490000, 0.442000]),
+        ]),
+        (r"\check{c}", 1e-3, &[
+            (r"\check{c}", false, true, [0.139935, 0.516000, 0.402935, 0.638000]),
+            (r"c", false, true, [0.041000, -0.011000, 0.430000, 0.442000]),
+        ]),
+        (r"\widehat{a}", 1e-3, &[
+            (r"\widehat{a}", false, true, [-0.018484, 0.562000, 0.547516, 0.744000]),
+            (r"a", false, true, [0.040000, -0.011000, 0.498000, 0.442000]),
+        ]),
+        (r"\widehat{AB}", 1e-3, &[
+            (r"\widehat{AB}", false, true, [0.054118, 0.827777, 1.503118, 1.024777]),
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+            (r"B", false, true, [0.792002, 0.000000, 1.506002, 0.683000]),
+        ]),
+        (r"\widetilde{xyz}", 1e-3, &[
+            (r"\widetilde{xyz}", false, true, [0.081136, 0.623000, 1.524136, 0.750000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"y", false, true, [0.600528, -0.205000, 1.061528, 0.442000]),
+            (r"z", false, true, [1.140688, -0.011000, 1.564688, 0.442000]),
+        ]),
+        (r"\widehat{AFB}", 1e-3, &[
+            (r"\widehat{AFB}", false, true, [-0.007356, 0.809367, 2.346644, 1.067367]),
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+            (r"F", false, true, [0.788002, 0.000000, 1.498780, 0.680000]),
+            (r"B", false, true, [1.573949, 0.000000, 2.287949, 0.683000]),
+        ]),
+        (r"\widetilde{AFB}", 1e-3, &[
+            (r"\widetilde{AFB}", false, true, [0.003644, 0.899368, 2.335644, 1.120368]),
+            (r"A", false, true, [0.035000, 0.000001, 0.721000, 0.716001]),
+            (r"F", false, true, [0.788002, 0.000001, 1.498780, 0.680001]),
+            (r"B", false, true, [1.573949, 0.000001, 2.287949, 0.683001]),
+        ]),
+        (r"\vec{p\,}", 1e-3, &[
+            (r"\vec{p\,}", false, true, [0.189985, 0.516000, 0.632985, 0.714000]),
+            (r"p", false, true, [-0.032000, -0.194000, 0.490000, 0.442000]),
+        ]),
+        (r"\hat{x}'", 1e-3, &[
+            (r"\hat{x}", false, true, [0.179542, 0.540000, 0.446542, 0.694000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"'", false, true, [0.605128, 0.441592, 0.780828, 0.804192]),
+        ]),
+        (r"\tilde{x}_0", 1e-3, &[
+            (r"\tilde{x}", false, true, [0.146542, 0.575000, 0.479542, 0.668000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"0", false, true, [0.607928, -0.163998, 0.932728, 0.314802]),
+        ]),
+        (r"\hat{\mathbf{v}}x", 1e-3, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"x", false, true, [0.651914, -0.011000, 1.149914, 0.442000]),
+        ]),
+        (r"\widehat{\mathbf{v}}x", 1e-3, &[
+            (r"\widehat{\mathbf{v}}", false, true, [0.028679, 0.575890, 0.594679, 0.757890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"x", false, true, [0.651914, -0.011000, 1.149914, 0.442000]),
+        ]),
+        (r"\hat{\mathbf{v}}_i", 1e-3, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"i", false, true, [0.639841, -0.156998, 0.851941, 0.314102]),
+        ]),
+        (r"\hat{\mathbf{v}}^2", 1e-3, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"2", false, true, [0.667014, 0.412892, 0.976414, 0.877692]),
+        ]),
+        (r"\hat{\mathbf{v}}_i x", 1e-3, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"i", false, true, [0.639841, -0.156998, 0.851941, 0.314102]),
+            (r"x", false, true, [0.968870, -0.011000, 1.466870, 0.442000]),
+        ]),
+    ]);
+}
+
+#[test]
+fn overlines_and_underlines_are_set_by_rules_9_and_10_on_tex_boxes() {
+    // Rules 9 and 10 (tex.web §734-735): the rule θ thick, 3θ above the base's TeX height or
+    // below its TeX depth, across the base's box (an underline under a slanted letter
+    // included, which Typst cut short by its italic correction); nested, in text style, and
+    // over a symbol whose TFM depth is below zero (\rightarrow), whose box TeX packs from
+    // the baseline.
+    // Marks as in radicals_are_set_by_rule_11_on_tex_boxes.
+    assert_marks(&[
+        (r"\overline{Q}", 5e-5, &[
+            (r"Q", false, true, [0.049000, -0.194001, 0.740000, 0.704999]),
+            (r"\overline{Q}", true, true, [0.000000, 0.803324, 0.790555, 0.843322]),
+        ]),
+        (r"\overline{x}", 5e-5, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\overline{x}", true, true, [0.000000, 0.550548, 0.571527, 0.590546]),
+        ]),
+        (r"\overline{AB}", 5e-5, &[
+            (r"A", false, true, [0.035000, -0.000001, 0.721000, 0.715999]),
+            (r"B", false, true, [0.792002, -0.000001, 1.506002, 0.682999]),
+            (r"\overline{AB}", true, true, [0.000000, 0.803324, 1.558682, 0.843322]),
+        ]),
+        (r"\underline{y}", 5e-5, &[
+            (r"y", false, true, [0.029000, -0.205000, 0.490000, 0.442000]),
+            (r"\underline{y}", true, true, [0.000000, -0.354436, 0.526160, -0.314438]),
+        ]),
+        (r"\underline{AB}", 5e-5, &[
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+            (r"B", false, true, [0.792002, 0.000000, 1.506002, 0.683000]),
+            (r"\underline{AB}", true, true, [0.000000, -0.159992, 1.558682, -0.119994]),
+        ]),
+        (r"\overline{\overline{x}}", 5e-5, &[
+            (r"x", false, true, [0.029000, -0.011001, 0.527000, 0.441999]),
+            (r"\overline{\overline{x}}", true, true, [0.000000, 0.750537, 0.571527, 0.790535]),
+            (r"\overline{x}", true, true, [0.000000, 0.550547, 0.571527, 0.590545]),
+        ]),
+        (r"\textstyle\overline{x}", 5e-5, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\overline{x}", true, true, [0.000000, 0.550548, 0.571527, 0.590546]),
+        ]),
+        (r"\underline{\rightarrow}", 5e-5, &[
+            (r"\rightarrow", false, true, [0.055000, -0.011000, 0.943000, 0.511000]),
+            (r"\underline{\rightarrow}", true, true, [0.000000, -0.159992, 1.000002, -0.119994]),
+        ]),
+        (r"\overline{\rightarrow}", 5e-5, &[
+            (r"\rightarrow", false, true, [0.055000, -0.011001, 0.943000, 0.510999]),
+            (r"\overline{\rightarrow}", true, true, [0.000000, 0.486868, 1.000002, 0.526866]),
+        ]),
+    ]);
+}
+
+#[test]
+fn limits_are_placed_by_their_tex_boxes() {
+    // Rule 13a on TeX's boxes: an upper limit max(ξ1 + d, ξ3) above the operator's box, a
+    // lower limit max(ξ2 + h, ξ4) below it (big_op_spacing1..4). Baselines from LaTeX's
+    // \showbox, in em, y up.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        (r"\sum_{n=1}^\infty a", &[("\\infty", 1.250004), ("n", -1.167783), ("=", -1.167783)]),
+        (r"\sum\limits_{i=1}^{n} p", &[("n", 1.250004), ("i", -1.179865)]),
+        (r"\prod_i x", &[("i", -1.179865)]),
+        (r"\bigcup_{i} A", &[("i", -1.179865)]),
+        (r"\lim_{x\to 2} g", &[("x", -0.617777), ("2", -0.617777)]),
+        (r"\max_{x} f", &[("x", -0.6)]),
+    ];
+    let mut bad = Vec::new();
+    for (tex, want) in cases {
+        let got = baselines(tex);
+        for (text, y) in *want {
+            // the limit's glyph of that text (the base's own letters sit at 0)
+            let g: Vec<f64> = got.iter().filter(|(s, gy)| s == text && gy.abs() > 0.1).map(|(_, y)| *y).collect();
+            if !(g.len() == 1 && near(g[0], *y, 2e-5)) {
+                bad.push(format!("{tex} {text}: latex {y}, here {g:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// Each drawn item: its source text and its origin's x, in em.
@@ -627,6 +1163,72 @@ fn every_symbol_takes_its_tfm_width_at_each_size() {
 }
 
 #[test]
+fn commands_with_characters_of_their_own_take_their_width_and_class() {
+    // #467: LaTeX sets these as msam10's and msbm10's own characters (CHARWD from tftopl),
+    // where the library drew another command's glyph; each is one item of that width, and
+    // attributed to the command; a relation is spaced as one (a\cmd b is a thick space, 5/18 em, wider on each side
+    // than a\mathord{\cmd}b) as the ordinary \varnothing and \hslash are not.
+    let cases = [
+        (r"\nleqq", 0.777781, true),
+        (r"\ngeqq", 0.777781, true),
+        (r"\nleqslant", 0.777781, true),
+        (r"\ngeqslant", 0.777781, true),
+        (r"\nsubseteqq", 0.777781, true),
+        (r"\nsupseteqq", 0.777781, true),
+        (r"\varsubsetneq", 0.777781, true),
+        (r"\varsupsetneq", 0.777781, true),
+        (r"\varsubsetneqq", 0.777781, true),
+        (r"\varsupsetneqq", 0.777781, true),
+        (r"\preccurlyeq", 0.777781, true),
+        (r"\succcurlyeq", 0.777781, true),
+        (r"\smallsmile", 0.777781, true),
+        (r"\varpropto", 0.777781, true),
+        (r"\thicksim", 0.777781, true),
+        (r"\thickapprox", 0.777781, true),
+        (r"\varnothing", 0.777781, false),
+        (r"\hslash", 0.54028, false),
+    ];
+    let mut bad = Vec::new();
+    for (cmd, wd, rel) in cases {
+        let c = math(cmd);
+        let advances: Vec<f32> = c.items.iter().map(|i| i.advance).collect();
+        if advances.len() != 1 || !close(advances[0], wd, 1e-3) {
+            bad.push(format!("{cmd}: advances {advances:?}, CHARWD {wd}"));
+        }
+        if c.items.iter().any(|i| i.source != (0, cmd.len() as u32)) {
+            bad.push(format!("{cmd}: not attributed to the command"));
+        }
+        let spaced = width(&format!("a{cmd} b")) - width(&format!("a\\mathord{{{cmd}}} b"));
+        let want = if rel { 2.0 * 5.0 / 18.0 } else { 0.0 };
+        if !close(spaced, want, 0.01) {
+            bad.push(format!("{cmd}: spaced {spaced}, TeX {want}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn math_accents_keep_texs_size_and_their_provenance() {
+    // LaTeX's \hat, \vec, ... are cmr's and cmmi's characters, which no larger size follows:
+    // over a wide base the accent is the one over a letter. Every glyph is attributed.
+    for (accent, wide) in [(r"\hat{x}", r"\hat{xyz}"), (r"\tilde{x}", r"\tilde{xyz}"), (r"\vec{x}", r"\vec{AB}"),
+                           (r"\check{x}", r"\check{xyz}"), (r"\breve{x}", r"\breve{xyz}")] {
+        let mark = |tex: &str| {
+            let b = typeset_batch(&[Request::Math(tex)]);
+            let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
+            assert!(c.items.iter().all(|i| i.node != NONE), "{tex}: an item is unattributed");
+            let i = c.items.iter().find(|i| i.source.0 == 0).unwrap_or_else(|| panic!("{tex}: no accent"));
+            b.outlines[i.outline as usize].clone()
+        };
+        let (narrow, broad) = (mark(accent), mark(wide));
+        assert_eq!((narrow.font, narrow.glyph), (broad.font, broad.glyph), "{wide}");
+    }
+    for tex in [r"\widehat{ab}", r"\widetilde{abcde}", r"\biggl/ x", r"\Diamond", r"\varnothing"] {
+        assert!(math(tex).items.iter().all(|i| i.node != NONE), "{tex}: an item is unattributed");
+    }
+}
+
+#[test]
 fn a_scripted_bar_is_an_ordinary_atom() {
     // TeX's | and \| are ordinary atoms, scripted or not; Typst would take a bar as a fence
     // and space it as one. Origins measured with latex:
@@ -748,9 +1350,10 @@ fn left_right_delimiters_come_in_texs_sizes() {
     let cases = r"\begin{cases}1&a\\2&b\\3&c\\4&d\\5&e\\6&f\end{cases}";
     let h = delim(cases, cases);
     assert!(near(h, 8.4, 0.01), "{h}");
-    // `|` is cmsy10's (1.0 em), then whole repeats of cmex10's 0.6 em rule ('014)
+    // `|` is cmsy10's (1.0 em), then whole repeats of cmex10's 0.6 em rule ('014), whose
+    // ink overhangs its box (-0.621 to 0.021 em): six repeats ink 3.642 em, as latex's do
     let h = delim(&format!(r"\left|{three}\right."), "|");
-    assert!(near(h, 3.6, 0.01), "{h}");
+    assert!(near(h, 3.642, 0.01), "{h}");
     // ⟨ has no extensible recipe: its largest size, 3.0 em
     let h = delim(&format!(r"\left\langle{three}\right."), r"\langle");
     assert!(near(h, 3.0, 0.01), "{h}");
@@ -1093,7 +1696,8 @@ fn text_is_set_in_palladion_text() {
             .iter()
             .all(|f| f == "PalladionText-BoldItalic")
     );
-    // text inside an equation: the text face; the mathematics around it: the math face
+    // text inside an equation: Computer Modern's text fonts, as LaTeX's OT1 sets it (a run
+    // set from their TFM metrics); the mathematics around it: the math face
     let tex = r"x \text{if } y \textrm{a} \textbf{b} \textit{c}";
     let c = math(tex);
     let fonts = fonts_of(Request::Math(tex));
@@ -1102,12 +1706,12 @@ fn text_is_set_in_palladion_text() {
         by_source,
         [
             ("x", "PalladionMath-Regular"),
-            ("i", "PalladionText-Regular"),
-            ("f", "PalladionText-Regular"),
+            ("i", "CMR10"),
+            ("f", "CMR10"),
             ("y", "PalladionMath-Regular"),
-            ("a", "PalladionText-Regular"),
-            ("b", "PalladionText-Bold"),
-            ("c", "PalladionText-Italic"),
+            ("a", "CMR10"),
+            ("b", "CMBX10"),
+            ("c", "CMTI10"),
         ]
     );
     // the only families: naming another one is an invalid request
@@ -1117,6 +1721,124 @@ fn text_is_set_in_palladion_text() {
     // the renamed face does not answer to Latin Modern's name (GUST's renaming request)
     let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Latin Modern Roman"), ..text_req("x") })]);
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
+}
+
+#[test]
+fn noto_serif_is_a_family_of_its_own_four_faces() {
+    // Noto Serif, the face Manim's Text draws in the owner's render image: Debian's four
+    // faces, chosen by weight and slant as fontconfig chooses among them there (the
+    // nearest weight: 500 is the regular, 600 the bold)
+    let noto = |weight: u16, italic: bool, t: &'static str| {
+        fonts_of(Request::Text(TextRequest { family: Some("Noto Serif"), weight, italic, ..text_req(t) }))
+    };
+    for (weight, italic, face) in [
+        (0, false, "NotoSerif-Regular"),
+        (100, false, "NotoSerif-Regular"),
+        (500, false, "NotoSerif-Regular"),
+        (600, false, "NotoSerif-Bold"),
+        (700, false, "NotoSerif-Bold"),
+        (900, false, "NotoSerif-Bold"),
+        (400, true, "NotoSerif-Italic"),
+        (700, true, "NotoSerif-BoldItalic"),
+    ] {
+        let got = noto(weight, italic, "Area = 1/2, \u{0436}");
+        assert!(got.iter().all(|f| f == face), "{weight} {italic}: {got:?}");
+    }
+    // a character it lacks is borrowed from a LaTeX face (the minus sign)
+    let minus = noto(400, false, "a\u{2212}b");
+    assert_eq!((minus[0].as_str(), minus[2].as_str()), ("NotoSerif-Regular", "NotoSerif-Regular"), "{minus:?}");
+    assert!(minus[1].starts_with("Palladion"), "{minus:?}");
+    // ... and one no linked face has is still an error
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("a \u{4e2d}") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{:?}", b.results[0]);
+    // the family answers to its name in any case, as Typst matches families
+    assert!(fonts_of(Request::Text(TextRequest { family: Some("noto serif"), ..text_req("x") })).iter().all(|f| f == "NotoSerif-Regular"));
+    // its word space is the face's own (260 thousandths of an em; Palladion Text's is 333)
+    let width = |family: &'static str, t: &'static str| {
+        let b = typeset_batch(&[Request::Text(TextRequest { family: Some(family), ..text_req(t) })]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+        c.width
+    };
+    assert!((width("Noto Serif", "a a") - width("Noto Serif", "aa") - 0.260).abs() < 1e-4);
+    assert!((width("Palladion Text", "a a") - width("Palladion Text", "aa") - 0.333).abs() < 1e-3);
+}
+
+/// Noto Serif text sets its glyphs where Manim CE 0.20.1 does with ManimPango 0.7.0 (what
+/// the owner's production has rendered with since 2026-10-01; 0.6.1 rounded every advance to a
+/// whole pixel of Pango's raster): each glyph's origin, in em from the first glyph's, read from
+/// the owner's renders' `media/texts` SVGs at Pango's size for the text's font size (font_size
+/// / 4.8 pt, rounded to Pango units, at 96 dpi).
+#[test]
+fn noto_serif_sets_glyphs_where_manim_with_manimpango_0_7_does() {
+    let cases: &[(&str, bool, &[f32])] = &[
+        ("discount at real rate 2.08%", false, &[0.00000, 0.61398, 0.93402, 1.38507, 1.87710, 2.45403, 3.08897, 3.73391, 4.34586, 4.90887, 5.52082, 5.99189, 6.52691, 7.08991, 7.65995, 8.11101, 8.67401, 9.02596, 9.82098, 10.37994, 10.62994, 11.18889, 11.74784]),  // font_size 26
+        ("× 697,917 trades a day", false, &[0.00000, 0.81906, 1.37808, 1.93709, 2.49611, 2.74611, 3.30512, 3.86414, 4.68320, 5.03516, 5.48619, 6.04922, 6.66323, 7.19827, 7.90934, 8.73242, 9.34643, 9.88950]),  // font_size 28
+        ("the central limit theorem", true, &[0.00000, 0.40500, 1.07203, 1.90301, 2.43000, 3.00094, 3.66797, 4.07297, 4.57594, 5.17488, 5.78695, 6.13898, 6.49102, 7.47703, 7.82906, 8.49410, 8.89910, 9.56613, 10.13707, 10.75008, 11.27309, 11.84402]),  // font_size 30
+        ("What tells them apart?", false, &[0.00000, 1.04708, 1.68210, 2.24514, 2.85709, 3.20909, 3.74411, 4.05412, 4.36413, 5.07514, 5.42713, 6.06215, 6.59717, 7.80215, 8.36519, 8.97922, 9.54226, 10.01327, 10.36526]),  // font_size 34
+        ("ETF leg:      +$1.10", false, &[0.00000, 0.62304, 1.23607, 2.08613, 2.39616, 2.93118, 3.46917, 5.31517, 5.87412, 6.43307, 6.99202, 7.24202, 7.80097]),  // font_size 26
+        ("escape speed: 99,304 km/s", false, &[0.00000, 0.53503, 0.98606, 1.47803, 2.04106, 2.65507, 3.45015, 3.90118, 4.51519, 5.05023, 5.58526, 6.19927, 6.74535, 7.30437, 7.86339, 8.11339, 8.67240, 9.23142, 10.05048, 10.63548, 11.58049, 11.86853]),  // font_size 28
+    ];
+    for (text, bold, want) in cases {
+        let req = TextRequest { family: Some("Noto Serif"), weight: if *bold { 700 } else { 400 }, ..text_req(text) };
+        let b = typeset_batch(&[Request::Text(req)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{text}: {:?}", b.results[0]) };
+        let got: Vec<f32> = c.items.iter().map(|it| it.transform[4] - c.items[0].transform[4]).collect();
+        assert_eq!(got.len(), want.len(), "{text}: {got:?}");
+        let worst = got.iter().zip(want.iter()).map(|(g, w)| (g - w).abs()).fold(0.0f32, f32::max);
+        assert!(worst < 1.5e-3, "{text}: worst {worst} em\n got {got:?}\nwant {want:?}");
+        assert!(c.items.iter().all(|it| it.transform[5] == c.items[0].transform[5]), "{text}: one baseline");
+    }
+}
+
+/// The lines of a text in Noto Serif are as far apart as Manim's `Text` puts them at its
+/// default line spacing, (1 + 0.3) * 3.6 / 4.8 = 0.975 em baseline to baseline, in every
+/// weight; Palladion Text keeps its own (its cap height and the document's 0.3 em leading).
+#[test]
+fn noto_serif_lines_are_manims_distance_apart() {
+    let baselines = |family: &'static str, weight: u16| {
+        let b = typeset_batch(&[Request::Text(TextRequest { family: Some(family), weight, ..text_req("first\nsecond\nthird") })]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+        let mut ys: Vec<f32> = c.items.iter().map(|it| it.transform[5]).collect();
+        ys.dedup();
+        ys
+    };
+    for weight in [400, 700] {
+        let ys = baselines("Noto Serif", weight);
+        assert_eq!(ys.len(), 3, "{ys:?}");
+        assert!(ys.windows(2).all(|w| (w[0] - w[1] - 0.975).abs() < 1e-4), "{weight}: {ys:?}");
+    }
+    let ys = baselines("Palladion Text", 400);
+    assert!(ys.windows(2).all(|w| (w[0] - w[1] - 0.983).abs() < 1e-4), "{ys:?}");
+    // a line drawn wholly from a face Noto Serif borrows from (a minus sign) is as far below
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("A\n\u{2212}") })]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    assert_eq!(c.items.len(), 2);
+    assert!((c.items[0].transform[5] - c.items[1].transform[5] - 0.975).abs() < 1e-4, "{:?}", c.items);
+}
+
+#[test]
+fn the_latex_faces_never_draw_from_noto_serif() {
+    // Palladion Text, \text{} and equations are set against a book of the two LaTeX faces
+    // alone, as before Noto Serif was linked: an error stays an error, for a character
+    // only Noto Serif has (Cyrillic), and a cluster whose base the text face has and whose
+    // mark only the math face has (x with a combining overline: Typst's fallback takes a
+    // cluster from one face, picked by its first character)
+    for req in [
+        Request::Text(text_req("\u{0436}")),
+        Request::Math("\\text{\u{0436}}"),
+        Request::Math("\u{0436}"),
+        Request::Text(text_req("x\u{0305}")),
+        Request::Math("\\text{x\u{0305}}"),
+    ] {
+        let b = typeset_batch(&[req.clone()]);
+        assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{req:?}: {:?}", b.results[0]);
+    }
+    // a superscript digit is decomposed in the text face (its base raised), as before;
+    // Noto Serif draws its own glyph, as Pango does
+    assert_eq!(glyph_ids(Request::Text(text_req("x\u{00b2}"))), glyph_ids(Request::Text(text_req("x2"))));
+    let noto = |t: &'static str| Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req(t) });
+    assert_ne!(glyph_ids(noto("x\u{00b2}")), glyph_ids(noto("x2")));
+    assert_eq!(glyph_ids(noto("H\u{2082}O")).len(), 3);
 }
 
 /// Computer Modern's text kerns, as fonts/make_palladion_text.py wrote them into the four
@@ -1256,14 +1978,16 @@ fn glyph_ids(req: Request) -> Vec<Option<u16>> {
 
 #[test]
 fn text_mode_quotes_and_dashes_are_texs_ligatures() {
-    // `\text{}` draws exactly what text holding the characters TeX's ligatures make draws
-    for (tex, chars) in [
-        (r"\text{it's}", "it\u{2019}s"),
-        (r"\text{``quoted''}", "\u{201c}quoted\u{201d}"),
-        (r"\text{`x'}", "\u{2018}x\u{2019}"),
-        (r"\text{a--b---c}", "a\u{2013}b\u{2014}c"),
+    // `\text{}` draws the characters cmr10's ligature program makes: ‘ ’ “ ” – — at their
+    // OT1 codes
+    for (tex, codes) in [
+        (r"\text{it's}", &[0o151, 0o164, 0o047, 0o163][..]),
+        (r"\text{``quoted''}", &[0o134, 0o161, 0o165, 0o157, 0o164, 0o145, 0o144, 0o042]),
+        (r"\text{`x'}", &[0o140, 0o170, 0o047]),
+        (r"\text{a--b---c}", &[0o141, 0o173, 0o142, 0o174, 0o143]),
     ] {
-        assert_eq!(glyph_ids(Request::Math(tex)), glyph_ids(Request::Text(text_req(chars))), "{tex}");
+        let want: Vec<Option<u16>> = codes.iter().map(|&c| Some(c)).collect();
+        assert_eq!(glyph_ids(Request::Math(tex)), want, "{tex}");
     }
     // `''` is one character, and its source is both apostrophes
     let tex = r"x \text{a ''}";

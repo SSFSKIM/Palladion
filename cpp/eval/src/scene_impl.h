@@ -30,6 +30,7 @@
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
+#include "palladion/eval/path_place.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
@@ -98,6 +99,11 @@ struct ClipEval {
   // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
   // same points at every instant of the clip: realized once (fixed_warp).
   bool warp_fixed = false;
+  // WarpClip: its map is (x, y), its two outputs the point's own parameters, without smoothing:
+  // its points are the start path as it is, under the node's transform at any instant, whatever
+  // that transform was at the clip's start (warp()). With smoothing the handles are recomputed
+  // (curve/warp.h), so that is a warp.
+  bool warp_identity = false;
   // Spring, StepClip (C3 AD13): the bake (a StepClip's read by sample_step).
   const S::BakedTrackData* baked = nullptr;
   // A StepClip in the step stage (EvaluatorOptions::step_stage): its samples so far, in
@@ -116,12 +122,16 @@ struct ClipEval {
   /// wherever the frame lies in the clip: what the static path (K1.e, static_path.cpp)
   /// asks of a running clip, and no more. A ProgressClip that reads neither time, its
   /// progress nor its elapsed time (progress_clip_varies): it is constant. A StepClip of a
-  /// discrete property (C3 AD13): it changes at every frame's start and nowhere else, and so
+  /// discrete property (C3 AD13) or a held one (`copies`): it changes at every frame's start and nowhere else, and so
   /// holds only because shutter steps start at the frame's start (step_times; the preparer
   /// says so where it sets this). Every other running clip varies: a Tween, an ExprClip, a
   /// Spring's bake, a warp, a StepClip of any other property (mixed as a tween between its
   /// samples).
   bool holds = false;
+  /// A StepClip that copies sample i over all of frame i, never mixing it with sample i + 1
+  /// (bake.h step_copies): its sample_mode is Hold (the redraw floor's item 11), or its property
+  /// is discrete. The clip's hold fact; such a clip `holds`.
+  bool copies = false;
 };
 
 inline bool Activation::leaves_out(const ClipEval& c) const {
@@ -190,7 +200,7 @@ struct NodePrep {
   bool curve_varies = false;
   bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
-  double t_min = 0, t_max = 0;
+  const S::ParametricCurve* curve_source = nullptr;  // authored parameter range and open gaps
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;
     /// Each vertex's parameter (plot.h sample_curve's `params`), for a curve whose trim is
@@ -250,32 +260,56 @@ struct NodePrep {
   MorphPrep morph_prep;
   bool glyph = false;
   std::vector<GlyphPrep> glyph_prep;  // per choice: [0] its own item, [k] alternates[k - 1]'s
-  /// A Glyph that chooses (C3 AD9): one with alternates, or whose Choice is set or tracked. Its
-  /// item at an instant is its Choice's (chosen()), each with what `geometry`, `local_bounds`,
-  /// `path_data` and `ops_source` hold for a glyph that does not choose, which hold choice 0's.
+  /// A node that chooses by its Choice: a Glyph that chooses (C3 AD9), one with alternates or whose
+  /// Choice is set or tracked, or a redraw slot (`slot`). Its item at an instant is its Choice's
+  /// (chosen()), each with what `geometry`, `local_bounds`, `path_data` and `ops_source` hold for a
+  /// glyph that does not choose, which hold choice 0's.
   bool chooses = false;
-  struct GlyphItem {
-    ir::Hash hash;  // its outline's
+  /// A redraw slot (C3's redraw floor; package.fbs PathChoice): a Path2D whose Choice k, 1 <= k <= n,
+  /// draws alternates[k - 1], choice_items[k - 1], placed (path_place.h); any other value is the empty
+  /// choice. Its own `geometry` is a PathResource with no hash and its `local_bounds` empty: each
+  /// instant takes its item's (run_geometry).
+  bool slot = false;
+  /// An entry's local bounds, made once, at its first use (entry()): the PathData's at the identity
+  /// place, as a PathResource node's are taken; else its placed points', as an evaluated path's are.
+  /// Its placed path is the evaluator's PlacedMemo's, under a byte cap.
+  struct Entry {
+    std::once_flag once;
     Bounds local_bounds;
+  };
+  struct ChoiceItem {
+    ir::Hash hash;  // its outline's; a slot's alternate's PathData's
+    Bounds local_bounds;  // a glyph's (a slot's are its entry's)
     const S::PathData* path_data = nullptr;
     std::shared_ptr<const EvaluatedPath> ops_source;  // with `ops` on the resource
+    // A slot's: its place, and whether that is the identity (path_place.h identity_place).
+    Place place{};
+    bool identity = true;
   };
-  std::vector<GlyphItem> choice_items;  // per choice, for a glyph that chooses
+  std::vector<ChoiceItem> choice_items;  // per choice, for a glyph that chooses; per alternate, for a slot
+  /// A slot's entries, parallel to `choice_items` (shared: NodePrep moves, the flags do not).
+  std::shared_ptr<Entry[]> entries;
+  /// Slot item k's entry, its bounds made on first use (from `placed`, item k's placed path, where given).
+  const Entry& entry(std::uint32_t k, const EvaluatedPath* placed = nullptr) const;
 
   /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
   std::size_t glyph_choices() const { return glyph_prep.size(); }
   const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k]; }
-  /// The choice drawn at an instant whose evaluated node is `n`: k, or nothing at the empty
-  /// choice (glyph_nodes.h glyph_choice); 0 for a node that does not choose.
+  /// The item drawn at an instant whose evaluated node is `n`, an index into `choice_items`, or
+  /// nothing at the empty choice: a glyph's choice k (glyph_nodes.h glyph_choice), a slot's k - 1
+  /// for its Choice k (slot_choice); 0 for a node that does not choose.
   std::optional<std::uint32_t> chosen(const EvaluatedNode& n) const {
     if (!chooses) return 0;
+    if (slot) return slot_choice(n[S::PropertyId::Choice][0], choice_items.size());
     return glyph_choice(n[S::PropertyId::Choice][0], glyph_choices());
   }
-  /// The points a box read or a capture takes of its path resource at that instant.
+  /// The points a box read or a capture takes of its path resource at that instant: none at the
+  /// empty choice, nor for a slot's entry that is placed (its geometry is the placed path).
   const S::PathData* path_data_at(const EvaluatedNode& n) const {
     if (!chooses) return path_data;
     const auto k = chosen(n);
-    return k ? choice_items[*k].path_data : nullptr;
+    if (!k || (slot && !choice_items[*k].identity)) return nullptr;
+    return choice_items[*k].path_data;
   }
   /// The resource's points its path operations cut at that instant (`ops_source`).
   const std::shared_ptr<const EvaluatedPath>& ops_source_at(const EvaluatedNode& n) const {
@@ -383,6 +417,38 @@ struct FrameSteps {
     if (k == 0 || place.empty()) return StepScene(scenes[k]);
     return StepScene(scenes[k], scenes[0].nodes, place);
   }
+
+  /// `scenes` made `n` long, its scenes' storage kept for reuse: a scene past `n` waits in
+  /// `spare`, and one added takes the spare that last held its index, so step k's node
+  /// vector keeps step k's capacity from one frame to the next. A scene taken holds what it
+  /// held: evaluate_steps overwrites every field it reads. Never between the StepScenes a
+  /// frame makes (they bind to the scenes' addresses).
+  void resize(std::size_t n) {
+    scenes.reserve(n);
+    while (scenes.size() > n) {
+      spare.push_back(std::move(scenes.back()));
+      scenes.pop_back();
+    }
+    while (scenes.size() < n) {
+      if (spare.empty()) {
+        scenes.emplace_back();
+      } else {
+        scenes.push_back(std::move(spare.back()));
+        spare.pop_back();
+      }
+    }
+  }
+  /// Every scene's values dropped, its storage kept (resize): what a frame's steps hold
+  /// between snapshots (Impl::step_scratch). Drops the geometry the nodes share.
+  void release() {
+    for (EvaluatedScene& s : scenes) {
+      s.nodes.clear();
+      s.in_frame.clear();
+    }
+  }
+
+ private:
+  std::vector<EvaluatedScene> spare;  // resize's: the later steps' scenes a shorter frame left
 };
 
 /// The form the writer takes (Switch, the default, decides by the magnitude; Plain and Rebased,
@@ -408,6 +474,45 @@ bool mark_framed_subtree(std::uint32_t node, const std::vector<std::vector<std::
   return any;
 }
 
+/// The placed paths of an evaluator's redraw slots (C3's redraw floor; path_place.h), by (node, alternate):
+/// made at an entry's use and kept while their bytes stay under the cap (EvaluatorOptions::placed_bytes).
+/// Past it the clock hand evicts (second chance: an entry used since the hand last passed is kept once
+/// more), so a few alternates a Choice revisits stay while a walk through many cycles through; an evicted
+/// or uncached entry is placed again, the same bits (placement is pure), never refused. One larger than
+/// the cap is placed for its use and not kept. Freed with the evaluator. Thread-safe.
+class PlacedMemo {
+ public:
+  explicit PlacedMemo(std::size_t cap = 0) : cap_(cap) {}
+  /// The path for `key`, made by `make` where it is not kept.
+  std::shared_ptr<const EvaluatedPath> get(std::uint64_t key,
+                                           const std::function<std::shared_ptr<const EvaluatedPath>()>& make) const;
+  std::size_t bytes() const;    // the bytes kept: each path's verbs and points
+  std::size_t entries() const;  // the paths kept
+  std::uint64_t made() const;   // paths made (a miss), over the evaluator's life
+  std::size_t cap() const { return cap_; }
+  /// Sets the cap, before the evaluator's first use.
+  void set_cap(std::size_t cap) { cap_ = cap; }
+  /// A path's bytes as the cap counts them.
+  static std::size_t bytes_of(const EvaluatedPath& p) {
+    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+  }
+
+ private:
+  struct Slot {
+    std::uint64_t key = 0;
+    std::shared_ptr<const EvaluatedPath> path;
+    std::size_t bytes = 0;
+    bool used = false;
+  };
+  std::size_t cap_;
+  mutable std::mutex mutex_;
+  mutable std::unordered_map<std::uint64_t, std::size_t> index_;  // key -> its slot in ring_
+  mutable std::vector<Slot> ring_;          // kept paths, and empty slots (no path) evicted ones left
+  mutable std::vector<std::size_t> free_;   // the empty slots
+  mutable std::size_t hand_ = 0, bytes_ = 0, live_ = 0;
+  mutable std::uint64_t made_ = 0;
+};
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -429,6 +534,10 @@ struct SceneEvaluator::Impl {
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
+  /// The redraw slots' placed paths (PlacedMemo), under EvaluatorOptions::placed_bytes.
+  PlacedMemo placed{kPlacedBytes};
+  /// Slot `i`'s item k placed (NodePrep::ChoiceItem): the memo's, or made again.
+  std::shared_ptr<const EvaluatedPath> placed_path_of(std::uint32_t i, std::uint32_t k) const;
 
   // Bakes missing, accepted under EvaluatorOptions::defer_missing_bakes: each Spring's
   // and StepClip's node, property, track and clip, and each Morph's node (prepare_morph
@@ -553,8 +662,43 @@ struct SceneEvaluator::Impl {
   };
   mutable Rebase rebase;
 
+  /// The static path's frame steps, kept between snapshots so that a frame reuses the storage
+  /// of an earlier one's (a deep scene's step is hundreds of MB, which a fresh allocation maps
+  /// and the kernel zeroes every frame). One evaluator takes snapshots from several threads
+  /// (scene.h), so a snapshot takes a FrameSteps of its own (take_steps) and gives it back
+  /// released (give_steps): never two snapshots in one. Held at rest: one per snapshot that
+  /// ran at once, each its largest frame's capacity, until the evaluator goes.
+  struct StepScratch {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<FrameSteps>> free;
+  };
+  mutable StepScratch step_scratch;
+  /// A FrameSteps no other caller holds: a free one, else a new one.
+  std::unique_ptr<FrameSteps> take_steps() const;
+  /// `steps` released (FrameSteps::release) and kept for the next take_steps.
+  void give_steps(std::unique_ptr<FrameSteps> steps) const noexcept;
+
+  /// The builders a snapshot packs its frame in, kept between snapshots as the steps are
+  /// (step_scratch) and for the same reason: a frame's FlatBufferBuilder grows to the frame's
+  /// size, which a fresh builder maps and the kernel zeroes every frame. A snapshot takes one
+  /// of its own (take_builder) and gives it back cleared (give_builder), which keeps its buffer;
+  /// the bytes a builder writes do not depend on what it held or on its buffer's size. Held at
+  /// rest: one per realize() that ran at once, each its largest frame's size.
+  struct BuilderScratch {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<flatbuffers::FlatBufferBuilder>> free;
+  };
+  mutable BuilderScratch builder_scratch;
+  /// A cleared builder no other caller holds: a free one, else a new one of `size` bytes
+  /// (writing defaults, as every snapshot does).
+  std::unique_ptr<flatbuffers::FlatBufferBuilder> take_builder(std::size_t size) const;
+  /// `fbb` cleared and kept for the next take_builder.
+  void give_builder(std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb) const noexcept;
+
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
+  /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
+  void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
   // within a frame, found at creation.
@@ -579,6 +723,8 @@ struct SceneEvaluator::Impl {
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
+  /// `scene` made blank_scene(t) in place, its storage reused.
+  void blank_into(std::int64_t t, EvaluatedScene& scene) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
   void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its

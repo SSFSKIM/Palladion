@@ -23,6 +23,7 @@ import subprocess
 import sys
 
 from fontTools.pens.areaPen import AreaPen
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
@@ -69,7 +70,8 @@ RING_TEMPLATE = "openbullet"
 # (1.1, 1.45, 2.1 em); each list keeps only the variants of TeX's sizes, measured as TeX
 # measures them. `|` and `\|` reach TeX's 1.2 em by two repeats of cmex10 '014 / '015
 # (0.6 em each), which New Computer Modern has as a variant. Delimiters whose TeX sizes
-# New Computer Modern does not draw (/, \backslash, the arrows) are unchanged.
+# New Computer Modern does not draw are unchanged here: the arrows, and / and \backslash,
+# which change 9 gives glyphs of those sizes.
 TEX_SIZES = (1000, 1200, 1800, 2400, 3000)
 BAR_SIZES = (1000, 1200)
 DELIMITERS = {  # base glyph: TeX's sizes, each matched to the variant within TOLERANCE
@@ -93,6 +95,23 @@ TFM_SHA256 = {
     "cmsy10": "0ca13d421ac7133271aed7c935099ecf3d1d08ac9e15f81acb34a16564ab8a46",
     "cmsy7": "4f59bbf683e947c807158641621982dc83f55fec042fea7963d8ce9f9da98256",
     "cmsy5": "6b7dc18cba9ca8996d7b146f1ed78d9227577b26248083310fec227692198ca5",
+    "msam10": "3b54bde5cb0e0bd071eea7bc702ed3a1a284f786779ef8e75b06eba4104bb9f2",
+    "msbm10": "d9f5f519ec718e9dbccb8527c1f5d3b4a008dfb946377f97f71611b385d3d010",
+    "msam7": "719d100c110fa1cfae9ad0b63e6c21753f4980f925fa516c1a04961e206f69d5",
+    "msam5": "c800d1dfd533040219fcc06d52e0e00c2a20fb9b0039fe9f58ccec53fd003a9f",
+    "msbm7": "361b5530a4b410c6274e9330c11e993843c62e394323aeaa6e0aee61e8042444",
+    "msbm5": "9e0909a297a3097e50960158d324006ddd5302db665400fa1fdf966df14e1a17",
+    "cmbx10": "ae296e8e41b2b0f73e9a17fdc42c743b9ddcc58d23c30acaa3411206f7824780",
+    "cmbx7": "e7b284f0ee98b7773be9b57ca652b4bb14391370509a424b5b62b06b5cae86e4",
+    "cmbx5": "a746151d8e3a521965bbfae2666e1528374a514375daa7d620e9b89ebbbfb0ae",
+    "cmmib10": "4465d20955917959c68d0254647e5caba1f38c4516a1fd212eab2da9b8645874",
+    "cmmib7": "124bf319cc661280955868642212f450b0bedd90eaeecc3b359a598a4fe35649",
+    "cmmib5": "bfb47a1a12442fd702bcd8be94a08492a9cd3263b75c23feb14f05d68c6ab324",
+    "cmss10": "431472f34665b6243a32936215f2e17d1f124cdf8513e86e2bedc4c3de3f980b",
+    "cmtt10": "11f3331c958b696fd484fe45c28285622617a2593d7a34511a1d6b279e1578a2",
+    "eufm10": "f0b7018ade501b4647c116a9ed1df10612cf8c173d0657ea17c5f1f6003fd1a1",
+    "eufm7": "23cdb6f111156554ea02f45f63c38a31e8e591d497b3810e7c71304f866dde74",
+    "eufm5": "a7293dbf5c5c9d6dcbe75405f1a628788e0bc23b0a00e7b289d21eae163f7285",
 }
 # The style sizes of a 10 pt equation: text, script (7 pt) and scriptscript (5 pt), each
 # with the suffix of the font's `ssty` variant set at that size and the TFM size TeX loads.
@@ -193,6 +212,81 @@ TFM_CHARS = {
 # Computer Modern wind the other way from its other 332; their contours are reversed (the
 # glyph alone fills the same region). The generator checks that no part is left.
 REWOUND = ("divides.ex", "parallel.ex", "parallel.tp", "uni2980.ex", "uni2980.tp")
+# 9. A command LaTeX sets as a character of its own, where the library drew another
+# command's glyph (\nleqq as \leqq, \varnothing as \emptyset, \biggl/ as \Biggl/), gets a
+# glyph of its own: the TeX character's metrics (CHARWD as advance; the ink box of its Type
+# 1 outline, which the layout reads as the glyph's extent), drawn with the New Computer
+# Modern glyph of the nearest design mapped onto that box. The library draws the TeX
+# character's own outline there (cm-outlines.bin), so the stand-in's outline is never
+# seen; its box is what places the character. Symbols are reached by a private-use code
+# point (the library's command mapping, mitex-specs/latex/standard.typ) and stand where
+# TeX sets the character. The sizes of / and \backslash (cmex10's \big..\Bigg, 1.2, 1.8,
+# 2.4, 3.0 em, which New Computer Modern does not draw) replace the font's own variant
+# lists as change 4 cuts the other delimiters', each centred on the axis as TeX centres
+# it. \widehat and \widetilde start at cmex10's smallest wide accent: a glyph of their
+# own whose variants are TeX's widths, cmex10's three and, over a base wider than 2 em,
+# msbm10's two (amsfonts.sty's \widehat and \widetilde). TeX takes the widest of a chain
+# that is no wider than the base, Typst the first variant whose measurement reaches the
+# target, so a variant is measured at the last whole unit below its successor's TFM width
+# (SLIVER; TeX compares unrounded widths, so a base within that unit may still go either
+# way), and cmex10's widest at the 2 em that hands over to msbm10 (the library asks for
+# the base's width without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
+# attachment the centre of its width.
+OWN = {  # glyph: (New Computer Modern glyph drawn, TeX font, position, code point)
+    "nleqq": ("uni2266_slash", "msbm10", 0o024, 0xEB00),
+    "ngeqq": ("uni2267_slash", "msbm10", 0o025, 0xEB01),
+    "nleqslant": ("uni2A7D_slash", "msbm10", 0o012, 0xEB02),
+    "ngeqslant": ("uni2A7E_slash", "msbm10", 0o013, 0xEB03),
+    "nsubseteqq": ("uni2AC5_slash", "msbm10", 0o042, 0xEB04),
+    "nsupseteqq": ("uni2AC6_slash", "msbm10", 0o043, 0xEB05),
+    "varsubsetneq": ("uni228A.alt", "msbm10", 0o040, 0xEB06),
+    "varsupsetneq": ("uni228B.alt", "msbm10", 0o041, 0xEB07),
+    "varsubsetneqq": ("uni2ACB.alt", "msbm10", 0o046, 0xEB08),
+    "varsupsetneqq": ("uni2ACC.alt", "msbm10", 0o047, 0xEB09),
+    "preccurlyeq": ("uni227C", "msam10", 0o064, 0xEB0A),
+    "succcurlyeq": ("uni227D", "msam10", 0o074, 0xEB0B),
+    "smallsmile": ("uni2323", "msam10", 0o140, 0xEB0C),
+    "varpropto": ("proportional", "msam10", 0o137, 0xEB0D),
+    "thicksim": ("similar", "msbm10", 0o163, 0xEB0E),
+    "thickapprox": ("approxequal", "msbm10", 0o164, 0xEB0F),
+    "varnothing": ("emptyset.alt", "msbm10", 0o077, 0xEB10),
+    "hslash": ("uni210F", "msbm10", 0o175, 0xEB11),
+}
+# \not is cmsy's negation slash ('066): a relation of no width, which TeX sets before the
+# relation it negates (`\not=`, `\neq`), its ink over that relation. New Computer Modern
+# draws negations precomposed and has the slash only as a combining mark (uni0338), so it
+# gets a glyph of its own at each style size, from cmsy10, cmsy7 and cmsy5 (SIZES), the
+# script sizes as its `ssty` alternates.
+OWN_SIZED = {"negationslash": ("uni0338", "cmsy", 0o066, 0xEB14)}  # as OWN, the TeX family
+OWN_DELIMITERS = {  # base glyph: [(glyph, New Computer Modern glyph drawn, cmex10 position)]
+    "slash": [("slash.big", "slash.v1", 0o016), ("slash.Big", "slash.v2", 0o056),
+              ("slash.bigg", "slash.v3", 0o036), ("slash.Bigg", "slash.v4", 0o054)],
+    "backslash": [("backslash.big", "backslash.v1", 0o017), ("backslash.Big", "backslash.v2", 0o057),
+                  ("backslash.bigg", "backslash.v3", 0o037), ("backslash.Bigg", "backslash.v4", 0o055)],
+}
+OWN_ACCENTS = {  # code point: chains of [(glyph, New Computer Modern glyph drawn, position)], narrowest first
+    0xEB12: {"cmex10": [("hatwide", "circumflexcmb.h1", 0o142), ("hatwider", "circumflexcmb.h3", 0o143),
+                        ("hatwidest", "circumflexcmb.h6", 0o144)],
+             "msbm10": [("hatwide.ams", "circumflexcmb.h7", 0o133), ("hatwider.ams", "circumflexcmb.h7", 0o134)]},
+    0xEB13: {"cmex10": [("tildewide", "tildecomb.h1", 0o145), ("tildewider", "tildecomb.h3", 0o146),
+                        ("tildewidest", "tildecomb.h6", 0o147)],
+             "msbm10": [("tildewide.ams", "tildecomb.h7", 0o135), ("tildewider.ams", "tildecomb.h7", 0o136)]},
+}
+AMS_WIDE = 2000  # amsfonts.sty: a base wider than 2 em takes msbm10's chain (1/1000 em)
+# TFM widths sit a sliver above their nominal value (a digit 0.500002 em, cmex10 '143
+# 1.000003 em), so in TeX two digits reach '143; a base whose rounded width is that
+# whole unit takes the successor (102 of the 104 two-character bases of letters and
+# digits that are 1.000 em in the face do in TeX). In 1/1000 em.
+SLIVER = 0.01
+# The Type 1 fonts change 9 reads ink boxes from, as TeX Live 2026 ships them.
+PFB_SHA256 = {
+    "cmex10": "791b31aa1db8608d0144b3a40fc0fe53383a60f6b00d0e8fd9f06ac4a11df8cb",
+    "msam10": "f2e3b470b988a46272125e917531690d3c4d03ac7238f112b07337f972a537fa",
+    "msbm10": "d2121de7e7c14490a2d352e3b62e62882d6c300235464bfa577e6055696e6e62",
+    "cmsy10": "62ee8cef552017551cd3e026a483e700730103eceaad959c87b7730017f59cff",
+    "cmsy7": "583b65bd1857bffc2ab184fcb4aad4e70e12eb05c9ca9f1c58c9a00a86c8bccf",
+    "cmsy5": "46da57e5a06866efa9a20f3dd350811b5d3279a5ae789af63e530f1f570e3c7f",
+}
 
 CMEX_OPS = {0o106: 0x2A06, 0o110: 0x222E, 0o112: 0x2A00, 0o114: 0x2A01, 0o116: 0x2A02,
             0o120: 0x2211, 0o121: 0x220F, 0o122: 0x222B, 0o123: 0x22C3, 0o124: 0x22C2,
@@ -220,9 +314,63 @@ SLOTS = {
              0o176: _ACCENT, 0o177: _ACCENT},
     "cmsy": {0o016: "\\circ: change 3 (cmsy's ring at each size)",
              0o060: "\\prime: change 2 (cmsy7's and cmsy5's widths)",
-             0o066: "\\not: the library sets a negated relation as its Unicode character",
+             0o066: "\\not: change 9 (a glyph of its own at each size)",
              0o067: "residue: \\mapstochar, a piece of \\mapsto; no Unicode character",
              0o163: "residue: mitex sets \\smallint as \\int's character, the cmex integral"},
+}
+
+# 11. The math alphabets: \mathbf (cmbx), \boldsymbol (cmmib), \mathsf (cmss), \mathtt
+# (cmtt) and \mathfrak (eufm) set their letters, digits and capital Greek from those fonts,
+# and TeX adds a character's CHARIC to its width as for any other math character (rule 17),
+# where New Computer Modern's italic corrections of its Unicode math alphanumerics are its
+# own (bold a 22 where cmbx10 has none, bold v none against 16, sans B 57 against none).
+# Every glyph of those positions takes its CHARIC, at each size the face has a variant for
+# (the advances already are CHARWD, except the capital Greek of \mathsf, which stays).
+# ALPHABETS maps a family's position to the code point the library sets for it; a size's
+# TFM is the family name with the size, and a family without script variants is read at
+# 10 pt only.
+GREEK_CAPS = (2, 3, 7, 10, 13, 15, 18, 20, 21, 23, 24)  # Γ Δ Θ Λ Ξ Π Σ Υ Φ Ψ Ω from Α
+
+
+def _latin(upper, lower, digits=None, greek=None, exceptions=None):
+    out = {0o101 + i: upper + i for i in range(26)}
+    out.update({0o141 + i: lower + i for i in range(26)})
+    if digits is not None:
+        out.update({0o060 + i: digits + i for i in range(10)})
+    if greek is not None:
+        out.update({i: greek + off for i, off in enumerate(GREEK_CAPS)})
+    out.update(exceptions or {})
+    return out
+
+
+ALPHABETS = {
+    "cmbx": _latin(0x1D400, 0x1D41A, 0x1D7CE, 0x1D6A8),
+    # bold math italic: cmmi's positions, each one Unicode block over (Latin 0x34, Greek
+    # 0x3A); \imath and \jmath have no bold italic character
+    "cmmib": {p: (0x1D489 if c == 0x210E else c + (0x34 if c < 0x1D4A0 else 0x3A))
+              for p, c in CMMI.items() if p not in (0o173, 0o174)},
+    # Typst keeps a letter's math italic under `sans`: \mathsf's letters are the sans-serif
+    # italic code points (drawn with cmss's upright outlines), its capital Greek sans bold
+    "cmss": _latin(0x1D608, 0x1D622, 0x1D7E2, 0x1D756),
+    "cmtt": _latin(0x1D670, 0x1D68A, 0x1D7F6),
+    "eufm": _latin(0x1D504, 0x1D51E, exceptions={0o103: 0x212D, 0o110: 0x210C, 0o111: 0x2111,
+                                                 0o122: 0x211C, 0o132: 0x2128}),
+}
+
+# 12. The AMS symbols the placement census against Manim CE finds misplaced: amssymb.sty sets
+# \angle, \rightleftharpoons, \therefore and \because from msam, \nmid and \hbar from msbm
+# (umsa.fd and umsb.fd: `<-6>msam5 <6-8>msam7 <8->msam10`, a 7 pt and a 5 pt design wider in
+# proportion than msam10, as cmsy7 is than cmsy10), where New Computer Modern's advances are
+# its own (\angle 0.778 em against msam10's 0.722, \nmid 0.388 against 0.278, \therefore
+# 0.516 against 0.667, too narrow for msam10's outline to be drawn in). As change 6 does for
+# cmr, cmmi and cmsy, each takes CHARWD as its advance and CHARIC as its italic correction at
+# each style size, a script variant made where none exists; the variants are made after
+# change 9's glyphs, so every earlier glyph keeps its id. AMS_CHARS maps the code point the
+# library sets to the TFM position. The other AMS symbols keep New Computer Modern's advances
+# for now (README-PalladionMath.txt, change 12).
+AMS_CHARS = {
+    "msam": {0x21CC: 0o012, 0x2234: 0o051, 0x2235: 0o052, 0x2220: 0o134},
+    "msbm": {0x2224: 0o055, 0x210F: 0o176},
 }
 
 FAMILY = "Palladion Math"
@@ -347,24 +495,42 @@ def shifted(font, name, dx):
     return draw
 
 
-def script_metrics(font, ssty):
+def script_metrics(font, ssty, done):
     """Change 6: every TFM_CHARS character at each size takes its TFM's CHARWD as advance
     (outline centred) and CHARIC as italic correction, a script variant made where none
     exists. Returns ({glyph: italic correction}, rows for the record of changes)."""
+    fonts = [(family, sorted(chars.items()), [tfm(family + size) for _, size in SIZES], (0, 1, 2))
+             for family, chars in TFM_CHARS.items()]
+    fonts.append(("cmex", sorted(CMEX_OPS.items()), [tfm("cmex10"), tfm("cmex7"), tfm("cmex7")], (1, 2)))
+    return tfm_metrics(font, ssty, done, fonts)
+
+
+def ams_metrics(font, ssty, done):
+    """Change 12: as change 6, for AMS_CHARS's characters of msam and msbm."""
+    fonts = [(family, sorted((p, c) for c, p in chars.items()), [tfm(family + size) for _, size in SIZES], (0, 1, 2))
+             for family, chars in AMS_CHARS.items()]
+    return tfm_metrics(font, ssty, done, fonts)
+
+
+def tfm_metrics(font, ssty, done, fonts):
+    """Each (family, [(position, code point)], [TFM per level], levels) character takes, at
+    each of those style sizes, its TFM's CHARWD as advance (outline centred) and CHARIC as
+    italic correction, a script variant made where none exists. `done` maps each glyph set
+    to its character, and a glyph two characters would set stops the generator. Returns
+    ({glyph: italic correction}, rows for the record of changes)."""
     math_table = font["MATH"].table
     info = math_table.MathGlyphInfo
     accents = info.MathTopAccentAttachment
     extended = info.ExtendedShapeCoverage.glyphs
     corrections = info.MathItalicsCorrectionInfo
     before = {g: r.Value for g, r in zip(corrections.Coverage.glyphs, corrections.ItalicsCorrection)}
-    italics, rows, done = {}, [], {}
+    italics, rows = {}, []
     cmap = font.getBestCmap()
-    fonts = [(family, chars, [tfm(family + size) for _, size in SIZES], 0) for family, chars in TFM_CHARS.items()]
-    fonts.append(("cmex", CMEX_OPS, [tfm("cmex10"), tfm("cmex7"), tfm("cmex7")], 1))
-    for family, chars, metrics, first in fonts:
-        for position, code in sorted(chars.items()):
+    for family, chars, metrics, levels in fonts:
+        for position, code in chars:
             base = cmap[code]
-            for level, (suffix, size) in list(enumerate(SIZES))[first:]:
+            for level in levels:
+                suffix, size = SIZES[level]
                 wd, _, _, ic = metrics[level][position]
                 if family == "cmex":
                     wd += ic  # an extended shape's advance includes its italic correction
@@ -391,6 +557,33 @@ def script_metrics(font, ssty):
                 if made or old != advance or was != correction:
                     note = "new" if made else "another design" if (family, position) in OTHER_DESIGN else ""
                     rows.append((glyph, family, position, size, old, advance, note, was, correction))
+    return italics, rows
+
+
+def alphabet_metrics(font, ssty):
+    """Change 11: each math alphabet glyph's CHARIC, at each size the face has a glyph for.
+    Returns ({glyph: italic correction}, rows for the record of changes)."""
+    info = font["MATH"].table.MathGlyphInfo.MathItalicsCorrectionInfo
+    current = {g: r.Value for g, r in zip(info.Coverage.glyphs, info.ItalicsCorrection)}
+    advance = font["hmtx"].metrics
+    cmap = font.getBestCmap()
+    italics, rows = {}, []
+    for family, chars in ALPHABETS.items():
+        for level, (suffix, size) in enumerate(SIZES):
+            if family + size not in TFM_SHA256:
+                continue
+            metrics = tfm(family + size)
+            for position, code in sorted(chars.items()):
+                if code not in cmap or position not in metrics:
+                    continue
+                glyph = sized(font, ssty, code)[level]
+                if level and glyph == cmap[code]:
+                    continue  # no variant at this size: the 10 pt glyph scaled
+                correction = round(metrics[position][3] * 1000)
+                if correction != current.get(glyph, 0):
+                    italics[glyph] = correction
+                    wd = advance[glyph][0]
+                    rows.append((glyph, family, position, size, wd, wd, "", current.get(glyph, 0), correction))
     return italics, rows
 
 
@@ -539,6 +732,134 @@ def ring(font, wd, ht, dp, rule):
     return round(wd * 1000), draw
 
 
+def type1_ink(cache, name, code):
+    """The ink box (x0, y0, x1, y1) of a Type 1 character of TeX Live, in its font units
+    (1000 to the em), checked against the font's pinned hash."""
+    if name not in cache:
+        from fontTools.t1Lib import T1Font
+
+        path = subprocess.run(["kpsewhich", name + ".pfb"], capture_output=True, text=True, check=True).stdout.strip()
+        digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        if digest != PFB_SHA256[name]:
+            sys.exit(f"make_palladion_math.py: {path} has sha256 {digest}, expected {PFB_SHA256[name]}")
+        t1 = T1Font(path)
+        cache[name] = (t1.getGlyphSet(), t1.font["Encoding"])
+    glyphs, encoding = cache[name]
+    pen = BoundsPen(glyphs)
+    glyphs[encoding[code]].draw(pen)
+    return pen.bounds
+
+
+def onto(font, source, box):
+    """`draw(pen)` of a glyph's outline mapped onto the box (x0, y0, x1, y1)."""
+    rec = RecordingPen()
+    font.getGlyphSet()[source].draw(rec)
+    pen = BoundsPen(font.getGlyphSet())
+    rec.replay(pen)
+    x0, y0, x1, y1 = pen.bounds
+    sx, sy = (box[2] - box[0]) / (x1 - x0), (box[3] - box[1]) / (y1 - y0)
+
+    def draw(out):
+        rec.replay(TransformPen(out, (sx, 0, 0, sy, box[0] - sx * x0, box[1] - sy * y0)))
+
+    return draw
+
+
+def own_variants(font):
+    """Change 9, first half: / and \\backslash list TeX's sizes (the glyphs are made by
+    own_glyphs, after change 6 has copied the lists to its script variants)."""
+    tables = font["MATH"].table.MathVariants
+    cmex = tfm("cmex10")
+    vertical = tables.VertGlyphCoverage.glyphs
+    for base, sizes in OWN_DELIMITERS.items():
+        construction = tables.VertGlyphConstruction[vertical.index(base)]
+        first = construction.MathGlyphVariantRecord[0]
+        assert first.VariantGlyph == base and abs(first.AdvanceMeasurement - 1000) <= TOLERANCE, base
+        first.AdvanceMeasurement = 1000
+        records = [first]
+        for glyph, _, code in sizes:
+            record = copy.deepcopy(first)
+            record.VariantGlyph, record.AdvanceMeasurement = glyph, round((cmex[code][1] + cmex[code][2]) * 1000)
+            records.append(record)
+        construction.MathGlyphVariantRecord = records
+        construction.VariantCount = len(records)
+
+
+def own_glyphs(font, ssty):
+    """Change 9, second half: the glyphs of OWN, OWN_SIZED, OWN_DELIMITERS and OWN_ACCENTS,
+    made at the end of the glyph order (every earlier glyph keeps its id), their code points,
+    OWN_SIZED's script alternates and the accents' constructions."""
+    math_table = font["MATH"].table
+    tables = math_table.MathVariants
+    axis = math_table.MathConstants.AxisHeight.Value
+    metrics = {name: tfm(name) for name in ("msam10", "msbm10", "cmex10")}
+    ink, cmap = {}, {}
+
+    def made(glyph, source, tex, code, dy=0):
+        wd, ht, dp, _ = metrics[tex][code]
+        x0, y0, x1, y1 = type1_ink(ink, tex, code)
+        add_glyph(font, glyph, round(wd * 1000), onto(font, source, (x0, y0 + dy, x1, y1 + dy)))
+        return wd, ht, dp
+
+    for glyph, (source, tex, code, point) in OWN.items():
+        made(glyph, source, tex, code)
+        cmap[point] = glyph
+    for sizes in OWN_DELIMITERS.values():
+        for glyph, source, code in sizes:
+            # TeX centres a delimiter's box (CHARHT above the baseline, CHARDP below) on the axis
+            _, ht, dp, _ = metrics["cmex10"][code]
+            made(glyph, source, "cmex10", code, round(axis - (ht - dp) * 500))
+    accents = math_table.MathGlyphInfo.MathTopAccentAttachment
+    horizontal = tables.HorizGlyphCoverage.glyphs
+    for point, chains in OWN_ACCENTS.items():
+        sizes = []  # (glyph, measurement): the note of 9
+        for k, (tex, chain) in enumerate(chains.items()):
+            widths = []
+            for glyph, source, code in chain:
+                wd, _, _ = made(glyph, source, tex, code)
+                # the last unit below the TFM width, a width a sliver over a whole unit
+                # (SLIVER) counting as that unit (the note of 9)
+                widths.append(math.ceil(wd * 1000 - SLIVER) - 1)
+                record = copy.deepcopy(accents.TopAccentAttachment[0])
+                record.Value = round(wd * 500)
+                accents.TopAccentCoverage.glyphs.append(glyph)
+                accents.TopAccentAttachment.append(record)
+            last = AMS_WIDE if k + 1 < len(chains) else widths[-1]
+            sizes += [(g, widths[i + 1] if i + 1 < len(chain) else last) for i, (g, _, _) in enumerate(chain)]
+        first = chains["cmex10"][0]
+        construction = copy.deepcopy(tables.HorizGlyphConstruction[horizontal.index(first[1].split(".")[0])])
+        construction.GlyphAssembly = None
+        template = construction.MathGlyphVariantRecord[0]
+        construction.MathGlyphVariantRecord = []
+        for glyph, measurement in sizes:
+            record = copy.deepcopy(template)
+            record.VariantGlyph, record.AdvanceMeasurement = glyph, measurement
+            construction.MathGlyphVariantRecord.append(record)
+        construction.VariantCount = len(sizes)
+        horizontal.append(first[0])
+        tables.HorizGlyphConstruction.append(construction)
+        cmap[point] = first[0]
+    # last, so that the glyphs made before them keep their ids
+    for glyph, (source, family, code, point) in OWN_SIZED.items():
+        sized_glyphs = []
+        for suffix, size in SIZES:
+            # a script glyph is drawn at the script scale-down: the 7 pt and 5 pt characters
+            # in their own em are its box; across, the ink's extent, and up and down the
+            # TFM's height and depth, which TeX places by (the slash's ink reaches past them,
+            # and a script holding it would drop lower than TeX drops it)
+            wd, ht, dp, _ = tfm(family + size)[code]
+            x0, _, x1, _ = type1_ink(ink, family + size, code)
+            box = (x0, -dp * 1000, x1, ht * 1000)
+            add_glyph(font, glyph + suffix, round(wd * 1000), onto(font, source, box))
+            sized_glyphs.append(glyph + suffix)
+        cmap[point] = sized_glyphs[0]
+        ssty[sized_glyphs[0]] = sized_glyphs[1:]
+    tables = [t for t in font["cmap"].tables if t.isUnicode() and t.format in (4, 12)]
+    assert not any(set(cmap) & set(t.cmap) for t in tables), "a private-use code point the font already maps"
+    for table in tables:
+        table.cmap.update(cmap)
+
+
 def write_slots(path):
     """Every position of cmr10, cmmi10 and cmsy10 that change 6 does not correct, with why;
     a position with neither a character nor a reason stops the generator."""
@@ -596,15 +917,24 @@ def main(src, dst, record_path, kerns_path):
             kept.append(match[0])
         construction.MathGlyphVariantRecord = kept
         construction.VariantCount = len(kept)
+    own_variants(font)
 
     ssty = {base: list(alts) for base, alts in ssty.items()}
-    widths, rows = script_metrics(font, ssty)
+    done = {}
+    widths, rows = script_metrics(font, ssty, done)
     italics.update(widths)
+    alphabet_italics, alphabet_rows = alphabet_metrics(font, ssty)
+    italics.update(alphabet_italics)
+    rows += alphabet_rows
+    own_glyphs(font, ssty)
+    ams_italics, ams_rows = ams_metrics(font, ssty, done)
+    italics.update(ams_italics)
+    rows += ams_rows
     set_ssty(font, ssty)
     sort_math(font)
     set_italics(font, italics)
     with open(record_path, "w") as f:
-        f.write("# Palladion Math: the advances and italic corrections changes 6 and 7 set from the TFM files\n"
+        f.write("# Palladion Math: the advances and italic corrections changes 6, 7, 11 and 12 set from the TFM files\n"
                 "# (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,\n"
                 "# octal position, size (pt), old advance, new advance, 'new' for a variant made from\n"
                 "# the 10 pt outline, old italic correction, new italic correction; 1/1000 em.\n")

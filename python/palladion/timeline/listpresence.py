@@ -274,7 +274,11 @@ def entries(compiler) -> tuple[Verdicts, dict]:
             spans[i][-1][1] = where
         held = now
 
-    return verdicts(compiler, watch), spans
+    lens = compiler.__dict__.get("lens")
+    if lens is None:
+        return verdicts(compiler, watch), spans
+    with lens.authored_operands():
+        return verdicts(compiler, watch), spans
 
 
 def _at(item) -> str:
@@ -849,6 +853,10 @@ def _unported(item) -> str | None:
 
     it = played(item)
     name = type(it).__name__
+    if getattr(it, "_native_beat", False):
+        # A legacy group cleans up at its end. Applying those lists over
+        # separate releases would resurrect a faded subject at full opacity.
+        return f"{name} uses native member intervals, which the model does not follow"
     if type(it) in (Sequential, Parallel, Narration) or SL._no_play(it):
         return None
     if getattr(it, "_layout_calls", None):  # before the table: its `.animate` row plays no layout call

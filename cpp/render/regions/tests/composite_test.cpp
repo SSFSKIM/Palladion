@@ -36,10 +36,10 @@ TEST(Composite, AppleDispatchBudgetChargesEveryStepAndPossibleRunClose) {
     ASSERT_EQ(held.passes.size(), steps);
     for (const auto& pass : held.passes) {
       ASSERT_TRUE(pass.cost);
-      EXPECT_GT(pass.cost->fixed_ps, 0u);
+      EXPECT_GT(pass.cost->fixed.value(), 0u);
       ASSERT_EQ(pass.cost->counts.size(), 1u);
-      EXPECT_EQ(pass.cost->counts[0].first, kTexels);
-      EXPECT_GT(pass.cost->counts[0].second, 0u);
+      EXPECT_EQ(pass.cost->counts[0].name, kTexels);
+      EXPECT_GT(pass.cost->counts[0].price.value(), 0u);
     }
     if (steps == 1) continue;
     // The final pass can close two runs, even when its first input holds.
@@ -49,7 +49,7 @@ TEST(Composite, AppleDispatchBudgetChargesEveryStepAndPossibleRunClose) {
       node.inputs[1][k].first_same = k;
     }
     const auto moving = exec.plan({&node, 1}, pc);
-    const auto rate = [](const auto& pass) { return pass.cost.value().counts.at(0).second; };
+    const auto rate = [](const auto& pass) { return pass.cost.value().counts.at(0).price.value(); };
     EXPECT_GT(rate(moving.passes.back()), rate(held.passes.back()));
     EXPECT_GT(rate(moving.passes.back()), rate(moving.passes[1]));
   }
@@ -165,15 +165,14 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
 // included): 92 bytes for the view, 20 for the overlay and 32 for the capture. A hook left empty makes apple_tile refuse
 // that compute pass when lowered, and the acceptance half of the test below is then skipped after it prints the
 // figures of the information form.
-const std::optional<graph::Cost> kCompositeCost;
-const std::optional<graph::Cost> kViewCost = graph::Cost{6'500'000, 0, {{std::string(graph::kTexels), 920}}};
-const std::optional<graph::Cost> kOverlayCost = graph::Cost{6'500'000, 0, {{std::string(graph::kTexels), 200}}};
-const std::optional<graph::Cost> kCaptureCost = graph::Cost{6'500'000, 0, {{std::string(graph::kTexels), 320}}};
+using graph::Cost;
+const std::optional<Cost> kCompositeCost;
+const std::optional<Cost> kViewCost = Cost{Cost::Fs::fs(6'500'000'000), {}, {{std::string(graph::kTexels), Cost::Fs::fs(920'000)}}};
+const std::optional<Cost> kOverlayCost = Cost{Cost::Fs::fs(6'500'000'000), {}, {{std::string(graph::kTexels), Cost::Fs::fs(200'000)}}};
+const std::optional<Cost> kCaptureCost = Cost{Cost::Fs::fs(6'500'000'000), {}, {{std::string(graph::kTexels), Cost::Fs::fs(320'000)}}};
 
 // Information only, never a declaration: 10 us a dispatch and 0.5 ns a texel, the test kinds' placeholder.
-const graph::Cost kInformationForm{10'000'000, 0, {{std::string(graph::kTexels), 500}}};
-
-using graph::Cost;
+const Cost kInformationForm{Cost::Fs::fs(10'000'000'000), {}, {{std::string(graph::kTexels), Cost::Fs::fs(500'000)}}};
 
 std::shared_ptr<const scene::FrameDescription> today_scene(U width, U height, U steps) {
   scene::DescriptionBuilder builder;

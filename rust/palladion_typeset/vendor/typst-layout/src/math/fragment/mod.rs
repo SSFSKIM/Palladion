@@ -10,13 +10,28 @@ use typst_library::introspection::Tag;
 use typst_library::layout::{Abs, Corner, Em, Frame, FrameItem, Point, Size};
 use typst_library::math::MathSize;
 use typst_library::math::ir::MathProperties;
-use typst_library::text::{FontInstance, TextElem};
+use typst_library::text::{FontInstance, TextElem, TextItem};
 use typst_library::visualize::{FixedStroke, Paint};
 use unicode_math_class::MathClass;
 
 use self::glyph::kern_at_height;
 use super::MathContext;
 use crate::modifiers::{FrameModifiers, FrameModify};
+
+/// Palladion: a glyph's Computer Modern character as TeX sets it (`crate::TexChar`), in
+/// absolute lengths: its TFM width, italic correction, height and depth, its reference
+/// point in the fragment's frame (`x` from the left, `y` down from the top) and its font's
+/// x-height.
+#[derive(Debug, Clone, Copy)]
+pub struct TexCharAt {
+    pub width: Abs,
+    pub italic: Abs,
+    pub height: Abs,
+    pub depth: Abs,
+    pub x: Abs,
+    pub y: Abs,
+    pub x_height: Option<Abs>,
+}
 
 #[derive(Debug, Clone)]
 pub enum MathFragment {
@@ -126,6 +141,68 @@ impl MathFragment {
         }
     }
 
+    /// Palladion: the Computer Modern character a glyph fragment is drawn as, None for any
+    /// other fragment (`GlyphFragment::tex_char`).
+    pub fn tex_char(&self) -> Option<TexCharAt> {
+        match self {
+            Self::Glyph(glyph) => glyph.tex_char(),
+            _ => None,
+        }
+    }
+
+    /// Palladion: what rule 12 reads of an accent's base beyond its box (tex.web §738,
+    /// §741), when TeX sets the base as one character (a glyph, or a styled letter,
+    /// `is_tex_char`): the character's skew, its kern with the skew character of its
+    /// font; and the italic correction TeX's box of the character holds and the
+    /// fragment's width lacks (a styled letter's face has no MATH table to add it). Zero
+    /// for any other fragment, as TeX skews no accent over a box.
+    pub fn tex_accent_base(&self) -> (Abs, Abs) {
+        /// The text items of a frame, its groups' included.
+        fn frame_texts(frame: &Frame) -> Box<dyn Iterator<Item = &TextItem> + '_> {
+            Box::new(frame.items().flat_map(|(_, item)| -> Box<dyn Iterator<Item = &TextItem> + '_> {
+                match item {
+                    FrameItem::Text(text) => Box::new(std::iter::once(text)),
+                    FrameItem::Group(group) => frame_texts(&group.frame),
+                    _ => Box::new(std::iter::empty()),
+                }
+            }))
+        }
+        /// The skew and the lacking italic correction of a text item's first glyph.
+        fn of(text: &TextItem) -> Option<(Abs, Abs)> {
+            let g = text.glyphs.first()?;
+            let c = crate::TEX_GLYPH_CHAR.get()?(&text.font, g.id)?;
+            // the advance is the width rounded to the face's units, with the italic
+            // correction where the face's MATH table adds it
+            let lacking = if c.italic > 0.0 {
+                (c.width + c.italic - g.x_advance.get()).clamp(0.0, c.italic)
+            } else {
+                0.0
+            };
+            Some((Em::new(c.skew).at(text.size), Em::new(lacking).at(text.size)))
+        }
+        fn find(frame: &Frame) -> Option<(Abs, Abs)> {
+            frame.items().find_map(|(_, item)| match item {
+                FrameItem::Text(text) => of(text),
+                FrameItem::Group(group) => find(&group.frame),
+                _ => None,
+            })
+        }
+        match self {
+            Self::Glyph(glyph) if glyph.item.glyphs.len() == 1 => of(&glyph.item),
+            // an accented letter is an accent noad's box in TeX, and a number's digits
+            // are several characters
+            // a glyph with space beside it (`{p\,}`) is a list of two items, a box in TeX
+            Self::Frame(fragment) if fragment.is_tex_char() && !fragment.number && !fragment.is_accented() => {
+                find(&fragment.frame).filter(|_| {
+                    let advance: Abs = frame_texts(&fragment.frame).map(|t| t.width()).sum();
+                    (fragment.frame.width() - advance).abs() < Em::new(0.01).at(fragment.font_size)
+                })
+            }
+            _ => None,
+        }
+        .unwrap_or_default()
+    }
+
     pub fn is_text_like(&self) -> bool {
         match self {
             Self::Glyph(glyph) => !glyph.extended_shape,
@@ -226,6 +303,8 @@ pub struct FrameFragment {
     italics_correction: Abs,
     accent_attach: (Abs, Abs),
     text_like: bool,
+    /// Palladion: a number's digits, of which TeX's scripts attach to the last alone.
+    number: bool,
 }
 
 impl FrameFragment {
@@ -244,6 +323,7 @@ impl FrameFragment {
             italics_correction: Abs::zero(),
             accent_attach: (accent_attach, accent_attach),
             text_like: false,
+            number: false,
         }
     }
 
@@ -253,6 +333,11 @@ impl FrameFragment {
 
     pub fn with_base_descent(self, base_descent: Abs) -> Self {
         Self { base_descent, ..self }
+    }
+
+    /// Palladion: the fragment's frame (`make_ord` reads a nucleus's glyph from it).
+    pub(crate) fn frame(&self) -> &Frame {
+        &self.frame
     }
 
     pub fn with_italics_correction(self, italics_correction: Abs) -> Self {
@@ -265,5 +350,42 @@ impl FrameFragment {
 
     pub fn with_text_like(self, text_like: bool) -> Self {
         Self { text_like, ..self }
+    }
+
+    /// Palladion: mark the fragment as a number's digits.
+    pub fn with_number(self, number: bool) -> Self {
+        Self { number, ..self }
+    }
+
+    /// Palladion: whether TeX would set the fragment as one character, as rule 18a asks:
+    /// a text-like frame of one glyph (a styled letter), an accented letter (TeX moves
+    /// the scripts of an accented character to the character, tex.web §738), or a number,
+    /// whose last digit carries the scripts in TeX. A text-like frame of several glyphs
+    /// (an operator name, a text, a group) is a box, and so is one that draws a rule or
+    /// other shape (an overline, an underline).
+    pub fn is_tex_char(&self) -> bool {
+        /// The frame's glyphs, and whether it draws a shape.
+        fn content(frame: &Frame) -> (usize, bool) {
+            frame.items().fold((0, false), |(n, shape), (_, item)| match item {
+                FrameItem::Text(text) => (n + text.glyphs.len(), shape),
+                FrameItem::Group(group) => {
+                    let (m, s) = content(&group.frame);
+                    (n + m, shape || s)
+                }
+                FrameItem::Shape(..) => (n, true),
+                _ => (n, shape),
+            })
+        }
+        if !self.text_like {
+            return false;
+        }
+        let (glyphs, shape) = content(&self.frame);
+        self.number || (!shape && (glyphs <= 1 || (self.is_accented() && glyphs <= 2)))
+    }
+
+    /// Palladion: whether the fragment is an accent over its base, which keeps the base's
+    /// height and depth for its scripts (`layout_accent`).
+    pub fn is_accented(&self) -> bool {
+        (self.base_ascent, self.base_descent) != (self.frame.ascent(), self.frame.descent())
     }
 }

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,13 @@ TEST(GlyphChoiceEval, AConstantChoiceThatReadsAWorldIsRefusedOnceTheBuildHasIt) 
       << messages(deferred);
   EXPECT_EQ(deferred.items()[0].node_id, at_validation.items()[0].node_id);
   EXPECT_EQ(deferred.items()[0].line, at_validation.items()[0].line);
+  for (const double x : {-2.0, 10.0}) {
+    const auto early = refusal(false, x), late = refusal(true, x);
+    ASSERT_TRUE(early.contains("PACKAGE_INVALID")) << messages(early);
+    EXPECT_NE(messages(early).find("a constant choice is an integer from 0 to 9"), std::string::npos);
+    EXPECT_EQ(messages(late), messages(early));
+  }
+  EXPECT_TRUE(refusal(true, -1).items().empty());
   // In range: built, and drawn.
   Digits slot(ts, true);
   const auto g = slot.s.group();
@@ -160,7 +168,7 @@ TEST(GlyphChoiceEval, OnlyAChoiceValidationDeferredIsCheckedAtTheBake) {
 
 TEST(GlyphChoiceEval, ABuildThatSkipsTheBakeStageIsRefusedForAnUncheckedDeferredChoice) {
   // finish() refuses a deferred choice no bake stage checked, as it refuses a Morph with no bake:
-  // without the check, a constant choice that selects no item would close into a package that
+  // without the check, an invalid constant choice would close into a package that
   // draws nothing and says nothing. A bake before the typesetting has bound the glyph checks
   // nothing and leaves it owed; the bake after it empties the list, and then the build closes.
   const Typeset ts(kDigits);
@@ -212,13 +220,19 @@ TEST(GlyphChoiceEval, ADigitSlotDrawsEachItemWhereTheTypesetterPlacedIt) {
   // L(linear) of that item, bit for bit), outline, bounds and draw; trimmed, the same cut.
   const Typeset ts(kDigits);
   ASSERT_EQ(ts.content().item_count, 10u);
-  for (const bool trimmed : {false, true}) {
-  SCOPED_TRACE(trimmed ? "trimmed" : "whole");
+  for (auto mode : std::array<std::optional<S::TrimMode>, 3>{std::nullopt, S::TrimMode::Proportion,
+                                                            S::TrimMode::ArcLength}) {
+  const bool trimmed = mode.has_value();
+  SCOPED_TRACE(trimmed ? S::EnumNameTrimMode(*mode) : "whole");
   Digits slot(ts, true), each(ts, false);
   slot.s.base(slot.glyph(), P::Choice, expr({stepping(slot.s).id}));
   if (trimmed) {
-    slot.s.base(slot.glyph(), P::TrimEnd, constant({0.5}));
-    for (std::uint32_t k = 0; k < 10; ++k) each.s.base(each.glyph(k), P::TrimEnd, constant({0.5}));
+    auto half = [&](Digits& d, std::uint32_t glyph) {
+      d.s.pkg->composition->nodes[glyph]->kind.AsGlyph()->trim_mode = *mode;
+      d.s.base(glyph, P::TrimEnd, constant({0.5}));
+    };
+    half(slot, slot.glyph());
+    for (std::uint32_t k = 0; k < 10; ++k) half(each, each.glyph(k));
   }
   auto a = slot.build(), b = each.build();
   ASSERT_TRUE(a && b);
@@ -296,6 +310,31 @@ TEST(GlyphChoiceEval, EachChoiceTakesItsItemsOwnLinearPart) {
     EXPECT_EQ(x.geometry.resource, y.geometry.resource);
     EXPECT_EQ(x.bounds.min, y.bounds.min);
     EXPECT_EQ(x.bounds.max, y.bounds.max);
+  }
+}
+
+TEST(GlyphChoiceEval, ExplicitEmptyHasTheSameDrawsAndKeysAsReachingEmptyInTime) {
+  const Typeset ts(kDigits);
+  for (const bool alternates : {false, true}) {
+    // Without alternates the other nine glyphs remain visible. With them
+    // the omitted glyph is the whole equation.
+    Digits fixed(ts, alternates), moving(ts, alternates);
+    fixed.s.base(fixed.glyph(), P::Choice, constant({-1}));
+    auto& b = moving.s.b;
+    moving.s.base(moving.glyph(), P::Choice,
+                  expr({select(lt(b.time(), b.constant(0.1)), b.constant(0), b.constant(-1)).id}));
+    auto a = fixed.build(), m = moving.build();
+    ASSERT_TRUE(a && m);
+    auto x = evaluator(*a), y = evaluator(*m);
+    ASSERT_TRUE(x && y);
+    const auto visible = alternates ? 0u : 9u;
+    EXPECT_EQ(draw_count(snapshot_of(*y, 0)), visible + 1);
+    for (const auto steps : {1u, 8u}) {
+      const auto left = snapshot_of(*x, 15, steps), right = snapshot_of(*y, 15, steps);
+      EXPECT_EQ(draw_count(left), visible);
+      EXPECT_EQ(left, right);
+      EXPECT_EQ(ir::frame_key(root(left)), ir::frame_key(root(right)));
+    }
   }
 }
 

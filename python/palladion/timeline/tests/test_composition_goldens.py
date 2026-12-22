@@ -23,6 +23,7 @@ from palladion import rate as R
 from palladion import timeline as TL
 from palladion.core import Tracker
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import Color
 from palladion.timeline.animation import Animation, Change
 
@@ -85,7 +86,10 @@ def _probes(anim) -> list:
     return [p for a in getattr(anim, "animations", []) for p in _probes(a)]
 
 
-MEMBERS = [c for c in GOLDEN["cases"] if c["kind"] == "members"]
+# an instant member of an overlapping group has no interval of its own on the native
+# clock: refused, and its remedy compared (`test_an_instant_member_...`)
+INSTANT = "a member of no length"
+MEMBERS = [c for c in GOLDEN["cases"] if c["kind"] == "members" and c["name"] != INSTANT]
 
 
 @pytest.mark.parametrize("case", MEMBERS, ids=[c["name"] for c in MEMBERS])
@@ -101,6 +105,41 @@ def test_member_progress_equals_manims_at_every_frame(case) -> None:
         node = _index_of(model, s, p.mobjects[0].node)
         got = [model.value(node, fb.PropertyId.Opacity, k, spans, unset=(1.0,))[0] for k in range(n + 1)]
         np.testing.assert_allclose(got, expected[:, j], rtol=0, atol=TOL, err_msg=f"{case['name']}: member {j}")
+
+
+def test_an_instant_member_of_an_overlapping_group_is_refused_and_its_parallel_remedy_is_manims(
+        pld_ir, tmp_path) -> None:
+    """Manim's group begins its instant member with the others and finishes it at its
+    window; one shared clip cannot give it that interval, so the group is refused with
+    its remedy. The remedy, each member at its Manim start in a Parallel, gives every
+    member Manim's progress from its own start on; before it, nothing has written its
+    subject (it holds the opacity it was given, 0.25, where Manim's group had begun it at
+    0), so the instant member's step is seen at its own frame."""
+    from palladion.animation.tests.golden import Evaluated
+
+    case = next(c for c in GOLDEN["cases"] if c["name"] == INSTANT)
+    with pytest.raises(DiagnosticError, match="GROUP_INSTANT_JOIN.*Parallel for a shared start"):
+        build(case)
+    objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
+    group, n, fps = objs[case["play"]], case["frames"], case["fps"]
+    assert [a.run_time for a in group.animations] == [1, 0, 1] and group.lag_ratio == 0.5
+    subjects = [p.mobjects[0] for p in group.animations]
+    for j, m in enumerate(subjects):  # given before the members that animate them are made
+        m.node.key, m.node.opacity = f"s{j}", 0.25
+    members = [Probe(m, run_time=a.run_time).at(start)
+               for m, a, (start, _) in zip(subjects, group.animations, group.timings, strict=True)]
+    s = TL.Scene(fps=fps)
+    s.add(*subjects)
+    s.timeline = TL.Parallel(*members)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    expected = decode(case["results"])
+    starts = [round(start * fps) for start, _ in group.timings]
+    assert starts == [0, 15, 15]
+    for j in range(3):
+        got = [float.fromhex(ev.node(f"s{j}", k)["opacity"]) for k in range(n + 1)]
+        before, after = got[:starts[j]], got[starts[j]:]
+        assert before == [0.25] * starts[j], f"member {j}: written before its start"
+        np.testing.assert_allclose(after, expected[starts[j]:, j], rtol=0, atol=TOL, err_msg=f"member {j}")
 
 
 def _index_of(model, scene, node) -> int:
@@ -160,7 +199,7 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
     group = objs[case["play"]]
     f, lead = objs["f"], objs["lead"]
-    s = TL.Scene(fps=case["fps"])
+    s = TL.Scene(fps=case["fps"], frame_clock="manim")
     s.add(f, lead)
     s.timeline = group
     n = case["frames"]

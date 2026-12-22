@@ -1,0 +1,32 @@
+{
+  "name": "mvt_native",
+  "input_sha256": "d6ba6fe3133a17a31f73cc687bab4a8e3b05ff1fa775c46b41694dc6835bdfb3",
+  "movie_sha256": "449fa980f309564d2d169cefa512c20f9ec260b03daa58bdbef57fb5d570e0b6",
+  "package_hash": "f59156f3db41bd7c3ee1d942ea272775552096e9f2fcfc24a7a43d7b06479016",
+  "key_digest": "b3fa159dfb743ed69a453b65c0576235c6ae3e9d754756cc6a61492888ead5c9",
+  "reference_to_port": [
+    [
+      524,
+      6,
+      0
+    ],
+    [
+      120,
+      1464,
+      0
+    ],
+    [
+      0,
+      0,
+      0
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 74688096,
+    "union": 99577439,
+    "worst_position": 2057,
+    "worst_iou": 0.6482974764127845
+  }
+}

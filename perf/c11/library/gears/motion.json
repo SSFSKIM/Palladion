@@ -1,0 +1,32 @@
+{
+  "name": "gears",
+  "input_sha256": "519f73ac48a4f41e3437e259f810351f399c8ab852e1a2b186c8515294f69a84",
+  "movie_sha256": "0b042585a22dac588bcdce31c7703096a6fad37c7ce599a77643b998c5d17098",
+  "package_hash": "8c5528e7a6cfadba3248a3ab81cc0dfe507d8077ffa8fbd2e51b61daf1010733",
+  "key_digest": "7cd12d646bb87ea26803c3af03cd64f753631cf24d96b6c109ac18de7403cd18",
+  "reference_to_port": [
+    [
+      235,
+      1,
+      0
+    ],
+    [
+      63,
+      352,
+      0
+    ],
+    [
+      0,
+      0,
+      954
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 41090732,
+    "union": 43730294,
+    "worst_position": 498,
+    "worst_iou": 0.7619750283768445
+  }
+}

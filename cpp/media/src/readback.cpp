@@ -3,6 +3,7 @@
 // round again, by which time the renderer's own frame slots have waited for it, and at finish().
 #include "convert.h"
 #include "palladion/media/process.h"
+#include "palladion/media/readback_args.h"
 #include "palladion/media/sink.h"
 
 #include <algorithm>
@@ -167,27 +168,8 @@ public:
             error_ = why;
             return;
         }
-        const bool nv12 = o.layout == FrameLayout::Nv12;
-        std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y",
-                                          "-f", "rawvideo", "-pix_fmt", nv12 ? "nv12" : "rgba",
-                                          "-s", std::to_string(o.format.width) + "x" + std::to_string(o.format.height),
-                                          "-framerate", o.format.rate.str()};
-        // The input is tagged as the output is: ffmpeg converts frames whose tags differ from the output's (an
-        // untagged input's matrix and range included), and passes on only what the frames carry. RGB frames carry
-        // the primaries and the transfer; a matrix and a range belong to Y'CbCr.
-        std::vector<std::string> tags = ffmpegTagArgs();
-        if (!nv12) tags.resize(4);
-        args.insert(args.end(), tags.begin(), tags.end());
-        for (const char* a : {"-i", "pipe:0"}) args.push_back(a);
-        if (o.codecArgs.empty()) {
-            // FFV1 version 3 holds 4:2:0 as planar; ffmpeg's NV12 to yuv420p is a repacking, so bit-exact.
-            for (const char* a : {"-c:v", "ffv1", "-level", "3", "-pix_fmt", nv12 ? "yuv420p" : "bgra", "-f", "matroska"})
-                args.push_back(a);
-        } else {
-            args.insert(args.end(), o.codecArgs.begin(), o.codecArgs.end());
-        }
-        args.insert(args.end(), tags.begin(), tags.end());
-        args.push_back(o.output);
+        const std::vector<std::string> args =
+            readbackFfmpegArgs(o.format, o.layout == FrameLayout::Nv12, o.codecArgs, o.output);
         child_ = ChildProcess::start(o.ffmpeg, args, &error_);
         if (!child_) return;
         sink_ = std::make_unique<ReadbackSink>(dev, o.format, o.layout, o.buffers,

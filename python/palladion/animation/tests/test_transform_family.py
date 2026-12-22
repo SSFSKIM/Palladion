@@ -45,22 +45,12 @@ def _slots(pld_ir, tmp_path):
     return drawn
 
 
-def test_the_family_morph_draws_above_what_was_on_screen(pld_ir, tmp_path) -> None:
-    """The transform's group (a `VGroup` of the two, not the one on the scene) is new to the
-    scene, so Manim's play adds it at the top, its members with it (C3 AD17's release fact
-    L3): the pinned Manim draws `under, over` then the morphing members at frames 1, 15 and 29
-    (docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/family_slot.out)."""
+def test_a_new_selection_for_a_morph_does_not_move_its_paint_slot(pld_ir, tmp_path) -> None:
     drawn = _slots(pld_ir, tmp_path)
     assert drawn(0) == ["under", "a0", "a1", "over"]
     for k in (1, 15, 30):
-        assert drawn(k) == ["under", "over", "m.morph"], k
-    assert set(drawn(31)) == {"under", "b0", "b1", "b2", "over"}
-
-
-def test_the_target_family_comes_on_above_in_its_own_order(pld_ir, tmp_path) -> None:
-    """After the play: `under, over, b0, b1, b2` (the same run)."""
-    drawn = _slots(pld_ir, tmp_path)
-    assert drawn(31) == ["under", "over", "b0", "b1", "b2"]
+        assert drawn(k) == ["under", "m.morph", "over"], k
+    assert drawn(31) == ["under", "b0", "b1", "b2", "over"]
 
 
 def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused(pld_ir, tmp_path) -> None:
@@ -84,18 +74,31 @@ def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused(pld_ir,
     assert ev.visible("m.morph.1", 15)
 
 
-def test_a_faded_copys_paint_changed_before_the_morph_is_refused() -> None:
-    from palladion import Circle, ReplacementTransform, Square, VGroup
-    from palladion.timeline import Scene, Sequential
+def test_a_faded_copys_paint_changed_before_the_morph_draws_the_morph_of_that_paint(pld_ir, tmp_path) -> None:
+    """The morph starts from the stroke opacity the `.animate` chain left (0.5), as Manim's
+    does: its frames are those of the morph of a square authored at that opacity."""
+    import numpy as np
 
-    s = Square()
-    a = VGroup(s)
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(s.animate.set_stroke(opacity=0.5),
-                                ReplacementTransform(a, VGroup(Circle(), Circle())))
-    with pytest.raises(NotImplementedError, match="changes the stroke_opacity of .*faded copy"):
-        scene.to_wire()
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.timeline import Scene, Sequential, Wait
+
+    def evaluated(animated: bool):
+        s = Square() if animated else Square().set_stroke(opacity=0.5)
+        a, b = VGroup(s), VGroup(Circle(), Circle())
+        scene = Scene(fps=30)
+        scene.add(a)
+        first = s.animate.set_stroke(opacity=0.5) if animated else Wait(1)
+        scene.timeline = Sequential(first, ReplacementTransform(a, b, key="m"), Wait(1 / 30))
+        return golden.Evaluated(pld_ir, scene, tmp_path, name=f"animated{animated}")
+
+    got, want = evaluated(True), evaluated(False)
+    keys = ["m.morph.0", "m.morph.1"]
+    for f in range(30, 60):  # the morph's frames
+        for k in keys:
+            assert got.visible(k, f) and want.visible(k, f), (k, f)
+            np.testing.assert_allclose(got.points(k, f), want.points(k, f), rtol=0, atol=golden.TOL, err_msg=f"{k} {f}")
+            np.testing.assert_allclose(got.style(k, f), want.style(k, f), rtol=0, atol=golden.TOL, err_msg=f"{k} {f}")
+    assert got.style("m.morph.1", 45)[7] > 0  # the faded copy comes in: its stroke is drawn
 
 
 @pytest.mark.parametrize("how", ["a Rotate before the morph", "a turn in its base state"])

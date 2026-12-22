@@ -511,3 +511,25 @@ def _nodes_read(v) -> set:
         elif hasattr(e.owner, "node"):  # a read leaf: its owner is what it reads
             out.add(id(e.owner.node))
     return out
+
+
+def test_ruling_a_table_does_not_snapshot_all_entries_for_each_divider(monkeypatch):
+    """Count actual cell snapshots, not time: a line-by-line add makes
+    building an n by n grid copy n² cell states O(n) times."""
+    from palladion.mobject import membership
+
+    copied = []
+    original = membership._Undo.__init__
+
+    def observe(self, collection, pieces):
+        original(self, collection, pieces)
+        copied.extend(id(h) for h, _ in self.handles if isinstance(h, Text))
+
+    monkeypatch.setattr(membership._Undo, "__init__", observe)
+    table = Table([["a", "b", "c", "d"]] * 6, include_outer_lines=True, key="t")
+    cells = {id(entry) for entry in table.get_entries()}
+    assert len(cells) == 24
+    lines = [*table.get_horizontal_lines(), *table.get_vertical_lines()]
+    assert len(lines) == 12
+    assert [id(m) for m in table.submobjects[1:]] == [id(m) for m in lines]
+    assert sum(k in cells for k in copied) <= 2 * len(cells)

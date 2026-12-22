@@ -142,6 +142,8 @@ class Indicate(Recorded):
     `scale` keeps its tips at their size: each part goes by its own map to the copy that
     `scale` makes (`_arrow.py`)."""
 
+    _translation_offset = True
+
     def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, **kwargs):
         super().__init__(mobject, rate_func=rate_func, **kwargs)
         self.scale_factor, self.color = scale_factor, color
@@ -288,12 +290,15 @@ class Flash(HandOver, AnimationGroup):
     def _set_up(self):
         return None if self.focus is None else at_start(self.focus).get_center()
 
-    def changes(self) -> list[Change]:
-        out = super().changes()
-        centre = self._ready()
+    def _member_changes(self, k: int, a) -> list[Change]:
+        # Each line's placement about the focus is its own flash's change (k: the line's flash).
+        out = super()._member_changes(k, a)
+        if a.mobjects[0] is not self.lines[k]:  # `_create_line_anims` makes one flash a line, in order
+            raise RuntimeError(f"internal error: Flash's member {k} is not the flash of its line {k}")
         if self.focus is not None:
-            out.extend(Change(line.node, "translation",
-                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))) for line in self.lines)
+            centre = self._ready()
+            out.append(Change(self.lines[k].node, "translation",
+                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))))
         return out
 
 
@@ -315,6 +320,7 @@ class Wiggle(ManimAnimation):
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):
         super().__init__(mobject, run_time=run_time, **kwargs)
         self.scale_value, self.rotation_angle, self.n_wiggles = scale_value, rotation_angle, n_wiggles
+        self._translation_offset = scale_about_point is None and rotate_about_point is None
         self.scale_about_point = None if scale_about_point is None else as_point(scale_about_point, "scale_about_point")
         self.rotate_about_point = None if rotate_about_point is None else as_point(rotate_about_point,
                                                                                    "rotate_about_point")

@@ -1,0 +1,462 @@
+{
+  "versions": {
+    "standing_wave": {
+      "edit_sha256": "ace9b100dee8d996163e697f9901c552be5c289c96682e0763039a6ba5fdba3c",
+      "original": {
+        "package_hash": "5e32a7511f286a407142e17c81ec8ecaa7d5dd85f268d78310b4462c96dad1a2",
+        "schema_version": 34,
+        "positions": 1518,
+        "nodes": {
+          "Group": 1,
+          "Path2D": 38,
+          "Tracker": 4,
+          "Text": 2,
+          "Equation": 1
+        },
+        "blobs": 0,
+        "key_digest": "ff955e8175f5a383b7549d1260cb08ac649afab9852719fd678198bbf266a3c5",
+        "distinct": 1415,
+        "runs": 1415,
+        "eight_step_digest": "db8d78803f9d109c1177fa3d298216bfc005c4007e8f2fd9d1adf99021496712",
+        "overlay_digest": "a2b945fb717dcad1b43c6fe5de41abd643bdf9f24da0a97fa8f1294f57a6aa15"
+      },
+      "edit": {
+        "package_hash": "b07c5a2811f036b00e9be7841339e2c4c02c6c956e553dac4e6533944e0445cd",
+        "schema_version": 34,
+        "positions": 1518,
+        "nodes": {
+          "Group": 1,
+          "Path2D": 38,
+          "Tracker": 4,
+          "Text": 2,
+          "Equation": 1
+        },
+        "blobs": 0,
+        "key_digest": "14878d227531ddfb56069ba8b8cf285834ec9ac0ac9f55142b6d86c5149beb8a",
+        "distinct": 1415,
+        "runs": 1415,
+        "eight_step_digest": "e7b58c67632d4f36270575bf72e60236eafacefb94fbc9c731c6bb71f118a114",
+        "overlay_digest": "1a65da961436f7358496c4c34fd16c07a50e98a402283568ac9008b9e27f3399"
+      },
+      "revision": {
+        "one": {
+          "changed": 1262,
+          "changed_ranges": [
+            [
+              0,
+              325
+            ],
+            [
+              581,
+              1518
+            ]
+          ],
+          "shared_distinct": 255,
+          "new_distinct": 1160
+        },
+        "eight": {
+          "changed": 1263,
+          "changed_ranges": [
+            [
+              0,
+              325
+            ],
+            [
+              580,
+              1518
+            ]
+          ],
+          "shared_distinct": 255,
+          "new_distinct": 1165
+        },
+        "reuse_1080p_one_step": {
+          "keys": {
+            "changed": 1262,
+            "novel_positions": 1262,
+            "novel_distinct": 1160
+          },
+          "pictures": {
+            "changed": 1261,
+            "novel_positions": 1261,
+            "novel_distinct": 1022
+          },
+          "novel_key_old_picture": 1
+        }
+      }
+    },
+    "standing_wave_native": {
+      "edit_sha256": "c95bf4f0ad132809a24d5fda96eb58eafdc06ee397d714d243f12cefd7a0b75d",
+      "original": {
+        "package_hash": "feec3522a50c86f3d79f34e083ff0883a31f85b7041dacdd578519637de572b0",
+        "schema_version": 34,
+        "positions": 1518,
+        "nodes": {
+          "Group": 1,
+          "Path2D": 34,
+          "Text": 2,
+          "Equation": 1,
+          "Tracker": 5
+        },
+        "blobs": 0,
+        "key_digest": "730a12f8b505ac48545cd5f3ec10d442c687f57421d396ad76b001833a745a8f",
+        "distinct": 1414,
+        "runs": 1414,
+        "eight_step_digest": "69ccc85a0a437b3449c5f77e03c603dc12bcd381b389b7a97f6d542662ed09c6",
+        "overlay_digest": "cb9bfe546bf965889492d6f8b075dda0fd22f03408b7c2dd1648a869fd1fc127"
+      },
+      "edit": {
+        "package_hash": "9da1bc620c39edbc7af54ff4575dbefaff7509d14982f263b7ceb4ab9e5bb58e",
+        "schema_version": 34,
+        "positions": 1518,
+        "nodes": {
+          "Group": 1,
+          "Path2D": 34,
+          "Text": 2,
+          "Equation": 1,
+          "Tracker": 5
+        },
+        "blobs": 0,
+        "key_digest": "5a00f070be02dab4d08bc72aad1a00c14e9d2adccb00436534ebdc155030e1e4",
+        "distinct": 1414,
+        "runs": 1414,
+        "eight_step_digest": "a24cd6fddb80e909c7dd8290780b7a3ff3841c09b8bc4a8785ee58fe2db0afb0",
+        "overlay_digest": "cba5d6a53af3500d662085c4cfe28ef02251178eb10c6e34fe44c28e47b7a312"
+      },
+      "revision": {
+        "one": {
+          "changed": 1262,
+          "changed_ranges": [
+            [
+              0,
+              325
+            ],
+            [
+              581,
+              1518
+            ]
+          ],
+          "shared_distinct": 255,
+          "new_distinct": 1159
+        },
+        "eight": {
+          "changed": 1263,
+          "changed_ranges": [
+            [
+              0,
+              325
+            ],
+            [
+              580,
+              1518
+            ]
+          ],
+          "shared_distinct": 255,
+          "new_distinct": 1165
+        },
+        "reuse_1080p_one_step": {
+          "keys": {
+            "changed": 1262,
+            "novel_positions": 1262,
+            "novel_distinct": 1159
+          },
+          "pictures": {
+            "changed": 1261,
+            "novel_positions": 1261,
+            "novel_distinct": 1022
+          },
+          "novel_key_old_picture": 1
+        }
+      }
+    }
+  },
+  "migration": {
+    "original": {
+      "one": {
+        "changed": 1223,
+        "changed_ranges": [
+          [
+            266,
+            315
+          ],
+          [
+            316,
+            1263
+          ],
+          [
+            1264,
+            1267
+          ],
+          [
+            1268,
+            1270
+          ],
+          [
+            1272,
+            1274
+          ],
+          [
+            1276,
+            1278
+          ],
+          [
+            1280,
+            1283
+          ],
+          [
+            1285,
+            1287
+          ],
+          [
+            1288,
+            1291
+          ],
+          [
+            1292,
+            1294
+          ],
+          [
+            1295,
+            1297
+          ],
+          [
+            1299,
+            1301
+          ],
+          [
+            1302,
+            1306
+          ],
+          [
+            1307,
+            1309
+          ],
+          [
+            1310,
+            1314
+          ],
+          [
+            1316,
+            1318
+          ],
+          [
+            1320,
+            1322
+          ],
+          [
+            1323,
+            1351
+          ],
+          [
+            1353,
+            1355
+          ],
+          [
+            1356,
+            1360
+          ],
+          [
+            1361,
+            1442
+          ],
+          [
+            1443,
+            1518
+          ]
+        ],
+        "shared_distinct": 274,
+        "new_distinct": 1140
+      },
+      "eight": {
+        "changed": 1255,
+        "changed_ranges": [
+          [
+            138,
+            139
+          ],
+          [
+            156,
+            157
+          ],
+          [
+            169,
+            170
+          ],
+          [
+            265,
+            1442
+          ],
+          [
+            1443,
+            1518
+          ]
+        ],
+        "shared_distinct": 242,
+        "new_distinct": 1178
+      },
+      "overlay_1080p_one_step": {
+        "positions": 1223,
+        "equal": 912,
+        "pixels": 53950,
+        "cells": 1953
+      },
+      "peak_pixels": 962,
+      "reuse_1080p_one_step": {
+        "keys": {
+          "changed": 1223,
+          "novel_positions": 1223,
+          "novel_distinct": 1140
+        },
+        "pictures": {
+          "changed": 311,
+          "novel_positions": 311,
+          "novel_distinct": 233
+        },
+        "novel_key_old_picture": 912
+      }
+    },
+    "edit": {
+      "one": {
+        "changed": 1223,
+        "changed_ranges": [
+          [
+            266,
+            315
+          ],
+          [
+            316,
+            1263
+          ],
+          [
+            1264,
+            1267
+          ],
+          [
+            1268,
+            1270
+          ],
+          [
+            1272,
+            1274
+          ],
+          [
+            1276,
+            1278
+          ],
+          [
+            1280,
+            1283
+          ],
+          [
+            1285,
+            1287
+          ],
+          [
+            1288,
+            1291
+          ],
+          [
+            1292,
+            1294
+          ],
+          [
+            1295,
+            1297
+          ],
+          [
+            1299,
+            1301
+          ],
+          [
+            1302,
+            1306
+          ],
+          [
+            1307,
+            1309
+          ],
+          [
+            1310,
+            1314
+          ],
+          [
+            1316,
+            1318
+          ],
+          [
+            1320,
+            1322
+          ],
+          [
+            1323,
+            1351
+          ],
+          [
+            1353,
+            1355
+          ],
+          [
+            1356,
+            1360
+          ],
+          [
+            1361,
+            1442
+          ],
+          [
+            1443,
+            1518
+          ]
+        ],
+        "shared_distinct": 274,
+        "new_distinct": 1140
+      },
+      "eight": {
+        "changed": 1255,
+        "changed_ranges": [
+          [
+            138,
+            139
+          ],
+          [
+            156,
+            157
+          ],
+          [
+            169,
+            170
+          ],
+          [
+            265,
+            1442
+          ],
+          [
+            1443,
+            1518
+          ]
+        ],
+        "shared_distinct": 242,
+        "new_distinct": 1178
+      },
+      "overlay_1080p_one_step": {
+        "positions": 1223,
+        "equal": 912,
+        "pixels": 54593,
+        "cells": 1994
+      },
+      "peak_pixels": 968,
+      "reuse_1080p_one_step": {
+        "keys": {
+          "changed": 1223,
+          "novel_positions": 1223,
+          "novel_distinct": 1140
+        },
+        "pictures": {
+          "changed": 311,
+          "novel_positions": 311,
+          "novel_distinct": 233
+        },
+        "novel_key_old_picture": 912
+      }
+    }
+  }
+}

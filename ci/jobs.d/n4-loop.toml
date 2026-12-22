@@ -1,6 +1,6 @@
 # C12 N4's frame loop (cpp/render/loop; the plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md, M1).
-# The model test (pld_loop_model_test) and the trace-device tests carry no gpu label: they run in `unit` and
-# `unit-sanitize` at the model's default state bound. These two jobs are on demand (no group).
+# The model test (pld_loop_model_test, registered as shards pld_loop_model_test_shard_N with their cover check) and the
+# trace-device tests carry no gpu label: they run in `unit` and `unit-sanitize` at the model's default state bound. These two jobs are on demand (no group).
 
 [[job]]
 # `tools/gate run n4-loop-thread-sanitize`: the loop's concurrency tests (its engine on the trace device: a scheduler
@@ -23,3 +23,14 @@ hosts = ["linux"]
 needs = ["build"]
 run = "PLD_LOOP_MODEL_STATES=150000000 build/release/cpp/render/loop/pld_loop_model_test"
 timeout = 240
+
+[[job]]
+# `tools/gate run n4-loop-outputs`: the output kinds' two GPU tests (S16), validated: every kind's bytes against the CPU
+# reference on every executor of the host, and the present Converter's against the kinds' on the host's own API
+# (reported, and the job fails if that comparison did not run). Run it after a change to shaders/loop, to
+# cpp/render/loop/src/outputs.cpp, to N3's unorm8 rounding functions or to the media library's Converter.
+name = "n4-loop-outputs"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/render/loop/check_outputs.sh build/release/cpp/render/loop "$PALLADION_ARTIFACTS"'
+timeout = 30

@@ -127,6 +127,11 @@ const AXIS: f64 = 2.5;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SetBox {
     pub at: Vec<(usize, f64, f64)>,
+    /// the line each entry of `at` is on, as an index into `lines`
+    pub line_of: Vec<usize>,
+    /// each line's baseline from the box's top (y down), height and depth (the most of its
+    /// pieces'), in order; an empty line has no height or depth
+    pub lines: Vec<(f64, f64, f64)>,
     pub width: f64,
     pub height: f64,
     pub depth: f64,
@@ -461,6 +466,8 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, params: &[Params], 
     }
 
     let mut at = Vec::new();
+    let mut line_of = Vec::new();
+    let mut line_boxes = Vec::new();
     let mut y = 0.0f64;
     let mut prev_depth: Option<f64> = None;
     let mut extra = 0.0;
@@ -546,6 +553,8 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, params: &[Params], 
         for a in &mut at[first..] {
             a.2 = y;
         }
+        line_of.resize(at.len(), line_boxes.len());
+        line_boxes.push((y, h, d));
         prev_depth = Some(d);
         extra = *skip;
         last_depth = d;
@@ -561,7 +570,7 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, params: &[Params], 
         Pos::Bottom => (y, last_depth),
         Pos::Center => (total / 2.0 + AXIS, total / 2.0 - AXIS),
     };
-    SetBox { at, width: hsize, height, depth }
+    SetBox { at, line_of, lines: line_boxes, width: hsize, height, depth }
 }
 
 /// The boxes of `pieces` (Typst markup of a run of text, as inside `\text{…}`), each set
@@ -760,7 +769,6 @@ mod tests {
         // LaTeX shrinks a line to fit one more word at badness 0; this font's widths, in
         // thousandths of an em, are a few hundredths of a point wider than cmr10's over
         // the line, which makes that line's badness 1 and the other choice cheaper
-        ("p002", "badness 0 against 1 at the font's width rounding"),
         ("p049", "badness 0 against 1 at the font's width rounding"),
         // a justified paragraph: LaTeX hyphenates "prop-erty" in its second pass
         ("p015", "hyphenation is not modelled"),

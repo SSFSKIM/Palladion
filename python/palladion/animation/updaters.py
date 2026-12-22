@@ -361,6 +361,8 @@ from fractions import Fraction
 import numpy as np
 
 from palladion.expr import Expr, call_site
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.stepping import TRACING as _STEPPING
 
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
@@ -639,9 +641,16 @@ def _checked(fn, index, what: str):
 # which keeps it as `.refused`, raised again should the updater catch it)
 _RESUMING = threading.local()
 
-# `.traces`: the `_Capture` of each trace running on this thread, innermost last: the traces whose
-# `_run` is on this thread's call stack now, whatever context the code it calls runs in (`_run`)
-_STEPPING = threading.local()
+
+class _ScoreEdit(DiagnosticError):
+    """A forbidden write, never a request to retry the updater as a Python bake."""
+
+
+def _refuse_edit(error: _ScoreEdit | Inadmissible) -> None:
+    for trace in _STEPPING.traces:  # a nested trace can have its own catch
+        if trace.score_edit is None:
+            trace.score_edit = error
+    raise error
 
 
 def _refuse_in_step(handle, method: str) -> None:
@@ -666,13 +675,14 @@ def _refuse_in_step(handle, method: str) -> None:
         raise _RESUMING.refused
     fam = d.get("_vs")
     view = _Family is not None and isinstance(fam, _Family)
-    stepping = getattr(_STEPPING, "traces", ())
+    stepping = _STEPPING.traces
     if not view and not stepping:
         return
     fn = stepping[-1].current if stepping else fam.current  # the step running, else the view's last
-    raise _inadmissible(3, _updater_name(fn) if fn is not None else "An updater",
-                        f"it calls {method} on {d.get('_real', handle)!r} at {_where(call_site())}, which changes "
-                        "the updaters' schedule, Python state Manim honours from the next call")
+    _refuse_edit(_inadmissible(
+        3, _updater_name(fn) if fn is not None else "An updater",
+        f"it calls {method} on {d.get('_real', handle)!r} at {_where(call_site())}, which changes "
+        "the updaters' schedule, Python state Manim honours from the next call"))
 
 
 def add_updater(handle, update_function, index=None, call_updater=False):
@@ -1193,7 +1203,7 @@ def _run(fns, handle, dt, split) -> tuple:
     capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
     capture.arg = handle
     arg = arg_family.view(handle)
-    outer = getattr(_STEPPING, "traces", ())
+    outer = _STEPPING.traces
     _STEPPING.traces = (*outer, capture)
     try:
         for fn in fns:
@@ -1211,6 +1221,8 @@ def _run(fns, handle, dt, split) -> tuple:
         raise
     finally:
         _STEPPING.traces = outer
+        if capture.score_edit is not None:  # even if the updater caught it
+            raise capture.score_edit
     return arg_family, cap_family, capture, split
 
 
@@ -1638,6 +1650,12 @@ class _Capture:
     through as it is (a module, a class, a library's object) has its attributes compared
     after the call. What the capture meets that holds Python state, changed or not, is
     listed in `mutables` (clause 3 of the admission)."""
+
+    score_edit: _ScoreEdit | Inadmissible | None = None
+
+    def refuse_timeline_edit(self, what: str) -> None:
+        _refuse_edit(_ScoreEdit("BAKE_EDITS_TIMELINE",
+                                f"{_updater_name(self.current)} edits {what} while the build traces it.", *call_site()))
 
     def __init__(self, family):
         self.family = family
@@ -2159,7 +2177,7 @@ def _refuse_passed_tests(code, callee, first) -> None:
     the author's Python function (whose own calls are watched), or loaded by `code` other than
     to call it (`_passed_tests`). One held under a name of the author's is met by the capture
     (`_Capture.value`)."""
-    caps = getattr(_STEPPING, "traces", ())
+    caps = _STEPPING.traces
     cap = caps[-1] if caps else None
     if cap is None or cap.unclassified is not None:
         return
@@ -2470,7 +2488,8 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
             if e.kind == "add":
                 raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}")
     for it in items:
-        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {remedy}")
+        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under "
+                             f"{remedy}")
 
 
 # -- the frame clock's declarations (`Scene(frame_clock="manim")`; the frame-clock plan's B3) --
@@ -2661,6 +2680,8 @@ def _admit(compiler, handles) -> _Admission | None:
         for u in ups:
             try:
                 _read_alone(u, dt, tops)
+            except _ScoreEdit:
+                raise
             except Exception as e:  # noqa: BLE001  raised in update order, below
                 u.failed = e
     written = {id(w.node): w.node for u in ups if u.trace is not None for w in u.trace.writes.values()}
@@ -2881,6 +2902,8 @@ def _read_alone(u: _Updater, dt: float, tops: set) -> None:
     try:
         with reads.current():
             run = _run([fn], h, dt, True)
+    except _ScoreEdit:
+        raise
     except Exception as e:
         got = changed()
         if got is not None and got.clause < getattr(e, "clause", 4):
@@ -3408,6 +3431,8 @@ def plan(compiler, handles) -> None:
         return
     try:
         admission = _admit(compiler, handles)
+    except _ScoreEdit:
+        raise
     except Exception as e:
         if bake.takes(compiler, handles, e):  # an updater that does not trace: the bake takes every updater
             return

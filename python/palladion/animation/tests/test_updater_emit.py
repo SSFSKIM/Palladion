@@ -1027,11 +1027,12 @@ def test_a_resume_whose_updaters_edit_nothing_builds(emitting, steps):
     assert len(on(steps, d.node)) == 1
 
 
-@pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
+@pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", "AnimationGroup", ".at"])
 def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitting, where):
     d = dot("d")
     item = AddUpdater(d, _placing())
     inner = {"Parallel": lambda: Parallel(Wait(0.5), item), "Succession": lambda: Succession(Wait(0.5), item),
+             "AnimationGroup": lambda: AnimationGroup(Wait(0.5), item),
              "LaggedStart": lambda: LaggedStart(Wait(0.5), item), ".at": lambda: item.at(0.5)}[where]()
     with pytest.raises(UpdaterRefused, match=rf"^AddUpdater\(.*, move\) at .*(inside {where}|placed with \.at)"
                                              rf".*\. Put AddUpdater\(.*, move\) between two children of the "
@@ -3320,6 +3321,21 @@ def test_a_step_that_edits_the_schedule_through_its_argument_is_refused_by_name(
         scene(d, timeline=Sequential(Wait(0.5))).to_wire()
     assert re.match(_edits(step.__code__.co_firstlineno + 2, verb, "<Dot key='d'>"), str(got.value))
     assert d.__dict__["_updaters"] == before
+
+
+def test_a_caught_updater_schedule_edit_still_fails_admission(emitting):
+    d = dot("d")
+
+    def step(m, dt):
+        try:
+            m.clear_updaters()
+        except UpdaterRefused:
+            pass
+        m.shift(C.RIGHT * dt)
+
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match="calls clear_updaters"):
+        scene(d, timeline=Sequential(Wait(.3))).to_wire()
 
 
 class _Keeper:

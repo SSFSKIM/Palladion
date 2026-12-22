@@ -100,6 +100,7 @@ SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
     "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
     "MathTex": lambda cls: cls("x"),
+    "TransformMatchingTex": lambda cls: cls(palladion.MathTex("x"), palladion.MathTex("2x")),
     "SingleStringMathTex": lambda cls: cls("x"),
     "Tex": lambda cls: cls("x"),
     "Title": _structured(lambda cls: cls("x")),
@@ -150,6 +151,8 @@ SAMPLES = {
     "DashedVMobject": lambda cls: cls(_path()),
     # V7's curves
     "FunctionGraph": lambda cls: cls(lambda x: x * x),
+    "ArrowVectorField": lambda cls: cls(lambda p: (-p[1], p[0]), x_range=(0, 1), y_range=(0, 1)),
+    "VectorField": lambda cls: cls(lambda p: (p[0], -p[1]), x_range=(0, 1), y_range=(0, 1)),
     "ParametricFunction": lambda cls: cls(lambda t: (t, t * t, 0.0)),
     "ImplicitFunction": lambda cls: cls(lambda x, y: x * x + y * y - 4, max_quads=200),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
@@ -204,6 +207,7 @@ CALLS = {
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
     "Scene.replace": _scene_replace,
+    "Scene.play": lambda m: m(palladion.Wait(1)),  # Manim's play of no animations raises, as here
     "class:MathTex.index_of_part": lambda m: m(m.__self__[0]),
     "class:Line.position_tip": lambda m: m(palladion.ArrowTriangleTip()),
     "class:Brace.get_tex": _measured(lambda m: m("x")),
@@ -227,6 +231,8 @@ CALLS = {
     "class:Axes.plot_line_graph": lambda m: m([0.0, 1.0, 2.0], [1.0, 0.0, 1.0]),
     "class:FunctionGraph.get_point_from_function": lambda m: m(0.5),
     "class:ParametricFunction.get_point_from_function": lambda m: m(0.5),
+    "class:ArrowVectorField.get_vector": lambda m: m((1., 2.)),
+    "class:ArrowVectorField.scale_func": lambda m: m(lambda p: p, 2.),
     "class:NumberPlane.get_vector": lambda m: m((1.0, 1.0)),
     "class:ComplexPlane.n2p": lambda m: m(1 + 1j),
     "class:ComplexPlane.number_to_point": lambda m: m(1 + 1j),

@@ -182,10 +182,8 @@ def test_an_item_and_its_owner_introduced_in_either_order(pld_ir) -> None:
 
 
 def test_an_animation_of_a_node_never_on_screen_is_refused() -> None:
-    """On the tree's presence (a scene the scene-list model stops on). Where the model decides
-    the scene, Manim's play adds the animation's mobject at its start (C3 AD17's release fact
-    L1), and so does the model: the scene builds, `b` drawn from the play's start."""
-    from palladion.timeline.listpresence import TREE
+    """Only the historical comparison introduces an unplaced animation subject."""
+    from palladion.timeline.listpresence import MODEL
 
     from .wiremodel import Model
 
@@ -193,8 +191,8 @@ def test_an_animation_of_a_node_never_on_screen_is_refused() -> None:
     b = square("b")
     s.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
     with pytest.raises(ValueError, match="never on screen"):
-        s._to_wire(TREE)
-    m = Model(s.to_wire())
+        s.to_wire()
+    m = Model(s._to_wire(MODEL))
     assert "b" in m.keys
 
 

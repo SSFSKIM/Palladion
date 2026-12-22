@@ -1,5 +1,16 @@
 # C11 math: reference shots to port
 
+**[Finished chapter motion](chapter-motion.md).** A math-only rate
+missed broad transitions in the remaining 104 chapters by 81%.
+The [science draw](science.md) checks which chapters a standard scene
+directory leaves out.
+
+**[Full development motion census](motion.md).** Across all 632 movies,
+the unfiltered chapter draw missed total length by 1.05% but broad motion
+by 46.55%. The 116-movie panel retains all 106 selections. Count the ten
+extremes once, then draw and weight each chapter pair from the remainder.
+This tests reference motion, not engine timings.
+
 [manifest.json](manifest.json) freezes **14 whole Manim scenes from 14 chapters**,
 not Palladion workloads or timing results. The draw covers 7 development shots
 (328.3 s) and 7 holdouts (268.5 s). Keep the narration pauses, ordinary edits
@@ -64,6 +75,10 @@ changes. These are visible-change proxies, not exact holds, dirty regions,
 cache hits, render costs or evidence that the SDK supports the shot.
 
 ## How representative is the draw?
+
+[Whole chapters and actual revisions](masters.md) extend the reference
+evidence beyond individual scenes to published math, physics and chemistry.
+This checks video payloads and edit scope, not Palladion throughput.
 
 **Keep the seven development shots as feature tests, not as an average.**
 In a census of the same 53 development chapters, 248 of 632 scenes
@@ -154,6 +169,9 @@ tools/env python3 -I -B perf/c11/panel/cadence.py "$REF" | diff -u perf/c11/pane
 ```
 
 ## Do the executable shots preserve holds?
+
+The original audit uses pre-Noto keys. New [CPU identities](../screen30/noto/README.md)
+do not update this historical join or repeat the source movie decode.
 
 [Hold audit](holds.jsonl), SDK inputs at `82ab68e85`, release tools
 from `353c4da2c` on arm64. Compare adjacent **positions**, never across

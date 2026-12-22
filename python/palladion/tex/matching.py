@@ -77,7 +77,11 @@ gives, ink included).
 structure a selection reads is never changed. Wrappers (`ItemText`, `TokenWord`,
 `ClauseArgument`, a brace group with one member) are transparent, except that in the
 argument of a text command (`\\text`, `\\mbox`, ...) each word is a term, so `no where`
-is not `now here`. Members split by `\\\\` and `&` are the grid they make (rows of
+is not `now here`. A `Tex` paragraph's tree (`PLD_TS_TEX`: the paragraph, its text runs,
+words and formulas) is typeset text outside its formulas: a text run is transparent, and a
+word is a term whose atoms are its glyphs, each keyed by its own characters, so what
+stage 1 and the subtrees leave of a word pairs letter by letter with the same letters of
+another (`the` into `then`: t, h and e pair, n fades in). Members split by `\\\\` and `&` are the grid they make (rows of
 cells, empty cells and empty rows included, one final empty row dropped as TeX ignores a
 terminal `\\\\`), so a row is not a column, `&a\\\\b` is not `a\\\\b`, and `a & b \\\\` is
 `a & b`; an empty argument `{}` stays in a term's signature, so `\\frac{1}{}` is not
@@ -231,7 +235,10 @@ def _align(a, b, out: list, rule: str, fade: bool, fa: bool = False, fb: bool = 
 
 # -- the normalised view of a structure ---------------------------------------------------
 
-_WRAPPERS = frozenset({"ItemText", "TokenWord", "ClauseArgument"})
+_WRAPPERS = frozenset({"ItemText", "TokenWord", "ClauseArgument", "TextRun"})
+# A Tex paragraph's nodes (`PLD_TS_TEX`): its root, and its words, whose glyphs are
+# keyed each by its own characters (a word is a term, its letters atoms).
+_PARAGRAPH, _FORMULA, _WORD = "TexParagraph", "Formula", "Word"
 # Separators that draw nothing but make an array's grid: rows split at `\\\\`, cells at
 # `&`. They never pair.
 _ROW, _CELL = "ItemNewLine", "TokenAmpersand"
@@ -349,11 +356,16 @@ class _View:
         for n, ks in on.items():
             seen: dict[tuple, int] = {}
             lab = self._label(n)
+            word = syn[n].kind == _WORD
             for k in ks:
                 it = st.items[k]
-                here = lab or f"drawn {_drawn(it)!r}"
-                self.key[k] = (here, it.rule, seen.get((here, it.rule), 0))
-                seen[(here, it.rule)] = seen.get((here, it.rule), 0) + 1
+                here = (self._chars(it) if word else lab) or f"drawn {_drawn(it)!r}"
+                # a word's letters are its items: a repeated letter counts only among the
+                # items over the same characters, so `book`'s two o's pair with `bo ok`'s
+                # by reading order (`_atoms`), not by their place in the word
+                at = (here, it.rule, it.source) if word else (here, it.rule)
+                self.key[k] = (here, it.rule, seen.get(at, 0))
+                seen[at] = seen.get(at, 0) + 1
         roots = []
         for r in self._kids.get(None, []):
             roots.extend(self._norm(r))
@@ -381,15 +393,28 @@ class _View:
             out.setdefault(n, ())
         return out
 
+    def _chars(self, it) -> str:
+        """An item's own characters (a letter, a ligature's cluster): a word's atom key."""
+        if it.source is None:
+            return ""
+        return self.src[it.source[0]:it.source[1]].decode(errors="replace")
+
     def _text_nodes(self) -> set[int]:
-        """The nodes inside the argument of a text command."""
+        """The nodes of typeset text: inside the argument of a text command, and a
+        paragraph's own nodes outside its formulas."""
         out: set[int] = set()
+        syn = self.structure.syntax
         stack = [(r, False) for r in self._kids.get(None, [])]
         while stack:
             n, inside = stack.pop()
+            kind = syn[n].kind
+            if kind == _FORMULA:
+                inside = False  # a formula is mathematics, in a paragraph's text or not
+            elif kind == _PARAGRAPH:
+                inside = True
             if inside:
                 out.add(n)
-            here = inside or (self.structure.syntax[n].kind == "ItemCmd" and self._command(n) in _TEXT_COMMANDS)
+            here = inside or (kind == "ItemCmd" and self._command(n) in _TEXT_COMMANDS)
             stack.extend((c, here) for c in self._kids.get(n, []))
         return out
 
@@ -509,7 +534,7 @@ def _subtrees(vs: _View, vt: _View, fs: set[int], ft: set[int], rule: str, out: 
             ft.difference_update(b.items)
 
 
-def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str], rule: str, out: list) -> None:
+def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str] | None, rule: str, out: list) -> None:
     """Free atoms by key, the k-th with the k-th in reading order; a key in `many` by
     Manim's distribution."""
     groups: dict[tuple, tuple[list[int], list[int]]] = {}
@@ -521,7 +546,7 @@ def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str
     for key, (a, b) in groups.items():
         if not b:
             continue
-        if key[0] in many:
+        if many is None or key[0] in many:
             got: list[Pair] = []
             _align(list(a), list(b), got, rule, False)
             out.extend(got)
@@ -563,18 +588,19 @@ def _units(s: MatchSide, t: MatchSide, vs: _View, vt: _View, fs: set[int], ft: s
 
 def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str] | None = None,
               transform_mismatches: bool = False, fade_transform_mismatches: bool = False,
-              many: Iterable[str] = (), trees: bool = True) -> Matching:
+              many: Iterable[str] | None = (), trees: bool = True, part_pairs=()) -> Matching:
     """The pairing of `TransformMatchingTex(source, target, ...)`: Manim's by part keys,
     then (`trees`) the syntax trees over what that leaves; see the module docstring.
     `many`: atom keys (a character, or a command such as `\\alpha`) whose atoms align
-    many-to-one or one-to-many in the tree stage."""
+    many-to-one or one-to-many in the tree stage. None aligns all repeated
+    atoms. Explicit pairs of part indices take priority over key matching."""
     if trees:
         for name, side in (("source", source), ("target", target)):
             if not side.structure.syntax:
                 raise ValueError(f"match_tex: the {name} equation has no syntax tree, so it cannot be matched by its "
                                  "tree: only the in-process engine (engine='typst') reports one; an engine='tex' "
                                  "equation matches by Manim's part keys only (trees=False)")
-    many = frozenset(many)
+    many = None if many is None else frozenset(many)
     out: list[Pair] = []
     vs = _View(source) if source.structure.syntax else None
     vt = _View(target) if target.structure.syntax else None
@@ -585,13 +611,18 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
         # given: the producer's, which is Manim's for an equation Manim's own TeX run set.
         return side.structure.in_order(items) if side.structure.syntax else list(items)
 
-    def key_groups(side: MatchSide) -> dict[str, list[list[int]]]:
+    def key_groups(side: MatchSide, pinned: set[int]) -> dict[str, list[list[int]]]:
         groups: dict[str, list[list[int]]] = {}
-        for key, items in side.parts:
-            groups.setdefault(key, []).append(ordered(side, items))
+        for idx, (key, items) in enumerate(side.parts):
+            if idx not in pinned:
+                groups.setdefault(key, []).append(ordered(side, items))
         return groups
 
-    smap, tmap = key_groups(source), key_groups(target)
+    part_pairs = tuple(part_pairs)
+    for i, j in part_pairs:
+        _align(ordered(source, source.parts[i][1]), ordered(target, target.parts[j][1]), out, "pinned", False)
+    smap = key_groups(source, {i for i, _ in part_pairs})
+    tmap = key_groups(target, {j for _, j in part_pairs})
     # key_map first (what Manim draws: its later animation drives these glyphs).
     for k1, k2 in (key_map or {}).items():
         if k1 in smap and k2 in tmap:

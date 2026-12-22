@@ -59,9 +59,10 @@
 //   StrokeScale below the group, which the group's own factor cancels by the structure
 //   view_group_stroke_problem checks) and a function curve's chords, so no answer for camera
 //   content reads the camera.
-// - Geometry and box reads (run_geometry, subtree_box): a path resource's points; a
-//   sampled curve's polyline from its resource, as Preparer::geometry realizes it; a
-//   trimmed or dashed path's points where its trim is constant over the range, from the
+// - Geometry and box reads (run_geometry, subtree_box): a path resource's points;
+//   an ExprPath's coordinate intervals, evaluated together over time and live reads;
+//   a sampled curve's polyline from its resource, as Preparer::geometry realizes it; a
+//   trimmed or dashed path's points where its source and trim are constant, from the
 //   evaluator's own scene. Every control point (or anchor) through its world interval,
 //   min and max per axis. Everything else that draws is refused by name: a Morph's
 //   points, and its fill and stroke (morph_style), are its bake's, made after layout.
@@ -89,6 +90,7 @@
 
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
@@ -98,6 +100,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
+#include "palladion/eval/validate.h"
 // The evaluator's own equal-step classification, a private header of this library (one
 // definition with tracks.cpp, captures.cpp, scene.cpp). Asked of V1: a public accessor;
 // the include stays until then.
@@ -288,10 +291,27 @@ struct TrackInfo {
   std::vector<std::int64_t> bounds;  // every clip's start and end, sorted, unique: where a range is cut
 };
 
+/// Keep fixed paths as views. Only expression paths need storage per query:
+/// one interval per coordinate, in the same order as the evaluator's local points.
+struct RangePath {
+  std::span<const std::uint8_t> verbs;
+  std::span<const double> fixed;
+  std::vector<Interval> varying;
+
+  std::size_t count() const { return (varying.empty() ? fixed.size() : varying.size()) / 2; }
+  Interval coordinate(std::size_t i) const { return varying.empty() ? Interval::point(fixed[i]) : varying[i]; }
+  // A fixed non-finite point never contributes. Varying points must be proven
+  // finite in path_of: dropping one on a range could lose it at some instants.
+  bool missing(std::size_t k) const {
+    return varying.empty() && (!std::isfinite(fixed[2 * k]) || !std::isfinite(fixed[2 * k + 1]));
+  }
+};
+
 /// Where a node's points come from, for a box read and a footprint.
 enum class Geo : std::uint8_t {
   None,      // no geometry: a group, container, tracker, camera or light; a typeset node drawn by glyphs
   Resource,  // path data of the package: a Path2D's PathResource, a Text's or Equation's outlines
+  Expr,      // an ExprPath: fixed points, or the program of their x, y outputs
   Sampled,   // a SampledCurve: the polyline of its SampledFunction resource
   Curve,     // a ParametricCurve of its parameter alone: its footprint from chords sampled here
   Lattice,   // a LatticeLines path (C3 V7): its constant read path (level 0's lines) for a box read; a
@@ -319,12 +339,13 @@ struct NodeInfo {
   Geo geo = Geo::None;
   const ir::DiagnosticCode* refusal_code = nullptr;
   std::string refusal;
-  std::span<const std::uint8_t> verbs;  // Resource: the package's; Sampled: `polyline`'s
+  std::span<const std::uint8_t> verbs;  // Resource and Expr: the package's; Sampled and Lattice: polyline's
   std::span<const double> points;
-  EvaluatedPath polyline;  // Sampled; Lattice: the read path
+  std::unique_ptr<Source> expr;  // Expr: the varying points' program and reads (no four-component limit)
+  EvaluatedPath polyline;  // Sampled; Lattice: the read path; Expr: fixed coordinates
   bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
   std::shared_ptr<const Program> curve;  // Curve: x, y of Param 0 over [t_min, t_max]
-  double t_min = 0, t_max = 0;
+  const S::ParametricCurve* curve_source = nullptr;
   bool ops = false;  // a trim or dash is declared: a box read takes what apply_path_ops leaves
   bool morph = false;  // a Morph path: its fill and stroke are its bake's at its progress (morph_style)
   std::uint32_t choices = 1;  // a Glyph's: its own item and its alternates (Choice k < choices draws one)
@@ -611,6 +632,8 @@ struct RangeEvaluator::Impl {
                                 ir::Diagnostics& d) const;
   std::optional<Vec4i> generic(std::uint32_t node, S::PropertyId id, std::int64_t a, std::int64_t b,
                                ir::Diagnostics& d) const;
+  bool evaluate_source(const Source& s, std::span<Interval> out, std::uint32_t node, const std::string& what,
+                       std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   std::optional<Vec4i> source(const Source& s, std::uint32_t components, std::uint32_t node, const std::string& what,
                               std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   std::optional<Vec4i> clip(std::uint32_t k, std::uint32_t c, std::int64_t a, std::int64_t b,
@@ -629,14 +652,14 @@ struct RangeEvaluator::Impl {
   /// composes them, so that the world's is world() bit for bit and the identity for node = stop.
   std::optional<Mat4i> world(std::uint32_t node, std::uint32_t stop, std::int64_t a, std::int64_t b,
                              ir::Diagnostics& d) const;
-  bool path_of(std::uint32_t node, std::int64_t a, std::int64_t b, bool trimmed, LocalPath& out,
+  bool path_of(std::uint32_t node, std::int64_t a, std::int64_t b, bool trimmed, RangePath& out,
                ir::Diagnostics& d) const;
   /// The box of `node`'s subtree in the coordinates of `stop` (world()'s).
   std::optional<SweptBox> box(std::uint32_t node, std::int64_t a, std::int64_t b, bool anchors, std::uint32_t stop,
                               ir::Diagnostics& d) const;
   bool has_points(std::uint32_t node) const {
-    return (nodes[node].geo == Geo::Resource || nodes[node].geo == Geo::Sampled || nodes[node].geo == Geo::Lattice) &&
-           nodes[node].points.size() >= 2;
+    const NodeInfo& n = nodes[node];
+    return n.expr || n.points.size() >= 2;
   }
   /// The trial's dependence (Trial::value, Trial::box) for a node on trial, made once.
   void begin_trial(std::uint32_t node, const std::array<Interval, 2>& origin) const;
@@ -833,13 +856,11 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
       return;
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
-      // Preparer::geometry's test for trim and dash: a box read then reads what they leave.
-      bool declared = trim_tracked.count(i) != 0 || path.dash() != nullptr ||
-                      path.trim_mode() != S::TrimMode::Proportion;
+      // Match PathOpsPrep::any: a mode chooses how to cut, but alone makes no cut.
+      p.ops = trim_tracked.count(i) != 0 || path.dash() != nullptr;
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
-          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
-      p.ops = declared;
+          p.ops = p.ops || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
       switch (path.source_type()) {
         case S::PathSource::PathResource:
           return resource(path.source_as_PathResource()->data(), "path");
@@ -905,13 +926,42 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           auto program = Program::compile(graph, outputs, 1, std::uint32_t(inputs.size()), error);
           if (!program) return refused(ir::code("PACKAGE_INVALID"), "its curve: " + error);
           p.curve = std::make_shared<const Program>(std::move(*program));
-          p.t_min = c.t_min();
-          p.t_max = c.t_max();
+          p.curve_source = &c;
           p.geo = Geo::Curve;
           return;
         }
-        case S::PathSource::ExprPath:
-          return refused(ir::code("LAYOUT_UNSUPPORTED"), "an ExprPath's points are not enclosed");
+        case S::PathSource::ExprPath: {
+          const auto& src = *path.source_as_ExprPath();
+          if (auto why = expr_path_refusal(src, std::uint32_t(container->resources.size()),
+                                           [&](std::uint32_t r) { return container->resource(r); });
+              !why.empty())
+            return refused(ir::code("PACKAGE_INVALID"), why);
+          const auto bytes = container->resource(src.verbs()->index());
+          if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs())
+            p.verbs = {v->data(), v->size()};
+          p.geo = Geo::Expr;
+          const auto* o = src.points() ? src.points()->outputs() : nullptr;
+          if (!o || !o->size()) return;
+          const std::span<const std::uint32_t> outputs(o->data(), o->size());
+          std::string error;
+          auto program = Program::compile(graph, outputs, 0, std::uint32_t(inputs.size()), error);
+          if (!program) return refused(ir::code("PACKAGE_INVALID"), "its ExprPath: " + error);
+          Source xy;
+          reached(outputs, xy.live, xy.captured, xy.input, xy.through);
+          if (!xy.captured.empty()) return refused(ir::code("PACKAGE_INVALID"), "its ExprPath holds a captured read");
+          if (xy.input) return refused(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), "its ExprPath reads a runtime input");
+          if (!xy.live.empty() || expr_path_varies(facts, outputs)) {
+            xy.v.program = std::make_shared<const Program>(std::move(*program));
+            p.expr = std::make_unique<Source>(std::move(xy));
+          } else {  // As in Preparer::source: realize once, at time zero.
+            p.polyline.points.resize(outputs.size());
+            program->evaluate(Point{0, inputs, {}, {}}, p.polyline.points);
+            p.points = p.polyline.points;
+            for (double x : p.points)
+              if (!std::isfinite(x)) return refused(ir::code("LAYOUT_UNSUPPORTED"), "its ExprPath is not finite");
+          }
+          return;
+        }
         case S::PathSource::Morph:
           return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
                          "a Morph's geometry is the morph stage's output, which runs after layout");
@@ -929,10 +979,14 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
         case S::PathSource::StepTrail:  // C3 V7: its polyline is Baked.trails', written by a bake
           return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
                          "a StepTrail's polyline is the trail stage's output, which runs after layout");
+        case S::PathSource::PathChoice:  // C3's redraw floor (package.fbs PathChoice)
+          return refused(ir::code("LAYOUT_UNSUPPORTED"),
+                         "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, a "
+                         "StepClip's sample, which the bake stage makes after layout; its points are not enclosed");
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
-      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:
@@ -970,6 +1024,12 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   pkg = container->package();
   comp = pkg ? pkg->composition() : nullptr;
   if (comp == nullptr) return invalid(d, -1, "the package has no composition");
+  {  // C3's redraw floor: what a slot may not be (validate.h); layout encloses none (geometry)
+    const std::optional<PathPointsMemo> points = hashed_points_memo(*container);
+    const PackageResources resources{[&](std::uint32_t r) { return container->resource(r); },
+                                     std::uint32_t(container->resources.size()), points ? &*points : nullptr};
+    if (!check_redraw_slots(*pkg, d, &resources)) return false;
+  }
   const S::Rational* fps = pkg->frame_rate();
   if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0 || fps->num() > (std::int64_t(1) << 20) ||
       fps->den() > (std::int64_t(1) << 20))
@@ -1021,9 +1081,10 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   if (const auto* trs = comp->tracks())
     for (const S::Track* tr : *trs) {
       if (tr->node() >= count) return invalid(d, -1, "a track names a node out of range");
+      if (!tr->clips() || !tr->clips()->size()) continue;
       if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd)
         trim_tracked.insert(tr->node());
-      if (tr->property() == S::PropertyId::Geometry && tr->clips() && tr->clips()->size()) warped.insert(tr->node());
+      if (tr->property() == S::PropertyId::Geometry) warped.insert(tr->node());
     }
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents.insert(comp->nodes()->Get(i)->parent());
@@ -1698,6 +1759,7 @@ bool RangeEvaluator::Impl::instant_box(std::uint32_t node, const At& at, std::ui
       return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(n.embedding) +
                                    " content; answers are in the Screen frame");
     if (!instant_world(m, at, stop, d)) return false;
+    if (n.expr && !instant_source(*n.expr, m, "its ExprPath", at, d)) return false;
     if (n.ops)
       for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset})
         if (!instant_property(m, id, at, d)) return false;
@@ -1719,6 +1781,17 @@ bool RangeEvaluator::Impl::live_reads(std::span<const std::uint32_t> live, std::
   return true;
 }
 
+bool RangeEvaluator::Impl::evaluate_source(const Source& s, std::span<Interval> out, std::uint32_t node,
+                                           const std::string& what, std::int64_t a, std::int64_t b,
+                                           ir::Diagnostics& d) const {
+  if (!s.captured.empty()) return invalid(d, node, what + " holds a captured read outside a clip");
+  std::vector<Interval> rd;
+  if (!live_reads(s.live, a, b, rd, d)) return false;
+  if (s.through) return runtime_input(d, node, what + " (through its reads)");
+  s.v.program->evaluate(Box{seconds_over(a, b), input_box, {}, rd}, out);
+  return true;
+}
+
 std::optional<Vec4i> RangeEvaluator::Impl::source(const Source& s, std::uint32_t components, std::uint32_t node,
                                                   const std::string& what, std::int64_t a, std::int64_t b,
                                                   ir::Diagnostics& d) const {
@@ -1726,12 +1799,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::source(const Source& s, std::uint32_t
   // the read leads (the node and property that hold it, this one in the chain).
   if (s.input) return runtime_input(d, node, what), std::nullopt;
   if (!s.v.program) return points(s.v.values);
-  if (!s.captured.empty()) return invalid(d, node, what + " holds a captured read outside a clip"), std::nullopt;
-  std::vector<Interval> rd;
-  if (!live_reads(s.live, a, b, rd, d)) return std::nullopt;
-  if (s.through) return runtime_input(d, node, what + " (through its reads)"), std::nullopt;
   Vec4i out;
-  s.v.program->evaluate(Box{seconds_over(a, b), input_box, {}, rd}, std::span<Interval>(out.data(), components));
+  if (!evaluate_source(s, std::span<Interval>(out.data(), components), node, what, a, b, d)) return std::nullopt;
   return out;
 }
 
@@ -2103,7 +2172,7 @@ std::optional<Mat4i> RangeEvaluator::Impl::world(std::uint32_t node, std::uint32
 
 // ------------------------------------------------------------------ geometry and boxes over a range
 
-bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int64_t b, bool trimmed, LocalPath& out,
+bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int64_t b, bool trimmed, RangePath& out,
                                    ir::Diagnostics& d) const {
   const NodeInfo& n = nodes[node];
   switch (n.geo) {
@@ -2114,13 +2183,31 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
       return refuse(d, *n.refusal_code, node, n.name + ": " + n.refusal);
     case Geo::Curve:
       return unsupported(d, node, kCurveBox);
+    case Geo::Expr:
+      if (n.expr) {
+        const Link link(chain, "the ExprPath points of " + n.name);
+        out.varying.resize(n.expr->v.program->output_count());
+        if (!evaluate_source(*n.expr, out.varying, node, "its ExprPath", a, b, d)) return false;
+        for (const Interval& v : out.varying)
+          if (!finite(v)) return unsupported(d, node, "its ExprPath may have a non-finite point over the range");
+        if (trimmed && n.ops) {
+          // Even a fixed trim or dash cuts different points when its source moves.
+          // The evaluator's cut at a is valid only for a held source with no trial reads.
+          for (const Interval& v : out.varying)
+            if (!v.is_point())
+              return unsupported(d, node, "a trimmed or dashed ExprPath's points vary over the range");
+          if (!trial_free(n.expr->live, node, d)) return false;
+        }
+      }
+      break;
     case Geo::Resource:
     case Geo::Sampled:
     case Geo::Lattice:
       break;
   }
   if (!(trimmed && n.ops)) {
-    out = LocalPath{n.verbs, n.points};
+    out.verbs = n.verbs;
+    out.fixed = n.points;
     return true;
   }
   // A trimmed or dashed path's points are what apply_path_ops leaves (run_geometry):
@@ -2158,9 +2245,9 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
                          "its trim in the scene differs from the range's (its trim reads a value on trial), and a "
                          "trimmed box is enclosed only from the evaluator's own trimmed path");
   if (x.kind == NodeGeometry::Kind::Path && x.path)
-    out = LocalPath{x.path->verbs, x.path->points};
+    out = RangePath{x.path->verbs, x.path->points, {}};
   else if (x.kind == NodeGeometry::Kind::PathResource)
-    out = LocalPath{n.verbs, n.points};
+    out = RangePath{n.verbs, n.points, {}};
   else
     out = {};
   return true;
@@ -2190,9 +2277,9 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
   std::array<Interval, 3> lo, hi;
   bool any = false;
   for (std::uint32_t m : sub) {
-    LocalPath p;
+    RangePath p;
     if (!path_of(m, a, b, true, p, d)) return std::nullopt;
-    if (p.points.size() < 2) continue;
+    if (!p.count()) continue;
     if (nodes[m].embedding != S::Embedding::Screen)
       return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(nodes[m].embedding) +
                                    " content; answers are in the Screen frame"),
@@ -2202,10 +2289,8 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
     const Mat4i& wm = *world_m;
     bool ok = true;
     auto put = [&](std::size_t k) {
-      if (2 * k + 1 >= p.points.size() || !ok) return;
-      const double x = p.points[2 * k], y = p.points[2 * k + 1];
-      if (!std::isfinite(x) || !std::isfinite(y)) return;  // the world point is not finite: never added
-      const Interval px = Interval::point(x), py = Interval::point(y);
+      if (k >= p.count() || !ok || p.missing(k)) return;
+      const Interval px = p.coordinate(2 * k), py = p.coordinate(2 * k + 1);
       std::array<Interval, 3> v;
       for (int j = 0; j < 3; ++j) {
         v[std::size_t(j)] = add(add(mul(wm[std::size_t(j)], px), mul(wm[std::size_t(4 + j)], py)),
@@ -2229,7 +2314,7 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
       any = true;
     };
     if (!anchors) {
-      for (std::size_t k = 0; 2 * k + 1 < p.points.size(); ++k) put(k);
+      for (std::size_t k = 0; k < p.count(); ++k) put(k);
     } else {
       std::size_t at = 0;
       for (std::uint8_t v : p.verbs) {
@@ -2353,7 +2438,7 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   // - Where tr < 2^-1000 (a scale through 0: a stretch of 0 takes the fallback too),
   //   sigma < 2^-499.9: every point drawn, and every point of this node's chords, lies
   //   within sigma * R of the translation, R a bound of the curve's local points
-  //   (Program::evaluate(Box) over its whole parameter range, enclosing every f64
+  //   (Program::evaluate(Box) over each retained parameter span, enclosing every f64
   //   evaluation): within 2^-498 * R of each other.
   const Interval tr = add(add(mul(w[0], w[0]), mul(w[1], w[1])), add(mul(w[4], w[4]), mul(w[5], w[5])));
   if (!finite(w[2]) || !finite(w[6]) || !finite(tr) || tr.hi > 0x1p510)
@@ -2369,9 +2454,12 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   int exponent = 0;
   std::frexp(std::max(target, 0x1p-1000), &exponent);
   const double mine = std::ldexp(1.0, exponent - 1);
+  const auto& source = *n.curve_source;
+  const auto cuts = curve_cuts(source);
   auto& slot = curve_samples[{node, exponent}];
   if (!slot)
-    slot = std::make_shared<const EvaluatedPath>(sample_curve(*n.curve, n.t_min, n.t_max, 0.0, inputs, {}, mine));
+    slot = std::make_shared<const EvaluatedPath>(
+        sample_curve(*n.curve, source.t_min(), source.t_max(), 0.0, inputs, {}, mine, nullptr, cuts));
   if (!slot->complete)
     return unsupported(d, node,
                        "its curve's sampling at tolerance " + std::to_string(mine) +
@@ -2383,11 +2471,16 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   // scale may pass near 0, within 2^-498 R of every chord point.
   double slack = above(above(mine * stretch) + above(above(curve_tolerance * 1.5) + above(0x1p-1000 * stretch)));
   if (tr.lo < 0x1p-1000) {
-    Interval xy[2];
-    const Interval t[1] = {Interval::of(std::min(n.t_min, n.t_max), std::max(n.t_min, n.t_max))};
-    n.curve->evaluate(Box{Interval::point(0), input_box, t, {}}, std::span<Interval>(xy, 2));
     double r = 0;
-    for (const Interval& c : xy) r = finite(c) ? above(r + std::max(std::abs(c.lo), std::abs(c.hi))) : kInf;
+    retained_spans(source.t_min(), source.t_max(), cuts, [&](double lo, double hi) {
+      Interval xy[2];
+      const Interval t[1] = {Interval::of(lo, hi)};
+      n.curve->evaluate(Box{Interval::point(0), input_box, t, {}}, std::span<Interval>(xy, 2));
+      double radius = 0;
+      for (const Interval& c : xy)
+        radius = finite(c) ? above(radius + std::max(std::abs(c.lo), std::abs(c.hi))) : kInf;
+      r = std::max(r, radius);
+    });
     if (!std::isfinite(r))
       return unsupported(d, node,
                          "its scale may pass through 0, and its curve's points are not bounded over its parameter "
@@ -2765,8 +2858,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
     auto w = world(m, stop, a, b, d);
     if (!w) return std::nullopt;
     jump = jump || std::any_of(w->begin(), w->end(), [](const Interval& v) { return v.may_jump; });
-    std::span<const std::uint8_t> verbs = n.verbs;
-    std::span<const double> points = n.points;
+    RangePath p;
     if (curve) {
       // A function curve: chords sampled here, each within `mine` (local units) of the
       // curve, the evaluator's drawn chords within its frame tolerance of it (frame
@@ -2777,21 +2869,23 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
       // named exception.
       auto c = curve_chords(m, *w, d);
       if (!c) return std::nullopt;
-      verbs = c->path->verbs;
-      points = c->path->points;
+      p.verbs = c->path->verbs;
+      p.fixed = c->path->points;
       reach = above(reach + c->slack);
       if (!std::isfinite(reach)) return unsupported(d, m, "its curve's slack is not finite"), std::nullopt;
+    } else if (!path_of(m, a, b, false, p, d)) {
+      return std::nullopt;
     }
     // Boxes of the world points of local points [first, last), each inflated by the reach.
     bool ok = true;
     auto emit = [&](std::span<const std::size_t> at) {
       FootprintBox f{m, {kInf, kInf}, {-kInf, -kInf}, jump};
       for (std::size_t k : at) {
-        const double x = points[2 * k], y = points[2 * k + 1];
-        if (!std::isfinite(x) || !std::isfinite(y)) continue;  // a non-finite point is never drawn
+        if (p.missing(k)) continue;
+        const Interval x = p.coordinate(2 * k), y = p.coordinate(2 * k + 1);
+        f.may_jump = f.may_jump || x.may_jump || y.may_jump;
         for (std::size_t j = 0; j < 2; ++j) {
-          const Interval v = add(add(mul((*w)[j], Interval::point(x)), mul((*w)[4 + j], Interval::point(y))),
-                                 (*w)[12 + j]);
+          const Interval v = add(add(mul((*w)[j], x), mul((*w)[4 + j], y)), (*w)[12 + j]);
           if (!finite(v)) {
             ok = unsupported(d, m, "a point of its geometry may be NaN or leave the finite range over the range");
             return;
@@ -2811,7 +2905,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
       }
       out.push_back(f);
     };
-    const std::size_t count = points.size() / 2;
+    const std::size_t count = p.count();
     std::vector<std::size_t> at;
     if (fill) {
       // A fill covers what its outline encloses, inside the hull of every point.
@@ -2821,7 +2915,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
       // A polyline's chords in runs of kChordsPerRun, a run ending where the pen lifts.
       constexpr std::size_t kChordsPerRun = 8;
       for (std::size_t k = 0; k < count && ok; ++k) {
-        if (verbs[k] == std::uint8_t(S::PathVerb::MoveTo) && !at.empty()) {
+        if (p.verbs[k] == std::uint8_t(S::PathVerb::MoveTo) && !at.empty()) {
           emit(at);
           at.clear();
         }
@@ -2850,7 +2944,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
         subpath.clear();
         broken = false;
       };
-      for (std::uint8_t v : verbs) {
+      for (std::uint8_t v : p.verbs) {
         std::size_t take = 4;  // stays 4 for a verb appended to the schema: refused below
         switch (S::PathVerb(v)) {
           case S::PathVerb::Close: take = 0; break;
@@ -2876,7 +2970,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
         }
         for (std::size_t j = 0; j < take; ++j) {
           subpath.push_back(next + j);
-          broken = broken || !std::isfinite(points[2 * (next + j)]) || !std::isfinite(points[2 * (next + j) + 1]);
+          broken = broken || p.missing(next + j);
         }
         next += take;
       }

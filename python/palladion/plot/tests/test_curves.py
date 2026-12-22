@@ -12,7 +12,7 @@ import struct
 import numpy as np
 import pytest
 
-from palladion import expr as X
+from palladion import ValueTracker, expr as X
 from palladion.core import ExprPath
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core import SampledCurve, Tracker
@@ -96,6 +96,35 @@ def test_a_point_on_a_graph_follows_a_tracker() -> None:
     assert isinstance(p, Vector) and any(leaf is value for leaf in X.leaves(p[1]))
     for v in (0.5, 2.0):
         np.testing.assert_allclose(at(p, v), ax.i2gp(v, g), atol=1e-12)
+
+
+def _build_live_curve(pld_ir_build, tracker, curve):
+    s = Scene(fps=30)
+    s.add(tracker, curve)
+    s.play(tracker.animate(run_time=.2).set_value(2.))
+    result = pld_ir_build(s)
+    assert result.returncode == 0, result.stderr
+    assert len({overlay for _, _, _, overlay in pld_ir_build.keys()}) > 1
+
+
+@pytest.mark.parametrize("cosine", [X.cos, np.cos])
+def test_live_curve_with_explicit_samples_needs_the_samples_removed(cosine, pld_ir_build) -> None:
+    stretch = ValueTracker(1.)
+
+    def ellipse(a):
+        return stretch.value * cosine(a), X.sin(a), 0.
+
+    with pytest.raises(TypeError, match=r"omit samples="):
+        ParametricFunction(ellipse, t_range=(0., math.tau), samples=88)
+    _build_live_curve(pld_ir_build, stretch, ParametricFunction(ellipse, t_range=(0., math.tau)))
+
+
+def test_implicit_sampling_calls_for_a_traceable_function(pld_ir_build) -> None:
+    stretch = ValueTracker(1.)
+    with pytest.raises(TypeError, match=r"numpy[.]cos") as error:
+        FunctionGraph(lambda x: stretch.value * math.cos(x))
+    assert "omit samples=" not in str(error.value)
+    _build_live_curve(pld_ir_build, stretch, FunctionGraph(lambda x: stretch.value * np.cos(x)))
 
 
 def test_a_graph_of_a_tracker_is_traced_and_its_points_are_not_numbers() -> None:
@@ -374,9 +403,9 @@ def test_derived_graphs_of_a_tracker_follow_it() -> None:
     s = ax.plot_derivative_graph(ax.plot(lambda x: k * np.sin(x)))
     for v in (0.5, 2.0):
         for x in (-1.0, 2.0):
-            # A central difference: exact on a quadratic but for rounding; within h^2/6 on sin.
+            # The derivative is a trace, not a fixed-width secant.
             np.testing.assert_allclose(_traced(d, x, v), ax.c2p(x, 2 * v * x)[:2], atol=1e-9)
-            np.testing.assert_allclose(_traced(s, x, v), ax.c2p(x, v * math.cos(x))[:2], atol=v * 1e-4 / 6)
+            np.testing.assert_allclose(_traced(s, x, v), ax.c2p(x, v * math.cos(x))[:2], atol=1e-11, rtol=0)
             np.testing.assert_allclose(_traced(a, x, v), ax.c2p(x, v * x**3 / 3 + 1.0)[:2], rtol=1e-3)
 
 
@@ -495,7 +524,7 @@ def test_constant_is_decided_by_binding_time_not_by_shape() -> None:
     np.testing.assert_allclose(f.get_end(), (1.0, 1.0, 0.0))
     ax = Axes()
     g = ax.plot(lambda x: np.sin(20 * x))
-    # A constant end keeps Manim's 1e-8 quotient: 20 at 0, not the traced difference's 19.87.
+    # A constant end gives the same analytic slope as a moving one.
     d = ax.plot_derivative_graph(g, x_range=(0, one))
     assert ax.p2c(d.get_start())[1] == pytest.approx(20.0, rel=1e-6)
     a = ax.plot_antiderivative_graph(ax.plot(lambda x: x), y_intercept=zero + 2.0, x_range=(0, 1))
@@ -553,3 +582,80 @@ def test_a_placement_failure_is_raised_afresh_at_each_read() -> None:
         raised.append(e.value)
     assert raised[0] is not raised[1]
     assert any("at construction" in n and "_generate_points" in n for n in raised[1].__notes__)
+
+
+def test_a_fast_derivative_plot_agrees_with_its_math_even_when_the_coefficient_moves():
+    # The old 0.01 central difference drew 19.867 instead of 20 at zero;
+    # the discrepancy grows rapidly with the frequency.
+    ax = Axes(x_range=(-1, 1), y_range=(-30, 30))
+    k = Tracker().read("value")
+    freq = 20.
+    original = ax.plot(lambda x: k * np.sin(freq * x))
+    freq = 5.  # the plotted function was defined before this change
+    graph = ax.plot_derivative_graph(original)
+    for x in (0., .125, -.25):
+        for a in (.5, 1.):
+            expected = ax.c2p(x, a * 20 * math.cos(20 * x))[:2]
+            np.testing.assert_allclose(_traced(graph, x, a), expected, atol=1e-11, rtol=0)
+
+
+def test_derivative_of_a_function_graph_with_a_live_coefficient():
+    # The derivative graph lives on its own axes, not necessarily the ones
+    # that drew the original. Its slope is measured in data coordinates.
+    ax = Axes(x_range=(-1, 1), y_range=(-5, 5), x_length=4., y_length=2.)
+    gain = Tracker().read("value")
+    g = FunctionGraph(lambda t: gain * np.cos(3*t), x_range=(-1, 1))
+    d = ax.plot_derivative_graph(g)
+    for k in (1., .125):
+        np.testing.assert_allclose(_traced(d, .25, k), ax.c2p(.25, -3 * k * math.sin(.75))[:2], atol=1e-11)
+
+
+@pytest.mark.parametrize("missing", [math.nan, math.inf])
+def test_derivative_draws_only_the_finite_runs_of_the_stored_trace(pld_ir_build, missing):
+    from .test_reveal import _draw_points
+
+    ax = Axes(x_range=(-1, 1), y_range=(-2, 2), x_length=2, y_length=4)
+    gap = .5
+    with np.errstate(invalid="ignore"):  # the placement grid maps infinite y through the axes
+        g = ax.plot(lambda x: X.where(abs(x) < gap, missing, x))
+    gap = 0.  # retracing for the domain would now erase the break
+    s = Scene()
+    s.add(ax.plot_derivative_graph(g))
+    built = pld_ir_build(s)
+    assert built.returncode == 0, built.stderr
+    snap = pld_ir_build.snapshot_json()
+    points = _draw_points(snap)
+    assert points[:, 1] == pytest.approx(np.ones(len(points)))
+    verbs = snap["overlay"]["steps"][0]["draws"][0]["geometry"]["value"]["verbs"]
+    left, right = np.split(points[:, 0], np.flatnonzero(np.array(verbs) == fb.PathVerb.MoveTo)[1:])
+    assert [left.min(), left.max(), right.min(), right.max()] == pytest.approx([-1., -.5, .5, 1.], abs=1e-5)
+
+
+def test_log_derivative_does_not_extend_to_negative_inputs(pld_ir_build):
+    from .test_reveal import _draw_points
+
+    ax = Axes(x_range=(-1, 1), y_range=(-2, 2), x_length=2, y_length=4)
+    s = Scene()
+    s.add(ax.plot_derivative_graph(ax.plot(X.log)))
+    built = pld_ir_build(s)
+    assert built.returncode == 0, built.stderr
+    points = _draw_points(pld_ir_build.snapshot_json())
+    assert np.all(points[:, 0] > 0)
+    assert points[-1] == pytest.approx((1., 1.))
+
+
+def test_tangent_and_second_derivative_cross_a_stationary_point(pld_ir_build):
+    from .test_reveal import _stroked_paths
+
+    ax = Axes(x_range=(-1, 1), y_range=(-3, 3), x_length=2, y_length=6)
+    first = ax.plot_derivative_graph(ax.plot(lambda x: 2 * X.cos(x)))
+    second = ax.plot_derivative_graph(first)
+    mid = first.at_fraction(.5)
+    s = Scene()
+    s.add(first, second, Line(mid.point, mid.point + mid.tangent))
+    built = pld_ir_build(s)
+    assert built.returncode == 0, built.stderr
+    _, path, ray = _stroked_paths(pld_ir_build.snapshot_json())
+    assert ray[-1] - ray[0] == pytest.approx(np.array([1., -2.]) / math.sqrt(5), abs=1e-6)
+    assert second.underlying_function(0.) == pytest.approx(-2.)
+    assert path[np.argmin(abs(path[:, 0]))] == pytest.approx((0., -2.), abs=1e-4)

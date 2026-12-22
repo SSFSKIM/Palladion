@@ -151,7 +151,8 @@ fn a_line_opening_with_a_marker_is_set_as_written() {
         assert_eq!(set, shown, "{tex:?}: {got:?}");
         for (t, font, scale) in &got {
             let math = matches!(t.as_str(), "x" | "+" if !tex.contains("{+") && !tex.contains("\n+"));
-            assert!(math || font.starts_with("PalladionText-"), "{tex:?}: {t} in {font}");
+            // a text font: the text face, or one of Computer Modern's (a run set from its TFM)
+            assert!(math || font.starts_with("PalladionText-") || font.starts_with("CM"), "{tex:?}: {t} in {font}");
             assert!((scale - 1.0).abs() < 1e-6, "{tex:?}: {t} at {scale}");
         }
     }
@@ -242,7 +243,19 @@ fn a_text_run_sets_the_authors_characters_as_written() {
         for (it, &(s, e)) in c.items.iter().zip(&want) {
             let src = &tex[s as usize..e as usize];
             let o = &b.outlines[it.outline as usize];
-            if o.font.as_deref() != Some("PalladionText-Regular") || o.glyph != own(src) {
+            // a run set from cmr10's TFM: the character's OT1 code, which is its ASCII code
+            // but for the dashes' ligatures
+            let ot1 = |src: &str| match src {
+                "--" => Some(0o173),
+                "---" => Some(0o174),
+                _ => Some(u16::from(src.as_bytes()[0])),
+            };
+            let right = match o.font.as_deref() {
+                Some("PalladionText-Regular") => o.glyph == own(src),
+                Some("CMR10") => o.glyph == ot1(src),
+                _ => false,
+            };
+            if !right {
                 bad.push(format!("{tex:?}: {src:?} set as glyph {:?} of {:?}, want {:?}", o.glyph, o.font, own(src)));
             }
         }
@@ -253,11 +266,12 @@ fn a_text_run_sets_the_authors_characters_as_written() {
 #[test]
 fn whitespace_trimmed_before_a_text_command_is_safe() {
     // the emitter trims the whitespace before a text box; a long run of it once broke the
-    // bookkeeping after the element (review of K3.f)
+    // bookkeeping after the element (review of K3.f). (é is TeX's acute over an e: two
+    // glyphs.)
     for n in [1, 10, 14, 19, 150] {
         let tex = format!("a{}\\text{{é}}", " ".repeat(n));
         let c = math(&tex);
-        assert_eq!(c.items.len(), 2, "{n}");
+        assert_eq!(c.items.len(), 3, "{n}");
     }
 }
 

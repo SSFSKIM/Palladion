@@ -23,7 +23,7 @@ fix = "Materialize the external TeX the build lists first, or pass the read itse
 [BASE_EDIT_AFTER_TIMELINE]
 severity = "error"
 summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
-fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form."
+fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form; a change the message names another form for (visibility, z-order, avoidance) takes that form."
 
 [READ_ONLY_HANDLE]
 severity = "error"
@@ -126,6 +126,11 @@ severity = "error"
 summary = "A scene with Python stepped bakes was compiled to a package in one process. A bake runs the author's step functions on the author's own objects, so the package is built by a second, fresh run of the script that reads no Python state the bake touched, and one process cannot do both."
 fix = "No form builds in one process: a scene with a Python stepped bake builds only from two runs of the script, the first recording the bake's samples and the second reading them."
 
+[BAKE_EDITS_TIMELINE]
+severity = "error"
+summary = "An updater trace, Python bake step or Do tried to edit the scheduled scene or its authoring settings."
+fix = "Author the change on the timeline before the bake runs. In the callback, change only the bake's state or outputs."
+
 [BAKE_EDITS_UPDATERS]
 severity = "error"
 summary = "A Python stepped bake's step called add_updater, remove_updater, clear_updaters, suspend_updating or resume_updating while it stepped. The message names the updater, its line, the method and the object."
@@ -189,6 +194,66 @@ severity = "error"
 summary = "A function curve (ParametricCurve) is drawn, or taken by a bake, with a partial trim while a warp clip, active or held, replaces its points: its trim is measured on the curve's parameter, which this evaluator does not keep through a warp. The message names the frame or the bake, the node and the instant."
 fix = "Warp and reveal a path made of the plot's points instead, whose curves are Manim's: VMobject().add_subpath(plot.points).match_style(plot). A partial trim under a warp is measured on the curve's parameter, which this evaluator does not yet keep through a warp."
 
+[PLAIN_READ_IS_BASE]
+severity = "warning"
+summary = "A plain geometry read (get_left(), width, next_to(mob), ...) of a handle answered where it is before the timeline, and an animation the script made before the read moves it: Manim reads it where it stands after that play when the read comes after it, so the number may not be the one meant. The read builds; the warning names it."
+fix = "Write mob.live.<read>() for where it is as the timeline plays, or mob.base.<read>() for where it is before the timeline; the message names the read, the animation and where it moves the handle."
+
+[PLAY_AND_TIMELINE]
+severity = "error"
+summary = "A scene both played (s.play(...), s.wait(...)) and set scene.timeline: the plays are the timeline's root, in script order, and an assigned tree would be a second root."
+fix = "Write the scene in one form: every animation through s.play(...) and s.wait(...) in order, or one tree set as scene.timeline."
+
+[CONSTRUCT_NOT_RUN]
+severity = "error"
+summary = "A scene class defines construct() (Manim's body of a scene), which the hand-over runs where it has not run, and the scene handed over has a timeline set: the body would play into it, and it is never dropped."
+fix = "Put the scene's plays in construct and set no timeline, or build the timeline and rename construct."
+
+[CONSTRUCT_INCOMPLETE]
+severity = "error"
+summary = "A scene whose construct() (or its setup or tear_down) raised is handed over: it holds only what its body did before the raise, and the body is not run again, which would repeat its plays and edits."
+fix = "Fix what raised and build a new instance of the scene; the message names the body's line that raised."
+
+[PLAY_READ_UNKNOWN]
+severity = "error"
+summary = "A plain read after a play of an object whose state at that line is not known here: a play of several animations touched it where they do not stand apart (a read after a play of several is answered only where each is one whose end is known beside others, none touches an object another writes, and none reads another object), or a play left it through an animation whose class, argument shape and rate end are not on the proved list of ends (a reversal, a lag), or whose subject or operand held an object whose state was not known, or an updater moves it every frame. A play that writes paint alone leaves its geometry read, and a morph that aligns its points to another shape's leaves its box read."
+fix = "The message names what to change for this read's class: separate plays, a point in place of an object, a known end for the earlier play, or a box read in place of points; otherwise the boundary-execution design will serve it as written once it lands."
+
+[SCENE_EDIT_AFTER_PLAY]
+severity = "error"
+summary = "The scene's lists (add, remove, ...) were edited after a play: they are where the plays start from, so the edit would take effect from the first frame, where Manim's takes effect at that line."
+fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for add, s.play(FadeOut(x, run_time=0)) for remove), or make the edit before the first play."
+
+[BASE_EDIT_AFTER_ITEM]
+severity = "warning"
+summary = "A base edit (a value, a style, a place, members, or a write on the node) of an object was made after an animation of it, and the timeline plays that animation: every animation plays from the base, so the edit shows from the first frame, before that animation. Where it was meant at that point of the timeline, as an edit between two of Manim's plays is, the frame is not the one meant. The scene builds; the warning names the edit."
+fix = "To hold from the scene's start, make the edit before the first animation of the object is made; to start at a point of the timeline, put a zero-length animation of the same change there (mob.animate(run_time=0).<method>(...)). The message names the edit's line and the animation's."
+
+[PLAY_SCRIPT_EDIT]
+severity = "error"
+summary = "A played item was changed after its end pose was recorded."
+fix = "Finish each group or animation before playing it. To revise it, edit a copy and build a fresh scene, or use an explicit scene.timeline tree."
+
+[PLAY_SCRIPT_ENDED]
+severity = "error"
+summary = "A play or wait tried to resume a script after its pose reads ended."
+fix = "Finish the plays and waits of one scene before handing it over or starting another. For a revised score, build a fresh scene from the revised inputs."
+
+[SCENE_SCRIPT_DROPPED]
+severity = "warning"
+summary = "A scene was made while another scene that played (s.play, s.wait) had not been handed over: one scene's script is read at a time, so from that line a plain read of the first scene's objects answers where they are before its timeline, not where its plays leave them."
+fix = "Build one scene per script, or hand the first scene over (first.to_wire(), or run it) before making the next; the message names the first scene's class, the line that made it and its first play."
+
+[PLAY_COWRITE]
+severity = "error"
+summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")). On Manim's frame clock this build cannot draw both writers in release order: a later transform can overwrite an earlier change from its own starting copy. The refusal names an alternative where one is proved to keep Manim's frames."
+fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or use the default clock to compose independent channels in parallel."
+
+[GROUP_INSTANT_JOIN]
+severity = "error"
+summary = "An instant edit in a remapped or staggered group needs a separate interval to settle before other members take their start state."
+fix = "Use Parallel for a shared start, or Sequential for edits that play in turn."
+
 # -- The SDK's Manim surface: a Manim form, or a value of one, the SDK does not draw as the
 # pinned release draws it, refused where it is written rather than drawn differently.
 
@@ -196,6 +261,16 @@ fix = "Warp and reveal a path made of the plot's points instead, whose curves ar
 severity = "error"
 summary = "A Manim form, or a value of one, was written that the SDK does not draw as the pinned Manim draws it, so building it would give a different frame. The message names the form and why."
 fix = "Write the form the message names instead, which builds today."
+
+[MORPH_OWNED_SOURCE]
+severity = "error"
+summary = "A persistent transform cannot leave its drawing inside the node that owns the selected member."
+fix = "Transform the whole text or equation, or use ReplacementTransform for a part and address the new target afterwards."
+
+[MORPH_DUPLICATE_MEMBER]
+severity = "error"
+summary = "A morph's subject or target holds one drawable twice in its family (a group that holds it and holds a group that holds it too). Manim's family counts it once, so the two aligned families do not pair, and the pinned release's zip of them raises; drawn here it would morph twice. The message names the drawable and the two places it is held."
+fix = "Put a copy of the drawable in the second place the message names (build the group with x.copy() there), or hold it once."
 
 # -- The surface's resolution: Manim's `Surface` counts faces, the core `Surface` node samples.
 

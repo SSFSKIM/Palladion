@@ -41,9 +41,11 @@
 //     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
 //     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
-//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead.
-//     A segment ends after the last write of each judged point's
-//     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
+//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
+//     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
+//     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
+//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
 //     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
 //     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
@@ -73,9 +75,10 @@
 //     first.
 // L7. Retry: an instance that overflowed is instantiated again with the demand as the capacity (or more parts where a
 //     split size is reached). The cutoff of a unit is its first segment that failed, was rejected, was invalidated or
-//     was judged to have overflowed; a kept slot whose last write lies before it comes back carried, and everything
-//     at or after it is produced again, kept or not. Products are asked of the resolver again. A retry that cannot be
-//     sized fails the frame by name.
+//     was judged to have overflowed. Whole kept products written before it carry at their original sizes and splits,
+//     except for writes by works with a judgment at or beyond the cutoff and their transitive dependents. This
+//     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
+//     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
 //     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
@@ -84,19 +87,21 @@
 //     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
 //     The band height is the smaller of the bytes rule, `band_bytes` (per class, tuning) over the bytes a row of the
 //     run's products holds, and the time rule, the most rows one dispatch of each stage may compute within
-//     `dispatch_ns` (exec.h, Cost), at least one row; the last band's rectangle of a lagged stage is cut again to the
-//     time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     `dispatch_ns` (exec.h, Cost), rounded down to a multiple of the stages' row quanta and at least one
+//     (Fragment::row_quantum, whose multiples a lagged stage's lag and its rows per dispatch are too); the last band's
+//     rectangle of a lagged stage is cut again to the time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
 //     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
 //     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
-//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
-//     a compute dispatch above the bound at its finest cut is refused
-//     by name (Refusal::Kind::DispatchBound: cured only by a cut axis or another preset, never by a retry; the loop
-//     fails the position by name and stops the job); a render pass, or anything on another class, is reported
-//     (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps), which graph-check compares with its
-//     timestamps.
+//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. A
+//     pass above the bound at its finest cut lowers one over-bound chunk per finest unit, on every class, recorded
+//     (PassCut::over, Instance::over_bound_chunks, the print and a named report); a compute dispatch above its class's
+//     hard ceiling (hard_dispatch_ns, registry.h) is refused by name (Refusal::Kind::DispatchBound: cured only by a
+//     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job). A
+//     pass with no estimate is reported (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps),
+//     which graph-check compares with its timestamps.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -240,6 +245,8 @@ ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit);
 
 // ---- The instance ---------------------------------------------------------------------------------------------
 
+struct Work;
+
 struct InstanceContext {
   const Graph* graph = nullptr;
   const Canonical* canonical = nullptr;
@@ -282,6 +289,23 @@ struct InstanceContext {
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
   /// plan, so no production path pays for it.
   bool time_each_dispatch = false;
+  /// Test-only (the stamp-free calibration, dispatch_timing.h's run_times at RunGranularity::Pass): one Timestamp pair
+  /// around each pass template's dispatches within a node (its chunks, every pass but a Copy or a Fill), nothing
+  /// inside, in place of `timed`'s brackets around a node; `timed` still sets the order, and nothing is reordered. Each
+  /// template's dispatches must be consecutive in that order: where they interleave (a run's stages band by band, a
+  /// template repeated per step, passes alternating chunk by chunk) the instance is refused by name. Superseded by
+  /// time_each_dispatch. Off by default; not tuning, in no key, hash or plan.
+  bool time_each_pass = false;
+  /// Test-only (judge_runs and the calibration's B, dispatch_timing.h): one Timestamp pair with nothing between, at the
+  /// start of each unit (Unit::empty_bracket), so a run's bracket and the bracket constant are read in one execution.
+  /// Its stamps count toward a submission's commits (kCalibrationMaxCommits). Off by default; in no key, hash or plan.
+  bool empty_bracket = false;
+  /// With empty_bracket only: an unpriced hand-over pair before it. Off in production and in no key.
+  bool handover_bracket = false;
+  /// Test-only: which works `timed`, time_each_dispatch and time_each_pass bracket (a run's stages together where its
+  /// first pass's work is accepted); empty: every work. It keeps a calibration's run, and its empty pair, within a
+  /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
+  std::function<bool(const Work&)> bracket_only;
   /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
   /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
   /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
@@ -292,10 +316,15 @@ struct InstanceContext {
   /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
-  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
+  /// Calibrated Cost, other than it: a Calibrated row's chunk records exactly its declared count. It covers
   /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
+  /// Test-only, with count_dispatches: told, for each record call it counts, its unit, its pass and the dispatches the
+  /// call made (the calibration's recorded count, dispatch_timing.h; the n of a whole-call bracket). Called from the
+  /// recording threads, possibly at once for distinct passes. Empty: nothing is told. In no key, hash or plan.
+  std::function<void(std::uint32_t unit, std::uint32_t pass, std::uint64_t dispatches)> recorded_dispatches;
 };
 
 /// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
@@ -310,24 +339,68 @@ struct PassCut {
   std::uint64_t extent = 1;
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
-  bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
-  /// Its estimate, in picoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
+  /// The template-level flag: its finest chunk is above the bound, so it is cut at that chunk. Whether an emitted chunk
+  /// is itself over the bound (a remainder chunk may be within it) is the per-site check: Instance::over_bound_chunks
+  /// and the print's "chunk over" or "chunk within". Above its class's hard ceiling it is refused (hard_dispatch_ns).
+  bool over = false;
+  /// Its coefficients, in femtoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
   /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
-  std::uint64_t fixed_ps = 0, unit_ps = 0;
+  Cost::Fs fixed, unit;
   std::uint32_t dispatches = 1;
   struct Term {
-    std::uint64_t coefficient = 0, total = 0, per_unit = 0;
+    Cost::Fs coefficient;
+    std::uint64_t total = 0, per_unit = 0;
     bool per_dispatch = false;
     bool operator==(const Term&) const = default;
   };
   std::vector<Term> terms;
-  /// A chunk of `units` units of its axis, every dispatch of its record call: the fixed term and each per-dispatch
-  /// count `dispatches` times, the unit and other count terms once (saturating). What the site's estimate, and every
-  /// total built from it, holds.
+  /// A Calibrated Cost's swept ranges (Cost::swept), aligned with the terms by index: 0 the fixed term (dispatches a
+  /// chunk), 1 the unit term (units a chunk), 2 + i `terms[i]` (its count a chunk; a per-dispatch count's, a dispatch).
+  /// Resolved from the names when the work is sized; empty for a Provisional Cost, whose figure is priced as declared.
+  struct Swept {
+    bool ranged = false;  // the Cost has a range for this term
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const Swept&) const = default;
+  };
+  std::vector<Swept> swept;
+  /// The dispatches a run the calibration swept (Cost::swept_run); none for a Provisional Cost. Moves no pricing.
+  std::optional<Cost::RunRange> swept_run;
+  /// The provisional figure a chunk outside the swept ranges is priced with as well (Cost::provisional), its counts
+  /// resolved like `terms`.
+  struct Provisional {
+    Cost::Fs fixed, unit;
+    std::vector<Term> terms;
+    bool operator==(const Provisional&) const = default;
+  };
+  std::optional<Provisional> provisional;
+  /// Where a chunk sits against the swept ranges, from its charged columns at the declared dispatches: inside them
+  /// (each term below its minimum taken at the minimum), or outside, the first term above its maximum named by index
+  /// (as `swept`) with its column. Without ranges every chunk is inside.
+  struct Fit {
+    bool outside = false;
+    std::uint32_t term = 0;   // outside: the term above its maximum
+    std::uint64_t value = 0;  // outside: its column
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> clamped;  // inside: each term below its minimum, its column
+  };
+  Fit fit(std::uint64_t units) const;
+  /// A chunk of `units` units, in picoseconds rounded up once after summation: fixed and per-dispatch counts
+  /// `dispatches` times, unit and other count terms once (saturating), each ranged term at least its minimum;
+  /// outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate and every
+  /// total built from it hold. Never decreasing in `units`.
   std::uint64_t at(std::uint64_t units) const;
-  /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
-  /// count terms (saturating). What dispatch_ns holds, and a DispatchBound refusal names.
+  /// The same charge before the final ps ceiling, for exact comparison with a fitted row. Saturates at
+  /// UINT64_MAX picoseconds expressed in fs.
+  unsigned __int128 at_fs(std::uint64_t units) const;
+  /// The worst single dispatch of that chunk (also rounded up to ps): fixed and per-dispatch counts once, with
+  /// the unit and other count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and
+  /// a DispatchBound refusal names.
   std::uint64_t single(std::uint64_t units) const;
+  /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
+  /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
+  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
+  /// for a per-dispatch count), saturating. Before the site's final fs-to-ps rounding and any range adjustments,
+  /// the calibration prices the same columns at each chunk's recorded count (dispatch_timing.h, RunTime::columns).
+  std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -371,9 +444,16 @@ struct PassSite {
   bool estimated = false;
   /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
   std::uint32_t pattern = 0;
-  /// Its Cost's provenance (Cost::Provenance), where `estimated`: what case (f)'s print says of the figure. In no key,
-  /// print or plan.
+  /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
+  /// no axis; 0 where not `estimated`. In no key, print or plan.
+  std::uint64_t units = 0;
+  /// Its estimate's status, where `estimated`: its Cost's provenance (Cost::Provenance), except Provisional for a
+  /// chunk of a Calibrated Cost outside its swept ranges (PassCut::fit). What case (f)'s print says of the figure. In no
+  /// key, print or plan.
   Cost::Provenance provenance = Cost::Provenance::Provisional;
+  /// Why: outside the swept ranges, "outside the row's swept range: <term> <value> a chunk (a dispatch), swept <min> to
+  /// <max>"; inside them with a term below its minimum, "clamped: <term> <value> ... up to <min>"; else empty.
+  std::string cost_note;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -426,7 +506,8 @@ struct RunSite {
   std::uint32_t run = 0;                // the plan's run, or kAlone
   std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
   std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
-  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
+  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first), a multiple of its quantum
+  std::vector<std::uint32_t> quanta;    // per stage: its row quantum (Fragment::row_quantum); band_rows is a multiple of each
   std::uint32_t width = 0, height = 0;  // the stages' raster
   std::uint32_t band_rows = 0, bands = 0;
   /// Per stage: the most rows one dispatch of it may compute within dispatch_ns (the time rule; the raster's height
@@ -488,6 +569,9 @@ struct Unit {
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
   /// passes on the same attachments. Counts only: outside every hash and print.
   std::uint32_t moved_lists = 0, moved_judged = 0;
+  /// With InstanceContext::empty_bracket: the opening one of the unit's empty Timestamp pair (the closing one follows
+  /// it): 0, or 2 after the hand-over pair; -1 without. Outside every hash and print.
+  std::int32_t empty_bracket = -1;
   /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
   /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one
   /// sharing its storage with such a slot; 2, the slot of a Write the time rule cut into chunks (CutAxis) that reuse
@@ -523,9 +607,15 @@ struct Instance {
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
   std::vector<CapacityId> capacities;
-  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or anything on a class
-  /// other than apple_tile, with no estimate or above dispatch_ns at the finest cut its axis allows.
+  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or a pass on a class other
+  /// than apple_tile, with no estimate; and each pass over dispatch_ns at the finest cut its axis allows, below its
+  /// class's hard ceiling (hard_dispatch_ns), named "over-bound chunk: kind, node, implementation, pass: units a chunk,
+  /// estimate, dispatch_ns".
   std::vector<std::string> reports;
+  /// The over-bound chunks its units emit: each chunk (each record call of a pass site), per repetition, of a pass over
+  /// dispatch_ns at its finest chunk (PassCut::over) whose own single dispatch is over dispatch_ns; set at lowering.
+  /// Printed where nonzero.
+  std::uint32_t over_bound_chunks = 0;
   /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
   /// the class default where the tuning is absent); 0 where none is held. Not printed.
   std::uint64_t dispatch_bound_ps = 0;
@@ -600,6 +690,11 @@ struct Verdict {
   bool reject = false;  // retry, and the recording publishes a product whose last write lies in this segment or later
   std::uint8_t count = 0;
   std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+  /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
+  /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
+  /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
+  bool stray = false;
+  std::uint32_t stray_work = 0, stray_capacity = 0;
 };
 
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
@@ -630,7 +725,7 @@ std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
 std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 
 /// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with
-/// its kept slots last written before the cutoff carried and every demand as the new capacity; a unit with no cutoff is
+/// its accepted products carried whole (L7) and every demand used for new production; a unit with no cutoff is
 /// done and gone. The resolver is asked again for every product the new units read or publish. Every demand is also
 /// in Instance::demands, for the caller to learn into its table.
 Instantiated retry(const Instance& previous, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx);

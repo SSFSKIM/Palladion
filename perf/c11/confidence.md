@@ -1,11 +1,138 @@
 # What does the delivery benchmark represent?
 
+**Use the benchmark to make decisions on the measured shot and
+device. Don't quote it as a studio rate.** Seven default timelines
+from six origin groups have paired file measurements.
+The [current library](library/README.md) has 26 development timelines
+from 19 groups, covering 1,126.1 seconds: 12 math, nine illustration, three
+3D and two mixed. Four additional anchor excerpts do not count here.
+The seven timed timelines cover 172.2 seconds by identity (15.3%),
+**not** at a single common build. The separately timed word-cue
+alternate is not the default title edit or a new project. Only two
+timelines have paired 4K results. A repeated take resolves local noise;
+it does not supply another production.
+
+| Question | Evidence to use | Still unmeasured by that evidence |
+|---|---|---|
+| Is the sample typical? | [Native motion census](panel/motion.md): the original math draw predicts total length within 1.05% yet overestimates broad transitions by 46.55%. | Rendering time on the population, or the mix of future styles. |
+| Which productions can enter the sample? | [Science draw](panel/science.md): relying on the standard directory missed all base clips in 35/155 chapters, including 14/21 in linear algebra. Alternative layouts recover all 155. | Whether the base scene actually shipped unchanged, or how fast a port will render. |
+| Does the isolated mechanism represent its scene? | [Volume](library/volume/README.md): over 911 positions only three key runs separate the six-face control from the mixed shot, but the latter adds 362 overlay changes. | Device work and the price of compositing. |
+| Can a small test choose a 4K mode? | [Matched CPU grids](grid-transfer.md): the 180p MSE winner loses at 4K on 15/53 positions; the 1080p winner loses on 5/53. On three new science shots, including the [recovered chemistry frames](grid-transfer.md#filling-the-missing-positions-changes-the-result), the counts are 5/9 vs 2/9. | GPU time, native temporal quality and post-encode appearance. |
+| Does time transfer? | [Historical delivery](screen30/README.md) and [a prospective ordering test](panel/chain/delivery.md) where length and key runs predict opposite winners. | An independent production rate, concurrent editing, or the result of the prospective test. |
+| How much work does a revision disturb? | [56 chapter repair attempts](panel/masters.md) and [one narrated FFV1 reconstruction](panel/ripple.md): 2,021 versus 19,409 newly encoded positions after moving part boundaries. | Speed from source through render, file close and verification. Both plans still write almost the same number of file bytes. |
+
+Match the endpoint to the decision. The production evidence above
+starts from existing Manim movies. A verified narrated file proves a
+different property from a fast renderer, or from a silent hardware
+encode. None substitutes for timing a continuously built and delivered
+Palladion production at native settings.
+
+## How much faster does an inner clock look?
+
+**Even the full daemon encode job overstates the file rate by
+14.7–94.2% on these nine routes.** This job includes rendering, not
+just compression. It is broader than GPU execution time, not a GPU
+timer or a way to estimate one. [Replay](endpoints.py) the same positions
+twice: divide by the sum of encode job intervals, then by the sum of
+elapsed times from before Python through successful process exit after
+file close, drain and manifest. Include every original, edit and hold.
+Never average rates. Verification is a separate measurement.
+
+| Silent 30 Hz shot | Route on original → edit | Pairs | Encode job positions/s | File positions/s | Overstatement |
+|---|---|---:|---:|---:|---:|
+| [Cube 1080p](cube4k/1080/receipt.json) | Redraw twice | 4 | 267.22 | 154.24 | 73.3% |
+| Cube 1080p | Read/write twice | 4 | 174.99 | 118.39 | 47.8% |
+| [Cube 4K](cube4k/2160/receipt.json) | Redraw twice | 4 | 129.42 | 95.69 | 35.3% |
+| Cube 4K | Read/write twice | 4 | 54.00 | 47.07 | 14.7% |
+| [Cue 1080p](cue-run/receipt.json) | Redraw twice | 6 | 418.84 | 215.68 | 94.2% |
+| Cue 1080p | Write → redraw | 6 | 340.33 | 193.31 | 76.1% |
+| Cue 1080p | Write → read | 6 | 300.12 | 179.29 | 67.4% |
+| [Classroom 1080p](library/classroom/delivery/receipt.json) | Redraw twice | 4 | 376.17 | 199.62 | 88.4% |
+| Classroom 1080p | Read/write twice | 4 | 201.98 | 137.28 | 47.1% |
+
+Both clocks rank the policies the same way **within each trial**.
+That does not make them interchangeable for planning. For the same
+cube, the encode clock suggests that moving from 1080p to 4K costs
+2.06× on redraw and 3.24× with cache writes. Through file close
+the factors are 1.61× and 2.52×. The uncounted fraction of the work
+doesn't stay constant as the picture gets larger.
+
+Run `tools/env python3 -B -m perf.c11.endpoints`. These four trials
+shared one boot and an exclusive hold on the replacement
+`palladion-l4-spot2` on 2026-12-21. All validation and timing gates
+passed with matching packages and decoded output per version; every
+take was retained. Three different binaries, one per shot, so compare
+policies within a shot, not machines or builds. HEVC, one shutter
+step. The records reproduce the clocks, not the operator's isolation
+attestation. The one original-only verification probe per trial adds
+decode and verification work after close; for the 4K cube that changes
+2.120 s to 18.082 s. Don't budget the verified endpoint from the table.
+
+* [Size](cube4k/README.md): the historical illustration multiplier
+  underpredicted both 4K relight times (24.61% mean absolute relative
+  error). Scaling in proportion to pixels was worse (101.38%).
+* [Edit](cue.md): all 104 distinct revision keys hit; even with seeding
+  already paid for, reads took longer than redrawing on this input.
+* [Scene](library/classroom/README.md): predicting the opaque interior
+  from the older transparent cube cost per key run missed by 45.58%,
+  versus 21.82% by length. Both also cross a machine replacement.
+* [Quality](quality.md): all 808 source holds in the eight validation
+  clips had a nonzero change in at least one decoded sample. The largest
+  held-transition plane RMS was 0.303 code units. Neither a count of
+  changed samples nor a small average establishes visible flicker.
+
+## Are our historically timed lessons typical?
+
+**Treat the timed Doppler lesson as a sustained-motion stress case
+when generalizing.** On its source scene, nearly every pair changes
+broadly. Even its *chapter* is unusually active for Physics 2. The
+timed calculus recap goes the other way in absolute terms: almost
+all changes are small. It still has seven times its chapter's rate
+of broad motion.
+
+Compare the **reference movies**, not the port or hardware files.
+Use the same native luma definition at all three levels (not the
+YUV union). The first two rows correspond to previously timed
+identities; the other three are from the [science draw](panel/science.md).
+Every pair stays in the denominator, including holds.
+
+| Source scene | Broad pairs | Scene | Finished chapter | Finished series |
+|---|---:|---:|---:|---:|
+| Doppler listener | 1,095 / 1,109 | 98.74% | 52.53% | 7.03% |
+| Separation recap | 27 / 1,438 | 1.88% | 0.25% | 0.71% |
+| Impulse | 0 / 2,721 | 0% | 0.14% | 0.24% |
+| Thin film | 37 / 1,206 | 3.07% | 3.64% | 7.03% |
+| Squeeze | 178 / 1,932 | 9.21% | 12.44% | 5.77% |
+
+Scene numerator: last **row** sum of `reference_to_port` in the
+[earlier controls](panel/chain/controls.json) and the three new
+motion records. Chapter and series: sum `y_broad` divided by sum
+`pairs` in the [finished-file census](panel/chapter-motion.md).
+Different cuts and compression can contribute, and a base scene
+need not survive intact. A 14× disparity in a motion rate is **not**
+a 14× rendering penalty. Keep the stress input, but don't use its
+timing as the price of an average science frame.
+
+## Historical delivery campaigns
+
 **The 2026-12-15 revision campaign is strong evidence against a universal
 cache policy, weak evidence for choosing one on a new shot, and no
 estimate of studio throughput.** It delivered 104 files from just two
 short original timelines. Both are 60 Hz and both edits change about
 a quarter of their positions. Repetition on those inputs can resolve a
 local decision but cannot estimate variation between productions.
+
+The [next day's 30 Hz results](screen30/README.md#results-2026-12-16)
+extend the revision evidence to six original timelines from five
+origin groups and test two forecasts. The length baseline chose redraw
+correctly on all four added shots but missed time by [61.1% on average
+in absolute relative terms](screen30/README.md#what-transferred).
+The [mini](metal/README.md) reversed the winner on the math edit alone.
+On the [two Noto Serif repeats](screen30/noto/README.md), using the
+prior version's times gave 2.55% mean absolute relative error for
+original plus edit, versus 30.77% from length on those same two shots.
+This tests repeatability, adding no new timelines or origin groups.
+The counts below describe the initial campaign only.
 
 ## Count the inputs, not the outputs
 
@@ -73,9 +200,10 @@ the 14 groups nor the 23 scripts are independent finished films.
 
 ## Next measurements by information gained
 
-Add four **30 Hz** cases at a common native 1080p, one shutter step,
-same original/edit policy comparison and decode diagnostic. This is
-a targeted screen, not a probability sample or a booked run.
+The [four additional 30 Hz cases](screen30/README.md) ran at a common
+native 1080p with one shutter step, the same original/edit policy
+comparison and a decode diagnostic. This is a targeted screen, not a
+probability sample.
 
 | Shot | Question not answered by the two existing inputs |
 |---|---|
@@ -84,10 +212,12 @@ a targeted screen, not a probability sample or a booked run.
 | cube_shell | Does a native transparent relight with only one shared key pay to write anything? |
 | foundation_seams | Can reuse of the unchanged 2D portion pay for changes confined to the 3D passage? |
 
-This adds 147.5 seconds across four asset labels and three new origin
+This added 147.5 seconds across four asset labels and three new origin
 groups. The last case includes locked speech in the solve, not evidence
 of an audio track in the encoded file. Keep refusals in the record.
-Repeat at 4K rather than fitting a universal area multiplier. Keep
+The [native cube transfer test](cube4k/README.md) now adds a second
+4K timeline. Next, the [two shots drawn from the same calculus
+chapter](panel/chain/delivery.md) test opposing forecasts. Keep
 hardware classes separate, and reserve actual long-form and concurrent
 revision measurements for claims about complete production or editing
 while a master runs.

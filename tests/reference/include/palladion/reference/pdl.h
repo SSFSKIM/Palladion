@@ -1,4 +1,4 @@
-// PDL v1 reader: the display-list format of the 2D fixtures (tests/reference/PDL-FORMAT.md).
+// PDL v1/v2 reader: the display-list format of the 2D fixtures (tests/reference/PDL-FORMAT.md).
 // Written for the reference harness alone; renderers keep their own readers.
 #pragma once
 #include <cstdint>
@@ -9,7 +9,7 @@ namespace palladion::reference::pdl {
 
 enum Verb : uint8_t { MoveTo = 0, LineTo = 1, QuadTo = 2, CubicTo = 3, Close = 4 };
 enum NodeType : uint32_t { Draw = 0, PushLayer = 1, PopLayer = 2 };
-enum PaintKind : uint32_t { Solid = 0, Linear = 1, Radial = 2 };
+enum PaintKind : uint32_t { Solid = 0, Linear = 1, Radial = 2, FloatSolid = 3 };
 enum Filter : uint32_t { None = 0, Blur = 1, DropShadow = 2 };
 inline constexpr uint32_t kNoClip = 0xFFFFFFFFu;
 
@@ -28,7 +28,7 @@ struct Stop {
 struct Paint {
   uint32_t kind = Solid;
   uint8_t rgba[4] = {0, 0, 0, 0};
-  float geom[6] = {0, 0, 0, 0, 0, 0};
+  float geom[6] = {0, 0, 0, 0, 0, 0};  // FloatSolid: straight sRGB r, g, b, alpha in the first four slots
   Affine xform;
   uint32_t stop_start = 0, stop_count = 0, spread = 0;
 };

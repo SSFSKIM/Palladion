@@ -27,6 +27,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -359,9 +360,11 @@ TEST_F(Timing, TimestampEntriesAreReusedWithOthersInFlight) {
 // Timestamp after timestamp at the cap, past the 4026 command buffers alive at which a validated queue timed out on
 // the mini (rhi.h at writeTimestamp), with two submissions outstanding while the next records (at the in-flight bound
 // on Metal) and one with a staged upload: every timestamp is written and read, in order, without an error. On Metal
-// each timestamp commits a command buffer of its own, and the device reuses them: every one it holds, counted after
-// each call, stays within the cap's own (an encoder's cap + 1 and an upload's), and the case stops at the first count
-// past it, so a device that stopped reusing them fails far below the count that hung.
+// each timestamp commits a command buffer of its own, and the device reuses them, or under validation makes each fresh
+// and lets it go once its submission is collected (the allocator's rule, device_mtl.mm at poolAllocator): every one it
+// holds, counted after each call, stays within the cap's own (an encoder's cap + 1 and an upload's), under validation
+// once for each submission not yet collected, and the case stops at the first count past it, so a device that stopped
+// reusing them, or letting them go, fails far below the count that hung.
 TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
     const uint32_t cap = dev().caps().maxTimestampsPerSubmission;
     ASSERT_GT(cap, 0u);
@@ -370,15 +373,20 @@ TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
     const uint32_t submissions = (kAtLeast + cap - 1) / cap;
     Buffer* uploaded = buffer(256, kBufStorage | kBufCopyDst, "uploaded");
     [[maybe_unused]] size_t high = 0;
+    [[maybe_unused]] size_t bound = size_t(cap) + 2;
+#ifdef __APPLE__
+    if (dev().caps().backend == Backend::Metal && metal_hooks::allocatorRule(dev()).on)
+        bound *= outstanding + 1;  // under validation, as many as the submissions in flight and the one recording
+#endif
     auto heldWithinCap = [&]([[maybe_unused]] const char* where,
                              [[maybe_unused]] uint32_t k) -> ::testing::AssertionResult {
 #ifdef __APPLE__
         if (dev().caps().backend == Backend::Metal) {
             const size_t held = metal_hooks::commandBuffersHeld(dev());
             high = std::max(high, held);
-            if (held > size_t(cap) + 2)
+            if (held > bound)
                 return ::testing::AssertionFailure() << held << " command buffers held " << where << " submission "
-                                                     << k << ", past the cap's " << cap + 2;
+                                                     << k << ", past the cap's " << bound;
         }
 #endif
         return ::testing::AssertionSuccess();
@@ -433,6 +441,107 @@ TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
 }
 
 #ifdef __APPLE__
+// The command allocator's rule (device_mtl.mm, poolAllocator): under validation a command allocator goes back for reuse,
+// which resets it, only once its submission completed and no command buffer begun from it lives (Metal asks each to be
+// complete before the reset; the validation layer keeps state on one until it goes, and an allocator reset under a live
+// one corrupted the layer's heap: the A/B hold of cpp/gpu's port of this rule, PR #544). The device records each
+// allocator's command buffers and checks both doors, an allocator put back for reuse and one taken for it
+// (metal_hooks::allocatorRule). Submissions of three command buffers each (two timestamps split them), half with a
+// staged upload (an allocator and a command buffer of its own), give theirs back with neither door counted; the red arm
+// (poolAllocatorBeforeItsCommandBuffers) runs the check on one submission's two allocators where the order before the
+// rule put them back, before its command buffers go, and the check counts both (they then go back by the rule, so the
+// shared device takes none of them live). Metal under validation only: without it command buffers are pooled and
+// nothing is recorded.
+class AllocatorRule : public Timing {
+protected:
+    void SetUp() override {
+        Timing::SetUp();
+        if (IsSkipped() || HasFatalFailure()) return;
+        if (dev().caps().backend != Backend::Metal) GTEST_SKIP() << "no command allocators (Metal's rule)";
+        if (!metal_hooks::allocatorRule(dev()).on)
+            GTEST_SKIP() << "metal without validation: command buffers are pooled, none recorded";
+        uploaded_ = buffer(256, kBufStorage | kBufCopyDst, "allocator-rule");
+        // A texture's upload is always staged (a buffer's is written directly with nothing in flight).
+        staged_ = texture({Format::RGBA8Unorm, 4, 4, 1, kTexCopyDst | kTexSampled, "allocator-rule-staged"});
+    }
+    // One submission of three command buffers, with a staged upload or not, waited for.
+    void submitThree(bool upload) {
+        if (upload) {
+            const uint64_t before = dev().syncCounters().stagedSubmissions;
+            std::array<uint32_t, 16> texels{};
+            texels[0] = ++uploads_;
+            dev().writeTexture(staged_, texels.data(), 16);
+            CommandEncoder* enc = dev().beginCommands();
+            ASSERT_NE(enc, nullptr);
+            submitRest(enc);
+            ASSERT_GT(dev().syncCounters().stagedSubmissions, before) << "the upload was not staged";
+            return;
+        }
+        CommandEncoder* enc = dev().beginCommands();
+        ASSERT_NE(enc, nullptr);
+        submitRest(enc);
+    }
+    void submitRest(CommandEncoder* enc) {
+        enc->clearBuffer(uploaded_, 16, 16);
+        ASSERT_EQ(enc->writeTimestamp(), 0u);
+        enc->clearBuffer(uploaded_, 32, 16);
+        ASSERT_EQ(enc->writeTimestamp(), 1u);
+        enc->clearBuffer(uploaded_, 48, 16);
+        dev().wait(dev().submit(enc));
+    }
+    Buffer* uploaded_ = nullptr;
+    Texture* staged_ = nullptr;
+    uint32_t uploads_ = 0;
+};
+
+TEST_F(AllocatorRule, AnAllocatorGoesBackOnlyOnceItsCommandBuffersAreGone) {
+    const metal_hooks::AllocatorRule before = metal_hooks::allocatorRule(dev());
+    for (int i = 0; i < 8; ++i) ASSERT_NO_FATAL_FAILURE(submitThree(i % 2 == 0));
+    const metal_hooks::AllocatorRule ruled = metal_hooks::allocatorRule(dev());
+    EXPECT_EQ(ruled.pooledWithLive, before.pooledWithLive)
+        << "an allocator went back for reuse while a command buffer begun from it lived";
+    EXPECT_EQ(ruled.takenWithLive, before.takenWithLive)
+        << "an allocator was taken for reuse while a command buffer begun from it lived";
+    std::printf("[rhi-battery] metal: allocators that waited for their command buffers to go: %llu (%llu waiting)\n",
+                (unsigned long long)(ruled.waited - before.waited), (unsigned long long)ruled.waiting);
+    ASSERT_TRUE(metal_hooks::poolAllocatorBeforeItsCommandBuffers(dev()));
+    ASSERT_NO_FATAL_FAILURE(submitThree(true));
+    EXPECT_GE(metal_hooks::allocatorRule(dev()).pooledWithLive, ruled.pooledWithLive + 2)
+        << "the red arm's order puts its two allocators back before their command buffers, and the check missed it";
+}
+
+// The rule when Metal keeps a command buffer past the completion (as it may): with the device holding a reference to
+// each command buffer a collected submission lets go (metal_hooks::holdCommandBuffers), every submission's allocator
+// waits, and the submissions after it take fresh ones, 80 of them waiting; none is put back or taken while a command
+// buffer begun from it lives. Let go, they go back: fewer wait (the rule's count settles first, as a take would), and
+// only Metal's own references can keep one waiting, which on every one of them would leak allocators under validation.
+TEST_F(AllocatorRule, AnAllocatorWaitsWhileACommandBufferBegunFromItLives) {
+    ASSERT_NO_FATAL_FAILURE(submitThree(false));
+    const metal_hooks::AllocatorRule before = metal_hooks::allocatorRule(dev());
+    ASSERT_TRUE(metal_hooks::holdCommandBuffers(dev(), true));
+    // The battery's device is shared: a case that stops early must not leave it holding every command buffer.
+    struct Release {
+        Device& d;
+        ~Release() { metal_hooks::holdCommandBuffers(d, false); }
+    };
+    std::optional<Release> release{std::in_place, dev()};
+    constexpr uint64_t kHeld = 80;
+    for (uint64_t i = 0; i < kHeld; ++i) ASSERT_NO_FATAL_FAILURE(submitThree(i % 4 == 0)) << i;
+    const metal_hooks::AllocatorRule holding = metal_hooks::allocatorRule(dev());
+    release.reset();
+    EXPECT_GE(holding.waiting, kHeld) << "allocators whose command buffers live did not wait";
+    EXPECT_GE(holding.waited - before.waited, kHeld);
+    EXPECT_EQ(holding.pooledWithLive, before.pooledWithLive) << "an allocator went back for reuse while one lived";
+    EXPECT_EQ(holding.takenWithLive, before.takenWithLive) << "an allocator was taken for reuse while one lived";
+    ASSERT_NO_FATAL_FAILURE(submitThree(false));
+    const metal_hooks::AllocatorRule after = metal_hooks::allocatorRule(dev());
+    EXPECT_LT(after.waiting, holding.waiting) << "no allocator went back once its command buffers were let go";
+    EXPECT_EQ(after.pooledWithLive, before.pooledWithLive);
+    EXPECT_EQ(after.takenWithLive, before.takenWithLive);
+    std::printf("[rhi-battery] metal: %llu allocators waited under the hold, %llu after it\n",
+                (unsigned long long)holding.waiting, (unsigned long long)after.waiting);
+}
+
 // A device of its own for a Metal case whose reads are refused: its errors are the case's to count.
 std::unique_ptr<NegativeDevice> metalDeviceWithTimestamps() {
     auto nd = std::make_unique<NegativeDevice>();

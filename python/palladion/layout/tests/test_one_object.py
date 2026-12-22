@@ -648,3 +648,14 @@ def test_f3_an_object_joined_while_an_alias_of_its_piece_is_on_the_scene_is_show
     p, w = emitted(row, Mobject(t.get_entries((1, 1)).node), timeline=TL.Sequential(TL.Wait(1), row.animate.add(t)))
     assert p.children("row") == ["a", "t"]
     assert _visible(w, "t.entry.1.1") == _visible(plain, "x") == ((0.0,), [(1.0,)])
+
+
+def test_base_slots_expose_authors_items_not_the_private_owner_or_its_descendants(provider):
+    a, b, c = rect(key="a"), rect(key="b"), rect(key="c")
+    m = matrix()
+    row = Flex(VGroup(a, b), m, c, key="row")
+    row.layout(b, in_flow=False)
+    slots = row.base_slots()
+    assert [h for h, box in slots] == [a, m, c]
+    assert [box.origin_x for h, box in slots] == [1, 2, 3]
+    assert len(provider.asked) == 1

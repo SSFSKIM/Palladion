@@ -36,6 +36,7 @@ from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
+from . import plain_reads
 from . import stepping as _stepping
 from .stepping import CALL
 from .values import fold, is_expr, pack
@@ -166,13 +167,23 @@ class StyleMixin:
             call.set_paint(self, name, value)
         elif self._paints():
             apply_style(self.node, **{name: value})
+            self._paint_written([name])
         elif self._material():
             self._set_material(name, value)
+            self._paint_written(["opacity"] if name == "fill_opacity" else [])
         elif self.node is not None and not self._owns_members():
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
         else:
             self._style[name] = value
+
+    def _paint_written(self, props) -> None:
+        """Tells `edits` that this setter wrote `props` of the node's paint, where an item names
+        this handle (its edit is named at its own line, so the node's change is not named again)."""
+        if props and self.__dict__.get("_named") and "_real" not in self.__dict__:
+            from .edits import paint_written
+
+            paint_written(self.node, props)
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
@@ -263,7 +274,12 @@ class StyleMixin:
     def get_background_image(self):
         return self.background_image
 
+    def _prepare_family_paint(self) -> None:
+        """Settle deferred member colours before a read, not a whole-family replacement."""
+
     def match_style(self, vmobject, family: bool = True):
+        if family and self._submobjects and isinstance(vmobject, StyleMixin):
+            vmobject._prepare_family_paint()
         self.set_style(**vmobject.get_style(), family=False)
         if family:
             submobs1, submobs2 = self._submobjects, vmobject._submobjects
@@ -510,6 +526,10 @@ class StyleMixin:
 
 
 __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]
+
+
+# The play form's script state answers the paint reads after a play (`plain_reads.SCRIPT_READS`).
+plain_reads.install(StyleMixin)
 
 
 def _guard_family(handle, family: bool = True) -> None:

@@ -47,6 +47,13 @@ DeviceFacts factsFor(DeviceClass c) {
     f.timestamps = true;
     f.subgroupSize = 32;
     f.sampleCounts = 0b111;
+    // Every MsaaFacts fact at 1, 2 and 4 samples, at standard locations; a test clears one in a copy of these and makes
+    // its device with create(cls, facts, options).
+    f.msaa = {.targetDepth32Float = 0b111,
+              .sampledTargetRGBA16Float = 0b111,
+              .sampledTargetR32Uint = 0b111,
+              .sampledTargetDepth32Float = 0b111,
+              .standardSampleLocations = true};
     if (c == DeviceClass::AppleTile) {
         f.backend = Backend::Metal;
         f.adapter = "trace apple8";
@@ -101,10 +108,36 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
     std::set<uint64_t> placed;             // textures placed and not unplaced
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
+    uint64_t placementsAllowed = ~uint64_t(0);  // textures still placed in arenas before the device refuses one
+    uint64_t opensAllowed = ~uint64_t(0);  // passes still opened before the device refuses one's memory
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
+    uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
+    std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
+    // Testing (parkFrees): memory answered held is released by the device as `holdUntil` lands (Metal's park), and a
+    // later ask of it only acknowledges. By id: the serial it waits for; then released, awaiting the acknowledgement.
+    bool parkMode = false;
+    std::map<uint64_t, std::pair<Serial, bool>> parkedFrees;  // id: the serial it waits for, its speculative bit
+    std::set<uint64_t> releasedParked;
+    // Under m: the memory of `id` leaves the device (a free that releases).
+    // `quarantined`: a parked release, whose id stays out of reuse until the core acknowledges it (free asked again),
+    // so a replacement never carries the id an acknowledgement is still owed to.
+    void release(uint64_t id, uint64_t bytes, bool speculative, bool quarantined = false) {
+        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
+        auto it = live.find(id);
+        if (it == live.end()) {
+            ++badFrees;
+            return;
+        }
+        liveBytes -= it->second.size;
+        if (!coreCounts.load()) releasedHere(bytes, speculative);
+        if (quarantined) quarantine.emplace(id, std::make_pair(it->second.size, std::move(it->second.bytes)));
+        else freed.emplace(it->second.size, std::make_pair(id, std::move(it->second.bytes)));
+        live.erase(it);
+    }
+    std::map<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> quarantine;  // id: size, bytes
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, dropNext = false, throwNext = false;
@@ -196,6 +229,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::DropFeedback:
             case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
             case Hook::FailTextureView: return false;             // Vulkan's
+            case Hook::PoolAllocatorBeforeItsCommandBuffers: return false;  // Metal's
         }
         return false;
     }
@@ -270,6 +304,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
         if (underLock) ++madeUnderLock[size_t(kind)];
+        if (throwAfter != ~uint64_t(0) && throwAfter-- == 0) throw std::bad_alloc();
         if (allowed == 0) return false;
         const uint64_t size = bytes ? bytes : 1;
         if (liveBytes + size > cap) return false;
@@ -307,23 +342,25 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     Serial free(const detail::Allocation& a) override {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
-        if (const Serial h = held()) return h;
-        if (underLock) ++freedUnderLock;
-        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
-        named(a.id, "freed allocation");
-        if (a.texture) named(a.texture, "freed texture");
-        auto it = live.find(a.id);
-        if (it == live.end()) {
-            ++badFrees;
+        if (releasedParked.erase(a.id)) {  // released as its serial landed: acknowledged, and its id reusable now
+            if (auto q = quarantine.find(a.id); q != quarantine.end()) {
+                freed.emplace(q->second.first, std::make_pair(a.id, std::move(q->second.second)));
+                quarantine.erase(q);
+            }
             return 0;
         }
-        liveBytes -= it->second.size;
-        releasedHere(a.bytes);
-        freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
-        live.erase(it);
+        if (auto it = parkedFrees.find(a.id); it != parkedFrees.end()) return it->second.first;
+        if (const Serial h = held()) {
+            if (parkMode) parkedFrees[a.id] = {h, a.speculative};
+            return h;
+        }
+        if (underLock) ++freedUnderLock;
+        named(a.id, "freed allocation");
+        if (a.texture) named(a.texture, "freed texture");
+        release(a.id, a.bytes, a.speculative);
         return 0;
     }
-    bool countsReleases() const override { return true; }
+    bool countsReleases() const override { return !coreCounts.load(); }
 
     uint64_t fullBarriers() const override {
         std::lock_guard<std::mutex> l(m);
@@ -384,6 +421,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     // unique (several kept images may sit at one place in a chunk).
     uint64_t placeTexture(const detail::Allocation&, uint64_t, const TextureDesc&) override {
         std::lock_guard<std::mutex> l(m);
+        if (placementsAllowed == 0) return 0;  // refused, as a driver out of memory refuses an image
+        if (placementsAllowed != ~uint64_t(0)) --placementsAllowed;
         detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Texture);
         ++texturesLive, ++texturesMade;
         const uint64_t id = (uint64_t(1) << 62) | ++nextTexture;
@@ -432,6 +471,11 @@ struct TraceList final : detail::NativeList {
     }
     void open(const detail::PassOpen& po) override {
         std::lock_guard<std::mutex> l(b_->m);
+        if (b_->opensAllowed == 0) {  // refused, as a driver out of memory refuses an attachment's view
+            detail::noteRefusal("out of memory for the pass's attachment views", true);
+            return;
+        }
+        if (b_->opensAllowed != ~uint64_t(0)) --b_->opensAllowed;
         for (const detail::AttachmentView& a : po.attachments) note(a.slot);
         note(po.src), note(po.dst);
     }
@@ -538,6 +582,16 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
 
 void TraceDevice::Backend::landed(Serial serial) {
     if (serial > ended.load()) ended.store(serial);
+    for (auto it = parkedFrees.begin(); it != parkedFrees.end();) {  // Metal's park: released as its serial lands
+        if (it->second.first > serial) {
+            ++it;
+            continue;
+        }
+        auto lv = live.find(it->first);
+        if (lv != live.end()) release(it->first, lv->second.size, it->second.second, true);
+        releasedParked.insert(it->first);
+        it = parkedFrees.erase(it);
+    }
     auto it = inFlight.find(serial);
     if (it == inFlight.end()) return;
     for (TraceList* tl : it->second) activeLists.erase(tl);
@@ -641,13 +695,13 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
         p.texture.format = format;
         p.texture.width = width, p.texture.height = height;
         p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
-        out.push_back(surface({p}, "test surface " + std::to_string(i)));
+        out.push_back(surface({p}, "test surface " + std::to_string(i)).surface);
     }
     return out;
 }
 
-std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket);
+detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), retryOf);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {
@@ -724,10 +778,28 @@ void TraceDevice::refuseAllocationsAfter(uint64_t count) {
     backend_->allowed = count;
 }
 
+void TraceDevice::refuseTexturePlacementsAfter(uint64_t count) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->placementsAllowed = count;
+}
+
+void TraceDevice::refusePassOpensAfter(uint64_t count) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->opensAllowed = count;
+}
+
 void TraceDevice::holdFrees(Serial until) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->holdUntil = until;
 }
+
+void TraceDevice::parkFrees(Serial until) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->holdUntil = until;
+    backend_->parkMode = until != 0;
+}
+
+void TraceDevice::releasesCountedByCore(bool on) { backend_->coreCounts = on; }
 
 uint64_t TraceDevice::heldFrees() const {
     std::lock_guard<std::mutex> l(backend_->m);
@@ -747,6 +819,11 @@ uint64_t TraceDevice::tableEntriesLive() const {
 void TraceDevice::capMemory(uint64_t bytes) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->cap = bytes;
+}
+
+void TraceDevice::throwOnAllocate(uint64_t allocations) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->throwAfter = allocations;
 }
 
 uint64_t TraceDevice::liveBytes() const {

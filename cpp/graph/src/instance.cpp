@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <set>
 
 #include "palladion/graph/key.h"
@@ -169,10 +170,10 @@ struct Piece {
   gpu::ComponentDesc desc;
 };
 
-using PieceKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // product, component, part
+using Kept = std::map<std::uint32_t, std::vector<Piece>>;  // product -> whole layout at its written size
 
 struct Carry {
-  std::map<std::uint32_t, std::map<PieceKey, gpu::SlotDecl>> units;  // per unit identity
+  std::map<std::uint32_t, Kept> units;  // per unit identity
   std::map<std::uint32_t, std::uint32_t> continues;
   std::map<std::uint32_t, std::map<std::uint32_t, StreamWrite>> written;  // per unit identity: Unit::written
   bool frame_done = false;
@@ -499,6 +500,14 @@ class Build {
     take_chains();
     if (std::string e = works(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
+    // Each chunk emitted, per repetition, of a pass over the bound at its finest chunk (PassCut::over) whose own single
+    // dispatch is over the bound (a remainder chunk within it is not one).
+    for (const Unit& u : I_.units)
+      for (const PassSite& s : u.passes)
+        if (s.kind == PassSite::Kind::Work && s.tmpl < I_.works[s.work].cuts.size()) {
+          const PassCut& c = I_.works[s.work].cuts[s.tmpl];
+          I_.over_bound_chunks += c.over && c.single(s.units) > bound_ps_;
+        }
     // A fresh instance keeps only the given demands of capacities it has: the caller learns Instance::demands.
     if (!carry_)
       std::erase_if(I_.demands, [&](const auto& d) {
@@ -572,10 +581,17 @@ class Build {
     return it->second;
   }
 
-  SizeContext size_context(const Work& w, std::vector<std::optional<std::uint64_t>>& l, std::span<const CapacityId> caps) {
+  /// `l` and `dm` back SizeContext::learned and its provenance (SizeContext::demanded): per capacity, whether this
+  /// frame's demands (fresh, carried or reseeded: I_.demands) hold a value for it, which is then what `learned` gives.
+  SizeContext size_context(const Work& w, std::vector<std::optional<std::uint64_t>>& l, std::vector<std::uint8_t>& dm,
+                           std::span<const CapacityId> caps) {
     l.clear();
-    for (const CapacityId& id : caps) l.push_back(learned(id));
-    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_};
+    dm.clear();
+    for (const CapacityId& id : caps) {
+      l.push_back(learned(id));
+      dm.push_back(I_.demands.count(id) != 0);
+    }
+    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_, dm};
   }
 
   /// Sizes a recorded work, once: called for each work a unit holds, after every answer, so a node under a hit is never
@@ -588,10 +604,28 @@ class Build {
     std::vector<CapacityId> caps;
     for (std::uint32_t c : w.capacities) caps.push_back(I_.capacities[c]);
     std::vector<std::optional<std::uint64_t>> l;
-    w.sizes = w.exec->sizes ? w.exec->sizes(size_context(w, l, caps)) : Sizes{};
+    std::vector<std::uint8_t> dm;
+    // A row quantum its height breaks: no rectangle of its rows could start and end on the quantum (Fragment::row_quantum).
+    if (const std::uint32_t q = w.fragment->row_quantum; q > 1 && w.height % q)
+      return refuse(Refusal::Kind::Unsizable, w.node,
+                    who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: its height of " +
+                        std::to_string(w.height) + " rows is not a multiple of its row quantum of " + std::to_string(q) +
+                        " (Fragment::row_quantum), so no band or dispatch of it could start and end on the quantum");
+    // The learned values are read whether or not the work has a `sizes` callback: the terminal check below needs them.
+    const SizeContext sc = size_context(w, l, dm, caps);
+    w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
     if (!w.sizes.error.empty())
       return refuse(Refusal::Kind::Unsizable, w.node,
                     who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error);
+    // No progress is possible: a capacity demanded beyond any size (kUnmeetableDemand) is sized as before, so a retry
+    // would repeat identical work. Terminal, whatever the class or the bound, and with or without a `sizes` callback.
+    for (std::size_t k = 0; k < l.size() && k < caps.size(); ++k)
+      if (l[k] == kUnmeetableDemand)
+        return refuse(Refusal::Kind::Unsizable, w.node,
+                      who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: its capacity '" +
+                          caps[k].role + "' was demanded beyond any size it may take (a request its judge saw at a "
+                          "capacity held permanently at zero, or one no capacity holds), so a retry would repeat "
+                          "identical work");
     w.sizes.slots.resize(w.fragment->slots.size(), 256);
     w.sizes.reserve.resize(w.fragment->slots.size(), 0);
     w.sizes.extents.resize(w.fragment->slots.size(), {0, 0});
@@ -621,9 +655,11 @@ class Build {
   // ---- The bound on one dispatch (exec.h, Cost and CutAxis; dispatch_ns) ----------------------------------------
 
   /// How each pass template of a sized work is cut: its axis and extent, its estimate's terms from the work's counts,
-  /// and the most units one chunk may hold within the bound. A compute dispatch above the bound at its finest chunk is
-  /// refused on apple_tile, by name; anything else the bound cannot hold (a render pass, or any pass on another class,
-  /// with no estimate or above it at its finest chunk) is reported (Instance::reports).
+  /// and the most units one chunk may hold within the bound. A pass above the bound at its finest chunk is cut at that
+  /// chunk on every class, flagged at template level (PassCut::over; whether each emitted chunk is itself over the bound
+  /// is the site's own check, Instance::over_bound_chunks), and reported by name (Instance::reports); a
+  /// compute pass above its class's hard ceiling (hard_dispatch_ns) is refused, by name. A pass with no estimate is
+  /// reported.
   std::string cut(Work& w) {
     const Fragment& f = *w.fragment;
     const std::string where = who(w.node) + ", implementation '" + w.implementation + "'";
@@ -654,18 +690,16 @@ class Build {
       }
       if (pt.cost) {
         c.estimated = true;
-        c.fixed_ps = pt.cost->fixed_ps;
+        c.fixed = pt.cost->fixed;
         c.dispatches = pt.cost->dispatches;
-        c.unit_ps = c.axis == PassCut::Axis::None ? 0 : pt.cost->unit_ps;
-        for (const auto& [name, ps] : pt.cost->counts) {
-          Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
-          if (c.axis == PassCut::Axis::Rows) texels.worst = w.width;
+        c.unit = c.axis == PassCut::Axis::None ? Cost::Fs{} : pt.cost->unit;
+        Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
+        if (c.axis == PassCut::Axis::Rows) texels.worst = w.width;
+        // A count's term: per unit of the axis, the worst unit where it is counted, else the average with a margin;
+        // with no axis the one unit is the whole.
+        const auto term = [&](const std::string& name, Cost::Fs price) -> std::optional<PassCut::Term> {
           const Count* n = name == kTexels ? &texels : count(name);
-          if (!n)
-            return refuse(Refusal::Kind::Defect, w.node,
-                          pass + ": its estimate names work count '" + name + "', which its sizes do not give");
-          // Per unit of the axis: the worst unit where it is counted, else the average with a margin; with no axis the
-          // one unit is the whole.
+          if (!n) return std::nullopt;
           std::uint64_t per_unit = n->total;
           if (c.axis != PassCut::Axis::None)
             per_unit = n->worst ? *n->worst
@@ -673,7 +707,41 @@ class Build {
                                       ((unsigned __int128)(n->total) * kCostMargin + std::max<std::uint64_t>(c.extent, 1) - 1) /
                                           std::max<std::uint64_t>(c.extent, 1),
                                       std::numeric_limits<std::uint64_t>::max()));
-          c.terms.push_back({ps, n->total, per_unit, n->per_dispatch});
+          return PassCut::Term{price, n->total, per_unit, n->per_dispatch};
+        };
+        for (const auto& [name, price] : pt.cost->counts) {
+          const std::optional<PassCut::Term> x = term(name, price);
+          if (!x)
+            return refuse(Refusal::Kind::Defect, w.node,
+                          pass + ": its estimate names work count '" + name + "', which its sizes do not give");
+          c.terms.push_back(*x);
+        }
+        // A Calibrated Cost's swept ranges by term index (the lowering checked every name: check_swept), its run range,
+        // and its provisional figure resolved against the same counts.
+        if (!pt.cost->swept.empty()) {
+          c.swept.assign(2 + c.terms.size(), {});
+          for (const Cost::Range& r : pt.cost->swept) {
+            std::size_t k = r.term == "fixed" ? 0 : r.term == "unit" ? 1 : c.swept.size();
+            for (std::size_t i = 0; k == c.swept.size() && i < pt.cost->counts.size(); ++i)
+              if (pt.cost->counts[i].name == r.term) k = 2 + i;
+            if (k == c.swept.size())
+              return refuse(Refusal::Kind::Defect, w.node, pass + ": its swept range names term '" + r.term + "', which its estimate does not have");
+            c.swept[k] = {true, r.min, r.max};
+          }
+        }
+        c.swept_run = pt.cost->swept_run;
+        if (pt.cost->provisional) {
+          PassCut::Provisional pv;
+          pv.fixed = pt.cost->provisional->fixed;
+          pv.unit = c.axis == PassCut::Axis::None ? Cost::Fs{} : pt.cost->provisional->unit;
+          for (const auto& [name, price] : pt.cost->provisional->counts) {
+            const std::optional<PassCut::Term> x = term(name, price);
+            if (!x)
+              return refuse(Refusal::Kind::Defect, w.node,
+                            pass + ": its provisional figure names work count '" + name + "', which its sizes do not give");
+            pv.terms.push_back(*x);
+          }
+          c.provisional = std::move(pv);
         }
       }
       // The most units one chunk may hold: the extent with no bound or no estimate; else the largest multiple of the
@@ -681,6 +749,7 @@ class Build {
       // halving (the estimate grows with the units).
       const std::uint64_t extent = c.axis == PassCut::Axis::None ? 1 : c.extent;
       c.most = std::max<std::uint64_t>(extent, 1);
+      if (c.axis == PassCut::Axis::Own && extent == 0) continue;  // no chunk: nothing dispatched, nothing to bound
       const bool compute = pt.kind == gpu::PassKind::Compute ||
                            (pt.kind == gpu::PassKind::Native && !native_render(pt));
       if (!bound_ps_) continue;
@@ -689,7 +758,11 @@ class Build {
                              " with no estimate, against dispatch_ns " + std::to_string(bound_ps_ / 1000));
         continue;
       }
-      const std::uint64_t step = c.axis == PassCut::Axis::Own ? pt.cut->finest : 1;
+      // A regional work's finest chunk is its row quantum (Fragment::row_quantum): rows per dispatch come in multiples
+      // of it, at least one, and a quantum above the bound is one over-bound chunk.
+      const std::uint64_t step = c.axis == PassCut::Axis::Own    ? pt.cut->finest
+                                 : c.axis == PassCut::Axis::Rows ? std::max<std::uint32_t>(f.row_quantum, 1)
+                                                                 : 1;
       const std::uint64_t steps = c.axis == PassCut::Axis::None ? 1 : (extent + step - 1) / step;
       const auto units = [&](std::uint64_t k) { return std::min<std::uint64_t>(k * step, extent); };
       if (c.single(units(1)) > bound_ps_) {
@@ -700,11 +773,23 @@ class Build {
                                                                 : "chunk of " + std::to_string(units(1)) +
                                                                       (c.axis == PassCut::Axis::Rows ? " rows" : " units")) +
                                  ", above dispatch_ns " + std::to_string(bound_ps_ / 1000);
-        if (compute && cls_ == gpu::DeviceClass::AppleTile) {
-          if (!refusal_) refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.single(units(1)), bound_ps_};
-          return what + ": on apple_tile one dispatch is kept short (design 4.6), and this one cannot be";
+        // Above the hard ceiling no dispatch of the class may run: refused. Below it, one over-bound chunk per finest
+        // unit, counted where emitted (Instance::over_bound_chunks).
+        const std::uint64_t ceiling_ps =
+            std::min<std::uint64_t>(hard_dispatch_ns(cls_), std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+        if (compute && ceiling_ps && c.single(units(1)) > ceiling_ps) {
+          if (!refusal_)
+            refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.single(units(1)), ceiling_ps};
+          return what + ", and above " + gpu::className(cls_) + "'s hard ceiling of " +
+                 std::to_string(ceiling_ps / 1000) +
+                 " ns (hard_dispatch_ns), which no dispatch there may pass: give the kind a finer cut axis (CutAxis)";
         }
-        I_.reports.push_back(what);
+        I_.reports.push_back("over-bound chunk: kind '" + ctx_.plan->nodes[w.node].shape.kind + "', node " +
+                             std::to_string(w.node) + ", implementation '" + w.implementation + "', pass " +
+                             std::to_string(t) + " '" + pt.name + "': " + std::to_string(units(1)) +
+                             (c.axis == PassCut::Axis::Rows ? " rows" : " units") + " a chunk, estimated at " +
+                             std::to_string(c.single(units(1)) / 1000) + " ns, above dispatch_ns " +
+                             std::to_string(bound_ps_ / 1000));
         continue;
       }
       std::uint64_t lo = 1, hi = steps;  // at(units(lo)) is within the bound
@@ -784,6 +869,7 @@ class Build {
       for (const Node* n : W.nodes) reach += n->reach;
       x.reaches = {std::uint32_t(std::min<std::uint64_t>(reach, x.height))};
       x.lags = {0};
+      x.quanta = {std::max<std::uint32_t>(W.fragment->row_quantum, 1)};
       x.cut_rows = {rows};
       x.band_rows = rows;
       x.bands = (x.height + rows - 1) / rows;
@@ -906,7 +992,8 @@ class Build {
     d.outputs.clear();
     if (d.w.exec->outputs) {
       std::vector<std::optional<std::uint64_t>> l;
-      d.outputs = d.w.exec->outputs(size_context(d.w, l, d.caps));
+      std::vector<std::uint8_t> dm;
+      d.outputs = d.w.exec->outputs(size_context(d.w, l, dm, d.caps));
     }
     for (const std::optional<std::uint32_t>& q : {pn.main, pn.ids})
       if (q)
@@ -979,10 +1066,7 @@ class Build {
   bool carried_in(std::uint32_t unit_id, std::uint32_t q) const {
     if (!carry_) return false;
     auto it = carry_->units.find(unit_id);
-    if (it == carry_->units.end() || layout_[q].empty()) return false;
-    for (const Piece& pc : layout_[q])
-      if (!it->second.count({q, pc.component, pc.part})) return false;
-    return true;
+    return it != carry_->units.end() && !layout_[q].empty() && it->second.contains(q);
   }
   bool carried_anywhere(std::uint32_t q) const {
     if (!carry_) return false;
@@ -1489,15 +1573,21 @@ class Build {
     x.works = stages;
     x.width = I_.works[stages.front()].width;
     x.height = I_.works[stages.front()].height;
-    std::uint64_t lag = 0, bytes = 0;
+    // `quantum`: the least common multiple of the stages' row quanta (Fragment::row_quantum), at most the raster's
+    // height (each quantum divides it: sizing refuses one that does not, so their multiple does too).
+    std::uint64_t lag = 0, bytes = 0, quantum = 1;
     for (std::size_t k = 0; k < stages.size(); ++k) {
       const Work& W = I_.works[stages[k]];
+      const std::uint64_t rq = std::max<std::uint32_t>(W.fragment->row_quantum, 1);
+      quantum = std::min<std::uint64_t>(std::lcm(quantum, rq), std::max<std::uint32_t>(x.height, 1));
       std::uint64_t reach = 0;
       for (const Node* n : W.nodes) reach += n->reach;
       reach = std::min<std::uint64_t>(reach, x.height);
-      if (k) lag = std::min<std::uint64_t>(lag + reach, x.height);
+      // A lagged stage's band starts on its quantum: its lag, the one before it plus its reach, rounded up to it.
+      if (k) lag = std::min<std::uint64_t>((lag + reach + rq - 1) / rq * rq, x.height);
       x.reaches.push_back(std::uint32_t(reach));
       x.lags.push_back(std::uint32_t(lag));
+      x.quanta.push_back(std::uint32_t(rq));
       bytes += row_bytes(W, x.height);
       x.cut_rows.push_back(cut_rows(W));
       const std::uint32_t q = *P.nodes[W.node].main;
@@ -1508,10 +1598,12 @@ class Build {
         x.order.push_back(q);
     }
     // The band height: the smaller of the bytes rule (band_bytes over a row of the run's products) and the time rule
-    // (the most rows one dispatch of each stage may compute within dispatch_ns).
+    // (the most rows one dispatch of each stage may compute within dispatch_ns), rounded down to the run's quantum and
+    // at least one (a stage's rectangle taller than its time rule is cut again, at multiples of its own quantum).
     std::uint64_t rows = std::clamp<std::uint64_t>(P.context.tuning_value("band_bytes") / std::max<std::uint64_t>(bytes, 1),
                                                    1, std::max<std::uint32_t>(x.height, 1));
     for (std::uint32_t c : x.cut_rows) rows = std::min<std::uint64_t>(rows, std::max<std::uint32_t>(c, 1));
+    rows = std::max<std::uint64_t>(rows / quantum * quantum, quantum);
     x.band_rows = std::uint32_t(rows);
     x.bands = std::uint32_t((x.height + rows - 1) / rows);
     return x;
@@ -1607,10 +1699,17 @@ class Build {
     return shadow && !own_layout_[q].empty() ? own_layout_[q] : layout_[q];
   }
 
+  // A carry belongs to this unit alone. Another unit or a shadow may still produce the
+  // same product at the newly learned size. Bind the old split for reads and pass-through alike.
+  const std::vector<Piece>& bound_pieces(const Asm& a, std::uint32_t q, bool shadow = false) const {
+    if (!shadow && carried_in(a.id, q)) return carry_->units.at(a.id).at(q);
+    return pieces_of(q, shadow);
+  }
+
   std::uint32_t slot_product(Asm& a, std::uint32_t q, std::uint32_t k, bool shadow = false) {
     if (auto it = a.product.find({q, k, shadow}); it != a.product.end()) return it->second;
     const PlanProduct& pp = ctx_.plan->products[q];
-    const Piece& pc = pieces_of(q, shadow)[k];
+    const Piece& pc = bound_pieces(a, q, shadow)[k];
     const ProductAnswer& ans = I_.answers[q];
     gpu::SlotDecl d;
     gpu::SlotBinding b;
@@ -1667,13 +1766,7 @@ class Build {
       } else {
         d.key = *key;
       }
-      if (carry_)
-        if (auto it = carry_->units.find(a.id); it != carry_->units.end())
-          if (auto c = it->second.find({q, pc.component, pc.part}); c != it->second.end() && carried_in(a.id, q)) {
-            d.carried = true;
-            d.bytes = c->second.bytes;
-            d.texture = c->second.texture;
-          }
+      d.carried = carried_in(a.id, q);
     }
     SlotSite s;
     s.role = SlotSite::Role::Product;
@@ -1734,7 +1827,7 @@ class Build {
     std::vector<std::pair<std::uint32_t, bool>> out;
     const bool per_rep = u.parts == UseTemplate::kPerRepetition;
     const auto pieces = [&](std::uint32_t q, std::uint32_t component, bool shadow) {
-      const std::vector<Piece>& all = pieces_of(q, shadow);
+      const std::vector<Piece>& all = bound_pieces(a, q, shadow);
       for (std::uint32_t k = 0; k < all.size(); ++k) {
         const Piece& pc = all[k];
         if (component != SlotRef::kAll && pc.component != component) continue;
@@ -1896,6 +1989,92 @@ class Build {
     return {};
   }
 
+  /// Whether a work's passes cut on axes of their own may have no chunks this frame (an extent of 0), or the refusal
+  /// (L5.chunks), naming the pass, the slot and the reason. Decided once per pass, for each of its repetitions alike,
+  /// before any pass of the work is emitted, from the fragment's declarations and this frame's extents alone, never
+  /// from what the unit emits or holds (no slot's state, use order or carry is consulted): a pass
+  /// with no chunks writes nothing, so it may have none only where every slot it writes is a slot of a complementary
+  /// set (Fragment::complements) it is a member of, and another member of that set is emitted this frame: has chunks and
+  /// is repeated at least once, by the counts the emission uses (`chunks_of`, `count_of`). The set is
+  /// one full writer by its declaration, product and root slots included; the graph does not verify that the members
+  /// cover the slots (the node's sizes asserts it, per frame). Everything else is refused, failing closed:
+  ///   - a cut with a combine: a combine at a count of 0 is not built, because no kind has one;
+  ///   - a slot outside a set, however it is otherwise written or read: part of it written by another pass, the whole
+  ///     of it by an initializer or another pass with no chunks, or carried in. Modelling those exactly is left out,
+  ///     because no kind needs them at an extent of 0.
+  /// A later consumer that needs one extends this deliberately.
+  template <class ChunksOf, class CountOf>
+  std::string zero_chunks(std::uint32_t w, const ChunksOf& chunks_of, const CountOf& count_of) const {
+    const Work& work = I_.works[w];
+    const Fragment& f = *work.fragment;
+    for (std::size_t t = 0; t < f.passes.size() && t < work.cuts.size(); ++t) {
+      if (work.cuts[t].axis != PassCut::Axis::Own || chunks_of(t) != 0) continue;
+      const PassTemplate& pt = f.passes[t];
+      const std::string head = "L5.chunks: " + who(work.node) + ", implementation '" + work.implementation + "', pass " +
+                               std::to_string(t) + " '" + pt.name + "' is cut on '" + pt.cut->extent +
+                               "', whose extent is 0 this frame, so it has no chunks";
+      const std::string tail = "; a pass lowers to no chunk only where every slot it writes is a slot of a "
+                               "complementary set (Fragment::complements) with a member that is emitted (has chunks "
+                               "and repeats)";
+      // The slots it declares it writes, by name, for each refusal.
+      std::string declared;
+      for (const UseTemplate& ut : pt.uses)
+        if (ut.access != gpu::Access::Read) declared += (declared.empty() ? "" : ", ") + slot_ref_name(f, ut.slot);
+      if (pt.cut->combine)
+        return head + ", and it has a combine (template " + std::to_string(*pt.cut->combine) + " '" +
+               f.passes[*pt.cut->combine].name + "'), which is not built for a count of 0" +
+               (declared.empty() ? std::string("; it declares no write") : "; it writes " + declared) +
+               ", unwritten with no chunks" + tail;
+      std::optional<std::size_t> set;
+      for (std::size_t k = 0; k < f.complements.size(); ++k)
+        if (std::find(f.complements[k].members.begin(), f.complements[k].members.end(), t) != f.complements[k].members.end())
+          set = k;
+      // No set authorizes it, whatever it writes: a pass that declares no write is refused as one that does.
+      if (!set && declared.empty())
+        return head + ": it declares no write and is a member of no complementary set, so none authorizes it to have "
+                      "no chunks" + tail;
+      for (const UseTemplate& ut : pt.uses) {
+        if (ut.access == gpu::Access::Read) continue;
+        const bool covered = set && std::find(f.complements[*set].slots.begin(), f.complements[*set].slots.end(),
+                                              ut.slot) != f.complements[*set].slots.end();
+        if (!covered)
+          return head + ": it writes " + slot_ref_name(f, ut.slot) + ", which " +
+                 (set ? "complementary set " + std::to_string(*set) + ", of which it is a member, does not name"
+                      : std::string("no complementary set covers (it is a member of none)")) +
+                 ", so with no chunks it is unwritten" + tail;
+      }
+      if (set) {
+        bool chunked = false, emitted = false;
+        for (std::uint32_t m : f.complements[*set].members) {
+          if (m == t || chunks_of(m) == 0) continue;
+          chunked = true;
+          emitted = emitted || count_of(f.passes[m].repeat) != 0;
+        }
+        if (!chunked)
+          return head + ": every member of complementary set " + std::to_string(*set) +
+                 " has no chunks this frame, so its slots, " + declared + ", are unwritten" + tail;
+        if (!emitted)
+          return head + ": the members of complementary set " + std::to_string(*set) +
+                 " that have chunks repeat 0 times this frame (their axis has no repetition), so none is emitted and "
+                 "its slots, " + declared + ", are unwritten" + tail;
+      }
+    }
+    return {};
+  }
+  /// A use's slot by its template's name for it: an own slot by role, an output or an input by port.
+  static std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
+    std::string s;
+    switch (r.space) {
+      case SlotRef::Space::Own:
+        return "own slot " + std::to_string(r.index) + (r.index < f.slots.size() ? " '" + f.slots[r.index].role + "'" : "");
+      case SlotRef::Space::Input: s = "input " + std::to_string(r.index); break;
+      case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "its ids output" : "its main output"; break;
+    }
+    if (r.link) s = "link " + std::to_string(r.link) + "'s " + s;
+    if (r.component != SlotRef::kAll) s += " (component " + std::to_string(r.component) + ")";
+    return s;
+  }
+
   std::string assemble(Unit& u, std::uint32_t unit_id) {
     const Plan& P = *ctx_.plan;
     Asm a;
@@ -1907,7 +2086,7 @@ class Build {
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
                           std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows,
-                          const Chunk& chunk = {}, bool later = false) {
+                          const Chunk& chunk = {}, bool later = false, const std::vector<SlotRef>* kept = nullptr) {
       if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
@@ -1930,7 +2109,28 @@ class Build {
                                                                    : 1;
         pd.site.estimated = true;
         pd.site.estimate_ps = c.at(units);
+        pd.site.units = units;
         pd.site.provenance = pt.cost->provenance;
+        if (!c.swept.empty()) {
+          const PassCut::Fit fit = c.fit(units);
+          const auto name = [&](std::uint32_t k) {
+            return k == 0 ? std::string("fixed") : k == 1 ? std::string("unit") : pt.cost->counts[k - 2].name;
+          };
+          const auto per = [&](std::uint32_t k) {
+            return std::string(k == 0 ? " dispatches a chunk" : k == 1 ? " units a chunk"
+                                       : c.terms[k - 2].per_dispatch ? " a dispatch" : " a chunk");
+          };
+          if (fit.outside) {
+            pd.site.provenance = Cost::Provenance::Provisional;
+            pd.site.cost_note = "outside the row's swept range: " + name(fit.term) + " " + std::to_string(fit.value) +
+                                per(fit.term) + ", swept " + std::to_string(c.swept[fit.term].min) + " to " +
+                                std::to_string(c.swept[fit.term].max);
+          } else if (!fit.clamped.empty()) {
+            pd.site.cost_note = "clamped:";
+            for (const auto& [k, v] : fit.clamped)
+              pd.site.cost_note += " " + name(k) + " " + std::to_string(v) + per(k) + " up to " + std::to_string(c.swept[k].min);
+          }
+        }
       }
       pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
                  pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "") +
@@ -1940,6 +2140,9 @@ class Build {
         std::vector<std::uint32_t> at_uses;
         gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
         if (later && acc == gpu::Access::Write) acc = gpu::Access::ReadWrite;  // a later chunk keeps what earlier ones wrote
+        // A later member of a complementary set keeps what the set's earlier chunks wrote (Fragment::complements).
+        if (kept && acc == gpu::Access::Write && std::find(kept->begin(), kept->end(), ut.slot) != kept->end())
+          acc = gpu::Access::ReadWrite;
         // The part this use writes of a slot it does not cut, before it is narrowed to a use's 16 bits.
         std::uint32_t part_k = 0, part_n = 0;
         if (ut.parts == UseTemplate::kPerRepetition) part_k = rep, part_n = count;
@@ -2006,31 +2209,48 @@ class Build {
         return 1;
       };
       const Region whole{0, 0, work.width, work.height};
-      // A pass on an axis of its own: the fewest chunks within the bound, each `most` units but the last; a combine is
-      // handed the count of the chunks it combines.
+      // A pass on an axis of its own: the fewest chunks within the bound, each `most` units but the last, and none for
+      // an extent of 0 (zero_chunks decides whether it may have none); a combine is handed the count of the chunks it
+      // combines.
       const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
         if (t >= work.cuts.size() || work.cuts[t].axis != PassCut::Axis::Own) return 1;
         const PassCut& c = work.cuts[t];
-        return c.extent ? (c.extent + c.most - 1) / c.most : 1;
+        return c.extent / c.most + (c.extent % c.most != 0);  // no wrap near 2^64
       };
+      if (std::string e = zero_chunks(w, chunks_of, count_of); !e.empty()) {
+        a.error = std::move(e);
+        a.refusal = Refusal{Refusal::Kind::Defect, work.node};
+        return;
+      }
       std::vector<std::optional<Chunk>> combines(f.passes.size());
       for (std::size_t t = 0; t < f.passes.size(); ++t)
         if (f.passes[t].cut && f.passes[t].cut->combine && t < work.cuts.size())
           combines[*f.passes[t].cut->combine] = Chunk{0, work.cuts[t].extent, 0, std::uint32_t(chunks_of(t))};
+      // Complementary sets: per set and repetition, whether a chunk of a member was emitted (its slots written).
+      std::vector<std::optional<std::size_t>> set_of(f.passes.size());
+      for (std::size_t k = 0; k < f.complements.size(); ++k)
+        for (std::uint32_t m : f.complements[k].members)
+          if (m < set_of.size()) set_of[m] = k;
+      std::vector<std::vector<std::uint8_t>> set_written(f.complements.size());
       for (std::size_t i = 0; i < f.passes.size();) {
         std::size_t j = i;
         while (j < f.passes.size() && f.passes[j].repeat == f.passes[i].repeat) ++j;
         const std::uint32_t count = count_of(f.passes[i].repeat);
+        for (auto& x : set_written) x.resize(std::max(x.size(), std::size_t(count)), 0);
         for (std::uint32_t rep = 0; rep < count; ++rep)
           for (std::size_t t = i; t < j; ++t) {
             const std::uint64_t n = chunks_of(t);
             if (t < work.cuts.size() && work.cuts[t].axis == PassCut::Axis::Own) {
               const PassCut& c = work.cuts[t];
+              const std::optional<std::size_t> set = set_of[t];
+              const std::vector<SlotRef>* kept = set && set_written[*set][rep] ? &f.complements[*set].slots : nullptr;
               for (std::uint64_t k = 0; k < n; ++k) {
-                const Chunk ch{k * c.most, std::min(c.extent, (k + 1) * c.most), std::uint32_t(k), std::uint32_t(n)};
-                emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0);
+                const std::uint64_t begin = k * c.most;  // below the extent for every chunk: n is the fewest
+                const Chunk ch{begin, begin + std::min(c.most, c.extent - begin), std::uint32_t(k), std::uint32_t(n)};
+                emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0, kept);
                 if (!a.error.empty()) return;  // refused: walk no further repetition or chunk
               }
+              if (set && n) set_written[*set][rep] = 1;
             } else {
               emit(w, t, rep, count, whole, -1, 0, nullptr, combines[t].value_or(Chunk{}));
               if (!a.error.empty()) return;
@@ -2128,10 +2348,11 @@ class Build {
     if (carry_)
       for (std::uint32_t q = 0; q < P.products.size(); ++q) {
         if (elided_[q] || !carried_in(unit_id, q)) continue;
+        const auto n = bound_pieces(a, q).size();
         bool here = P.products[q].root;
-        for (std::uint32_t k = 0; k < layout_[q].size() && !here; ++k) here = a.product.count({q, k, false}) != 0;
+        for (std::uint32_t k = 0; k < n && !here; ++k) here = a.product.count({q, k, false}) != 0;
         if (here)
-          for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
+          for (std::uint32_t k = 0; k < n; ++k) slot_product(a, q, k);
       }
     if (!a.error.empty()) return assembly_error(a);
 
@@ -2464,15 +2685,64 @@ class Build {
     // Metal a timestamp ends an encoder (gpu.h, Synchronisation), so a timed sequence opens a new one around each
     // node's passes whatever the order above preferred: timed runs are for attribution, not for the untimed count.
     // A run's passes are timed together: its stages' bands interleave. With time_each_dispatch (test-only), each
-    // dispatch (every pass but a Copy or a Fill) is bracketed on its own instead, so one interval is one estimate.
+    // dispatch (every pass but a Copy or a Fill) is bracketed on its own instead, so one interval is one estimate. With
+    // time_each_pass (test-only), each pass template's dispatches within a node are bracketed together, nothing
+    // inside, in the order above: refused where they are not consecutive in it, since bracketing them would reorder
+    // production. With empty_bracket (test-only), the controls precede every pass of work.
     std::vector<Pending> seq;
     const bool each = ctx_.time_each_dispatch;
+    const bool per_pass = ctx_.time_each_pass && !each;
     const auto together = [&](std::size_t x, std::size_t y) {
       const std::int32_t rx = prog[x].site.run, ry = prog[y].site.run;
       return rx >= 0 || ry >= 0 ? rx == ry : work_of_pass[x] == work_of_pass[y];
     };
+    const auto dispatch_pass = [&](std::size_t i) {
+      return prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+    };
+    const auto bracketed_work = [&](std::uint32_t w) { return !ctx_.bracket_only || ctx_.bracket_only(I_.works[w]); };
+    const auto same_template = [&](std::size_t x, std::size_t y) {
+      return dispatch_pass(x) && dispatch_pass(y) && work_of_pass[x] == work_of_pass[y] && prog[x].site.tmpl == prog[y].site.tmpl;
+    };
+    if (per_pass) {
+      std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> last_at;  // (work, template) -> its last position
+      for (std::size_t k = 0; k < order.size(); ++k) {
+        const std::size_t i = order[k];
+        if (!dispatch_pass(i) || !bracketed_work(work_of_pass[i])) continue;
+        const std::pair<std::uint32_t, std::uint32_t> key{work_of_pass[i], prog[i].site.tmpl};
+        const auto it = last_at.find(key);
+        if (it != last_at.end() && it->second + 1 != k) {
+          const Work& work = I_.works[key.first];
+          return refuse(Refusal::Kind::Defect, work.node,
+                        who(work.node) + ", implementation '" + work.implementation + "': time_each_pass: pass template " +
+                            std::to_string(key.second) + " '" + work.fragment->passes[key.second].name +
+                            "' has dispatches that are not consecutive in the unit's order ('" + prog[order[it->second + 1]].label +
+                            "' lies between '" + prog[order[it->second]].label + "' and '" + prog[i].label +
+                            "'), so one bracket around them would reorder production; none is placed");
+        }
+        last_at[key] = k;
+      }
+    }
+    const auto stamp_for = [&](std::uint32_t work, const char* label) {
+      Pending t;
+      t.decl.kind = gpu::PassKind::Timestamp;
+      t.site.kind = PassSite::Kind::Timestamp;
+      t.site.work = work;
+      t.label = label;
+      seq.push_back(std::move(t));
+    };
+    if (ctx_.empty_bracket) {
+      const std::uint32_t w0 = order.empty() ? 0 : work_of_pass[order[0]];
+      if (ctx_.handover_bracket) {
+        stamp_for(w0, "timestamp (hand-over)");
+        stamp_for(w0, "timestamp (hand-over)");
+      }
+      stamp_for(w0, "timestamp (empty)");
+      stamp_for(w0, "timestamp (empty)");
+    }
+    bool group_bracketed = false;  // `timed`: whether the group (a node, or a run) now open is bracketed
     for (std::size_t k = 0; k < order.size(); ++k) {
       const std::size_t i = order[k];
+      const bool chosen = bracketed_work(work_of_pass[i]);
       const bool first = k == 0 || !together(order[k - 1], i);
       const bool last = k + 1 == order.size() || !together(order[k + 1], i);
       const auto stamp = [&]() {
@@ -2484,15 +2754,25 @@ class Build {
         seq.push_back(std::move(t));
       };
       if (each) {
-        const bool dispatch = prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+        const bool dispatch = chosen && prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
         if (dispatch) stamp();
         seq.push_back(std::move(prog[i]));
         if (dispatch) stamp();
         continue;
       }
-      if (timed_ && first) stamp();
+      if (per_pass) {
+        const bool dispatch = chosen && dispatch_pass(i);
+        const bool opens = dispatch && (k == 0 || !same_template(order[k - 1], i));
+        const bool closes = dispatch && (k + 1 == order.size() || !same_template(order[k + 1], i));
+        if (opens) stamp();
+        seq.push_back(std::move(prog[i]));
+        if (closes) stamp();
+        continue;
+      }
+      if (first) group_bracketed = timed_ && chosen;
+      if (group_bracketed && first) stamp();
       seq.push_back(std::move(prog[i]));
-      if (timed_ && last) stamp();
+      if (group_bracketed && last) stamp();
     }
     {
       std::map<gpu::Surface*, std::vector<std::uint32_t>> surfaces;
@@ -2506,7 +2786,12 @@ class Build {
         if (at < 0) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, "an encoder surface is bound and nothing writes it");
         // A dispatch's own bracket closes before the hand-off, so its interval holds that dispatch alone.
         const gpu::PassKind writer = seq[std::size_t(at)].decl.kind;
-        if (each && writer != gpu::PassKind::Copy && writer != gpu::PassKind::Fill) ++at;  // past its closing stamp
+        // Under time_each_dispatch, past its closing stamp; under time_each_pass, past it where the writer is its
+        // template's last dispatch. A work bracket_only leaves out has none.
+        if ((each || per_pass) && writer != gpu::PassKind::Copy && writer != gpu::PassKind::Fill &&
+            bracketed_work(seq[std::size_t(at)].site.work) && std::size_t(at) + 1 < seq.size() &&
+            seq[std::size_t(at) + 1].site.kind == PassSite::Kind::Timestamp)
+          ++at;
         Pending h;
         h.decl.kind = gpu::PassKind::HandOff;
         h.site.kind = PassSite::Kind::HandOff;
@@ -2583,12 +2868,13 @@ class Build {
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (u.product && at >= product_last) continue;
         std::size_t start = std::size_t(at + 1);
-        // Under time_each_dispatch the readback's writer, a dispatch, keeps its closing stamp in its own segment, so its
-        // pair never spans two submissions (as the surface's hand-off follows that stamp).
-        if (each && at >= 0 && seq[std::size_t(at)].decl.kind != gpu::PassKind::Copy &&
-            seq[std::size_t(at)].decl.kind != gpu::PassKind::Fill && start < m &&
-            seq[start].site.kind == PassSite::Kind::Timestamp)
-          ++start;
+        // Keep a closing stamp with its writer, never take the next opening stamp. A node bracket
+        // can end on a report copy, whereas dispatch and pass brackets never cover a copy or fill.
+        if (at >= 0 && start < m && seq[start].site.kind == PassSite::Kind::Timestamp &&
+            seq[start].site.work == seq[std::size_t(at)].site.work) {
+          const auto kind = seq[std::size_t(at)].decl.kind;
+          if ((!each && !per_pass) || (kind != gpu::PassKind::Copy && kind != gpu::PassKind::Fill)) ++start;
+        }
         const std::size_t end = run_end[start];
         // Moved to the run's end when the segment rules permit: in a producer, no segment after its product's last
         // write.
@@ -2610,6 +2896,10 @@ class Build {
       const std::size_t proposed = std::size_t(k * m / lists_), at = run_end[proposed];
       if (at != proposed) ++u.moved_lists;
       if (at > 0 && at < m) list_starts.insert(at);
+    }
+    if (ctx_.empty_bracket) {
+      list_starts.erase(1);  // keep the opening controls together
+      if (ctx_.handover_bracket) list_starts.erase(2), list_starts.erase(3);
     }
 
     // The graph.
@@ -2642,6 +2932,7 @@ class Build {
       u.labels.passes.push_back(pd.label);
       u.passes.push_back(std::move(pd.site));
     }
+    u.empty_bracket = ctx_.empty_bracket ? (ctx_.handover_bracket ? 2 : 0) : -1;
     {
       std::size_t start = 0;
       for (std::size_t k = 1; k <= m; ++k)
@@ -2871,26 +3162,93 @@ std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime) 
 
 namespace {
 
-/// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times.
-std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t times) {
-  // Every product is of two values at most 2^64 and every sum of two at most `cap`, so saturating after each step
-  // keeps the 128-bit arithmetic exact up to the cap.
-  using U = unsigned __int128;
-  const U cap = U(std::numeric_limits<std::uint64_t>::max());
-  const auto sat = [&](U v) { return std::min(v, cap); };
-  U t = sat(sat(U(times) * U(c.fixed_ps)) + sat(U(c.unit_ps) * units));
-  for (const PassCut::Term& x : c.terms) {
-    U term = sat(U(x.coefficient) * std::min<U>(U(x.total), sat(U(x.per_unit) * units)));
-    if (x.per_dispatch) term = sat(term * U(times));
-    t = sat(t + term);
+// Cap prices at UINT64_MAX picoseconds, not UINT64_MAX femtoseconds. A price times a column fits
+// in 128 bits (64 x 64); after saturation it has at most 74 bits, so multiplying it by the 32-bit
+// dispatch count and adding two saturated prices also fit.
+using U = unsigned __int128;
+constexpr U kMaxFs = U(std::numeric_limits<std::uint64_t>::max()) * 1000;
+U cap_fs(U v) { return std::min(v, kMaxFs); }
+
+/// A count term's column for a chunk of `units` units: min(total, per unit x units), saturating (a per-dispatch
+/// count's, one dispatch's).
+U count_column(const PassCut::Term& x, std::uint64_t units) { return std::min<U>(U(x.total), U(x.per_unit) * units); }
+
+/// Whether a chunk of `units` units is outside the swept ranges: some ranged term's column, at the declared dispatches,
+/// above its maximum. With `fit`, the first such term and its column, or each ranged term below its minimum.
+bool outside(const PassCut& c, std::uint64_t units, PassCut::Fit* fit) {
+  for (std::size_t k = 0; k < c.swept.size(); ++k) {
+    const PassCut::Swept& r = c.swept[k];
+    if (!r.ranged) continue;
+    const U v = k == 0 ? U(c.dispatches) : k == 1 ? U(c.axis == PassCut::Axis::None ? 0 : units) : count_column(c.terms[k - 2], units);
+    if (v > r.max) {
+      if (fit) fit->outside = true, fit->term = std::uint32_t(k), fit->value = std::uint64_t(v), fit->clamped.clear();
+      return true;
+    }
+    if (fit && v < r.min) fit->clamped.push_back({std::uint32_t(k), std::uint64_t(v)});
   }
-  return std::uint64_t(t);
+  return false;
+}
+
+/// A figure's price of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times; with
+/// `swept`, each ranged term below its minimum taken at its minimum (the row's clamp). The fixed term's range is in
+/// dispatches a chunk, so it clamps the chunk's total alone (`total`): one dispatch (PassCut::single) is charged the
+/// fixed term exactly once.
+U price(Cost::Fs fixed, Cost::Fs unit, const std::vector<PassCut::Term>& terms,
+        const std::vector<PassCut::Swept>* swept, std::uint64_t units, std::uint32_t times, bool total) {
+  const auto lift = [&](std::size_t k, U v) {
+    return swept && k < swept->size() && (*swept)[k].ranged ? std::max<U>(v, U((*swept)[k].min)) : v;
+  };
+  const U fixed_times = total ? lift(0, U(times)) : U(times);
+  U t = cap_fs(cap_fs(fixed_times * U(fixed.value())) + cap_fs(U(unit.value()) * lift(1, U(units))));
+  for (std::size_t i = 0; i < terms.size(); ++i) {
+    const PassCut::Term& x = terms[i];
+    U term = cap_fs(U(x.coefficient.value()) * lift(2 + i, count_column(x, units)));
+    if (x.per_dispatch) term = cap_fs(term * U(times));
+    t = cap_fs(t + term);
+  }
+  return t;
+}
+
+/// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times (the
+/// chunk's total, or with `total` false one dispatch of it): the row (clamped up to its ranges' minimums), and outside
+/// its ranges the larger of that and the provisional figure.
+U estimate_fs(const PassCut& c, std::uint64_t units, std::uint32_t times, bool total) {
+  U t = price(c.fixed, c.unit, c.terms, c.swept.empty() ? nullptr : &c.swept, units, times, total);
+  if (c.provisional && outside(c, units, nullptr))
+    t = std::max(t, price(c.provisional->fixed, c.provisional->unit, c.provisional->terms, nullptr, units, times,
+                          total));
+  return t;
+}
+
+std::uint64_t ceil_ps(U fs) {
+  return std::uint64_t((fs + 999) / 1000);  // ceil once, after the sum and any provisional maximum
 }
 
 }  // namespace
 
-std::uint64_t PassCut::at(std::uint64_t units) const { return estimate(*this, units, dispatches); }
-std::uint64_t PassCut::single(std::uint64_t units) const { return estimate(*this, units, 1); }
+PassCut::Fit PassCut::fit(std::uint64_t units) const {
+  Fit f;
+  outside(*this, units, &f);
+  return f;
+}
+
+unsigned __int128 PassCut::at_fs(std::uint64_t units) const { return estimate_fs(*this, units, dispatches, true); }
+std::uint64_t PassCut::at(std::uint64_t units) const { return ceil_ps(at_fs(units)); }
+std::uint64_t PassCut::single(std::uint64_t units) const { return ceil_ps(estimate_fs(*this, units, 1, false)); }
+
+std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<std::uint32_t> times) const {
+  // As estimate_fs() charges them, saturating after every product.
+  using U = unsigned __int128;
+  const U cap = U(std::numeric_limits<std::uint64_t>::max());
+  const auto sat = [&](U v) { return std::uint64_t(std::min(v, cap)); };
+  const std::uint32_t d = times.value_or(dispatches);
+  std::vector<std::uint64_t> out{d, axis == Axis::None ? 0 : units};
+  for (const Term& x : terms) {
+    const U n = std::min<U>(U(x.total), sat(U(x.per_unit) * units));
+    out.push_back(sat(x.per_dispatch ? n * U(d) : n));
+  }
+  return out;
+}
 
 Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }
 
@@ -3170,7 +3528,7 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     }
     if (was == u.written.end() || was->second != stream_write(inst.works[u.slots[s].index], d.bytes))
       fresh.insert(u.slots[s].index);
-    std::span<std::byte> r = frame.stream(d.key, d.bytes);
+    std::span<std::byte> r = frame.stream(d.key, d.bytes).bytes;
     if (r.size() < d.bytes) {
       if (error) *error = "the frame's reservation holds no stream region of " + std::to_string(d.bytes) + " bytes for " +
                           (s < u.labels.slots.size() ? u.labels.slots[s] : std::to_string(s));
@@ -3416,11 +3774,20 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
         return fail(pass_name(u, p) + ": " + rc.refusal());
       }
+      if (counting && ctx.recorded_dispatches) ctx.recorded_dispatches(ui, p, counting->dispatches);
       if (counting && counting->dispatches > pt.cost->dispatches) {
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
         return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting->dispatches) +
                     " dispatches, and its Cost declares at most " + std::to_string(pt.cost->dispatches) +
                     " (Cost::dispatches), which its estimate counts");
+      }
+      // A Calibrated row's chunk records exactly its declared count: its fit charged that many fixed terms a chunk, so a
+      // chunk recording fewer would be priced for dispatches it never makes. A count that varies by chunk is Provisional.
+      if (counting && pt.cost->provenance == Cost::Provenance::Calibrated && counting->dispatches != pt.cost->dispatches) {
+        if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
+        return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting->dispatches) +
+                    " dispatches, and its Calibrated Cost declares exactly " + std::to_string(pt.cost->dispatches) +
+                    " (Cost::dispatches): a Calibrated row's chunk records exactly its declared count");
       }
       continue;
     }
@@ -3489,12 +3856,29 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
     for (std::size_t k = 0; k < r.count; ++k) {
       v.retry = true;
-      if (r.overflows[k].capacity >= w.capacities.size()) continue;
+      if (r.overflows[k].capacity >= w.capacities.size()) {
+        // Outside its capacities: no retry can size it (retry() refuses the frame by name), never a dropped demand.
+        if (!v.stray) {
+          v.stray = true;
+          v.stray_work = j.work;
+          v.stray_capacity = r.overflows[k].capacity;
+        }
+        continue;
+      }
       const std::uint32_t cap = w.capacities[r.overflows[k].capacity];
       std::size_t at = 0;
       while (at < v.count && v.demands[at].first != cap) ++at;
       if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
       else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
+    }
+    // An index the judge's fixed storage could not hold (Judgement::dropped): outside the capacities too, terminal.
+    if (r.dropped) {
+      v.retry = true;
+      if (!v.stray) {
+        v.stray = true;
+        v.stray_work = j.work;
+        v.stray_capacity = *r.dropped;
+      }
     }
   }
   if (v.retry)
@@ -3522,11 +3906,156 @@ std::uint64_t growth(const Unit& u, const gpu::Frame& f) {
   return need > free ? need - free : 0;
 }
 
+namespace {
+
+// Only whole products can stop the retry walk. Check against the old part counts, not
+// the split that a fresh production would get from the retry's (possibly smaller) demand.
+bool complete_layout(std::vector<Piece>& pieces, const Form& form) {
+  std::ranges::sort(pieces, {}, [](const Piece& p) { return std::pair{p.component, p.part}; });
+  std::size_t i = 0;
+  for (std::size_t c = 0; c < form.components.size(); ++c) {
+    if (i == pieces.size()) return false;
+    const auto count = pieces[i].parts;
+    if (!count || count > pieces.size() - i) return false;
+    for (std::uint32_t part = 0; part < count; ++part) {
+      const auto& pc = pieces[i++];
+      if (pc.component != c || pc.part != part || pc.parts != count || pc.desc.kind != form.components[c].kind)
+        return false;
+    }
+  }
+  return i == pieces.size();
+}
+
+// Only the prefix could leave reusable results. In particular a fold's later reads of
+// failed views did not contribute to the earlier opening pick. The judgments belong to
+// this unit's concrete works (one per view), not to the learned ids shared by all steps.
+Kept retry_prefix(const Instance& prev, const Unit& u, std::uint32_t cut, const Plan& plan) {
+  Kept kept;
+  if (!cut && std::ranges::none_of(u.graph.slots, &gpu::SlotDecl::carried)) return kept;
+  std::set<std::uint32_t> main_here, restore;
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+    const auto& d = u.graph.slots[s];
+    const auto& site = u.slots[s];
+    if (site.role != SlotSite::Role::Product || site.shadow) continue;
+    const auto& product = plan.products[site.index];
+    if (product.port == Port::Main && (d.carried || d.own == gpu::Ownership::SharedDerived)) main_here.insert(site.node);
+    if (d.own != gpu::Ownership::FrameLocal || site.last_segment >= std::int32_t(cut)) continue;
+    // Track expected layouts even with no surviving pieces. Lifetime-local storage
+    // (notably a recycled view) was never meant to outlive its reader.
+    const bool local = !u.no_header.empty() && u.no_header[s] == 1;
+    if (!local && (site.last_segment >= 0 || d.carried) && d.memory != gpu::Memory::Stream)
+      restore.insert(site.index);
+    if (!d.kept) continue;
+    Piece pc;
+    pc.component = site.component;
+    pc.part = site.part;
+    pc.parts = site.parts;
+    pc.desc.kind = d.kind;
+    pc.desc.bytes = d.bytes;
+    pc.desc.texture = d.texture;
+    kept[site.index].push_back(std::move(pc));
+  }
+  if (kept.empty()) return kept;
+
+  // Carry dependencies: https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7869772703
+  // Edges work -> every product it wrote; product -> its readers AND writers. Replaying
+  // an in-place writer must restore its input too, even if another writer invalidated
+  // its output. Recover logical names from the emitted template uses: compaction can
+  // put unrelated successive lifetimes in one physical slot (including recycled views).
+  using Product = std::pair<std::uint32_t, bool>;  // plan product, shadow
+  std::map<std::uint32_t, std::set<Product>> written;
+  std::map<Product, std::set<std::uint32_t>> users;
+  std::vector<std::uint32_t> replay;
+  for (const auto& j : u.judged)
+    if (j.segment >= cut) replay.push_back(j.work);
+  for (auto w : u.works)
+    if (!prev.works[w].shadow) main_here.insert(prev.works[w].node);
+  const auto& g = u.graph;
+  const auto end = cut < g.segments.size() ? g.lists[g.segments[cut].firstList].firstPass : g.passes.size();
+  for (std::size_t p = 0; p < end; ++p) {
+    const auto& site = u.passes[p];
+    if (site.kind != PassSite::Kind::Work) continue;
+    const auto& w = prev.works[site.work];
+    const auto& uses = w.fragment->passes[site.tmpl].uses;
+    for (std::size_t k = 0; k < uses.size(); ++k) {
+      const auto& ref = uses[k].slot;
+      if (ref.space == SlotRef::Space::Own || site.uses[k].empty()) continue;
+      const bool input = ref.space == SlotRef::Space::Input;
+      auto node = w.links[ref.link];
+      if (input) {
+        const auto& port = plan.nodes[node].wiring[ref.index];
+        const auto e = ref.element == SlotRef::kStep ? (port.size() == 1 ? 0 : site.repetition) : std::uint32_t(ref.element);
+        node = port[e].node;
+      }
+      const bool ids = input ? ref.product == Port::Ids : ref.index == std::uint32_t(Port::Ids);
+      const auto& n = plan.nodes[node];
+      const Product product{ids ? *n.ids : *n.main, !ids && w.shadow && (!input || !main_here.contains(node))};
+      users[product].insert(site.work);
+      if (!writes(uses[k].access)) continue;
+      written[site.work].insert(product);
+      if (!input) continue;
+      // A later write at the cutoff can disqualify an entire in-place input.
+      // Its prefix writer must then replay even if its own output survived.
+      if (!product.second) restore.insert(product.first);
+      // A shadow can run again behind a carried input or become a main
+      // producer on a new resolver answer. Never apply its update twice.
+      const bool missing_ids = w.ids && std::ranges::any_of(w.links, [&](auto v) {
+        const auto q = plan.nodes[v].ids;
+        return q && !kept.contains(*q);
+      });
+      if (w.shadow || !kept.contains(*plan.nodes[w.node].main) || missing_ids) replay.push_back(site.work);
+    }
+  }
+  const auto invalidate = [&](Product product) {
+    if (!product.second) kept.erase(product.first);
+    if (auto batch = users.extract(product); !batch.empty())
+      replay.insert(replay.end(), batch.mapped().begin(), batch.mapped().end());
+  };
+  for (auto& [q, pieces] : kept) {
+    const auto& name = plan.products[q].form;
+    const auto& form = *prev.registry->form(name);
+    if (!complete_layout(pieces, form)) {
+      restore.insert(q);
+      continue;
+    }
+    restore.erase(q);
+    for (auto& pc : pieces) {
+      pc.desc.label = name + "." + form.components[pc.component].name;
+      if (pc.parts > 1) pc.desc.label += ".p" + std::to_string(pc.part);
+    }
+  }
+  for (auto q : restore) invalidate({q, false});
+  while (!replay.empty()) {
+    const auto w = replay.back();
+    replay.pop_back();
+    if (auto batch = written.extract(w); !batch.empty())
+      for (const auto& product : batch.mapped()) invalidate(product);
+  }
+  return kept;
+}
+
+}  // namespace
+
 Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx) {
   if (outcomes.size() != prev.units.size())
     return {std::nullopt, "the retry is given " + std::to_string(outcomes.size()) + " units' outcomes for " +
                               std::to_string(prev.units.size()) + " units",
             std::nullopt};  // the caller's own wiring: untyped
+  // A judge's report outside its capacities is terminal: no retry can size it, so none is made.
+  for (const UnitOutcome& uo : outcomes)
+    for (const SegmentOutcome& o : uo)
+      if (o.verdict.stray) {
+        const Work* w = o.verdict.stray_work < prev.works.size() ? &prev.works[o.verdict.stray_work] : nullptr;
+        const std::uint32_t node = w ? w->node : Refusal::kUnknown;
+        return {std::nullopt,
+                "the verdict: node " + (w ? std::to_string(node) : std::string("?")) + ", implementation '" +
+                    (w ? w->implementation : std::string("?")) + "': its judge reported a demand at capacity index " +
+                    std::to_string(o.verdict.stray_capacity) + ", and its fragment declares " +
+                    std::to_string(w && w->fragment ? w->fragment->capacities.size() : 0) +
+                    " (Fragment::capacities): a demand no retry can size, so the frame fails here rather than repeat "
+                    "identical work",
+                Refusal{Refusal::Kind::Defect, node}};
+      }
   Carry carry;
   carry.demands = prev.demands;
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
@@ -3557,14 +4086,7 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       if (prepared) written[d.key] = stream_write(prev.works[u.slots[s].index], d.bytes);
       else written.erase(d.key);
     }
-    auto& kept = carry.units[id];
-    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
-      const gpu::SlotDecl& d = u.graph.slots[s];
-      const SlotSite& site = u.slots[s];
-      if (site.role != SlotSite::Role::Product || site.shadow || d.own != gpu::Ownership::FrameLocal || !d.kept) continue;
-      if (site.last_segment >= std::int32_t(*c)) continue;
-      kept[{site.index, site.component, site.part}] = d;
-    }
+    if (ctx.plan && prev.registry) carry.units[id] = retry_prefix(prev, u, *c, *ctx.plan);
   }
   // A retry is made against its instance's registry snapshot and warmed set, never newer ones a package brought since.
   InstanceContext same = ctx;
@@ -3624,6 +4146,25 @@ std::string Instance::print() const {
             if (u.parts[ui2].rows)
               o += "[" + std::to_string(u.parts[ui2].row0) + "," + std::to_string(u.parts[ui2].row1) + ")";
           }
+          // A chunk of a Cost with swept ranges: its status at its dimensions, and why (a clamp, or outside).
+          if (p < u.passes.size()) {
+            const PassSite& s = u.passes[p];
+            if (s.kind == PassSite::Kind::Work && s.estimated && s.work < works.size() &&
+                s.tmpl < works[s.work].cuts.size() && !works[s.work].cuts[s.tmpl].swept.empty())
+              o += std::string(" cost{") +
+                   (s.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional") + ", " +
+                   std::to_string(s.units) + " units" + (s.cost_note.empty() ? "" : ", " + s.cost_note) + "}";
+            // A chunk of a pass over dispatch_ns at its finest (PassCut::over): its single dispatch against the bound,
+            // and whether this chunk itself is over it (a remainder chunk may be within it).
+            if (s.kind == PassSite::Kind::Work && s.work < works.size() && s.tmpl < works[s.work].cuts.size() &&
+                works[s.work].cuts[s.tmpl].over) {
+              // In picoseconds, the figures the classification compares, so the shown comparison is the one made.
+              const std::uint64_t one = works[s.work].cuts[s.tmpl].single(s.units);
+              o += " over-bound pass{" + std::to_string(s.units) + " units, one dispatch " + std::to_string(one) +
+                   " ps " + (one > dispatch_bound_ps ? "> " : "<= ") + std::to_string(dispatch_bound_ps) +
+                   " ps: chunk " + (one > dispatch_bound_ps ? "over" : "within") + "}";
+            }
+          }
           o += "\n";
         }
       }
@@ -3632,7 +4173,8 @@ std::string Instance::print() const {
       o += "  run " + (r.run == RunSite::kAlone ? std::string("alone") : std::to_string(r.run)) + " stages";
       for (std::size_t k = 0; k < r.works.size(); ++k)
         o += " " + std::to_string(works[r.works[k]].node) + "(reach " + std::to_string(r.reaches[k]) + " lag " +
-             std::to_string(r.lags[k]) + ")";
+             std::to_string(r.lags[k]) +
+             (k < r.quanta.size() && r.quanta[k] != 1 ? " quantum " + std::to_string(r.quanta[k]) : std::string()) + ")";
       o += " bands " + std::to_string(r.bands) + " of " + std::to_string(r.band_rows) + " rows of " +
            std::to_string(r.height) + "\n";
     }
@@ -3640,6 +4182,12 @@ std::string Instance::print() const {
       o += "  judged segment " + std::to_string(j.segment) + " node " + std::to_string(works[j.work].node) + " point " +
            std::to_string(j.point) + "\n";
   }
+  // A cut on an axis of its own with an extent of 0 is no chunk, so no pass shows it: printed here.
+  for (std::size_t w = 0; w < works.size(); ++w)
+    for (std::size_t t = 0; t < works[w].cuts.size(); ++t)
+      if (works[w].cuts[t].axis == PassCut::Axis::Own && works[w].cuts[t].extent == 0)
+        o += "work " + std::to_string(w) + " node " + std::to_string(works[w].node) + " pass '" +
+             works[w].fragment->passes[t].name + "': 0 chunks\n";
   for (std::size_t q = 0; q < answers.size(); ++q)
     if (answers[q].asked || answers[q].carried)
       o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +
@@ -3649,6 +4197,7 @@ std::string Instance::print() const {
     for (std::uint32_t c : chains) o += " " + std::to_string(c);
     o += "\n";
   }
+  if (over_bound_chunks) o += "over-bound chunks " + std::to_string(over_bound_chunks) + "\n";
   for (const std::string& r : reports) o += "report " + r + "\n";
   return o;
 }

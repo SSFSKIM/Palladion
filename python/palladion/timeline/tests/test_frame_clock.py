@@ -71,17 +71,16 @@ def test_frozen_frame_beside_other_animations_has_no_effect_under_the_option(fro
 
 @pytest.mark.parametrize("frozen", [True, False])
 def test_frozen_frame_under_the_default_clock_is_refused_and_the_remedy_builds(frozen) -> None:
-    """B8: never accepted and ignored. The remedy as worded: the option set, the same timeline."""
+    """Never accept a historical wait option and ignore it on the native timeline."""
     def scene(**kw):
-        s = TL.Scene(fps=30, **kw)
-        s.timeline = TL.Sequential(P.FadeIn(P.Square()), TL.Wait(1, frozen_frame=frozen))
+        s = TL.Scene(fps=30)
+        s.timeline = TL.Sequential(P.FadeIn(P.Square()), TL.Wait(1, **kw))
         return s
 
     with pytest.raises(ValueError, match=r"^Wait\(frozen_frame=" + str(frozen) + r"\) at .*test_frame_clock\.py:\d+: "
-                       + re.escape("`Wait(frozen_frame=...)` takes effect only under Manim's frame clock; this scene "
-                                   "uses the default clock. Set `Scene(frame_clock=\"manim\")`.") + "$"):
-        scene().to_wire()
-    scene(frame_clock="manim").to_wire()
+                       + ".*drop frozen_frame"):
+        scene(frozen_frame=frozen).to_wire()
+    scene().to_wire()
 
 
 # -- B2's counts and B3's declaration pass -------------------------------------------------
@@ -1070,25 +1069,17 @@ def test_pause_is_written_as_a_frozen_wait_of_its_own_length(monkeypatch, d) -> 
     assert _lone_wait_frames(monkeypatch, TL.Wait(d, frozen_frame=True)) == int(d / (1 / 30))
 
 
-def test_the_three_rows_name_the_form_under_the_option() -> None:
-    """compat/table.py's rows for `wait_until`, `pause` and the `Wait` row's `stop_condition`
-    say what a translation writes under the option, one remedy each (the Wait row keeps the
-    default clock's `Hold()` beside it, one per clock); `wait_until` and `pause` raise with it."""
-    from palladion.compat.table import ROWS
+def test_historical_scenes_still_get_their_measured_wait_recipes() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
 
-    clock = "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), "
-    row = {(r.name, r.section): r.form for r in ROWS}
-    assert row["wait_until", "scenes"].endswith(
-        "For example: " + clock + "a `wait_until` that ran F frames is `Wait((F - 0.5) / fps, frozen_frame=False)`")
-    assert row["pause", "scenes"].endswith("For example: " + clock + "`pause(d)` is `Wait(d, frozen_frame=True)`")
-    assert row["Wait", "animations"].endswith(
-        "end an elastic `Hold()` at a cue; " + clock + "a wait with a `stop_condition` that ran F frames is "
-        "`Wait((F - 0.5) / fps, frozen_frame=False)`")
     s = TL.Scene(fps=30, frame_clock="manim")
-    for name, form in (("wait_until", "`Wait((F - 0.5) / fps, frozen_frame=False)`"),
-                       ("pause", "`Wait(d, frozen_frame=True)`")):
-        with pytest.raises(Exception, match=re.escape(form)):
-            getattr(s, name)(1)
+    measured = re.escape("`Wait((F - 0.5) / fps, frozen_frame=False)`")
+    with pytest.raises(DiagnosticError, match=measured):
+        s.wait_until(lambda: True)
+    with pytest.raises(DiagnosticError, match=measured):
+        s.wait(stop_condition=lambda: True)
+    with pytest.raises(DiagnosticError, match=re.escape("`Wait(d, frozen_frame=True)`")):
+        s.pause(1)
 
 
 # -- group timings in the release's float64 (review finding 1), and a Succession whose time
@@ -1291,8 +1282,10 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
 # Runs in docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/: gap_edges.out, writers_partition.out
 # ("wp"), builders_order.out, changespeed_short.out, f1_items_path.out.
 
-_COWRITE = re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
-                     "one frame.")
+_COWRITE = (re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
+                      "one frame.") + r"(?: (?:Manim shows|FadeIn copies).*?)?" +
+            re.escape(" To show both animations, put them in separate plays, one after the other in a root "
+                      "Sequential. This changes the frames."))
 
 
 def _cowrite(a: str, b: str, node: str, why: str = "", rel: str = "", other: str = "") -> str:
@@ -1969,14 +1962,10 @@ def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> 
         f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
-@pytest.mark.xfail(strict=True, reason="the remover restored at a Succession hand-off, on the default clock (issue #2, "
-                   "comment 7649985243; AD18's to fix): a remover member's end restore is placed at its own end, its "
-                   "removal at the Succession's clean-up, so the build draws it restored in between where the release "
-                   "keeps its end state. AD18's fix makes this pass: then take the mark off")
 def test_a_remover_at_a_succession_hand_off_keeps_its_end_state_on_the_default_clock(pld_ir) -> None:
     """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
     on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
-    frame 10; on the default clock this build draws it at 1 on frames 5-9 (section 10's known differences)."""
+    frame 10. On the default clock removal at frame 5 keeps it out of the picture throughout the wait."""
     want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
         r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
     assert len(want) == 11
@@ -2405,7 +2394,8 @@ def _exported_fixtures(a, b, line, arrow):
         "FadeTransformPieces": P.FadeTransformPieces(a, b), "TransformFromCopy": P.TransformFromCopy(b, a),
         "ClockwiseTransform": P.ClockwiseTransform(a, b), "CounterclockwiseTransform": P.CounterclockwiseTransform(a, b),
         "TransformMatchingShapes": P.TransformMatchingShapes(a, b),
-        "ReplacementTransform": P.ReplacementTransform(a, b),
+        "TransformMatchingTex": P.TransformMatchingTex(P.MathTex("x"), P.MathTex("y")),
+        "Transform": P.Transform(a, b), "ReplacementTransform": P.ReplacementTransform(a, b),
         "Wait": TL.Wait(1.0), "Hold": TL.Hold(),
         "SmoothedVectorizedHomotopy": P.SmoothedVectorizedHomotopy(lambda x, y, z, t: (x, y, z), a),
         "AnimationGroup": P.AnimationGroup(P.Rotate(a)),
@@ -2413,6 +2403,7 @@ def _exported_fixtures(a, b, line, arrow):
         "LaggedStartMap": P.LaggedStartMap(P.Rotate, P.VGroup(a)),
         "ChangeSpeed": P.ChangeSpeed(P.Rotate(a), speedinfo={0.5: 2.0}),
         "AnimationBuilder": a.animate.next_to(b, P.LEFT),
+        "Rechoose": P.Rechoose(P.avoid(P.Square(), b, candidates=[(-3, 0), (3, 0)], clearance=.1)),
         "AddUpdater": P.AddUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "RemoveUpdater": P.RemoveUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "ClearUpdaters": P.ClearUpdaters(a),
@@ -2442,6 +2433,7 @@ def _on_a_number(make):
 # reads (a source, a point, a path, a builder's argument) is no write.
 _A_ = ("a",)
 _RECEIVERS = {
+    "Rechoose": ("own",),  # moves only its label, not obstacle b
     **{n: _A_ for n in (
         "AnimationGroup", "ApplyComplexFunction", "ApplyMatrix", "ApplyPointwiseFunction",
         "ApplyPointwiseFunctionToCenter", "ApplyWave", "Blink", "ChangeSpeed", "ComplexHomotopy", "Create",
@@ -2454,6 +2446,8 @@ _RECEIVERS = {
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
+    "TransformMatchingTex": ("own",),  # its fixture has a separate equation subject
+    "Transform": ("a",),  # reads b; its private result paths do not exist at the footprint pass
     "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
     "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
     "CounterclockwiseTransform": ("a", "b", "own"),
@@ -2485,7 +2479,11 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
     footprints (`_footprint`), read as the pass reads them, touch exactly the
     declared objects' families (and nodes of its own only where `own` is declared for writes). A
     new class fails until it is declared, whatever objects it takes, directly or in a group."""
+    from contextlib import ExitStack
+
     from palladion.animation.updaters import UpdaterRefused
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
     from palladion.timeline.compile import Compiler
 
     def leaves(x):
@@ -2508,10 +2506,14 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
         a, b, line, arrow = objects()
         x = _exported_fixtures(a, b, line, arrow)[name]
         W: dict = {}
-        with pytest.MonkeyPatch.context() as mp:
+        with pytest.MonkeyPatch.context() as mp, ExitStack() as stack:
+            if name == "TransformMatchingTex":
+                stack.enter_context(using_measure_provider(FakeStructures()))
             mp.setattr(Compiler, "_footprint", staticmethod(lambda leaf: W.update(fp(leaf)) or fp(leaf)))
             s = TL.Scene(fps=10, frame_clock="manim")
             s.add(a, b, line, arrow)
+            if isinstance(x, P.Rechoose):
+                s.add(x.mobject)  # layout never changes scene membership
             s.timeline = TL.Sequential(x)
             try:
                 s.to_wire()
@@ -3058,6 +3060,13 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
+    # A member now leaves at its own hand-off, not the outer end.
+    # Circumscribe is itself a Succession. The effect of the changed
+    # removal is checked against the drawn frames in the hand-off test.
+    base.update({
+        "a Succession with a remover before its last member": "0f1218a7d0907bff004efc0f2388fd6bbf7f7ef862822cb9876ae5790ca758ea",
+        "Circumscribe in an AnimationGroup": "c4f94c15f426ca93a47dd1b271aebc160b4ad8284d1b3af3582beb1eb0580cc2",
+    })
     assert here == base
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
         s.to_wire()  # builds on the default clock, on the default arm

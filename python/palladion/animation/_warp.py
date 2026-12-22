@@ -38,6 +38,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
 
 Z = X.param(3)
 
@@ -273,17 +274,91 @@ def member_smooths(member, what: str) -> bool:
     return bool(getattr(member, "make_smooth_after_applying_functions", False))
 
 
-def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
+class WarpRefused(DiagnosticError, NotImplementedError):
+    """A warp's subject whose handles Manim moves otherwise than the warp would
+    (MANIM_FORM_UNSUPPORTED)."""
+
+
+def receiver_smooths(receiver, what: str, *, affine: bool = False, site=None) -> bool:
     """Whether Manim's `receiver.apply_function` smooths the handles of `receiver`'s whole
     family after the map; refuses a receiver whose handles the engine would not carry as
-    Manim does (the module's docstring)."""
+    Manim does (the module's docstring), at `site` (the animation's line) where given."""
     if not hasattr(receiver, "make_smooth_after_applying_functions"):
         if affine:
             return False
-        raise NotImplementedError(f"{what}: {receiver!r} is not a VMobject, so Manim's apply_function maps its "
-                                  "members' handles as points, where the warp carries each with its anchor (the two "
-                                  "agree for an affine map only): give the members in a VGroup")
+        file, line = site if site is not None and site[1] > 0 else X.call_site()
+        raise WarpRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{what}: {receiver!r} is not a VMobject, so Manim's apply_function maps its members' handles as points, "
+            "where the warp carries each with its anchor (the two agree for an affine map only): give the members in "
+            "a VGroup, `VGroup(*mob.submobjects)` for the group `mob`", file, line)
     return member_smooths(receiver, what)
+
+
+def smoothing_keeps(members) -> bool:
+    """Whether Manim's `make_smooth` leaves every one of `members` (a receiver's family with
+    points) as it is: each a path whose control points Python holds as numbers and whose
+    handles are already the smooth ones of its anchors (a straight line's, at thirds; a
+    plane's grid lines). Smoothing commutes with an affine map (the handles are affine
+    combinations of the anchors), so under one Manim's smoothed target is the mapped
+    subject itself, and the warp that carries each handle is Manim's. A member whose points
+    are expressions, or that the build draws (a typeset glyph), is not known to: False."""
+    from palladion.mobject.vmobject import VMobject
+
+    for m in members:
+        if not getattr(m, "_PATH", False):
+            return False
+        pts = np.asarray(m.points)
+        if pts.dtype == object or len(pts) == 0:
+            return False
+        probe = VMobject()
+        probe._set_points(np.array(pts, dtype=float))
+        probe.make_smooth()
+        scale = max(1.0, float(np.max(np.abs(pts))))
+        if np.asarray(probe.points).shape != pts.shape or not np.allclose(probe.points, pts, rtol=0,
+                                                                            atol=1e-9 * scale):
+            return False
+    return True
+
+
+def affine_map(roots) -> bool:
+    """Whether the traced map `roots` (expressions of the point's parameters 0, 1 and 3) is
+    affine in the point: each a sum of the coordinates times values that do not read them,
+    plus such a value, by its form (a product of two coordinates, a division by one or a
+    function of one is not)."""
+    inf = float("inf")
+    memo: dict[int, float] = {}
+    Op = X.Op
+    leaf = {Op.Const, Op.Time, Op.RuntimeInput, Op.Read, Op.LoopIndex, Op.LoopState}
+
+    def degree(e) -> float:
+        if not isinstance(e, X.Expr):
+            return 0
+        got = memo.get(id(e))
+        if got is not None:
+            return got
+        if e.op == Op.Param:
+            d = 1 if e.index in (0, 1, 3) else 0
+        elif e.op in leaf:
+            d = 0
+        else:
+            args = [degree(a) for a in e.args]
+            if e.op in (Op.Add, Op.Sub):
+                d = max(args)
+            elif e.op == Op.Neg:
+                d = args[0]
+            elif e.op == Op.Mul:
+                d = sum(args)
+            elif e.op == Op.Div:
+                d = args[0] if args[1] == 0 else inf
+            elif e.op == Op.Select:
+                d = max(args[1], args[2]) if args[0] == 0 else inf
+            else:
+                d = 0 if all(a == 0 for a in args) else inf
+        memo[id(e)] = d
+        return d
+
+    return all(degree(r) <= 1 for r in roots)
 
 
 # The registry's code for a subject whose points are not there to use (`warped`).
@@ -361,6 +436,7 @@ def warped(animation, members: list) -> list:
     raise DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *animation.site)
 
 
-__all__ = ["NO_GEOMETRY", "Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths",
+__all__ = ["NO_GEOMETRY", "WarpRefused", "Z", "affine_map", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads",
+           "member_smooths", "smoothing_keeps",
            "neutral", "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "shapes_form",
            "turns_in_plane", "warped", "zero"]

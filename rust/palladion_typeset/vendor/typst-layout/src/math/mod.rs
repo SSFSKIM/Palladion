@@ -18,7 +18,7 @@ use typst_library::engine::Engine;
 use typst_library::foundations::{NativeElement, Packed, Resolve, Style, StyleChain};
 use typst_library::introspection::{Counter, Locator};
 use typst_library::layout::{
-    Abs, AlignElem, Axes, BlockElem, Em, FixedAlignment, Fragment, Frame, InlineItem,
+    Abs, AlignElem, Axes, BlockElem, Em, FixedAlignment, Fragment, Frame, FrameItem, InlineItem,
     OuterHAlignment, Point, Region, Regions, Size, SpecificAlignment, VAlignment,
 };
 use typst_library::math::ir::{
@@ -33,6 +33,7 @@ use typst_library::text::{
 };
 use typst_syntax::Span;
 use typst_utils::{LazyHash, Numeric};
+use unicode_math_class::MathClass;
 
 use self::accent::layout_accent;
 use self::cancel::layout_cancel;
@@ -443,7 +444,11 @@ impl<'v, 'e> MathContext<'v, 'e> {
         let outer_styles = item.styles().unwrap_or(styles);
         let outer_font = outer_styles.get_ref(TextElem::font);
 
-        for item in item.as_slice() {
+        let items = item.as_slice();
+        // Palladion: the fragments each item lays out, for rule 14 (`make_ord`)
+        let mut spans = Vec::with_capacity(items.len());
+        for item in items {
+            let start = self.fragments.len();
             let styles = item.styles().unwrap_or(outer_styles);
 
             // Whilst this check isn't exact, it more or less suffices as a
@@ -457,9 +462,110 @@ impl<'v, 'e> MathContext<'v, 'e> {
             } else {
                 layout_realized(item, self, styles)?;
             }
+            spans.push((start, self.fragments.len()));
         }
 
+        if let Some(hook) = crate::TEX_LIG_KERN.get() {
+            make_ord(&mut self.fragments, items, &spans, *hook);
+        }
         Ok(())
+    }
+}
+
+/// Palladion: TeX's `make_ord` (The TeXbook, Appendix G, rule 14; tex.web §752–§755). An
+/// ordinary character without scripts that is followed by a character of the same font
+/// (any class from ordinary to punctuation, with or without scripts of its own) is a
+/// character of a word in that font: in a text font it loses its italic correction (§755,
+/// Typst had added it to its advance), and the font's lig/kern program puts its kern
+/// between the two. A braced group is a box of
+/// its own, as TeX's sub-list is (a group item lays out as one fragment), and anything
+/// between two items (explicit spacing) separates them; a tag does not. The hook decides
+/// whether the two glyphs are characters of one TFM font. Ligatures are not formed.
+fn make_ord(
+    fragments: &mut MathRun,
+    items: &[MathItem],
+    spans: &[(usize, usize)],
+    hook: crate::TexLigKern,
+) {
+    // the fragment index of an item's glyph, when the item is a character: a glyph item
+    // that laid out one glyph fragment of one glyph, besides its class spacing
+    let glyph_of = |k: usize, fragments: &MathRun| -> Option<usize> {
+        // (a large operator is TeX's op noad, whose nucleus `\operatorname` and `\mathop`
+        // make a box; no op character shares a font with an ordinary one)
+        let MathItem::Component(comp) = &items[k] else { return None };
+        if !matches!(comp.kind, MathKind::Glyph(_)) || comp.props.class() == MathClass::Large {
+            return None;
+        }
+        let (a, b) = spans[k];
+        let mut found = None;
+        for (i, frag) in fragments.iter().enumerate().take(b).skip(a) {
+            match frag {
+                MathFragment::Glyph(g) if found.is_none() && g.single_glyph().is_some() => found = Some(i),
+                MathFragment::Space(_) => {}
+                _ => return None,
+            }
+        }
+        found
+    };
+    // the font and glyph of the character an item starts with, when its nucleus is a
+    // character: a character, a number (its first digit), or either with scripts (TeX's
+    // rule looks through the right one's scripts), whose frame holds the nucleus first
+    // (`layout_attachments`)
+    let next_char = |k: usize, fragments: &MathRun| -> Option<(FontInstance, u16)> {
+        if let Some(i) = glyph_of(k, fragments) {
+            let MathFragment::Glyph(g) = &fragments[i] else { return None };
+            return g.single_glyph().map(|(f, id, _)| (f.clone(), id));
+        }
+        let MathItem::Component(comp) = &items[k] else { return None };
+        let nucleus = match &comp.kind {
+            MathKind::Number(_) => comp,
+            MathKind::Scripts(scripts) => match &scripts.base {
+                MathItem::Component(base) => base,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if !matches!(nucleus.kind, MathKind::Glyph(_) | MathKind::Number(_)) {
+            return None;
+        }
+        let (a, b) = spans[k];
+        let mut frames = fragments[a..b].iter().filter(|f| !matches!(f, MathFragment::Space(_)));
+        let (Some(MathFragment::Frame(frame)), None) = (frames.next(), frames.next()) else { return None };
+        let mut frame = frame.frame();
+        loop {
+            match frame.items().next().map(|(_, item)| item) {
+                Some(FrameItem::Group(group)) => frame = &group.frame,
+                // a number is one run of digits: its first is the character
+                Some(FrameItem::Text(text)) if !text.glyphs.is_empty() => {
+                    return Some((text.font.clone(), text.glyphs[0].id));
+                }
+                _ => return None,
+            }
+        }
+    };
+    let mut kerns = Vec::new();
+    for k in 0..items.len() {
+        let MathItem::Component(comp) = &items[k] else { continue };
+        if !matches!(comp.props.class(), MathClass::Normal | MathClass::Alphabetic) {
+            continue;
+        }
+        let Some(q) = glyph_of(k, fragments) else { continue };
+        let Some(j) = (k + 1..items.len()).find(|&j| !matches!(items[j], MathItem::Tag(_))) else { continue };
+        let MathFragment::Glyph(left) = &fragments[q] else { continue };
+        let Some((lf, lg, size)) = left.single_glyph() else { continue };
+        let Some((rf, rg)) = next_char(j, fragments) else { continue };
+        let Some(pair) = hook(lf, lg, &rf, rg) else { continue };
+        if pair.drop_italic
+            && let MathFragment::Glyph(g) = &mut fragments[q]
+        {
+            g.drop_italics_correction();
+        }
+        if pair.kern != 0.0 {
+            kerns.push((q + 1, Em::new(pair.kern).at(size)));
+        }
+    }
+    for (at, kern) in kerns.into_iter().rev() {
+        fragments.insert(at, MathFragment::Space(kern));
     }
 }
 

@@ -1,4 +1,5 @@
 #include "harness.h"
+#include "palladion/graph/check/keep_awake.h"
 
 #include <algorithm>
 #include <chrono>
@@ -246,13 +247,34 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
   ctx.time_each_dispatch = run.time_each_dispatch;
   ctx.lifetime_fill = ex.lifetime_fill;
+  ctx.time_each_pass = run.time_each_pass;
+  ctx.empty_bracket = run.empty_bracket || run.awake;
+  ctx.handover_bracket = run.awake != nullptr;
+  ctx.bracket_only = run.bracket_only;
+  ctx.count_dispatches = run.count_dispatches;
+  // The counts land per unit and pass; the vectors are sized once the instance is made, before anything is recorded.
+  std::vector<std::vector<std::uint32_t>>* counts = run.recorded.get();
+  if (counts) {
+    counts->clear();
+    ctx.recorded_dispatches = [counts](std::uint32_t u, std::uint32_t p, std::uint64_t n) {
+      if (u < counts->size() && p < (*counts)[u].size()) (*counts)[u][p] = std::uint32_t(n);
+    };
+  }
   Instantiated inst = instantiate(ctx);
+  if (counts && inst.instance) {
+    counts->resize(inst.instance->units.size());
+    for (std::size_t u = 0; u < counts->size(); ++u) (*counts)[u].assign(inst.instance->units[u].passes.size(), 0);
+  }
   if (!inst.instance) {
     out.refusal = inst.refusal;
     if (inst.refusal && inst.refusal->node < plan.nodes.size()) out.refused_kind = plan.nodes[inst.refusal->node].shape.kind;
     return fail("not instantiated: " + inst.error);
   }
   const Instance& I = *inst.instance;
+  if (run.inspect_only) {
+    run.inspect_only(I);
+    return out;
+  }
   for (std::uint32_t c : I.chains) out.chains.push_back(plan.chains[c].id);
   for (const Work& w : I.works)
     for (const PassCut& c : w.cuts) out.time_cuts += c.axis != PassCut::Axis::None && c.most < c.extent;
@@ -390,6 +412,8 @@ Outcome execute(const Exec& ex, const Run& run) {
     } settled{[&] {
       if (!finished) finish({});
     }};
+    if (run.awake && u.graph.segments.size() != 1)
+      return fail(finish("keep-awake requires one measured submission per unit"));
     if (!prepare(I, ui, *frame, ctx, &e)) return fail(finish(e));
     rec = dev.record(frame, u.graph, u.bindings, u.labels);
     if (rec->state() != gpu::RecordingState::Recording) return fail(finish("refused: " + rec->refusal()));
@@ -450,17 +474,17 @@ Outcome execute(const Exec& ex, const Run& run) {
       for (const std::string& x : errs)
         if (!x.empty()) return fail(finish(x));
       const gpu::SegmentRef ref{rec, s};
-      const gpu::Serial serial = dev.submit({&ref, 1});
+      const gpu::Serial serial = run.awake ? run.awake->execute({&ref, 1}, e) : dev.submit({&ref, 1});
+      if (!serial && run.awake) return fail(finish(e));
       if (!serial) return fail(finish("segment " + std::to_string(s) + " was not submitted: " + rec->refusal()));
       last = serial;
       serials.push_back(serial);
     }
     std::string waited;
-    if (ex.settle) {
-      ex.settle();
-    } else {
+    if (!run.awake) {
       try {
-        dev.wait(last);
+        if (ex.settle) ex.settle();
+        else dev.wait(last);
       } catch (const gpu::SubmissionFailed& f) {
         waited = std::string("submission ") + gpu::outcomeName(f.outcome) + ": " + f.what();
       }

@@ -1,32 +1,63 @@
 {
- "gen0079": {
-  "causes": [
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 2
- },
  "gen0271": {
   "refused": "ModelStopped"
  },
- "own0120": {
-  "causes": [
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 0
+ "gen0410": {
+  "refused": "OrderRefused"
+ },
+ "gen0478": {
+  "refused": "OrderRefused"
+ },
+ "own0032": {
+  "refused": "OrderRefused"
+ },
+ "own0037": {
+  "rejected": true
+ },
+ "own0108": {
+  "rejected": true
  },
  "own0164": {
   "refused": "ModelStopped"
  },
+ "own0199": {
+  "rejected": true
+ },
  "own0257": {
   "refused": "ModelStopped"
+ },
+ "own0348": {
+  "refused": "OrderRefused"
+ },
+ "own0429": {
+  "rejected": true
+ },
+ "own0455": {
+  "rejected": true
  },
  "own0503": {
   "refused": "ModelStopped"
  },
+ "own0520": {
+  "refused": "OrderRefused"
+ },
+ "own0544": {
+  "refused": "OrderRefused"
+ },
  "own0581": {
   "refused": "ModelStopped"
+ },
+ "own0602": {
+  "refused": "OrderRefused"
+ },
+ "own0705": {
+  "refused": "ModelStopped"
+ },
+ "own0762": {
+  "refused": "OrderRefused"
+ },
+ "own0812": {
+  "refused": "OrderRefused"
  },
  "own0833": {
   "refused": "OrderRefused"
@@ -34,12 +65,10 @@
  "own0843": {
   "refused": "OrderRefused"
  },
- "own0890": {
-  "causes": [
-   "Manim draws: another entry",
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 3
+ "own0855": {
+  "rejected": true
+ },
+ "own0857": {
+  "refused": "OrderRefused"
  }
 }

@@ -299,7 +299,7 @@ class TransformMatchingShapes(ManimAnimation):
         member = {k: v for k, v in kwargs.items() if k in _MEMBER_KEYWORDS}
         run_time = member.get("run_time", 1.0)
         super().__init__(mobject, run_time=run_time, rate_func=linear, lag_ratio=0.0, key=key,
-                         name=kwargs.get("name"), suspend_mobject_updating=kwargs.get("suspend_mobject_updating", True))
+                         name=kwargs.get("name"), suspend_mobject_updating=kwargs.get("suspend_mobject_updating"))
         self.target_mobject = target_mobject
         self.transform_mismatches, self.fade_transform_mismatches = transform_mismatches, fade_transform_mismatches
         self.key_map = dict(key_map or {})
@@ -577,6 +577,11 @@ class TransformMatchingShapes(ManimAnimation):
                 a._check_as(compiler, self)
             elif getattr(a, "_target_copy", False):  # so is the copy of what is left of the target
                 check_copied(compiler, self, a._originals)
+
+    def _check_placed(self, compiler) -> None:
+        morphed, _ = self._ready()
+        if morphed:
+            self._morph._placed_as(compiler, self)
 
 
 def _unread(h) -> str:

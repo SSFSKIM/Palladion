@@ -56,8 +56,8 @@ enum PropertyId : ushort {
   Value = 23,         // 2: a Tracker's value (C3 AD6); the second component is a complex value's imaginary part
   StrokeScale = 24,   // 1: multiplies the stroke width of the node and its subtree, inherited as Opacity is
                       //    (the camera content's zoom, C3 AD4)
-  TrimStart = 25,     // 1: the start of a path's visible range (C3 AD8): a Path2D's, measured by its
-                      // trim_mode, or a Glyph's outline, by proportion of curves. A package stating it
+  TrimStart = 25,     // 1: the start of the visible range of a Path2D or a Glyph's chosen outline,
+                      // measured by that node's trim_mode (C3 AD8). A package stating it
                       // on any other node kind is refused at validation (on a Text or an Equation, trim
                       // its glyphs).
   TrimEnd = 26,       // 1: the end of that range
@@ -67,10 +67,14 @@ enum PropertyId : ushort {
   Choice = 30,        // 1: which item a Glyph draws (C3 AD9): a value that is finite and equal to an
                       // integer k with 0 <= k <= the number of its alternates selects choice k; any
                       // other value, NaN included, is the empty choice: the node draws nothing and has
-                      // no geometry. Base 0. Refused at validation on any other node kind, and when its
-                      // binding time is Time on a Glyph whose Geometry track has a Warp clip (the
-                      // clip's geometry holds after it); a constant that is not such an integer is
-                      // refused at build.
+                      // no geometry. Base 0. -1 selects no item (empty), constant or animated.
+                      // On a Path2D whose source is a PathChoice (a redraw slot,
+                      // C3's redraw floor), choice 0 is the empty choice (a slot has no item of its
+                      // own) and k selects alternates[k - 1]; PathChoice states what is refused there.
+                      // Refused at validation on every other node kind, and when its binding time is
+                      // Time on a Glyph whose Geometry track has a Warp clip (the clip's geometry
+                      // holds after it); a constant Glyph choice other than -1 or an item index
+                      // is refused at build.
   PaintRank = 31,     // 1: 2D paint order among siblings of equal ZIndex (NaN as 0, as ZIndex reads
                       // it); ties keep node order. Base 0. Only the SDK's presence pass writes it
                       // (Manim's place in the scene list); it is not an authoring name.
@@ -143,6 +147,14 @@ table ParametricCurve {
   z:uint = 4294967295 (id: 2);
   t_min:double (id: 3);
   t_max:double (id: 4);
+  /// Optional open gaps (left, right) in Param 0, before the plot's scaling.
+  /// Absent or empty: no declared gaps. Otherwise an even number of finite
+  /// endpoints, strictly increasing and strictly inside the domain, even for
+  /// t_min > t_max. Both endpoints of each gap belong to the drawing: one
+  /// run ends there and the next starts at the other end, in traversal order.
+  /// The SDK applies any margin (t - dt, t + dt) before writing the pair.
+  /// Automatic breaks and chord certification apply within each retained run.
+  cuts:[double] (id: 5);
 }
 
 /// A function the builder could not trace, sampled in Python at build time
@@ -314,9 +326,39 @@ table StepTrail {
   keep:uint (id: 1);
 }
 
+/// An entry of a redraw slot's pool (C3, the redraw floor): PathData `data` placed by
+/// `place` into the node's local units. Fill, stroke width, joins and caps apply after the
+/// placement, in those units, as on any Path2D: `place` moves points and nothing else.
+struct PathAlt {
+  data:ResourceRef;
+  place:Affine2d;
+}
+
+/// A redraw slot's geometry (C3, the redraw floor). The node's Choice property selects
+/// alternates[k - 1] at an instant where it is k, 1 <= k <= the number of alternates; at
+/// 0 (the base) the node has the empty choice: it draws nothing, has no geometry and adds
+/// nothing to a box. The chosen alternate's points are `place` applied per point as
+/// Affine2d states; an alternate whose `place` is bit-identical to the identity
+/// [1 +0 +0 1 +0 +0] has its PathData's points as they are (the formula would turn a -0.0
+/// into +0.0); the node draws them, and a box read counts them, as any Path2D's points
+/// (through the node's transform as the box channels define it). A subtree of only empty
+/// choices has Manim's empty box.
+/// Refused at load (PACKAGE_INVALID): an alternate whose PathData has no points; a
+/// non-finite value in an alternate's points or in its `place`; on the Path2D, a `dash`,
+/// a non-default `trim_mode`, or a TrimStart, TrimEnd, DashOffset or Geometry track (a
+/// path operation or a warp on a slot); a Morph whose source or target is such a node;
+/// on such a node's Choice property, a base value that is not a Constant integer k with
+/// 0 <= k <= the number of alternates (an expression is refused, even one that folds), a
+/// clip that is not a StepClip, or a StepClip
+/// sample (a BakedTrackData value) that is not such an integer (a held fraction or NaN
+/// would mean "empty" for a whole frame unnoticed; 0 is the empty choice written as such).
+table PathChoice {
+  alternates:[PathAlt] (id: 0);
+}
+
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
-union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail }
+union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice }
 
 /// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
 /// TrimStart <= 0 and TrimEnd >= 1, and not at all where either is NaN.
@@ -420,11 +462,30 @@ table Text {
 
 enum TexEngine : ubyte { Typst = 0, Tex = 1 }
 
+/// How an Equation's source is set (C1 K3 2b).
+///   - Math: a LaTeX math body in display style, as Manim's MathTex (the typesetting
+///     library's PLD_TS_MATH); `environment` and `markers` are empty.
+///   - TexParagraph: a Manim Tex's string set as LaTeX sets it, a paragraph of text mode
+///     with $...$ mathematics in text style, in `environment` (PLD_TS_TEX).
+enum EquationMode : ubyte { Math = 0, TexParagraph = 1 }
+
 /// A LaTeX-syntax equation, typeset at build (`engine` Tex is root I1's opt-in path).
+/// Its request is all of (mode, source, environment, markers): the build and every
+/// measure of it read the same four fields, so it is never measured as one thing and
+/// built as another.
 table Equation {
   source:string (id: 0);
   style:TextStyle (id: 1);
   engine:TexEngine (id: 2);
+  mode:EquationMode (id: 3);
+  /// TexParagraph: the environment as Manim writes it ("center", "" for
+  /// tex_environment=None, "minipage}{14.5cm", "flushleft", "flushright").
+  environment:string (id: 4);
+  /// TexParagraph: the sorted byte offsets in `source` of Manim's group markers (each
+  /// part's and each isolated substring's boundary), as the SDK resolved them once. An
+  /// input of the result: Tex("fi") and Tex("f", "i") share a source and set different
+  /// glyphs.
+  markers:[uint] (id: 5);
 }
 
 enum FlexDirection : ubyte { Row = 0, Column = 1 }
@@ -578,6 +639,9 @@ table Glyph {
   ordinal:uint (id: 2);
   item:uint = 4294967295 (id: 3);
   alternates:[GlyphAlt] (id: 4);
+  /// Proportion counts curves of the chosen outline. ArcLength measures distance
+  /// along that outline in its own coordinates, as for a PathResource (see TrimMode).
+  trim_mode:TrimMode (id: 5);
 }
 
 /// A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
@@ -832,6 +896,16 @@ struct ExternalRead {
   state:ReadState;
 }
 
+/// How a StepClip's samples are read inside a frame (the redraw floor's item 11). Mix
+/// reads them as StepClip states. Hold reads every property the clip writes as the
+/// registry reads a discrete one: v[i], copied, at every instant of frame i (piecewise
+/// constant, changing only at frame starts), so one pose per frame at any shutter step
+/// count. Values are only appended; one the loader does not know is refused at load.
+/// Nothing in the package marks the reserved blend: a render preset may later read a Hold
+/// clip on a PathChoice's Choice track as a mix of consecutive alternates whose PathData
+/// verbs are byte-equal (congruent).
+enum SampleMode : ubyte { Mix = 0, Hold = 1 }
+
 /// The property follows a recurrence that the build iterates once per frame (C3 AD13)
 /// and bakes: sample 0, at the clip's solved start, is the property's current value on
 /// the absolute layer, as a ProgressClip's Params 1..n; sample j, at frame start + j, is
@@ -852,8 +926,9 @@ struct ExternalRead {
 /// frame). The clip's kind decides the interpolation, and a step clip's bake carries no
 /// derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
 /// start) / frame) in integer Flicks, v[i], copied, for a property the property
-/// registry marks discrete (today Visible and Choice) and for any property when t is a
-/// frame's start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
+/// registry marks discrete (today Visible and Choice), for every property the clip writes
+/// when its sample_mode is Hold (SampleMode), and for any property when t is a frame's
+/// start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
 /// as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
 /// property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
 /// baked: no runtime input may reach it.
@@ -871,6 +946,7 @@ table StepClip {
   order:uint (id: 1);
   source:StepSource (id: 2);
   reads:[ExternalRead] (id: 3);
+  sample_mode:SampleMode (id: 4);
 }
 
 union ClipContent { Tween, ExprClip, Spring, ProgressClip, WarpClip, StepClip }

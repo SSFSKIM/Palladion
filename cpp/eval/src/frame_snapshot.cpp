@@ -317,9 +317,12 @@ class FrameObjects {
 
 class Realizer {
  public:
-  /// `reference`: the overlay's steps compared by canonical encoding (set_static_path).
-  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference)
-      : e_(e), reference_(reference), times_(times) {
+  /// `reference`: the overlay's steps compared by canonical encoding (set_static_path), each
+  /// step's scene evaluated whole into a FrameSteps of the Realizer's own. Otherwise the steps
+  /// are evaluated into `steps`, a FrameSteps no other caller holds (Impl::take_steps), which
+  /// outlives the Realizer.
+  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference, FrameSteps& steps)
+      : e_(e), reference_(reference), times_(times), steps_(reference ? own_ : steps) {
     if (reference)
       for (std::int64_t t : times) steps_.scenes.push_back(e.evaluate(t));
     else
@@ -937,10 +940,12 @@ class Realizer {
   const SceneEvaluator::Impl& e_;
   const bool reference_;
   const std::span<const std::int64_t> times_;
-  // The frame's steps (FrameSteps: a later step owns only the nodes it ran again). Mutable for
-  // relative()'s products (EvaluatedScene::in_frame), which draws() keeps in the step's own
-  // scene: one Realizer per realize() call, on one thread, as cuts_.
-  mutable FrameSteps steps_;
+  FrameSteps own_;  // the reference path's steps
+  // The frame's steps (FrameSteps: a later step owns only the nodes it ran again): own_, or
+  // the caller's. Written through in const members for relative()'s products
+  // (EvaluatedScene::in_frame), which draws() keeps in the step's own scene: one Realizer per
+  // realize() call, on one thread, as cuts_.
+  FrameSteps& steps_;
   mutable std::vector<Refused> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
@@ -984,8 +989,47 @@ struct Realized {
   std::uint64_t switched = 0;                       // Realizer::switched_count
 };
 
+/// Impl::take_steps' FrameSteps, given back (Impl::give_steps) on any path out.
+class StepsLease {
+ public:
+  explicit StepsLease(const SceneEvaluator::Impl& e) : e_(e), steps_(e.take_steps()) {}
+  StepsLease(const StepsLease&) = delete;
+  StepsLease& operator=(const StepsLease&) = delete;
+  ~StepsLease() { e_.give_steps(std::move(steps_)); }
+  FrameSteps& operator*() const { return *steps_; }
+
+ private:
+  const SceneEvaluator::Impl& e_;
+  std::unique_ptr<FrameSteps> steps_;
+};
+
+/// Impl::take_builder's builder, given back cleared (Impl::give_builder) once its frame is packed
+/// and copied out (done). One a throw leaves mid-pack is dropped, not given back: a growth that
+/// fails to allocate leaves the builder's size ahead of its buffer, which Clear would keep.
+class BuilderLease {
+ public:
+  BuilderLease(const SceneEvaluator::Impl& e, std::size_t size) : e_(e), fbb_(e.take_builder(size)) {}
+  BuilderLease(const BuilderLease&) = delete;
+  BuilderLease& operator=(const BuilderLease&) = delete;
+  ~BuilderLease() {
+    if (done_) e_.give_builder(std::move(fbb_));
+  }
+  flatbuffers::FlatBufferBuilder& operator*() const { return *fbb_; }
+  void done() { done_ = true; }
+
+ private:
+  const SceneEvaluator::Impl& e_;
+  std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb_;
+  bool done_ = false;
+};
+
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
-  const Realizer realizer(e, times, reference);
+  // Declared before the Realizer, which reads it, so that it outlives it. The reference path
+  // takes none: its steps are evaluated whole, as they always were, into the Realizer's own.
+  std::optional<StepsLease> lease;
+  FrameSteps none;
+  if (!reference) lease.emplace(e);
+  const Realizer realizer(e, times, reference, lease ? **lease : none);
   FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
   realizer.run(frame);
   const S::FrameSnapshotT* const snapshot = &frame.tree();
@@ -994,14 +1038,16 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   out.rebase = realizer.rebase_counts();
   out.switched = realizer.switched_count();
   if (!out.unresolved.empty()) return out;
-  // Sized for the overlay's draws, which are most of a large frame, so that the builder seldom
-  // grows (each growth copies what it holds); its size does not change a byte it writes.
+  // A new builder is sized for the overlay's draws, which are most of a large frame, so that it
+  // seldom grows (each growth copies what it holds); a kept one has its largest frame's size
+  // (Impl::builder_scratch). Neither size, nor what the builder held, changes a byte it writes.
   std::size_t size = 4096;
   for (const auto& step : snapshot->overlay->steps) size += kPackedDrawBytes * step->draws.size();
-  flatbuffers::FlatBufferBuilder fbb(size);
-  fbb.ForceDefaults(true);
+  BuilderLease builder(e, size);
+  flatbuffers::FlatBufferBuilder& fbb = *builder;
   fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot));
   out.bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  builder.done();
   return out;
 }
 

@@ -22,7 +22,7 @@ from palladion.mobject.handle import Mobject
 from palladion.timeline import compile as C
 from palladion.timeline import listpresence as LP
 from palladion.timeline import scenelist as SL
-from palladion.timeline import owners, solve
+from palladion.timeline import solve
 
 from .test_animate import square
 from .test_listpresence import _stop_of
@@ -674,7 +674,8 @@ def _suspension_example():
     a, b = _two_followed()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    long, short = AnimationGroup(TL.Wait(2), group=a), AnimationGroup(TL.Wait(1), group=a)
+    long = AnimationGroup(TL.Wait(2), group=a, suspend_mobject_updating=True)
+    short = AnimationGroup(TL.Wait(1), group=a, suspend_mobject_updating=True)
     par = TL.Parallel(long, TL.Sequential(TL.Wait(0.5), short))
     return s, a, b, par, long, short
 
@@ -850,17 +851,17 @@ def test_a_package_error_that_is_not_the_timings_stays_the_builds(needs_solver) 
 
 def test_a_final_timing_table_the_solve_refuses_is_refused_at_the_end_check(monkeypatch, needs_solver) -> None:
     """The mirror: a requirement written after step 3 that the solve cannot meet (a hook on
-    the model's verdicts constrains the root to end before it starts) is refused by the end
+    the presence writer constrains the root to end before it starts) is refused by the end
     check, as the solve's own refusal, with the route "refused"."""
-    real = LP.verdicts
+    real = C.Compiler.presence
 
-    def conflicting(compiler, watch=None):
-        out = real(compiler, watch)
+    def conflicting(compiler):
+        out = real(compiler)
         root = compiler.core.timeline
         compiler.core.constrain(root.end, root.start, lo=1, label="conflict", site=("conflict", 1))
         return out
 
-    monkeypatch.setattr(LP, "verdicts", conflicting)
+    monkeypatch.setattr(C.Compiler, "presence", conflicting)
     with pytest.raises(solve.SolveRefused) as e:
         _ordering_scene().to_wire()
     assert e.value.code == "TIMING_CONFLICT"
@@ -1033,18 +1034,13 @@ def _b5_scene(into_e: bool):
     return s, E, write
 
 
-def test_b5_where_the_solved_order_writes_into_the_written_owner_the_scene_is_refused(monkeypatch,
-                                                                                      needs_solver) -> None:
-    """Two parallel edits that decide where a later replacement writes, ahead of a defaulted
-    `Write` of the owner: the solve orders them so the replacement writes into `E`, and the
-    `Write(E)` is refused (AD14's refusal of an owner Manim wrote into), so the scene never
-    builds with a count an order decided. (B5's structural rule, where a count reads the
-    model, waits for the alignment port: on trunk no count reads the model.)"""
+def test_b5_written_owner_uses_the_solved_occupants(monkeypatch, needs_solver) -> None:
     s, E, write = _b5_scene(into_e=True)
-    with pytest.raises(owners.OwnerRefused) as e:
-        s.to_wire()
+    _, comp = _compiled(monkeypatch, s)
     assert needs_solver[-1].order_route == "solved"
-    assert str(e.value).startswith(f"The Write at {write.site[0]}:{write.site[1]} names, as its subject, the VGroup ")
+    held = comp.owners.held(write, E)
+    assert held.changed and held.members[0] is held.edges[-1].target
+    assert held.members[1] is E[1]
 
 
 @pytest.mark.parametrize("into_e", [True, False])
@@ -1052,18 +1048,13 @@ def test_b5_a_defaulted_writes_count_is_the_authored_count_in_either_order(monke
                                                                            into_e) -> None:
     """The defaulted `Write(E)`'s count, and so its length and lag ratio, is the authored
     count (`creation._drawn_count`, `p` and `q`: 1 s, 0.2) in both orders of the two edits:
-    it reads no order the solve decides. Where the scene builds (the replacement writes into
-    `m`), the solved length is that count's, 30 frames."""
+    it reads no order the solve decides. In either order the solved length is 30 frames."""
     from palladion.animation.creation import _drawn_count
 
     s, E, write = _b5_scene(into_e)
     assert _drawn_count(E) == 2
-    try:
-        _, comp = _compiled(monkeypatch, s)
-    except owners.OwnerRefused:
-        assert into_e
-    else:
-        assert not into_e and comp.solved_frame(write, "end") - comp.solved_frame(write, "start") == 30
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.solved_frame(write, "end") - comp.solved_frame(write, "start") == 30
     assert (write.length, write.lag_ratio) == (("fixed", 1), 0.2)
 
 
@@ -1208,12 +1199,12 @@ def test_a_succession_finishing_on_the_frame_of_anothers_set_up_keeps_the_solved
     assert _before(order, eg["end"], el["begin"])
 
 
-# -- a play the solve places out of its own order: presence stops by name -------------------
+# -- one replay tick, two native cuts ------------------------------------------------------
 def _off_grid():
     """At 30 fps, two Successions of .52 s and .51 s and a 2 s Wait in one AnimationGroup,
     beside a 1 s ReplacementTransform of `a` (on scene): Manim's loop finishes both
     Successions on tick 16 in member order, but `Succession.clock` rounds them to 16 and
-    15, so the solve places the play's events out of its own order."""
+    15. Only the historical replay requires them in that order."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
     s = TL.Scene(fps=30)
@@ -1231,12 +1222,10 @@ def _outcome(make, arm=None):
         return (type(e).__name__, str(e))
 
 
-def test_a_play_the_solve_places_out_of_its_own_order_stops_presence_by_name_and_builds_as_bare(
+def test_off_grid_releases_follow_the_solve_even_when_replay_stops(
         monkeypatch, needs_solver) -> None:
-    """Binding (C3's ruling): presence stops by the play's name, with the solved frames as
-    the fact, the owners' table orders that Parallel by the tree's windows, and the whole
-    outcome on the solved route is the windows route's (the same bytes, or the same
-    refusal); the route still reads "solved"."""
+    """Native ownership sees the earlier release first. The explicit replay
+    still diagnoses its contradictory order, without changing the package."""
     stops = []
     real = LP.verdicts
 
@@ -1247,14 +1236,16 @@ def test_a_play_the_solve_places_out_of_its_own_order_stops_presence_by_name_and
 
     monkeypatch.setattr(LP, "verdicts", verdicts)
     s, group = _off_grid()
-    _, comp = _compiled(monkeypatch, s)
+    _, comp = _compiled(monkeypatch, s, LP.MODEL)
     assert comp.order_route == "solved"
-    [taken] = comp.owners.scene_list.contradicted
-    assert taken.play.item is group
-    assert stops and stops[0] == f"the model stops: {taken.text}"
-    assert stops[0].startswith(f"the model stops: the build's solve places the events of the play of AnimationGroup "
-                               f"at {group.site[0]}:{group.site[1]} out of the play's own order (in that order, on "
-                               "frames: begin 0, ")
+    owners = comp.owners.scene_list
+    assert owners.contradicted == [] and owners.applied.solved_pars
+    cuts = comp.model_frames()
+    releases = [ev.data[2].animations[ev.data[3] - 1].item for ev in owners.applied.events if ev.kind == "release"]
+    assert [cuts[id(m)][1] for m in releases] == [15, 16]
+    assert stops and stops[0].startswith(
+        f"the model stops: the build's solve places the events of the play of AnimationGroup "
+        f"at {group.site[0]}:{group.site[1]} out of the play's own order (in that order, on frames: begin 0, ")
     solved = _outcome(lambda: _off_grid()[0])
     assert solved[0] == "built", solved
     # the stop draws the scene by the tree's presence, so the solved outcome is the tree's
@@ -1283,7 +1274,7 @@ def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypat
     real = LP.verdicts
     monkeypatch.setattr(LP, "verdicts", lambda c, watch=None: stops.append(real(c, watch).stop) or real(c, watch))
     for s in (on_grid(), _anchored_twin(True)[0]):  # each has a replacement, so the owners' table plays it
-        _, comp = _compiled(monkeypatch, s)
+        _, comp = _compiled(monkeypatch, s, LP.MODEL)
         assert comp.order_route == "solved" and comp.owners.scene_list is not None
         assert comp.owners.scene_list.contradicted == []
     assert stops and not any(x and "out of the play's own order" in x for x in stops)

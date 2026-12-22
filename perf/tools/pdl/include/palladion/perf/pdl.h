@@ -1,4 +1,4 @@
-// Tier 0's reader of PDL v1, the replayable 2D display lists of the Wave-0 workloads and S1's
+// Tier 0's reader of PDL v1/v2, the replayable 2D display lists of the Wave-0 workloads and S1's
 // fixtures (tests/reference/PDL-FORMAT.md): a file becomes, per frame and render scale, Tier
 // 0's display list (C1 K5, execution decisions). It is the renderer's own reader; the
 // reference harness keeps another, so neither judges itself.
@@ -36,7 +36,7 @@ struct File {
   uint32_t frame_count = 0, n_groups = 0;
   std::array<uint8_t, 4> background{0, 0, 0, 255};  // sRGB-encoded, opaque
   std::vector<curve::Path> paths;
-  std::vector<std::array<uint8_t, 4>> solid;  // per paint: its colour (straight alpha); gradients are refused when drawn
+  std::vector<std::array<float, 4>> solid;  // per paint: straight sRGB and alpha in [0, 1]
   std::vector<DrawNode> draws;                // in paint order
   std::vector<Group> groups;                  // frame-major: groups[frame * n_groups + g]
   size_t layers = 0;                          // identity layers (accepted and ignored)

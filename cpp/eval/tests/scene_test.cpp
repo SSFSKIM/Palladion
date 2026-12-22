@@ -25,6 +25,7 @@
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/range.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -2784,6 +2785,38 @@ TEST(BuildStages, AnExpressionPathWhoseVerbsAndPointsDisagreeIsRefusedByTheBuild
   EXPECT_NE(messages(d).find("PACKAGE_INVALID: ExprPath (node 1): its ExprPath has verbs that consume 2 points"),
             std::string::npos)
       << messages(d);
+}
+
+TEST(SceneEvaluation, AHeldStepClipCopiesEachSampleOverItsFrameAndAMixedOneMixes) {
+  // C3's redraw floor (package.fbs SampleMode): a square whose x steps on by the frame period each frame.
+  // Mixed (the default): sample i at frame i's start, and inside a frame sample i mixed with sample i + 1.
+  // Held: sample i, copied, at every instant of frame i, built and loaded as any StepClip.
+  for (const S::SampleMode mode : {S::SampleMode::Mix, S::SampleMode::Hold}) {
+    SCOPED_TRACE(int(mode));
+    Package s;
+    const auto a = s.path(0, unit_square());
+    const auto iv = s.frames(6);
+    s.t().root = iv;
+    s.step(a, P::Translation, iv, {(s.b.param(1) + s.b.param(5)).id, s.b.param(2).id, s.b.param(3).id});
+    s.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = mode;
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const double period = double(s.frame) / 705'600'000.0;
+    const double v3 = ((0 + period) + period) + period, v4 = v3 + period;
+    EXPECT_EQ(e->evaluate(e->grid().frame_start(3)).nodes[a][P::Translation][0], v3);
+    for (const std::int64_t in : {s.frame / 2, s.frame - 1}) {
+      const double mid = e->evaluate(e->grid().frame_start(3) + in).nodes[a][P::Translation][0];
+      if (mode == S::SampleMode::Hold) {
+        EXPECT_EQ(mid, v3);
+      } else {
+        EXPECT_GT(mid, v3);
+        EXPECT_LT(mid, v4);
+      }
+    }
+    EXPECT_EQ(e->evaluate(e->grid().frame_start(4)).nodes[a][P::Translation][0], v4);
+  }
 }
 
 TEST(SceneEvaluation, UnsupportedContentIsNamed) {

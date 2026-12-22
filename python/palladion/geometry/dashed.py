@@ -383,6 +383,36 @@ class _Dashed:
         return [self._world(piece) for piece in self._manim_dash_pieces()]
 
 
+def _dashed_source(vmobject):
+    """The path `DashedVMobject` dashes: `vmobject` itself, or for a plot (`ParametricFunction`,
+    `FunctionGraph`, `ax.plot(...)`, whose node is the engine's curve) a path of the control
+    points Manim's plot holds (`plot.points`, where it stands), which Manim's `DashedVMobject`
+    cuts (`get_subcurve` of them, `vectorized_mobject.py` of 0.20.1). A plot whose function or
+    range reads a value that varies has no such points: refused by name."""
+    if isinstance(vmobject, VMobject) or not hasattr(vmobject, "_construction_points"):
+        return vmobject
+    if vmobject._varies():
+        file, line = call_site()
+        raise DashedSourceRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"DashedVMobject({vmobject!r}): Manim cuts its dashes once, from the plot's control points as they are "
+            "when the dashes are made, and this plot's function or range reads a value that varies, so it has no "
+            "points to cut until the frame is drawn. Dash a plot whose function reads numbers: "
+            "`DashedVMobject(ax.plot(lambda x: f(x, v)))`, with `v` the number the value holds where the dashes are "
+            "made (a tracker's `tracker.base` before the timeline)", file, line)
+    path = VMobject()
+    # A plot declares pen lifts independently of how close its pieces land.
+    breaks = tuple(piece.start for piece in getattr(vmobject, "_piece_slices", ())[1:])
+    path._set_points(np.array(vmobject.points, dtype=float), breaks=breaks)
+    path.match_style(vmobject, family=False)
+    return path
+
+
+class DashedSourceRefused(DiagnosticError, TypeError):
+    """A plot dashed whose points vary (MANIM_FORM_UNSUPPORTED); a TypeError too, as the
+    plot's own read of them is."""
+
+
 class DashedVMobject(_Dashed, VMobject):
     """`vmobject`'s path drawn in `num_dashes` dashes, `dashed_ratio` of it dashed. Its
     tips are kept whole as `tip` and `start_tip`, and its other members whole (none with
@@ -402,9 +432,10 @@ class DashedVMobject(_Dashed, VMobject):
                  color=WHITE, equal_lengths: bool = True, **kwargs) -> None:
         self.dashed_ratio = dashed_ratio
         self.num_dashes = num_dashes
+        source = _dashed_source(vmobject)  # a plot: a path of its control points
         super().__init__(color=color, **kwargs)
-        base = vmobject.copy()  # unkeyed, its members too
-        sources = dict(zip((id(m) for m in base._submobjects), vmobject._submobjects, strict=True))
+        base = source.copy()  # unkeyed, its members too
+        sources = dict(zip((id(m) for m in base._submobjects), source._submobjects, strict=True))
         tips: list = []
         if hasattr(base, "pop_tips"):
             roles = {id(getattr(base, r)): r for r in ("tip", "start_tip") if getattr(base, f"has_{r}")()}
@@ -413,7 +444,7 @@ class DashedVMobject(_Dashed, VMobject):
             self._T = base._T
             self.append_vectorized_mobject(base)
         else:
-            self._set_points(base._points)
+            self._set_points(base._points, breaks=base._breaks)
             self._T = base._T
         self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
         self.match_style(vmobject, family=False)

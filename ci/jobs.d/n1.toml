@@ -1,0 +1,49 @@
+# N1's jobs (C12; the plan docs/doperpowers/plans/2026-12-11-p1-c12-n1-frame-values.md, D14).
+#
+# N1's tests are ctest tests without the gpu label, so `unit` and `unit-sanitize` run them on `mac` and `linux` with no
+# entry here. `scene-values` is the part that needs real packages; `scene-values-timed` is M4's batch on the mini. The
+# batch on palladion-cpu (12 shuffled lld links a head) runs outside the gate, by cpp/scene/tools/m4/ in booked
+# host-alone slices.
+
+[[job]]
+# The frame program against the present evaluator, with the self-check on (cpp/scene/tools/m4/scene_values.sh):
+# `pld-scene verify --all-modes` and `pld-scene sheet` on each scene of examples/SUPPORTED as `replay` kept it
+# (<scene>/run/scene.pldn); the workloads of D9 built here and verified the same way; D2's tripwire on the mirrored
+# regions of cpp/eval/ with D19's readers' census. Its summary is scene-values.txt in the artifacts.
+# What each host runs (C12's recommendation, placed by the Phase 1 writer, 2026-12-16): `cross` runs everything in full
+# (about 7-9 minutes); `mac` runs the SUPPORTED scenes in full and each workload over its first frames
+# (`--workload-frames first`) with no tripwire (`--no-tripwire`; `unit` runs it on mac), about 1.5-2 minutes of the
+# mini's one slot in place of 6-7. Parity: what mac alone proves is that a description's bytes equal production's
+# on arm64 under Apple's toolchain (floating-point contraction, the NEON hash path, the standard library's
+# containers), which every frame of every mode exercises, so a workload's first frames keep each of its paths under
+# that proof. What moved to cross: the workloads' later frames (the kept-record and adoption paths over many
+# frames), logic that is the same on both architectures and that cross runs in full on both hosts' packages.
+name = "scene-values"
+hosts = ["mac"]
+needs = ["build"]
+consumes = [{ job = "replay", hosts = ["mac"] }]
+run = 'bash cpp/scene/tools/m4/scene_values.sh --workload-frames first --no-tripwire "$PALLADION_ARTIFACTS" "$PALLADION_GATE_INPUTS/replay/mac/replay"'
+groups = ["premerge"]
+timeout = 60
+
+[[job]]
+# The same on Linux over both hosts' packages, everything in full: what `replay` kept on `mac` and on `l4`, each
+# verified here.
+name = "scene-values"
+hosts = ["cross"]
+consumes = [{ job = "replay", hosts = ["mac", "l4"] }]
+run = 'bash cpp/scene/tools/m4/scene_values.sh "$PALLADION_ARTIFACTS" "$PALLADION_GATE_INPUTS/replay/mac/replay" "$PALLADION_GATE_INPUTS/replay/l4/replay"'
+groups = ["premerge"]
+timeout = 60
+
+[[job]]
+# M4's timed batch on the mini (cpp/scene/tools/m4/mini.sh): the packages and binaries made untimed first, then every
+# block of batch.sh, each row one pld-scene process under tools/measure with the self-check off, at the mini's load
+# gate. The links per head are what cpp/scene/tools/m4/mini_links names: the release link (three rounds), or the
+# seeded order-file links once orderfile.sh's check has passed on the mini. Its rows, log and table are the artifacts.
+# In no group: it runs when named, in a slot booked for it.
+name = "scene-values-timed"
+hosts = ["mini"]
+timed = true
+run = 'bash cpp/scene/tools/m4/mini.sh "$PALLADION_ARTIFACTS"'
+timeout = 120

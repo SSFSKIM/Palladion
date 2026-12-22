@@ -62,10 +62,13 @@ def test_the_timing_wire_writes_the_table_to_wire_writes(fps) -> None:
 
 def test_the_timing_wire_carries_no_node_and_leaves_the_scene_as_it_was() -> None:
     s, _ = _timed_scene()
-    before, live = s.to_wire(), len(core_scene.scenes())
+    # Keep the weak registry’s prior members alive: an unrelated cycle
+    # collected during emission must neither fail nor mask a carrier leak.
+    before, live = s.to_wire(), core_scene.scenes()
     pkg = fb.ScenePackage.GetRootAs(container.read(s.timing_wire()).ir, 0)
     assert pkg.Composition().NodesLength() == 1 and pkg.Composition().TracksLength() == 0  # the root alone
-    assert s.to_wire() == before and len(core_scene.scenes()) == live
+    assert s.to_wire() == before
+    assert core_scene.scenes() == live
 
 
 def test_the_timing_wire_is_readable_where_the_whole_wire_is_not() -> None:
@@ -77,7 +80,7 @@ def test_the_timing_wire_is_readable_where_the_whole_wire_is_not() -> None:
     s.root.children[0].opacity = later.read("opacity")
     done.root.children[0].opacity = later.read("opacity")
     done.add(later)
-    with pytest.raises(ValueError, match="not in this scene"):
+    with pytest.raises(ValueError, match="which is on another scene"):
         s.to_wire()
     assert timing_record(s.timing_wire()) == timing_record(done.to_wire())
 

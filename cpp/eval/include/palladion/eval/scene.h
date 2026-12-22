@@ -260,6 +260,9 @@ double stroke_width(const StrokeValues& s);
 enum class InstantState { LeftLimit, StepsApplied };
 
 /// How SceneEvaluator::create takes a package.
+/// EvaluatorOptions::placed_bytes' default.
+inline constexpr std::size_t kPlacedBytes = std::size_t(64) << 20;
+
 struct EvaluatorOptions {
   /// For a build stage that runs before the spring, step-clip and morph bakes (the layout
   /// stage), never for a package that is rendered. A Spring clip or a StepClip (C3 AD13)
@@ -285,6 +288,10 @@ struct EvaluatorOptions {
   /// writes as it goes, and its start and end are computed on first need, as a clip that
   /// reads is.
   bool step_stage = false;
+  /// The bytes an evaluator keeps of its redraw slots' placed paths (C3's redraw floor; scene_impl.h
+  /// PlacedMemo): past them an entry is placed again at its use, the same bits, never refused. 0 keeps
+  /// none.
+  std::size_t placed_bytes = kPlacedBytes;
 };
 
 class SceneEvaluator {
