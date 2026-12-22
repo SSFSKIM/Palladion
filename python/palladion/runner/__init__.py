@@ -8,7 +8,7 @@ the usage status unless it is given the script it means, `run(scene, script=...)
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
-                     [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse]
+                     [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -18,7 +18,10 @@ from the package alone).
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
     <stem>.pldn        the closed package
-    <stem>.lint.json   lint's diagnostics (--lint): the swept checks over the evaluated scene
+    <stem>.lint.json   lint's diagnostics (--lint): the swept checks over the evaluated scene, and
+                       what the builder and the build warned of; a warning the script accepts
+                       with `# lint: ok CODE why` is marked and counted apart (accepted.py), and
+                       with --strict any other fails the run
     <stem>.layout.json the layout dump palladion.layout/0 (--dump), at the sheet's frames
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
@@ -161,6 +164,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
                    help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
                         "frames read back and encoded losslessly")
+    p.add_argument("--strict", action="store_true",
+                   help="lint, and fail on any warning the script does not accept (`# lint: ok CODE why`)")
     p.add_argument("--rehearse", action="store_true",
                    help="play unbound narration as silence with estimated word times, before buying it "
                         "(default --out <stem>.rehearsal.out)")
@@ -390,11 +395,11 @@ class Runner:
         _check(reply.payload, reply_root)
         return reply.payload, dt
 
-    def _record(self, job: str, seconds: float, outcome, extra: dict) -> list[dict]:
+    def _record(self, job: str, seconds: float, outcome, extra: dict, *, show: bool = True) -> list[dict]:
         diags = [json.loads(outcome.Diagnostics(i)) for i in range(outcome.DiagnosticsLength())] if outcome else []
         self.report["jobs"].append({"job": job, "ok": bool(outcome and outcome.Ok()), "seconds": round(seconds, 4),
                                     "diagnostics": diags, **extra})
-        for d in diags:
+        for d in diags if show else ():
             print(_diagnostic_line(d), file=sys.stderr)
         return diags
 
@@ -511,7 +516,9 @@ class Runner:
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def lint(self, package: Path, out: Path) -> bool:
+    def lint(self, package: Path, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
+        """The daemon's checks, with the builder's and the build's own diagnostics, into `out`;
+        the ones `script` accepts (accepted.py) marked. `strict`: false for any warning left."""
         b = flatbuffers.Builder(256)
         sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
         J.LintRequestStart(b)
@@ -522,15 +529,29 @@ class Runner:
         payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
         r = J.LintReply.GetRootAs(payload, 0)
         oc = r.Outcome()
-        diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
-                                              "job_seconds": round(r.JobSeconds(), 6)})
-        # The builder's own diagnostics first (`builder_diagnostics`), counted with the daemon's.
-        builder = [{**d, "source": "builder"} for d in self.report.get("builder_diagnostics", [])]
-        errors = r.Errors() + sum(d["severity"] == "error" for d in builder)
-        warned = r.Warnings() + sum(d["severity"] == "warning" for d in builder)
+        found = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
+                                              "job_seconds": round(r.JobSeconds(), 6)}, show=False)
+        # What the builder and the build said (shown as they ran), then the daemon's checks.
+        earlier = [{**d, "source": "builder"} for d in self.report.get("builder_diagnostics", [])]
+        earlier += [{**d, "source": "build"} for j in self.report["jobs"] if j["job"] == "build"
+                    for d in j["diagnostics"]]
+        diags = earlier + found
+        if script is not None:
+            from .accepted import accept
+
+            diags = accept(diags, script)
+        for d in diags[len(earlier):]:
+            if "accepted" not in d:
+                print(_diagnostic_line(d), file=sys.stderr)
+        accepted = sum("accepted" in d for d in diags)
+        errors = sum(d["severity"] == "error" for d in diags)
+        warned = sum(d["severity"] == "warning" for d in diags) - accepted
         _write_atomic(out, json.dumps({"format": "palladion.lint/0", "errors": errors, "warnings": warned,
-                                       "diagnostics": builder + diags}, indent=2) + "\n")
-        return bool(oc and oc.Ok())
+                                       "accepted": accepted, "diagnostics": diags}, indent=2) + "\n")
+        if strict and warned:
+            print(f"palladion: --strict: {warned} warning(s) neither fixed nor accepted with `# lint: ok CODE why`",
+                  file=sys.stderr)
+        return bool(oc and oc.Ok()) and not (strict and (warned or errors))
 
     def dump(self, package: Path, out: Path) -> bool:
         b = flatbuffers.Builder(256)
@@ -932,7 +953,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     in_control = True
     flags, script_path, out = _invocation(argv, script)
     stem = script_path.stem
-    want_lint = flags.lint or flags.all
+    want_lint = flags.lint or flags.strict or flags.all
     want_dump = flags.dump or flags.all
     want_sheet = flags.sheet or flags.all
     want_render = flags.render or flags.all
@@ -1002,7 +1023,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             status = EXIT_ERROR
         else:
             runner.report["generated"] = _generated_keys(wire)
-            if want_lint and not runner.lint(package, out / f"{stem}.lint.json"):
+            if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path, strict=flags.strict):
                 status = EXIT_ERROR
             if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
                 status = EXIT_ERROR

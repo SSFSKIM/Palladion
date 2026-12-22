@@ -1,0 +1,27 @@
+# What lint says of the finished scenes of examples/ and perf/c11/library, all of it (corpus.py):
+# an entry is a true finding, a seeded one or a contact a viewer sees, never a false alarm. A
+# false alarm is a defect of the check; a scene that stops giving its finding loses its entry.
+
+[[finding]]
+scene = "examples/foundation_seams"
+code = "OFF_FRAME"
+says = "off the frame"
+why = "seeded: C1's fixture parks one label off the frame for this"
+
+[[finding]]
+scene = "perf/c11/library/area_scale"
+code = "TEXT_STRUCK"
+says = 'area } 1'
+why = "the plane's axis runs through the unit square's caption"
+
+[[finding]]
+scene = "perf/c11/library/flask"
+code = "TEXT_STRUCK"
+says = 'Tex "1"'
+why = "the gauge's needle comes to rest on its numeral 1 and stays 17 s"
+
+[[finding]]
+scene = "perf/c11/library/projectile"
+code = "TEXT_STRUCK"
+says = '37^\circ'
+why = "the launch arrow is drawn through its angle's label"

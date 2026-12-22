@@ -1,0 +1,32 @@
+# Diagnostic codes of C8 (lint). A check is here only when agents looking at frames were seen to
+# miss its defect, or no still frame shows it (the Phase 1 spec, C8). OFF_FRAME is in k9.toml.
+
+[NEVER_SHOWN]
+severity = "warning"
+summary = "An element is part of the scene and is drawn in no frame: it stays hidden, transparent or without paint from the first frame to the last."
+fix = "Show it (add it, fade it in, give it a paint), or remove it from the scene."
+
+[TEXT_PAST_FRAME]
+severity = "warning"
+summary = "A text has ink past the frame's edge, or within a pixel of it, for a second or longer."
+fix = "Move it, make it smaller or break it into lines; the message names the edge, how far past it the ink goes and the frames."
+
+[TEXT_OVERLAP]
+severity = "warning"
+summary = "Two texts are printed over each other for a second or longer: their letters meet, both at least half opaque."
+fix = "Move one of them, or take the earlier one away before the later one arrives; the message names both, where they are written and the frames."
+
+[TEXT_STRUCK]
+severity = "warning"
+summary = "A line runs through a text's letters, or a shape is painted over some of them, for a second or longer."
+fix = "Move the text or the line, or put a backing behind the text; the message names both and the frames."
+
+[ACCEPTANCE_UNUSED]
+severity = "warning"
+summary = "A `# lint: ok` comment accepts nothing: lint reports no finding of that code at its statement."
+fix = "Remove the comment, or move it to the statement the finding names."
+
+[ACCEPTANCE_INVALID]
+severity = "warning"
+summary = "A `# lint: ok` comment is not one: it names no warning's code, gives no reason, or could mean several findings. It accepts nothing."
+fix = "Write `# lint: ok CODE why this is meant`, or `# lint: ok CODE[words] why` where one statement has several, with words of the finding's message."
