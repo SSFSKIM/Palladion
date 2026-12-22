@@ -176,7 +176,21 @@ static PyObject *Fn_new(PyTypeObject *t, PyObject *a, PyObject *k) {
 }
 static PyMemberDef Fm[] = {{"__vectorcalloffset__", T_PYSSIZET, offsetof(Fn, vc), READONLY}, {0}};
 static PyTypeObject FT = {PyVarObject_HEAD_INIT(NULL, 0).tp_name = "_fbw.Fn", .tp_basicsize = sizeof(Fn), .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL, .tp_new = Fn_new, .tp_vectorcall_offset = offsetof(Fn, vc), .tp_call = PyVectorcall_Call, .tp_members = Fm};
-static struct PyModuleDef mod = {PyModuleDef_HEAD_INIT, "_fbw", NULL, -1, NULL};
+typedef struct { const char *name; int k, s, al; V d; } Row;
+#include "fields.inc"
+// install(schema module): every row over the module's function of that name, which it keeps for Python builders
+static PyObject *install(PyObject *m, PyObject *fb) {
+  PyObject *d = PyModule_GetDict(fb); int n = (int)(sizeof ROWS / sizeof *ROWS);
+  for (int i = 0; i < n; i++) {
+    PyObject *py = PyDict_GetItemString(d, ROWS[i].name); if (!py) return PyErr_Format(PyExc_AttributeError, "schema_fb has no %s", ROWS[i].name);
+    Fn *f = PyObject_New(Fn, &FT); if (!f) return NULL;
+    f->vc = fn_call; f->k = ROWS[i].k; f->s = ROWS[i].s; f->al = ROWS[i].al; f->d = ROWS[i].d; f->py = Py_NewRef(py);
+    int e = PyDict_SetItemString(d, ROWS[i].name, (PyObject *)f); Py_DECREF(f); if (e) return NULL;
+  }
+  return PyLong_FromLong(n);
+}
+static PyMethodDef F[] = {{"install", install, METH_O, NULL}, {0}};
+static struct PyModuleDef mod = {PyModuleDef_HEAD_INIT, "_fbw", NULL, -1, F};
 PyMODINIT_FUNC PyInit__fbw(void) {
   if (PyType_Ready(&BT) || PyType_Ready(&FT)) return NULL;
   PyObject *m = PyModule_Create(&mod); PyModule_AddObject(m, "Builder", Py_NewRef(&BT)); PyModule_AddObject(m, "Fn", Py_NewRef(&FT)); return m;

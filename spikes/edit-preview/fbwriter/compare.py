@@ -8,8 +8,7 @@ if len(sys.argv) > 3:
     import palladion, palladion.runner as R
     from palladion.core.scene import Scene as Core
     if arm == "native":
-        import fbw
-        t = time.perf_counter(); n = fbw.install(); inst = time.perf_counter() - t
+        t = time.perf_counter(); import fbw; n = fbw.install(); inst = time.perf_counter() - t
     T = dict(emit=0.)
     orig = Core.to_wire
     def to_wire(self, *a, **k):
@@ -29,7 +28,7 @@ if len(sys.argv) > 3:
     try: exec(code, m.__dict__)
     except SystemExit as e:
         if e.code: raise
-    print("@@" + json.dumps(dict(emit=T["emit"]*1e3, all=(T["wire_at"]-t0)*1e3, hash=T["hash"])), flush=True); os._exit(0)
+    print("@@" + json.dumps(dict(emit=T["emit"]*1e3, all=(T["wire_at"]-t0)*1e3 + (inst*1e3 if arm == "native" else 0), inst=inst*1e3 if arm == "native" else 0, hash=T["hash"])), flush=True); os._exit(0)
 import edit_stages as E
 work = Path(sys.argv[1]); (work/"rt").mkdir(mode=0o700, exist_ok=True, parents=True)
 env = {**os.environ, "PALLADION_RUNTIME_DIR": str(work/"rt"), "PALLADION_CACHE_DIR": str(work/"cache")}
@@ -44,5 +43,5 @@ for name in sys.argv[2].split(","):
             else: got[arm + "0"] = json.loads(p.stdout.split("@@")[1])
     h = {r["hash"] for a in ("sdk", "native") for r in got[a]}
     med = lambda a, k: statistics.median(r[k] for r in got[a])
-    print(f"{name:14s} {'same' if len(h) == 1 else 'DIFFER':6s} {med('sdk','all'):8.1f} / {med('native','all'):6.1f}          {med('sdk','emit'):8.1f} / {med('native','emit'):6.1f}", flush=True)
+    print(f"{name:14s} {'same' if len(h) == 1 else 'DIFFER':6s} {med('sdk','all'):8.1f} / {med('native','all'):6.1f}          {med('sdk','emit'):8.1f} / {med('native','emit'):6.1f}   install {med('native','inst'):.1f}", flush=True)
 subprocess.run([str(ROOT/"build/release/bin/palladion"), "daemon", "stop", "--wait", "5"], env=env, capture_output=True)
