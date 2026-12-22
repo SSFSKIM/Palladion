@@ -207,6 +207,7 @@ public:
     std::vector<Slot> slots;  // fixed from open()
     uint32_t interval = 0;    // frames between key frames
     std::string noRepeats;    // why the writer refuses the session's parameter sets; empty: it takes them
+    bool repeats() const { return o_.repeats && noRepeats.empty(); }
 
 private:
     std::string unmap(Slot& s) {
@@ -374,8 +375,8 @@ public:
         }
         if (o.surface < 0 || size_t(o.surface) >= encoder_->slots.size()) return;
         const uint32_t index = uint32_t(o.surface);
-        // One picture with its repeats; more only for a run past the writer's reach, or where it takes none.
-        const uint32_t most = encoder_->noRepeats.empty() ? kReach : 1;
+        // One picture with its repeats; more only for a run past the writer's reach, or without repeats.
+        const uint32_t most = encoder_->repeats() ? kReach : 1;
         for (uint32_t at = 0; why.empty() && at < o.count; at += most) {
             const Queued q{index, std::min(o.count - at, most), at + most >= o.count};
             if (at && !collected()) break;  // the slot has one bitstream buffer
