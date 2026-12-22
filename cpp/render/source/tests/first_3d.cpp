@@ -18,6 +18,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/source/meshes.h"
