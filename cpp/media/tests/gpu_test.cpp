@@ -902,9 +902,9 @@ TEST_F(Encode, TheLoopsSinkEncodesOnlyTheStripsThatChange) {
 
     // Hashes that call a changed strip equal are seen.
     StripsVideo wrong = v;
-    for (size_t n = 1; n < 12; ++n) wrong.rows[n] = wrong.rows[0];
+    for (size_t n = 9; n < 12; ++n) wrong.rows[n] = wrong.rows[8];
     const std::string bad = g.out + "/loop-strips-wrong.mp4";
-    stripsRun(wrong, StripsVideo::options(true), bad, counts);
+    EXPECT_EQ(stripsRun(wrong, StripsVideo::options(true), bad, counts).stats.inStrips, 22u);
     const auto seen = stripsPsnr(bad, v, shows);
     ASSERT_GT(seen.size(), 11u);
     EXPECT_LT(seen[11][2], want[11][2] - 10);
