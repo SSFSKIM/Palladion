@@ -279,16 +279,16 @@ struct Listed {
   std::span<const Entry> entries;
   const Fold* fold = nullptr;
   uint32_t flags = 0;  // the record's
+  const GroupTable* groups = nullptr;
 
   uint32_t size() const { return uint32_t(fold ? fold->steps.size() : entries.size()); }
   uint32_t word(size_t j) const {
     if (!fold) return entries[j].draw | entry_flags(entries[j]);
     const auto& s = fold->steps[j];
-    if (s.kind != Fold::Draw) return kBorder | s.kind << kBorderShift | s.at;
+    if (s.kind != Fold::Draw) return kBorder | s.kind << kBorderShift | (s.kind == Fold::End ? groups->end_of(s.at, s.taken) : 0);
     const Entry& e = entries[s.at];
-    return e.draw | (e.edged || s.clip >= 0 ? kEdged : e.opaque && s.handed == kNoGroup ? kOpaqueSolid : 0);
+    return groups->paint_of(e.draw, s.taken) | (e.edged || s.clip >= 0 ? kEdged : e.opaque && !s.taken ? kOpaqueSolid : 0);
   }
-  uint32_t extension(size_t j) const { return fold->steps[j].handed + 1; }  // 0 for none
 };
 
 // a tile's edged entry being computed
@@ -422,8 +422,7 @@ Record held(const CpuStep& from, size_t tile, const Key& key, const Listed& list
   const uint32_t* e = r.data() + 2 + (r[1] & kHasComplex ? 8 : 0);
   for (uint32_t j = 0; j < n; ++j) {
     const uint32_t now = list.word(j);
-    if ((e[j] ^ now) & ~(now >= kBorder ? kGroupMask : kIndexMask)) return {};
-    if (r[1] & kExtensions && !e[n + j] != !list.extension(j)) return {};
+    if ((e[j] ^ now) & ~(now >= kBorder ? kEndMask : kIndexMask)) return {};
   }
   return r;
 }
@@ -433,8 +432,6 @@ void copy_held(Record from, const Listed& list, uint32_t* to) {
   const uint32_t n = list.size();
   to += 2 + (from[1] & kHasComplex ? 8 : 0);
   for (uint32_t j = 0; j < n; ++j) *to++ = list.word(j);
-  if (from[1] & kExtensions)
-    for (uint32_t j = 0; j < n; ++j) *to++ = list.extension(j);
 }
 
 }  // namespace
@@ -604,18 +601,15 @@ struct CpuExecutor::Impl {
     if (!step.groups_.groups.empty()) {
       s.fold.run(out.entries, step.groups_, step.paints_);
       if (!s.fold.plain) {
-        out.fold = &s.fold;
-        bool handed = false;
-        for (const auto& st : s.fold.steps) {
-          const bool draw = st.kind == Fold::Draw;
-          edged += draw && (st.clip >= 0 || out.entries[st.at].edged);
-          handed |= st.handed != kNoGroup;
-          if (!nonlinear) continue;
-          const Group* g = st.handed != kNoGroup ? &step.groups_.groups[st.handed] : draw ? nullptr : &step.groups_.groups[st.at];
-          if (st.kind == Fold::Mask) sampled |= g->mask == MaskKind::Luminance;
-          else if (st.kind != Fold::Begin) sampled |= !linear_blend(g ? g->blend : step.paints_[out.entries[st.at].draw].blend());
+        out.fold = &s.fold, out.groups = &step.groups_;
+        for (size_t j = 0; j < s.fold.steps.size(); ++j) {
+          const auto& st = s.fold.steps[j];
+          edged += st.kind == Fold::Draw && (st.clip >= 0 || out.entries[st.at].edged);
+          if (!nonlinear || st.kind == Fold::Begin) continue;
+          const uint32_t at = out.word(j) & (st.kind == Fold::Draw ? kIndexMask : kEndMask);
+          sampled |= st.kind == Fold::Mask ? step.groups_.groups[st.at].mask == MaskKind::Luminance
+                                           : !linear_blend(st.kind == Fold::Draw ? step.paints_[at].blend() : step.groups_.ends[at].blend);
         }
-        if (handed) out.flags |= kExtensions;
       } else {
         s.kept.clear();
         for (const auto& st : s.fold.steps) s.kept.push_back(out.entries[st.at]);
@@ -669,11 +663,10 @@ struct CpuExecutor::Impl {
     }
     for (uint32_t rank = 0; rank < fold.steps.size(); ++rank) {
       const auto& st = fold.steps[rank];
-      const bool handed = st.handed != kNoGroup;
-      if (st.kind != Fold::Draw || st.clip >= 0 || handed) key_step(key, rank, st.kind, uint32_t(st.clip + 1), handed);
+      if (st.kind != Fold::Draw || st.clip >= 0) key_step(key, rank, st.kind, uint32_t(st.clip + 1));
       if (st.kind != Fold::Draw) continue;
       const Entry& e = list.entries[st.at];
-      key_entry(key, rank, e.rule, e.K0, e.edged, !e.edged && e.opaque && st.clip < 0 && !handed, e.cnt);
+      key_entry(key, rank, e.rule, e.K0, e.edged, !e.edged && e.opaque && st.clip < 0 && !st.taken, e.cnt);
       segments(rank, e);
     }
     return key;
@@ -809,8 +802,6 @@ struct CpuExecutor::Impl {
     if (list.flags & kHasComplex)
       for (int r = 0; r < 16; r += 2) words.push_back(cx[r] | (uint32_t(cx[r + 1]) << 16));
     for (uint32_t j = 0; j < n; ++j) words.push_back(list.word(j));
-    if (list.flags & kExtensions)
-      for (uint32_t j = 0; j < n; ++j) words.push_back(list.extension(j));
   }
 
   void coverage(int ti, int TX, int W, int H, const Listed& list, Scratch& s, Index& index, TileCounts& counts) {
@@ -1395,7 +1386,7 @@ struct CpuExecutor::Impl {
       inputs.push_back({d, path});
     }
     const size_t ND = inputs.size();
-    out.groups_ = group_table(groups, uint32_t(ND));
+    out.groups_ = group_table(groups, uint32_t(ND));  // checks how many paints there are
     if (draws.size() < ND) draws.resize(ND);
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
@@ -1459,6 +1450,7 @@ struct CpuExecutor::Impl {
         s.entries += w.visible ? w.ents.size() : 0;
       }
     });
+    add_paints(out.groups_, out.paints_);
     nonlinear = std::ranges::any_of(out.paints_, [](const Paint& p) { return !linear_blend(p.blend()); }) ||
                 std::ranges::any_of(groups, [](const Group& g) { return g.mask == MaskKind::Luminance || !linear_blend(g.blend); });
     if (profile) {
@@ -1783,7 +1775,7 @@ size_t CpuFrame::retained_bytes() const {
 size_t CpuStep::kept_bytes() const {
   const auto n = bytes();
   return sizeof(CpuStep) + counts().size_bytes() + n.index + n.words + n.paint +
-         groups_.groups.size() * (sizeof(Group) + 12) + groups_.of_draw.size() * 8;
+         groups_.groups.size() * (sizeof(Group) + 12) + groups_.of_draw.size() * 8 + groups_.ends.size() * sizeof(LevelEnd);
 }
 
 CpuBytes CpuStep::bytes() const {

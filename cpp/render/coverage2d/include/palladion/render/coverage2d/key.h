@@ -98,11 +98,10 @@ inline void key_segment(Key& k, uint32_t rank, int32_t x0, int32_t y0, int32_t x
 
 // Groups (groups.h). A tile without them has none of these terms.
 inline void key_sampled(Key& k) { key_detail::add(k, {key_detail::Sampled, kVersion, 0, 0}); }
-// An entry that is a border (record.h's kinds; 3 is a draw), has a clip (its
-// rank among those with an edge in the tile that are in use, plus one) or took
-// over a group.
-inline void key_step(Key& k, uint32_t rank, uint32_t kind, uint32_t clip, bool handed) {
-  key_detail::add(k, {key_detail::Step, rank, kVersion, kind, clip, uint32_t(handed), 0, 0});
+// An entry that is a border (record.h's kinds; 3 is a draw) or has a clip (its
+// rank among those with an edge in the tile that are in use, plus one).
+inline void key_step(Key& k, uint32_t rank, uint32_t kind, uint32_t clip) {
+  key_detail::add(k, {key_detail::Step, rank, kVersion, kind, clip, 0, 0, 0});
 }
 // A clip; its segments are key_segment's, with kClipRank added.
 constexpr uint32_t kClipRank = 1u << 31;

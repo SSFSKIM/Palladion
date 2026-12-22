@@ -61,7 +61,7 @@ constexpr bool linear_blend(uint32_t mode) { return mode == BLEND_NORMAL || mode
 
 struct GroupTable;  // groups.h
 
-// A step's, by draw.
+// A step's, by draw, then those of draws that took over groups (groups.h).
 struct Paints {
   std::span<const Paint> draws;
   std::span<const PlacedGradient> gradients;

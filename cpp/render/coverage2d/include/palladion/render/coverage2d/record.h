@@ -18,14 +18,13 @@ constexpr int kGridBits = 10;
 constexpr int kGrid = 1 << kGridBits;
 constexpr int kFragments = 6;
 constexpr uint32_t kHasComplex = 1;
-constexpr uint32_t kExtensions = 2;
-constexpr uint32_t kSampled = 4;
+constexpr uint32_t kSampled = 2;
 constexpr uint32_t kEdged = 1u << 31;
 constexpr uint32_t kOpaqueSolid = 1u << 30;
 constexpr uint32_t kIndexMask = kOpaqueSolid - 1;
 constexpr uint32_t kBorder = kEdged | kOpaqueSolid;  // no draw has both
 constexpr uint32_t kBorderShift = 28;                // 0 begin, 1 mask, 2 end
-constexpr uint32_t kGroupMask = (1u << kBorderShift) - 1;
+constexpr uint32_t kEndMask = (1u << kBorderShift) - 1;
 using Key = std::array<uint32_t, 4>;
 using Record = std::span<const uint32_t>;
 
@@ -44,12 +43,11 @@ struct Index {
 
 // Empty, or:
 //   n (u32); flags; if bit 0, eight words of complex pixels (bit 16*y+x);
-//   n words in paint order from the cut (kEdged, kOpaqueSolid, draw index),
-//   or kBorder, its kind and a group where a level begins, turns to its mask
-//   or ends (groups.h);
-//   (bit 2: the tile is SAMPLED, see groups.h);
-//   if bit 1, n extension words (0 ordinary; at a draw or an end, 1 + the
-//   outermost group whose opacity and blend mode it took over);
+//   (bit 1: the tile is SAMPLED, see groups.h);
+//   n words in paint order from the cut (kEdged, kOpaqueSolid, draw index:
+//   its paint's, which where it took over a group is one after all draws'),
+//   or kBorder and its kind where a level begins, turns to its mask or ends,
+//   an end with its place among GroupTable::ends;
 //   per edged entry, eight chunk offsets LOCAL to this record (0 absent).
 // A chunk contains two successive pixel rows (low 16 covered uniformly,
 // high 16 touched), then payloads in row-major touched order. Simple:
@@ -100,7 +98,7 @@ struct FlatValue {
   bool operator==(const FlatValue&) const = default;
 };
 static_assert(sizeof(FlatValue) == 20);
-FlatValue composite_solids(Record entries, const Paints& paints, Record extensions = {});
+FlatValue composite_solids(Record entries, const Paints& paints);
 
 // Coverage and paints must describe the same frame (rebase before replay).
 Overlay replay(Coverage coverage, const Paints& paints);

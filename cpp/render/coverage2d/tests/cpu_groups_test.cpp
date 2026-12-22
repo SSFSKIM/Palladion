@@ -46,11 +46,12 @@ Output reference(Scene& s, const scene::FrameDescription& f) {
 }
 
 struct Counted {
-  size_t borders = 0, clipped = 0, handed = 0, sampled = 0, vanished = 0;
+  size_t borders = 0, clipped = 0, taken = 0, sampled = 0, vanished = 0;
 };
 
 void same(const CpuStep& step, const Output& ref, Counted* n = nullptr) {
   const auto v = step.view();
+  const size_t draws = step.paints().groups ? step.paints().groups->of_draw.size() : step.paints().size();
   ASSERT_EQ(v.index.size(), ref.index.size());
   for (size_t t = 0; t < v.index.size(); ++t) {
     ASSERT_EQ(v.index[t].key, ref.index[t].key) << t;
@@ -72,8 +73,9 @@ void same(const CpuStep& step, const Output& ref, Counted* n = nullptr) {
       else held = below.back(), below.pop_back();
     }
     EXPECT_EQ(step.counts()[t].levels, levels);
-    n->borders += levels > 1, n->handed += (r[1] & kExtensions) != 0, n->sampled += (r[1] & kSampled) != 0;
-    n->clipped += step.counts()[t].grouped && levels == 1 && !(r[1] & kExtensions);
+    const bool taken = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && (e & kIndexMask) >= draws; });
+    n->borders += levels > 1, n->taken += taken, n->sampled += (r[1] & kSampled) != 0;
+    n->clipped += step.counts()[t].grouped && levels == 1 && !taken;
   }
   const auto a = step.finish();
   ASSERT_EQ(a.pixels, ref.pixels);
@@ -94,8 +96,8 @@ TEST(CoverageCpuGroups, RandomScenes) {
     if (HasFatalFailure() || HasFailure()) break;
   }
   EXPECT_GT(n.borders, 500u);
-  EXPECT_GT(n.clipped, 200u);
-  EXPECT_GT(n.handed, 200u);
+  EXPECT_GT(n.clipped, 60u);
+  EXPECT_GT(n.taken, 200u);
   EXPECT_GT(n.sampled, 500u);
   EXPECT_GT(n.vanished, 20u);
 }

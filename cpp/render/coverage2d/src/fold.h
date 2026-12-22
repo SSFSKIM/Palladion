@@ -28,7 +28,7 @@ class Fold {
   struct Step {
     uint32_t kind;
     uint32_t at;                 // a draw's place among the tile's entries; else the group
-    uint32_t handed = kNoGroup;  // the outermost group that it took over
+    uint32_t taken = 0;          // how many groups handed themselves to a draw, or to the level of an end
     int32_t clip = -1;           // of `clips`: the innermost around a draw
   };
   struct Clip {
@@ -41,7 +41,7 @@ class Fold {
 
   std::vector<Step> steps;
   std::vector<Clip> clips;  // with an edge in the tile, and around a draw that is left; in paint order
-  bool plain = true;        // draws alone, none with a clip or a group taken over
+  bool plain = true;        // draws alone, none with a clip
   uint32_t levels = 1;      // the most that are open at once
 
  private:

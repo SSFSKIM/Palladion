@@ -76,6 +76,7 @@ struct Scene {
   std::vector<Colour> colours;  // the same, straight
   std::vector<Group> groups;
   GroupTable table;
+  std::vector<Paint> rows;  // those of `paints`, then the further ones
   std::optional<C4> base;
   // of the last check(): complex pixels, those of them judged closely, and the most levels held in a tile
   size_t complex = 0, judged = 0, deepest = 0;
@@ -99,7 +100,9 @@ struct Scene {
 
   Paints painted() {
     table = group_table(groups, uint32_t(paints.size()));
-    return {paints, {}, base, &table};
+    rows = paints;
+    add_paints(table, rows);
+    return {rows, {}, base, &table};
   }
   // The picture, whose record must replay to the same bytes.
   Output render(Folding folding = Folding::On) {
@@ -113,8 +116,8 @@ struct Scene {
     return out;
   }
 
-  // Folded and not, against each other and the judge. `exact`: folding may not change a bit.
-  void check(bool exact = false) {
+  // Folded and not, against each other and the judge.
+  void check() {
     const Output on = render(), off = render(Folding::Off);
     const auto covered = samples();
     const auto is_complex = [&](const Output& o, int x, int y) {
@@ -142,7 +145,6 @@ struct Scene {
     for (int y = 0; y < height; ++y)
       for (int x = 0; x < width; ++x) {
         const size_t at = size_t(y) * size_t(width) + size_t(x);
-        if (exact) ASSERT_EQ(on.pixels[at], off.pixels[at]) << x << ' ' << y;
         ASSERT_EQ(on.entity[at], off.entity[at]) << x << ' ' << y;
         const bool close = is_complex(on, x, y);
         // As many kinds of sample as there can be fragments: none are merged.

@@ -24,14 +24,14 @@ inline PlainWork plain_work(Record record) {
   PlainWork out;
   const auto r = canonical(record);
   const uint32_t n = r[0];
-  const uint32_t* bits = r[1] ? r.data() + 2 : nullptr;
+  const uint32_t* bits = r[1] & kHasComplex ? r.data() + 2 : nullptr;
   const uint32_t* entry = r.data() + (bits ? 10 : 2);
   const uint32_t* read = entry + n;
   uint32_t simple[256] = {}, masks[256] = {}, complex = 0;
   const auto cx = [&](int q) { return bits && ((bits[q / 32] >> (q % 32)) & 1); };
   for (int q = 0; q < 256; ++q) complex += cx(q);
   for (uint32_t e = 0; e < n; ++e) {
-    if (!(entry[e] >> 31)) continue;
+    if (!(entry[e] >> 31) || entry[e] >= kBorder) continue;
     out.any_edged = true;
     const uint32_t* rows = read;
     read += 16;

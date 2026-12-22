@@ -117,13 +117,11 @@ struct WalkPaint {
   C4 color;
   float keep;
   uint32_t blend, entity;
-  uint32_t level = kNoGroup;   // the innermost isolated group around the draw
-  uint32_t handed = kNoGroup;  // the outermost that handed itself over
 };
 
 class PixelWalk {
  public:
-  PixelWalk(const GroupTable* groups, const std::array<uint8_t, 4>& points) : groups_(groups), points_(points) {}
+  explicit PixelWalk(const std::array<uint8_t, 4>& points) : points_(points) {}
 
   void start(bool complex, const std::optional<C4>& base) {
     complex_ = complex;
@@ -136,32 +134,25 @@ class PixelWalk {
   // for a complex one.
   void area(const WalkPaint& p, uint32_t cov, unsigned bits) {
     Level& at = levels_.back();
-    uint32_t mode = p.blend;
-    if (cov) {
-      const C4 c = handed(scale(p.color, cov), p.level, p.handed, mode);
-      at.simple = put(mode, at.simple, c);
-    }
+    if (cov) at.simple = put(p.blend, at.simple, scale(p.color, cov));
     points(p, bits);
   }
   void samples(const WalkPaint& p, uint64_t mask) {
-    uint32_t mode = p.blend;
-    const C4 c = handed(p.color, p.level, p.handed, mode);
-    levels_.back().fr.apply(mask, c, mode);
+    levels_.back().fr.apply(mask, p.color, p.blend);
     unsigned bits = 0;
     for (int j = 0; j < 4; ++j) bits |= unsigned((mask >> points_[size_t(j)]) & 1) << j;
     points(p, bits);
   }
   void begin() { push(kClear); }
   void mask() { push(kClear), levels_.back().mask = true; }
-  void end(uint32_t g, uint32_t to) {
-    const Group& group = groups_->groups[g];
+  void end(const LevelEnd& end) {
     std::array<float, 4> let{1, 1, 1, 1};
     const size_t masked = levels_.back().mask ? 1 : 0;  // folding may have taken it off
     if (levels_.size() < 2 + masked) throw std::invalid_argument("coverage2d: an end without its begin");
     Level& top = levels_[levels_.size() - 1 - masked];
     if (masked) {
       const Level& m = levels_.back();
-      const auto read = [&](const C4& c) { return group.mask == MaskKind::Alpha ? c[3] : luminance(c); };
+      const auto read = [&](const C4& c) { return end.mask == MaskKind::Alpha ? c[3] : luminance(c); };
       if (complex_) {
         for (int f = 0; f < kFragments; ++f)
           if (m.fr.fm[f]) {
@@ -172,7 +163,7 @@ class PixelWalk {
         top.simple = times(top.simple, read(m.simple));
       }
       for (size_t j = 0; j < 4; ++j) {
-        if (group.mask == MaskKind::Alpha) {
+        if (end.mask == MaskKind::Alpha) {
           let[j] = 1.f - m.keep[j];
         } else if (!complex_) {
           let[j] = float(luminance(m.simple)) * 0x1p-24f;
@@ -183,25 +174,18 @@ class PixelWalk {
       }
     }
     Level& below = levels_[levels_.size() - 2 - masked];
-    uint32_t mode = group.blend;
-    const uint32_t last = to == kNoGroup ? g : to;
-    const auto shown = [](const C4& c) { return (c[0] | c[1] | c[2] | c[3]) != 0; };
+    const auto lay = [&](const C4& from, auto&& on) {
+      const C4 c = times(from, end.fixed);
+      if (c[0] | c[1] | c[2] | c[3]) on(c);
+    };
     if (complex_) {
-      for (int f = 0; f < kFragments; ++f) {
-        if (!top.fr.fm[f]) continue;
-        const C4 c = handed(top.fr.fc[f], g, last, mode);
-        if (shown(c)) below.fr.apply(top.fr.fm[f], c, mode);
-      }
-      mode = groups_->groups[last].blend;
+      for (int f = 0; f < kFragments; ++f)
+        if (top.fr.fm[f]) lay(top.fr.fc[f], [&](const C4& c) { below.fr.apply(top.fr.fm[f], c, end.blend); });
     } else {
-      const C4 c = handed(top.simple, g, last, mode);
-      if (shown(c)) below.simple = put(mode, below.simple, c);
+      lay(top.simple, [&](const C4& c) { below.simple = put(end.blend, below.simple, c); });
     }
-    for (size_t j = 0; j < 4; ++j) {
-      float hidden = 1.f - top.keep[j];
-      if (masked) hidden *= let[j];
-      hide(below.keep[j], hidden, g, last, mode);
-    }
+    if (end.blend != BLEND_PLUS)  // that covers nothing
+      for (size_t j = 0; j < 4; ++j) below.keep[j] *= 1.f - (1.f - top.keep[j]) * let[j] * end.opacity;
     if (top.entity != kNobody && let[0] != 0) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);
   }
@@ -227,36 +211,14 @@ class PixelWalk {
     l.simple = base, l.keep = {1, 1, 1, 1}, l.entity = kNobody, l.mask = false;
     if (complex_) l.fr.reset(base);
   }
-  // Through the groups from `from` out to `to`, whose blend mode it takes.
-  C4 handed(C4 c, uint32_t from, uint32_t to, uint32_t& mode) const {
-    if (to == kNoGroup) return c;
-    for (uint32_t g = from;; g = groups_->up[g]) {
-      if (g == kNoGroup) throw std::invalid_argument("coverage2d: handed over by no group around it");
-      c = times(c, groups_->fixed[g]);
-      if (g == to) break;
-    }
-    mode = groups_->groups[to].blend;
-    return c;
-  }
-  void hide(float& keep, float hidden, uint32_t from, uint32_t to, uint32_t mode) const {
-    if (mode == BLEND_PLUS) return;  // it covers nothing
-    for (uint32_t g = from;; g = groups_->up[g]) {
-      hidden *= groups_->groups[g].opacity;
-      if (g == to) break;
-    }
-    keep *= 1.f - hidden;
-  }
   void points(const WalkPaint& p, unsigned bits) {
     Level& at = levels_.back();
     if (bits & 1) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
-      if (!((bits >> j) & 1)) continue;
-      if (p.handed != kNoGroup) hide(at.keep[j], 1.f - p.keep, p.level, p.handed, groups_->groups[p.handed].blend);
-      else at.keep[j] *= p.keep;
+      if ((bits >> j) & 1) at.keep[j] *= p.keep;
     }
   }
 
-  const GroupTable* groups_;
   std::array<uint8_t, 4> points_;
   std::vector<Level> levels_;
   bool complex_ = false;

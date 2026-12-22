@@ -298,7 +298,7 @@ struct Entry {
 struct Step {
   enum Kind : uint32_t { Begin = 0, Mask = 1, End = 2, Draw = 3 } kind;
   uint32_t at;                 // a draw: its place among the tile's entries; else the group
-  uint32_t handed = kNoGroup;  // the outermost group that this draw or level took over
+  uint32_t taken = 0;          // how many groups handed themselves to this draw or level
   int clip = -1;               // a draw: the innermost clip with an edge in the tile
 };
 struct ClipNode {
@@ -345,7 +345,7 @@ class Folder {
       if (g == around) {
         const auto& paint = work_[draw].paint;
         const bool solid = !all_[i].edged && clip < 0 && paint.opaque;
-        out.push_back({{{Step::Draw, uint32_t(i), kNoGroup, clip}}, paint.paint.blend(), solid,
+        out.push_back({{{Step::Draw, uint32_t(i), 0, clip}}, paint.paint.blend(), solid,
                        solid && paint.paint.color == std::array{1.f, 1.f, 1.f, 1.f} && paint.paint.kind() == PAINT_SOLID});
         ++i;
         continue;
@@ -385,7 +385,7 @@ class Folder {
       }
       if (normal && content.size() == 1) {
         Item& it = content[0];
-        it.steps.back().handed = index;
+        ++it.steps.back().taken;
         it.blend = g.blend, it.solid = it.white = false;
         out.push_back(std::move(it));
         return;
@@ -407,19 +407,19 @@ class Folder {
   const bool on_;
 };
 
-WalkPaint walk_paint(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y, uint32_t draw, uint32_t handed,
-                     const GroupTable& groups) {
+WalkPaint walk_paint(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {
   const C4 color = colour_at(paint, gradients, x, y);
-  return {color, keep_of(paint, color), paint.blend(), paint.entity, groups.level_of(draw), handed};
+  return {color, keep_of(paint, color), paint.blend(), paint.entity};
 }
 
-void step(PixelWalk& walk, uint32_t border, uint32_t handed, const GroupTable& groups) {
-  const uint32_t g = border & kGroupMask;
-  if (g >= groups.groups.size()) throw std::invalid_argument("coverage2d: group index");
+void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
+  const uint32_t at = border & kEndMask;
   switch ((border & ~kBorder) >> kBorderShift) {
     case Step::Begin: return walk.begin();
     case Step::Mask: return walk.mask();
-    case Step::End: return walk.end(g, handed);
+    case Step::End:
+      if (at >= groups.ends.size()) throw std::invalid_argument("coverage2d: an end that no group has");
+      return walk.end(groups.ends[at]);
     default: throw std::invalid_argument("coverage2d: unknown border");
   }
 }
@@ -454,7 +454,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
   if (!maps.empty() && maps.size() != dl.draws.size()) throw std::invalid_argument("coverage2d: a map per draw");
   const int W = dl.width, H = dl.height;
   if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
-  if (paints && paints->draws.size() != dl.draws.size()) throw std::invalid_argument("coverage2d: a paint per draw");
+  if (paints && paints->draws.size() != (groups.groups.empty() ? dl.draws.size() : groups.paints)) throw std::invalid_argument("coverage2d: a paint per draw");
   const std::span<const PlacedGradient> gradients = paints ? paints->gradients : std::span<const PlacedGradient>{};
   const std::optional<C4> based = paints ? paints->base : std::nullopt;
   if (!groups.groups.empty() && groups.of_draw.size() != dl.draws.size())
@@ -647,21 +647,23 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     const auto entry = [&](const Step& st) -> const Entry& { return all[st.at]; };
     const auto edged = [&](const Step& st) { return st.kind == Step::Draw && (entry(st).edged || st.clip >= 0); };
     const auto opaque_solid = [&](const Step& st) {
-      return st.kind == Step::Draw && !edged(st) && st.handed == kNoGroup && work[entry(st).draw].paint.opaque;
+      return st.kind == Step::Draw && !edged(st) && !st.taken && work[entry(st).draw].paint.opaque;
     };
     size_t ne = 0;
     for (const Step& st : steps) ne += edged(st);
     // One edge is enough for samples where the list reads something that isn't linear in colour.
     bool sampled = false;
+    const auto paint_of = [&](const Step& st) -> const Paint& {
+      return st.taken ? paints->draws[groups.paint_of(entry(st).draw, st.taken)] : work[entry(st).draw].paint.paint;
+    };
     for (const Step& st : steps) {
       uint32_t mode = BLEND_NORMAL;
-      if (st.kind == Step::Draw) mode = work[entry(st).draw].paint.paint.blend();
+      if (st.kind == Step::Draw) mode = paint_of(st).blend();
       if (st.kind == Step::End) {
-        mode = groups.groups[st.at].blend;
+        mode = groups.ends[groups.end_of(st.at, st.taken)].blend;
         sampled |= groups.groups[st.at].mask == MaskKind::Luminance &&
                    std::ranges::any_of(steps, [&](const Step& m) { return m.kind == Step::Mask && m.at == st.at; });
       }
-      if (st.handed != kNoGroup) mode = groups.groups[st.handed].blend;
       sampled |= !linear_blend(mode);
     }
     Key& key = out.index[ti].key;
@@ -713,8 +715,8 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     }
     for (uint32_t rank = 0; rank < kn; ++rank) {
       const Step& st = steps[rank];
-      if (st.kind != Step::Draw || st.clip >= 0 || st.handed != kNoGroup)
-        key_step(key, rank, st.kind, st.clip < 0 ? 0 : uint32_t(clip_rank[size_t(st.clip)]) + 1, st.handed != kNoGroup);
+      if (st.kind != Step::Draw || st.clip >= 0)
+        key_step(key, rank, st.kind, st.clip < 0 ? 0 : uint32_t(clip_rank[size_t(st.clip)]) + 1);
       if (st.kind != Step::Draw) continue;
       const Entry& en = entry(st);
       const DrawWork& w = work[en.draw];
@@ -756,7 +758,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     };
     std::vector<uint8_t> touches(all.size()), full(all.size());
     std::vector<const Edge*> in;
-    PixelWalk walk(&groups, {uint8_t(pos[0]), uint8_t(pos[1]), uint8_t(pos[2]), uint8_t(pos[3])});
+    PixelWalk walk({uint8_t(pos[0]), uint8_t(pos[1]), uint8_t(pos[2]), uint8_t(pos[3])});
     // a draw at a pixel, with its clips
     struct Cover {
       uint32_t cov = 0;  // 2^-16
@@ -922,9 +924,8 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
           const Step& st = steps[j];
           if (st.kind == Step::Begin) walk.begin();
           if (st.kind == Step::Mask) walk.mask();
-          if (st.kind == Step::End) walk.end(st.at, st.handed);
+          if (st.kind == Step::End) walk.end(groups.ends[groups.end_of(st.at, st.taken)]);
           if (st.kind != Step::Draw) continue;
-          const uint32_t di = entry(st).draw;
           const Cover& c = covers[j];
           if (extra && !complex && c.touched) {
             const unsigned q = unsigned(ly * 16 + lx);
@@ -939,7 +940,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
             else kst[q] = 2, kval[q] = uint64_t(c.cov) | (uint64_t(c.bits) << 17);
           }
           if (!c.cov && !c.bits && !c.M) continue;
-          const WalkPaint paint = walk_paint(work[di].paint.paint, gradients, px, py, di, st.handed, groups);
+          const WalkPaint paint = walk_paint(paint_of(st), gradients, px, py);
           if (complex) walk.samples(paint, c.M);
           else walk.area(paint, c.cov, c.bits);
         }
@@ -950,16 +951,13 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     if (kn > 0) {
       std::vector<uint32_t>& r = recs[size_t(ti)];
       const bool cxf = ne >= (sampled ? 1 : 2);
-      const bool ext = std::ranges::any_of(steps, [](const Step& st) { return st.handed != kNoGroup; });
       r.push_back(uint32_t(kn));
-      r.push_back((cxf ? kHasComplex : 0) | (ext ? kExtensions : 0) | (sampled ? kSampled : 0));
+      r.push_back((cxf ? kHasComplex : 0) | (sampled ? kSampled : 0));
       if (cxf)
         for (int k = 0; k < 4; ++k) r.push_back(uint32_t(kcx[k])), r.push_back(uint32_t(kcx[k] >> 32));
       for (const Step& st : steps)
-        r.push_back(st.kind != Step::Draw ? kBorder | uint32_t(st.kind) << kBorderShift | st.at
-                                          : entry(st).draw | (edged(st) ? kEdged : 0u) | (opaque_solid(st) ? kOpaqueSolid : 0u));
-      if (ext)
-        for (const Step& st : steps) r.push_back(st.handed + 1);  // 0 for none
+        r.push_back(st.kind != Step::Draw ? kBorder | uint32_t(st.kind) << kBorderShift | (st.kind == Step::End ? groups.end_of(st.at, st.taken) : 0)
+                                          : groups.paint_of(entry(st).draw, st.taken) | (edged(st) ? kEdged : 0u) | (opaque_solid(st) ? kOpaqueSolid : 0u));
       const size_t tab = r.size();
       r.resize(tab + 8 * ne, 0);
       for (size_t j = 0, e = 0; j < kn; ++j) {
@@ -996,19 +994,18 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
   }
 }
 
-FlatValue composite_solids(Record entries, const Paints& paints, Record extensions) {
+FlatValue composite_solids(Record entries, const Paints& paints) {
   const GroupTable none;
-  const GroupTable& groups = paints.groups ? *paints.groups : none;
-  PixelWalk walk(&groups, {});
+  PixelWalk walk({});
   walk.start(false, paints.base);
-  for (size_t j = 0; j < entries.size(); ++j) {
-    const uint32_t e = entries[j], draw = e & kIndexMask, handed = extensions.empty() ? kNoGroup : extensions[j] - 1;
+  for (const uint32_t e : entries) {
     if (e >= kBorder) {
-      step(walk, e, handed, groups);
+      step(walk, e, paints.groups ? *paints.groups : none);
       continue;
     }
-    if (e & kEdged || draw >= paints.size() || paints[draw].kind() != PAINT_SOLID) throw std::invalid_argument("coverage2d: not a solid");
-    walk.area(walk_paint(paints[draw], {}, 0, 0, draw, handed, groups), 65536, 15);
+    const uint32_t at = e & kIndexMask;
+    if (e & kEdged || at >= paints.size() || paints[at].kind() != PAINT_SOLID) throw std::invalid_argument("coverage2d: not a solid");
+    walk.area(walk_paint(paints[at], {}, 0, 0), 65536, 15);
   }
   return {pack(walk.color(), walk.keep()), walk.entity()};
 }
@@ -1028,11 +1025,11 @@ Overlay replay(Coverage coverage, const Paints& paints) {
   out.pixels.resize(size_t(w) * h);
   out.entity.resize(out.pixels.size());
   const auto& pos = t0::standard_pattern().bits;
-  PixelWalk walk(&groups, {uint8_t(pos[0]), uint8_t(pos[1]), uint8_t(pos[2]), uint8_t(pos[3])});
+  PixelWalk walk({uint8_t(pos[0]), uint8_t(pos[1]), uint8_t(pos[2]), uint8_t(pos[3])});
   struct Cursor {
     const uint32_t* rows = nullptr;
     const uint32_t* data = nullptr;
-    uint32_t entry = 0, handed = kNoGroup;
+    uint32_t entry = 0;
   };
   const FlatValue nothing = composite_solids({}, paints);
   for (size_t tile = 0; tile < coverage.index.size(); ++tile) {
@@ -1045,16 +1042,14 @@ Overlay replay(Coverage coverage, const Paints& paints) {
     }
     const auto* cx = words[1] & kHasComplex ? words.data() + 2 : nullptr;
     const auto* entry = words.data() + (cx ? 10 : 2);
-    const auto* extension = words[1] & kExtensions ? entry + words[0] : nullptr;
-    const auto* read = entry + words[0] * (extension ? 2 : 1);
+    const auto* read = entry + words[0];
     std::vector<Cursor> list(words[0]);
     for (auto& cmd : list) {
       const uint32_t e = cmd.entry = *entry++;
-      if (extension) cmd.handed = *extension++ - 1;
       if (e >= kBorder) continue;
       if ((e & kIndexMask) >= paints.size()) throw std::invalid_argument("coverage2d: draw index");
       const Paint& paint = paints[e & kIndexMask];
-      const bool opaque = paint.opaque() && cmd.handed == kNoGroup;
+      const bool opaque = paint.opaque();
       if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != opaque))
         throw std::invalid_argument("coverage2d: stale visibility or opaque cut");
       if (e & kEdged) {
@@ -1073,13 +1068,13 @@ Overlay replay(Coverage coverage, const Paints& paints) {
       walk.start(complex, paints.base);
       for (auto& cmd : list) {
         if (cmd.entry >= kBorder) {
-          step(walk, cmd.entry, cmd.handed, groups);
+          step(walk, cmd.entry, groups);
           continue;
         }
         const uint32_t row = cmd.rows ? cmd.rows[q/16] : 0xffff, draw = cmd.entry & kIndexMask;
         const bool touched = row & (1u << (16 + q%16));
         if (!touched && !(row & (1u << (q%16)))) continue;
-        const WalkPaint paint = walk_paint(paints[draw], paints.gradients, x, y, draw, cmd.handed, groups);
+        const WalkPaint paint = walk_paint(paints[draw], paints.gradients, x, y);
         if (touched && complex) {
           walk.samples(paint, cmd.data[0] | (uint64_t(cmd.data[1]) << 32));
           cmd.data += 2;

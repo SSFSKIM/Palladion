@@ -19,7 +19,10 @@ TEST(Coverage2dGroups, ATableNamesEveryDrawsGroups) {
   EXPECT_EQ(t.parent, (std::vector<uint32_t>{n, 0, 0, 2}));
   EXPECT_EQ(t.up, (std::vector<uint32_t>{n, 0, 0, 2}));
   EXPECT_EQ(t.of_draw, (std::vector<uint32_t>{n, 0, 1, 1, 1, 2, 3, 3, n}));
-  EXPECT_EQ(t.level, (std::vector<uint32_t>{n, 0, 0, 0, 0, 2, 3, 3, n}));
+  EXPECT_EQ(t.paint, (std::vector<uint32_t>{9, 9, 10, 10, 11, 12, 13, 13, 13}));  // for the outer group, but not the clip's or the mask's
+  EXPECT_EQ(t.paints, 13u);
+  EXPECT_EQ(t.end, (std::vector<uint32_t>{0, 1, 2, 4}));  // the masked one's, then it with the outer one
+  EXPECT_EQ(t.ends[3].opacity, .5f);
   EXPECT_TRUE(t.is_clip(2));
   EXPECT_FALSE(t.is_clip(1));
 }
@@ -117,10 +120,17 @@ TEST(Coverage2dGroups, FoldedRecords) {
     if (r.empty()) return text;
     const size_t at = r[1] & kHasComplex ? 10 : 2;
     for (size_t j = 0; j < r[0]; ++j) {
-      const uint32_t e = r[at + j], handed = r[1] & kExtensions ? r[at + r[0] + j] : 0;
-      if (e >= kBorder) text += "bme"[(e & ~kBorder) >> kBorderShift];
-      else text += std::to_string(e & kIndexMask) + (e & kEdged ? "~" : "");
-      if (handed) text += "<" + std::to_string(handed - 1);
+      const uint32_t e = r[at + j], kind = (e & ~kBorder) >> kBorderShift, paint = e & kIndexMask;
+      if (e >= kBorder) {
+        text += "bme"[kind];
+        if (kind == 2 && !std::ranges::count(s.table.end, e & kEndMask)) text += '<';  // it took over a group
+      } else if (paint < s.paints.size()) {
+        text += std::to_string(paint) + (e & kEdged ? "~" : "");
+      } else {
+        const auto& first = s.table.paint;
+        const size_t draw = size_t(std::ranges::upper_bound(first, paint) - first.begin()) - 1;
+        text += std::to_string(draw) + (e & kEdged ? "~" : "") + std::string(paint - first[draw] + 1, '<');
+      }
       text += ' ';
     }
     return text;
@@ -142,15 +152,15 @@ TEST(Coverage2dGroups, FoldedRecords) {
     Scene s(16, 16);  // one entry takes over the groups around it, three deep
     s.draw(all, half);
     s.open({.opacity = .5f}), s.open({.isolate = true}), s.open({.opacity = .25f}), s.draw(some, half), s.close(), s.close(), s.close();
-    EXPECT_EQ(kinds(s), "0 1~<0 ");
-    s.check(true);
+    EXPECT_EQ(kinds(s), "0 1~<< ");  // the one between only isolates
+    s.check();
   }
   {
     Scene s(16, 16);  // a level takes over the group around it
     s.draw(all, half);
     s.open({.opacity = .5f}), s.open({.opacity = .25f}), s.draw(some, half), s.draw(all, half), s.close(), s.close();
-    EXPECT_EQ(kinds(s), "0 b 1~ 2 e<0 ");
-    s.check(true);
+    EXPECT_EQ(kinds(s), "0 b 1~ 2 e< ");
+    s.check();
   }
   {
     Scene s(16, 16);  // what blends inside keeps its level, unless an opaque solid lies below it there

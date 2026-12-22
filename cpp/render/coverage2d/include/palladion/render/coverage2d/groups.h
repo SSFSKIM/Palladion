@@ -40,7 +40,9 @@
 //  * An unmasked group of opacity 1 and normal blending vanishes where all of
 //    its level blends normally, or where its level begins with an opaque solid.
 //  * An unmasked group whose level is one entry, of normal blending, hands it
-//    its opacity and its blend mode.
+//    its opacity and its blend mode: the entry then has another paint, or
+//    another end, that has taken them in (GroupTable). Beside the same group as
+//    a level this differs by the rounding of a product in 2^-24.
 //  * Any other isolated group stays.
 #pragma once
 #include <cstdint>
@@ -65,30 +67,52 @@ struct Group {
   bool isolated() const {
     return isolate || opacity < 1 || blend != BLEND_NORMAL || mask != MaskKind::None;
   }
+  bool weighs() const { return opacity < 1 || blend != BLEND_NORMAL; }  // else it can only vanish or stay
   uint32_t content_first() const { return first + clipped; }
   uint32_t content_last() const { return mask == MaskKind::None ? last : mask_first; }
 };
 
 constexpr uint32_t kNoGroup = UINT32_MAX;
 
-// A step's groups with what the walk needs of them. Groups come in paint order,
-// an outer one before those inside it. Throws std::invalid_argument unless they
-// nest, none crosses the border of a mask, and values are in range.
+// How a level meets the one below.
+struct LevelEnd {
+  uint32_t fixed;  // the opacity in 2^-24
+  float opacity;
+  uint32_t blend;
+  MaskKind mask;  // how its mask is read, where it has one in the tile
+};
+
+// A step's groups with what folding and the walk need of them. Groups come in
+// paint order, an outer one before those inside it. Throws
+// std::invalid_argument unless they nest, none crosses the border of a mask,
+// and values are in range.
+//
+// What a draw paints with once groups have handed themselves to it is known
+// from the groups alone: the first to do so is the innermost around it that
+// weighs, then the next one out, up to the first that blends. So each draw has
+// one more paint for each of these, after the paints of all draws; and a group
+// likewise more ends after its own.
 struct GroupTable {
   std::vector<Group> groups;
-  std::vector<uint32_t> parent;    // by group: the innermost around it
-  std::vector<uint32_t> up;        // by group: the innermost isolated one around it
-  std::vector<uint32_t> of_draw;   // by draw: the innermost it lies in, a clip in its own
-  std::vector<uint32_t> level;     // by draw: the innermost isolated one
-  std::vector<uint32_t> fixed;     // by group: the opacity in 2^-24
+  std::vector<uint32_t> parent;   // by group: the innermost around it
+  std::vector<uint32_t> up;       // by group: the innermost isolated one around it
+  std::vector<uint32_t> of_draw;  // by draw: the innermost it lies in, a clip in its own
+  std::vector<uint32_t> paint;    // by draw: the first of its further paints
+  uint32_t paints = 0;            // of all draws, the further ones included
+  std::vector<LevelEnd> ends;
+  std::vector<uint32_t> end;      // by group: its own of `ends`
 
   uint32_t group_of(uint32_t draw) const { return groups.empty() ? kNoGroup : of_draw[draw]; }
-  uint32_t level_of(uint32_t draw) const { return groups.empty() ? kNoGroup : level[draw]; }
   bool is_clip(uint32_t draw) const {
     const uint32_t g = group_of(draw);
     return g != kNoGroup && groups[g].clipped && groups[g].first == draw;
   }
+  // The paint of a draw that `taken` groups handed themselves to, and the end of such a level.
+  uint32_t paint_of(uint32_t draw, uint32_t taken) const { return taken ? paint[draw] + taken - 1 : draw; }
+  uint32_t end_of(uint32_t group, uint32_t taken) const { return end[group] + taken; }
 };
 GroupTable group_table(std::span<const Group> groups, uint32_t draws);
+// Adds the further paints to those of the draws.
+void add_paints(const GroupTable& table, std::vector<Paint>& paints);
 
 }  // namespace palladion::render::coverage2d

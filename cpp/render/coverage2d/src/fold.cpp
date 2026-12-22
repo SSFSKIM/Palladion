@@ -42,7 +42,7 @@ void Fold::run(std::span<const Entry> all, const GroupTable& groups, std::span<c
       } else {
         ++level.items, level.normal &= paint.blend() == BLEND_NORMAL;
       }
-      steps.push_back({Draw, i, kNoGroup, clip});
+      steps.push_back({Draw, i, 0, clip});
       ++i;
       continue;
     }
@@ -98,7 +98,7 @@ void Fold::close(const GroupTable& groups) {
     return;
   }
   if (!masked && content.normal && content.items == 1) {
-    steps.back().handed = o.group;
+    ++steps.back().taken;
     move(begin);
   } else {
     steps.push_back({End, o.group});
@@ -111,7 +111,7 @@ void Fold::name_clips() {
   plain = true, levels = 1;
   uint32_t now = 1;
   for (const Step& s : steps) {
-    plain &= s.kind == Draw && s.handed == kNoGroup && s.clip < 0;
+    plain &= s.kind == Draw && s.clip < 0 && !s.taken;
     // An end leaves its level, and its mask's where that is one more; both began after what is below.
     if (s.kind == Begin) levels_.push_back({now}), ++now;
     if (s.kind == Mask) ++now;

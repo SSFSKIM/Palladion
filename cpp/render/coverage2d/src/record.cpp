@@ -10,9 +10,9 @@ void require(bool valid) {
 }
 
 size_t prefix(Record r) {
-  require(r.size() >= 2 && r[0] && !(r[1] & ~(kHasComplex | kExtensions | kSampled)));
+  require(r.size() >= 2 && r[0] && !(r[1] & ~(kHasComplex | kSampled)));
   const size_t n = 2 + (r[1] & kHasComplex ? 8 : 0);
-  require(n + size_t(r[0]) * (r[1] & kExtensions ? 2 : 1) <= r.size());
+  require(n + size_t(r[0]) <= r.size());
   return n;
 }
 }  // namespace
@@ -34,7 +34,7 @@ std::vector<uint32_t> canonical(Record r) {
   }
   const bool block = r[1] & kHasComplex;
   require(block == (ne >= (r[1] & kSampled ? 1 : 2)));
-  const size_t tables = start + n * (r[1] & kExtensions ? 2 : 1);
+  const size_t tables = start + n;
   require(ne <= (r.size() - tables) / 8);
   std::vector<uint32_t> out(r.begin(), r.begin() + tables);
   for (size_t e = 0; e < ne; ++e) {
@@ -74,14 +74,9 @@ std::optional<std::vector<uint32_t>> rebase(Coverage reference, Coverage current
   if (prefix(now) != start || now[0] != old[0] || now[1] != old[1]) return std::nullopt;
   std::vector<uint32_t> copy(old.begin(), old.end());
   for (size_t j = start; j < start + old[0]; ++j) {
-    if ((old[j] ^ now[j]) & ~(now[j] >= kBorder ? kGroupMask : kIndexMask)) return std::nullopt;
+    if ((old[j] ^ now[j]) & ~(now[j] >= kBorder ? kEndMask : kIndexMask)) return std::nullopt;
     copy[j] = now[j];
   }
-  if (old[1] & kExtensions)
-    for (size_t j = start + old[0]; j < start + 2 * size_t(old[0]); ++j) {
-      if (!old[j] != !now[j]) return std::nullopt;
-      copy[j] = now[j];
-    }
   return copy;
 }
 

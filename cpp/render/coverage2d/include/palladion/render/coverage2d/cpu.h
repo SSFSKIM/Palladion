@@ -30,7 +30,7 @@ struct TileCounts {
   uint32_t simple : 10;   // pixels touched by one entry
   uint32_t complex : 10;  // complex pixels
   uint32_t levels : 11;   // the most held at once: 1 without a group, more by each and its mask
-  uint32_t grouped : 1;   // a group left something: a level, a clip with an edge here, or a draw that took one over
+  uint32_t grouped : 1;   // a group left something: a level, a clip with an edge here, or a draw that took it over
   uint32_t masks;         // over the complex pixels, the entries touching each
   uint32_t deepest;       // the most of them at one pixel
   bool operator==(const TileCounts&) const = default;
