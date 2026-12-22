@@ -1,6 +1,6 @@
 # A film as a list of shots
 
-> **Status:** approved by the owner on 2026-12-22 ("Yes, build it"): a long video may be written as a list of shots that the engine joins, one long scene stays allowed, and a cross-fade between two shots needs one scene at first. Not built yet.
+> **Status:** approved by the owner on 2026-12-22 ("Yes, build it"): a long video may be written as a list of shots that the engine joins, one long scene stays allowed, and a cross-fade between two shots needs one scene at first. Step 1 is being built on `edit-preview/film`.
 
 **The proposal.** A film is a list of scenes joined by the engine. Each shot is a scene script of its own, built in its own clean process into its own package. The film's file names them in order and says where each is cut. One long scene keeps working as it does today.
 
@@ -27,9 +27,8 @@ import palladion as P
 
 film = P.Film(
     P.Shot("shots/01_question.py"),
-    P.Shot("shots/02_area.py", until=41.5),   # its picture ends here; its last sentence runs on
-    P.Shot("shots/03_formula.py"),
-    music=P.Music("theme"),
+    P.Shot("shots/02_area.py", until=41.5),        # its picture ends here; its last sentence runs on
+    P.Shot("shots/03_formula.py", picture_from=0.8),  # its first sentence starts under the shot before
 )
 
 if __name__ == "__main__":
@@ -39,14 +38,14 @@ if __name__ == "__main__":
 - **A shot is an ordinary scene script.** `python3 shots/02_area.py` and `palladion preview shots/02_area.py --at 12` work as now. That is the edit loop: an author changes and previews the shot, and the film isn't involved.
 - **The film's script imports no shot.** The runner builds each one in a clean process of its own, several at a time, so the rule holds that no process that has built a scene builds another.
 - **Every shot is built each time the film is.** At 0.8 s there is no reason to remember a package from an earlier run, and so nothing that could be out of date. The frame cache and the encoded parts already keep what is dear, by what a frame shows.
-- **Several scenes in one file** are allowed too, since most of the lessons keep all of theirs in one `scenes.py`: `P.Shot("scenes.py", scene="S03_Staircase")`. Each is still built in its own process, and only the asked one is made there. How a script names its scenes is C3's to say.
+- **Several scenes in one file** are a film too, since most of the lessons keep all of theirs in one `scenes.py`. A scene there is a function that returns it, or a class of Manim's form, and `P.Film(question, staircase, P.Shot(formula, until=41.5))` lists them. `python3 lesson.py --scene formula` is that scene's own edit loop. *Step 1, exactly* has the rest.
 - **One rate, size and preset for the film.** A shot at another rate is an error that names it.
 
 ## What has to be settled
 
 **1. Who joins them: the frame loop's source, in one job.** The loop knows positions and not packages: a source that holds several opened packages and maps a position to a package and its frame needs no change in the loop's core (palladion-e4, read against `PackageSource` at 307b32854). The GPU and the encoder then never stop at a cut; opening and closing an encoder at each one costs 12 to 25% of a short 1080p film. Every shot's first frame starts a part, unless the shot is under two seconds, so a shot that moves is encoded again nowhere; C7's plan of the parts is kept per shot. The source opens the next package while the last frames of this one are drawn and closes those behind it, so a film of 39 shots holds a few open. The first frames after a cut into a much denser shot may be drawn twice, as they may be inside one scene, because the loop's buffers have the size the shot before needed. The film itself is a small file: the packages' hashes in order, the cut points, and the film's own sound; a part names its package and its range, so that shots can later render on several machines. With the packages and their blobs it renders on a machine without Python, as a single package does. The film file is a contract between the builder, the daemon and the render workers: it carries a version, its cut points are whole frames of the film's grid (a shot shows from its first frame up to, not including, its cut), and its shape is agreed in the interface ledger before a second reader is written.
 
-**2. Sound.** Speech, its words and its captions stay in the shot that they time, and are placed from that shot's start. The narration mux runs once over the film, as now, so loudness is one measurement. A cut cuts the picture only: with `until=` a shot's sound runs on under the next, and with `sound_from=` a shot's sound starts before its picture (not before the film's start: an error). C7's mix places everything at absolute times already, so both are only positions. A generated clip's own sound stops where its picture is cut; only speech runs on. As in one scene, two lines may not overlap. Music belongs to the film, and may be placed at a shot's cue; lowering it under speech is still to be built. A picture that waits for a word of *another* shot isn't offered: those two belong in one scene.
+**2. Sound.** Speech, its words and its captions stay in the shot that they time, and are placed from that shot's start. The narration mux runs once over the film, as now, so loudness is one measurement. A cut cuts the picture only: with `until=` a shot's sound runs on under the next, and with `picture_from=` a shot's picture enters at a later moment of its scene, and the sound before it plays under the shot before (not before the film's start: an error). C7's mix places everything at absolute times already, so both are only positions. A generated clip's own sound stops where its picture is cut; only speech runs on. As in one scene, two lines may not overlap. Music belongs to the film, and may be placed at a shot's cue; lowering it under speech is still to be built. A picture that waits for a word of *another* shot isn't offered: those two belong in one scene.
 
 **3. Two shots on screen at once.** A cut needs nothing. A fade through a colour is each shot's own fade. A cross-fade, a wipe, or an object that travels over the cut shows two shots in one frame, and that needs one scene for now. Drawing one frame from two packages is possible later, as a new node over two views; it isn't needed to start. An object may still *seem* to carry over a hard cut, when both scripts place it by the same shared value.
 
@@ -55,6 +54,37 @@ if __name__ == "__main__":
 **5. Time.** Each shot's clock starts at 0, so moving a shot changes none of its frames. In one scene, C11's `physics` drew 1,110 other frames after a move, because its clock rounded differently. To keep it so, nothing in a frame's key may carry the film's time. It doesn't today; a test holds it: one shot at two places in a film has the same keys and the same bytes.
 
 **6. Review.** The contact sheet, the storyboard and lint run a shot at a time and are shown film-wide, a finding naming its shot. The film's own checks are few: rates, overlapping lines, and a cut point past a shot's end.
+
+## Step 1, exactly
+
+**Names** (C3). What an author names is a scene: a path's name is its file's stem, a callable's its `__name__`, and `P.Shot(..., name=)` gives another (`P.Shot(functools.partial(staircase, 4), name="stairs4")`; a lambda or a `partial` without one is refused). Letters, digits, `_` and `-`. Two different scenes of one name are refused. One scene may stand twice in a film: it is built once, and its places are called `question` and `question-2`. A `Scene` object is refused as a shot, since the film's process would have built it.
+
+**`--scene NAME`** makes a film's script be that one scene's script: only its callable is called, and everything named after the script's stem is named `<stem>.<name>` instead (the output directory, the artifacts, the lock directory, the scene in the request manifest). The scene's name is known before its callable runs. `P.Shot("scenes.py", scene="formula")` is `python3 scenes.py --scene formula`. For a shot that is a path, `--scene` runs that file. A film inside a film is refused.
+
+**Building.** `P.run(film)` runs each scene as `python3 <script> [--scene NAME] --out <film's out>/<place> …`, as many at once as there are processors: the package, the diagnostics and the exit status are those of that command. To pay for loading the SDK once and not once a shot, the runs are copies (`fork`) of one process that has loaded the SDK and holds no scene, the same as the ready one of `palladion preview` (`runner/spare.py`). It builds nothing itself and ends with the film's run. Where it can't serve, each shot is a Python of its own. What a shot prints appears under its name.
+
+**What the film's run does with a flag:** `--lint`, `--strict`, `--dump`, `--storyboard`, `--render`, `--rehearse`, `--preset`, `--size`, `--no-cache` and `--blob-root` go to every shot. `--sheet` is the film's own sheet, and `--at` a time in the film. `--strip` asks for a shot by name. `--encode` and `--all` are refused until step 2. The status is the worst of the shots'. When one fails, the others are still built, and no film file is left.
+
+**The film file,** `<out>/<stem>.film.json`, written last:
+
+```json
+{"format": "palladion.film/1",
+ "rate": [60, 1],
+ "shots": [
+  {"name": "02_area", "package": "02_area/02_area.pldn", "package_hash": "<64 hex>", "first": 0, "end": 2490}],
+ "music": [
+  {"name": "theme", "blob": "<64 hex>", "start": 0, "end": 40680, "offset": [0, 1], "gain_db": -18.0, "fade_in": 60, "fade_out": 120}]}
+```
+
+- `first` and `end` are frames of the shot's scene: its picture shows `first` up to, not including, `end`. No position is written: a shot starts where those before it end. A shot's clock 0 lies `first` frames before its cut, and its speech is placed from there.
+- `package` is relative to the film file; the hash decides which package it is. `name` is the place's, unique in the film. Two places may name one package.
+- Music's `start` and `end` are frames of the film, `fade_in` and `fade_out` lengths in frames, `offset` the seconds into the music file at `start`, as a fraction. `music` is always there; it stays empty until the mix takes it.
+- Size, preset and shutter aren't in it: they are a job's options, as for one package.
+- A reader refuses a `format` or a field that it doesn't know, by name. The file is made with every build, so nothing is migrated.
+
+**The builder refuses,** naming the shot: a scene at another rate than the first shot's, or of another frame shape; a cut outside the scene, or that leaves no frame; speech that would start before the film. The mix checks the same and what only it knows.
+
+**The film's sheet** shows every shot: for `n` shots, `24 // n` pictures of each, at least one and at most six, from the middles of equal parts of what it shows; 24 to a page. A caption has the shot's name and the time in the shot, which is what `--scene` and `--at` take. The daemon's `sheet` job takes several packages for this and knows nothing of films.
 
 ## What it doesn't replace
 
