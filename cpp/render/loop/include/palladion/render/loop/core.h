@@ -240,6 +240,8 @@ enum class Mutation : std::uint8_t {
   DeviceRangeAsResident,     // a range the device refused waits for resident room alone                      -> progress
   DetachedRangeWaits,        // a detached request leaves its range waiting                                 -> progress
   RangeMakerKept,            // the winner is judged on another's refused ask for its range                 -> device finality
+  RangeBesideFrames,         // no frame is revoked for a range the device refused                          -> return
+  TurnWithoutRange,          // the winner's turn begins on a range only another attempt may stage           -> progress
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
   HoldOutlivesWinner,        // a hold stands after its winner ended or was displaced                        -> hold
   HeldClaimKept,             // a held producer keeps its claim, and the winner waits on it                  -> progress

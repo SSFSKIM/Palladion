@@ -103,6 +103,8 @@ const char* name(Mutation m) {
     case Mutation::DeviceRangeAsResident: return "device-range-as-resident";
     case Mutation::DetachedRangeWaits: return "detached-range-waits";
     case Mutation::RangeMakerKept: return "range-maker-kept";
+    case Mutation::RangeBesideFrames: return "range-beside-frames";
+    case Mutation::TurnWithoutRange: return "turn-without-range";
     case Mutation::HoldNamesAttempt: return "hold-names-attempt";
     case Mutation::HoldOutlivesWinner: return "hold-outlives-winner";
     case Mutation::HeldClaimKept: return "held-claim-kept";
@@ -2490,7 +2492,7 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
 // from its head first being all of them. Each firing is counted in the winner's job.
 void Core::poolFallback() {
   if (config_.mutation == Mutation::NoPoolFallback || config_.mutation == Mutation::CoverAtAnswerOnly ||
-      !winnerRoomWait() || inFlight())
+      !(winnerRoomWait() || (deviceRange() && config_.mutation != Mutation::RangeBesideFrames)) || inFlight())
     return;
   for (const auto& [id, f] : frames_)
     if (f.releasing) return;  // a return is under way
@@ -2737,6 +2739,8 @@ void Core::onRoom(const Event& e) {
           passLead();
           lead_.deviceTurn = winnerAttempt();
           rit->second.deviceAsk = true;
+          // Only its maker stages a range, and only the winner asks in its turn: another's is the winner's from here on.
+          if (config_.mutation != Mutation::TurnWithoutRange) rit->second.maker = winnerAttempt();
         }
         endRangeWait(pd.range, e.req);
         pending_.erase(pit);

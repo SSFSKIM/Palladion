@@ -3517,12 +3517,23 @@ WorldConfig rangeBesideRange() {
   w.jobs[1].positions[0].ranges = {RangeNeed{12, 2}};
   return w;
 }
-// The master asked for the range the edit needs too, and was refused. The edit is judged on its own ask.
-WorldConfig rangeShared(bool returns) {
-  WorldConfig w = returns ? rangePending(false) : rangeAlone(false);
-  w.name = returns ? "range/shared-return" : "range/shared-impossible";
+// The master's frame is admitted, and the edit's gate keeps it from its submission: only revoking it returns its bytes.
+WorldConfig rangeBesideFrame() {
+  WorldConfig w = world("range/revoke-frame", 8);
+  w.pooled = true;
+  w.deviceLimit = 4;
+  w.impossibleAllowed = true;  // the master's frame does not fit beside the edit's range, once that is published
   JobPlan e = editJob(2, 1, 1, true);
-  e.positions[0].ranges = {RangeNeed{11, 2}};
+  e.positions[0].ranges = {RangeNeed{12, 3}};
+  w.jobs = {job(1, 1, 2), e};
+  return w;
+}
+// The master asked for the range the edit needs too, and was refused. The edit is judged on its own ask.
+WorldConfig rangeShared(bool returns, bool staging = false) {
+  WorldConfig w = returns ? rangePending(staging) : rangeAlone(staging);
+  w.name = staging ? "range/shared-staging" : returns ? "range/shared-return" : "range/shared-impossible";
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = w.jobs[0].positions[0].ranges;
   w.jobs.push_back(e);
   return w;
 }
@@ -3544,6 +3555,8 @@ TEST(DeviceRange, Worlds) {
            {rangeBesideRange(), {"impossible;none;", "none;none;"}},
            {rangeShared(false), {"impossible;impossible;"}},
            {rangeShared(true), {"none;none;"}},
+           {rangeShared(true, true), {"none;none;"}},
+           {rangeBesideFrame(), {"impossible;none;", "none;none;"}},
            {rangeCancelled(), {"cancelled;impossible;", "impossible;impossible;"}}}) {
     const Result r = run(w);
     EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
@@ -3558,6 +3571,8 @@ TEST(DeviceRange, AsResident) {
 }
 TEST(DeviceRange, DetachedWaits) { expectRed(rangeAlone(false), Mutation::DetachedRangeWaits, "progress"); }
 TEST(DeviceRange, MakerKept) { expectRed(rangeShared(false), Mutation::RangeMakerKept, "device finality"); }
+TEST(DeviceRange, BesideFrames) { expectRed(rangeBesideFrame(), Mutation::RangeBesideFrames, "return: stranded Device ticket"); }
+TEST(DeviceRange, TurnWithoutRange) { expectRed(rangeShared(true, true), Mutation::TurnWithoutRange, "progress"); }
 TEST(DeviceRange, TurnEndsAtRoom) { expectRed(rangeBesideRange(), Mutation::DeviceTurnEndsAtRoom, "return: non-winner admitted"); }
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
@@ -3896,6 +3911,26 @@ TEST(DeviceRoom, ProductCreation) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_GE(r.witness.productWaits, 2u);
+}
+// The device refuses the edit's product beside the master's admitted frame, which the edit's gate keeps from its submission:
+// only revoking it returns its bytes.
+WorldConfig creationBesideFrame() {
+  WorldConfig w = world("product/revoke-frame", 8);
+  w.pooled = true;
+  w.deviceLimit = 5;
+  w.productBytes = 3;
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs = {job(1, 1, 3), e};
+  return w;
+}
+TEST(DeviceRoom, CreationBesideFrame) {
+  const auto r = run(creationBesideFrame());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.productWaits, 0u);
 }
 // The owner's judgement is a failed job's text, which the digest leaves out: it is judged in the step that fails the job.
 TEST(DeviceRoom, CreationUnreported) {

@@ -3941,9 +3941,10 @@ std::string World::deviceFinality(const Core& core, const JobPlan& jp) const {
     asks += a.job == j && a.pos == failed && id > quiet->second && a.cold && a.cause != Cause::Revoked &&
             a.cause != Cause::BindRefused && a.cause != Cause::HolderEnds;
   if (asks != 1) return "device finality: the position did not have exactly one fresh ask after its judgement";
-  if (std::ranges::any_of(ranges, [&](const auto& r) { return r.second.published && core.jobOf(r.second.maker) != j; }) &&
-      why.find("job 1") == std::string::npos)
-    return "device finality: missing owner of published ranges: " + why;
+  for (const auto& [id, r] : ranges)
+    if (r.published && core.jobOf(r.maker) != j &&
+        why.find("range " + std::to_string(id) + " of job " + std::to_string(core.jobOf(r.maker))) == std::string::npos)
+      return "device finality: missing owner of published ranges: " + why;
   return {};
 }
 
