@@ -145,8 +145,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
     const U step_fs = apple ? 900'000 : 700'000;
     const U closes = U(last) + U(k != 0 && node.inputs[1].size() > 1);
+    // Where the whole exposure holds, the last pass repeats the additions of every step before it: eight
+    // register additions a step, charged 20 ps, several times what either device needs.
+    const Address repeats = last && k > 1 ? Address(20'000) * k : 0;
     pass.cost = Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {},
-                     {{std::string(kTexels), Cost::Fs::fs(step_fs * (3 + 2 * closes) / 2)}}};
+                     {{std::string(kTexels), Cost::Fs::fs(Address(step_fs) * (3 + 2 * closes) / 2 + repeats)}}};
     if (!k && node.ids) {
       add(SlotRef::input(0, 0, 0, Port::Ids));
       add(SlotRef::input(1, 0, 0, Port::Ids));
