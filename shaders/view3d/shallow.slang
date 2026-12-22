@@ -95,8 +95,8 @@ void csTiles(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 }
 
 #ifdef VIEW_OPAQUE_ONLY
-// Vulkan's: a thread a pixel, which nothing shares. On an L4 most of the time of a group of four threads a pixel is its
-// start (Classroom at 4K and 1,200 MHz: 2.07 ms a view against 1.28).
+// Vulkan's: a thread a pixel, sharing nothing, in square groups. Four threads a pixel in rows of eight pixels spend most
+// of their time being started: on an L4 a frame of eight views (Classroom, 4K) takes 31.9 ms with them and 23.6 so.
 void resolvePixel(int2 p) {
     uint4 words[4];
     uint front = kNoDraw;

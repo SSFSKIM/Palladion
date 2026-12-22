@@ -663,8 +663,8 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Th
       if (threads == Threads::Pixels && !limited) {
         x1 = std::min(8 * x1, c.width), x0 *= 8;
         push.width = x1 | y1 << 16;
-        x1 = x0 + (x1 - x0 + abi::kPixelsWide - 1) / abi::kPixelsWide;
-        y1 = y0 + (y1 - y0 + abi::kPixelsHigh - 1) / abi::kPixelsHigh;
+        x1 = x0 + (x1 - x0 + abi::kPixelsSide - 1) / abi::kPixelsSide;
+        y1 = y0 + (y1 - y0 + abi::kPixelsSide - 1) / abi::kPixelsSide;
       }
       const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,

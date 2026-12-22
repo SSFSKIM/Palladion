@@ -19,8 +19,8 @@ static_assert(sizeof(Raster) == 104);
 // All row ranges of one view share that header and address the full-width image.
 // csTiles in shallow.slang names the same number.
 inline constexpr std::uint32_t kTilesPerRow = 64;
-// csPixels' group.
-inline constexpr std::uint32_t kPixelsWide = 8, kPixelsHigh = 8;
+// The side in pixels of a group of csPixels and csTilePixels.
+inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;
 // csPixels' the same (and its end in width, columns and then rows);
 // csLimited's first row (and its end in width); a tail page's ticket capacity.
