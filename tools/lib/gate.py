@@ -1647,6 +1647,8 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
                 if late is not None:
                     held["refused"] = (f"this machine became {host_hold.describe(late)} while the node waited to "
                                        "start, so nothing ran; run it again once the hold ends")
+        if slot is not None and not held.get("refused"):
+            slot.begin()
         yield held
         if ann is not None:
             ann.remove() if last else ann.halt()

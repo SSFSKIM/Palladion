@@ -150,6 +150,12 @@ class Slot:
             self.f.close()
             self.f = None
 
+    def begin(self) -> None:
+        """The job itself starts now, after what it waited for in its slot: its limit counts from here."""
+        if self.who is not None and self.f is not None:
+            p = self.queue.q / f"running-{self.i}"
+            write_json(p, {**read_json(p), "began": self.queue.now()})
+
     def give_back(self) -> None:
         """Let the slot go as if it had never been taken: nothing ran in it."""
         if self.f is not None:
@@ -345,7 +351,7 @@ class Queue:
         run, names = self.running(), self.waiting(all=True)
         out, left, more = [], 0.0, ""
         for r in run:
-            left = max(left, float(r["limit_min"]) - (self.now() - float(r["since"])) / 60)
+            left = max(left, float(r["limit_min"]) - (self.now() - float(r.get("began", self.now()))) / 60)
             out.append(f"running  {describe(r)}, since {clock(r['since'])}")
         if not run:
             s = self.try_slot()
@@ -410,7 +416,10 @@ def cmd_run(a, q: Queue) -> int:
     import gate_announce  # beside this file; `show` is also sent alone, as a program on stdin
     if not gate_announce.REASON.fullmatch(a.name):
         raise SystemExit("--name is one line of text without '#'")
-    say = lambda s: print(f"queue: {s}", file=sys.stderr, flush=True)  # noqa: E731
+
+    def say(s: str) -> None:
+        with contextlib.suppress(OSError, ValueError):  # a caller that is gone must not cut the cleanup short
+            print(f"queue: {s}", file=sys.stderr, flush=True)
     who = Who(a.name, "a command", a.limit)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the slot and the line go with it
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
@@ -424,6 +433,7 @@ def cmd_run(a, q: Queue) -> int:
         if a.alone and (why := await_alone(ann, a.ci_jobs, wait.total_seconds(), say)):
             say(f"{why}; nothing ran")
             return 75
+        slot.begin()
         p = subprocess.Popen(a.command, start_new_session=True)
         try:
             return p.wait(timeout=60 * a.limit)
@@ -431,6 +441,8 @@ def cmd_run(a, q: Queue) -> int:
             say(f"over its limit of {a.limit:g} min; ending it")
             return 124
         finally:
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # a second one must not leave it running
+                signal.signal(sig, signal.SIG_IGN)
             end_group(p, say)
     finally:
         if ann is not None:

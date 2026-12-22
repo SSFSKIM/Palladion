@@ -249,6 +249,10 @@ def test_show_names_what_runs_what_waits_and_the_longest_wait(tmp_path, clock):
     q = queue(tmp_path, clock)
     assert q.show() == "running  nothing\nwaiting  nobody"
     s = q.take(who(clock, "one", limit=30), quiet)
+    clock.sleep(900)  # it still waits for a CI job: none of its limit has gone
+    with q.ticket(who(clock, "two")):
+        assert "up to 30 min" in q.show()
+    s.begin()
     clock.sleep(600)
     with q.ticket(who(clock, "two", limit=15)), q.ticket(who(clock, "three", landing=True, limit=5)):
         x = q.show().split("\n")
@@ -291,6 +295,8 @@ def test_a_command_over_its_limit_or_stopped_leaves_nothing_behind(tmp_path, how
         time.sleep(0.05)
     if how == "signal":
         p.send_signal(signal.SIGTERM)
+        time.sleep(1)
+        p.send_signal(signal.SIGTERM)  # impatient, while the command still ignores the first
     assert p.wait(timeout=30) == (124 if how == "limit" else 143)
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text()), 0)
