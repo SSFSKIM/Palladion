@@ -716,7 +716,7 @@ Named advisory items a reader might take as binding: arena layout and upload rou
 
 Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks; all are on trunk. Paths and gate jobs are in section 15. A child's plan and report hold how it was built, its figures and its run ids; the Status line here says what holds now, what remains and what each open row waits for.
 
-*State on 2026-12-22.* `main` holds the forty-fourth landing (`@SHA@`, @PR@). The forty-fifth is composed on `c12/on-45th`; a row said to be "for the forty-fifth" is reviewed and waits only for it.
+*State on 2026-12-22.* `main` holds the forty-fourth landing (`d4e7dee67`, #736). The forty-fifth is composed on `c12/on-45th`; a row said to be "for the forty-fifth" is reviewed and waits only for it.
 
 #### N1: Frame Values — Resident Scene, Frame Description, Keys — `plan`
 
