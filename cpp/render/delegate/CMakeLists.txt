@@ -4,11 +4,11 @@
 # cache by render key (frame_cache.h) is zstd, linked statically (deps.d/k9.lock).
 find_package(zstd CONFIG REQUIRED)
 pld_library(pld_render_delegate
-  SOURCES src/delegate.cpp src/frame_cache.cpp
+  SOURCES src/delegate.cpp src/frame_cache.cpp src/frame_bound.cpp
   PUBLIC_DEPS pld_render_frame pld_eval pld_ir pld_rhi_preset pld_rhi
   DEPS zstd::libzstd_static)
 
-pld_test(pld_render_delegate_test SOURCES tests/delegate_test.cpp tests/frame_cache_test.cpp
+pld_test(pld_render_delegate_test SOURCES tests/delegate_test.cpp tests/frame_cache_test.cpp tests/frame_bound_test.cpp
   DEPS pld_render_delegate pld_ir_build zstd::libzstd_static)
 target_include_directories(pld_render_delegate_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 

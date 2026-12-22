@@ -24,14 +24,15 @@ constexpr std::uint32_t kRecycleW = 64, kRecycleH = 64;
 constexpr std::uint32_t kMaxAttempts = 4;
 
 /// The cell's frame: `steps` views (g.rview, or g.rview.cut for a cut cell; the view of step `overflow` asking for
-/// `demand` store records), folded (g.rfold, or g.rfold.acc), then g.rsep and two g.rpost, encoded.
+/// `demand` store records), folded (g.rfold, g.rfold.acc, or g.rfold.4 and .8 for a cell's batch), then g.rsep and two g.rpost, encoded.
 BuildResult recycle_graph(const RegistrySnapshot& r, const recycle::Cell& c, int overflow, std::uint32_t demand) {
   GraphBuilder b(r);
   std::vector<Input> views;
   for (std::uint32_t k = 0; k < c.steps; ++k)
     views.push_back(Input::of(b.add(c.cut ? "g.rview.cut" : "g.rview",
                                      {Value::u32(k), Value::u32(int(k) == overflow ? demand : 0)})));
-  NodeRef last = b.add(c.accumulate ? "g.rfold.acc" : "g.rfold", {}, {views});
+  NodeRef last = b.add(c.accumulate ? "g.rfold.acc" : c.batch > 1 ? "g.rfold." + std::to_string(c.batch) : "g.rfold", {},
+                       {views});
   last = b.add("g.rsep", {Value::f32(0.5f)}, {{Input::of(last)}});
   for (std::uint32_t k = 0; k < 2; ++k) last = b.add("g.rpost", {Value::f32(1.0f + float(k))}, {{Input::of(last)}});
   b.picture(last);
@@ -61,11 +62,18 @@ std::optional<ResolvedPreset> recycle_preset(const RegistrySnapshot& r, const gp
   return resolve_preset(*p, r, d.deviceClass(), d.facts(), error);
 }
 
+/// The cell folded a view a pass (g.rfold), which a fold of several must equal: other kernels, the same sums in the same
+/// order.
+recycle::Cell one_at_a_time(recycle::Cell c) {
+  c.batch = 1;
+  return c;
+}
+
 }  // namespace
 
-Exec recycle_exec(const Exec& base, bool declare, std::string* error) {
+Exec recycle_exec(const Exec& base, bool declare, std::string* error, RecycleReads reads) {
   Registry reg(*(base.registry ? base.registry : world()));
-  register_recycle(reg, declare);
+  register_recycle(reg, declare, reads);
   Exec ex = base;
   ex.registry = reg.freeze();
   ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
@@ -250,6 +258,10 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
         std::uint32_t joined = 0;
         for (const RunSite& x : u.runs) joined += x.works.size() > 1;
         out.joined.push_back(joined);
+        out.needed.push_back(u.needed);
+        out.fills.push_back(std::uint32_t(std::count_if(u.passes.begin(), u.passes.end(), [](const PassSite& x) {
+          return x.kind == PassSite::Kind::LifetimeFill;
+        })));
         if (!cut) {
           std::lock_guard<std::mutex> l(taken->m);
           out.picture.clear();
@@ -279,7 +291,10 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
   const Exec staged = recycle_exec(base, false, &error);
   ASSERT_TRUE(staged.pipelines) << error;
   std::uint32_t ran = 0;
-  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+  std::vector<recycle::GpuCase> cells = recycle::gpu_subset();
+  if (!force_off)
+    for (const recycle::GpuCase& g : recycle::batch_cells()) cells.push_back(g);
+  for (const recycle::GpuCase& g : cells) {
     if (g.cell.cls != base.device->deviceClass()) continue;
     ++ran;
     const std::string where = g.cell.name() + " overflow " + std::to_string(g.overflow);
@@ -290,9 +305,16 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     const std::size_t attempts = g.overflow < 0 ? 1 : 2;
     EXPECT_EQ(a.recycling.size(), attempts) << where << ": the recycled run's attempts";
     EXPECT_EQ(b.recycling.size(), attempts) << where << ": the staged run's attempts";
+    // One batch of a whole group is recycled for a grant alone (needed_arm), and nothing is stated here.
+    const bool one = g.cell.batch >= g.cell.steps;
     for (std::size_t k = 0; k < a.recycling.size(); ++k) {
+      if (one) {
+        EXPECT_LE(a.recycling[k].views, 1u) << where << ", attempt " << k << ": one batch was recycled for no grant";
+        continue;
+      }
       EXPECT_EQ(a.recycling[k].views, g.cell.steps) << where << ", attempt " << k << ": recycling did not apply";
       EXPECT_EQ(a.recycling[k].groups, 1u) << where << ", attempt " << k << ": recycling's groups";
+      if (!force_off) EXPECT_EQ(a.recycling[k].largest, g.cell.batch) << where << ", attempt " << k << ": the views it holds at a time";
       EXPECT_EQ(a.recycling[k].declined, "") << where << ", attempt " << k << ": recycling declined";
     }
     for (std::size_t k = 0; k < b.recycling.size(); ++k)
@@ -311,6 +333,97 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     EXPECT_TRUE(at == a.picture.end()) << where << ": the recycled picture differs from the staged one at byte "
                                        << (at - a.picture.begin()) << " (" << differing(a.picture, b.picture)
                                        << " words)";
+    if (g.cell.batch == 1) continue;
+    const Recycled c = recycle_run(staged, one_at_a_time(g.cell), g.overflow, hook);
+    ASSERT_EQ(c.error, "") << where << ", folded a view a pass";
+    EXPECT_TRUE(b.picture == c.picture) << where << ": the picture differs from the fold's of a view a pass in "
+                                        << differing(b.picture, c.picture) << " words";
+  }
+  EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
+}
+
+void needed_arm(const Exec& base, const RecycleHook& hook) {
+  std::string error;
+  Exec whole = recycle_exec(base, true, &error, RecycleReads::Unstated);
+  ASSERT_TRUE(whole.pipelines) << error;
+  Exec honest = recycle_exec(base, true, &error, RecycleReads::Honest);
+  ASSERT_TRUE(honest.pipelines) << error;
+  Exec lying = recycle_exec(base, true, &error, RecycleReads::Lying);
+  ASSERT_TRUE(lying.pipelines) << error;
+  whole.lifetime_fill = 0;
+  const auto inside = [](const Region& r, std::uint32_t x, std::uint32_t y) {
+    return x >= r.x && x - r.x < r.width && y >= r.y && y - r.y < r.height;
+  };
+  std::uint32_t ran = 0;
+  std::vector<recycle::GpuCase> cells = recycle::gpu_subset();
+  for (const recycle::GpuCase& g : recycle::batch_cells()) cells.push_back(g);
+  for (const recycle::GpuCase& g : cells) {
+    if (g.cell.cls != base.device->deviceClass()) continue;
+    ++ran;
+    const std::string cell = g.cell.name() + " overflow " + std::to_string(g.overflow);
+    const std::size_t attempts = g.overflow < 0 ? 1 : 2;
+    const Recycled want = recycle_run(whole, g.cell, g.overflow, hook);
+    ASSERT_EQ(want.error, "") << cell << ", nothing stated";
+    ASSERT_EQ(want.picture.size(), std::size_t(kRecycleW) * kRecycleH * 16) << cell;
+    if (g.cell.batch > 1) {
+      const Recycled c = recycle_run(whole, one_at_a_time(g.cell), g.overflow, hook);
+      ASSERT_EQ(c.error, "") << cell << ", folded a view a pass";
+      if (base.kernels)
+        EXPECT_TRUE(want.picture == c.picture) << cell << ": the picture differs from the fold's of a view a pass in "
+                                               << differing(want.picture, c.picture) << " words";
+    }
+    for (const std::vector<NeededInput>& n : want.needed) EXPECT_TRUE(n.empty()) << cell << ": a reader that states nothing";
+    // The pixels a lying fold reads of some step's view and does not state.
+    std::vector<std::uint8_t> lied(std::size_t(kRecycleW) * kRecycleH);
+    for (std::uint32_t k = 0; k < g.cell.steps; ++k)
+      for (std::uint32_t i = 0; i < lied.size(); ++i)
+        lied[i] |= inside(recycle_read(k, kRecycleW, kRecycleH), i % kRecycleW, i / kRecycleW) &&
+                   !inside(recycle_stated(k, kRecycleW, kRecycleH), i % kRecycleW, i / kRecycleW);
+    for (const bool lie : {false, true})
+      for (const std::uint32_t fill : {0u, 1u, 2u}) {
+        if (lie && !fill) continue;  // its bytes are undefined: nothing to ask
+        const std::string where = cell + (lie ? ", a lying reader" : ", an honest reader") + ", fill " + std::to_string(fill);
+        Exec& ex = lie ? lying : honest;
+        ex.lifetime_fill = fill;
+        const Recycled got = recycle_run(ex, g.cell, g.overflow, hook);
+        ASSERT_EQ(got.error, "") << where;
+        // Each attempt grants every view but one the fold states whole: step 0's, honestly.
+        ASSERT_EQ(got.needed.size(), attempts) << where;
+        for (std::size_t a = 0; a < attempts; ++a) {
+          EXPECT_EQ(got.recycling[a].largest, g.cell.batch) << where << ", attempt " << a << ": " << got.recycling[a].declined;
+          ASSERT_EQ(got.needed[a].size(), g.cell.steps) << where << ", attempt " << a;
+          for (const NeededInput& n : got.needed[a]) {
+            const bool all = !lie && n.element == 0;
+            EXPECT_EQ(n.verdict, all ? NeededInput::Verdict::AnsweredWhole : NeededInput::Verdict::Granted)
+                << where << ", attempt " << a << ", step " << n.element << ": " << name(n.verdict) << ": " << n.why;
+            if (!all)
+              EXPECT_EQ(n.region, lie ? recycle_stated(n.element, kRecycleW, kRecycleH)
+                                      : recycle_read(n.element, kRecycleW, kRecycleH))
+                  << where << ", attempt " << a << ", step " << n.element;
+          }
+          // The five slots of y10.v1, once for each view; but not for one needed whole and alone in its slots.
+          const std::uint32_t filled = g.cell.steps - (g.cell.batch >= g.cell.steps && !lie);
+          if (fill) EXPECT_GE(got.fills[a], 5 * filled) << where << ", attempt " << a;
+          else EXPECT_EQ(got.fills[a], 0u) << where << ", attempt " << a;
+        }
+        ASSERT_EQ(got.picture.size(), want.picture.size()) << where;
+        if (!base.kernels) continue;  // the trace device runs no kernel: its bytes are whatever its memory held
+        std::size_t missed = 0, stray = 0, expected = 0;
+        for (std::size_t i = 0; i < lied.size(); ++i) {
+          const bool differs = !std::equal(got.picture.begin() + std::ptrdiff_t(i * 16),
+                                           got.picture.begin() + std::ptrdiff_t(i * 16 + 16),
+                                           want.picture.begin() + std::ptrdiff_t(i * 16));
+          expected += lie && lied[i];
+          missed += lie && lied[i] && !differs;
+          stray += differs && !(lie && lied[i]);
+        }
+        if (lie) EXPECT_GT(expected, 0u) << where;
+        EXPECT_EQ(missed, 0u) << where << ": of " << expected
+                              << " pixels read outside what was stated, these show the right picture: the fill does not "
+                                 "catch the lie there";
+        EXPECT_EQ(stray, 0u) << where << ": pixels read inside what was stated differ from the picture of views written "
+                                         "whole";
+      }
   }
   EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
 }

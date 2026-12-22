@@ -2,6 +2,7 @@
 // stages so that every call is counted (typeset_calls(), FD3's closure).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -10,12 +11,25 @@
 #include "palladion/ir/build.h"
 
 #include "palladion/ir/diagnostics.h"
+#include "hang_report.h"
 #include "palladion_typeset.h"
 
 namespace palladion::daemon::jobs::detail {
 
-/// pld_typeset, counted.
-std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out);
+/// What request `i` of a call is, for a message: "Equation (scene.py:12)".
+using RequestName = std::function<std::string(std::size_t i)>;
+
+/// pld_typeset, counted. Typst has no time budget and cannot be stopped, so inside a HangReport a call
+/// that runs past its bound is reported, naming what it is setting, while it still runs; should it
+/// return after that, typeset throws, since the job has been answered for.
+/// The bound is 60 s for each 64 requests or part of them, or $PALLADION_TYPESET_LIMIT seconds a call.
+std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out,
+                     const RequestName& name = {});
+
+/// For tests: what stands in for the library's two entry points here; null restores each.
+using TypesetCall = std::int32_t (*)(const PldTsRequest*, std::size_t, PldTsResults**);
+using TypesetRunning = std::size_t (*)(const PldTsRequest*, std::uint32_t*, std::size_t);
+void set_typeset_call(TypesetCall call, TypesetRunning running = nullptr);
 
 /// Owns one call's result arena.
 struct Arena {

@@ -23,6 +23,7 @@
 
 namespace palladion::gpu::detail {
 enum class MemKind : uint8_t;
+enum class SystemMemory : uint8_t;
 struct SubmissionRec;
 }
 
@@ -176,6 +177,8 @@ public:
     // The device refuses an allocation that would take the bytes of its live allocations past `bytes` (~0: none; the
     // default): a device whose memory is shared with others. And those bytes now.
     void capMemory(uint64_t bytes);
+    // Testing: the system says it is this short of memory, as Metal's backend hears it (Core::systemMemory).
+    void systemMemory(detail::SystemMemory);
     uint64_t liveBytes() const;
     // Testing a caller's exceptional exit: the device's allocation after `allocations` more succeed throws
     // std::bad_alloc instead of answering (~0: never; the default), once.

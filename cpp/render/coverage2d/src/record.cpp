@@ -65,7 +65,8 @@ std::vector<uint32_t> canonical(Record r) {
 std::optional<std::vector<uint32_t>> rebase(Coverage reference, Coverage current, size_t tile) {
   if (reference.width != current.width || reference.height != current.height ||
       tile >= reference.index.size() || tile >= current.index.size() ||
-      reference.index[tile].key != current.index[tile].key) return std::nullopt;
+      reference.index[tile].key != current.index[tile].key ||
+      reference.index[tile].key == Key{}) return std::nullopt;  // zero: written without keys, proves nothing
   auto old = reference.tile(tile), now = current.tile(tile);
   if (old.empty() || now.empty()) return std::nullopt;
   const size_t start = prefix(old);

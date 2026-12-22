@@ -5696,12 +5696,48 @@ def TrackEnd(builder):
 
 
 
+# A spoken word: its code points [c0, c1) in NarrationClip.text, and its time in Flicks from
+# the audio's first sample, t0 <= t1.
+class SpokenWord(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 24
+
+    # SpokenWord
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SpokenWord
+    def C0(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # SpokenWord
+    def C1(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # SpokenWord
+    def T0(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # SpokenWord
+    def T1(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(16))
+
+def CreateSpokenWord(builder, c0, c1, t0, t1):
+    builder.Prep(8, 24)
+    builder.PrependInt64(t1)
+    builder.PrependInt64(t0)
+    builder.PrependUint32(c1)
+    builder.PrependUint32(c0)
+    return builder.Offset()
+
+
 # A narration's audio on the timeline (C1 FD3; C3 AD12 `Narration`): blob `blob` (an index
 # into ScenePackage.blobs, role "narration") plays from the solved start of `interval`, a
 # Leaf under Timing.root whose min, preferred and max are `duration` rounded up to the frame
 # grid. A pin at a word is a Constraint from that leaf's start, its offset rounded to the
-# nearest whole frame (ties to the later); words are not in the package. The muxer
-# reads it; rendering does not. Two narrations may not overlap (mixing is undefined).
+# nearest whole frame (ties to the later). The muxer reads it;
+# rendering does not. Two narrations may not overlap (mixing is undefined).
+# `text` is what is spoken (UTF-8) and `words` its words, their ranges ascending and disjoint
+# and their times within the audio, as the lock entry's `speech.words` gives them. Captions and
+# the review timeline are made from them (C7, C8), so they are inside the package hash; no
+# frame key reads them. Both are empty in a clip made without words. `cue_grade`: the times
+# are measured closely enough to place a visual event at (the lock entry's trust `cue`).
 class NarrationClip(object):
     __slots__ = ['_tab']
 
@@ -5752,8 +5788,45 @@ class NarrationClip(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # NarrationClip
+    def Text(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # NarrationClip
+    def Words(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 24
+            obj = SpokenWord()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # NarrationClip
+    def WordsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # NarrationClip
+    def WordsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
+    # NarrationClip
+    def CueGrade(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def NarrationClipStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(7)
 
 def NarrationClipAddBlob(builder, blob):
     builder.PrependUint32Slot(0, blob, 0)
@@ -5767,7 +5840,167 @@ def NarrationClipAddDuration(builder, duration):
 def NarrationClipAddKey(builder, key):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
 
+def NarrationClipAddText(builder, text):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(text), 0)
+
+def NarrationClipAddWords(builder, words):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(words), 0)
+
+def NarrationClipStartWordsVector(builder, numElems):
+    return builder.StartVector(24, numElems, 8)
+
+def NarrationClipAddCueGrade(builder, cueGrade):
+    builder.PrependBoolSlot(6, cueGrade, 0)
+
 def NarrationClipEnd(builder):
+    return builder.EndObject()
+
+
+
+# One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
+# node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
+# points, resolved before the package: a file without tags has what was measured in their place, so 2
+# (unspecified) is refused. Its frames are evenly spaced, unrotated, of square pixels; a file that is
+# not is refused where it is bound.
+class ClipFile(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClipFile()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClipFile(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClipFileBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClipFile
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClipFile
+    def Blob(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Frames(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Rate(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Rational()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClipFile
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Primaries(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Transfer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Matrix(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def ChromaLocation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def FullRange(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ClipFile
+    def Sound(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def ClipFileStart(builder):
+    builder.StartObject(11)
+
+def ClipFileAddBlob(builder, blob):
+    builder.PrependUint32Slot(0, blob, 0)
+
+def ClipFileAddFrames(builder, frames):
+    builder.PrependInt64Slot(1, frames, 0)
+
+def ClipFileAddRate(builder, rate):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(rate), 0)
+
+def ClipFileAddWidth(builder, width):
+    builder.PrependUint32Slot(3, width, 0)
+
+def ClipFileAddHeight(builder, height):
+    builder.PrependUint32Slot(4, height, 0)
+
+def ClipFileAddPrimaries(builder, primaries):
+    builder.PrependUint8Slot(5, primaries, 0)
+
+def ClipFileAddTransfer(builder, transfer):
+    builder.PrependUint8Slot(6, transfer, 0)
+
+def ClipFileAddMatrix(builder, matrix):
+    builder.PrependUint8Slot(7, matrix, 0)
+
+def ClipFileAddChromaLocation(builder, chromaLocation):
+    builder.PrependUint8Slot(8, chromaLocation, 0)
+
+def ClipFileAddFullRange(builder, fullRange):
+    builder.PrependBoolSlot(9, fullRange, 0)
+
+def ClipFileAddSound(builder, sound):
+    builder.PrependBoolSlot(10, sound, 0)
+
+def ClipFileEnd(builder):
     return builder.EndObject()
 
 
@@ -5779,10 +6012,15 @@ def NarrationClipEnd(builder):
 # (C6's id grammar), unique among the package's generated clips. A frame descriptor's
 # `anchor` names it, and the daemon resolves the descriptor against `interval`'s solved
 # span; so, unlike NarrationClip.key, it is inside the package hash: a job's result that
-# resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `blob` is the bound output (an index into ScenePackage.blobs, role
-# "generated-video"), or 0xFFFFFFFF while unbound (the build places a placeholder; C6's
-# plates). Nothing here draws: C7's media-in places the clip from this record, extending
-# it, not adding another. Generated clips may overlap each other and narrations (the mix
+# resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `file` is the
+# bound output (its blob's role "generated-video"), absent while unbound (the build places a
+# placeholder; C6's plates). `interpolated` is the same clip at more frames a second, made ahead
+# of the render (role "interpolated-video"): shown in `file`'s place where present, its sound
+# never mixed. `first` and `last` are the pictures the clip's first and last frames were
+# conditioned on (indices into ScenePackage.blobs, role "conditioning-frame"), 0xFFFFFFFF for
+# none: with both, the clip is spread over its slot whole, never trimmed; either is what the
+# colour match at the cut is fitted to. Nothing here draws yet: C7's media-in places the clip
+# from this record, extending it, not adding another. Generated clips may overlap each other and narrations (the mix
 # of their audio, if any, is C7's).
 class GeneratedClip(object):
     __slots__ = ['_tab']
@@ -5828,14 +6066,41 @@ class GeneratedClip(object):
         return 0
 
     # GeneratedClip
-    def Blob(self):
+    def File(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClipFile()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GeneratedClip
+    def Interpolated(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClipFile()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GeneratedClip
+    def First(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # GeneratedClip
+    def Last(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
 def GeneratedClipStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(7)
 
 def GeneratedClipAddKey(builder, key):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
@@ -5846,8 +6111,17 @@ def GeneratedClipAddInterval(builder, interval):
 def GeneratedClipAddDuration(builder, duration):
     builder.PrependInt64Slot(2, duration, 0)
 
-def GeneratedClipAddBlob(builder, blob):
-    builder.PrependUint32Slot(3, blob, 4294967295)
+def GeneratedClipAddFile(builder, file):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(file), 0)
+
+def GeneratedClipAddInterpolated(builder, interpolated):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(interpolated), 0)
+
+def GeneratedClipAddFirst(builder, first):
+    builder.PrependUint32Slot(5, first, 4294967295)
+
+def GeneratedClipAddLast(builder, last):
+    builder.PrependUint32Slot(6, last, 4294967295)
 
 def GeneratedClipEnd(builder):
     return builder.EndObject()

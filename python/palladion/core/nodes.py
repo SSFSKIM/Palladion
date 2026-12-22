@@ -19,9 +19,11 @@ import itertools
 import math
 import operator
 import re
+import weakref
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
+from types import FunctionType, MappingProxyType
 
 import numpy as np
 
@@ -44,6 +46,10 @@ _STEPPING: ContextVar = ContextVar("palladion_node_stepping", default=None)
 and are refused by name (`call.reached(node, name, verb)`). Outside, each reads `_ANY` (the
 bake's count of active calls, kept under a lock) first: zero is one global load; above zero, a
 hint only, so an access in a thread outside the call still takes the full `_STEPPING` check."""
+
+
+# Each node class's animatable properties by id. Properties are written in the class body, so a class's are fixed.
+_PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class FromCurrent:
@@ -191,6 +197,14 @@ def _takes_one_more(fn: Callable, n: int) -> bool:
     """Whether `fn` is called with n + 1 positional arguments rather than n: only
     when n do not bind its signature and n + 1 do. A function that n bind (a default
     argument after them, *args) keeps the n it was given before."""
+    if type(fn) is FunctionType and not fn.__dict__:  # a scene's clips by the hundred: what inspect would read
+        code = fn.__code__
+        least, most = code.co_argcount - len(fn.__defaults__ or ()), code.co_argcount
+        if code.co_flags & inspect.CO_VARARGS:
+            most = math.inf
+        if code.co_kwonlyargcount > len(fn.__kwdefaults__ or ()):
+            return False
+        return not least <= n <= most and least <= n + 1 <= most
     try:
         sig = inspect.signature(fn)
     except (TypeError, ValueError):
@@ -548,14 +562,27 @@ class Node:
         return tuple(c for c in self._clips if c.prop is p)
 
     @classmethod
-    def property_names(cls) -> dict[int, str]:
+    def property_names(cls) -> Mapping[int, str]:
         """Property ids to their spelling on this node, including inherited properties."""
-        names: dict[int, str] = {}
-        for klass in reversed(cls.__mro__):
-            for name, v in vars(klass).items():
-                if isinstance(v, Prop):
-                    names[v.pid] = name
+        names = _PROP_NAMES.get(cls)
+        if names is None:
+            names = _PROP_NAMES[cls] = MappingProxyType(
+                {v.pid: name for klass in reversed(cls.__mro__) for name, v in vars(klass).items() if isinstance(v, Prop)})
         return names
+
+    def authored_exprs(self) -> list[tuple[str, list[Expr]]]:
+        """Each property the node states with an expression in it, by name in alphabetical order,
+        with its expressions: what `base` gives of them, without a look at the properties that
+        hold numbers or nothing. Refused inside a stepped bake's call, as `base` is."""
+        names = self.property_names()
+        if _ANY and (call := _STEPPING.get()) is not None and names:
+            call.reached(self, min(names.values()), "reads the base of")
+        out = []
+        for pid, v in self._props.items():
+            if type(v) is tuple and (es := [x for x in v if isinstance(x, Expr)]):
+                out.append((names[pid], es))
+        out.sort(key=operator.itemgetter(0))
+        return out
 
     # -- reads (C3 AD6) ----------------------------------------------------------
     def read(self, prop: str, component: int = 0, *, captured: bool = False) -> Expr:
@@ -1382,15 +1409,13 @@ class SurfaceKeywordWarning(UserWarning):
 
 
 def _warn_resolution_keyword(written: str) -> None:
-    import warnings
-
-    from palladion.ir.diagnostics import registry
+    from palladion.ir.diagnostics import registry, warn_at
 
     file, line = call_site()
     fix = registry()["SURFACE_RESOLUTION_KEYWORD"].fix
-    warnings.warn_explicit(SurfaceKeywordWarning(
+    warn_at(SurfaceKeywordWarning(
         f"{written} on the core node counts samples (grid vertices), not Manim's faces. "
-        f"Fix: {fix}"), SurfaceKeywordWarning, file, line)
+        f"Fix: {fix}"), file, line)
 
 
 def surface_counts(value, least: int, keyword: str, *, written: str | None = None) -> tuple[int, int]:

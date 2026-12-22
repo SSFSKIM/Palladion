@@ -107,7 +107,7 @@ def _bounded_runner():
     from palladion.runner import Runner
 
     class Bounded(Runner):
-        def _job(self, job, payload, resources=(), reply_root=""):
+        def _job(self, job, payload, resources=(), reply_root="", deadline=None):  # the grid has its own
             import time
 
             from palladion.runner import _check

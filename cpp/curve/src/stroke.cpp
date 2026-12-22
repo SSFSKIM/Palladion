@@ -662,25 +662,20 @@ bool manim_points_equal_2d(double x0, double y0, double x1, double y1) {
   return std::fabs(y0 - y1) <= atol + rtol * std::fabs(y1);
 }
 
-std::vector<SubpathClosure> stroker_closures(const Path& local, const Affine& to_scene) {
-  const std::vector<Verb>& verbs = local.verbs();
-  const std::vector<Point>& lp = local.points();
-  auto scene = [&](size_t i) {  // in double, so the test sees the float32 points exactly
-    const double x = lp[i].x, y = lp[i].y;
-    return std::array<double, 2>{double(to_scene.a) * x + double(to_scene.c) * y + double(to_scene.e),
-                                 double(to_scene.b) * x + double(to_scene.d) * y + double(to_scene.f)};
-  };
-  std::vector<SubpathClosure> out;
+namespace {
+
+// Every subpath that draws something, in order, to `found` as SubpathClosure without `closes`.
+template <class V, class Found>
+void drawn_subpaths(std::span<const V> verbs, Found&& found) {
+  static constexpr size_t kPoints[] = {1, 1, 2, 3, 0};  // verb_points, inline
   size_t first = 0, last = 0, controls = 0, pt = 0;
   bool drawn = false;
   auto end_subpath = [&](size_t verb_index, bool has_close) {
-    if (!drawn) return;
+    if (drawn) found(SubpathClosure{first, last, controls, verb_index, has_close, false});
     drawn = false;
-    const auto f = scene(first), l = scene(last);
-    out.push_back({first, last, controls, verb_index, has_close, manim_points_equal_2d(f[0], f[1], l[0], l[1])});
   };
   for (size_t i = 0; i < verbs.size(); ++i) {
-    switch (verbs[i]) {
+    switch (Verb(verbs[i])) {
       case Verb::Move:
         if (i) end_subpath(i - 1, false);
         first = pt++;
@@ -689,29 +684,107 @@ std::vector<SubpathClosure> stroker_closures(const Path& local, const Affine& to
         end_subpath(i, true);  // a drawing verb after it starts a new subpath at `first`
         break;
       default:
-        pt += size_t(verb_points(verbs[i]));
+        pt += kPoints[size_t(verbs[i])];
         last = pt - 1;
-        controls = size_t(verb_points(verbs[i])) - 1;
+        controls = kPoints[size_t(verbs[i])] - 1;
         drawn = true;
         break;
     }
   }
-  if (!verbs.empty()) end_subpath(verbs.size() - 1, verbs.back() == Verb::Close);
+  if (!verbs.empty()) end_subpath(verbs.size() - 1, false);
+}
+
+// The closure test, in double, so it sees the float32 points exactly.
+bool closes(double fx, double fy, double lx, double ly, const Affine& m) {
+  const double a = m.a, b = m.b, c = m.c, d = m.d, e = m.e, f = m.f;
+  return manim_points_equal_2d(a * fx + c * fy + e, b * fx + d * fy + f, a * lx + c * ly + e, b * lx + d * ly + f);
+}
+
+}  // namespace
+
+std::vector<SubpathClosure> stroker_closures(const Path& local, const Affine& to_scene) {
+  const std::vector<Point>& lp = local.points();
+  std::vector<SubpathClosure> out;
+  drawn_subpaths(std::span(local.verbs()), [&](SubpathClosure s) {
+    s.closes = closes(lp[s.first].x, lp[s.first].y, lp[s.last].x, lp[s.last].y, to_scene);
+    out.push_back(s);
+  });
   return out;
 }
+
+void closed_subpaths(std::span<const uint8_t> verbs, std::span<const std::array<float, 2>> points,
+                     const Affine& to_scene, std::vector<uint32_t>& closed) {
+  static constexpr size_t kPoints[] = {1, 1, 2, 3, 0};
+  size_t need = 0;
+  bool known = verbs.empty() || verbs.front() == uint8_t(Verb::Move);
+  for (uint8_t v : verbs) {
+    known &= v <= uint8_t(Verb::Close);
+    need += kPoints[v & 3] * (v < 4);
+  }
+  if (!known || need != points.size()) throw std::invalid_argument("closed_subpaths: invalid path");
+  closed.clear();
+  size_t n = 0;
+  drawn_subpaths(verbs, [&](const SubpathClosure& s) {
+    if (n % 32 == 0) closed.push_back(0);
+    const auto &f = points[s.first], &l = points[s.last];
+    closed.back() |= uint32_t(closes(f[0], f[1], l[0], l[1], to_scene)) << (n % 32);
+    ++n;
+  });
+}
+
+namespace {
+
+// The stroke of `path` with every subpath that `closes` joined: a Close is added where it has none,
+// and a last point that is `near` its first becomes it exactly, with the last curve's control points
+// as near. `apart_only`: a last point already on its first leaves those control points alone.
+template <class Near>
+Path stroke_closing(const Path& path, const std::vector<SubpathClosure>& subpaths, Near&& near, bool apart_only,
+                    const StrokeStyle& style, float tolerance) {
+  const std::vector<Verb>& verbs = path.verbs();
+  const std::vector<Point>& from = path.points();
+  struct Closing {
+    SubpathClosure at;
+    bool snap;
+  };
+  std::vector<Closing> closings;
+  for (const SubpathClosure& c : subpaths) {
+    if (!c.closes) continue;
+    const bool met = from[c.last] == from[c.first];
+    const bool snap = !(met && (apart_only || c.controls == 0)) && near(from[c.last], from[c.first]);
+    if (c.has_close && !snap) continue;  // already as it would be made
+    closings.push_back({c, snap});
+  }
+  if (closings.empty()) return stroke(path, style, tolerance);
+
+  std::vector<Point> points = from;
+  std::vector<Verb> out;
+  out.reserve(verbs.size() + closings.size());
+  size_t next = 0;
+  for (size_t i = 0; i < verbs.size(); ++i) {
+    out.push_back(verbs[i]);
+    for (; next < closings.size() && closings[next].at.after_verb == i; ++next) {
+      const auto& [c, snap] = closings[next];
+      if (snap) {
+        // The last point onto the first, and with it each control point of the last curve that is
+        // as near, so the curve arrives along the tangent Cairo sees and not along one from a
+        // handle the move left behind.
+        points[c.last] = from[c.first];
+        for (size_t k = c.last - c.controls; k < c.last; ++k)
+          if (near(from[k], from[c.first])) points[k] = from[c.first];
+      }
+      if (!c.has_close) out.push_back(Verb::Close);
+    }
+  }
+  return stroke(Path::from(out, points), style, tolerance);
+}
+
+}  // namespace
 
 Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
                  float tolerance) {
   const std::vector<Verb>& verbs = local.verbs();
   if (device.verbs() != verbs || device.points().size() != local.points().size())
     throw std::invalid_argument("stroke_draw: the device path's verbs or points differ from the local path's");
-  const std::vector<Point>& dp = device.points();
-  // A subpath to close: its last point (snapped onto its first) and the verb after which a Close
-  // goes in (none when it ends with its own Close).
-  struct Closing {
-    size_t first, last, controls, after_verb;  // controls: the last curve's points before `last`
-    bool add_close, snap;
-  };
   // Whether a seam is joined is decided in scene units (stroker_closures) and never depends on the output
   // size. How a joined seam closes does, here and only here, as Manim rendered at the same size:
   // Cairo stores device points in 24.8 fixed point, so two ends on one 1/256-pixel step are one
@@ -727,36 +800,23 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
     return std::nearbyint(double(a.x) * 256) == std::nearbyint(double(b.x) * 256) &&
            std::nearbyint(double(a.y) * 256) == std::nearbyint(double(b.y) * 256);
   };
-  std::vector<Closing> closings;
-  for (const SubpathClosure& c : stroker_closures(local, to_scene)) {
-    if (!c.closes) continue;
-    const bool snap = !(dp[c.last] == dp[c.first]) && one_step(dp[c.last], dp[c.first]);
-    if (c.has_close && !snap) continue;  // already as it would be made
-    closings.push_back({c.first, c.last, c.controls, c.after_verb, !c.has_close, snap});
-  }
-  if (closings.empty()) return stroke(device, style, tolerance);
+  return stroke_closing(device, stroker_closures(local, to_scene), one_step, true, style, tolerance);
+}
 
-  std::vector<Point> points = dp;
-  std::vector<Verb> out;
-  out.reserve(verbs.size() + closings.size());
-  size_t next = 0;
-  for (size_t i = 0; i < verbs.size(); ++i) {
-    out.push_back(verbs[i]);
-    while (next < closings.size() && closings[next].after_verb == i) {
-      const Closing& c = closings[next];
-      if (c.snap) {
-        // The last point onto the first, and with it each control point of the last curve that
-        // Cairo's grid puts there too, so the curve arrives along the tangent Cairo sees and not
-        // along one from a handle the move left behind.
-        points[c.last] = dp[c.first];
-        for (size_t k = c.last - c.controls; k < c.last; ++k)
-          if (one_step(dp[k], dp[c.first])) points[k] = dp[c.first];
-      }
-      if (closings[next].add_close) out.push_back(Verb::Close);
-      ++next;
-    }
-  }
-  return stroke(Path::from(out, points), style, tolerance);
+Path stroke_outline(const Path& path, std::span<const uint32_t> closed, float closing, const StrokeStyle& style,
+                    float tolerance) {
+  if (!(closing >= 0)) throw std::invalid_argument("stroke_outline: negative closing distance");
+  std::vector<SubpathClosure> subpaths;
+  drawn_subpaths(std::span(path.verbs()), [&](SubpathClosure s) {
+    const size_t n = subpaths.size();
+    if (n / 32 >= closed.size()) throw std::invalid_argument("stroke_outline: a subpath has no closed bit");
+    s.closes = closed[n / 32] >> (n % 32) & 1;
+    subpaths.push_back(s);
+  });
+  auto near = [&](Point a, Point b) {
+    return std::fabs(double(a.x) - double(b.x)) <= closing && std::fabs(double(a.y) - double(b.y)) <= closing;
+  };
+  return stroke_closing(path, subpaths, near, false, style, tolerance);
 }
 
 Path stroke(const Path& path, const StrokeStyle& style, float tolerance) {
