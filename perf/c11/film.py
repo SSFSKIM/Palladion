@@ -110,6 +110,9 @@ class Built:
                               cwd=suite.ROOT, capture_output=True, text=True, timeout=300)
         wall = time.monotonic() - start
         require(proc.returncode == 0, f"{name} did not build: {proc.stderr[-2000:]}")
+        if script.name == "film.py":
+            self.report[name] = dict(wall_s=wall)
+            return out/"film.film.json"
         report = json.loads((out/"report.json").read_text())
         job, = report["jobs"]
         self.report[name] = dict(wall_s=wall, script_s=report["builder_seconds"], job_s=job["job_seconds"], frames=job["frames"])
@@ -117,6 +120,11 @@ class Built:
 
     def package(self, name):
         return self.root/"out"/name/"scene.pldn"
+
+    def placed(self, name):
+        """The package of a shot in a film that is a list."""
+        shot, = [s for s in json.loads(self.film.read_text())["shots"] if s["name"] == name]
+        return self.film.parent/shot["package"]
 
     def spans(self):
         at = 0
