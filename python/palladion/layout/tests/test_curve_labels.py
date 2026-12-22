@@ -783,3 +783,13 @@ def test_a_label_found_clear_is_clear_in_every_frame(seed, tmp_path, pld_ir):  #
             assert far(middle, size, drawn) > .02, (frame, k, kinds, values)
             for lo, hi in [*text, *((m - e / 2, m + e / 2) for j, (m, e) in at.items() if j != k)]:
                 assert np.any(np.abs(middle - (lo + hi) / 2) > (size + hi - lo) / 2), (frame, k)
+
+
+def test_axes_that_cross_in_the_middle_of_their_area_are_not_turned():
+    ax = P.Axes(x_range=(-np.pi, np.pi), y_range=(-1.2, 1.2), within=P.Area(-5, -3, 5, 3))
+    sine, cosine = ax.plot(np.sin), ax.plot(np.cos)
+    names = P.CurveLabels({sine: P.MathTex(r"\sin x"), cosine: P.MathTex(r"\cos x")}, within=ax, at="crest")
+    assert abs(names[cosine].get_center()[0] - ax.c2p(0, 0)[0]) < abs(names[cosine].get_center()[0] - ax.c2p(np.pi / 2, 0)[0])
+    with pytest.raises(ValueError, match="turned or sheared"):
+        P.VGroup(ax, sine, cosine).rotate(.2)
+        P.CurveLabels({sine: P.MathTex(r"\sin x")}, within=ax)

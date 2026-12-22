@@ -284,8 +284,11 @@ class _Plan:
             ax = stand(self.within)
             named = [(*part, ax) for part in _parts_of_axes(ax)]
             fitted = getattr(ax, "_room", None)
-            now = None if fitted is None else ax._corners()
-            if fitted is not None and abs((now[1] - now[0]) @ (now[2] - now[0])) + min(np.abs(now[1] - now[0])) > 1e-6:
+            if fitted is not None:
+                area, then = fitted
+                now = ax._corners()
+                turn = np.linalg.solve(then[1:] - then[0], now[1:] - now[0])
+            if fitted is not None and abs(turn[0, 1]) + abs(turn[1, 0]) > 1e-6:
                 raise Unread("the axes are turned or sheared, so the room they have is no rectangle of the page: give the "
                              "labels an area, within=P.Area(x0, y0, x1, y1), or make them first and turn it all as one")
             boxes = [mark_of("", parts, reads, (-1e3, -1e3, 1e3, 1e3)) for _, parts, _ in named]
@@ -293,8 +296,6 @@ class _Plan:
             at = np.concatenate([b.boxes.reshape(-1, 2) for b in boxes] + [b.points for b in boxes]) + by
             room = (*at.min(axis=0), *at.max(axis=0))
             if fitted is not None:  # the area the axes were made for, where they stand now
-                area, then = fitted
-                turn = np.linalg.solve(then[1:] - then[0], now[1:] - now[0])
                 ends = (np.array([[area.x0, area.y0], [area.x1, area.y1]]) - then[0]) @ turn + now[0] + by
                 room = tuple(map(float, (*np.minimum(room[:2], ends.min(axis=0)), *np.maximum(room[2:], ends.max(axis=0)))))
         for m in self.clear_of:
