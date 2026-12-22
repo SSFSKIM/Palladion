@@ -188,6 +188,18 @@ def main() -> int:
                       "-pix_fmt", "rgba", "-"]).stdout
         hold(len(listing["chunks"]) > 1 and len(names) == 339 and got == raw,
              f"the lossless video in {len(listing['chunks'])} chunks is the rendered frames, bit for bit")
+        # Each frame of the hardware chunks against its source: none lost, repeated or moved.
+        _, listing, _ = b.master(small, scratch / "small.mp4", size="320x180")
+        lossy = out_of([tool("ffmpeg"), "-v", "error", "-i", scratch / "small.mp4", "-map", "0:v:0", "-f", "rawvideo",
+                        "-pix_fmt", "gray", "-vf", "scale=out_range=full", "-"]).stdout
+        lossy = np.frombuffer(lossy, np.uint8).reshape(-1, 180 * 320).astype(np.float32)
+        source = np.frombuffer(raw, np.uint8).reshape(-1, 180 * 320, 4)[:, :, :3] @ np.array([.2126, .7152, .0722], np.float32)
+        near = [int(np.argmin([np.mean((lossy[i] - source[k]) ** 2) for k in range(max(0, i - 3), min(len(source), i + 4))]))
+                + max(0, i - 3) for i in range(0, len(lossy), 3)]
+        error = float(np.sqrt(np.mean((lossy - source) ** 2))) if lossy.shape == source.shape else 255.0
+        moved = sum(k != i for i, k in zip(range(0, len(lossy), 3), near, strict=True))
+        hold(error < 6 and moved <= len(near) // 50, f"the hardware chunks show their own frames: rms {error:.2f}, "
+             f"{moved} of {len(near)} nearer a neighbour's")
 
         # A damaged chunk.
         victim = b.files(after)[2]

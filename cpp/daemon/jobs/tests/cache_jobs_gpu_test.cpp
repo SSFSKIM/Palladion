@@ -369,6 +369,86 @@ TEST(CacheJobsGpu, ASinkWhoseRecordThrowsLeavesTheDeviceToTheNextJob) {
   EXPECT_EQ(r->backend_errors(), 0u);
 }
 
+// Two squares after one another, 50 and 60 frames at 24 fps: beats further apart than the window (48), so two chunks.
+std::vector<std::uint8_t> two_beats() {
+  et::Package p(24);
+  std::vector<std::uint32_t> beats;
+  for (int i = 0; i < 2; ++i) {
+    const std::uint32_t sq = p.path(0, et::unit_square());
+    p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
+    p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
+    beats.push_back(p.frames(50 + 10 * i, i ? "second" : "first"));
+    p.tween(sq, S::PropertyId::Translation, beats.back(), et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
+  }
+  p.t().root = p.seq(beats);
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+// The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes
+// only the rest; a request that is not of this daemon's plan is refused and publishes nothing.
+TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(two_beats());
+  flatbuffers::FlatBufferBuilder pb;
+  pb.Finish(W::CreateChunkPlanRequestDirect(pb, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                            W::CreateRenderSettingsDirect(pb, "preview", kW, kH), "readback"));
+  const auto* plan = s.daemon.call<W::ChunkPlanReply>("chunk_plan", pb);
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  ASSERT_EQ(plan->frame_keys()->size(), 110u * 32);
+  ASSERT_EQ(plan->chunks()->size(), 2u);
+  struct Spec {
+    std::int64_t first, count;
+    std::string key;
+  };
+  std::vector<Spec> specs;
+  for (const auto* c : *plan->chunks()) specs.push_back({c->first(), c->count(), c->key()->str()});
+  EXPECT_EQ(specs[1].first, 50);
+  const std::string epoch = plan->render_epoch()->str();
+  const fs::path out = s.daemon.dir / "work", store = s.daemon.dir / "cache" / "chunks";
+  const auto encode = [&](const std::vector<Spec>& chunks, const std::string& under) {
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::ChunkSpec>> v;
+    for (const Spec& c : chunks) v.push_back(W::CreateChunkSpecDirect(b, c.first, c.count, c.key.c_str()));
+    b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
+                                               under.c_str(), &v, out.c_str(), store.c_str(), false));
+    return s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
+  };
+  const auto count = [](const fs::path& dir) {
+    std::error_code ec;
+    std::size_t n = 0;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) ++n;
+    return n;
+  };
+  expect_refused([&] { encode(specs, std::string(64, '0')); }, "render epoch");
+  expect_refused([&] { encode({{0, 111, specs[0].key}}, epoch); }, "not of this package's plan");
+  expect_refused([&] { encode({{0, 50, specs[1].key}}, epoch); }, "are not those of chunk");
+  EXPECT_EQ(count(out), 0u);
+  EXPECT_FALSE(fs::exists(store));
+  {
+    int sinks = 0;  // one for each chunk: the second fails at its third frame
+    SinkSeam seam([&](std::unique_ptr<media::FrameSink> inner) -> std::unique_ptr<media::FrameSink> {
+      return std::make_unique<RecordThrows>(std::move(inner), sinks++ == 0 ? 1000 : 2);
+    });
+    expect_refused([&] { encode(specs, epoch); }, "test: record threw");
+  }
+  EXPECT_EQ(count(out), 1u);
+  EXPECT_EQ(count(store / epoch.substr(0, 16)), 1u);
+  fs::remove_all(out);  // another run's directory, the same store
+  const auto* r = encode(specs, epoch);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  ASSERT_EQ(r->done()->size(), 2u);
+  EXPECT_TRUE(r->done()->Get(0)->found());
+  EXPECT_FALSE(r->done()->Get(1)->found());
+  EXPECT_EQ(r->done()->Get(1)->sources()->size(), 60u);
+  EXPECT_EQ(r->frames(), 60u);
+  EXPECT_EQ(count(out), 2u);
+  EXPECT_EQ(count(store / epoch.substr(0, 16)), 2u);
+}
+
 // A sink that cannot be made leaves no temporary behind (the NV12 file is created before it).
 TEST(CacheJobsGpu, NoSinkLeavesNoTemporary) {
   if (!have_device()) GTEST_SKIP();

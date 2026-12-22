@@ -165,6 +165,13 @@ def main() -> int:
         hold((v["codec_name"], v["codec_tag_string"], v["avg_frame_rate"], int(v["nb_read_packets"])) ==
              ("hevc", "hvc1", "60/1", frames), f"picture: {v['codec_name']} {v['codec_tag_string']} "
              f"{v['avg_frame_rate']} fps, {v['nb_read_packets']} frames, transfer {v.get('color_transfer')}")
+        # As the file states them, not as they were checked before it took its name.
+        times = np.array([[float(x) for x in line.split(",")[:2]] for line in out_of(
+            [tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time",
+             "-of", "csv=p=0", video]).stdout.decode().split()])
+        hold(len(times) == frames and np.abs(times[:, 0] - np.arange(frames) / 60).max() < 2e-6 and
+             np.abs(times[:, 1] - 1 / 60).max() < 2e-6 and abs(float(v["start_time"])) < 1e-9,
+             "every frame lasts 1/60 s, the first at 0")
         hold(abs(float(v["duration"]) - seconds) < 1e-3 and abs(float(s["duration"]) - seconds) < 1e-3 and
              (s["codec_name"], s["sample_rate"], s["channels"]) == ("aac", "48000", 2),
              f"sound: {s['codec_name']} {s['sample_rate']} x{s['channels']}, {s['duration']} s beside {v['duration']} s")

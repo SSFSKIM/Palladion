@@ -222,7 +222,8 @@ def _take(folder, job, base_env, validate, *, ready=False):
         rt = Path(tmp) / "rt"
         rt.mkdir(mode=0o700)
         env = dict(base_env, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(Path(tmp) / "cache"),
-                   PALLADION_DAEMON=str(BIN / "palladiond"), PALLADION_DAEMON_IDLE_EXIT="0")
+                   PALLADION_DAEMON=str(BIN / "palladiond"), PALLADION_DAEMON_IDLE_EXIT="0",
+                   PALLADION_CHUNK_STORE_GB="0")  # these takes time the frame cache: no chunk outlives its run
         case = job["case"]
         shot = _shot(case["workload"])
         evidence.require(shot["edit_sha256"] == case["input_sha256"], "shot changed during sitting")

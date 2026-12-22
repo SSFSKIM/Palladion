@@ -146,10 +146,11 @@ def coverage(root, host):
         jobs = report["jobs"]
         if (report["format"] != "palladion.run-report/0" or report["status"] != 0
                 or report["preset"] != "preview" or report["cache"] is not True or report["size"] != size
-                or [j["job"] for j in jobs] != ["build", "lint", "dump", "sheet", "render", "encode"]
+                or [j["job"] for j in jobs][:6] != ["build", "lint", "dump", "sheet", "render", "encode"]
+                or [j["job"] for j in jobs][6:] not in ([], ["master"])  # a narrated scene's sound and join
                 or not all(j["ok"] is True for j in jobs)):
             raise ValueError("wrong preview job sequence")
-        build, _, _, sheet, render, enc = jobs
+        build, _, _, sheet, render, enc = jobs[:6]
         count = build["frames"]
         if (type(count) is not int or count <= 0 or enc["sink"] != "hardware"
                 or render["device"] != enc["device"] or enc["rate"] != build["rate"]

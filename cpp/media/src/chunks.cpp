@@ -23,15 +23,19 @@ std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> keys, std::span<co
     std::sort(at.begin(), at.end());
     at.erase(std::unique(at.begin(), at.end()), at.end());
 
-    std::vector<int64_t> cuts{0};
-    const auto smaller = [&](int64_t a, int64_t b) {  // of two boundaries, a wins over b
-        const auto order = keys[size_t(a)] <=> keys[size_t(b)];
+    // A boundary a frame or two after another opens nothing of its own (a one-frame step, the end of a set-up).
+    std::vector<bool> trails(at.size());
+    for (size_t i = 0; i < at.size(); ++i) trails[i] = at[i] - (i ? at[i - 1] : 0) <= 2;
+    const auto wins = [&](size_t a, size_t b) {
+        if (trails[a] != trails[b]) return !trails[a];
+        const auto order = keys[size_t(at[a])] <=> keys[size_t(at[b])];
         return order < 0 || (order == 0 && a < b);
     };
+    std::vector<int64_t> cuts{0};
     for (size_t i = 0; i < at.size(); ++i) {
-        bool cut = true;
-        for (size_t j = i; cut && j-- > 0 && at[i] - at[j] <= rule.window;) cut = !smaller(at[j], at[i]);
-        for (size_t j = i + 1; cut && j < at.size() && at[j] - at[i] <= rule.window; ++j) cut = !smaller(at[j], at[i]);
+        bool cut = at[i] > rule.window && n - at[i] > rule.window;
+        for (size_t j = i; cut && j-- > 0 && at[i] - at[j] <= rule.window;) cut = !wins(j, i);
+        for (size_t j = i + 1; cut && j < at.size() && at[j] - at[i] <= rule.window; ++j) cut = !wins(j, i);
         if (cut) cuts.push_back(at[i]);
     }
 

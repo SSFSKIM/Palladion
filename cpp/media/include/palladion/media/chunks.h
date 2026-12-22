@@ -20,15 +20,17 @@ struct ChunkRange {
 // In frames. Two seconds and eight: a chunk's costs beside a longer one's are one key frame, and at most one frame
 // drawn again where it starts inside a hold; an edit encodes again the chunks it touches.
 struct CutRule {
-    int64_t window = 120;   // a cut has the smallest key of the boundaries this near, so no two cuts are nearer
+    int64_t window = 120;   // no two cuts are this near, nor a cut to either end
     int64_t longest = 480;  // a stretch without a cut is divided every so many frames; what is left may be half longer
     static CutRule at(Rate);
 };
 
 // Cuts frames 0 .. frameKeys.size() - 1 into chunks, in order. `boundaries` are the frames where a beat starts or ends,
-// in any order, repeats and frames outside the video allowed. One of them is a cut when no other within the window has a
-// smaller frame key (of equal keys, the earliest counts as smaller). The rule reads what the frames are and never where
-// they stand, so after an edit the same cuts are found again a window or two past it, whatever it inserted or removed.
+// in any order, repeats and frames outside the video allowed. One of them is a cut when no other within the window
+// wins over it: one that follows another by a frame or two loses to one that does not, then the smaller frame key wins,
+// then the earlier. The video's first frame and its end win over any. The rule reads what the frames are and never how
+// far into the video they stand, so after an edit the same cuts are found again a window or two past it, whatever it
+// inserted or removed.
 std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> frameKeys, std::span<const int64_t> boundaries,
                                     const CutRule&);
 

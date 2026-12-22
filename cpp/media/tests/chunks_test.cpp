@@ -111,12 +111,31 @@ TEST(Chunks, AnEditAmongDenseBeatsStaysLocal) {
     }
 }
 
-TEST(Chunks, EqualKeysCutAtTheEarliest) {
-    // The same still at every boundary, 50 frames apart.
+// What the SDK's timelines hold: a one-frame step before a beat and one after its first frame. The cut is at the first of
+// the three, so a beat that takes another length leaves the chunk before it as it was.
+TEST(Chunks, BoundariesAFrameApartAreOne) {
+    const auto with = [](int64_t second) {
+        Video v = video({{1, 200}, {2, second}, {3, 300}});
+        v.boundaries.insert(v.boundaries.end(), {1, 199, 201, 199 + second, 201 + second});
+        return v;
+    };
+    EXPECT_EQ(plan(with(250)), (std::vector<ChunkRange>{{0, 199}, {199, 250}, {449, 301}}));
+    for (int64_t n = 210; n < 260; ++n) {
+        Video v = with(n);
+        v.keys[201] = palladion::ir::blake3({reinterpret_cast<const uint8_t*>(&n), sizeof n});  // drawn at another pace
+        EXPECT_EQ(plan(v)[0], (ChunkRange{0, 199})) << n;
+        EXPECT_EQ(plan(v)[2], (ChunkRange{199 + n, 301})) << n;
+    }
+}
+
+TEST(Chunks, OfEqualKeysTheEarliestIsTheCut) {
+    // The same still at every boundary, 100 frames apart: each has an earlier one near enough to win.
     Video v;
-    v.keys.assign(400, Hash{});
-    for (int64_t f = 0; f < 400; f += 50) v.boundaries.push_back(f);
-    EXPECT_EQ(plan(v), (std::vector<ChunkRange>{{0, 50}, {50, 350}}));
+    v.keys.assign(1000, Hash{});
+    for (int64_t f = 0; f < 1000; f += 100) v.boundaries.push_back(f);
+    EXPECT_EQ(plan(v), (std::vector<ChunkRange>{{0, 480}, {480, 520}}));
+    v.boundaries = {300, 400, 500};
+    EXPECT_EQ(plan(v), (std::vector<ChunkRange>{{0, 300}, {300, 700}}));
 }
 
 TEST(Chunks, TheKeyIsOfTheSettingsThePresetAndTheFramesInOrder) {
