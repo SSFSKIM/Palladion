@@ -11,6 +11,7 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
+#include "node_marks.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -347,12 +348,11 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
 
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots) {
   std::vector<std::uint32_t> out, stack(roots.begin(), roots.end());
-  std::vector<char> seen(graph.nodes.size(), 0);
+  NodeMarks seen(graph.nodes.size());
   while (!stack.empty()) {
     const std::uint32_t x = stack.back();
     stack.pop_back();
-    if (x >= graph.nodes.size() || seen[x]) continue;
-    seen[x] = 1;
+    if (x >= graph.nodes.size() || !seen.mark(x)) continue;
     const ExprNode& n = graph.nodes[x];
     if (n.op == ExprOp::Read) out.push_back(n.index);
     for (std::uint32_t o : n.operands()) stack.push_back(o);

@@ -77,7 +77,7 @@ KEEPS_GEOMETRY = frozenset((
 
 # Each read served, by the name the author calls: the SDK's own implementations (functions,
 # a property's getter) whose reads go only through the path's own points, matched by
-# identity (`_implementations`: resolved at first use, since geometry and plot import this).
+# identity (pinned by plain_reads.install as each class is defined).
 READS = {
     "get_start": ("mobject.placement:Placement.get_start", "geometry.arc:TipableVMobject.get_start",
                   "plot.number_line:NumberLine.get_start"),
@@ -99,20 +99,15 @@ READS = {
 _RESOLVED: dict = {}
 
 
-def _implementations(method: str) -> tuple:
-    """The functions `READS` names for `method`, by identity."""
-    import importlib
-
-    got = _RESOLVED.get(method)
-    if got is None:
-        out = []
-        for name in READS.get(method, ()):
-            module, path = name.split(":")
-            cls_name, attr = path.split(".")
-            f = vars(getattr(importlib.import_module(f"palladion.{module}"), cls_name))[attr]
-            out.append(f.fget if isinstance(f, property) else f)
-        got = _RESOLVED[method] = tuple(out)
-    return got
+def pin_reads(cls):
+    """Pin the installed SDK functions, not whatever instrumentation
+    happens to be on the class the first time someone reads a point."""
+    module = cls.__module__.removeprefix("palladion.")
+    for method, paths in READS.items():
+        path = f"{module}:{cls.__qualname__}.{method}"
+        if path in paths:
+            f = vars(cls)[method]
+            _RESOLVED.setdefault(path, f.fget if isinstance(f, property) else f)
 
 
 FAMILY_WIDE = frozenset(("get_center_of_mass",))  # served only on a handle with no members
@@ -288,6 +283,22 @@ def _same(r: Read, q: Read) -> bool:
             and np.array_equal(r.points, q.points))  # each set of points and members read is proved
 
 
+def copy_world_reads(node, copied, memo):
+    """A live endpoint is a local literal times a world read. When redirecting
+    that read, prove the literal against the copy too, not just the original."""
+    for read in _READS.get(node, ()):
+        h = read.handle()
+        other = memo.get(id(h)) if h is not None else None
+        if (other is None or other.node is not copied or not np.array_equal(other._pts, read.points)
+                or _shape(h) != read.shape):
+            raise PointsReadRefused(read.site, f"{read.method} uses local points that the copy does not preserve. "
+                                    "Copy the path first, then attach the follower to the copied path.")
+        r = Read(other, read.points, read.method, read.site, _shape(other))
+        reads = _READS.setdefault(copied, [])
+        if not any(_same(r, q) for q in reads):
+            reads.append(r)
+
+
 def _implementation(cls, method: str):
     """The function `cls` reads `method` with (a property's getter), as its class holds it."""
     f = getattr(cls, method, None)
@@ -308,7 +319,8 @@ def servable(view) -> bool:
     real = view._real
     if real is not ctx.root or not ctx.direct:
         return False
-    if not any(_implementation(type(real), ctx.method) is f for f in _implementations(ctx.method)):
+    read = _implementation(type(real), ctx.method)
+    if not any(read is _RESOLVED.get(path) for path in READS.get(ctx.method, ())):
         return False
     cls, node = type(real), real.__dict__.get("node")
     if type(node) is not Path or not isinstance(real, VMobject):

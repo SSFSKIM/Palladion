@@ -1521,6 +1521,8 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
     if (!placed_ok) return report(false);
   }
 
+  g_last.scenes = range->work().scenes;
+
   // Warnings of re-choice spans that show nothing of their own.
   for (const Avoider& a : avoiders)
     for (std::size_t k = 1; k < a.keys.size(); ++k) {
@@ -1551,6 +1553,7 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
       box->max = std::make_unique<S::Vec2>(x0 + e.w, top);
       box->origin = std::make_unique<S::Vec2>(s.x, s.y);
       box->baseline = e.baseline ? s.y : top - e.h;
+      if (e.baseline && *e.baseline != e.oy) box->baseline = top - *e.baseline;
       boxes.push_back(std::move(box));
     }
     for (const lp::Travel& t : a.travels) {
