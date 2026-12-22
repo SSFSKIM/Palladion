@@ -6,6 +6,409 @@ No new device measurements. Start only after the overlay node is on main.
 and logical traffic. Here the question is whether **one** dispatch fits,
 including the case where only one thread has much work.
 
+## What G is built to be fast at
+
+**The main speed target is a fresh frame of illustration: no kept coverage,
+every pass run.** In the illustration video counted on 2026-12-22 only 45 of
+285 changes touched a tenth of the draws or less, so most of its changing
+frames may have little to reuse. Maths frames are nearly empty and are held
+by [the empty-tile rule](#what-an-empty-tile-costs).
+
+The reference is the spike on the L4 (2⁻¹⁰ grid, RGBA8 to device-local
+memory), 1080p / 4K:
+
+| Fresh frame | Whole | Fine pass (P6) | All other passes |
+|---|---|---|---|
+| `W-illus-flat` | 3.87 / 7.51 ms | 3.16 / 6.10 | 0.70 / 1.41 |
+| `W-illus-flat-paint-f1`, where the opaque cut removes nothing | 5.27 / 11.50 ms | 4.56 / 10.06 | 0.71 / 1.44 |
+
+- **P6 is 81–87% of these frames, so work goes there first.** Its cost is
+  spread over the edged entries and is highest in 64-sample pixels.
+- G.2 adds what the spike lacked: half rounding, the pinned transfer, first
+  writer clears, checked sizes and dispatch cuts. Time each addition
+  against these rows, on both files. A slower row is explained, not gated.
+- `W-math` is still timed first, as the spec says, because fixed costs show
+  there. It is a check on overhead, not the target to tune for.
+- On the Mac the fresh path is P's CPU coverage plus the G.1 composite.
+  Tune the pair, by whole-frame time.
+
+### What bounds the fine pass, and what could be saved
+
+Counted with F's reference at `3493daedf` on the timed frames of
+`W-illus-flat` (median of ten), with no change to its pixels. Entry, cut and
+complex-pixel counts equal the spike's. Here an *entry* is one draw in one
+tile, and it is *edged* if one of its segments meets the tile.
+
+| 1080p / 4K | Count | Share |
+|---|---|---|
+| Segments × tiles, all | 593,958 / 833,711 | |
+| hidden below an opaque solid, already skipped by P6 | 100,616 / 186,061 | 17% / 22% of all |
+| &nbsp;&nbsp;in tiles where one opaque solid covers everything | 1,968 / 9,722 | 0.3% / 1.2% of all |
+| **evaluated by P6** | 493,302 / 647,503 | 83% / 78% of all |
+| &nbsp;&nbsp;of edged entries with no visible pixel | 25,471 / 21,219 | 5% / 3% of evaluated |
+| Edged entries evaluated | 43,836 / 76,931 | |
+| &nbsp;&nbsp;with no visible pixel | 4,999 / 5,490 | 11% / 7% |
+| Edge pixels evaluated (entry × pixel) | 739,365 / 1,347,190 | |
+| &nbsp;&nbsp;taking 64 samples | 643,007 / 1,139,641 | 87% / 85% |
+| &nbsp;&nbsp;**hidden by a later opaque draw** | 186,451 / 234,246 | **25% / 17%** |
+| Tiles showing only solids | 3,045 / 18,171 | 37% / 56% |
+| &nbsp;&nbsp;one opaque solid | 2,062 / 10,922 | 25% / 34% |
+
+On the file where nothing is opaque (`-paint`, frame 1) the hidden shares
+are zero, so occlusion can't help there.
+
+**Most of what P6 evaluates is visible.** What skipping hidden
+edge pixels can save is in [the expected result](#expected-result).
+One-solid tiles are common but hold almost no segments: the cut has already
+taken them.
+
+**The larger cost is what each visible edged entry takes.** P6 takes 72 ns
+per evaluated edged entry at 1080p and 79 ns at 4K, on both illustration
+files, although one evaluates 1.4–1.6 times as many as the other (stress:
+65 / 84 ns). On `-paint` frame 1, P6 takes 4.56 / 10.06 ms, and compositing
+the same frame from kept records takes 0.78 / 1.71 ms, so about 83% is
+coverage.
+
+### Where the lanes go
+
+One tile is a group of 256 lanes, or eight subgroups of 32. The spike's
+kernel (`g2_fine.slang`) goes through these phases for each entry. A *slot*
+is one subgroup for one round, counting subgroups that wait at the barrier.
+Counted with F's reference, not timed; a slot's length differs by phase.
+
+| Phase, per entry | Lanes | `W-illus-flat` slots, 1080p / 4K | Lanes with work |
+|---|---|---|---|
+| A: each segment on each of 16 pixel rows | 16 per segment | 22% / 18% | **about 6%**: a segment reaches 1.8 / 2.2 rows |
+| B1: corner winding of each pixel | 256 | 16% / 14% | all |
+| B2: edge pixels | **already queued**, one subgroup per pixel | 39% / 37% | see below |
+| Composite, solids included | 256 | 22% / 29% | about half: pixels the entry covers |
+| Complexity, once per tile | one per segment | 2% / 2% | nearly all |
+
+**Edge pixels are already packed within an entry.** What a queue shared by
+the whole tile can still remove is the last, partly filled round of each
+entry, and waiting for the slowest pixel:
+
+| Edge-pixel phase, 1080p / 4K | `W-illus-flat` | `-paint` | `S-60k` | `W-math` |
+|---|---|---|---|---|
+| Slots today ÷ one queue per tile | 1.17 / 1.14 | 1.16 / 1.14 | 1.25 / 1.24 | 1.02 / 1.02 |
+| The same, each entry weighted by its segments | 1.12 / 1.11 | 1.12 / 1.12 | 1.20 / 1.20 | 1.08 / 1.10 |
+| Segment tests on the slowest subgroup, today ÷ per tile | 1.34 / 1.24 | 1.32 / 1.23 | 1.41 / 1.43 | 1.03 / 1.03 |
+| One queue per tile ÷ perfect packing across tiles | 1.02 / 1.03 | 1.02 / 1.03 | 1.02 / 1.03 | 1.07 / 1.07 |
+| Edged tiles with 16 edge pixels or fewer | 12% / 15% | 9% / 9% | 0.3% / 6% | 23% / 24% |
+| share of the segments they hold | 1% / 2% | 1% / 1% | 0% / 1% | 10% / 12% |
+
+The weighted row compares with one subgroup per edge pixel, without rounding.
+
+- **The tile queue's ceiling is small:** 4–6% of all slots on illustration
+  and 9% on stress. Waiting subgroups may also be free lanes for another
+  tile, so the real gain can be lower.
+- **Packing per tile is enough.** Packing across tiles adds 2–3%, and 7% on
+  `W-math`, where P6 is not the limit.
+- **Phase A has more idle lanes than B2.** One lane per row a segment
+  reaches, in place of 16 per segment, would need 28,401 / 44,230
+  subgroups in place of 486,100 / 777,292 slots. That is a ceiling of
+  about 20% / 17% of all slots. It needs a prefix sum over the segments,
+  and the corner corrections of segments left of the tile need their rows.
+
+**No phase has a time of its own on the L4 yet, so the order below is
+provisional** until [G's first run](#gs-first-run).
+
+1. **Skip hidden edge pixels** (25% / 17% above), one subgroup each. Find
+   each pixel's last fully covering opaque draw first. This is exact: such
+   a draw resets the colour, all four point alphas and the id. A hidden
+   draw's edges **still count** when deciding whether the pixel is complex.
+   Kept records and the test that compares records need the hidden coverage
+   too, so the skip is only for fresh frames that write no record.
+2. **Phase A by reached rows.**
+3. **One edge-pixel queue per tile.** It is worth building if the profile
+   shows waiting in B2, or if 1 and 2 need it anyway. 1 does: the last
+   opaque draw is known only after every entry's B1.
+4. **Tiles showing only solids,** one evaluation each. They hold no coverage
+   work, and are 8% of tiles in the counted illustration video and at most
+   0.01% in the three maths ones.
+
+### Expected result
+
+**Plan on about 3.3 ms at 1080p and 6.7 ms at 4K for `W-illus-flat`, against
+3.87 / 7.51 in the spike. The ceiling of items 1–3 is 2.7 / 5.8 ms.** That
+is 15% / 11% less time, and 30% / 23% less at the very best.
+
+| Share of P6 removed at most, 1080p / 4K | `W-illus-flat` | `-paint` |
+|---|---|---|
+| Skip hidden edge pixels: 25% / 17% of B2 | 10% / 6% | 0 |
+| Phase A by reached rows | 20% / 17% | 19% / 15% |
+| One edge-pixel queue per tile | 6% / 5% | 5% / 4% |
+| Whole frame at that ceiling | 2.7 / 5.8 ms | 4.2 / 9.5 ms |
+| **Whole frame planned on, half of that** | **3.3 / 6.7 ms** | **4.7 / 10.5 ms** |
+
+Assumptions, none of them measured on the L4:
+
+- Every slot of P6 costs the same time, so a share of slots is a share of
+  time. If B2's slots are dearer than A's, item 1 gains and item 2 loses.
+- The three savings add up. They overlap in part, since a skipped pixel also
+  leaves the queue.
+- Half of a ceiling is a guess at what survives the prefix sum, the second
+  pass over a tile's entries and lanes that were busy with other tiles.
+- The passes before P6 stay at 0.70 / 1.41 ms.
+- Nothing is charged for what G.2 adds to the spike: half rounding, the
+  pinned transfer, clears and checked sizes. Those can use up the gain.
+
+### The real illustration video is lighter than its test file
+
+Six frames of the illustration package at 1080p, counted with a scratch copy
+of P (`9ac7b045a`) on palladion-cpu:
+
+| Per frame | Real video | `W-illus-flat` |
+|---|---|---|
+| Edged entries | 8,700–9,000 | about 44,000 |
+| Segments × tiles | 73,000–76,000 | 593,958 |
+| Edge pixels hidden by a later opaque draw | 14–15% | 25% |
+
+- **At the test file's 72 ns an edged entry, P6 would take about 0.65 ms on
+  a real frame,** and the whole GPU frame perhaps 1–1.5 ms. That is an
+  estimate from counts. P needs about 39 ms of one L4 core for the same
+  tiles, so what G.2 saves on this video is mostly CPU time.
+- **Skipping hidden pixels is exact:** 0 pixels and ids differ on all six
+  frames. In P it saves about 8% of the tile time (18.6 to 17.1 ms on that
+  machine). A skipped record can't be kept or compared with F's, because
+  what is hidden depends on opacity, which the key leaves out.
+- On this video item 1's ceiling for P6 is therefore nearer 6% than 10%.
+
+### If the segment walk or the sampling holds most of P6
+
+**Fewer samples are already ruled out.** 64 samples stay (findings §22.2,
+2026-12-12): 32 cost accuracy, and on Metal skipping every sample test took
+only 4–13% off the frame. There the cost of an edge pixel was fetching and
+walking its segments. The L4 may differ; the first run tests it.
+
+**A cheaper form for the same pixels has many to work on.** Share of sampled
+edge pixels, by the segments that meet them, 1080p / 4K:
+
+| | `W-illus-flat` | `-paint` | `S-60k` | `W-math` |
+|---|---|---|---|---|
+| **One segment, straight through** | **69% / 72%** | 73% / 77% | 49% / 71% | 43% / 53% |
+| Two | 20% / 18% | 18% / 16% | 50% / 29% | 45% / 41% |
+| Three or more | 12% / 10% | 9% / 7% | 1% / 0% | 12% / 6% |
+| Mask all ones or all zeros | 7% / 7% | 7% / 8% | 59% / 70% | 22% / 24% |
+
+- **Pack more of these pixels into a subgroup.** Today each takes 32 lanes at
+  two samples a lane. A pixel with one segment has one fetch and one corner
+  test, so eight samples a lane would put four such pixels in one subgroup.
+  The tests are the same, so the bytes are too. If the tests themselves are
+  nearly free, as on Metal, this removes at most about half of B2's slots,
+  or 20% of P6's. If they are the cost, it removes little.
+- **Edges that lie on the pixel's border** give a uniform mask. On the stress
+  file that is most of them. Testing for it first is exact and cheap, but
+  illustration has few.
+
+### G's first run
+
+It starts once the overlay node is on main, in a slot from the L4's queue, on
+an L4 nobody else is using. It runs the spike's existing binary and no G
+code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
+
+- **Files:** `W-illus-flat` (the ten timed frames), frame 173 of the real
+  illustration video, `W-illus-flat-paint` (frame 1), then `S-60k` (frames 0
+  and 4) if time is left; 1080p and 4K. Where the test file and the real
+  frame rank the phases differently, the real frame decides.
+- **Arms:** setup only, then one more phase at a time up to the whole pass,
+  twice, the second time in reverse. The complexity marks and the segment
+  walk are also taken out alone. A cycle profile gives a second view of A,
+  B1 and B2.
+- **What it cannot do:** take phase A or the composite out alone. B2 needs
+  A's lists. For those only the chain and the profile exist.
+- **Reading it:** where the chain and the profile disagree on which phase is
+  larger, the order stays open. Pixels of switched-off arms are wrong on
+  purpose. The arms with everything on must first repeat 3.16 / 6.10 ms for
+  `W-illus-flat`'s P6 within 5%, or the run is void.
+- **Clocks:** the arms differ in load, so a card that lowers its clocks on the
+  light ones would fake a phase's cost. Run it with clocks held at maximum:
+  the advisor does that for a given pin and resets them afterwards.
+  The script samples them every 100 ms into `OUT.jsonl.clocks`. If the memory
+  clock, or the core clock beyond a few percent, differs between arms, the
+  run is void.
+
+From this branch's worktree:
+
+    tools/on palladion-l4 --commit "$(git rev-parse HEAD)" 'mkdir -p ~/.local/share/n5-g-phase-run'
+    scp -3 'palladion-cpu:.local/share/n5-g-phase-run/{tier0n-g2,real-173-*.pdl}' palladion-l4:.local/share/n5-g-phase-run/
+    tools/on palladion-l4 --no-sync 'd=$HOME/.local/share/n5-g-phase-run; tools/measure docs/doperpowers/ledgers/2026-12-22-n5/g-phase-run.sh $d/tier0n-g2 $HOME/.local/share/tier0n/data $d/rows.jsonl'
+
+The binary (SHA-256 starts `1b9c86e10c38e8a4`) was built at `4ee8ea30d`; the
+code is that of `5bbf22547`, which adds only findings and rows. If it is
+gone, build target `tier0n-g2` there on palladion-cpu. The run should take a
+few minutes; allow 15. Not run yet: the script has only been checked with a
+stand-in binary, and the L4's data directory has not been looked at.
+
+**Order and memory of a shared queue.** Paint order is kept by compositing
+from a small table, never from the queue. Work goes in batches of entries in
+paint order:
+
+- Per entry, 68 B: 256 touched bits, 256 covered bits, and the offset of its
+  first result. A pixel finds its result by counting the touched bits before
+  it, as in an X2 chunk.
+- Per edge pixel, 8 B: the 64-sample mask, or area and point bits.
+- A batch holds at most 32 entries and 512 edge pixels: 2.1 KB + 4 KB of
+  group memory. The per-pixel segment lists come on top, and are the larger
+  part (8 KB for 256 pixels in the spike). Keep the total under Apple's
+  32 KB.
+- **A full batch is not an overflow.** The group evaluates it, composites it,
+  keeps its colour or fragments in registers and goes on with the next. One
+  entry has at most 256 edge pixels, so it always fits. At `W-illus-flat`
+  3.6% / 0.5% of edged tiles need a second batch for their edge pixels, and
+  the largest holds 1,256 / 890.
+- The skip in 1 sees opaque draws in the same batch only. To see later
+  batches, run B1 for the whole tile first and keep one word per pixel: the
+  rank of its last covering opaque draw (1 KB).
+
+**F's closed tile edges add work on the stress file.** `S-60k` now has
+123,457 / 206,693 entries a frame, against 109,632 / 171,568 in the timed
+spike: 13% / 20% more, because many of its shapes end exactly on a tile
+edge. Illustration does not change. At the rates above that is up to
+0.9 / 3 ms, and less if an entry that only touches the tile's edge is
+cheaper than average. Compare G's stress row with this in mind.
+
+**Reuse is a separate step (R), added to this path and never a substitute
+for it.** It is justified per video, by the share of `segments × tiles` work
+left in the tiles that changed: reusing many cheap tiles saves little. Its
+design and its place in the order wait for that count.
+
+## What R would keep, and how it finds it
+
+R needs no second format. It keeps X2 as F and P already write it
+([`record.h`](../../../../cpp/render/coverage2d/include/palladion/render/coverage2d/record.h)):
+
+| | |
+|---|---|
+| **Kept** | For each pinned frame: one `Index` per tile (128-bit key, word offset, word length; length 0 is an empty tile) and the version 2 records it points to. No colour, no `Y5`, no finished tiles. |
+| **Found by** | The pinned frame the plan names, then the same tile position in its `Index`, then equality of the 128-bit key. No search over other positions or frames. |
+| **Key covers** | Version, grid, frame size, tolerance, sample pattern and tile position; the entry count after the opaque cut; per surviving entry its rank, fill rule, corner winding, edged and opaque-solid flags and segment count; per segment its rank and snapped ends. |
+| **No key** | All four words zero: the tile was written without a key. It never matches, not even another zero. P's branch (#645, `9ac7b045a`) adds this to `rebase`. A real key, an empty tile's included, is a sum of hashes and is zero only by a 2⁻¹²⁸ accident, which would be a miss. |
+| **Key leaves out** | Draw index, paint and entity. A match therefore takes this frame's paints, and its draw indices are rebased by rank before the record is kept again. |
+
+What this asks of G now, so that R adds a branch and not a rewrite:
+
+- After P5, every entry can still give its **original draw index**, fill
+  rule, corner winding and segment count, and every incidence its snapped
+  ends in grid units. These are the key's inputs. A packed private form is
+  fine if it loses none of them.
+- P6 keeps this order: rank, opaque cut, **then** coverage. The key belongs
+  between the last two. A hit skips coverage and composites the record.
+- P6's coverage code can emit the record. A test build does it for every
+  tile and compares it with F's canonical form, which G.2's acceptance
+  needs anyway. **A fresh frame that nobody pins writes no key and no
+  record**, so it pays nothing for R.
+
+A hit saves P6's coverage only: P0–P5 have already run for this frame. When
+all geometry is equal, R skips those too and only composites. Where the GPU
+keeps the records is N3's request D.
+
+**R can serve the CPU executor alone, before any GPU lookup exists.** The
+advisor's order on 2026-12-22: the CPU half right after G.1 if P's timings on
+the real videos justify it, the GPU half after G.2's timings.
+
+- P already keeps both parts in host memory, and computes a tile's key
+  before its coverage. A hit copies the record and rewrites its draw indices.
+- G.1 receives the same `Index` and records whether a tile was computed or
+  reused. No shader, stream layout or fused form changes, and request D is
+  not needed.
+- **One F helper is missing.** `rebase` takes this frame's finished record
+  as its witness, which is the work R wants to skip. R needs a form that
+  takes the reference record and this frame's surviving entries in paint
+  order (draw index and the two flags), checks count and flags, and returns
+  the record with the new indices. It must also take both keys, or its caller
+  must refuse a zero one: entries alone cannot show that a key was skipped. F adds it when R starts, tested against
+  today's `rebase` on every tile of the 142 frozen frames.
+- A frame whose geometry is wholly unchanged should share the whole step
+  with new paints, and skip flattening and binning too.
+
+What it can save, from gpu-driven-rendering's count at 1080p against the
+frame before: unchanged geometry holds 78% of the segments × tiles on
+linearity, 84% on recap, 96% on projectile and 14% on illustration. These
+are shares of work, not times.
+
+light-transport's count of tiles, with F's keys and P equal to F on every
+frame, 1080p. A busy tile has an entry; there are 8,160 tiles:
+
+| Frame, against the one before | Busy tiles | Key already held |
+|---|---|---|
+| linearity 1203, median / 2163, p90 | 127 / 523 | 95% / 100% |
+| recap 604, median / 899, p90 | 854 / 1,248 | 95% / 98% |
+| projectile 1474, median / 2628, p90 | 790 / 1,368 | 93% / 97% |
+| illustration 173, median | 4,641 | 13% |
+
+Also not times. `n5-cpu-pairs` on the mini gives the time, and decides R.
+
+## Stroke outlines that stay on the GPU
+
+light-transport found that illustration's flattening row (about 10 ms of CPU
+a frame) is mostly stroke outlines. The agreed rule builds an outline without
+the draw's translation, and for a draw in view without the 2D camera's map
+where that is a uniform scale matching the stroke scale. What was left out is
+applied afterwards, as a fill's transform is. Share of outline points whose
+key the previous changed frame already holds (a count, not a time): 98.6% on
+illustration, 55% linearity, 48% projectile, 36% recap, and 96% on one small
+example with a camera zoom. What this means for G:
+
+- **G.1 is not affected.** It receives finished records, with no path or
+  outline in them.
+- **G.2's input already has the right form.** The spike keeps paths resident,
+  and P0, P2 and P5 apply each draw's own 2×3 transform to them. A stroke
+  becomes a draw whose path is its outline and whose transform is what the
+  outline left out.
+- **It adds no work per segment.** P2 and P5 transform every point today.
+  P6 sees only snapped, placed segments. Binning still runs every frame:
+  P0–P5 are 0.70 / 1.41 ms on `W-illus-flat`.
+- **What G.2's contract must keep:** an outline is a path of its own, named by
+  the content it was built from. It is never merged into a buffer built per
+  frame, and no position is baked into its points.
+- **The spike's times leave this cost out.** Its files hold outlines already
+  expanded, and its paths are resident before the timed frames. So the
+  3.3 / 6.7 ms above do not include building or uploading a new outline. The
+  findings give uploading whole frames of paths 0.5–3.8 ms of CPU and
+  3.6–9.2 MB, with GPU time unchanged.
+
+Not built in G.1. For G.2 the memory is small: the distinct outlines of any
+12 frames in a row came to under 1 MB on the four videos, counted with a
+rough form of the rule. Eviction is G.2's to decide.
+
+### Deep zooms: the last map goes about a point in view
+
+The function applies a draw's last map in binary32. Deep in a zoom, a large
+product and a large translation cancel there, for fills and strokes, kept
+outline or not. The evaluator re-bases a draw about the view once zoom ×
+distance passes 1,024 frame units, so the worst case lies just below that.
+Rounding of points alone, from a small script and not the engine, as largest
+error / largest change between two frames of a slow zoom, in px:
+
+| | 1080p | 4K |
+|---|---|---|
+| built in place, as today | 0.022 / 0.034 | 0.043 / 0.067 |
+| kept outline | 0.025 / 0.032 | 0.049 / 0.064 |
+| kept outline, map about a point in view | 0.009 / 0.0004 | 0.017 / 0.001 |
+
+Rule 5a of the below-package design (4.3) already binds the third form,
+`px = M·(p − a) + b`. F has it in #669, `coverage2d/last_map.h`, for every
+draw; `a` is 0 where the plain translation is within 4,096 px. For G.2 that is
+two more floats a draw, and one subtraction a coordinate in P0, P2 and P5.
+
+## Fully transparent draws
+
+**G drops them on the CPU, before any upload, bound or bin.** A draw is
+dropped when the binary32 product of its colour alpha and its opacity is 0.
+At `W-math` frame 0 these are 2,254 of 2,337 draws and hold 99% of the path
+points (P's count).
+
+- Its path is never read, looked up, pinned, uploaded or checked. Its colour
+  and opacity still are. F and P follow the same rule.
+- It keeps its draw index and paint slot, because records name draws by
+  index. P0 therefore reads a compact list of visible draws, each with its
+  original index.
+- G.1 uploads P's paint table whole: 20 B a slot, about 47 KB on that frame.
+  G.2 can upload only the visible draws' paints and map to the original
+  index where a record is written.
+- The admission summary below counts visible draws only.
+
 ## What gets admitted
 
 Before the resolver, even for a hit, read a small immutable summary of the
@@ -54,7 +457,8 @@ total = worst = the heaviest lane's trip count, even on the finest cut.
 
 | Pass | Axis, finest one | L4 work terms per chunk, besides fixed | Serial chains to price separately |
 |---|---|---|---|
-| G.1 S, empty and simple | tiles | 32/tile + 16/entry visit + 1/payload word + 0.25/id | longest record and payload walk |
+| E, empty tiles ([below](#what-an-empty-tile-costs)) | G.1: empty tiles; G.2: all tiles | 32/tile + 0.25/id + output bytes | none |
+| G.1 S, simple pixels | nonempty tiles | 32/tile + 16/entry visit + 1/payload word + 0.25/id | longest record and payload walk |
 | G.1 C32, complex complement | complex tiles | 32/tile + 32/batch-entry + 1/mask word + 1/fragment update + 0.25/id | batches × entries, mask and fragment walks |
 | P0 draws and stripe clears | max(draws, clear stripes) | 4/draw + 0.25/cleared word + 1/bound point if scanned | longest bounds/stripe walk |
 | P1 prep | one group | 8/draw scanned + 1/scan combine | longest scan chain |
@@ -62,10 +466,10 @@ total = worst = the heaviest lane's trip count, even on the finest cut.
 | P3 rows | draw rows | 4/row + 40/path tile | widest row prefix |
 | P4 scan | one group | 2/tile or row scanned + 1/scan combine | longest scan chain |
 | P5 place | rows + verbs | P2 terms again + 4/row + 2/path tile + 4/entry placed | max of placement and repeated geometry chains |
-| P6 fine | tiles | 32/tile + 2/pre-cut entry + 0.0625/rank pair + 16/survivor + 2/edge-row + 1/pixel-edge visit + 0.125/sample-edge test + 1/fragment update + 0.25/id | rank loop, prefix, segment/row work, longest pixel walk including queued tests |
+| P6 fine | nonempty tiles, indirect; extent charged as all tiles | 32/tile + 2/pre-cut entry + 0.0625/rank pair + 16/survivor + 2/edge-row + 1/pixel-edge visit + 0.125/sample-edge test + 1/fragment update + 0.25/id | rank loop, prefix, segment/row work, longest pixel walk including queued tests |
 | Report readback | Copy | not a compute Cost | none |
 
-S and C32 are disjoint complements on **both** outputs. A batch is up to
+E, S and C32 are disjoint complements on **every** output, and so are E and P6. A batch is up to
 32 complex pixels of one tile. If S also scans complex tiles, charge those
 visits. No discount for culling without proof. For P6 count pre-cut
 `n × n` per tile; all later loops use conservative surviving counts.
@@ -101,6 +505,147 @@ unit and spread over the frame. A cost must rise with its loop. Require
 two stamp-free sweeps and an upper envelope within the swept ranges for
 Calibrated; retain Provisional outside. Prices are time, not the slot sizes
 or the extra traffic estimated in the lowering ledger.
+
+### Metal: start with one dispatch per tile class
+
+On the mini, today's 2D node (#535 at `9fb78818d`; rows in
+[its calibration ledger](../2026-12-22-c12-n4-2d-calibration.md), which lands with it)
+was faster with its simple and complex tiles in separate dispatches than in
+one fused dispatch, except where every tile is complex:
+
+| Separate ÷ fused time | Mini, 2026-12-22 | An L4, 2026-12-17 |
+|---|---|---|
+| Simple only | 0.62 (0.53–0.68 over three rounds) | 0.94 |
+| Complex only | 1.08 | 1.02 |
+| Mixed, 640×360, 41% complex | 0.86 | 1.02 |
+| Mixed, two frames 5,440 wide | 0.83, 0.77 | 0.92, 0.92 |
+
+These are five frames of another kernel, and the crossover was not measured.
+So they choose the first arm to time, not the result:
+
+- **G.1** already has S and C32 apart. Keep that form on Metal.
+- **G.2's P6 is one kernel for both.** On Metal, time a split P6 first and the
+  single one against it. The class must be known before P6: a tile with at
+  most one edged entry has no complex pixel, and the edged entries can be
+  counted where P2 counts the rest. Any other tile goes to the full kernel,
+  which still decides per pixel.
+- **On the L4** the single P6 stays the first arm, as the spike timed it. The
+  split won 8% on that node's large frames, so it is the second arm there.
+
+## What an empty tile costs
+
+Most of a maths frame is empty. In the median timed `W-math` frame at most
+540 of 8,160 tiles at 1080p and 1,168 of 32,400 at 4K have an entry (those
+are the entry counts), so **at least 93% / 96% are empty**.
+
+**Rule for G and O.** An empty tile gets no paint, coverage, transfer or
+threshold work. Its output words are constants of the frame: the CPU runs
+F's `composite` on zero `Y5` for the frame's background and step count, then
+the matching F encode, once, and the kernel only stores them. The bytes are
+those of the stored chain because the inputs and the arithmetic are.
+What remains is the store itself:
+
+| Per empty tile (256 px) | Shader bytes | L4 GPU time |
+|---|---|---|
+| Today, or N5 stored: overlay, composite, RGBA8 | 17,408 (68 B/px) | not measured |
+| The same to packed NV12 | 20,864 (81.5 B/px) | not measured |
+| N5 stored, the overlay's zeros alone | 4,096 | about 9–14 ns, extrapolated |
+| **Fused RGBA8** | **1,024** | **6.3–6.9 ns**, device-local, measured in the spike |
+| **Fused NV12** | **384** | no more than RGBA8 expected; not measured |
+| Ids, if asked for | + 1,024 texture, + 1,024 picking | not measured |
+
+Add 20–28 B of tile bookkeeping, and in G.2 about 1.3 ns in P4's scan.
+The first two rows are the per-pixel counts of today's path (loop #643 at
+`9a9a90ce6`, one step, no ids) times 256. The measured row is the spike's
+fine pass on an empty frame, 0.0559 / 0.2049 ms, over its tiles. The
+extrapolation adds the `W-math-bs` rows' extra cost per byte, which differs
+between 1080p and 4K. So a wholly empty
+4K frame still costs about 0.2 ms, and 33 MB, to write.
+
+**Those times leave out the bus.** The spike wrote device-local memory; a
+Readback slot on the L4 prefers cached host memory
+(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`). gpu-driven-rendering's
+sweep (`68436b0c2`), repeated by the advisor with clocks held at maximum,
+gives the cost of stores there. Whole output pass from a stored dense
+picture, medians of 14, 1080p / 4K in ms:
+
+| Output | Contiguous run | Stored straight to host | Device-local, then one copy |
+|---|---|---|---|
+| NV12 from 4×8 groups, **the shape of a fused tile** | 16 B | 1.24 / 4.95 | **0.51 / 2.02** |
+| NV12 from 8×8 | 32 B | 0.63 / 2.46 | 0.51 / 2.02 |
+| NV12 from 64×1 | 256 B | 0.28 / 1.09 | not measured |
+| RGBA8 from 8×8 | 32 B | 1.62 / 6.48 | 0.91 / 3.61 |
+| RGBA8 from 64×1 | 256 B | 0.63 / 2.52 | not measured |
+
+- **A direct store costs about 6.3 ns per contiguous run** for runs of 16 and
+  32 bytes, at every size. Long runs reach the bus's 13 GB/s.
+- **RGBA8 from 8×8 still jumps with clocks held,** to 13.1 ms at 960×2160,
+  against 1.6 at the same pixel count in other shapes. The cause is not
+  known, so short direct stores are also unpredictable.
+
+**So G's fused output goes to device memory and is copied once, on the L4,
+for both formats.** For NV12 this is measured: 2.02 against 4.95 ms at 4K in
+the tile's own shape. For RGBA8 it is inferred: a tile's rows are 64 bytes,
+which was not measured, and at 6.3 ns a run would take 3.3 ms at 4K against
+2.5 for the bytes alone. The copy costs about 1 ms (NV12) or 2.5 ms (RGBA8)
+a 4K frame at the bus's rate, and leaves the shader free. An output the GPU
+encodes itself never crosses the bus.
+
+Prices: no destination charge for device memory, and the copy is not a
+compute cost. For stores into host memory charge 0.2 ns a byte for RGBA8 and
+0.4 for NV12 in E, S, C32 and P6. That is 6.3 ns a run, rounded up; it does
+not cover the jumps.
+
+**With natural clocks the same sweep was wrong by up to ten times.** The card
+dropped its core clock to 210 of 2,040 MHz between isolated passes. Any
+timing here made of separate submissions needs held clocks.
+
+**The spike's own light rows do not show this fault.** They were timed with
+natural clocks, but each frame was sent 20 times without a gap. Sending eight
+copies a submission, so eight times the warm-up, gave the same times: 0.334
+and 0.329 ms for `W-math` at 1080p, 0.677 and 0.674 at 4K, 0.087 and 0.083
+for an empty 1080p frame. The rate with frames sent continuously agrees
+(2,847 a second). At 210 MHz they would be several times longer.
+
+**How: a tile list, not a fill.**
+
+- **E** is a small kernel with no shared memory that stores the constants.
+  G.1 runs it over the CPU's exact list of empty tiles. G.2 runs it over
+  all tiles and returns at once where the count is not zero.
+- **S, C32 and P6 see only nonempty tiles.** In G.2, P4 already scans the
+  counts, so it also writes the list (4 B per nonempty tile) and P6's
+  indirect group count. A chunk's writer clamps it to its range of the list.
+- **Measured.** The spike has both kernels, off by default (`--tile-list`,
+  `g2_fine_e`; `notes/g2.md`, 2⁻⁸ grid). Output was byte-identical. L4 fine
+  pass on `W-math`: 0.124 → 0.100 / 0.306 → 0.201 ms, or 19% / 34% less.
+  Illustration and stress moved by under 2%, slightly slower.
+  **Apple is not measured.**
+- **Why not fill the output first.** A fill writes every nonempty tile
+  twice, over the bus if the slot is host memory. It needs a barrier before
+  the fine pass, and `List::fill` takes byte slots only, so not NV12 planes
+  or `ids.v1`. With the output now in device memory first, a fill of RGBA8
+  is worth one timed arm against E.
+- **Worth trying in E:** several words per thread. Tripling the bytes per
+  pixel cost far less than three times as much, which suggests launching
+  threads is a large part of the 6 ns.
+
+**Uniform tiles are the next case, and this rule misses them.** A scene with
+a full-frame opaque rectangle has no empty tile at all. A tile whose entries
+are all solids still has one `Y5` and one id for all its pixels, so it needs
+one evaluation and 256 stores. Today each pixel repeats the walk. Count
+these tiles beside the empty ones before building it.
+
+**Limits.** With several shutter steps the constant applies only where the
+tile is empty in every step. With a 3D view the composite must still read
+the view at each pixel, and an empty tile saves only the overlay read; that
+frame does not fuse anyway. A stored `Y5` must still be written whole.
+Going below these stores means keeping bytes already delivered in an
+earlier frame, which is reuse (R and the loop), not G.
+
+**Checks.** All tiles empty; none; alternating; ragged edges and odd NV12
+extents; opaque backgrounds that round differently, at 1, 3 and 8 steps;
+ids zero; every target poisoned; forced retry and finest cuts. Two controls
+must fail: E skipping one empty tile, and P6's list missing one entry.
 
 ## Where ranking matters
 
@@ -161,11 +706,12 @@ clearing and updating in one dispatch.
 | P5 | placement cursors and repeated expansion maxima against their promises |
 | P6 | max incidences in a tile, survivors, longest rank/prefix and pixel walks, sample and fragment work |
 
-For a loop stopped at its bound record at least promise + 1 with a
-lower-bound flag, reserving representability for that sentinel. Skip
+For a loop stopped at its bound record at least promise + 1, reserving
+representability for that sentinel. No flag: the report already reads as
+"at least". Skip
 downstream work on invalid upstream input, not the upstream report.
 An absent required pair is a defect. A promise exceeded is
-`Judgement::exceeded(promised, reported)` → `broken_fit` → named Defect,
+`Judgement::exceeded(what, promised, reported)` → `broken_fit` → named Defect,
 even if capacity also overflowed. Capacity too small **within** the
 promise is the only retry. Controls: understate a bound and verify both
 figures and name; separately shrink a capacity and verify a successful

@@ -141,13 +141,16 @@ struct WorldConfig {
   std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
   bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
   std::map<Key, std::uint64_t> productSizes;   // differing whole creation charges, in bytes
+  std::map<Key, std::uint64_t> learnedSizes;   // ... once a larger capacity has been learned (Action::Learn, any step)
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
   bool delayWorkerReturn = false;  // the worker can pause after posting its result
   bool splitProducts = false;  // suspend each resolver after its first generation
   bool delayTrust = false;  // a completed mark's callback races the head's reclaim
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
+  std::uint64_t foreignBytes = 0;  // held on the device by nobody the core knows of, for good
   bool checkReplayOrder = false, checkDeviceTurn = false;
+  bool countRevocations = false;  // count, by winner's job, the revocations each position met on the device
   // Another source keeps a make or a free outstanding at every snapshot. A maker gives no wake;
   // each completed non-speculative free does, though a new one has taken its place.
   bool makerStream = false, freeStream = false;
@@ -195,6 +198,7 @@ struct Action {
     ExpireReserve,  // the linger timer fires once nothing else can end the wait
     EvictProduct,  // optional store eviction after the last reader
     WorkerReturn,  // after publishing the answer, no new scheduler event
+    Learn,  // another frame's overflow teaches the larger sizes (WorldConfig::learnedSizes): later walks ask at them
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -243,6 +247,19 @@ struct Witness {
                 // A Gate answer to an attempt whose cancel is pending, whose count read then stopped its job.
                 cancelGateStops = 0,
                 stopThenCancel = 0,  // a cancel that came after its attempt's job had stopped (too late: the stop decides)
+                // An edit's arrival that passed the lead inside a turn: a placement's, an admission's, a Device
+                // creation's, a creation's at the derived budget.
+                leadPassedInPlacement = 0, leadPassedInAdmission = 0, leadPassedInDeviceCreation = 0, leadPassedInCreation = 0,
+                generationsResized = 0,  // left for another layout (the core's)
+                leftBesideDeviceWait = 0,  // ... while an admission or a placement waited on the device
+                // Device turns begun; positions held out after losing on the device, by how they lost; how holds
+                // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
+                // products a served winner had made anew; and, with countRevocations, a position revoked twice for one
+                // winner and the most any was revoked.
+                deviceTurns = 0, heldRevoked = 0, heldAtBind = 0, holdsServed = 0, holdsCancelled = 0,
+                holdsEndedByName = 0, holdsStopped = 0, holdsDisplaced = 0, madeByWinner = 0, revokedAgain = 0,
+                mostRevocations = 0,
+                deviceAdmitWaits = 0,  // admissions the device refused
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -317,6 +334,7 @@ class World {
     std::uint64_t topped = 0;  // the chunks a hold has charged whole, a bit each
     std::uint32_t passOpens = 0;
     bool deviceEntered = false;  // same-frame lineage; a real return permits another entry
+    bool onRoot = false;         // its placement's ticket is the frame root's: a return elsewhere does not call it
     bool refused = false;
     Req placement;  // ticket of this frame's kept placement
     bool waiting = false;  // a refused Wait placement, never a Yield
@@ -377,6 +395,7 @@ class World {
     enum class State : std::uint8_t { Empty, Producing, Complete, Failed } state = State::Empty;
     Serial by = 0;
     bool tainted = false;  // truth: a serial that produced it did not end clean
+    std::uint64_t bytes = 0;  // its layout: the size it was made at
   };
   struct Surface {
     enum class State : std::uint8_t { Free, Bound, Finished, Consumer } state = State::Free;
@@ -400,6 +419,7 @@ class World {
   };
   struct Inst {  // what the world instantiated for an attempt's round
     bool cold = false;
+    bool learned = false;  // its walk, not over yet, reads the learned sizes
     std::vector<std::optional<Key>> publishes;
     std::vector<UnitPlan> plans;
     std::vector<std::int32_t> continues;
@@ -479,7 +499,10 @@ class World {
   using Generation = std::pair<Key, std::uint64_t>;
   std::map<Req, std::vector<Generation>> workerTails;
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
+  std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
+  bool learned = false;  // Action::Learn was taken
   std::set<Req> productWaiters;
+  std::set<Req> deviceAdmits;  // admissions the device refused: called on a return to it, or detached
   std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
   // At device close, a detached callback can run on the last resident
   // drop after the inbox dies. A weak callback cannot enter then.
@@ -538,13 +561,38 @@ class World {
   };
   std::map<Req, Ticket> tickets;
   std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
-  void acquisition(const Core&, const Effect&, std::optional<std::pair<Key, std::uint64_t>> product = {});
+  // The winner whose Device placement or product creation has the turn, as the world sees it begin (the ticket's Room;
+  // at the derived root, the wait itself) and end (the retry's answer), and whether the device refused it or the
+  // derived root did; and the product walks already out when it began, which S4 lets finish (it defers new candidates).
+  AttemptId turnOf = 0;
+  bool turnDevice = false;
+  FrameId turnFrame = 0;
+  bool walksOnly = false;  // the turn is a creation's
+  std::set<Req> walksBefore;
+  // S4's hold as the world derives it: the positions that lost to the winner's position while it waited on the device.
+  std::optional<Core::PositionKey> lostTo;
+  std::set<Core::PositionKey> lostOut;
+  std::map<Core::PositionKey, std::multiset<JobId>> revokedFor;  // WorldConfig::countRevocations: by winner's job
+  static bool deviceTicket(const Ticket&);
+  static std::optional<Core::PositionKey> winnerPosition(const Core&);
+  void settleLost(const Core&);
+  void beginTurn(const Ticket&);
+  void endTurn();
+  void acquisition(const Core&, const Effect&, bool product = false);
   void retryTurn(const Core&, const Event&, const std::vector<Effect>&);
-  std::map<NeedKey, unsigned> frontier;
+  struct Rung {
+    unsigned at = 0;
+    AttemptId att = 0;
+    bool again = false;  // a cold round asked once more at the same rung (the verdict's fresh ask)
+  };
+  std::map<NeedKey, Rung> frontier;
+  std::map<Core::PositionKey, AttemptId> quietAt;  // the attempt first unwound because its Device refusal stood
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
-  std::uint64_t productSize(Key key) const;
+  std::uint64_t productSize(Key key, bool large) const;  // what a walk asks for
   std::uint64_t productUsed() const;
   bool workerPin(Generation kg) const;
+  void leaveProduct(Generation kg);
+  std::uint64_t heldBytes(Generation kg, std::uint64_t otherwise) const;  // what the store holds it at
   bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
   bool workerRuns(const Core&, const Effect&) const;
   void observeWait(const Core&, const Event&);
@@ -565,7 +613,7 @@ class World {
   bool holdOutputs(const Rec& r, Frame& f);  // the hook's holds; false: one was refused
   std::uint64_t announcedCharge(const OutHold& h) const;
   void dropHolds(AttemptId att, std::optional<FrameId> of = {});  // all of them, or one frame's
-  void memoryReturned();
+  void memoryReturned(bool elsewhere = false);  // elsewhere: on the device, not under the frame root
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);
   bool lateToCome() const;  // a late job has not arrived yet

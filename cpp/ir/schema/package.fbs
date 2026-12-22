@@ -972,17 +972,34 @@ table Track {
   clips:[Clip] (id: 2);
 }
 
+/// A spoken word: its code points [c0, c1) in NarrationClip.text, and its time in Flicks from
+/// the audio's first sample, t0 <= t1.
+struct SpokenWord {
+  c0:uint;
+  c1:uint;
+  t0:long;
+  t1:long;
+}
+
 /// A narration's audio on the timeline (C1 FD3; C3 AD12 `Narration`): blob `blob` (an index
 /// into ScenePackage.blobs, role "narration") plays from the solved start of `interval`, a
 /// Leaf under Timing.root whose min, preferred and max are `duration` rounded up to the frame
 /// grid. A pin at a word is a Constraint from that leaf's start, its offset rounded to the
-/// nearest whole frame (ties to the later); words are not in the package. The muxer
-/// reads it; rendering does not. Two narrations may not overlap (mixing is undefined).
+/// nearest whole frame (ties to the later). The muxer reads it;
+/// rendering does not. Two narrations may not overlap (mixing is undefined).
+/// `text` is what is spoken (UTF-8) and `words` its words, their ranges ascending and disjoint
+/// and their times within the audio, as the lock entry's `speech.words` gives them. Captions and
+/// the review timeline are made from them (C7, C8), so they are inside the package hash; no
+/// frame key reads them. Both are empty in a clip made without words. `cue_grade`: the times
+/// are measured closely enough to place a visual event at (the lock entry's trust `cue`).
 table NarrationClip {
   blob:uint (id: 0);
   interval:uint (id: 1);
   duration:long (id: 2);   // the audio's exact length, Flicks (> 0)
   key:string (id: 3, non_semantic);
+  text:string (id: 4);
+  words:[SpokenWord] (id: 5);
+  cue_grade:bool (id: 6);
 }
 
 /// A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind

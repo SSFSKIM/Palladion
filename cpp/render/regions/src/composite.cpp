@@ -165,21 +165,24 @@ Sizes sizes(const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
-  s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
+  auto present = [&](U port) {
+    return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
+      return in.from == Input::From::Node || in.present;
+    });
+  };
+  // Without a view all contributions have zero radiometric weight:
+  // closeRun never calls toneMap, even across a multi-step shutter.
+  const bool view = present(0);
+  s.slots = {16 + (view && frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
     // Until actual producer capacities reach sizing, reserve for the worst case
     // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
-    auto present = [&](U port) {
-      return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
-        return in.from == Input::From::Node || in.present;
-      });
-    };
     const auto& uses = c.fragment.passes.front().uses;
     const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
     const Address pixels = Address(c.width) * c.height;
-    const auto input = present(0) ? 64 : present(1) ? 16 : 0;
+    const auto input = view ? 64 : present(1) ? 16 : 0;
     if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
       s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
   }
@@ -196,7 +199,7 @@ void upload(const CpuContext& c) {
   }
   auto* stream = c.stream[0].data();
   std::memcpy(stream, background, sizeof background);
-  const auto lut_bytes = f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0;
+  const auto lut_bytes = c.sizes.slots[Tables] - sizeof background;
   if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
   const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);

@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/today.h"
@@ -50,6 +52,51 @@ TEST(ProducerCounts, NestedAttemptAndOtherWorkerDoNotChargeTheOuterAttempt) {
   EXPECT_EQ(total.view_prepares, 1u);
   EXPECT_EQ(total.view_draws, 3u);
   EXPECT_EQ(total.view_triangles, 14u);
+}
+
+TEST(ProducerCounts, AgxUploadsTablesOnlyForAViewInput) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_composite(r);
+  const auto& exec = r.implementation("engine.composite", "motion.composite")->exec;
+  schema::PresetSettingsT p;
+  p.output_width = p.output_height = p.shutter_steps = 1;
+  p.samples_3d = 4;
+  p.view_transform = "AgX";
+  CompositeFrame frame({}, p);
+  ASSERT_GE(frame.view(), 2u);
+  std::vector<std::byte> colour;
+  for (bool view : {true, false}) {
+    Node n;
+    n.params = {Value::f32s(scene::Vec3{1,0,0})};
+    n.inputs = {{view ? Input::of({0}) : Input::absent()}, {Input::of({1})}};
+    const Node* nodes[]{&n};
+    NodeShape shape;
+    shape.inputs = {{InputShape{}}, {InputShape{}}};
+    if (view) shape.inputs[0][0].from = InputShape::From::Node;
+    shape.inputs[1][0].from = InputShape::From::Node;
+    const auto fragment = exec.plan({&shape, 1}, {});
+    const auto sizes = exec.sizes({nodes, fragment, 1, 1, 0, 0, {}, &frame, 0, {}});
+    ASSERT_TRUE(sizes.error.empty()) << sizes.error;
+    if (view) {
+      ASSERT_GT(sizes.slots.at(0), 16u);
+      colour.resize(sizes.slots[0] + 1);
+    } else {
+      EXPECT_EQ(sizes.slots.at(0), 16u);
+    }
+    // Keep the larger mapping. The second upload must leave its tail alone.
+    std::fill(colour.begin(), colour.end(), std::byte{42});
+    ASSERT_LT(sizes.slots[0], colour.size());
+    U tile = 42;
+    std::span<std::byte> streams[]{colour, std::as_writable_bytes(std::span(&tile, 1))};
+    ProducerCounts counts;
+    CounterScope scope(&counts);
+    exec.cpu({nodes, sizes, streams, &frame});
+    EXPECT_EQ(counts.composite_stream_bytes, sizes.slots[0] + sizeof tile);
+    EXPECT_EQ(colour[sizes.slots[0]], std::byte{42});
+  }
 }
 
 TEST(ProducerCounts, CompositeCountsWritesNotReservationsAndCanDisableInstrumentation) {
