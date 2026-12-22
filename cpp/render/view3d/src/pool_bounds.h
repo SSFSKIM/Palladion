@@ -76,7 +76,7 @@ struct PoolLimits {
       if (demanded[k] && effective[k + 2] && !q.tickets[k]) return false;
       words += 2ull * q.tickets[k];
     }
-    const A bands = A(q.bands()) + lists.pages();
+    const A bands = A(q.pages()) + lists.pages();
     if (words > UINT32_MAX || bands > UINT32_MAX / 3) return false;
     return !slot_bytes || std::max(4 * words, bands * 12) <= slot_bytes;
   }

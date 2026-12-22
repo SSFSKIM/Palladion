@@ -308,22 +308,8 @@ const Count& count_of(const Sizes& s, std::string_view name) { return *std::rang
 
 // The first four counts are the queue extents: total tickets, maximum
 // tickets in any of that class's bands. They also key the Stream headers.
-// The short lists' tickets and pages follow the four classes'.
-struct Tickets {
-  tail::Reservation deep;
-  tail::ListPages lists;
-
-  U bands() const { return deep.bands() + lists.pages(); }
-  tail::Page page(U rep) const {
-    const U before = deep.bands();
-    if (rep < before) return deep.page(rep);
-    auto page = lists.page(rep - before);
-    for (const U n : deep.tickets) page.first += n;
-    return page;
-  }
-};
-Tickets pages(const Sizes& s) {
-  Tickets r;
+tail::Tickets pages(const Sizes& s) {
+  tail::Tickets r;
   for (U k = 0; k < 4; ++k) {
     r.deep.tickets[k] = U(s.counts.at(k).total);
     r.deep.quantum[k] = U(*s.counts.at(k).worst);
@@ -447,7 +433,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
     cells += q.tickets[k];
     s.counts.push_back({c.fragment.capacities[2 + k], q.tickets[k], q.quantum[k]});
   }
-  s.bands = Tickets{q, lists_q}.bands();
+  s.bands = tail::Tickets{q, lists_q}.bands();
   if (cells > UINT32_MAX / 2 || s.bands > UINT32_MAX / 3) {
     s.error = "tail queue or argument offset exceeds word addressing";
     return s;
@@ -638,7 +624,7 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Th
     const auto& y = c.uses[output];
     const bool deep = pass == Tail;
     const bool ids = c.uses.size() == output + (deep ? 4 : 3);
-    const auto q = lists ? pages(c.sizes) : Tickets{};
+    const auto q = lists ? pages(c.sizes) : tail::Tickets{};
     const auto page = deep ? q.page(c.repetition) : tail::Page{};
     if (lists && !deep) {
       for (U i = 0; i < 4; ++i)
