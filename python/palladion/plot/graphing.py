@@ -82,10 +82,12 @@ from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
 from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
+from . import tangents
 from ._values import constant, contains_expr, varies
 from .functions import FunctionGraph, ImplicitFunction, ParametricFunction, _GraphFormula, _PathCapture, _point
 from .regions import MovingRegion, at_base
 from .scale import LinearBase
+from .tangents import GraphLine
 from ._strip_sample import OutsideSamples, chord, path_samples, reads_samples, sampler, spans
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
@@ -167,13 +169,13 @@ def _strip_rectangle(corners):
     return Rectangle._from_bounds(lo, hi)
 
 
-def _colour_sequence(color) -> bool:
-    """Whether `color` is a sequence of colours, not one colour (a Color, a name, or an
 def _filled(region, color, opacity):
     """An area, which is its fill even where it starts at opacity 0."""
     return region.set_fill(opacity=1.).set_opacity(opacity).set_color(color)
 
 
+def _colour_sequence(color) -> bool:
+    """Whether `color` is a sequence of colours, not one colour (a Color, a name, or an
     RGB(A) triple of numbers)."""
     if isinstance(color, (Color, str)) or not isinstance(color, (list, tuple, np.ndarray)):
         return False
@@ -622,6 +624,19 @@ def _tangent(reader, dx):
     return lambda x: _secant(read, x, dx, held)
 
 
+def _line_reader(graph, axes, what) -> _PlotReader:
+    reader = _PlotReader(graph, axes)
+    if reader.ordinate is None and not reader.path:
+        raise NotImplementedError(f"{what} takes a graph the axes plotted from a function, ax.plot(f) or "
+                                  f"ax.plot_parametric_curve(f), not {graph!r}. For any other path, TangentLine(path, alpha) "
+                                  "is the tangent at a share of its length")
+    return reader
+
+
+def _slopes(reader):
+    return None if reader.path else _tangent(reader, None)
+
+
 def _fits(held, a, b):
     if held is None:
         return True
@@ -869,7 +884,8 @@ class GraphMethods:
     def _drew(self, mob):
         """Notes a thing drawn on these axes and returns it: the name of a point keeps off them all
         (`CurveLabels`). A copy of the axes has none: what is drawn on it are copies too."""
-        self.__dict__.setdefault("_on_axes", []).append((weakref.ref(self), weakref.ref(mob)))
+        ax = self.__dict__.get("_real", self)  # `ax.live`
+        ax.__dict__.setdefault("_on_axes", []).append((weakref.ref(ax), weakref.ref(mob)))
         return mob
 
     def _drawn(self) -> list:
@@ -1580,6 +1596,34 @@ class GraphMethods:
         reader = _PlotReader(graph, self)
         tangent = _tangent(reader, dx)
         return _values_at(lambda v: reader.data(_rise_over_run(tangent(v))), x)
+
+    def get_tangent_line(self, x, graph, length=None, *, x_range=None, **style) -> GraphLine:
+        """The tangent of `graph` at `x`, which may move: with `x.value` it slides along the curve.
+
+            tangent = ax.get_tangent_line(x.value, curve, length=3, color=P.YELLOW)
+            slope = P.DecimalNumber(tangent.slope, value_range=(-3, 3))
+
+        `length` is how long it is on screen, and stays while it slides and as the axes zoom (two
+        fifths of the x axis, where it is not given). `x_range=(low, high)` says where it starts and
+        ends in x instead, `(x.value - 1, x.value + 1)` or the whole of the axis. It is the tangent of
+        the curve as drawn, on axes of any units and scales, and stands upright where the curve does.
+        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter.
+
+        `tangent.slope` is dy/dx in the axes' units, a number to show or to compute with."""
+        reader = _line_reader(graph, self, "get_tangent_line")
+        return self._drew(tangents.tangent(self, reader, x, _slopes(reader), length, x_range, style))
+
+    def get_secant_line(self, x1, x2, graph, length=None, *, x_range=None, **style) -> GraphLine:
+        """The line through the points of `graph` at `x1` and `x2`, which may move. Where they meet it
+        is the tangent there, so a secant can close in on one:
+
+            secant = ax.get_secant_line(1, 1 + h.value, curve, length=4)
+            scene.play(h.animate.set_value(0))
+
+        `length` and `x_range` are as in `get_tangent_line`; a `length` shorter than from point to
+        point reaches from one to the other. `secant.slope` is the slope between them."""
+        reader = _line_reader(graph, self, "get_secant_line")
+        return self._drew(tangents.secant(self, reader, x1, x2, _slopes(reader), length, x_range, style))
 
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
         """Plot dy/dx from the original graph's trace, independently of the axes.

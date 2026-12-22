@@ -281,7 +281,10 @@ class DashedLine(_Dashed, Line):
 
 
 class TangentLine(Line):
-    """A line of `length` tangent to `vmob` at proportion `alpha`, from a chord of `2 · d_alpha`."""
+    """A line of `length` tangent to `vmob` at proportion `alpha`, from a chord of `2 · d_alpha`: at one
+    place. On a plot, `ax.get_tangent_line(x.value, graph)` slides along it."""
+
+    _INSTEAD = ". The tangent of a plot that slides along it is ax.get_tangent_line(x.value, graph)"
 
     @classified(
         expression=("length",),
