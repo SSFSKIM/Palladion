@@ -27,6 +27,7 @@
 #include "check_corpus.h"
 #include "closedform_render.h"
 #include "palladion/render/frame/frame.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
 
@@ -513,9 +514,11 @@ TEST(Overlay2dFrames, AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKe
     const std::uint32_t w = 160, h = 90;
     const auto run = [&](const std::shared_ptr<const scene::FrameDescription>& d, LocalResolver& r) {
       FrameRun fr;
+      regions::ProducerCounts counts;
+      regions::CounterScope scope(&counts);
       Picture p = fr.run(*f.dev, f.production, f.production_pipes, d, res, steps, w, h, r);
       EXPECT_TRUE(fr.error.empty()) << fr.error;
-      EXPECT_EQ(fr.data->counters().strip_builds, 1u) << "one section, built once";
+      EXPECT_EQ(counts.strip_builds, 1u) << "one section, built once";
       return p;
     };
     LocalResolver kept(*f.dev, f.dev->derivedBudget());

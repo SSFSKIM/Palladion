@@ -10,6 +10,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_overlay2d_shaders.h"
 
 namespace palladion::render::overlay2d {
@@ -204,6 +205,8 @@ void cpu(const CpuContext& c) {
   auto* words = reinterpret_cast<std::uint32_t*>(c.stream[0].data());
   auto* paints = reinterpret_cast<tier0::Paint*>(c.stream[1].data());
   pack(*sec, {words, c.stream[0].size() / sizeof(std::uint32_t)}, {paints, c.stream[1].size() / sizeof(tier0::Paint)});
+  if (auto* counts = regions::CounterScope::current())  // the bytes written, not the regions' size
+    counts->overlay_stream_bytes += sec->words * sizeof(std::uint32_t) + sec->paints * sizeof(tier0::Paint);
 }
 
 void record(RecordContext& c, const Options& o, const PipeLayout& l) {

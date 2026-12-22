@@ -9,7 +9,10 @@
 // the opening ids are always the opening step's). An entry is built once: owned, immutable strips
 // (never spans into a builder's reusable scratch), or a failure kept by name, never a partial
 // result. The builder is the executing worker's (regions::WorkerLease); with no lease a builder made
-// for that call builds it, which is correct, slower and counted (`fresh_builders`).
+// for that call builds it, which is correct, slower and counted.
+//
+// Counts (regions::ProducerCounts, when the executing thread has a CounterScope): the build's, taken once inside it by
+// the worker that ran it and never by one that waited or read, and the stream bytes the node's CPU work wrote.
 #pragma once
 #include <atomic>
 #include <functional>
@@ -53,21 +56,11 @@ struct Section {
   std::uint64_t paints = 0;  // the paints stream's records
   Work work;                 // the cut's counts (D21)
   std::string error;         // non-empty: the build failed (today's message); nothing else is set
-  bool fresh_builder = false;  // built with a builder made for the call (no lease; D3's count)
-  std::uint64_t path_parses = 0;  // PathData resources parsed for it (D4's count)
 };
 
 /// The words and paints exactly as the CPU work writes them into the two stream regions, in today's
 /// order (gpu_resolve.cpp's record for one step). `words` holds Section::words, `paints` Section::paints records.
 void pack(const Section& s, std::span<std::uint32_t> words, std::span<tier0::Paint> paints);
-
-/// Plain test-visible counts, named as regions::ProducerCounts names them, summed over the built sections when read (nothing is counted on the build's path beyond
-/// the section's own two fields).
-struct Counters {
-  std::uint64_t strip_builds = 0;    // sections built (a failure included)
-  std::uint64_t fresh_builders = 0;  // of them, built with a builder made for the call (no lease)
-  std::uint64_t path_parses = 0;     // PathData resources parsed for them
-};
 
 struct FrameData {
   /// The loop's factory's call: one empty entry per distinct overlay section of `d`, built at wide-tile width
@@ -87,7 +80,6 @@ struct FrameData {
   bool build_from(const ir::Hash& step, tier0::StripBuffer strips) const;
 
   std::size_t sections() const { return slots_.size(); }
-  Counters counters() const;
 
   int wide_w() const { return wide_w_; }
 
@@ -98,7 +90,6 @@ struct FrameData {
     std::uint32_t step = 0;
     mutable std::once_flag once;
     mutable std::atomic<bool> ready{false};
-    mutable std::uint64_t builds = 0;  // entries into the build body (strip_builds' count); written only inside it
     mutable Section section;
   };
   std::vector<std::unique_ptr<Slot>> slots_;

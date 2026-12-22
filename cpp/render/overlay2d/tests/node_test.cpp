@@ -6,6 +6,8 @@
 
 #include <cstring>
 #include <latch>
+#include <map>
+#include <memory>
 #include <set>
 #include <thread>
 #include <tuple>
@@ -15,6 +17,7 @@
 #include "frame_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
@@ -34,6 +37,39 @@ std::shared_ptr<const scene::FrameDescription> one_step(PathStore& res, std::uin
   b.overlay_step(scene_draws(res, entity));
   return b.finish();
 }
+
+/// One frame run whole (instantiated, every unit recorded, submitted and completed) under a CounterScope of its own, as
+/// the loop charges one attempt. `published`: each overlay section's product key, where the frame publishes it.
+struct Ran {
+  regions::ProducerCounts counts;
+  std::uint32_t resolves = 0;  // the overlay's resolve passes, a chunk each
+};
+Ran run_frame(FrameSetup& f, std::map<ir::Hash, ir::Hash>* published = nullptr) {
+  Ran r;
+  f.recorded->calls.clear();  // the fixture's log of dispatches is one recording's
+  regions::CounterScope scope(&r.counts);
+  const Instantiated in = instantiate(f.ic);
+  EXPECT_TRUE(in.instance) << in.error;
+  if (!in.instance) return r;
+  std::vector<std::shared_ptr<gpu::Frame>> frames;
+  for (std::uint32_t u = 0; u < in.instance->units.size(); ++u) {
+    const Unit& unit = in.instance->units[u];
+    r.resolves += std::uint32_t(overlay_passes(unit).size());
+    if (published && unit.product)
+      for (std::uint32_t w : unit.works)
+        if (const Node& n = *in.instance->works[w].nodes.front(); n.kind->id == kKind)
+          (*published)[n.params[0].hash] = in.instance->answers[*unit.product].key;
+    const Recorded rec = record_unit(f, *in.instance, u);
+    EXPECT_TRUE(rec.error.empty()) << rec.error;
+    if (rec.frame) frames.push_back(rec.frame);
+  }
+  f.device.wait(f.device.mark());
+  for (const auto& frame : frames) frame->release();
+  return r;
+}
+
+/// The bytes the node's CPU work writes for a section.
+std::uint64_t stream_bytes(const Section& s) { return s.words * 4 + s.paints * sizeof(tier0::Paint); }
 
 TEST(Overlay2dNode, OneImplementationInGroupTier0WithTheLineOnEachClass) {
   const auto reg = registry();
@@ -577,27 +613,30 @@ TEST(Overlay2dNode, TheTestOnlyPrefillIsAPassOfItsOwnBeforeTheResolveWhereIdsAre
 }
 
 TEST(Overlay2dNode, AnEmptySectionStillResolvesEveryWideTile) {
-  // Draws that cover nothing in the frame: the node exists (its step has draws) and its strips hold no command, so
-  // every wide tile is in the simple list and the resolve writes zero records and ids everywhere (D8).
+  // Draws that cover nothing in the frame, off it or transparent: the node exists (its step has draws) and its strips
+  // hold no command, so every wide tile is in the simple list and the resolve writes zero records and ids everywhere
+  // (D8). The transparent draw leaves no paint either: its paints' region is one unwritten record, which is not counted.
   PathStore res;
-  scene::DescriptionBuilder b;
-  b.view(view());
-  b.overlay_step({fill(star(0.5f), {1, 0, 0, 1, 40.f, 40.f}, {1, 0, 0, 1}, 1, 3)});
-  const auto d = b.finish();
-  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
-  FrameSetup f(*dev, registry(), d, std::cref(res));
-  ASSERT_TRUE(f.error.empty()) << f.error;
-  const Instantiated in = instantiate(f.ic);
-  ASSERT_TRUE(in.instance) << in.error;
-  ASSERT_TRUE(overlay_pass(in.instance->units[0]));
-  const Section& s = *f.data->find(d->overlay[0]->hash);
-  EXPECT_TRUE(s.strips.commands.empty());
-  EXPECT_TRUE(s.strips.complex.empty());
-  EXPECT_EQ(s.strips.simple.size(), std::size_t(s.strips.tiles_x) * s.strips.tiles_y);
-  Recorded r = record_unit(f, *in.instance, 0);
-  ASSERT_TRUE(r.error.empty()) << r.error;
-  dev->wait(dev->mark());
-  r.frame->release();
+  for (const Draw2& draw : {fill(star(0.5f), {1, 0, 0, 1, 40.f, 40.f}, {1, 0, 0, 1}, 1, 3),
+                            fill(star(0.5f), {1, 0, 0, 1, 0.f, 0.f}, {1, 0, 0, 1}, 0, 3)}) {
+    const bool transparent = draw.opacity == 0;
+    SCOPED_TRACE(transparent ? "transparent" : "off the frame");
+    scene::DescriptionBuilder b;
+    b.view(view());
+    b.overlay_step({draw});
+    const auto d = b.finish();
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    FrameSetup f(*dev, registry(), d, std::cref(res), false);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Ran r = run_frame(f);
+    EXPECT_EQ(r.resolves, 1u);
+    const Section& s = *f.data->find(d->overlay[0]->hash);
+    EXPECT_TRUE(s.strips.commands.empty());
+    EXPECT_TRUE(s.strips.complex.empty());
+    EXPECT_EQ(s.strips.simple.size(), std::size_t(s.strips.tiles_x) * s.strips.tiles_y);
+    if (transparent) EXPECT_EQ(s.paints, 0u);
+    EXPECT_EQ(r.counts.overlay_stream_bytes, stream_bytes(s));
+  }
 }
 
 TEST(Overlay2dNode, EqualStepsAreOneNodeBuiltOnceWithTheFirstStepsEntities) {
@@ -615,10 +654,12 @@ TEST(Overlay2dNode, EqualStepsAreOneNodeBuiltOnceWithTheFirstStepsEntities) {
   std::uint32_t nodes = 0;
   for (const auto& n : f.graph->nodes()) nodes += n.kind->id == kKind;
   EXPECT_EQ(nodes, 2u);
+  regions::ProducerCounts counts;
+  regions::CounterScope scope(&counts);
   const Instantiated in = instantiate(f.ic);
   ASSERT_TRUE(in.instance) << in.error;
   EXPECT_EQ(f.data->sections(), 2u);
-  EXPECT_EQ(f.data->counters().strip_builds, 2u);
+  EXPECT_EQ(counts.strip_builds, 2u);
   const Section& a = *f.data->find(d->overlay[0]->hash);
   EXPECT_EQ(a.step, 0u);
   ASSERT_FALSE(a.strips.paints.empty());
@@ -628,6 +669,108 @@ TEST(Overlay2dNode, EqualStepsAreOneNodeBuiltOnceWithTheFirstStepsEntities) {
   ASSERT_TRUE(r.error.empty()) << r.error;
   dev->wait(dev->mark());
   r.frame->release();
+}
+
+// What a held overlay saves, and what the loop's record says of it (regions::ProducerCounts): strips are built only for
+// the sections whose colour the store does not hold, and for the opening step's where ids are asked for. A section
+// nothing needs is never built, whatever its description says.
+TEST(Overlay2dNode, AHeldOverlayBuildsNoStripsAndItsCountsSayWhatRan) {
+  PathStore res;
+  for (DeviceClass c : kClasses)
+    for (std::uint32_t steps : {1u, 8u}) {
+      SCOPED_TRACE(std::string(gpu::className(c)) + ", " + std::to_string(steps) + " steps");
+      auto dev = gpu::trace::TraceDevice::running(c);
+      const auto reg = registry();
+      LocalResolver store(*dev, dev->derivedBudget());
+      store.policy = [](const ProductRequest&) { return Answer::Publish; };
+      // Eight steps alternate two sections, one opening and one at step 1; every frame's entities are its own.
+      const auto make = [&](std::uint32_t entity) {
+        scene::DescriptionBuilder b;
+        b.view(view());
+        for (std::uint32_t k = 0; k < steps; ++k)
+          b.overlay_step(scene_draws(res, entity + 100 * k, k % 2 ? 0.5f : 0.f));
+        return b.finish();
+      };
+      std::vector<std::uint32_t> all{0};
+      if (steps > 1) all.push_back(1);
+      // The frame `f` ran `r`: exactly the sections of `built` (their first steps) were built, those of `packed` were
+      // written to the stream, once for each time they are named, and every count is what those sections hold.
+      const auto expect = [&](const FrameSetup& f, const Ran& r, const std::vector<std::uint32_t>& built,
+                              const std::vector<std::uint32_t>& packed) {
+        std::uint64_t segments = 0, commands = 0, bytes = 0;
+        for (std::uint32_t k : built) {
+          const Section* s = f.data->find(f.d->overlay[k]->hash);
+          ASSERT_TRUE(s && s->error.empty());
+          segments += s->strips.stats.segments;
+          commands += s->strips.commands.size() / 2;
+        }
+        for (std::uint32_t k : packed) {
+          const Section* s = f.data->find(f.d->overlay[k]->hash);
+          ASSERT_TRUE(s && s->error.empty());
+          bytes += stream_bytes(*s);
+        }
+        EXPECT_EQ(r.counts.strip_builds, built.size());
+        EXPECT_EQ(r.counts.fresh_builders, built.size()) << "no worker's lease here";
+        EXPECT_EQ(r.counts.flat_segments, segments);
+        EXPECT_EQ(r.counts.strip_commands, commands);
+        EXPECT_EQ(r.counts.overlay_prepare_ns > 0, !built.empty());
+        EXPECT_EQ(r.counts.overlay_stream_bytes, bytes);
+        EXPECT_EQ(r.resolves > 0, !packed.empty());
+      };
+      const auto unbuilt = [](const FrameSetup& f, std::uint32_t k) { return !f.data->find(f.d->overlay[k]->hash); };
+      const auto setup = [&](std::uint32_t entity, bool ids) {
+        auto f = std::make_unique<FrameSetup>(*dev, reg, make(entity), std::cref(res), ids, Answer::Publish, steps);
+        EXPECT_TRUE(f->error.empty()) << f->error;
+        f->ic.resolver = &store;
+        return f;
+      };
+
+      std::map<ir::Hash, ir::Hash> keys;  // a section's product in the store
+      {
+        SCOPED_TRACE("cold: each distinct section once");
+        const auto f = setup(1000, false);
+        const Ran r = run_frame(*f, &keys);
+        expect(*f, r, all, all);
+        ASSERT_EQ(keys.size(), all.size());
+      }
+      {
+        SCOPED_TRACE("held, no ids: nothing built, parsed or written");
+        const auto f = setup(2000, false);
+        const Ran r = run_frame(*f);
+        expect(*f, r, {}, {});
+        EXPECT_EQ(r.counts.path_parses, 0u);
+        for (std::uint32_t k : all) EXPECT_TRUE(unbuilt(*f, k));
+      }
+      {
+        SCOPED_TRACE("held, with ids: the opening step's section alone, with this frame's entities");
+        const auto f = setup(3000, true);
+        const Ran r = run_frame(*f);
+        expect(*f, r, {0}, {0});
+        if (steps > 1) EXPECT_TRUE(unbuilt(*f, 1));
+        const Section* s = f->data->find(f->d->overlay[0]->hash);
+        ASSERT_TRUE(s && !s->strips.paints.empty());
+        EXPECT_EQ(s->strips.paints[0].entity, 3001u);
+      }
+      if (steps > 1) {
+        SCOPED_TRACE("one of the two evicted: that one alone");
+        store.forget(keys.at(make(0)->overlay[1]->hash));
+        const auto f = setup(4000, false);
+        const Ran r = run_frame(*f);
+        expect(*f, r, {1}, {1});
+        EXPECT_TRUE(unbuilt(*f, 0));
+      }
+      {
+        SCOPED_TRACE("cold, with ids: built once, and the opening's written for the store and for this frame's ids");
+        store.forget();
+        const auto f = setup(5000, true);
+        std::vector<std::uint32_t> packed = all;
+        packed.push_back(0);
+        expect(*f, run_frame(*f), all, packed);
+        SCOPED_TRACE("the same frame again, its products gone: written again, from the strips it kept");
+        store.forget();
+        expect(*f, run_frame(*f), {}, packed);
+      }
+    }
 }
 
 TEST(Overlay2dNode, TheWorkersLeaseBuildsAndAFreshBuilderIsCounted) {
@@ -641,12 +784,14 @@ TEST(Overlay2dNode, TheWorkersLeaseBuildsAndAFreshBuilderIsCounted) {
     tier0::StripBuilder builder(pool);
     std::optional<regions::WorkerScope> scope;
     if (leased) scope.emplace(&builder, nullptr);
+    regions::ProducerCounts counts;
+    regions::CounterScope counting(&counts);
     ASSERT_TRUE(instantiate(f.ic).instance);
-    EXPECT_EQ(f.data->counters().strip_builds, 1u);
-    EXPECT_EQ(f.data->counters().fresh_builders, leased ? 0u : 1u);
+    EXPECT_EQ(counts.strip_builds, 1u);
+    EXPECT_EQ(counts.fresh_builders, leased ? 0u : 1u);
     // A second instance of the frame (a retry's, a shadow production's) builds nothing more.
     ASSERT_TRUE(instantiate(f.ic).instance);
-    EXPECT_EQ(f.data->counters().strip_builds, 1u);
+    EXPECT_EQ(counts.strip_builds, 1u);
   }
 }
 
@@ -660,6 +805,7 @@ TEST(Overlay2dNode, WorkersBuildingOneSectionAtOnceBuildItOnce) {
   ASSERT_TRUE(f.error.empty()) << f.error;
   constexpr int kWorkers = 8;
   std::vector<const Section*> seen(kWorkers, nullptr);
+  std::vector<regions::ProducerCounts> counts(kWorkers);
   std::vector<std::thread> workers;
   std::latch start(kWorkers);  // every worker ready before any reaches the section: they contend
   for (int i = 0; i < kWorkers; ++i)
@@ -668,6 +814,7 @@ TEST(Overlay2dNode, WorkersBuildingOneSectionAtOnceBuildItOnce) {
       tier0::StripBuilder builder(pool);
       std::optional<regions::WorkerScope> scope;
       if (i % 2) scope.emplace(&builder, nullptr);  // leased and unleased workers alike
+      regions::CounterScope counting(&counts[i]);
       start.arrive_and_wait();
       seen[i] = f.data->build(d->overlay[0]->hash, d->view->frame_size, *f.ctx);
     });
@@ -675,8 +822,24 @@ TEST(Overlay2dNode, WorkersBuildingOneSectionAtOnceBuildItOnce) {
   for (const Section* s : seen) EXPECT_EQ(s, seen[0]);
   ASSERT_NE(seen[0], nullptr);
   EXPECT_TRUE(seen[0]->error.empty()) << seen[0]->error;
-  EXPECT_EQ(f.data->counters().strip_builds, 1u);
   EXPECT_EQ(f.data->find(d->overlay[0]->hash), seen[0]);
+  // The worker that built it is charged for all of it, its fresh builder where it had no lease and the one resource its
+  // draws share, parsed on its new thread; those that waited for the build or read it are charged nothing.
+  int charged = 0;
+  for (int i = 0; i < kWorkers; ++i) {
+    const regions::ProducerCounts& c = counts[i];
+    if (!(c.strip_builds || c.fresh_builders || c.path_parses || c.flat_segments || c.strip_commands ||
+          c.overlay_prepare_ns))
+      continue;
+    ++charged;
+    EXPECT_EQ(c.strip_builds, 1u);
+    EXPECT_EQ(c.fresh_builders, i % 2 ? 0u : 1u);
+    EXPECT_EQ(c.path_parses, 1u);
+    EXPECT_EQ(c.flat_segments, seen[0]->strips.stats.segments);
+    EXPECT_EQ(c.strip_commands, seen[0]->strips.commands.size() / 2);
+    EXPECT_GT(c.overlay_prepare_ns, 0u);
+  }
+  EXPECT_EQ(charged, 1);
 }
 
 TEST(Overlay2dNode, EveryFixtureInstantiatesThroughTheCaptureAMixedFrameIncluded) {
@@ -707,15 +870,22 @@ TEST(Overlay2dNode, TheBuildersRefusalFailsTheNodeWithTodaysMessage) {
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
   FrameSetup f(*dev, registry(), d, std::cref(res));
   ASSERT_TRUE(f.error.empty()) << f.error;
+  regions::ProducerCounts counts;
+  regions::CounterScope scope(&counts);
   const Instantiated in = instantiate(f.ic);
   ASSERT_FALSE(in.instance);
   EXPECT_NE(in.error.find("overlay2d.tier0"), std::string::npos) << in.error;
   EXPECT_NE(in.error.find("more than 65536 visible draws in one frame"), std::string::npos) << in.error;
+  EXPECT_EQ(counts.strip_builds, 1u) << "a failed build's work is counted";
+  EXPECT_GT(counts.overlay_prepare_ns, 0u);
   // A failure is kept by name, never a partial result.
   const Section* s = f.data->find(d->overlay[0]->hash);
   ASSERT_NE(s, nullptr);
   EXPECT_FALSE(s->error.empty());
   EXPECT_TRUE(s->strips.tiles.empty());
+  EXPECT_TRUE(s->strips.paints.empty());
+  EXPECT_FALSE(instantiate(f.ic).instance);
+  EXPECT_EQ(counts.strip_builds, 1u) << "the failure is kept, not built again";
 }
 
 TEST(Overlay2dNode, AProductPastTheSlotLimitFailsByName) {
