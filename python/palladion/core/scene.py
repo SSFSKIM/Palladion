@@ -105,7 +105,7 @@ class Scene:
         self._compiling = False
         self._saved = None  # the transaction's saved state while compiling() runs (`enroll`)
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
-        self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
+        self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
@@ -146,12 +146,16 @@ class Scene:
         nothing in the scene."""
         return tuple(Blob(d.hex(), *self._blobs[d]) for d in sorted(self._blobs))
 
-    def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
+    def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None, text: str = "",
+                  words=(), cue_grade: bool = False,
                   label: str = "", site=None) -> T.Interval:
         """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
         (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
         audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
-        rounded up to the frame grid; place it like any interval. Pin a word at
+        rounded up to the frame grid; place it like any interval. `text` is what is spoken and
+        `words` its words, each `(c0, c1, t0, t1)`: code points of `text` and Flicks into the audio
+        (the lock entry's `speech.words`); captions are made from them. `cue_grade`: the times
+        are good enough to place a visual event at. Pin a word at
         `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
         `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
         site = T.site_of(site)  # checked before anything changes
@@ -166,7 +170,7 @@ class Scene:
         length = -(-duration // f) * f
         iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f, site=site)
         self._intervals.append(iv)
-        self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
+        self._narrations.append((bytes.fromhex(sha256), iv, duration, key, text, tuple(words), cue_grade))
         return iv
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
@@ -1371,16 +1375,27 @@ class _Emitter:
 
         digests = sorted(s._blobs)
         clip_offsets = []
-        for digest, iv, duration, key in s._narrations:
+        for digest, iv, duration, key, text, words, cue_grade in s._narrations:
             if id(iv) not in self.interval_index:
                 raise ValueError("a narration's interval is not one of this scene's")
             k_off = self.string(key) if key else None
+            t_off = self.string(text) if text else None
+            if words:
+                fb.NarrationClipStartWordsVector(b, len(words))
+                for c0, c1, t0, t1 in reversed(words):
+                    fb.CreateSpokenWord(b, c0, c1, t0, t1)
+                w_off = b.EndVector()
             fb.NarrationClipStart(b)
             fb.NarrationClipAddBlob(b, digests.index(digest))
             fb.NarrationClipAddInterval(b, self.interval_index[id(iv)])
             fb.NarrationClipAddDuration(b, duration)
             if k_off is not None:
                 fb.NarrationClipAddKey(b, k_off)
+            if t_off is not None:
+                fb.NarrationClipAddText(b, t_off)
+            if words:
+                fb.NarrationClipAddWords(b, w_off)
+            fb.NarrationClipAddCueGrade(b, cue_grade)
             clip_offsets.append(fb.NarrationClipEnd(b))
 
         generated = []

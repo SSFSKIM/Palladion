@@ -1,11 +1,22 @@
 # cpp/media/ — owner K7 (C1 FD2, FD12; contract Y11): FrameSink and its sinks. The hardware sink calls VideoToolbox on
 # macOS and NVENC through CUDA on Linux (both loaded from the system: the OS frameworks, the NVIDIA driver); the
 # software encoders and the MP4 container are the pinned ffmpeg binary run as a child process.
-set(_media_sources src/video.cpp src/process.cpp src/convert.cpp src/readback.cpp src/mux.cpp src/sink.cpp)
+#
+# pld_media_io is the file and process half (video.cpp, process.cpp, mux.cpp): it links no RHI and no GPU layer, and
+# pld_media links it publicly, so its consumers see what they saw before.
+pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp)
+target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+# Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
+# native command line links it.
+pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp PUBLIC_DEPS pld_media_io)
+target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+set(_media_sources src/convert.cpp src/readback.cpp src/sink.cpp)
 if(APPLE)
   list(APPEND _media_sources src/vt_sink.mm)
 endif()
-pld_library(pld_media SOURCES ${_media_sources} PUBLIC_DEPS pld_rhi DEPS pld_shaders_media)
+pld_library(pld_media SOURCES ${_media_sources} PUBLIC_DEPS pld_rhi pld_media_io DEPS pld_shaders_media)
 target_compile_options(pld_media PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 if(APPLE)
   set_source_files_properties(src/vt_sink.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -28,6 +39,11 @@ endif()
 
 # Without a GPU: the colour tags, the bitstream framing, the child process.
 pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
+
+# Assembly, without a GPU: the caption rules, the loudness meter against ffmpeg's, and whole files made with the pinned
+# ffmpeg and read back.
+pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
+  DEPS pld_media_assembly)
 
 # encode-check (FD12's standing gate) and the GPU tests: run by the encode-check job (ci/jobs.d/k7.toml) through
 # tests/run_encode_check.sh, one process per backend under its validation. Not a ctest: it needs a GPU, its validation

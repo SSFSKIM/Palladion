@@ -29,9 +29,11 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        time and source line, and lint's findings with the cells that show them
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
-    <stem>.mp4         the video (--encode): HEVC through the platform's hardware encoder; with
-                       --sink readback, <stem>.mkv, lossless (FFV1); and <stem>.mp4.json (or
-                       .mkv.json) listing each frame's render key
+    <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
+                       with the scene's narration mixed in at -14 LUFS; with --sink readback,
+                       <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
+                       listing each frame's render key
+    <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines
 
 The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
@@ -62,7 +64,8 @@ The SDK has no file reference yet: when it gains one, it joins `_scoped`.
 
 `--rehearse` builds and renders such a scene before its speech is bought: each unbound narration
 plays silence with estimated word times (`palladion.narration.rehearsal`), a bound one its own
-recording. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, names what it
+recording. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, its video is
+`<stem>.rehearsal.mp4` wherever it goes, it names what it
 estimated in the report (`rehearsal`), and changes nothing in the lock directory; without the
 flag the same scene still stops unbound.
 
@@ -93,6 +96,7 @@ import contextlib
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -560,6 +564,40 @@ class Runner:
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
+    def master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
+               cache: bool = True, cache_write: bool = False) -> bool:
+        """The finished video of a narrated scene: the native `palladion master`, beside this client's
+        palladiond, which needs no Python and does the whole of it (the encode job, the sound, the
+        captions). Its `encode` part is recorded as the encode job is."""
+        c = self.connect()
+        cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
+               "--package-hash", self.package_hash, "--build-id", c.build_id, "--project", str(self.project),
+               "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
+        if size != (0, 0):
+            cmd += ["--size", f"{size[0]}x{size[1]}"]
+        cmd += [] if cache else ["--no-cache"]
+        cmd += ["--cache-write"] if cache_write else []
+        t0 = time.perf_counter()
+        try:
+            done = subprocess.run(cmd, env={**os.environ, "PALLADION_DAEMON": str(c.daemon)}, stdout=subprocess.PIPE,
+                                  text=True)  # its lines for the author go to this process's standard error
+        except FileNotFoundError as e:
+            raise DaemonError(f"no {cmd[0]} to finish the video with: build it (cmake --build --preset release "
+                              "--target palladion)") from e
+        seconds = time.perf_counter() - t0
+        if done.returncode == EXIT_DAEMON:
+            raise DaemonError("palladion master could not reach the daemon or lost its job (its message is above)")
+        try:
+            result = json.loads(done.stdout)
+        except ValueError:  # refused before the encode: its message is on standard error
+            result = {"ok": False, "encode": None, "master": {}}
+        encode = result["encode"]
+        if encode:
+            self.report["jobs"].append({"job": "encode", **encode})
+        self.report["jobs"].append({"job": "master", "ok": result["ok"], "seconds": round(seconds, 4), "diagnostics": [],
+                                    **result["master"]})
+        return bool(result["ok"]) and done.returncode == EXIT_OK
+
     def lint(self, package: Path, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
         """The daemon's checks, with the builder's and the build's own diagnostics, into `out`;
         the ones `script` accepts (accepted.py) marked. `strict`: false for any warning left."""
@@ -769,15 +807,19 @@ def _builder_diagnostic(runner: Runner, w, GenerationWarning, registry) -> None:
         print(_diagnostic_line(d), file=sys.stderr)
 
 
-def _generated_keys(wire: bytes) -> list[str]:
-    """The keys of the package's generated clips (Composition.generated), in package order:
-    what the materializer counts as used (C6-D11's unused report)."""
+def _composition(wire: bytes):
     from palladion.ir import schema_fb as fb
     from palladion.ir.container import ir_span
 
     # The FlatBuffer where it lies in the wire (`container.read` copies every resource).
     ir_offset, _ = ir_span(wire)
-    comp = fb.ScenePackage.GetRootAs(wire, ir_offset).Composition()
+    return fb.ScenePackage.GetRootAs(wire, ir_offset).Composition()
+
+
+def _generated_keys(wire: bytes) -> list[str]:
+    """The keys of the package's generated clips (Composition.generated), in package order:
+    what the materializer counts as used (C6-D11's unused report)."""
+    comp = _composition(wire)
     return [comp.Generated(i).Key().decode() for i in range(comp.GeneratedLength())]
 
 
@@ -1078,10 +1120,18 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
-            video = out / f"{stem}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
-            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, cache=cache,
-                                                    cache_write=cache and flags.cache_write):
-                status = EXIT_ERROR
+            # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.
+            name = f"{stem}.rehearsal" if "rehearsal" in runner.report else stem
+            video = out / f"{name}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
+            if want_encode:
+                narrated = _composition(wire).NarrationsLength() > 0
+                if not narrated:  # captions of an earlier run, when the scene still had words
+                    (video.with_suffix(".vtt") if video.suffix == ".mp4" else
+                     video.with_name(video.name + ".vtt")).unlink(missing_ok=True)
+                if not (runner.master if narrated else runner.encode)(
+                        package, video, flags.preset, size, sink=flags.sink, cache=cache,
+                        cache_write=cache and flags.cache_write):
+                    status = EXIT_ERROR
     except _Stop as e:
         status = e.status
     except TypesetMeasureError as e:  # a measurement refused while the scene was handed over
