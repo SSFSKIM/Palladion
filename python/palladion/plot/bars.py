@@ -37,11 +37,12 @@ from palladion.geometry import Polygon
 from palladion.mobject import VGroup
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_taken
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.values import fold
 from palladion.tex.matrix import KeyedGroup
 from palladion.theme.colors import BLUE, Color
 from palladion.theme.constants import DL, SMALL_BUFF, UP, UR
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, manim_flags
 
 from ._ranges import BarRange, _tidy
 from ._values import contains_expr, difference
@@ -433,8 +434,9 @@ class Bars(KeyedGroup):
         `write` makes a label of a value in its place, `write=lambda v: f"{100 * v:.0f}%"`, where
         the values do not move. Leave room for the labels, `P.data_range(values, zero=True,
         headroom=.15)`. Labels that would touch are refused. Those of values that move may pass
-        over each other on the way, as over bars that grow together from 0, and are refused where
-        they touch as the values come to rest: bring them on after, or label fewer.
+        over each other on the way, as over bars that grow together from 0, and where the values stop
+        between two plays. They are refused where they touch once the values have come to rest for
+        good: bring them on after, or label fewer.
 
         `ReplacementTransform` of the labels goes with one of the bars where both sets have the
         same bars. Where bars come or go, fade the old labels out and the new ones in: a transform
@@ -465,26 +467,36 @@ class Bars(KeyedGroup):
             down = not isinstance(v, Expr) and v < self.baseline
             label.next_to(self.top(key), -up if down else up, buff=buff)
             if isinstance(v, Expr):  # to the other side of the end while the bar goes down
+                sizes = label.width, label.height, 0.
+                if self.axes.y_axis.x_min < self.baseline:  # as large as the number is then
+                    sizes = _size_then(label, up)
                 label.shift([X.where(v < self.baseline, -(2 * buff * u + np.sign(u) * size), 0.) if u else 0.
-                             for u, size in zip(up, (label.width, label.height, 0.))])
+                             for u, size in zip(up, sizes)])
             made.append(label)
-        if (said := self._touching(made, chosen)) is not None:
-            pair, said = said
+        touching = self._touching(made, chosen)
+        moving = any(isinstance(self.values[self.keys[i]], Expr) for i in chosen)
+        if touching is not None:
+            pair, said = touching
             if not any(isinstance(self.values[self.keys[i]], Expr) for i in pair):
                 raise ValueError(said)
-            self._settle_later(made, chosen, said)
+        if moving:
+            self._settle_later(made, chosen, None if touching is None else touching[1])
         return VGroup(*made)
 
     def _touching(self, labels, chosen, held=None) -> tuple | None:
         """Two bars whose labels touch, each compared with those it lies under or over, and what to say
-        of them: at the values the labels start at, or those `held` gives (`regions.at_base`)."""
+        of them: at the values the labels start at, or those `held` gives (`regions.at_base`), each
+        number as wide as it is then."""
         from ._fit import TOUCH
         boxes = []
         for m, i in zip(labels, chosen):
+            token = OWN_READS_LIVE.set(held is not None)
             try:
                 x0, y0, x1, y1 = at_base([*m.get_corner(DL)[:2], *m.get_corner(UR)[:2]], "get_bar_labels", held)
             except (NotImplementedError, ValueError):  # placed by what only the engine knows
                 continue
+            finally:
+                OWN_READS_LIVE.reset(token)
             boxes.append((x0, x1, y0, y1, i))
         boxes.sort()
         for n, (_, right, low, high, i) in enumerate(boxes):
@@ -496,22 +508,32 @@ class Bars(KeyedGroup):
                                     "label fewer, keys=[...], or make them smaller, font_size=")
         return None
 
-    def _settle_later(self, labels, chosen, said: str) -> None:
-        """Labels that touch at the start, of values that move: refused at the compile where those the
-        scene shows still touch as the values come to rest, or no one can say where that is."""
+    def _settle_later(self, labels, chosen, said: str | None) -> None:
+        """Labels of values that move: refused at the compile where those the scene shows touch as the
+        values come to rest, or where they touch at the start (`said`) and no one can say where that
+        is. A label that has left the screen before its value moves again is not compared."""
         from palladion.layout.ink import Reads, Unread
+
+        def gone(compiler, reads, label, value) -> bool:
+            nodes = {id(h.node) for h in label.get_family() if h.node is not None}
+            writers = [w for node, prop, _ in reads.followed([value]) for w in compiler.writers(node, prop)]
+            return any(compiler.before(item, w) for item in compiler.items if writers and manim_flags(item)[1] and any(
+                id(h.node) in nodes for m in item.mobjects for h in m.get_family()) for w in writers)
 
         def settle(compiler) -> None:
             asked = vars(compiler).setdefault("_bar_labels_settled", set())
             if id(settle) in asked:
                 return
             asked.add(id(settle))
-            held = {id(h) for h in compiler._declaring_handles()}
+            held, reads = {id(h) for h in compiler._declaring_handles()}, Reads(compiler)
             shown = [(m, i) for m, i in zip(labels, chosen) if id(m) in held] or zip(labels, chosen)  # or only copies
             try:
-                found = self._touching(*zip(*shown), Reads(compiler).rest)
+                shown = [(m, i) for m, i in shown if not gone(compiler, reads, m, self.values[self.keys[i]])]
+                found = self._touching(*zip(*shown), reads.rest) if shown else None
             except Unread as e:
-                raise ValueError(f"{said}. They touch as they start, and {e}") from None
+                if said is not None:
+                    raise ValueError(f"{said}. They touch as they start, and {e}") from None
+                return
             if found is not None:
                 raise ValueError(found[1])
 
@@ -673,6 +695,15 @@ class GrowBars(GrowFromPoint):
 
 
 # -- from one set of bars to another -------------------------------------------------------
+def _size_then(label, up) -> tuple:
+    """The size of a number that changes along `up`, at each instant."""
+    token = OWN_READS_LIVE.set(True)
+    try:
+        return label.width if up[0] else 0., label.height if up[1] else 0., 0.
+    finally:
+        OWN_READS_LIVE.reset(token)
+
+
 def _pieces(old: Bars, new: Bars) -> list:
     """What is drawn between two sets of bars: `(member of old, member of new, pieces)`, either
     member None where that set has no bar, each piece the cell and the stretch of it on either

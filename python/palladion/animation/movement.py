@@ -253,10 +253,13 @@ def _plotted(plot, name: str) -> np.ndarray:
     from palladion.core import SampledCurve
 
     if plot._varies():
+        put = ("at an x that moves: `x = P.ValueTracker(start)`, `dot = P.Dot(ax.live.i2gp(x.value, curve))`, "
+               "`x.animate.set_value(end)`") if hasattr(plot, "_plotted_on") else (
+               "at a share of its range that moves: `u = P.ValueTracker(0)`, `dot = P.Dot(curve.at_fraction(u.value).point)`, "
+               "`u.animate.set_value(1)`")
         raise NotImplementedError(
             f"{name} along {plot!r}: the plot's function, its range or the range of its axes follows a value, so how "
-            "far along it a point is changes too. Put the object on the curve at an x that moves: "
-            "`x = P.ValueTracker(start)`, `dot = P.Dot(ax.i2gp(x.value, curve))`, `x.animate.set_value(end)`")
+            f"far along it a point is changes too. Put the object on the curve {put}")
     if isinstance(plot.node, SampledCurve):
         rows = np.asarray(plot.node.values, dtype=float)
         return plot._sample_curves(np.column_stack((rows, np.zeros(len(rows)))))[0]
