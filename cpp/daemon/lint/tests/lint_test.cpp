@@ -421,6 +421,17 @@ TEST(Lint, TextPastTheFramesEdge) {
   EXPECT_EQ(codes(held(masked)), "");
 }
 
+TEST(Lint, ANumeralPastTheEdgeIsMeantOnlyWhereItsAxisGoesOn) {
+  for (const double end : {7.0, 7.2}) {
+    et::Package p;
+    const std::uint32_t axis = p.group();
+    p.pkg->composition->nodes[axis]->type_name = "NumberLine";
+    paint(p, p.path(axis, et::path_data({V::MoveTo, V::LineTo}, {0, 0, end, 0})), 0, 1);
+    text(p, 7.0, -0.5, 1, axis);
+    EXPECT_EQ(codes(held(p)), end < 7.1 ? "TEXT_PAST_FRAME" : "");
+  }
+}
+
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {
   for (const auto& [opacity, says] : {std::pair{1.0, "TEXT_PAST_FRAME"}, std::pair{0.0, ""}}) {
     et::Package p;  // the outline ends 0.04 inside, its stroke 0.06 past the edge
