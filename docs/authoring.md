@@ -225,7 +225,7 @@ P.run(scene)
 Add the rates 3 and 4, and draw the curves only to `set_value(.6)`: three names now stand past the ends of their curves, and the last, whose end is too close to its neighbour's, further back.
 
 - The label stands near the end of its curve; at the top of one that rises and comes down. `at="start"`, `"end"`, `"crest"` or a share of the length, and `side=P.UP`, `DOWN`, `LEFT` or `RIGHT`, say it yourself, for all the labels or by curve: `at={curves[5]: .3}`.
-- `clear_of=[arrow, note]` names what else to keep off. On a plot with no axes, give an area: `within=page.area("plot")`.
+- `clear_of=[arrow, note]` names what else to keep off, wherever it goes as the film plays. On a plot with no axes, give an area: `within=page.area("plot")`.
 - `names[curve]` is one label. Its place is settled before its curve is drawn, by `Create` or by a value as here, so it can also be shown first. Move the plot with `P.VGroup(ax, *curves.values(), names).animate.shift(P.UP)`. A curve that bends, or moves without its label, stops the build. Name the moving end of such a curve with `P.LabelColumn`.
 - Where a label has no clear place, first the labels get smaller, down to 85%, with a warning. Then the build stops and says which label, and what is in its way.
 - A number that follows a value never leaves its area: `area.place` keeps the room of the widest value in its `value_range`, alone or in a row or stack (`P.VGroup(words, number).arrange(P.RIGHT)`). It grows away from its left edge; `edge_to_fix=P.RIGHT` keeps the right one still.
@@ -294,7 +294,7 @@ P.run(scene)
 
 `view.to` takes a declared pair or its index. It travels through intervening stops in order. Time it like any animation: `view.to(1, rate_func=P.linear).at(voice.cue("look closer"))` zooms by the same factor each second. `view.low` and `view.high` are expressions, not numbers Python can read.
 
-Use the same view for `P.Axes(x_range=view, ...)` to keep two scales in step. Either axis can move. A continuous, traceable `ax.plot` (use NumPy or `P.expr`, not `math`) and `ax.get_area(curve)` stop at the plot edges. Dots, labels placed with `next_to` on the point and `LabelColumn` rows follow it and fade as it leaves. For a flight between maps that keeps following the second, give every mark the same `u = P.ValueTracker(0)`: place it at `P.interpolate(ax.c2p(1, v), ruler.n2p(v), u.value)` and play `u.animate.set_value(1)`.
+Use the same view for `P.Axes(x_range=view, ...)` to keep two scales in step. Either axis can move. A continuous, traceable `ax.plot` (use NumPy or `P.expr`, not `math`) and `ax.get_area(curve)` stop at the plot edges. Move the axes and the curve as one, `P.VGroup(ax, curve)`: a fill under a curve moved off its axes is refused. Dots, labels placed with `next_to` on the point and `LabelColumn` rows follow it and fade as it leaves. For a flight between maps that keeps following the second, give every mark the same `u = P.ValueTracker(0)`: place it at `P.interpolate(ax.c2p(1, v), ruler.n2p(v), u.value)` and play `u.animate.set_value(1)`.
 
 Live ranges are for linear axes and number lines, not planes, log scales, sampled plots or Riemann strips.
 
