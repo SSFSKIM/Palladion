@@ -181,7 +181,9 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
       return e->end(), true;
     });
   };
+  std::vector<u32> starts;  // a list for each round: one holds only so many timestamps
   for (u32 round = 0; round < rounds; ++round) {
+    starts.push_back(u32(b.g.passes.size()));
     stamp("start");
     for (const auto& [slot, bytes] : {std::pair{counts, (lists + 1) * 4}, {kinds, u64(tiles) * 4}, {queue, u64(16 * kKinds)}}) {
       b.fill(slot);
@@ -221,7 +223,7 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
     b.copy(from, to);
     record.push_back([bytes](List& l, u32 at) { return l.copy(at, 0, 0, bytes); });
   }
-  const PassGraph g = b.build();
+  const PassGraph g = b.lists(starts).build();
   graph = &g;
   std::vector<u64> times;
   gpu::battery::RunOptions o;
@@ -275,12 +277,12 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
     if (i + 1 == times.size() || stamps[i + 1].first == "start") ms["total"].push_back(total);
   }
   order.push_back("total");
-  std::printf("%s: ms", name.c_str());
+  std::printf("%s: ms, median (least)", name.c_str());
   for (const auto& stage : order) {
     auto& v = ms[stage];
-    v.erase(v.begin(), v.begin() + std::ptrdiff_t(std::min<std::size_t>(v.size() - 1, 3)));  // the first rounds warm up
+    v.erase(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 3));  // the first rounds warm up
     std::ranges::sort(v);
-    std::printf(" | %s %.3f", stage.c_str(), v[v.size() / 2]);
+    std::printf(" | %s %.3f (%.3f)", stage.c_str(), v[v.size() / 2], v.front());
   }
   std::printf("\n");
 }
