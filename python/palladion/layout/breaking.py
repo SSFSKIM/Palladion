@@ -6,7 +6,8 @@ An equation breaks before a relation, then before a sum's sign, where the sign s
 the top level: not in a fraction, a radical, a script, a braced group, or a pair of
 brackets or bars. Two places are better still, and are taken first among equals: the start
 of a new statement (`a = b,\\quad c = d` after the comma) and an implication arrow. A sign
-that has nothing on its left (`= -x`, `2 \\times -3`) is no sum's.
+that has nothing on its left (`= -x`, `2 \\times -3`) is no sum's. A break that would leave a
+short left side alone on its line (`y` before `= a + b`) is no better than one at a sign.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from palladion.glyphs.structure import CELL_SEPARATORS, FORMULA, Structure
 INDENT = 1.0  # a continuation line starts this far in
 LEADING = 0.45  # at least this between the ink of two lines,
 BASELINE = 1.2  # and this between their baselines
+SHORT = 2.0  # a left side no wider than this does not stand on a line by itself
 _TOUCH = 0.15  # neighbours may overlap by this (a slanted letter's overhang) and still be cut apart
 
 # Break ranks, the best first.
@@ -58,6 +60,11 @@ class Atom:
     text: str
     rank: int | None = None  # the rank of a line break before it, None where there is none
     box: tuple[float, float, float, float] | None = field(default=None)
+    strands: bool = False  # a break before it leaves a short left side alone
+
+    @property
+    def weak(self) -> bool:
+        return self.rank == SIGN or self.strands
 
 
 class Line(NamedTuple):
@@ -196,22 +203,27 @@ def _rank(atoms: list[Atom]) -> None:
     before = None  # the last atom that draws something
     related = False  # whether this statement has its relation yet
     fresh = None  # the first atom after a separator
+    began = None  # where the statement's ink begins
     for i, a in enumerate(atoms):
         if a.kind == "separator" and not inside[i]:
             fresh, before = None, before and a
             if related:
+                began = None
                 fresh = next((b for b in atoms[i + 1:] if b.kind != "separator"), None)
             continue
         if not a.items:
             continue
+        if began is None and a.box:
+            began = a.box[0]
         if not inside[i] and before is not None:
             operand = before.kind in (None, "close", "bar")
             if a.kind == "implication":
-                a.rank, related, fresh = STATEMENT, False, None
+                a.rank, related, fresh, began = STATEMENT, False, None, None
             elif a.kind == "relation" and before.kind not in ("relation", "implication"):
                 if fresh is not None and fresh is not a:
                     fresh.rank, fresh = STATEMENT, None  # a relation on both sides of the separator
                 a.rank = RELATION
+                a.strands = not related and before.box is not None and before.box[2] - began <= SHORT
             elif a.kind == "sign" and operand:
                 a.rank = SIGN
         if a.kind == "relation" and not inside[i]:
@@ -260,11 +272,11 @@ def _extent(atoms: list[Atom], a: int, b: int) -> tuple[float, float, float, flo
 
 def choose(atoms: list[Atom], width: float, *, few: bool = False) -> list[int] | None:
     """The atoms that start a line so that every line is within `width`; None where no
-    breaking is. The fewest breaks at a sign, then the fewest lines (the other way round
+    breaking is. The fewest weak breaks (at a sign, or stranding a short left side), then the fewest lines (the other way round
     for `few`), then the fewest at a plain relation; among equals the fullest first lines."""
     n = len(atoms)
     starts = [0] + [i for i in range(1, n) if atoms[i].rank is not None]
-    # From each start to the end: (breaks at a sign, lines, breaks at a relation, where the next line starts).
+    # From each start to the end: (weak breaks, lines, breaks at a relation, where the next line starts).
     best: dict[int, tuple] = {n: (0, 0, 0, None)}
     for s in reversed(starts):
         room = width - (0.0 if _starts_flush(atoms, s) else INDENT)
@@ -274,9 +286,10 @@ def choose(atoms: list[Atom], width: float, *, few: bool = False) -> list[int] |
             if x1 - x0 > room + 1e-6:
                 break
             if e in best:
-                rank = atoms[e].rank if e < n else None
+                weak = e < n and atoms[e].weak
+                plain = e < n and atoms[e].rank == RELATION
                 signs, lines, relations, _ = best[e]
-                found.append((signs + (rank == SIGN), lines + 1, relations + (rank == RELATION), e))
+                found.append((signs + weak, lines + 1, relations + plain, e))
         if found:
             best[s] = min(found, key=lambda f: (f[1], f[0], f[2], -f[3]) if few else (f[0], f[1], f[2], -f[3]))
     if not atoms or 0 not in best:

@@ -68,6 +68,18 @@ def test_an_equation_breaks_only_at_its_top_level(tool, marked):
 
 
 @needs_tool
+@pytest.mark.parametrize("tex, width, first", [
+    ("y=a+b+c+d", 5., "y=a+b"),  # not `y` alone
+    (r"\frac{\text{after }n+1}{\text{after }n}=1+\frac{r}{n}+\frac{r^2}{2n^2}", 6., r"\frac{\text{after }n+1}{\text{after }n}"),
+    ("y=a+b+c=d+e+f", 6., "y=a+b+c"),
+])
+def test_a_short_left_side_does_not_stand_alone(tool, tex, width, first):
+    atoms, source = atoms_of(tool, tex)
+    starts = B.choose(atoms, width)
+    assert source[:atoms[starts[0]].start] == first
+
+
+@needs_tool
 def test_an_equation_in_parts_breaks_as_one_string_does(tool):
     from palladion.mobject import using_measure_provider
 
@@ -92,7 +104,8 @@ def made(rng, n):
     for i in range(n):
         w = rng.uniform(0.2, 2.0)
         rank = rng.choice([None, None, B.STATEMENT, B.RELATION, B.RELATION, B.SIGN]) if i else None
-        atoms.append(B.Atom([i], i, None, "", rank=rank, box=(x, -rng.random(), x + w, rng.random() + 0.1)))
+        atoms.append(B.Atom([i], i, None, "", rank=rank, box=(x, -rng.random(), x + w, rng.random() + 0.1),
+                            strands=rank == B.RELATION and rng.random() < 0.3))
         x += w + rng.choice([0.0, 0.3])
     return atoms
 
@@ -121,7 +134,7 @@ def test_the_breaks_chosen_are_the_best_of_all_that_fit(few):
 
         def cost(starts):
             ranks = [atoms[i].rank for i in starts]
-            signs, lines = ranks.count(B.SIGN), len(ranks)
+            signs, lines = sum(atoms[i].weak for i in starts), len(ranks)
             return ((lines, signs) if few else (signs, lines)) + (ranks.count(B.RELATION),)
 
         assert tuple(got) in fitting and cost(got) == min(map(cost, fitting))
