@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -297,6 +298,14 @@ Bytes triangles(const FrameData& f, std::span<const U> draws) {
   return n;
 }
 
+// The tiles that the fold's middle steps visit, where the frame has them.
+std::span<const U> visited(const void* context) {
+  const char* asked = std::getenv("PLD_VIEW_TILES");  // the trial's arm
+  if (!asked || *asked != '1') return {};
+  const auto& f = regions::FrameContext::from(context);
+  return f.local() ? f.tiles().last(f.active()) : std::span<const U>{};
+}
+
 bool opaque_fits(const FitContext& c) {
   const FrameData* data;
   try {
@@ -350,7 +359,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists) {
     return s;
   }
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
-  s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
+  s.slots = {sizeof(StepUniforms) + visited(c.frame).size_bytes(), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              report, report, report, 0, 0, 0};
   auto finish = [&](U limit) {
@@ -427,6 +436,10 @@ void prepare_step(const CpuContext& c, bool lists) {
   } else {
     put(Step, std::span(&step, 1));
   }
+  if (const auto tiles = visited(c.frame); !tiles.empty()) {
+    std::memcpy(c.stream[Step].data() + sizeof(StepUniforms), tiles.data(), tiles.size_bytes());
+    written += tiles.size_bytes();
+  }
   put(Draws, std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
@@ -476,7 +489,7 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   return j;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4 };
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4, TileResolve };
 
 void record(RecordContext& c, bool requested, bool lists) {
   const U pass = lists ? c.template_index : opaque_passes.at(c.template_index);
@@ -556,8 +569,19 @@ void record(RecordContext& c, bool requested, bool lists) {
       } else {
         push.first_row = x0 << 16 | y0;
       }
-      if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
-      const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
+      const auto tiles = visited(c.frame);
+      const auto middle = regions::FrameContext::from(c.frame).middle_bounds();
+      const bool listed = !tiles.empty() && tiles.size() <= limit && restricted && !none && !limited && !c.chunk.begin &&
+                          c.chunk.end == c.height && need.x == middle.x0 && need.y == middle.y0 &&
+                          need.width == middle.x1 - middle.x0 && need.height == middle.y1 - middle.y0;
+      if (counts && !none) counts->view_resolve_pixels += listed ? tiles.size() * 64 : Bytes(x1 - x0) * 8 * (y1 - y0);
+      const U pipeline = listed ? (lists ? U(TileResolve) : 3u) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
+      if (listed) {
+        push.first_row = 0;
+        e->dispatch(c.pipelines[pipeline], &push, sizeof push, 8, U(tiles.size()));
+        e->end();
+        return;
+      }
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
                   std::min(x1 - x0, limit), std::min(y1 - y0, limit));
     }
@@ -667,6 +691,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   for (U k = 0; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", "view3d.resolve.limited"});
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTiles", "view3d.resolve.tiles"});
   std::string error;
   auto add = [&](Implementation member, bool lists) {
     auto& exec = member.exec;
@@ -695,7 +720,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       exec.modules = {x.modules[0], resolve};
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, "csResolve", "view3d.resolve.opaque"},
-          gpu::ComputePipelineDesc{resolve, "csLimited", "view3d.resolve.opaque.limited"}};
+          gpu::ComputePipelineDesc{resolve, "csLimited", "view3d.resolve.opaque.limited"},
+          gpu::ComputePipelineDesc{resolve, "csTiles", "view3d.resolve.opaque.tiles"}};
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
