@@ -3,6 +3,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -191,6 +192,15 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, double ex
     const auto& light = s.lights[l];
     normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
     for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.illuminance * exposure);
+  }
+  if (const char* e = std::getenv("PQ_LAMPS"); e && !s.lights.empty()) {
+    const int n = std::atoi(e);
+    u.band[1] = uint32_t(n);
+    for (int l = 1; l < n; ++l) {
+      normalized(u.lightDir[l], u.lightDir[0][0] + .3 * l * (l % 2 ? 1 : -1), u.lightDir[0][1] + .1 * l, u.lightDir[0][2] + .2);
+      for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = u.lightE[0][c] / float(n);
+    }
+    for (size_t c = 0; c < 3; ++c) u.lightE[0][c] /= float(n);
   }
   return u;
 }

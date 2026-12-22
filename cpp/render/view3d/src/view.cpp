@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -23,6 +24,8 @@
 #include "pool_bounds.h"
 
 namespace palladion::render::view3d {
+
+static const bool kIds = std::getenv("PQ_IDS") != nullptr;
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
                      const ResourceFn& resources, loop::ResidentStore& store)
@@ -293,6 +296,17 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     std::vector<PassTemplate> selected;
     for (auto index : opaque_passes) selected.push_back(std::move(f.passes[index]));
     f.passes = std::move(selected);
+    if (kIds) {
+      f.slots.push_back({"table"});
+      f.slots[Color].usage |= gpu::kTexStorage, f.slots[Color].samples = 1, f.slots[Color].usage = gpu::kTexSampled;
+      auto& draw = f.passes[0].uses;
+      draw.erase(draw.begin() + 2);
+      auto& shade = f.passes[2].uses;
+      for (auto& u : shade) if (u.slot == SlotRef::own(Color)) u.slot = SlotRef::own(U(f.slots.size() - 1));
+      PassTemplate table{"table", Compute, 0, Axis::None, {{SlotRef::own(U(f.slots.size() - 1)), Write, cs}}, {}, {}};
+      table.cost = Cost{fixed, {}, {}, 1};
+      f.passes.insert(f.passes.begin() + 2, table);
+    }
   }
   return f;
 }
@@ -468,6 +482,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
       s.error = "view requires banding: a slot exceeds the contiguous byte limit";
   };
+  if (!lists && kIds) s.slots.push_back(0), s.slots.push_back(0), s.slots.push_back(0), s.slots.resize(RasterExtent), s.slots.push_back(v.draw_count * 16);
   if (!lists) {
     finish(PoolLimits{pixels, c.slot_bytes_limit, c.dispatch_bound_ps, c.dispatch_limit, apple}.groups());
     return s;
@@ -666,7 +681,36 @@ enum class Threads : U { Samples, Pixels };
 constexpr Threads threads_of(bool apple, bool lists) { return apple && !lists ? Threads::Samples : Threads::Pixels; }
 
 void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Threads threads) {
-  const U pass = lists ? c.template_index : opaque_passes.at(c.template_index);
+  const bool ids_on = !lists && kIds;
+  if (ids_on && c.template_index == 2) {
+    const auto& f = frame(c.frame);
+    const auto& v = f.view3d;
+    auto* e = c.open();
+    if (!e) return;
+    struct { Bytes table; U first, count; Bytes e[6][2]; } push{e->address(c.uses[0][0]), 0, 0, {}};
+    const auto send = [&] { if (push.count) e->dispatch(c.pipelines[4], &push, sizeof push, 1); push.count = 0; };
+    for (const U draw : v.opaque) {
+      if (push.count == 6 || (push.count && draw != push.first + push.count)) send();
+      if (!push.count) push.first = draw;
+      const auto& mesh = f.mesh(draw);
+      const auto pin = mesh.entry->pin(c);
+      if (!pin.ok()) return;
+      push.e[push.count][0] = pin.address, push.e[push.count][1] = pin.address + mesh.index_offset;
+      ++push.count;
+    }
+    send();
+    e->end();
+    return;
+  }
+  const U pass = lists ? c.template_index : opaque_passes.at(c.template_index - (ids_on && c.template_index > 2));
+  const auto id_bits = [&] {
+    const auto& f = frame(c.frame);
+    U most = 1;
+    for (const U draw : f.view3d.opaque) most = std::max(most, f.index_count(draw) / 3);
+    const U bits = U(std::bit_width(most));
+    if (bits + std::bit_width(f.view3d.draw_count + 1) > 32) std::abort();
+    return bits;
+  };
   switch (pass) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
@@ -686,7 +730,9 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Th
                                                    : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};
+  const gpu::Attachment id_targets[] = {{.use = 2}, {.use = 3}};
   auto* e = build ? c.list.render(c.pass, {&extent, 1}, area)
+                  : opaque && ids_on ? c.list.render(c.pass, id_targets, area)
                   : opaque ? c.list.render(c.pass, targets, area) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
@@ -712,8 +758,9 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Th
     abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
                             addr(counter) + offset, e->address(y[4]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
-                            tex(counter + 1), tex(counter + 2), tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
+                            ids_on ? 0 : tex(counter + 1), tex(counter + 2), tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : 0, e->handle(y[3])};
+    if (ids_on) push.opaque_color = 0, push.heads = addr(counter + 1), push.nodes = id_bits();
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
@@ -777,6 +824,7 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Th
     abi::Raster push{};
     push.step = addr(0);
     push.draws = addr(1);
+    if (ids_on) push.heads = id_bits();
     if (!draw_meshes(c, *e, c.pipelines[OpaqueMesh], push, f, v.opaque, kOpaqueUses, step)) return;
   }
   e->end();
@@ -1239,6 +1287,14 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}};
+    }
+    if (!lists && kIds && !metal) {
+      const auto shade = shaders::view_shade(), draw = shaders::view_ids(), table = shaders::table();
+      exec.modules = {draw, shade, table};
+      auto p = raster_step::pipeline("view3d.ids");
+      p.module = draw, p.vertex = "vsId", p.fragment = "fsId", p.colors = {{gpu::Format::R32Uint}};
+      exec.pipelines = {p, gpu::ComputePipelineDesc{shade, "csPixels", "shade"}, gpu::ComputePipelineDesc{shade, "csPixelsLimited", "shade.limited"},
+                        gpu::ComputePipelineDesc{shade, "csTilePixels", "shade.tiles"}, gpu::ComputePipelineDesc{table, "csTable", "table"}};
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };

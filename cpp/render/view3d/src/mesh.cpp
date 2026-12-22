@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -59,6 +60,7 @@ struct Metadata {
 };
 static_assert(sizeof(Metadata) == 40);
 constexpr std::size_t stride = 6 * sizeof(float);
+uint32_t cuts() { static const uint32_t n = [] { const char* e = std::getenv("PQ_CUTS"); return e ? uint32_t(std::atoi(e)) : 1u; }(); return n; }
 
 Metadata measure(const schema::MeshData& mesh) {
   const auto& positions = *mesh.positions();
@@ -66,6 +68,7 @@ Metadata measure(const schema::MeshData& mesh) {
   const bool smooth = mesh.normals() && mesh.normals()->size();
   const uint32_t count = smooth ? positions.size() / 3 : indices.size();
   Metadata out{count * stride, indices.size(), count, {}};
+  if (cuts() > 1) { const uint32_t m = indices.size() * cuts() * cuts(); out = {m * stride, m, m, {}}; }
   out.bounds.lo.fill(std::numeric_limits<float>::max());
   out.bounds.hi.fill(std::numeric_limits<float>::lowest());
   // Flat meshes emit only indexed corners, smooth meshes every vertex.
@@ -90,7 +93,27 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
     static_assert(sizeof(v) == stride);
     std::memcpy(dst.data() + i * stride, v, stride);
   };
-  if (smooth) {
+  if (const uint32_t n = cuts(); n > 1) {
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < indices.size(); i += 3) {
+      Vec3 p[3], m[3];
+      for (int k = 0; k < 3; ++k) p[k] = triple(positions, indices[i + k]);
+      for (int k = 0; k < 3; ++k) m[k] = smooth ? triple(*mesh.normals(), indices[i + k]) : face_normal(p[0], p[1], p[2]);
+      const auto corner = [&](uint32_t a, uint32_t b) {
+        const double u = double(a) / n, v = double(b) / n, w = 1 - u - v;
+        Vec3 q, r;
+        for (int k = 0; k < 3; ++k) q[k] = p[0][k] * w + p[1][k] * u + p[2][k] * v, r[k] = m[0][k] * w + m[1][k] * u + m[2][k] * v;
+        vertex(at, q, r);
+        std::memcpy(index_dst + at * sizeof(uint32_t), &at, sizeof at);
+        ++at;
+      };
+      for (uint32_t a = 0; a < n; ++a)
+        for (uint32_t b = 0; a + b < n; ++b) {
+          corner(a, b), corner(a + 1, b), corner(a, b + 1);
+          if (a + b + 1 < n) corner(a + 1, b), corner(a + 1, b + 1), corner(a, b + 1);
+        }
+    }
+  } else if (smooth) {
     for (uint32_t i = 0; i < count; ++i) vertex(i, triple(positions, i), triple(*mesh.normals(), i));
     std::memcpy(index_dst, indices.data(), indices.size() * sizeof(uint32_t));
   } else {

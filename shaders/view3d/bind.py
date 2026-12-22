@@ -58,6 +58,10 @@ import palladion.gpu.bump;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
     emit("tier1_geometry", geom)
+    g = read("geometry")
+    a = g.index("// ---- shading"); b = g.index("// A fragment's premultiplied colour:")
+    emit("shading", '#include "tier1_scene.slang"\nfloat4 mulCols(float4 c[4], float3 p, float w) { return c[0] * p.x + c[1] * p.y + c[2] * p.z + c[3] * w; }\n' + g[a:b])
+    emit("view_ids", (here / "ids.slang").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
@@ -128,6 +132,7 @@ import palladion.gpu.bump;
     lists = shallow + '#include "lists.slang"\n'
     emit("view_shallow", "#define VIEW_RESOLVE\n" + lists)
     emit("view_glass_shallow", "#define VIEW_RESOLVE\n#define VIEW_GLASS\n" + lists)
+    emit("view_shade", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n#define VIEW_SHADE\n" + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     tail = (here / "tail.slang").read_text()
