@@ -16,8 +16,8 @@ from functools import partial
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import ExprPath, SampledCurve
 from palladion.core import ParametricCurve as CoreCurve
-from palladion.core import SampledCurve
 from palladion.core.nodes import FromCurrent
 from palladion.expr import Expr
 from palladion.ir.schema_fb import ExprOp as Op
@@ -26,12 +26,15 @@ from palladion.mobject.membership import to_scene
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.typeset import Typeset
 
-from .beside import Mark, evenly, length, lies_on
+from .beside import SPACING, Mark, evenly, length, lies_on
 
 SAMPLES = 1200, 400         # points a formula is read at along a curve, and along one that follows values
 STEPS = 98, 12, 6           # values tried of each one an object follows, where it follows 1, 2 or 3: a prime
                             # number of steps, so that what goes to and fro is not met at one phase each time
+NEAR = .02    # units: what moves is read at values so many that it goes no further than this from one to the next,
+MOST = 4000, 2_000_000  # but at no more values, and points in all, than these
 _FLAT = np.linspace(0., 1., 9)[:, None]
+_NONE = None, None, None
 
 
 class Later(Exception):
@@ -122,17 +125,37 @@ class Reads:
                 rest = [_hull(v[:, -1]) for v in got]
         return now
 
-    def over(self, exprs, along=None, starts=(), held=None) -> np.ndarray:
+    def swept(self, exprs, along=None, room=(-math.inf, -math.inf, math.inf, math.inf)) -> tuple[np.ndarray, float]:
+        """Points, `exprs` their coordinates in turn, over the values they follow, `(values, points, 2)`,
+        and how far what they draw in `room` can be from all of these at a value between two."""
+        free = self.followed(exprs)
+        if not free:
+            return self.over(exprs, along)[0].reshape(1, -1, 2), 0.
+        counts = [STEPS[len(free) - 1]] * len(free)
+        low, high = np.array(room[:2]) - 1., np.array(room[2:]) + 1.
+        for last in (False, False, True):
+            got = self.over(exprs, along, counts=counts).reshape(math.prod(counts), -1, 2)
+            gaps = _gaps(np.clip(got, low, high).reshape(*counts, -1, 2), low, high, along is not None)
+            wanted = [(n - 1) * max(1., gap * len(free) / NEAR) for n, gap in zip(counts, gaps)]
+            most = max(math.prod(counts), min(MOST[0], MOST[1] // got.shape[1]))
+            while math.prod(n + 6 for n in wanted) > most and any(w > n - 1 for w, n in zip(wanted, counts)):
+                wanted = [max(n - 1., .9 * w) for w, n in zip(wanted, counts)]
+            finer = [n if w <= n - 1 else _steps(w) + 1 for w, n in zip(wanted, counts)]
+            if last or finer == counts:
+                return got, sum(gaps) / 2
+            counts = finer
+
+    def over(self, exprs, along=None, starts=(), held=None, counts=None) -> np.ndarray:
         """`exprs` (numbers or expressions) over the values they follow, `(values, *along, exprs)`:
         `along` is what the formula's own parameter is, `starts` its others and `held` what it
-        reads of the property it moves."""
+        reads of the property it moves. `counts` is how many of each value."""
         held = held or {}
         free = [k for k in self.followed(exprs) if (id(k[0]), k[1], k[2]) not in held]
         if len(free) > len(STEPS):
             raise Unread(f"it follows {len(free)} values at once")
         grid = {}
         if free:
-            axes = [np.linspace(*self.span(k), STEPS[len(free) - 1]) for k in free]
+            axes = [np.linspace(*self.span(k), n) for k, n in zip(free, counts or [STEPS[len(free) - 1]] * len(free))]
             points = np.array(np.meshgrid(*axes, indexing="ij")).reshape(len(free), -1)
             grid = {(id(k[0]), k[1], k[2]): v for k, v in zip(free, points)}
         n = len(next(iter(grid.values()))) if grid else 1
@@ -143,6 +166,35 @@ class Reads:
             out = [np.asarray(ev.value(e, None) if isinstance(e, Expr) else float(e), dtype=float) for e in exprs]
         shape = np.broadcast_shapes((n, *[1] * lead), *(() if along is None else (np.shape(along),)), *(v.shape for v in out))
         return np.stack([np.broadcast_to(v, shape) for v in out], axis=-1)
+
+
+def _steps(least: float) -> int:
+    """So many steps or a few more, not in time with what repeats by twos, threes or fives."""
+    n = math.ceil(least)
+    while math.gcd(n, 30) > 1:
+        n += 1
+    return n
+
+
+def _gaps(points, low, high, line: bool) -> list[float]:
+    """How far `points`, `(a, b, .., points, 2)`, go from one value of each to the next, at most. A
+    point in the middle of a `line` counts by how far it leaves the line, not along it."""
+    out = []
+    for axis in range(points.ndim - 2):
+        a, b = np.moveaxis(points, axis, 0)[:-1], np.moveaxis(points, axis, 0)[1:]
+        by = b - a
+        far = np.hypot(by[..., 0], by[..., 1])
+        if line and points.shape[-2] > 2:
+            for at in (a, b):
+                way = np.zeros_like(at)
+                way[..., 1:-1, :] = at[..., 2:, :] - at[..., :-2, :]
+                size = np.hypot(way[..., 0], way[..., 1])
+                off = np.abs(by[..., 0] * way[..., 1] - by[..., 1] * way[..., 0]) / np.where(size > 0, size, 1.)
+                far = np.minimum(far, np.where(size > 0, off, np.inf))
+        across = np.any(((a == low) & (b == high)) | ((a == high) & (b == low)), axis=-1)  # as at a pole
+        far = far[np.isfinite(far) & ~across]
+        out.append(float(far.max()) if far.size else 0.)
+    return out
 
 
 class _Over(X._Eval):
@@ -218,21 +270,45 @@ def pieces(mob) -> list:
     return ([mob] if mob._reads_own(False) else []) + [p for m in mob.submobjects for p in pieces(m)]
 
 
-def _drawn(part, reads: Reads) -> np.ndarray:
-    """A part's own points where they stand in the scene, `(values, points, 2)`: a path's control
-    points, four to a cubic."""
-    out = []
-    for points, moved in part._placed_groups(False):
-        flat = list(points[:, :2].reshape(-1)) + [0. if v is None else v for v in moved[:2]]
-        if any(isinstance(v, Expr) for v in flat):
-            got = reads.over(flat)[:, 0]
-            out.append(got[:, :-2].reshape(len(got), -1, 2) + got[:, None, -2:])
-        else:
-            out.append((np.array(flat[:-2], dtype=float).reshape(-1, 2) + flat[-2:])[None])
-    if not out:
-        return np.zeros((1, 0, 2))
-    n = max(len(a) for a in out)
-    return np.concatenate([a if len(a) == n else np.repeat(a[-1:], n, axis=0) for a in out], axis=1)
+def _placed(part) -> tuple[list[list], bool]:
+    """A part's own points where they stand in the scene, the coordinates of each group of them in
+    turn, and whether each is an outline of corners: else it is a path's control points, four to
+    a cubic."""
+    from palladion.plot.regions import MovingRegion
+
+    corners = isinstance(part, MovingRegion)
+    try:
+        groups = (to_scene(part, frame_of(part).map_groups([(part._vertices, _NONE)])) if corners else
+                  part._placed_groups(False))
+    except (NotImplementedError, TypeError, ValueError) as e:
+        raise Unread(f"it cannot be read as numbers ({e})") from None
+    if not corners and isinstance(part.node, ExprPath) and not any(
+            isinstance(v, Expr) for points, _ in groups for v in points.flat) and any(
+            leaf.op in (Op.Read, Op.Time) for v in part.node.points for leaf in X.leaves(v)):
+        raise Unread("its outline follows a value")
+    return [[p + (0. if m is None else m) for row in points for p, m in zip(row[:2], moved)]
+            for points, moved in groups if len(points)], corners
+
+
+def _swept(part, reads: Reads, room=None) -> tuple[np.ndarray, bool, float]:
+    """A part's points, `(values, points, 2)`, whether they are the corners of an outline, and how
+    far it can be from them at another value (`room` given)."""
+    groups, corners = _placed(part)
+    if not groups:
+        return np.zeros((1, 0, 2)), corners, 0.
+    out, slack = zip(*[reads.swept(g, room=room) if room is not None else
+                       (reads.over(g).reshape(-1, len(g) // 2, 2), 0.) for g in groups])
+    n = max(map(len, out))
+    return np.concatenate([a if len(a) == n else np.concatenate([a, np.repeat(a[-1:], n - len(a), axis=0)])
+                           for a in out], axis=1), corners, max(slack)
+
+
+def _runs(points: np.ndarray, corners: bool) -> list[np.ndarray]:
+    """What one value of `_swept` draws, as polylines."""
+    if not corners:
+        return _joined(points)
+    points = points[np.isfinite(points).all(axis=1)]
+    return [np.concatenate([points, points[:1]])] if len(points) else []
 
 
 def _joined(points: np.ndarray) -> list[np.ndarray]:
@@ -247,33 +323,52 @@ def _joined(points: np.ndarray) -> list[np.ndarray]:
     return [run.reshape(-1, 2) for run in np.split(curves, lifts)]
 
 
-def _formula(curve, reads: Reads) -> list[list[np.ndarray]]:
-    """A curve given by a formula, `[its unbroken parts for each value it follows]`."""
-    node, out = curve.node, None
+def _traced(curve, reads: Reads, room=None):
+    """A curve given by a formula: each of its pieces at points along it, `(values, along, 2)`, as
+    it stands in the scene, with how far it can be from them at another value (`room` given)."""
+    node = curve.node
+    row = np.array([[*node.components[:2], 0.]], dtype=object)
+    try:
+        (points, moved), = to_scene(curve, frame_of(curve).map_groups([(row, _NONE)]))
+    except (NotImplementedError, TypeError, ValueError) as e:
+        raise Unread(f"it cannot be read as numbers ({e})") from None
+    at = [p + (0. if m is None else m) for p, m in zip(points[0, :2], moved)]
     a, b = node.t_range
     edges = [a, *node.cuts, b] if a <= b else [a, *node.cuts[::-1], b]
     for start, end in zip(edges[::2], edges[1::2]):
-        t = np.linspace(start, end, SAMPLES[bool(reads.followed(node.components[:2]))])
-        got = reads.over(list(node.components[:2]), t)  # (values, along, 2)
-        (_, moved), = where = to_scene(curve, frame_of(curve).map_groups([(np.zeros((1, 3)), (None,) * 3)]))
-        turn = np.array([to_scene(curve, frame_of(curve).map_groups([(np.eye(3)[k:k + 1], (None,) * 3)]))[0][0][0, :2]
-                         - where[0][0][0, :2] for k in (0, 1)])
-        off = reads.over([where[0][0][0, i] + (0. if moved[i] is None else moved[i]) for i in (0, 1)])[:, 0]
-        n = max(len(got), len(off))
-        placed = np.broadcast_to(got, (n, *got.shape[1:])) @ turn + np.broadcast_to(off, (n, 2))[:, None]
-        out = [[] for _ in range(n)] if out is None else out
+        t = np.linspace(start, end, SAMPLES[bool(reads.followed(at))])
+        yield reads.swept(at, t, room) if room is not None else (reads.over(at, t), 0.)
+
+
+def _formula(curve, reads: Reads) -> list[list[np.ndarray]]:
+    """A curve given by a formula, `[its unbroken parts for each value it follows]`."""
+    out = None
+    for placed, _ in _traced(curve, reads):
+        out = [[] for _ in range(len(placed))] if out is None else out
         for parts, run in zip(out, placed):
-            lost = np.flatnonzero(~np.isfinite(run).all(axis=1))
-            parts += [p for k, p in enumerate(np.split(run, lost)) for p in [p if not k else p[1:]] if len(p)]
+            parts += _parted(run)
     return out
+
+
+def _parted(run: np.ndarray) -> list[np.ndarray]:
+    """A sampled curve cut where it is not a finite number."""
+    lost = np.flatnonzero(~np.isfinite(run).all(axis=1))
+    return [p for k, p in enumerate(np.split(run, lost)) for p in [p if not k else p[1:]] if len(p)]
+
+
+def _across(a, b, room) -> np.ndarray:
+    """Whether each step from `a` to `b` crosses the whole room, as at a pole."""
+    low, high = np.array(room[:2]) - 1., np.array(room[2:]) + 1.
+    return np.any(((a < low) & (b > high)) | ((a > high) & (b < low)), axis=1)
 
 
 def _unjoined(run: np.ndarray, room) -> list[np.ndarray]:
     """A sampled curve cut where one step crosses the whole room, as at a pole."""
-    low, high = np.array(room[:2]) - 1., np.array(room[2:]) + 1.
-    a, b = run[:-1], run[1:]
-    over = np.any(((a < low) & (b > high)) | ((a > high) & (b < low)), axis=1)
-    return np.split(run, np.flatnonzero(over) + 1)
+    return np.split(run, np.flatnonzero(_across(run[:-1], run[1:], room)) + 1)
+
+
+def _some(shapes: np.ndarray) -> np.ndarray:
+    return shapes[np.unique(np.linspace(0, len(shapes) - 1, 9).round().astype(int))]
 
 
 def line_of(mob, reads: Reads, room) -> tuple[list[np.ndarray], bool]:
@@ -290,7 +385,8 @@ def line_of(mob, reads: Reads, room) -> tuple[list[np.ndarray], bool]:
         elif isinstance(part, ParametricFunction) and isinstance(part.node, SampledCurve):
             got = [[r for sub in part._drawn_path().get_subpaths() for r in _joined(np.asarray(sub, dtype=float)[:, :2])]]
         else:
-            got = [_joined(p) for p in _drawn(part, reads)]
+            points, corners, _ = _swept(part, reads)
+            got = [_runs(p, corners) for p in points]
         shapes.append(got)
     n = max((len(s) for s in shapes), default=1)
     drawn = [[e for s in shapes for run in s[min(v, len(s) - 1)] for e in evenly(run, room)] for v in range(n)]
@@ -316,8 +412,60 @@ def _reach(part, reads: Reads) -> float:
     return widest / 2.
 
 
-def _filled(part) -> bool:
-    return hasattr(part, "get_fill_opacity") and part.get_fill_opacity() > 0
+def _filled(part, reads: Reads | None = None) -> bool:
+    """Whether a part is filled, as it is made or, by `reads`, at any time."""
+    if not hasattr(part, "get_fill_opacity"):
+        return False
+    opacity = part.get_fill_opacity()
+    if isinstance(opacity, Expr):
+        return reads is None or float(reads.over([opacity]).max()) > 0
+    return opacity > 0 or (reads is not None and reads.known and part.node is not None
+                           and "fill_opacity" in part.node.property_names().values()
+                           and bool(part.node.clips("fill_opacity")))
+
+
+def _cloud(a, b, room) -> np.ndarray:
+    """The segments from `a` to `b` as points, inside `room` and a unit around it: what a great many
+    outlines come to, for what keeps clear of them all. One point is kept for each small square,
+    and one in nine where the squares all around are met too: nothing outside is nearest to those."""
+    low, high = np.array(room[:2]) - 1., np.array(room[2:]) + 1.
+    whole = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
+    a, d = a[whole], (b - a)[whole]
+    with np.errstate(all="ignore"):  # Liang-Barsky, as `evenly`
+        first, last = (low - a) / d, (high - a) / d
+    enter = np.where(d == 0, np.where((a < low) | (a > high), np.inf, -np.inf), np.minimum(first, last)).max(axis=1)
+    leave = np.where(d == 0, np.inf, np.maximum(first, last)).min(axis=1)
+    enter, leave = np.clip(enter, 0., None), np.clip(leave, None, 1.)
+    met = enter <= leave
+    a, d, enter, leave = a[met], d[met], enter[met], leave[met]
+    n = np.maximum(1, np.ceil(np.hypot(*d.T) * (leave - enter) / SPACING)).astype(int) + 1
+    k = np.repeat(np.arange(len(a)), n)
+    step = np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n)
+    points = a[k] + d[k] * (enter[k] + (leave - enter)[k] * step / (n[k] - 1))[:, None]
+    i, j = np.floor((points - low) / NEAR).astype(int).T + 1
+    size = np.ceil((high - low) / NEAR).astype(int) + 3
+    first = np.full(size, -1)
+    first[i, j] = np.arange(len(points))
+    met = first >= 0
+    inner = np.zeros_like(met)
+    inner[1:-1, 1:-1] = np.all([met[1 + x:size[0] - 1 + x, 1 + y:size[1] - 1 + y] for x in (-1, 0, 1) for y in (-1, 0, 1)], axis=0)
+    inner[::3, ::3] = False
+    return points[first[met & ~inner]]
+
+
+def _flat(points: np.ndarray, corners: bool) -> tuple[np.ndarray, np.ndarray]:
+    """The segments drawn by every value of `_swept`."""
+    if corners:
+        lines = [run for p in points for run in _runs(p, True)]
+        return np.concatenate([r[:-1] for r in lines] or [np.zeros((0, 2))]), np.concatenate(
+            [r[1:] for r in lines] or [np.zeros((0, 2))])
+    n = points.shape[1] // 4
+    if not n:
+        return points.reshape(-1, 2), points.reshape(-1, 2)
+    a, b, c, d = points[:, :4 * n].reshape(-1, n, 4, 2).transpose(2, 0, 1, 3)[:, :, :, None]
+    t = _FLAT
+    at = (1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d
+    return at[:, :, :-1].reshape(-1, 2), at[:, :, 1:].reshape(-1, 2)
 
 
 def mark_of(name: str, parts, reads: Reads, room) -> Mark:
@@ -330,22 +478,35 @@ def mark_of(name: str, parts, reads: Reads, room) -> Mark:
     points, fills, boxes, reach = [], [], [], 0.
     for part in parts:
         if isinstance(part, Typeset):
-            at = _drawn(part, reads).reshape(-1, 2)
+            at, _, slack = _swept(part, reads, room)
+            at = at.reshape(-1, 2)
             if len(at):
                 more = [0., 0.]
                 if isinstance(part, DecimalNumber) and part.value_tracker is not None and part.value_range is not None:
                     more = [_growth(part, k) for k in (0, 1)]
-                boxes.append([*(at.min(axis=0) - more), *(at.max(axis=0) + more)])
+                boxes.append([*(at.min(axis=0) - more - slack), *(at.max(axis=0) + more + slack)])
             continue
-        reach = max(reach, _reach(part, reads))
+        wide, slack = _reach(part, reads), 0.
         if isinstance(part, ParametricFunction) and isinstance(part.node, CoreCurve):
-            runs = [q for shape in _formula(part, reads) for run in shape for q in _unjoined(run, room)]
+            for shapes, off in _traced(part, reads, room):
+                slack = max(slack, off)
+                if len(shapes) == 1:
+                    points += [e for run in _parted(shapes[0]) for q in _unjoined(run, room) for e in evenly(q, room)]
+                else:
+                    a, b = shapes[:, :-1].reshape(-1, 2), shapes[:, 1:].reshape(-1, 2)
+                    points.append(_cloud(*(v[~_across(a, b, room)] for v in (a, b)), room))
+                if _filled(part, reads):
+                    fills += [run for shape in _some(shapes) for run in _parted(shape)]
         else:
-            shapes = _drawn(part, reads)
-            runs = [run for shape in shapes for run in _joined(shape)]
-            if _filled(part):
-                fills += runs
-        points += [e for run in runs for e in evenly(run, room)]
+            shapes, corners, slack = _swept(part, reads, room)
+            if len(shapes) == 1:
+                points += [e for run in _runs(shapes[0], corners) for e in evenly(run, room)]
+            else:
+                points.append(_cloud(*_flat(shapes, corners), room))
+            if _filled(part, reads):
+                # Its edge is kept clear of on its way, so a place is inside it at each value or at none.
+                fills += [run for shape in _some(shapes) for run in _runs(shape, corners)]
+        reach = max(reach, wide + slack)
     return Mark(name, np.concatenate(points) if points else np.zeros((0, 2)), reach, fills,
                 np.array(boxes, dtype=float).reshape(-1, 4))
 

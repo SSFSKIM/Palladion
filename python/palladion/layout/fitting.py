@@ -17,6 +17,7 @@ from __future__ import annotations
 import itertools
 import math
 import warnings
+import weakref
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import partial
@@ -38,7 +39,7 @@ from . import breaking, measure
 SMALLEST = 0.85  # type is set no smaller than this, of the size its author gave it
 _SLACK = 1e-4  # units: the measurements' own roundoff
 _PLACED = itertools.count()
-_ANY = [False]  # whether this process has met a misfit: a build walks its objects for them only then
+_MISFITS = weakref.WeakSet()  # those some object still has: a build walks its objects for them only then
 
 
 class AreaFitWarning(UserWarning):
@@ -379,6 +380,8 @@ class _Stack:
         if mob.node.width is None or mob.__dict__.get("_area_width"):
             undo.append(partial(self._set_width, mob.node.width, mob.__dict__.get("_area_width", False)))
             self._set_width(area.width / k, True)
+        self.stated: list = []  # the nodes of the items with type whose height is stated
+        self.cells: dict = {}  # the size of the cells of each item in tracks of a stated size
         self.types: list[tuple[_Type, float | None]] = []
         self.drawings: list = []
         self._collect(mob, measure._length(mob.node, "width") * k, undo)
@@ -398,12 +401,17 @@ class _Stack:
 
         node, k = box.node, _scene_scale(box) or 1.0
         inner = None
+        if not isinstance(box, Flex):
+            self.cells |= measure.fixed_cells(box)
         if width is not None and isinstance(box, Flex) and measure._NAMES["direction"][node.direction] == "column":
             inner = width - 2 * k * (measure._length(node, "padding") or 0.0)
         for item, item_node in box._held_items():
             if not measure.flowing(item_node):
                 continue
-            stated = (item_node.layout_item or {}).get("width")
+            said = item_node.layout_item or {}
+            stated = said.get("width")
+            if (said.get("height"), said.get("basis")) != (None, None) and not measure.is_container(item) and _has_type(item):
+                self.stated.append(item_node)
             room = inner if stated is None else k * measure._length(item_node, "width", stated)
             if measure.is_container(item):
                 own = measure._length(item.node, "width")
@@ -464,7 +472,8 @@ class _Stack:
         boxes = measure.solve(self.mob, self.subject)
         x0, y0, x1, y1 = (v * _scene_scale(self.mob) for v in boxes[id(self.mob.node)][:4])
         drawn: list = []  # (item, lower left, upper right)
-        said, high = self._walk(self.mob, boxes, drawn)
+        heights = measure.content_heights(self.mob, self.stated, self.subject) if self.stated else {}
+        said, high = self._walk(self.mob, boxes, heights, drawn)
         said = _over(x1 - x0, y1 - y0, self.area.width, self.area.height) or said
         high = max(high, y1 - y0 - self.area.height)
         nudge = np.zeros(3)
@@ -490,7 +499,7 @@ class _Stack:
                 + (f": what it draws is {whole:.2f} {what} where there is {room:.2f}" if whole > room + _SLACK else ""))
         return said, nudge, high
 
-    def _walk(self, box, boxes, drawn: list) -> tuple[str | None, float]:
+    def _walk(self, box, boxes, heights: dict, drawn: list) -> tuple[str | None, float]:
         """Adds what the items of `box` draw to `drawn`. Gives what is larger than its slot, or
         in a slot that sticks out of `box`, and by how much too high the first of these is."""
         k, outer = _scene_scale(box), box._own_box(boxes[id(box.node)])
@@ -505,7 +514,14 @@ class _Stack:
             for axis, what in ((0, "wide"), (1, "high")):
                 size, room = (slot[axis + 2] - slot[axis]) * k, (outer[axis + 2] - outer[axis]) * k
                 over = max(outer[axis] - slot[axis], slot[axis + 2] - outer[axis + 2]) * k
-                if ink is not None and over <= _SLACK:
+                needs = heights.get(id(node), 0.0) * k if axis else 0.0
+                cell = self.cells.get(id(node), (None, None))[axis]
+                if over <= _SLACK and needs > size + _SLACK:  # the height stated for it is not that of its lines
+                    size, room, over = needs, size, needs - size
+                elif over <= _SLACK and cell is not None and max(size, needs) > cell * k + _SLACK:
+                    size, room = max(size, needs), cell * k
+                    over = size - room
+                elif ink is not None and over <= _SLACK:
                     # Letters reach a little past the line they stand on, and below and above it.
                     size, room = ink[1][axis] - ink[0][axis], size
                     free = 0.0 if not _has_type(item) else breaking.TOUCH * _em(item) if axis == 0 else float("inf")
@@ -515,7 +531,7 @@ class _Stack:
                         f"too small for {label(item)} in it, which sticks out of its {type(box).__name__} by {over:.2f}"
                     high = over if axis else 0.0
             if measure.is_container(item):
-                inner, more = self._walk(item, boxes, drawn)
+                inner, more = self._walk(item, boxes, heights, drawn)
                 if said is None:
                     said, high = inner, more
         return said, high
@@ -682,7 +698,7 @@ def place(area, mob, align, breaks):
         raise
     mob.__dict__.pop("_area_misfit", None)
     if misfit is not None:
-        _ANY[0] = True
+        _MISFITS.add(misfit)
         mob._area_misfit = misfit
     move = _against(area, side, mob) + nudge
     mob.shift(move)
@@ -757,13 +773,13 @@ def _warn(site, message: str) -> None:
 
 # -- the report ----------------------------------------------------------------------------
 def refuse_misfits(handles) -> None:
-    """Stops the build of a scene that draws `handles` when something among them did not fit
-    the area it was placed in, with every such misfit in one report."""
-    if not _ANY[0]:
+    """Stops the build of a scene that draws what `handles()` gives when something among it did
+    not fit the area it was placed in, with every such misfit in one report."""
+    if not _MISFITS:
         return
     found: dict[Misfit, None] = {}
     drawn: dict[int, Mobject] = {}
-    stack = list(handles)
+    stack = list(handles())
     while stack:  # as the handles stand, declaring nothing
         h = stack.pop()
         if id(h) not in drawn:

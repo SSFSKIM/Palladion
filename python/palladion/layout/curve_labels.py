@@ -242,17 +242,20 @@ class _Plan:
             room = tuple(float(v) for v in (self.within.x0, self.within.y0, self.within.x1, self.within.y1))
         else:
             named = [(*part, self.within) for part in _parts_of_axes(self.within)]
+            fitted = getattr(self.within, "_room", None)
+            now = None if fitted is None else self.within._corners()
+            if fitted is not None and abs((now[1] - now[0]) @ (now[2] - now[0])) + min(np.abs(now[1] - now[0])) > 1e-6:
+                raise Unread("the axes are turned or sheared, so the room they have is no rectangle of the page: give the "
+                             "labels an area, within=P.Area(x0, y0, x1, y1), or make them first and turn it all as one")
             boxes = [mark_of("", parts, reads, (-1e3, -1e3, 1e3, 1e3)) for _, parts, _ in named]
             by = self._carried(self.within, "the plot", reads)
             at = np.concatenate([b.boxes.reshape(-1, 2) for b in boxes] + [b.points for b in boxes]) + by
             room = (*at.min(axis=0), *at.max(axis=0))
-            fitted = getattr(self.within, "_room", None)
             if fitted is not None:  # the area the axes were made for, where they stand now
-                area, corner = fitted
-                with plain_reads.Off():
-                    off = np.asarray(self.within.x_axis.get_start(), dtype=float)[:2] - corner + by
-                room = (min(room[0], area.x0 + off[0]), min(room[1], area.y0 + off[1]),
-                        max(room[2], area.x1 + off[0]), max(room[3], area.y1 + off[1]))
+                area, then = fitted
+                turn = np.linalg.solve(then[1:] - then[0], now[1:] - now[0])
+                ends = (np.array([[area.x0, area.y0], [area.x1, area.y1]]) - then[0]) @ turn + now[0] + by
+                room = tuple(map(float, (*np.minimum(room[:2], ends.min(axis=0)), *np.maximum(room[2:], ends.max(axis=0)))))
         for m in self.clear_of:
             named += [(*part, m) for part in (_parts_of_axes(m) if _is_axes(m) else [(_called(m), pieces(m))])]
         marks = []
@@ -383,6 +386,9 @@ class _Plan:
             if own < .02 or own > 3 * self.buff or near:
                 what = (f"now touches {near[0]} or is nearer to it" if near else
                         "now touches its curve" if own < .02 else "is no longer beside its curve")
+                if near and any(m.name == near[0] and m.fills for m in marks) and len(now) != len(self.state):
+                    raise ValueError(f"{who}: {_named(label)} {what}: it is filled after the labels were made. Fill it "
+                                     "first, or give the label other room")
                 if any(len(a) != len(b) or np.any(a > b + 1e-6) for a, b in zip(now[-2:], self.state[-2:])):
                     raise ValueError(f"{who}: {_named(label)} {what}: a line is drawn wider after the labels were made. "
                                      "Give the labels more room, buff=, or make them for the wide line")
@@ -437,7 +443,8 @@ def _parts_of_axes(ax) -> list:
     text = [p for axis in axes for t in (getattr(axis, "numbers", None), getattr(axis, "labels", None)) if t is not None
             for p in pieces(t)]
     held = {id(p) for p in text}
-    out = [("the lines of the axes", [p for axis in axes for p in pieces(axis) if id(p) not in held]),
+    lines = [*axes, *([zero] if (zero := getattr(ax, "zero_line", None)) is not None else [])]
+    out = [("the lines of the axes", [p for m in lines for p in pieces(m) if id(p) not in held]),
            ("the numbers of the axes", text)]
     for name in (getattr(ax, "x_name", None), getattr(ax, "y_name", None)):
         if name is not None:

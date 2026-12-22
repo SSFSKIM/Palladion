@@ -547,3 +547,176 @@ def test_labels_are_found_by_curve_label_and_place():
     assert names[c] is names[0] is names[names[c]] and len(names) == 1
     with pytest.raises(KeyError, match="neither a curve nor a label"):
         names[ax]
+
+
+# -- the promise: what is found clear is clear in every frame ---------------------------------------
+LINE = P.Area(-5, -3, 5, 3)
+
+
+def test_a_bar_that_grows_over_a_place_is_kept_clear_of():
+    ax = axes()
+    height = P.ValueTracker(.4)
+    bar = ax.plot_bars({4: height.value}, width=1.)[4]
+    c = ax.plot(lambda x: 0 * x + 2, x_range=(3.4, 4.6), key="c")
+    names = P.CurveLabels({c: tag(1)}, within=ax, clear_of=[bar])
+    s = scene_of(ax, height, bar, c, names)
+    s.play(height.animate.set_value(4.))
+    s.to_wire()
+    at, half = names._plan._asked[1][0][0], names[c].width / 2
+    assert abs(at[0] - ax.c2p(4, 0)[0]) > .5 * (ax.c2p(1, 0) - ax.c2p(0, 0))[0] + half
+
+
+def test_a_label_does_not_stand_on_the_edge_of_an_area():
+    ax = axes()
+    k = P.ValueTracker(1.)
+    region = ax.get_area(ax.plot(lambda x: 3 + 0 * x), x_range=(2, 2 + k.value))
+    c = ax.plot(lambda x: 1.5 + 0 * x, key="c")
+    names = P.CurveLabels({c: tag(1)}, within=ax, clear_of=[region])
+    s = scene_of(ax, k, region, c, names)
+    s.play(k.animate.set_value(2.))
+    s.to_wire()
+    x = names._plan._asked[1][0][0][0] + np.array([-.5, .5]) * names[c].width
+    assert x[0] > ax.c2p(4, 0)[0] or x[1] < ax.c2p(2, 0)[0]
+
+
+def test_a_curve_moved_by_one_value_and_bent_by_another_is_read_at_both():
+    t, u = P.ValueTracker(0.), P.ValueTracker(0.)
+    other = P.ParametricFunction(lambda s: (-4 + 8 * s, t.value, 0), t_range=(0, 1)).shift(-u.value * P.UP)
+    c = P.Line((-4, .85, 0), (4, .85, 0))
+    names = P.CurveLabels({c: tag(1)}, LINE, clear_of=[other], side=P.UP)
+    s = scene_of(c, t, u, other, names)
+    s.play(t.animate.set_value(1.))
+    s.play(u.animate.set_value(1.))
+    with pytest.raises(ValueError, match="no clear place.*in its way.*ParametricFunction"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("values", [1, 2, 3])
+def test_what_moves_a_long_way_is_kept_clear_of_between_the_values_it_is_read_at(values):
+    u = [P.ValueTracker(0.) for _ in range(values)]
+    ball = P.Dot(radius=.02).move_to((-4 + 8 * u[0].value, .3 + .02 * sum(t.value for t in u), 0))
+    c = P.Line((-4, 0, 0), (4, 0, 0))
+    names = P.CurveLabels({c: tag(1)}, LINE, clear_of=[ball], at=.45, side=P.UP)
+    s = scene_of(c, *u, ball, names)
+    s.play(*(t.animate.set_value(1.) for t in u))
+    with pytest.raises(ValueError, match="no clear place.*in its way are the Dot"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("how", ["later", "by a value"])
+def test_a_shape_filled_later_is_filled_where_a_label_would_be(how):
+    u = P.ValueTracker(0.)
+    c = P.Line((-1, 0, 0), (1, 0, 0), key="c")
+    frame = P.Rectangle(width=4, height=3)
+    if how == "by a value":
+        frame.set_fill(P.RED, opacity=u.value)
+    names = P.CurveLabels({c: tag(1)}, LINE, clear_of=[frame])
+    s = scene_of(c, u, frame, names)
+    s.play(frame.animate.set_fill(P.RED, opacity=1.) if how == "later" else u.animate.set_value(1.))
+    with pytest.raises(ValueError, match="filled after the labels were made" if how == "later" else "no clear place"):
+        s.to_wire()
+
+
+def test_the_room_of_axes_is_scaled_and_moved_with_them():
+    ax = P.Axes(x_range=(0, 1), y_range=(0, 1), within=P.Area(-3, -3, 3, 3), numbers=True)
+    ax.scale(.5, about_point=P.ORIGIN).shift(P.RIGHT)
+    c = ax.plot(lambda x: 0 * x + .97)
+    with pytest.raises(ValueError, match="edge of the axes"):
+        P.CurveLabels({c: tag(1)}, within=ax, side=P.UP)
+    at = P.CurveLabels({c: tag(1)}, within=ax)[c]
+    assert at.get_top()[1] < 1.5 and at.get_right()[0] < 2.5
+    ax.stretch(-1, 0, about_point=P.ORIGIN)
+    at = P.CurveLabels({ax.plot(lambda x: x): tag(1)}, within=ax)[0]
+    assert -2.5 < at.get_left()[0] and at.get_right()[0] < .5
+    ax.rotate(.3)
+    with pytest.raises(ValueError, match="turned.*within=P.Area"):
+        P.CurveLabels({ax.plot(lambda x: x): tag(1)}, within=ax)
+
+
+def test_the_line_at_zero_is_one_of_the_lines_of_the_axes():
+    values = {1: -2., 2: 1., 3: 3.}
+    ax = P.Axes(P.bar_range(values), P.data_range(list(values.values()), zero=True), within=LINE, numbers=True)
+    assert ax.zero_line is not None
+    zero = ax.c2p(1, 0)[1]
+    c = P.Line((-3, zero - .25, 0), (3, zero - .25, 0), key="c")
+    for side in (None, P.UP):
+        try:
+            at = P.CurveLabels({c: tag(1)}, within=ax, side=side)[c]
+        except ValueError as e:
+            assert "the lines of the axes" in str(e)
+            continue
+        assert at.get_top()[1] < zero or at.get_bottom()[1] > zero
+
+
+def outlines(kind, values):
+    """What a moving thing of the test below draws at its values, worked out here, as points."""
+    a, b = values
+    t = np.linspace(0, 1, 400)
+    if kind == "bar":
+        return np.concatenate([np.column_stack([np.full(400, x), 3.6 * a * t]) for x in np.linspace(2.6, 3.4, 60)])
+    if kind == "ball":
+        turn = 2 * math.pi * t
+        return np.array([1 + 6 * a, .8 + 3 * b]) + .15 * np.column_stack([np.cos(turn), np.sin(turn)])
+    if kind == "wave":
+        return np.column_stack([8 * t, 2 + a * np.sin(3 * 8 * t + 4 * b)])
+    return np.concatenate([np.column_stack([1 + (1 + 3 * a) * t, y * (1 + b * t)]) for y in np.linspace(0, .8, 60)])  # an area
+
+
+def thing(kind, ax, a, b):
+    if kind == "bar":
+        return P.VGroup(ax.plot_bars({3: 3.6 * a}, width=.8)[3])
+    if kind == "ball":
+        return P.Dot(ax.c2p(1 + 6 * a, .8 + 3 * b), radius=.15)
+    if kind == "wave":
+        return ax.plot(lambda x: 2 + a * X.sin(3 * x + 4 * b))
+    top = ax.plot(lambda x: .8 * (1 + b * (x - 1) / (1 + 3 * a)))
+    return ax.get_area(top, x_range=(1, 2 + 3 * a))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 7, 11, 18, 27, 36, 39])
+def test_a_label_found_clear_is_clear_in_every_frame(seed, tmp_path, pld_ir):  # noqa: F811
+    """Random curves, a label asked for anywhere on each, and bars, balls, waves and areas that start
+    small or aside and move over them: against every frame of the film."""
+    rng = np.random.default_rng(seed)
+    kinds = [k for k in ("bar", "ball", "wave", "area") if rng.random() < .4] or ["bar"]
+    for _ in range(40):  # what is asked for has no clear place in many of them
+        ax = axes()
+        a, b, u = (P.ValueTracker(v, key=k) for k, v in (("a", .05), ("b", float(rng.uniform(0, 1))), ("u", 0.)))
+        shapes = {}
+        for k in range(int(rng.integers(1, 3))):
+            p = rng.uniform((.8, .1, .4, 0), (4.2, .8, 1.6, 6))
+            shapes[k] = (lambda x, M=X, p=p: p[0] + p[1] * M.sin(p[2] * x + p[3]))
+        curves = {k: ax.plot(f, x_range=(0, 8 * u.value) if rng.random() < .6 else (0, 8), key=f"c{k}")
+                  for k, f in shapes.items()}
+        moving = [thing(kind, ax, a.value, b.value) for kind in kinds]
+        s = P.Scene(fps=20)
+        s.add(ax, a, b, u, *moving, *curves.values())
+        try:
+            names = P.CurveLabels({curves[k]: tag(k) for k in curves}, within=ax, clear_of=moving,
+                                  at={curves[k]: float(rng.uniform(.1, .7)) for k in curves})
+            s.add(names, *(d for k in curves for d in corners(names[curves[k]])))
+            s.play(u.animate.set_value(1.), a.animate(rate_func=P.there_and_back).set_value(float(rng.uniform(.5, 1))))
+            s.play(b.animate.set_value(float(rng.uniform(0, 1))), a.animate.set_value(float(rng.uniform(.2, 1))))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", AreaFitWarning)
+                s.to_wire()
+            break
+        except ValueError as e:
+            assert "no clear place" in str(e)
+    else:
+        pytest.fail("no place in any")
+    ev = _run(s, tmp_path, pld_ir)
+    low, high = np.array(ax.c2p(0, 0)[:2]), np.array(ax.c2p(1, 1)[:2])
+    unit = high - low
+    text = [(m.get_corner(P.DL)[:2], m.get_corner(P.UR)[:2]) for axis in ax.axes for m in axis.numbers]
+    t = np.linspace(0, 8, 2000)
+    lines = np.concatenate([np.column_stack([t, 0 * t]), np.column_stack([0 * t, t * 5 / 8]),
+                            *(np.column_stack([t, f(t, np)]) for f in shapes.values())])
+    for frame in range(len(ev.frames)):
+        values = [ev.prop(k, "value", frame)[0] for k in "ab"]
+        drawn = low + unit * np.concatenate([lines, *(outlines(kind, values) for kind in kinds)])
+        at = boxes(ev, [f"l{k}" for k in curves], frame)
+        for k, (middle, size) in at.items():
+            assert far(middle, size, drawn) > .02, (frame, k, kinds, values)
+            for lo, hi in [*text, *((m - e / 2, m + e / 2) for j, (m, e) in at.items() if j != k)]:
+                assert np.any(np.abs(middle - (lo + hi) / 2) > (size + hi - lo) / 2), (frame, k)

@@ -39,7 +39,7 @@ from palladion.core import Group
 from palladion.expr import Expr
 from palladion.geometry.arc import Circle
 from palladion.geometry.line import Arrow, Line
-from palladion.mobject import Mobject, VGroup
+from palladion.mobject import Mobject, VGroup, plain_reads
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import Vector, as_point, fold
 from palladion.mobject.values import point as make_point
@@ -353,8 +353,8 @@ class Axes(Owner, CoordinateSystem):
         self.shift(-self.coords_to_point(*lines_center_point))
         if fit is not None:
             self._finish_fit(fit, within is not None)
-        if within is not None:  # the area, and where the x axis began in it, for what else goes in it
-            self._room = within, np.array(self.x_axis.get_start(), dtype=float)[:2]
+        if within is not None:  # the area, and where the axes' ends were in it, for what else goes in it
+            self._room = within, self._corners()
         ground = (isinstance(x_range, BarRange) and self.y_axis.x_min < 0 < self.y_axis.x_max
                   and self._cross[1] not in (None, 0))
         if any(views):
@@ -369,6 +369,12 @@ class Axes(Owner, CoordinateSystem):
             self.zero_line = Line(self.c2p(x.x_min, 0), self.c2p(x.x_max, 0), color=x.get_color(),
                                   stroke_width=x.get_stroke_width(), key=self._role_key("zero_line"))
             self.add(self.zero_line)
+
+    def _corners(self) -> np.ndarray:
+        """Where the ends of the x axis and the far end of the y axis are drawn, plays aside."""
+        with plain_reads.Off():
+            return np.array([p[:2] for p in (self.x_axis.get_start(), self.x_axis.get_end(), self.y_axis.get_end())],
+                            dtype=float)
 
     _live_ranges = False
     _trimmed = 0.0  # what a `bar_range` left out (`Bars._in_range`)
