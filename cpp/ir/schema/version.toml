@@ -14,4 +14,4 @@
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
 version = 40
-fingerprint = "7103cb455a667bc250f2b2da2dbe177e443aa75e7483ddc11f5d34e2e828e0b4"
+fingerprint = "09e9e57fe2fce4fab11f7165adb00176c8d7102afd4f9dc3d54edf3303379cca"

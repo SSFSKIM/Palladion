@@ -250,11 +250,15 @@ bool same_gradient(const S::GradientPaintT* a, const S::GradientPaintT* b) {
          same_bits(a->from_radius, b->from_radius) && same_bits(a->to_radius, b->to_radius) && same_bits(a->alpha, b->alpha);
 }
 
+void set_blend(S::Draw2DT& d, const NodePrep& p) {
+  if (p.blend != S::BlendMode::Normal) d.blend = p.blend;
+}
+
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::PropertyId color, float alpha,
              const std::array<double, 2>* q0) {
-  d.blend = p.blend;
+  set_blend(d, p);
   const auto solid = [&](const std::array<double, 4>& c, float a) {
     S::SolidPaintT paint;
     paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), a);
@@ -423,7 +427,7 @@ class Realizer {
     if (e_.blends && s.tier1->draws.empty() && s.tier1->cards.empty() &&
         std::any_of(s.overlay->steps.begin(), s.overlay->steps.end(), [](const auto& step) {
           return std::any_of(step->draws.begin(), step->draws.end(),
-                             [](const auto& d) { return d->blend != S::BlendMode::Normal; });
+                             [](const auto& d) { return d->blend.has_value(); });
         }))
       for (auto& step : s.overlay->steps) step->base = std::make_unique<S::Vec3f>(*s.view->background);
   }
@@ -567,7 +571,7 @@ class Realizer {
       const auto& c = n[S::PropertyId::StrokeColor];
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
-      d->blend = prep(i).blend;
+      set_blend(*d, prep(i));
       d->opacity = f32(clamp01(n.opacity));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();

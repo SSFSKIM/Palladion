@@ -222,10 +222,11 @@ struct Checker {
       if (const auto* g = d.paint_as_LinearPaint()) gradient(path(".paint")(".gradient"), g->gradient(), false);
       if (const auto* g = d.paint_as_RadialPaint()) gradient(path(".paint")(".gradient"), g->gradient(), true);
     }
-    one_of(path(".blend"), d.blend(),
-           {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-            S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
-    blends = blends || d.blend() != S::BlendMode::Normal;
+    if (d.blend())
+      one_of(path(".blend"), *d.blend(),
+             {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+    blends = blends || d.blend().has_value();
     if (const S::Stroke* st = d.stroke()) {
       const At stroke = path(".stroke");
       one_of(stroke(".join"), st->join(), {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel});

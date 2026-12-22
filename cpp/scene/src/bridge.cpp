@@ -140,7 +140,7 @@ class Reader {
         fail(path + ".paint: member " + std::to_string(unsigned(d.paint_type())) + " is not one a description holds");
         return std::nullopt;
     }
-    r.blend = d.blend();
+    r.blend = d.blend().value_or(S::BlendMode::Normal);
     r.opacity = d.opacity();
     r.entity = d.entity();
     return r;
@@ -333,7 +333,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     paint.color = vec4f(r.color);
     d->paint.Set(std::move(paint));
   }
-  d->blend = r.blend;
+  if (r.blend != S::BlendMode::Normal) d->blend = r.blend;
   d->opacity = r.opacity;
   if (r.scene_map) d->scene_map = affine2f(*r.scene_map);
   return d;
@@ -471,6 +471,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     }
   }
   s.overlay = std::make_unique<S::OverlaySectionT>();
+  bool dropped = false, blends = false;  // by composing; a draw that is left
   for (const auto& step : d.overlay) {
     auto o = std::make_unique<S::OverlayStepT>();
     if (step) {
@@ -479,11 +480,16 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
           o->draws.push_back(draw2d(*r));
         else if (const std::optional<Draw2> c = composed_draw(*r, step->header))
           o->draws.push_back(draw2d(*c));
+        else
+          dropped = true;
       }
+      for (const auto& x : o->draws) blends = blends || x->blend;
       if (step->base) o->base = vec3f(*step->base);
     }
     s.overlay->steps.push_back(std::move(o));
   }
+  if (dropped && !blends)  // the draws that blended show nothing, so the frame lies on no base
+    for (auto& o : s.overlay->steps) o->base.reset();
   // Steps that differ only by what composing removes (a header whose strokes all fail to show, or
   // equal products from different headers) are one step in production's encoding: stored once.
   const bool composed = std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& st) { return st && st->header; });

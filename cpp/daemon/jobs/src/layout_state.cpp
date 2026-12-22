@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/reads.h"
 
 namespace palladion::daemon::jobs::layout {
 

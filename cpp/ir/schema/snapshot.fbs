@@ -227,7 +227,8 @@ table Draw2D {
   /// draw. Absent, `transform` is that map. What the stroke's test of coincident ends
   /// reads (curve::scene_map; C1 K5.c).
   scene_map:Affine2f (id: 9);
-  blend:BlendMode (id: 10);
+  /// Never Normal, which is absent.
+  blend:BlendMode = null (id: 10);
 }
 
 /// 2D content on a plane in the world (PlanarInWorld), drawn by Tier 1.

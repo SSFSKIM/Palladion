@@ -2044,11 +2044,16 @@ EvaluatedGradient gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNod
   g.interpolation = use.interpolation;
   g.premultiplied = use.premultiplied;
   // One colour at every point: SVG 2's three cases, and stops that agree, except where circles beside one another
-  // leave points that none of them reaches.
+  // leave points that none of them reaches. Two circles that are one, with a radius, reach no point: nothing is painted.
+  const bool plain = g.stops.size() == 1 || (use.radial ? g.to[2] == 0 : g.from == g.to);
+  if (!plain && use.radial && g.from == g.to) {
+    g.stops.clear();
+    return g;
+  }
   const bool nested = std::hypot(g.to[0] - g.from[0], g.to[1] - g.from[1]) <= std::fabs(g.to[2] - g.from[2]);
   const bool agree = std::all_of(g.stops.begin(), g.stops.end(),
                                  [&](const EvaluatedGradient::Stop& s) { return s.color == g.stops[0].color; });
-  if (g.stops.size() == 1 || g.from == g.to || (use.radial && g.to[2] == 0) || (agree && (!use.radial || nested))) {
+  if (plain || (agree && (!use.radial || nested))) {
     g.kind = K::Solid;
     g.color = g.stops.back().color;
     g.stops.clear();

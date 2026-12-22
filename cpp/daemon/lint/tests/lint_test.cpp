@@ -821,6 +821,23 @@ TEST(Lint, LayoutDumpSaysTheWordsAndThePaint) {
                 std::string::npos) << dump;
 }
 
+TEST(Lint, LayoutDumpNamesAGradientWhereOnePaints) {
+  et::Package p;
+  p.t().root = p.frames(1);
+  const std::uint32_t a = p.path(0, et::unit_square());
+  p.base(a, S::PropertyId::FillOpacity, et::constant({0.5}));
+  p.base(a, S::PropertyId::StrokeWidth, et::constant({0.25}));
+  p.paint_with(a, true, p.gradient<S::RadialGradientT>(p.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {0, 0, 1}));
+  p.paint_with(a, false, p.gradient<S::LinearGradientT>(p.stop_list({{0, {1, 0.5, 0}}}), {0, 0, 0}, {1, 0, 0}));
+  const auto built = et::build(p);
+  ASSERT_TRUE(built);
+  const auto e = et::evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t frames[] = {0};
+  const std::string dump = lint::layout_dump(*built->container, *e, frames);
+  EXPECT_NE(dump.find("\"fill\": {\"gradient\": \"radial\", \"opacity\": 0.5}, \"stroke\": [1, 0.5, 0, 1]"), std::string::npos) << dump;
+}
+
 TEST(Lint, LayoutDumpNamesTheEntityAFramesEntityBufferHoldsForEachNode) {
   // Glyph nodes' entity entries carry their item (C3 AD9): the dump names, for every node, the
   // entity its draws carry in a frame, a glyph's included, and every other node keeps entry i + 1.

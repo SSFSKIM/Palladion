@@ -106,8 +106,8 @@ void overlay_lists(const S::FrameSnapshot& snap, int width, int height, const Pa
       const S::Draw2D* d = step->draws()->Get(di);
       const std::string at = step_at + ".draws[" + std::to_string(di) + "]";
       if (!d->transform()) fail(at, "has no transform");
-      if (d->blend() != S::BlendMode::Normal)
-        fail(at, std::string("blends by ") + S::EnumNameBlendMode(d->blend()) + "; Tier 0 draws Normal alone");
+      if (d->blend())
+        fail(at, std::string("blends by ") + S::EnumNameBlendMode(*d->blend()) + "; Tier 0 draws Normal alone");
       const S::SolidPaint* paint = d->paint_as_SolidPaint();
       if (!paint && d->paint()) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
       if (!paint || !paint->color()) fail(at, "has no solid paint (Tier 0 draws solid paints only)");
