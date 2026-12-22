@@ -12,20 +12,19 @@ namespace palladion::render::regions::composite_step {
 ///
 /// An own slot of the form: the background and the view transforms' tables, which `upload` writes.
 graph::SlotTemplate tables();
-/// The first uses of the pass that composes, `tables` being own slot `slot`. `inputs` reads them by position.
-std::vector<graph::UseTemplate> uses(U slot);
-inline constexpr U kUses = 6;
+/// The first uses of the pass that composes, `tables` being own slot `slot`, for the form's first link as lowered: how
+/// many there are depends on the overlay's form. `inputs` reads them by position, so the form's own come after them.
+std::vector<graph::UseTemplate> uses(U slot, const graph::NodeShape& composite);
 /// The same for a form that draws the view itself and stores none: `raster` in the view's place, the composite being
 /// link `link` of the form. `raster_inputs` reads them.
-std::vector<graph::UseTemplate> raster_uses(U slot, graph::SlotRef raster, U link);
-inline constexpr U kRasterUses = 3;
+std::vector<graph::UseTemplate> raster_uses(U slot, graph::SlotRef raster, const graph::NodeShape& composite, U link);
 /// The bytes of that one slot, or why this frame cannot be composed.
 graph::Sizes sizes(const graph::SizeContext&);
 /// The form's CPU work.
 void upload(const graph::CpuContext&, U slot);
 /// The values the kernel's push block holds (compose_step.slang says which it names).
 struct Inputs {
-  std::uint64_t tables = 0, samples = 0, overlay = 0;
+  std::uint64_t tables = 0, samples = 0, overlay = 0, overlay_tiles = 0;
   U records = 0, flags = 0;
   std::uint64_t ow = 0, s = 0, edge = 0;
 };

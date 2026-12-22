@@ -356,8 +356,8 @@ TEST(Model, TwoJobsShareOneDevice) {
 }
 
 // first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
-// next one begins at its verdict. An overflow of the first, whose retry then goes beside the second, and an edit that
-// arrives at any point, before that verdict too, find the same end.
+// next one begins at its clean verdict. An overflow of the first, whose retry goes alone too, and an edit that arrives at
+// any point, before that verdict too, find the same end.
 WorldConfig firstAlone(bool edit) {
   WorldConfig w = world(edit ? "first-alone/edit" : "first-alone/overflow", 2);
   w.core.firstAlone = true;
@@ -381,6 +381,7 @@ TEST(Model, AStreamsFirstPositionStartsAlone) {
 }
 TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
 TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
+TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone(false), Mutation::WindowOpensAtRetry, "window:"); }
 
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
 // at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);
@@ -4401,6 +4402,43 @@ TEST(Layout, LeftBesideADeviceWait) {
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   EXPECT_GT(r.witness.leftBesideDeviceWait, 0u);
+}
+// The store holds just what a frame's products need, and one is asked for with room to spare until its position's last
+// ask: the refusal of that is no verdict on the frame. `beside`: it waits beside the frame's other product, which no
+// return can change; else it is alone larger than the store, and refused for good. Another job reads it too, so the two
+// sizes meet at one claim.
+WorldConfig spared(bool beside) {
+  WorldConfig w = world(beside ? "layout/spare-beside" : "layout/spare-alone", 16);
+  w.pooled = true;
+  w.productBytes = 1;
+  w.derivedLimit = beside ? 2 : 1;
+  w.jobs = {job(1, 1), job(2, 1)};
+  const Key spared = beside ? kK + 1 : kK;
+  if (beside) w.jobs[0].positions[0].reads = {kK}, w.products[kK] = UnitPlan{};
+  w.products[spared] = UnitPlan{};
+  for (JobPlan& j : w.jobs) j.positions[0].reads.push_back(spared);
+  w.spareSizes[spared] = 2;
+  return w;
+}
+TEST(Layout, SpareRefused) {
+  for (const bool beside : {false, true}) {
+    const Result r = run(spared(beside));
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.lastAsks, 0u);
+  }
+}
+TEST(Layout, SpareEndsJob) {
+  expectRed(spared(false), Mutation::SpareEndsJob, "progress: a job failed by");
+  expectRed(spared(true), Mutation::SpareEndsJob, "progress: a job failed as impossible");
+}
+// With both products read by both jobs (a world too large to close), the job behind can hold what the winner waits for;
+// the winner takes it over, and its walk starts again.
+TEST(Layout, WaitSkipsRestart) {
+  WorldConfig w = spared(true);
+  w.jobs[1].positions[0].reads = w.jobs[0].positions[0].reads;
+  expectRed(w, Mutation::WaitSkipsRestart, "return: non-winner's product walk started");
 }
 TEST(Layout, EndsJob) {
   expectRed(resized(false), Mutation::LayoutEndsJob, "progress: a job failed");

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -168,9 +169,13 @@ struct Slot {
     std::shared_ptr<gpu::Surface> surface;
     CUexternalMemory memory = nullptr;
     CUdeviceptr at = 0;
+    // CUDA's view of the surface, made ahead of its first picture. Under importM_ until Done.
+    enum class Import { None, Running, Done } import = Import::None;
+    std::string importFailure;
     NV_ENC_REGISTERED_PTR registered = nullptr;
+    // While a picture of it is with the encoder:
     NV_ENC_OUTPUT_PTR bitstream = nullptr;
-    NV_ENC_INPUT_PTR mapped = nullptr;  // while a picture of it is with the encoder
+    NV_ENC_INPUT_PTR mapped = nullptr;
     // Its bitstream or its input did not come back: the encoder may still read it, so nothing writes it again. The
     // session, which the failure ends, lets go of it.
     bool lost = false;
@@ -182,6 +187,8 @@ public:
         : o_(o), host_(std::move(host)), cuda_(host_->cuda()) {}
     ~NvencLoopEncoder() override {
         if (!opener_.joinable()) return;  // no more than surfaces was made, and the host may still be opening
+        leaving_ = true;
+        importer_.join();
         opener_.join();
         // In dependency order: the session's resources, the session, CUDA's view of the memory, the surfaces, the host.
         if (cuda_.ctx) {
@@ -190,8 +197,8 @@ public:
                 for (Slot& s : slots) {
                     if (s.mapped) fl_.nvEncUnmapInputResource(enc_, s.mapped);
                     if (s.registered) fl_.nvEncUnregisterResource(enc_, s.registered);
-                    if (s.bitstream) fl_.nvEncDestroyBitstreamBuffer(enc_, s.bitstream);
                 }
+                for (NV_ENC_OUTPUT_PTR b : buffers_) fl_.nvEncDestroyBitstreamBuffer(enc_, b);
                 fl_.nvEncDestroyEncoder(enc_);
             }
             for (Slot& s : slots) {
@@ -219,6 +226,15 @@ public:
             openFailure_ = std::move(why);
             open_ = true;
             opened_.notify_all();
+        });
+        // Beside the session's opening and then beside the pictures, in the order the loop takes a fresh ring. A picture
+        // that comes before its surface's turn imports it itself.
+        importer_ = std::thread([this] {
+            if (!host_->opened().empty()) return;
+            for (Slot& s : slots) {
+                if (leaving_) return;
+                import(s);
+            }
         });
         return {};
     }
@@ -262,14 +278,18 @@ public:
     // the surface.
     std::string submit(Slot& s, uint64_t frame, bool key) {
         Current c(cuda_);
-        if (!s.bitstream) {  // its first picture
+        if (!s.registered) {  // its first picture
             const auto t = Clock::now();
             if (std::string why = openSlot(s); !why.empty()) return why;
             slotsNs += since(t);
         }
+        if (std::string why = takeBuffer(s); !why.empty()) return why;
         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
         m.registeredResource = s.registered;
-        if (std::string why = nv("nvEncMapInputResource", fl_.nvEncMapInputResource(enc_, &m)); !why.empty()) return why;
+        if (std::string why = nv("nvEncMapInputResource", fl_.nvEncMapInputResource(enc_, &m)); !why.empty()) {
+            giveBuffer(s);
+            return why;
+        }
         s.mapped = m.mappedResource;
         NV_ENC_PIC_PARAMS p{NV_ENC_PIC_PARAMS_VER};
         p.inputBuffer = m.mappedResource;
@@ -282,7 +302,10 @@ public:
         p.inputTimeStamp = frame;
         if (key) p.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
         std::string why = nv("nvEncEncodePicture", fl_.nvEncEncodePicture(enc_, &p));
-        if (!why.empty()) unmap(s);
+        if (!why.empty()) {
+            unmap(s);
+            giveBuffer(s);
+        }
         return why;
     }
     // Waits for a queued picture's bitstream, appends it to `out`, and lets go of its input.
@@ -298,11 +321,12 @@ public:
         const auto* p = static_cast<const uint8_t*>(b.bitstreamBufferPtr);
         out.assign(p, p + b.bitstreamSizeInBytes);
         why = nv("nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(enc_, s.bitstream));
+        if (why.empty()) giveBuffer(s);
         const std::string freed = unmap(s);
         return why.empty() ? freed : why;
     }
 
-    uint64_t slotsNs = 0;     // the committer's own: opening the slots, over the encoder's life
+    uint64_t slotsNs = 0;     // the committer's own: opening the slots and making buffers, over the encoder's life
     std::vector<Slot> slots;  // their number and surfaces are fixed from open()
     // Read only after opened():
     uint32_t interval = 0;  // frames between key frames
@@ -310,6 +334,30 @@ public:
     bool repeats() const { return o_.repeats && noRepeats.empty(); }
 
 private:
+    // A picture's bitstream buffer: one that an earlier picture is done with, or a new one. Making one takes the driver
+    // most of a millisecond, longer than a picture at 1080p, so a stream makes as many as pictures wait at once and not
+    // one for each surface.
+    std::string takeBuffer(Slot& s) {
+        {
+            std::lock_guard l(buffersM_);
+            if (!free_.empty()) {
+                s.bitstream = free_.back();
+                free_.pop_back();
+                return {};
+            }
+        }
+        const auto t = Clock::now();
+        NV_ENC_CREATE_BITSTREAM_BUFFER b{NV_ENC_CREATE_BITSTREAM_BUFFER_VER};
+        std::string why = nv("nvEncCreateBitstreamBuffer", fl_.nvEncCreateBitstreamBuffer(enc_, &b));
+        slotsNs += since(t);
+        if (!why.empty()) return why;
+        buffers_.push_back(s.bitstream = b.bitstreamBuffer);
+        return {};
+    }
+    void giveBuffer(Slot& s) {
+        std::lock_guard l(buffersM_);
+        free_.push_back(std::exchange(s.bitstream, nullptr));
+    }
     std::string unmap(Slot& s) {
         if (!s.mapped) return {};
         std::string why = nv("nvEncUnmapInputResource", fl_.nvEncUnmapInputResource(enc_, s.mapped));
@@ -321,6 +369,23 @@ private:
         if (r == NV_ENC_SUCCESS) return {};
         const char* last = enc_ && fl_.nvEncGetLastErrorString ? fl_.nvEncGetLastErrorString(enc_) : nullptr;
         return std::string(what) + " failed: " + std::to_string(int(r)) + (last ? std::string(" ") + last : "");
+    }
+
+    // Once for each slot, by whoever comes first; the other waits. Empty, or why there is none.
+    std::string import(Slot& s) {
+        {
+            std::unique_lock l(importM_);
+            imported_.wait(l, [&] { return s.import != Slot::Import::Running; });
+            if (s.import == Slot::Import::Done) return s.importFailure;
+            s.import = Slot::Import::Running;
+        }
+        Current c(cuda_);
+        std::string why = importSlot(s);
+        std::lock_guard l(importM_);
+        s.importFailure = std::move(why);
+        s.import = Slot::Import::Done;
+        imported_.notify_all();
+        return s.importFailure;
     }
 
     // On the opening thread.
@@ -414,9 +479,7 @@ private:
         return {};
     }
 
-    // A surface's place in CUDA and in the session, and its bitstream buffer. 1 to 3 ms each, so it waits for the surface's
-    // first picture: the encoder works on the pictures before it meanwhile.
-    std::string openSlot(Slot& s) {
+    std::string importSlot(Slot& s) {
         const gpu::ExportedPlane p = gpu::exportFd(*s.surface, 0);
         if (p.fd < 0) return p.what;
         CUDA_EXTERNAL_MEMORY_HANDLE_DESC h{};
@@ -435,6 +498,12 @@ private:
                                           cuda_.f->cuExternalMemoryGetMappedBuffer(&s.at, s.memory, &b));
             !why.empty())
             return why;
+        return {};
+    }
+
+    // A surface's place in the session: at its first picture, since one thread submits.
+    std::string openSlot(Slot& s) {
+        if (std::string why = import(s); !why.empty()) return why;
         NV_ENC_REGISTER_RESOURCE r{NV_ENC_REGISTER_RESOURCE_VER};
         r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
         r.resourceToRegister = reinterpret_cast<void*>(s.at);
@@ -445,10 +514,6 @@ private:
         r.bufferUsage = NV_ENC_INPUT_IMAGE;
         if (std::string why = nv("nvEncRegisterResource", fl_.nvEncRegisterResource(enc_, &r)); !why.empty()) return why;
         s.registered = r.registeredResource;
-        NV_ENC_CREATE_BITSTREAM_BUFFER bb{NV_ENC_CREATE_BITSTREAM_BUFFER_VER};
-        if (std::string why = nv("nvEncCreateBitstreamBuffer", fl_.nvEncCreateBitstreamBuffer(enc_, &bb)); !why.empty())
-            return why;
-        s.bitstream = bb.bitstreamBuffer;
         return {};
     }
 
@@ -466,7 +531,13 @@ private:
     bool open_ = false;  // the opening thread is done, well or not
     std::string openFailure_;
     LoopEncoderOpening opening_;  // the opening thread's until then
-    std::thread opener_;          // uses all of the above
+    std::vector<NV_ENC_OUTPUT_PTR> buffers_;  // every one; the committer's own
+    std::mutex buffersM_;
+    std::vector<NV_ENC_OUTPUT_PTR> free_;
+    std::mutex importM_;
+    std::condition_variable imported_;
+    std::atomic<bool> leaving_ = false;
+    std::thread opener_, importer_;  // use all of the above
 };
 
 class NvencLoopSink final : public LoopEncoderSink {

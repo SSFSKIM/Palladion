@@ -68,6 +68,9 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
+    const auto tiled = registry(form == FusedOutput::Linear, true, true);
+    const auto tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
+    ASSERT_TRUE(tiled_pl) << why;
     U shown = 0;  // frames in which the overlay's or the scene's many colours reach the bytes
     for (const Look& look : looks)
       for (const auto& [width, height] : extents)
@@ -78,6 +81,13 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
           ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, look.scene,
                                        {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform}, p));
           EXPECT_TRUE(same(p));
+          if (look.scene.overlay) {
+            Pair t;
+            ASSERT_NO_FATAL_FAILURE(draw(*dev, tiled, tiled_pl, meshes, store, look.scene,
+                                         {.form = form, .width = width, .height = height, .dispatch_ns = ns, .transform = look.transform}, t));
+            EXPECT_TRUE(same({p.chain, t.fused})) << "from the overlay's tiles";
+            EXPECT_TRUE(same({p.chain, t.chain})) << "the chain from the overlay's tiles";
+          }
           shown += std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size() > 32;
         }
     EXPECT_GE(shown, 24u);

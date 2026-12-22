@@ -238,19 +238,29 @@ class Engine::Capacities final : public graph::CapacityTable {
   graph::LocalCapacityTable t_;
 };
 
-// The loop's table as one instantiation first read it.
+// The loop's table as one instantiation first read it, with `spare` percent more on what it holds. The table itself keeps
+// what frames demanded, so the spare does not grow from one frame to the next.
 class Engine::FixedCapacities final : public graph::CapacityTable {
  public:
-  explicit FixedCapacities(Capacities& of) : of_(of) {}
+  FixedCapacities(Capacities& of, std::uint32_t spare) : of_(of), spare_(spare) {}
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
     if (it == read_.end()) it = read_.emplace(id, of_.get(id)).first;
-    return it->second;
+    if (!it->second) return std::nullopt;
+    const std::uint64_t needed = *it->second;
+    const std::uint64_t more = needed / 100 * spare_ + (needed % 100 * spare_ + 99) / 100;
+    if (!more || needed >= graph::kUnmeetableDemand - more) return needed;  // the mark of a demand nothing meets stays it
+    spared_ = true;
+    return needed + more;
   }
   void learn(const graph::CapacityId& id, std::uint64_t demand) override { of_.learn(id, demand); }
+  bool spared() const { return spared_; }  // whether anything was read with more than it needs
+  void bare() { spare_ = 0, spared_ = false; }
 
  private:
   Capacities& of_;
+  std::uint32_t spare_;
+  mutable bool spared_ = false;
   mutable std::map<graph::CapacityId, std::optional<std::uint64_t>> read_;
 };
 
@@ -378,6 +388,7 @@ struct Engine::JobRt {
   struct Picks {
     std::map<Key, bool> keep;
     bool all = false;  // publish everything that fits the store, whatever was chosen
+    bool bare = false;  // learned sizes with nothing to spare (EngineOptions::capacityMargin)
     std::uint32_t views = 0;  // of its last instance (Views::views)
     std::vector<Key> wants;
   };
@@ -2576,20 +2587,37 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   graph::Instantiated made;
   resolver->restart(e.req);
   resolver->made.clear();
-  // Both walks below read a capacity at one value, though another frame may teach it a new one in between.
-  FixedCapacities fixed(*capacities_);
+  // Every walk below reads a capacity at one value, though another frame may teach it a new one in between.
+  bool bare = false;
+  {
+    std::lock_guard l(eM_);
+    bool& of = jobs_.at(e.job)->picks[{e.stream, e.pos}].bare;
+    bare = of |= e.lastAsk;  // a refusal of this one ends the job
+  }
+  FixedCapacities fixed(*capacities_, bare ? 0 : options_.capacityMargin);
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
     const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around instantiate and retry, which run sizes
-    if (retry) {
-      if (!prev) {
-        d.text = "a retry with no earlier instance";
-        return {};
+    if (retry && !prev) {
+      d.text = "a retry with no earlier instance";
+      return {};
+    }
+    const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate); };
+    make();
+    // Made again with nothing to spare where that is what kept it from being made or admitted. Not when a product was
+    // refused: that answer stands.
+    if (fixed.spared() && !resolver->walk.error && !(made.instance && fitsAFrame(*made.instance, e.job))) {
+      made = {};  // its handles go before the next walk asks
+      {
+        std::lock_guard l(eM_);
+        jobs_.at(e.job)->picks[{e.stream, e.pos}].bare = true;
       }
-      made = graph::retry(*prev, outcomes, ctx);
-    } else {
-      made = makeWithViews(e, ctx, *desc, estimate);
+      fixed.bare();
+      resolver->restart(e.req);
+      make();
+    }
+    if (!retry) {
       // A frame that can never be admitted, because of what it keeps: made again with everything published. Not when a
       // product was refused: that answer stands, and the walk after it decides again.
       if (made.instance && resolver->chose && !resolver->walk.error && !fitsAFrame(*made.instance, e.job)) {
@@ -2604,6 +2632,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     }
   }
   const auto result = core_.productResult(resolver->walk, dev_.derivedBudget().limit(), d);
+  d.flag = result != Answer::Granted && fixed.spared();
   if (result == Answer::Wait) return resolver->waitOn;
   if (result == Answer::Never) {
     d.text = resolver->refused;

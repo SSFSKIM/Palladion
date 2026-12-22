@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextvars
 import csv
 import functools
+import gc
 import inspect
 import itertools
 import os
@@ -26,6 +27,7 @@ import struct
 import sys
 import threading
 import types
+import weakref
 from collections import defaultdict, deque
 from fractions import Fraction
 from types import SimpleNamespace
@@ -2205,6 +2207,30 @@ def test_a_matched_part_with_no_partner_read_during_its_play_is_refused_and_the_
     e, other = dot("e"), dot("other")
     e.add_updater(_chaser(other))
     scene(src, e, other, timeline=Sequential(TransformMatchingShapes(src, tgt), Wait(0.5))).to_wire()
+
+
+def test_a_group_the_script_dropped_may_be_collected_during_the_compile():
+    """A handle links to the groups it was in; Python frees a dropped one when it next collects its garbage,
+    between an updater's trace and the clips as well as at any other time."""
+    lead, e = Square(1.0), dot("e")
+    dropped = VGroup(lead)
+    dropped.itself = dropped  # what only a collection frees
+    gone = weakref.ref(dropped)
+    del dropped
+    e.add_updater(_chaser(lead))
+    alive = []
+
+    def rate(t):  # traced as its clip is written
+        alive.append(gone() is not None)
+        gc.collect()
+        return t
+
+    gc.disable()
+    try:
+        scene(lead, e, timeline=Sequential(FadeIn(Square(0.5), rate_func=rate), Wait(0.5))).to_wire()
+    finally:
+        gc.enable()
+    assert alive[0] and gone() is None
 
 
 def test_a_replaced_source_read_after_its_play_in_a_retimed_nested_group(suspending, drawn_reads):

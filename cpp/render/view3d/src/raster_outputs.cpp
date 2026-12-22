@@ -56,7 +56,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     g.slots = raster_step::slots();
     g.slots.push_back(step::tables());
     g.passes = {raster_step::pass(pc.device_class, nodes.front()),
-                fused::pass(o, pc.device_class, step::raster_uses(kTables, SlotRef::own(raster_step::kColor), kComposite), kOutput)};
+                fused::pass(o, pc.device_class, step::raster_uses(kTables, SlotRef::own(raster_step::kColor), nodes[kComposite], kComposite), kOutput)};
     g.passes[Compose].name = id;
     return g;
   };
@@ -79,7 +79,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   };
   f.exec.record = [o](RecordContext& c) {
     if (c.template_index == Raster) raster_step::record(c, c.pipelines[0]);
-    else fused::record(o, c, step::kRasterUses, 1, step::raster_inputs);
+    else fused::record(o, c, 1, step::raster_inputs);
   };
   return f;
 }

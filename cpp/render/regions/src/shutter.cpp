@@ -46,11 +46,10 @@ enum Pass : U { Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, Motions, 
 enum Pipeline : U { CsRefs, CsOwn, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsStill };
 constexpr const char* kKernels[] = {"csRefs", "csOwn", "csSweep", "csClear", "csAgain", "csLists", "csKinds", "csStill", "csPlain", "csGeneral"};
 constexpr U kShades = 3;  // still, plain, general: no view here has a transparent layer
-constexpr U kComponents = 4;  // of y10.moving.v1
 
 U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 
-Fragment plan(std::span<const NodeShape>, const PlanContext&) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
   const auto own = [](Slot s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
   Fragment f;
@@ -89,7 +88,9 @@ Fragment plan(std::span<const NodeShape>, const PlanContext&) {
   add("shutter.lists", Compute, lists({own(Own, Read, cs), own(Counts, Read, cs), own(Given, Read, cs), own(Lists, Write, cs)}), kShutterViews, 40'000);
   add("shutter.kinds", Compute, lists({own(Own, Read, cs), own(Lists, Read, cs), own(Kinds, ReadWrite, cs), own(Queue, ReadWrite, cs)}), 1, 10'000);
   add("shutter.picture", Compute, reads({own(Tables, Read, cs), own(Lists, Read, cs), own(Kinds, Read, cs), own(Queue, Read, indirect),
-                                         {SlotRef::output(), Write, cs}, {SlotRef::input(1, 0), Read, cs}}), kShades, 1'000'000);
+                                         {SlotRef::output(), Write, cs}, {SlotRef::input(1, 0, OverlayPixels), Read, cs}}), kShades, 1'000'000);
+  if (nodes.front().inputs[1].at(0).form == kOverlayTiled)
+    f.passes.back().uses.push_back({SlotRef::input(1, 0, OverlayTiles), Read, cs});
   return f;
 }
 
@@ -98,7 +99,7 @@ Sizes sizes(const SizeContext& c) {
   const auto* frame = static_cast<const CompositeFrame*>(c.frame);
   const auto& inputs = c.nodes.front()->inputs;
   if (!frame || frame->width() != c.width || frame->height() != c.height) s.error = "shutter data missing or inconsistent with the preset";
-  else if (inputs[0].size() != kShutterViews || inputs[1].size() > 1) s.error = "the shutter is looked up in two views, under one overlay that holds";
+  else if (inputs[0].size() != kShutterViews || inputs[1].size() != 1) s.error = "the shutter is looked up in two views, under one overlay that holds";
   else if (!shutter_extent(c.width, c.height)) s.error = "the picture has more tiles than one dispatch";
   if (!s.error.empty()) return s;
   const Address n = Address(tiles(c.width)) * tiles(c.height), lists = n * kShutterViews * kLists;
@@ -153,7 +154,7 @@ void record(RecordContext& c) {
       if (s.index == Over) over = c.uses[i][0];
       if (s.index == Queue) queue = c.uses[i][0];
     } else if (s.space == SlotRef::Space::Output) p.picture = e->handle(c.uses[i][0]);
-    else if (s.index == 1) p.overlay = e->address(c.uses[i][0]);
+    else if (s.index == 1) (s.component == OverlayTiles ? p.over : p.overlay) = e->address(c.uses[i][0]);
   }
   const U n = tiles(c.width) * tiles(c.height);
   const auto each = [&](auto&& go) {
@@ -192,7 +193,7 @@ void register_shutter(Registry& r) {
   i.kind = kShutter;
   i.id = "shutter.lookup";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kPicture, "", {{"y10.moving.v1"}, {kOverlay}}};
+  i.forms = {kPicture, "", {{"y10.moving.v1"}, {kOverlay, kOverlayTiled}}};
   const auto module = shaders::motion_lookup();
   i.exec.modules = {module};
   for (const char* entry : kKernels) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("shutter.") + entry});

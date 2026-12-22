@@ -5,6 +5,7 @@
 // its push block `g` with `float* tables` (four floats of linear background, then the view transforms' tables) and
 // `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 15 the view transform). composite.h's composite_step::Inputs has the values.
 #include "../tier1/half16.slang"
+#include "overlay_record.slang"
 
 // One shutter step's resolved backdrop.
 struct View {

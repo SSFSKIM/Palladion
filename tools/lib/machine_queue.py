@@ -10,7 +10,9 @@ while it runs, and the next one starts as it ends. Every waiter leaves a ticket 
   slots/queue/landing     the landing run that is between two of its jobs here (KEEP_S)
   slots/queue/stretch     since when the other projects' CI has been held off without a break
 
-Places. A landing's jobs come first, then arrival order; nothing that runs is interrupted. A ticket
+Places. A landing's jobs come first, then arrival order; nothing that runs is interrupted. An untimed
+job of at most SHORT_MIN takes the next gap instead of waiting hours behind long ones, one such job
+to a gap (SHORT_GAP_S), so it costs those in line at most SHORT_MIN each time. A ticket
 is flocked by its waiter from before it can be seen, so one whose process is gone is recognised and
 removed by whoever looks next (a suspended one is passed over until it looks again), and a waiter keeps its place for as long as its process lives on the
 machine: a gate node runs detached there, so neither a dropped link nor a sleeping driver costs it.
@@ -52,6 +54,8 @@ from pathlib import Path
 POLL_S = 2.0
 FIRST_POLL_S = 0.25  # the first in line's: a gate from before the queue takes no ticket and looks every 3 s
 STALL_S = 60  # a waiter that has not looked for this long is suspended: others go past it
+SHORT_MIN = 2  # an untimed job with a limit up to this is short ...
+SHORT_GAP_S = 60  # ... and goes first, unless another short one ended this recently: then it is a long one's turn
 KEEP_S = 60  # how long a landing keeps the machine between two of its jobs
 TURN_LOOK_S = 180  # a CI turn with no job seen by then is over: nothing was waiting
 BREAK_S = 180  # a pause this long gave the other projects' CI its chance
@@ -123,10 +127,12 @@ def lines_in_force(announce_file: str, now: float) -> list[str]:
 
 class Who:
     """What a waiter says of itself: its run, its job, how long the job may take, whether the run is
-    a landing's, and when it first asked (kept when it must queue again)."""
+    a landing's, whether it is timed, and when it first asked (kept when it must queue again)."""
 
-    def __init__(self, run: str, job: str, limit_min: float, landing: bool = False, arrived: float | None = None):
+    def __init__(self, run: str, job: str, limit_min: float, landing: bool = False, arrived: float | None = None,
+                 timed: bool = False):
         self.run, self.job, self.limit_min, self.landing = run, job, limit_min, landing
+        self.short = not timed and not landing and 0 < limit_min <= SHORT_MIN
         self.arrived = time.time() if arrived is None else arrived
 
     def said(self) -> dict:
@@ -177,8 +183,11 @@ class Queue:
     # ------------------------------------------------------------ tickets
 
     @contextlib.contextmanager
-    def ticket(self, who: Who):
-        name = f"{0 if who.landing else 1}-{int(who.arrived * 1000):015d}-{os.getpid()}-{secrets.token_hex(4)}"
+    def ticket(self, who: Who, first: bool = False):
+        """A place in line. `first` puts it ahead of every other but a landing's: a short job's, whose
+        name then sorts so for every waiter, those that know no short jobs included."""
+        name = (f"{0 if who.landing else 1}-{0 if first else int(who.arrived * 1000):015d}-{os.getpid()}-"
+                f"{secrets.token_hex(4)}")
         tmp = self.q / f".{name}.tmp"
         with open(tmp, "w") as f:
             fcntl.flock(f, fcntl.LOCK_EX)  # before it has its name: a ticket seen unlocked is a dead one
@@ -217,6 +226,10 @@ class Queue:
         kept = self.kept()
         return sorted(out, key=lambda n: (not kept or read_json(self.q / n).get("run") != kept, n))
 
+    def goes_first(self, who: Who) -> bool:
+        """Whether a short job takes the next gap: not when another one has just had one."""
+        return who.short and not 0 <= self.now() - float(read_json(self.q / "short").get("end", 0)) < SHORT_GAP_S
+
     def kept(self) -> str:
         """The landing the machine is kept for just now, between two of its jobs, or ""."""
         c = read_json(self.q / "landing")
@@ -241,6 +254,8 @@ class Queue:
     def left(self, s: Slot) -> None:
         with contextlib.suppress(FileNotFoundError):
             (self.q / f"running-{s.i}").unlink()
+        if s.who.short:
+            write_json(self.q / "short", {"end": self.now()})
         if s.who.landing and self.slots == 1 and self.announce_file and not s.run_over:
             write_json(self.q / "landing", {"run": s.who.run, "until": self.now() + KEEP_S})
         if self.turn:
@@ -268,8 +283,9 @@ class Queue:
         other CI: it may have changed since the wait saw it."""
         said = ""
         while True:
-            with self.ticket(who) as own:
-                while True:
+            s, first = None, self.goes_first(who)
+            with self.ticket(who, first) as own:
+                while self.goes_first(who) == first:  # else another place: a new ticket
                     os.utime(self.q / own, (self.now(), self.now()))
                     ahead = self.waiting(own).index(own)
                     why = f"{ahead} ahead in the queue" if ahead else self.blocked(who)
@@ -282,6 +298,8 @@ class Queue:
                         said = why
                         say(f"waiting: {why}{self.holder()}")
                     self.sleep(FIRST_POLL_S if why == "the machine is busy" else POLL_S)
+            if s is None:
+                continue
             ok = False
             try:
                 if held():
@@ -421,7 +439,7 @@ def cmd_run(a, q: Queue) -> int:
     def say(s: str) -> None:
         with contextlib.suppress(OSError, ValueError):  # a caller that is gone must not cut the cleanup short
             print(f"queue: {s}", file=sys.stderr, flush=True)
-    who = Who(a.name, "a command", a.limit, a.landing)
+    who = Who(a.name, "a command", a.limit, a.landing, timed=a.alone)
     stopped = []
 
     def stop(n, _):

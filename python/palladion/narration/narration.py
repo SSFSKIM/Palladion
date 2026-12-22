@@ -91,7 +91,7 @@ class NarrationCue(_Anchor):
         return n if self.occurrence == 1 else f"{n}#{self.occurrence}"
 
     def __repr__(self) -> str:
-        return f"NarrationCue({self.name!r})"
+        return self._said(f"NarrationCue({self.name!r})")
 
 
 class Narration(Item):
@@ -143,7 +143,8 @@ class Narration(Item):
 
     def cue(self, word_or_phrase: str, occurrence: int = 1) -> NarrationCue:
         """The time of the `occurrence`-th (from 1) appearance of a word or phrase in
-        the text, compared word by word without case or surrounding punctuation."""
+        the text, compared word by word without case or surrounding punctuation.
+        `cue(...) + .5` is half a second after it."""
         want = [_norm(w) for w in word_or_phrase.split()]
         if not want or not all(want):
             raise ValueError(f"cue {word_or_phrase!r}: a cue is one or more words")

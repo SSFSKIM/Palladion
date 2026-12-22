@@ -23,8 +23,8 @@ graph::PassTemplate pass(FusedOutput o, gpu::DeviceClass c, std::vector<graph::U
 std::vector<graph::Count> counts(FusedOutput o, std::uint32_t width, std::uint32_t height);
 /// Why it cannot write a picture of this extent, or "".
 std::string refusal(FusedOutput o, const graph::SizeContext& c);
-/// `inputs` reads the pass's first `input_uses` uses.
-void record(FusedOutput o, graph::RecordContext& c, std::uint32_t input_uses, std::size_t first_pipeline,
+/// `inputs` reads the uses that `pass` was given.
+void record(FusedOutput o, graph::RecordContext& c, std::size_t first_pipeline,
             const std::function<regions::composite_step::Inputs(const graph::RecordContext&, const gpu::PassEncoder&)>& inputs);
 
 }  // namespace palladion::render::loop::fused_pass

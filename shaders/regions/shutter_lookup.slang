@@ -45,11 +45,12 @@ struct LookupPush {
     ViewRef* views;
     List* own;      // [view][layer][tile]
     uint* counts;   // [view][layer][near, far][tile]
-    uint* over;     // csClear's and csAgain's arguments: no groups while every tile's motions fit
+    uint* over;     // csClear's and csAgain's arguments: no groups while every tile's motions fit; where the picture is
+                    // written, a tiled overlay's tiles (overlay_record.slang)
     uint* given;    // the same with kGiven each
     List* lists;    // the same
     uint* kinds;    // [tile]
-    uint4* overlay; // the shutter's one overlay record a pixel, or null
+    uint4* overlay; // the shutter's one overlay, or null
     uint* queue;    // four words of arguments for each kind, then its tiles
     uint flags;
     uint which;     // csOwn: view * 2 + layer
@@ -367,7 +368,7 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
     const uint2 xy = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy;
     if (any(xy >= g.p->size)) return;
     uint4 raw = uint4(0u);
-    if (g.overlay != nullptr) raw = g.overlay[xy.y * g.p->size.x + xy.x];
+    if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, xy, g.p->size.x);
     const OverlayRec ov = unpackOverlay(raw);
     if (ov.a == 1.0) {  // nothing of the views is seen
         g.picture[xy] = float4(srgbDecode(ov.o), 1);

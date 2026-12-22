@@ -75,8 +75,9 @@ class SolveRefused(DiagnosticError):
     """The solve's own diagnostic (`TIMING_CONFLICT`, `GRID_INFEASIBLE`, `PACKAGE_INVALID`),
     with the code the build gives: the scene's refusal. `message` is the diagnostic's own."""
 
-    def __init__(self, code: str, message: str, file: str | None = None, line: int | None = None):
-        super().__init__(code, message, file, line)
+    def __init__(self, code: str, message: str, file: str | None = None, line: int | None = None,
+                 *, fix: str | None = None):
+        super().__init__(code, message, file, line, fix=fix)
         self.message = message
 
 

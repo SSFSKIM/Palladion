@@ -1,0 +1,4 @@
+pld_gpu_shader_library(pld_coverage2d_bin_shaders NO_CONTRACT
+  NAMESPACE palladion::render::coverage2d::bin::shaders
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/coverage2d_bin.slang" coverage2d_fine.slang coverage2d_tile.slang coverage2d_batch.slang coverage2d_record.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/regions")

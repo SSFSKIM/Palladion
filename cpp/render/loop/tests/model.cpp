@@ -850,7 +850,9 @@ bool World::workerRuns(const Core& core, const Effect& x) const {
          x.att == core.winnerAttempt() || productWaiters.empty();
 }
 
-std::uint64_t World::productSize(Key key, bool large) const {
+std::uint64_t World::productSize(Key key, bool large, bool spare) const {
+  if (spare)
+    if (const auto it = cfg.spareSizes.find(key); it != cfg.spareSizes.end()) return it->second;
   if (large)
     if (const auto it = cfg.learnedSizes.find(key); it != cfg.learnedSizes.end()) return it->second;
   const auto it = cfg.productSizes.find(key);
@@ -1558,8 +1560,11 @@ void World::execPool(Core& core, const Effect& e) {
       std::vector<Generation> accepted;
       const bool large = resume ? insts.at(e.att).learned : learned;
       inst.learned = large;
+      if (!cfg.spareSizes.empty() && e.lastAsk) bare.insert({e.stream, e.pos});
+      const bool spare = !bare.contains({e.stream, e.pos});
       const auto ask = [&](Key key) {
-        const std::uint64_t size = productSize(key, large);
+        const std::uint64_t size = productSize(key, large, spare);
+        d.flag |= spare && cfg.spareSizes.contains(key);
         const auto once = [&] {
           ProductOffer offer;
           if (auto c = core.claims().find(key); c != core.claims().end())
@@ -1582,7 +1587,9 @@ void World::execPool(Core& core, const Effect& e) {
           if (root || (cfg.deviceLimit && held3() + residentUsed + pendingDevice + cfg.foreignBytes + total > cfg.deviceLimit)) {
             const auto why = root ? Obstacle::Root : Obstacle::Device;
             if (!root) deviceProducts.insert(e.req), pressure = cfg.pooled;
-            step = core.productRefused(e.att, state, key, step, true, why, size);
+            const bool never = root && size > cfg.derivedLimit;  // no return makes room for it (gpu.h, Product::refused)
+            step = core.productRefused(e.att, state, key, step, !never, why, size);
+            if (never) d.text = "a product larger than the store";
             if (step.takeTicket) {
               ++witness_.productWaits;
               productWaiters.insert(e.req);
@@ -1652,7 +1659,7 @@ void World::execPool(Core& core, const Effect& e) {
         }
         if (cfg.delayWorkerReturn)
           workerTails[e.req] = cfg.core.mutation == Mutation::HandlesAfterPost ? inst.reads : std::vector<Generation>{};
-        if (core.productResult(state, cfg.derivedLimit, d) == Answer::Wait) {
+        if (core.productResult(state, cfg.derivedLimit, d) != Answer::Granted) {
           if (resume) insts.erase(e.att);  // the resolver returned no instance
           post(d);
           break;
@@ -1704,7 +1711,7 @@ void World::execPool(Core& core, const Effect& e) {
           inst.continues.push_back(std::int32_t(u));
           inst.gens.push_back(gen);
         }
-        if (core.productResult(state, cfg.derivedLimit, d) == Answer::Wait) {
+        if (core.productResult(state, cfg.derivedLimit, d) != Answer::Granted) {
           post(d);
           break;
         }
@@ -2792,10 +2799,10 @@ void World::apply(Core& core, const Action& a) {
       if (cfg.core.firstAlone && violation.empty())
         for (const Effect& x : out) {
           if (x.kind != Effect::Kind::Describe) continue;
-          const auto [head, phase, rounds] = core.head(x.stream);
+          const auto [head, phase] = core.head(x.stream);
           std::uint32_t& begun = begunTo[x.stream];
-          if (x.pos && !head && !begun && rounds < 2 && (phase < Phase::Final || phase > Phase::Committed)) {
-            violation = "window: position " + std::to_string(x.pos) + " begins before the first of its stream is judged";
+          if (x.pos && !head && !begun && (phase < Phase::Final || phase > Phase::Committed)) {
+            violation = "window: position " + std::to_string(x.pos) + " begins before the first of its stream is clean";
             break;
           }
           begun = std::max(begun, x.pos);
@@ -4231,6 +4238,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                            std::uint64_t(r.failed) << 24 | std::uint64_t(r.doneSent) << 25,
                        r.pendingErrors, r.gen, std::uint64_t(r.surface + 1)});
   if (learned) w.push_back(0x77a0);
+  for (const auto& [stream, pos] : bare) w.push_back(0x77a1), w.push_back(std::uint64_t(stream) << 32 | pos);
   w.push_back(0x8888);
   for (const Sub& s : subs)
     w.insert(w.end(), {s.serial, s.errors, std::uint64_t(s.hooks | s.final << 1 | s.rejected << 2) | std::uint64_t(s.outcome) << 4,

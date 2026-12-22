@@ -38,18 +38,20 @@ constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::VulkanCore, gpu::Devi
 struct OverlayPush {
   A records;
   U width, height;
+  A tiles;  // of motion.overlay.v2; the other kernel has none
 };
 static_assert(sizeof(OverlayPush) == loop::check::push::check::gOverlay::size);
 
-inline void register_overlay(Registry& r) {
+/// The overlay as motion.overlay.v1, or with `tiled` as v2, of the same records.
+inline void register_overlay(Registry& r, bool tiled) {
   Implementation i;
   i.kind = "engine.overlay2d";
-  i.id = "check.csOverlay";
+  i.id = tiled ? "check.csOverlayTiled" : "check.csOverlay";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kOverlay, kIds, {}};
+  i.forms = {tiled ? regions::kOverlayTiled : regions::kOverlay, kIds, {}};
   const auto m = loop::check::check();
   i.exec.modules = {m};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csOverlay", i.id}};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{m, tiled ? "csOverlayTiled" : "csOverlay", i.id}};
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
@@ -60,11 +62,17 @@ inline void register_overlay(Registry& r) {
     f.passes.push_back(std::move(p));
     return f;
   };
-  i.exec.record = [](RecordContext& c) {
+  if (tiled)
+    i.exec.outputs = [](const SizeContext& c) {
+      return std::vector<std::vector<A>>{{regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {0}};
+    };
+  i.exec.record = [tiled](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
-    const OverlayPush p{e->address(c.uses[0][0]), c.width, c.height};
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    const auto& u = c.uses[0];
+    const OverlayPush p{e->address(u[tiled ? U(regions::OverlayPixels) : 0]), c.width, c.height, tiled ? e->address(u[regions::OverlayTiles]) : 0};
+    const U group = tiled ? regions::kOverlayTile : 8;
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + group - 1) / group, (c.height + group - 1) / group);
     e->end();
   };
   std::string why;
@@ -73,8 +81,8 @@ inline void register_overlay(Registry& r) {
 }
 
 /// The production registry of an engine, with engine.out.surface's two planes or its linear one, each written to
-/// Readback memory. `raster`: with the forms under test.
-inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true) {
+/// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
+inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true, bool tiled = false) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -86,7 +94,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster
   regions::register_composite_views(r);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
-  register_overlay(r);
+  register_overlay(r, tiled);
   std::string why;
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;

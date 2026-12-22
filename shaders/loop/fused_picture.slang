@@ -3,8 +3,9 @@
 // texel are neither written nor read back. The picture is held in binary32 in both, so the bytes are the same.
 //
 // The including kernel declares its push block `g`: compose_step.slang's fields, the view's (samples, records, ow, s,
-// edge), `uint4* overlay`, and two words of packed halves: `extent`, the picture's width and height, and `chunk`, the
-// first row pair (or row) and how many.
+// edge), the overlay's (`overlay` and `overlayTiles`, overlay_record.slang), the conversion's rows without their chroma
+// offsets (`yRow`, `cbRow` with cr's first in w, `crRest`), and two words of packed halves: `extent`, the picture's
+// width and height, and `chunk`, the first row pair (or row) and how many.
 //
 // With FUSED_RASTER (raster_bytes.slang, raster_planes.slang) the view is not stored at all: `ow` is the four samples of
 // its opaque raster, which this pass reads where the view's resolve would have. Each holds what the resolve reads there,
@@ -25,6 +26,11 @@ uint low(uint v) { return v & 0xffffu; }
 uint high(uint v) { return v >> 16; }
 uint2 source() { return uint2(low(g.extent), high(g.extent)); }
 uint2 even() { return (source() + 1u) & ~1u; }
+// Both chroma rows end in the 8-bit formats' zero (abi::fused_rows holds the matrix to it), which makes room for an address.
+VideoRows videoRows() {
+    const VideoRows rows = { g.yRow, float4(g.cbRow.xyz, 128.0), float4(g.cbRow.w, g.crRest, 128.0) };
+    return rows;
+}
 
 #ifdef FUSED_RASTER
 // The composite of a pixel of the raster (compose_step.slang's oneStep, over the raster in the stored view's place).
@@ -48,7 +54,7 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
 struct Composed : IPicture {
     float3 linearAt(uint2 xy) {
         uint4 overlay = uint4(0u);
-        if ((g.flags & HAS_OVERLAY) != 0u) overlay = g.overlay[xy.y * low(g.extent) + xy.x];
+        if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, xy, low(g.extent));
 #ifdef FUSED_RASTER
         return rasterStep(xy, overlay);
 #else
@@ -57,3 +63,18 @@ struct Composed : IPicture {
 #endif
     }
 };
+
+// Whether the texels of xy's tile of the overlay have one value, `linear`, as far as is known without reading them: the
+// background alone, or under a flat tile. Nothing is seen through the view transform then, so this is oneStep without it.
+bool flatAt(uint2 xy, out float3 linear) {
+    linear = float3(0);
+    if ((g.flags & HAS_VIEW) != 0u) return false;
+    uint4 all = uint4(0u);
+    if ((g.flags & HAS_OVERLAY) != 0u) {
+        if (g.overlayTiles == nullptr) return false;
+        all = overlayTile(g.overlayTiles, min(xy, source() - 1u), low(g.extent));
+        if (all.x == OVERLAY_STORED) return false;
+    }
+    linear = closeRun(float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0, 0, 0, 1), unpackOverlay(all));
+    return true;
+}

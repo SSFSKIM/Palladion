@@ -290,7 +290,8 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   // The description's key is finer than production's in one case (D18): a camera that moves by less
   // than a float32 step of every transform, so that the frames differ by their overlay headers
   // alone, every frame holding a draw in view (a header is carried only over one). Such a split is
-  // counted apart and allowed; any other split fails, and so does a merge.
+  // counted apart; any other is `split`, a lost reuse the tool prints without failing (VerifyResult::ok). A merge
+  // fails.
   for (const auto& [key, ds] : by_key)
     if (ds.size() > 1) {
       const bool headers_only = key_contents[key].size() == 1 && key_in_view[key];

@@ -93,6 +93,8 @@ def main():
     parser.add_argument("--draw", action="store_true", help="also today's renderer drawing every frame")
     parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS, rate.AHEAD)])
+    parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d", "coverage2d.front", "coverage2d.records"], default=["tier0"],
+                        help="the new core's rows by 2D function: today's, N5's (rows named coverage-...) or both")
     parser.add_argument("--frames-too", action="store_true",
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
     parser.add_argument("--cold", action="store_true",
@@ -103,10 +105,13 @@ def main():
     args = parser.parse_args()
     if args.frames is not None and args.frames < 60:
         parser.error("need at least 60 frames")
-    core = rate.loop_arms("core", args.settings)
-    core.update({f"{row}-{name}": (*setting, how) for row, setting in list(core.items())
-                 for name, how, asked in (("each", "frames", args.frames_too), ("cold", "cold", args.cold), ("two", "two", args.two),
-                                          ("cold-two", "cold-two", args.cold_two)) if asked})
+    core = {}  # a row's name: its settings, its 2D function, and how its frames and encoder sessions are taken
+    for family, function in (("core", "tier0"), ("coverage", "coverage2d"), ("front", "coverage2d.front"), ("records", "coverage2d.records")):
+        if function in args.functions:
+            for row, arm in rate.loop_arms(family, args.settings).items():
+                core.update({f"{row}{name}": (*arm[1:], function, how) for name, how, asked in (
+                    ("", "runs", True), ("-each", "frames", args.frames_too), ("-cold", "cold", args.cold),
+                    ("-two", "two", args.two), ("-cold-two", "cold-two", args.cold_two)) if asked})
     rows = ["reuse", *(["draw"] if args.draw else []), *core]
     sizes = [tuple(map(int, s.split("x"))) for s in args.size] if args.size else video.SIZES
     out = args.output.resolve()
@@ -120,7 +125,7 @@ def main():
         path = out / f"{height}-{shot}-{row}-{mode}-{index}.json"
         if row in core:
             cmd = [BUILD / "bin/pld-source-2d", package["path"], path, *map(str, (count, width, height)), mode, "hardware",
-                   *map(str, core[row][1:])]
+                   *map(str, core[row])]
         else:
             cmd = [BUILD / "bin/pld-source-legacy", package["path"], path, *map(str, (0, count, width, height, 1)), mode, row]
         with path.with_suffix(".log").open("x") as log:
@@ -134,6 +139,8 @@ def main():
         wants = (least,) if row == "reuse" else range(least, count + 1) if row in core and row[-5:] != "-each" else (count,)
         if got["package"] != package["hash"] or got["count"] != count or got["drawn"] not in wants:
             raise ValueError(f"{path.name}: wrong video, or {got['drawn']} frames drawn and not {wants}")
+        if row in core and got["overlay"] != core[row][-2]:
+            raise ValueError(f"{path.name}: drawn by {got['overlay']}")
         if got.get("encoder", {}).get("repeats_refused"):
             raise ValueError(f"{path.name}: the writer refused this encoder's stream")
         return got, path.with_suffix(".mp4")

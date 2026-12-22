@@ -151,7 +151,8 @@ class MoveAlongPath(ManimAnimation):
                 continue
             for w in compiler.writers(node, prop):
                 if w is not self and not compiler.before(w, self) and not compiler.before(self, w):
-                    raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it)")
+                    raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it). To walk it once it "
+                                              f"is drawn: {compiler.put_in_order(w, self)}")
             held = compiler.held(node, prop, at=self)
             if held is None or not covers(held[0]):
                 raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
