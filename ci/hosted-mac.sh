@@ -21,8 +21,12 @@ if [ ! -x "$dir/cmake/CMake.app/Contents/bin/cmake" ]; then
   rm -rf "$dir/cmake"; mkdir "$dir/cmake"
   tar -xzf "$RUNNER_TEMP/cmake.tar.gz" -C "$dir/cmake" --strip-components 1
 fi
-echo "$dir/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
-"$dir/cmake/CMake.app/Contents/bin/cmake" --version
+# in one directory with ninja, as Homebrew has them: a configure given only cmake's directory finds both
+mkdir -p "$dir/bin"
+for p in cmake ctest cpack; do ln -sf "$dir/cmake/CMake.app/Contents/bin/$p" "$dir/bin/$p"; done
+ln -sf /opt/homebrew/bin/ninja "$dir/bin/ninja"
+echo "$dir/bin" >> "$GITHUB_PATH"
+"$dir/bin/cmake" --version
 
 tex="$dir/texlive"
 if [ ! -x "$tex/bin/universal-darwin/dvisvgm" ]; then
