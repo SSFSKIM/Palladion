@@ -52,7 +52,7 @@ frames would pass a timed run, but not the validated one.
 - Driver allocations and frees are counted after that, over the whole process, by a
   definition of the two Vulkan calls that stands in front of the loader's (Linux only).
 - Medians come with their range over six blocks. The leading shot rotates and the row
-  order alternates.
+  order is balanced.
 - `cpu_by_thread` is in every run, timed ones included: the busiest thread's CPU time per
   delivered frame, with the copy into the program's memory taken out and given beside it
   ([rate.md](rate.md#which-thread)). Under 0.33 ms is what 3,000 frames a second needs.

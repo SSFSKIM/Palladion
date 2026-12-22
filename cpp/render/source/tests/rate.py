@@ -91,11 +91,9 @@ def cpu_by_thread(row):
     if not row.get("threads"):
         return None  # not Linux
     n, copy = row["count"] * 1e6, row["copy_cpu_ns"]
-    threads = [(t["name"], t["ran_ns"]) for t in row["threads"]]
-    named = any(name == "scheduler" for name, _ in threads)
-    # The copy runs on the loop's stream thread, and in today's renderer on the job's own: the program's main one.
-    copier = max((t for t in threads if t[0] == "stream" or not named), key=lambda t: t[1], default=None)
-    own = [(name, ran - copy if (name, ran) == copier else ran) for name, ran in threads]
+    # The copy runs on the loop's stream thread, and in today's renderer on the job's own.
+    own = [(t["name"], t["ran_ns"] - (copy if t["id"] == row["copy_thread"] else 0)) for t in row["threads"]]
+    named = any(name == "scheduler" for name, _ in own)
     name, ran = max(own, key=lambda t: t[1])
     result = dict(busiest=dict(thread=name, ms_per_frame=ran / n), copy_ms_per_frame=copy / n,
                   all_ms_per_frame=sum(t for _, t in own) / n)
