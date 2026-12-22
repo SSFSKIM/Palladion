@@ -117,7 +117,6 @@ const char* name(Mutation m) {
     case Mutation::SettledRangeStaysOpen: return "settled-range-stays-open";
     case Mutation::AttemptSearchesRecords: return "attempt-searches-records";
     case Mutation::OrderKeepsDead: return "order-keeps-dead";
-    case Mutation::PassFollowsOrder: return "pass-follows-order";
     case Mutation::DeviceTurnOutlivesWinner: return "device-turn-outlives-winner";
     case Mutation::ProductTurnOutlivesWinner: return "product-turn-outlives-winner";
     case Mutation::DeviceAdmitAsRoom: return "device-admit-as-room";
@@ -1084,7 +1083,6 @@ std::string Core::indexFault() const {
   if (published != publishedBytes_) return "the published ranges' bytes";
   if (serials != unfinished_) return "the submissions not final";
   if (priority() != orderNow()) return "the attempts in their order";
-  if (passLeftOrder_) return "a pass's attempts";
   return {};
 }
 
@@ -5103,17 +5101,9 @@ void Core::pump() {
     startAttempts();
     bool changed = false;
     const AttemptId w = winnerAttempt();
-    // The pass goes by the order it began with, whatever a step of one attempt does to another.
-    const std::vector<AttemptId> began = priority();
-    const std::vector<AttemptId>& order = config_.mutation == Mutation::PassFollowsOrder ? priority() : began;
-    for (std::size_t i = 0; i < order.size(); ++i) {
-      const AttemptId id = order[i];
-      passLeftOrder_ |= i >= began.size() || id != began[i];
-      Attempt* a = attempt(id);
-      if (!a) continue;
-      changed |= advance(*a, id == w);
-    }
-    passLeftOrder_ |= order.size() != began.size();
+    const std::vector<AttemptId> order = priority();  // a copy: a step of one attempt can have the order made again
+    for (AttemptId id : order)
+      if (Attempt* a = attempt(id)) changed |= advance(*a, id == w);
     if (!changed && out_->size() == before && head == winnerHead()) break;  // a lead passed in this pass is settled
   }
   // An admission waiting at the pool's bound with nothing in flight: no completion will call its waiter (the layer calls

@@ -4337,10 +4337,14 @@ TEST(DeviceRoom, StaleProduct) {
 
 // What the core holds of its past: a claim leaves with its last name, its key's next generation is a new one, and a
 // step walks only the ranges being made.
-TEST(Past, KeepFinishedClaims) { expectRed(staleProduct(), Mutation::KeepFinishedClaims, "claims: "); }
-TEST(Past, GenerationStartsOver) { expectRed(staleProduct(), Mutation::GenerationStartsOver, "progress: job 1 never finished"); }
-TEST(Past, OrderKeepsDead) { expectRed(staleProduct(), Mutation::OrderKeepsDead, "index: the attempts in their order"); }
-TEST(Past, PassFollowsOrder) { expectRed(staleProduct(), Mutation::PassFollowsOrder, "index: a pass's attempts"); }
+TEST(Past, KeepFinishedClaims) { expectRed(evictProduct(), Mutation::KeepFinishedClaims, "claims: "); }
+TEST(Past, GenerationStartsOver) {
+  WorldConfig w = evictProduct();
+  w.name = "device/evict-product-again";
+  w.cancels = 1;
+  expectRed(w, Mutation::GenerationStartsOver, "single flight:");
+}
+TEST(Past, OrderKeepsDead) { expectRed(editInDeviceCreation(), Mutation::OrderKeepsDead, "index: the attempts in their order"); }
 TEST(Past, SettledRangeStaysOpen) { expectRed(deviceWorld(true), Mutation::SettledRangeStaysOpen, "index: the ranges being made"); }
 
 // Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent

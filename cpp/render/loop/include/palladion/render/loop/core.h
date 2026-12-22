@@ -251,7 +251,6 @@ enum class Mutation : std::uint8_t {
   SettledRangeStaysOpen,     // a published range stays among those a step walks                               -> index
   AttemptSearchesRecords,    // an attempt's start looks for its position in every attempt's record            -> growth
   OrderKeepsDead,            // the attempts' order is not made again when one of them dies                    -> index
-  PassFollowsOrder,          // a pass goes on in the order made again under it                                -> index
   // One item of what the winner has only by leading (Core::Lead) not let go when the lead passes (its other three are
   // HoldOutlivesWinner, DisplacedPlacementWaits and DisplacedGrowerWaits):
   DeviceTurnOutlivesWinner,  // a placement's turn                                                          -> lead
@@ -1344,7 +1343,6 @@ class Core {
   mutable std::vector<AttemptId> order_;  // priority(), while orderStands_ and orderOf_ is the winner; not hashed
   mutable AttemptId orderOf_ = 0;
   mutable bool orderStands_ = false;
-  bool passLeftOrder_ = false;  // for the checks (indexFault): a pass read another order than the one it began with
   bool outsideLock_ = false;  // the mutant StopOutsideLock only
   std::uint64_t pendingGen_ = 0;  // not hashed: no decision of the core reads it
   std::vector<AttemptId> gone_;  // attempts done with, erased at the end of the step
