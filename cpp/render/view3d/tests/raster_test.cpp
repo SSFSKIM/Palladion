@@ -135,7 +135,7 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
         EXPECT_EQ(f->chain[0].member, std::string(view_implementation(f->classes.at(0), counts)) + ".opaque");
         EXPECT_EQ(check_declared_costs(*snapshot, f->classes[0]), std::vector<std::string>{});
       }
-    EXPECT_EQ(found, 7u);  // the linear plane is Vulkan's alone
+    EXPECT_EQ(found, 10u);  // the linear planes are Vulkan's alone
   }
 }
 
