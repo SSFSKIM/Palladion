@@ -38,20 +38,37 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
 PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
-                             std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds)
-    : workers_(std::move(workers)), frames_(std::move(frames)), registry_(std::move(registry)), preset_(std::move(preset)),
+                             std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
+                             Positions positions)
+    : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
+  if (positions == Positions::Frames)
+    for (const std::int64_t f : frames) runs_.push_back({f, 1});
+  for (std::size_t at = positions == Positions::Frames ? frames.size() : 0; at < frames.size();) {
+    std::size_t end = at + 1;
+    // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
+    while (end < frames.size() && frames[end] == frames[end - 1] + 1 && frames[end] != 0 &&
+           frames[end] != workers_->scene->duration())
+      ++end;
+    const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
+    runs_.insert(runs_.end(), runs.begin(), runs.end());
+    at = end;
+  }
+}
+
+std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) const {
+  return stream == 0 && pos < runs_.size() ? std::uint32_t(runs_[pos].length) : 1;
 }
 
 std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t stream, std::uint32_t pos) {
   auto result = std::make_shared<loop::Described>();
-  if (stream != 0 || pos >= frames_.size()) {
+  if (stream != 0 || pos >= runs_.size()) {
     result->refusal = "no package frame at stream " + std::to_string(stream) + ", position " + std::to_string(pos);
     return result;
   }
-  const auto frame = frames_[pos];
+  const auto frame = runs_[pos].first;
   auto refuse = [&](const std::string& why) {
     result->refusal = "scene frame " + std::to_string(frame) + ": " + why;
     return result;

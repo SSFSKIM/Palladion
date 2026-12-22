@@ -253,7 +253,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
-        graph::TodayRoots{{graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole);
+        graph::TodayRoots{{graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        Positions::Frames);
   };
   {
     auto preload = source(first - warm, warm + count);

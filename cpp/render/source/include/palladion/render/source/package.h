@@ -1,5 +1,7 @@
 // One stream of package frames, served in arbitrary order by the loop's
-// demand pass. The position is an index, not a scene frame number.
+// demand pass. A position is an index, not a scene frame number: it stands
+// for a run of the frames asked for that the scene proves equal, so the
+// job's stream is positions() long and not one for each frame.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -14,6 +16,9 @@
 namespace palladion::render::source {
 
 enum class ViewBounds { Whole, Swept };
+// Runs: neighbours the scene proves equal are one position, drawn once.
+// Frames: each frame is a position of its own (what a run is checked against).
+enum class Positions { Runs, Frames };
 
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
@@ -39,13 +44,16 @@ class PackageSource final : public loop::JobSource {
                 std::shared_ptr<const graph::RegistrySnapshot> registry,
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
-                ViewBounds bounds = ViewBounds::Whole);
+                ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs);
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
+  std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
+  // Frames that don't follow one another in the scene never share a position.
+  std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
 
  private:
   const std::shared_ptr<SceneWorkers> workers_;
-  const std::vector<std::int64_t> frames_;
+  std::vector<scene::OpenedScene::Run> runs_;
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
   const std::shared_ptr<const graph::ResolvedPreset> preset_;
   const std::shared_ptr<loop::ResidentStore> store_;

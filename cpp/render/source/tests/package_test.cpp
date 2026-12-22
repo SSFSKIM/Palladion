@@ -1,4 +1,5 @@
 #include <future>
+#include <numeric>
 #include <gtest/gtest.h>
 
 #include "fixed_store.h"
@@ -83,6 +84,53 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ir::blake3(ctx.resources(mesh.entry->key().content)), mesh.entry->key().content);
   EXPECT_EQ(ctx.producers.view->source, ctx.description);
   EXPECT_EQ(ctx.steps(), 2u);
+}
+
+TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
+  {  // moves over frames 0 to 3, then holds to frame 9
+    using eval::test::constant;
+    eval::test::Package p;
+    const auto span = p.frames(4);
+    p.t().root = p.seq({span, p.frames(6)});
+    p.camera();
+    p.tween(p.mesh(0), schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(opened) << eval::test::messages(diag);
+    workers = std::make_shared<SceneWorkers>(opened);
+  }
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  const std::int64_t end = opened->duration();
+  std::vector<std::int64_t> all(end), around{end - 1, end, 0, 1, 3, 3, 4};
+  std::iota(all.begin(), all.end(), 0);
+  PackageSource runs(workers, all, registry, preset, store);
+  PackageSource frames(workers, all, registry, preset, store, {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole,
+                       Positions::Frames);
+  EXPECT_EQ(frames.positions(), end);
+  EXPECT_EQ(runs.positions(), 5u);
+  EXPECT_EQ(runs.frames(0, 4), 6u);
+  std::int64_t at = 0;
+  for (std::uint32_t p = 0; p < runs.positions(); ++p) {
+    const std::uint32_t n = runs.frames(0, p);
+    const auto run = runs.describe(0, p);
+    ASSERT_TRUE(run->refusal.empty()) << run->refusal;
+    for (std::uint32_t k = 0; k < n; ++k, ++at) {
+      EXPECT_EQ(frames.frames(0, at), 1u);
+      EXPECT_EQ(run->frameKey, frames.describe(0, at)->frameKey) << "frame " << at;
+      EXPECT_EQ(run->context->description->digest, scene::Worker(opened).describe_oracle(at, 2)->digest) << "frame " << at;
+    }
+  }
+  EXPECT_EQ(at, end);
+  // Only the frames asked for, and never across the scene's end, a jump or a frame asked for twice.
+  PackageSource some(workers, around, registry, preset, store);
+  std::int64_t covered = 0;
+  for (std::uint32_t p = 0; p < some.positions(); ++p) covered += some.frames(0, p);
+  EXPECT_EQ(covered, std::int64_t(around.size()));
+  EXPECT_EQ(some.frames(0, 0), 1u);
+  EXPECT_TRUE(some.describe(0, 1)->refusal.contains("duration"));
 }
 
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
