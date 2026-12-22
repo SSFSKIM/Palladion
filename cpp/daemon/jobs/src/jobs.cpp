@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <random>
 #include <memory>
@@ -1312,9 +1311,10 @@ JobReply blobs_job(const JobRequest& q) {
   std::vector<std::uint8_t> bytes;
   {
     const fs::path path = resolve(q, r.package(), "package");
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw JobError("cannot read the package " + path.string());
-    bytes.assign(std::istreambuf_iterator<char>(in), {});
+    std::string error;
+    std::optional<std::vector<std::uint8_t>> read = ir::read_file(path, error);
+    if (!read) throw JobError("cannot read the package " + path.string());
+    bytes = std::move(*read);
     // Full: a built container whose package hash describes its IR, as the other readers require.
     c = ir::parse_container(bytes, ir::Verify::Full, d);
     if (c && !c->built()) {
