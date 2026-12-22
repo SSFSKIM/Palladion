@@ -146,8 +146,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
     const U step_fs = apple ? 900'000 : 700'000;
     const U closes = U(last) + U(k != 0 && node.inputs[1].size() > 1);
+    // Where the whole exposure holds, the last pass repeats the additions of every step before it: eight
+    // register additions a step, charged 20 ps, several times what either device needs.
+    const Address repeats = last && k > 1 ? Address(20'000) * k : 0;
     pass.cost = Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {},
-                     {{std::string(kTexels), Cost::Fs::fs(step_fs * (3 + 2 * closes) / 2)}}};
+                     {{std::string(kTexels), Cost::Fs::fs(Address(step_fs) * (3 + 2 * closes) / 2 + repeats)}}};
     if (!k && node.ids) {
       add(SlotRef::input(0, 0, 0, Port::Ids));
       add(SlotRef::input(1, 0, 0, Port::Ids));
@@ -166,21 +169,24 @@ Sizes sizes(const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
-  s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
+  auto present = [&](U port) {
+    return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
+      return in.from == Input::From::Node || in.present;
+    });
+  };
+  // Without a view all contributions have zero radiometric weight:
+  // closeRun never calls toneMap, even across a multi-step shutter.
+  const bool view = present(0);
+  s.slots = {16 + (view && frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
     // Until actual producer capacities reach sizing, reserve for the worst case
     // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
-    auto present = [&](U port) {
-      return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
-        return in.from == Input::From::Node || in.present;
-      });
-    };
     const auto& uses = c.fragment.passes.front().uses;
     const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
     const Address pixels = Address(c.width) * c.height;
-    const auto input = present(0) ? 64 : present(1) ? 16 : 0;
+    const auto input = view ? 64 : present(1) ? 16 : 0;
     if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
       s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
   }
@@ -197,7 +203,7 @@ void upload(const CpuContext& c) {
   }
   auto* stream = c.stream[0].data();
   std::memcpy(stream, background, sizeof background);
-  const auto lut_bytes = f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0;
+  const auto lut_bytes = c.sizes.slots[Tables] - sizeof background;
   if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
   const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);

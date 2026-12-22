@@ -444,14 +444,13 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values) -> byte
     """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
     float64, sample-major. The one builder of that resource (a SampledCurve's and a
     SampledTable's), so equal samples are one resource whatever wrote them."""
-    import flatbuffers
-
     from palladion.ir import schema_fb as fb
+    from palladion.ir.builder import builder
 
     vals = np.asarray(values, dtype=np.float64)
     vals = vals.reshape(vals.shape[0], -1)
     flat = np.ascontiguousarray(vals.reshape(-1), dtype="<f8")
-    rb = flatbuffers.Builder(1024 + flat.nbytes)
+    rb = builder(1024 + flat.nbytes)
     rb.ForceDefaults(True)
     vec = rb.CreateNumpyVector(flat)
     fb.SampledFunctionStart(rb)
@@ -538,14 +537,16 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
 
 
 def _f64(x) -> Expr:
-    e = lift(x)
+    if type(x) is float:  # most operands
+        return Expr(Op.Const, Type.F64, (), x)
+    e = x if isinstance(x, Expr) else lift(x)
     if e.type != Type.F64:
         raise TypeError(f"{e!r} is a boolean; arithmetic needs a number (use where())")
     return e
 
 
 def _bool(x) -> Expr:
-    e = lift(x)
+    e = x if isinstance(x, Expr) else lift(x)
     if e.type != Type.Bool:
         raise TypeError(f"{e!r} is a number; a condition needs a comparison")
     return e
@@ -1127,9 +1128,9 @@ class Graph:
     def to_bytes(self, tables=None) -> bytes:
         """The graph as a buffer whose root is ExprGraph (the kernel-resource form,
         and what `pld-ir eval` reads); `tables` as for write()."""
-        import flatbuffers
+        from palladion.ir.builder import builder
 
-        b = flatbuffers.Builder(1024)
+        b = builder(1024)
         b.ForceDefaults(True)
         b.Finish(self.write(b, tables))
         return bytes(b.Output())

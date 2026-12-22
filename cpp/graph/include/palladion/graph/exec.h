@@ -746,12 +746,19 @@ struct PortForms {
 /// on its `port`, and the form computes the last link's product with one kernel, eliding every earlier link's main
 /// product. It replaces the named identity group of each kind: the lowering uses it only where the resolved preset
 /// chose those groups. Nothing is composed at run time; a fused form is compiled with the engine or a package.
+/// Its fragment reads the main product of every present input of its links that comes from outside the chain; a match
+/// whose fragment names no use of one is refused by name when it is lowered. A form with no use for an input lists its
+/// port in ChainLink::absent.
 struct ChainLink {
   std::string kind, group;
   std::uint32_t port = 0;  // links after the first: port reading the previous main (list: one step or reduction)
   /// The link's own step count (its NodeShape::steps, a function of the shape) the form is written for: 0, any; N,
   /// exactly N. A link whose kind can never have more than one step (no list port, no composite exposure) takes 0 or 1.
   std::uint32_t steps = 0;
+  /// Input ports of the link's kind every element of which must be absent: the form matches only where they are (an
+  /// element of another frame outside the scene's is absent). Each can be absent (PortDecl::optional) and is not
+  /// `port` of a link after the first (add_fused).
+  std::vector<std::uint32_t> absent = {};
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {

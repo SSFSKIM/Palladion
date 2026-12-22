@@ -1,0 +1,6 @@
+# Diagnostic codes of C2 (2D illustration): shape operations, in rust/palladion_vector.
+
+[SHAPE_OP_FAILED]
+severity = "error"
+summary = "A boolean of shapes gave no result that holds up against the shapes it came from, at any of the tolerances and directions tried."
+fix = "Move or simplify one of the shapes slightly: curves that double back on themselves or meet in a cusp are the usual cause."
