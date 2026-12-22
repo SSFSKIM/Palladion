@@ -252,7 +252,7 @@ class Engine::Capacities final : public graph::CapacityTable {
     std::lock_guard l(m_);
     for (auto& [id, n] : t_)
       if (std::exchange(n.asked, false)) {
-        std::ranges::shift_right(n.needed, 1);
+        std::shift_right(n.needed.begin(), n.needed.end(), 1);
         n.needed[0] = 0;
       }
   }
@@ -705,8 +705,8 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
       core_(configFor(device, options_)),
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
-      capacities_(std::make_shared<Capacities>()),
       residents_(std::make_shared<Residents>(device, core_.config().residentLimit, options_.stageResident)),
+      capacities_(std::make_shared<Capacities>()),
       estimates_(core_.config().tq) {
   inbox_->start = start_;
   if (probe) return;
