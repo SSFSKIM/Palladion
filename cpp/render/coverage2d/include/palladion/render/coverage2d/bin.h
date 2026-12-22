@@ -14,17 +14,17 @@
 #include <vector>
 
 namespace palladion::render::coverage2d::bin {
-// A path as the kernels read it, and its curves again as the host's bounds
-// take them, eight at once: each control point's coordinate in a row, the
-// last point repeated to four, and in `lines` a mask of those with two.
-// Curves past the last are all points at infinity, which no fast path takes.
-// `groups`: each eight curves in one, eight such at once: the box of their
+// A path as the kernels read it, and what the host's bounds take first of its
+// curves. `groups`: each eight curves in one, eight such at once: the box of their
 // points (middle and half its size, no smaller), the largest diagonal of one
 // curve's own, how many they are, how many of those are not lines, and over these the second difference that sets a
 // curve's chords (squared px of deviation for a map of scale 1, times 1/tol
 // under the root): its sum, its most, and the sum of its roots.
 struct PathWords {
   static constexpr size_t kLanes = 8;
+  // Eight curves: each control point's coordinate in a row, the
+  // last point repeated to four, and in `lines` a mask of those with two.
+  // Curves past the last are all points at infinity, which no fast path takes.
   struct alignas(32) Curves {
     float x[4][kLanes], y[4][kLanes];
     int32_t lines[kLanes], quads[kLanes];  // -1 or 0
@@ -33,8 +33,9 @@ struct PathWords {
     float x[kLanes], y[kLanes], w[kLanes], h[kLanes], reach[kLanes], count[kLanes], bent[kLanes], sum[kLanes], most[kLanes], roots[kLanes];
   };
   std::span<const uint32_t> words;
-  std::span<const Curves> curves;
   std::span<const Groups> groups;
+  uint32_t blocks() const { return (words[0]+kLanes-1)/kLanes; }
+  bool curves(size_t block, Curves&) const;  // whether they are all lines
 };
 
 // Paths' words kept across frames, shared by every worker of a render.

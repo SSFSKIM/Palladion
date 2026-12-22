@@ -16,12 +16,10 @@
 namespace palladion::render::coverage2d::bin {
 namespace {
 using U = uint32_t;
-constexpr size_t N = PathWords::kLanes, kAlign = alignof(PathWords::Curves);
+constexpr size_t N = PathWords::kLanes, kAlign = alignof(PathWords::Groups);
 constexpr size_t kHashWords = sizeof(ir::Hash)/4, kShapeWords = sizeof(OutlineKey::Shape)/4;
 using ShapeWords = std::array<U,kShapeWords>;
 static_assert(std::is_trivially_destructible_v<PathEntry> && alignof(PathEntry) <= kAlign);
-
-std::array<U,2> load(const U* at) { return {at[0],at[1]}; }
 
 // The box of points as they are packed. In lanes of x, y, x, y.
 typedef float F4 __attribute__((vector_size(16)));
@@ -100,6 +98,39 @@ void group(const PathWords::Curves& c, size_t all, bool lines, PathWords::Groups
 }
 }  // namespace
 
+bool PathWords::curves(size_t block, Curves& c) const {
+  const size_t first = N*block, all = std::min(N,words[0]-first);
+  const U* v = words.data()+G2_HEADER+G2_VERB_WORDS*first;
+  const U* points = words.data()+words[1];
+  const auto point = [&](U i) {
+    std::array<U,2> q;
+    std::memcpy(&q,points+2*i,sizeof q);
+    return std::bit_cast<curve::Point>(q);
+  };
+  bool lines = true;
+  for (size_t i=0; i<all; ++i, v+=G2_VERB_WORDS) {
+    const auto from = point(v[1]), to = point(v[2]);
+    c.x[0][i] = from.x; c.y[0][i] = from.y;
+    c.lines[i] = v[0] == 2 ? -1 : 0;
+    c.quads[i] = v[0] == 3 ? -1 : 0;
+    if (v[0] == 2) {
+      c.x[1][i] = c.x[2][i] = c.x[3][i] = to.x;
+      c.y[1][i] = c.y[2][i] = c.y[3][i] = to.y;
+      continue;
+    }
+    lines = false;
+    for (U j=1; j<4; ++j) {
+      const auto q = point(v[2]+std::min(j,v[0]-1)-1);
+      c.x[j][i] = q.x; c.y[j][i] = q.y;
+    }
+  }
+  for (size_t i=all; i<N; ++i) {
+    for (U j=0; j<4; ++j) c.x[j][i] = c.y[j][i] = INFINITY;
+    c.lines[i] = c.quads[i] = 0;
+  }
+  return lines;
+}
+
 // ------------------------------------------------------------------- names
 void append_name(scene::GeometryRef::Kind kind, const ir::Hash& hash, std::vector<U>& to) {
   const auto h = std::bit_cast<std::array<U,kHashWords>>(hash);
@@ -138,7 +169,7 @@ Chunk::Chunk(size_t bytes)
       at(memory[0].bytes), end(at+bytes), size(bytes) {}
 
 // An entry's parts, one after another: itself, its name, the words, then from
-// the next multiple of 32 the curves and the groups.
+// the next multiple of 32 the groups.
 struct Chunks::Layout {
   Chunk* in;
   PathEntry* entry;
@@ -146,9 +177,8 @@ struct Chunks::Layout {
   size_t most;  // bytes
 };
 Chunks::Layout Chunks::begin(const PathName& name, size_t verbs, size_t points) {
-  const size_t curves = (verbs+N-1)/N;
   const size_t most = sizeof(PathEntry)+4*(name.words.size()+G2_HEADER+G2_VERB_WORDS*verbs+2*points)+
-                      sizeof(PathWords::Curves)*curves+sizeof(PathWords::Groups)*((curves+N-1)/N)+2*kAlign;
+                      sizeof(PathWords::Groups)*(verbs/(N*N)+1)+2*kAlign;
   if (chunks_.empty() || size_t(chunks_.back()->end-chunks_.back()->at) < most) {
     chunks_.push_back(std::make_shared<Chunk>(std::max(next_,most)));
     next_ = std::min(2*next_,size_t(1)<<18);
@@ -160,41 +190,19 @@ Chunks::Layout Chunks::begin(const PathName& name, size_t verbs, size_t points) 
   entry->name = {name.hash,{at,name.words.size()}};
   return {&in,entry,at+name.words.size(),nullptr,most};
 }
-// The words are written; the curves again, for the host.
+// The words are written; the groups after them.
 const PathEntry* Chunks::finish(Layout& l, size_t verbs) {
-  auto* at = reinterpret_cast<std::byte*>(l.points);
-  at += -reinterpret_cast<uintptr_t>(at)&(kAlign-1);
+  const auto aligned = [](std::byte* at) { return at+(-reinterpret_cast<uintptr_t>(at)&(kAlign-1)); };
   const size_t blocks = (verbs+N-1)/N, groups = (blocks+N-1)/N;
-  auto* curves = reinterpret_cast<PathWords::Curves*>(at);
-  auto* over = reinterpret_cast<PathWords::Groups*>(curves+blocks);
-  const U* v = l.words+G2_HEADER;
-  const U* points = l.words+l.words[1];
+  auto* over = reinterpret_cast<PathWords::Groups*>(aligned(reinterpret_cast<std::byte*>(l.points)));
+  PathWords& p = l.entry->path;
+  p.words = {l.words,l.points};
+  p.groups = {over,groups};
   for (size_t g=0; g<blocks; ++g) {
-    PathWords::Curves& c = *new (curves+g) PathWords::Curves;
-    const size_t all = std::min(N,verbs-N*g);
-    bool lines = true;
-    for (size_t i=0; i<all; ++i, v+=G2_VERB_WORDS) {
-      const auto from = std::bit_cast<curve::Point>(load(points+2*v[1])), to = std::bit_cast<curve::Point>(load(points+2*v[2]));
-      c.x[0][i] = from.x; c.y[0][i] = from.y;
-      c.lines[i] = v[0] == 2 ? -1 : 0;
-      c.quads[i] = v[0] == 3 ? -1 : 0;
-      if (v[0] == 2) {
-        c.x[1][i] = c.x[2][i] = c.x[3][i] = to.x;
-        c.y[1][i] = c.y[2][i] = c.y[3][i] = to.y;
-        continue;
-      }
-      lines = false;
-      for (U j=1; j<4; ++j) {
-        const auto q = std::bit_cast<curve::Point>(load(points+2*(v[2]+std::min(j,v[0]-1)-1)));
-        c.x[j][i] = q.x; c.y[j][i] = q.y;
-      }
-    }
-    for (size_t i=all; i<N; ++i) {
-      for (U j=0; j<4; ++j) c.x[j][i] = c.y[j][i] = INFINITY;
-      c.lines[i] = c.quads[i] = 0;
-    }
     if (g%N == 0) new (over+g/N) PathWords::Groups;
-    group(c,all,lines,over[g/N],g%N);
+    PathWords::Curves c;
+    const bool lines = p.curves(g,c);
+    group(c,std::min(N,verbs-N*g),lines,over[g/N],g%N);
   }
   if (groups) {
     PathWords::Groups& last = over[groups-1];
@@ -203,10 +211,7 @@ const PathEntry* Chunks::finish(Layout& l, size_t verbs) {
       last.w[j] = last.h[j] = last.reach[j] = last.count[j] = last.bent[j] = last.sum[j] = last.most[j] = last.roots[j] = 0;
     }
   }
-  l.entry->path = {{l.words,l.points},{curves,blocks},{over,groups}};
-  at = reinterpret_cast<std::byte*>(over+groups);
-  at += -reinterpret_cast<uintptr_t>(at)&(kAlign-1);
-  l.in->at = std::min(at,l.in->end);
+  l.in->at = std::min(aligned(reinterpret_cast<std::byte*>(over+groups)),l.in->end);
   l.in->entries.push_back(l.entry);
   return l.entry;
 }

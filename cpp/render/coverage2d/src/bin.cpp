@@ -489,7 +489,7 @@ struct Summary {
     const auto put = [&](U x, U y, U chords) { single[size_t(y)*U(frame.r)+x] += chords; };
     for (U g=0; g<path.groups.size(); ++g) {
       const Near n = eight.groups(path.groups[g],m,scale,limits);
-      const U blocks = std::min(U(path.curves.size())-N*g,N);
+      const U blocks = std::min(path.blocks()-N*g,N);
       for (U j=0; j<blocks; ++j) {
         if (n.mask>>j&1) {
           const U chords = U(n.chords[j]), all = U(n.tiles[j]), rows = U(n.visits[j]);
@@ -502,7 +502,9 @@ struct Summary {
           continue;
         }
         const U k = N*g+j;
-        const Easy e = eight.curves(path.curves[k],m,limits);
+        PathWords::Curves c;
+        path.curves(k,c);
+        const Easy e = eight.curves(c,m,limits);
         const U all = std::min(w[0]-N*k,N), wanted = U((1ull << all)-1);
         for (U left = e.mask&wanted; left; left &= left-1) {
           const U i = U(std::countr_zero(left)), chords = U(e.chords[i]);
