@@ -343,3 +343,29 @@ fn random_shapes() {
     println!("{kept} of {asked} corners got the radius asked for");
     assert!(wrong.is_empty(), "{} of {} wrong:\n{}", wrong.len(), 4 * cases, wrong[..wrong.len().min(6)].join("\n"));
 }
+
+#[test]
+fn a_radius_too_large_gets_the_largest_circle() {
+    // However much more is asked for; the first three corners have room for a circle only next to them.
+    let one = |s: &Shape, k: usize, r: f64| {
+        let mut radii = vec![0.; corners(s).len()];
+        radii[k] = r;
+        fillet(s, &radii).unwrap().1[k]
+    };
+    for d in ["M4,1.6 C2.5,2.1 4.9,3.8 4.2,1.5 L2.3,0.4 Z", "M0.3,4 C4.7,0 1.7,2.4 0.2,4 L0.5,5.9 Z", "M3.6,0.8 C0.5,4.5 1.3,5.9 3.9,0.7 L2.8,0 Z"] {
+        let s = svg(d);
+        for k in 0..corners(&s).len() {
+            let most = [5., 10., 1e3, 1e17, f64::MAX].map(|r| one(&s, k, r));
+            assert!(most.iter().all(|m| *m > 0.04 && (m / most[0] - 1.).abs() < 0.02), "{d} corner {k}: {most:?}");
+        }
+    }
+    for (d, r) in [("M0,0 H4 V3 C3,5 1,5 0,3 Z", None), ("M0,0 C4,3 -4,3 0,0 Z", None), ("M0,0 H1 V1 H0 Z", Some(0.5))] {
+        let s = svg(d);
+        let all = |r: f64| fillet(&s, &vec![r; corners(&s).len()]).unwrap().1;
+        let some = all(100.);
+        assert!(some.iter().all(|got| *got > 0.05 && r.is_none_or(|r: f64| (got - r).abs() < 1e-9)), "{d}: {some:?}");
+        for r in [1e6, 6e15, 1e17, f64::MAX] {
+            assert!(all(r).iter().zip(&some).all(|(a, b)| (a / b - 1.).abs() < 1e-4), "{d} at {r}: {:?}, not {some:?}", all(r));
+        }
+    }
+}

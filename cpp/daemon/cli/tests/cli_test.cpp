@@ -37,6 +37,8 @@ TEST(CliPaths, SocketNamesTheBuild) {
   const std::string id(64, 'a');
   const auto p = cli::socket_path(id, "/tmp/somewhere");
   EXPECT_EQ(p.filename().string(), "palladiond-" + std::string(32, 'a') + ".sock");
+  ::setenv("PALLADION_FRAME_PATH", "present", 1);
+  EXPECT_EQ(cli::socket_path(id, "/tmp/somewhere"), "/tmp/somewhere/" + p.filename().string());
   ::setenv("PALLADION_FRAME_PATH", "loop", 1);
   EXPECT_EQ(cli::socket_path(id, "/tmp/somewhere"), "/tmp/somewhere/palladiond-loop-" + std::string(32, 'a') + ".sock");
   ::setenv("PALLADION_FRAME_PATH", "fast", 1);

@@ -1,5 +1,7 @@
 #include "palladion/daemon/core/jobs.h"
 
+#include <atomic>
+
 namespace palladion::daemon {
 namespace {
 
@@ -43,6 +45,10 @@ std::vector<std::string> JobRegistry::replayable_names() const {
 }
 
 bool any_payload(std::span<const std::uint8_t>) noexcept { return true; }
+
+static std::atomic<bool> at_once{false};
+void end_at_once() noexcept { at_once = true; }
+bool ends_at_once() noexcept { return at_once; }
 
 int add_registrar(JobRegistrar registrar) noexcept {
   registrars().push_back(registrar);

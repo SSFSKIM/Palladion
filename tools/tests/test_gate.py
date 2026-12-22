@@ -461,9 +461,9 @@ def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed
                        "--run-dir", str(rd)], cwd=repo, env=env)
         level = min(os.nice(0) + extra, 19)
         server = (rd / "a/build/artifacts/server.txt").read_text().split()
-        if level == 0:
-            assert server == ["/c", "4271", "0"], r.stdout + r.stderr
-            assert (rd / "a/bench/artifacts/server.txt").read_text().split() == ["/c", "4271", "0"]
+        if level <= 0:  # GitHub's macOS runner starts its jobs at -10: raised, not niced
+            assert server == ["/c", "4271", str(level)], r.stdout + r.stderr
+            assert (rd / "a/bench/artifacts/server.txt").read_text().split() == ["/c", "4271", str(level)]
         else:
             assert server == [f"/c-nice{level}", str(4271 + level), str(level)], r.stdout + r.stderr
             assert "a timed job runs at normal priority" in r.stdout

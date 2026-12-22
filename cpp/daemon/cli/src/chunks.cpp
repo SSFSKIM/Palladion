@@ -58,21 +58,23 @@ flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& 
                                        o.shutter_angle, o.shutter_steps);
 }
 
-}  // namespace
-
-std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
+// make_picture by one renderer, or by the daemon's choice for an empty `renderer`. `refused`: why the frame loop, that
+// choice, does not draw it after all; then there is no picture, and nothing is wrong.
+std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::string renderer, std::string& refused) {
   Picture p;
   media::Facts maker;  // what a chunk made here says of its maker, the build left out
   {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-                                             settings(b, o), o.sink.c_str()));
+                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
     if (!print_outcome(r->outcome())) return std::nullopt;
     if (!r->frame_keys() || !r->chunks()) throw DaemonError("the daemon's chunk plan is empty");
     p.render_epoch = text(r->render_epoch()), p.preset_key = text(r->preset_key()), p.device = text(r->device());
+    p.renderer = text(r->renderer()), p.loop_refused = text(r->refused());
+    if (p.renderer == "present") renderer = p.renderer;
     p.width = r->width(), p.height = r->height(), p.rate = {r->rate_num(), r->rate_den()};
     p.frame_keys.assign(r->frame_keys()->begin(), r->frame_keys()->end());
     p.plan_seconds = p.job_seconds = r->job_seconds();
@@ -123,7 +125,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
       const auto from = [&] { return "chunk " + key + " in " + dir.string(); };
       for (const auto& [name, value] : maker)
         if (e->fact(name) != value) {
-          std::fprintf(stderr, "palladion: %s was made with %s %s, and this engine has %s: its frames are another renderer's\n",
+          std::fprintf(stderr, "palladion: %s was made with %s %s, and this engine has %s: its frames are another renderer's (PALLADION_FRAME_PATH=loop or =present names one for `chunks` and `master` alike)\n",
                        from().c_str(), name.c_str(), e->fact(name).c_str(), value.c_str());
           return std::nullopt;
         }
@@ -157,10 +159,12 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
       specs.push_back(W::CreateChunkSpecDirect(b, wanted[k]->first, wanted[k]->count, k.c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(
         b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write));
+        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write,
+        renderer.c_str()));
     const Reply reply = client.call("chunk_encode", bytes(b));
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);
     collect(r->outcome(), p.diagnostics);
+    refused = text(r->refused());
     if (!print_outcome(r->outcome()) || r->backend_errors()) return std::nullopt;
     if (!r->done() || r->done()->size() == 0) throw DaemonError("the daemon encoded none of the chunks it was asked for");
     ++p.jobs;
@@ -197,6 +201,29 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
     c.file = e->file.string(), c.render_epoch = e->fact("render_epoch");
     if (!c.made) p.kept += std::uint64_t(c.count);
   }
+  return p;
+}
+
+}  // namespace
+
+std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
+  std::string refused;
+  std::string renderer;
+  try {
+    renderer = ipc::renderer_from_env();
+  } catch (const std::invalid_argument& e) {
+    throw DaemonError(e.what());
+  }
+  std::optional<Picture> p = picture_by(client, o, renderer, refused);
+  if (p || refused.empty()) return p;
+  // The present renderer's from the first frame to the last: the loop's chunks have another epoch, and stay in the store.
+  std::string none;
+  try {
+    p = picture_by(client, o, "present", none);
+  } catch (const DaemonError& e) {
+    throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + refused);
+  }
+  if (p) p->loop_refused = refused;
   return p;
 }
 

@@ -106,6 +106,7 @@ struct Described {
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
   std::string refusal;
+  bool fault = false;  // the refusal is an error in the source, and not something the position asks for (Engine::faults)
 };
 
 // A job's positions, described on a pool thread (the demand pass).
@@ -222,6 +223,10 @@ class Engine {
   void letGoResidents();
   // The same for all that the engine keeps between jobs: the products nobody reads too. No job may be running.
   void letGoIdle();
+  // The jobs added since the last call were one request of the caller's. A later one starts from the buffer sizes that its
+  // frames and those of the two requests before it needed; not from one's that asked for more than the device could hold
+  // (`keep` false). An engine nobody tells keeps the largest it ever learned.
+  void requestEnded(bool keep);
 
   void add(EngineJob job);
   void cancel(JobId job);
@@ -237,6 +242,10 @@ class Engine {
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // The errors so far of the kind that can end a job as Impossible or Instantiation: an answer the layer's contract rules
+  // out, state the engine should have had, or a source or a loader that threw. Where none came since a job was added, what
+  // it asked for is what ended it, and another renderer may well draw it.
+  std::uint64_t faults() const { return faults_.load(); }
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -268,6 +277,7 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
+  std::atomic<std::uint64_t> faults_{0};
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
@@ -301,7 +311,10 @@ class Engine {
   struct StreamRt;
 
   struct Inbox;
+  class LettingGo;
   void post(Event e);
+  // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
+  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
   std::uint64_t now() const;
   void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
   // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which
@@ -333,8 +346,11 @@ class Engine {
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
   // refusal ends the job (the plan, "The composite's views per pass").
+  struct Chosen {
+    std::function<void()> undo;  // under eM_: set where memory cost it views, which its shape then keeps
+  };
   graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
-                                    std::uint64_t estimate);
+                                    std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
   // chunks it is made of.
   bool fitsAFrame(const graph::Instance& frame, JobId job) const;

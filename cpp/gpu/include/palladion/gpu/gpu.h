@@ -1834,8 +1834,9 @@ public:
     // check sees. Every other object the device made (frames and the answers that hold them, ranges, products, staged
     // copies, surfaces and budgets) is let go before the device too: one that outlives it is the caller's error, which
     // no check sees, and a held room answer (an Admission's frame) is the usual way one does. The close waits for the
-    // delivering thread to end what it still does after wait's return (onComplete callbacks, the submission's own handles).
-    // It calls no room waiter and runs nothing deferred.
+    // delivering thread to end what it still does after wait's return (onComplete callbacks, the submission's own
+    // handles), as joining that thread does: do not close a device while holding a lock that its callbacks take. It
+    // calls no room waiter and runs nothing deferred.
     virtual ~Device() = default;
     // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
     static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);
@@ -1989,7 +1990,9 @@ public:
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
     // that is recording, committing, submitting or delivering (inside a hook), it is refused: not allowed, nothing
-    // done, and an error counted. What it answers is Reclaimed.
+    // done, and an error counted. It returns once no free is in progress on another thread either (the reclaim thread's),
+    // but from a room ticket's call inside a step: what outstanding() then counts as a pending free waits for a submission
+    // not yet delivered, or began since. What it answers is Reclaimed, which counts this call's own releases alone.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.

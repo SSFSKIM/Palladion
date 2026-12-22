@@ -1,10 +1,11 @@
+import gzip
 import json
-from statistics import median
+from statistics import mean, median
 
 from palladion_materializer.blobstore import BlobStore
 import pytest
 
-from perf.c11 import film, suite
+from perf.c11 import film, renderer_transfer, suite
 
 needs_tools = pytest.mark.skipif(not (film.TOOL.exists() and (suite.BIN/"pld-overlay-pdl").exists() and (suite.BIN/"palladiond").exists()),
                                  reason="needs the release tools")
@@ -109,3 +110,19 @@ def test_a_timed_run_needs_the_compiled_sdk(tmp_path):
                       " wire_writer=dict(writer='python', reason='not built'))))\n")
     with pytest.raises(ValueError, match="compiled writer: not built"):
         film.finish(script, tmp_path/"out", None, "1920x1080")
+
+
+def test_the_new_renderers_film_is_what_the_page_says():
+    record, page = (suite.ROOT/"perf/c11/film-master.json").read_text(), (suite.ROOT/"perf/c11/film.md").read_text()
+    record = json.loads(record)
+    wall = {p: {t: median(v) for t, v in turns.items()} for p, turns in record["master"]["wall_s"].items()}
+    assert "| 182 s | 26.1 s | **19.6 s** |" in page and [round(wall[p]["again"], 1) for p in ("present", "loop", "n5")] == [181.9, 26.1, 19.6]
+    assert "| 183 s | 27.9 s | 21.6 s |" in page and [round(wall[p]["first"], 1) for p in ("present", "loop", "n5")] == [183.2, 27.9, 21.6]
+    alone = json.loads(gzip.decompress(renderer_transfer.RECORD.read_bytes()))["master-1080p"]
+    alone = [alone[n.removesuffix("_native")] for n in film.SHOTS]
+    assert sum(s["frames"] for s in alone) == record["master"]["frames"]
+    assert "| 61 s | 24.0 s | 17.6 s |" in page
+    assert [round(sum(mean(s["seconds"][p]["again"]) for s in alone), 1) for p in ("present", "loop", "n5")] == [61.2, 24.0, 17.6]
+    pictures = record["pictures"]
+    assert pictures["compared"] == 20271 and (pictures["least_db"], round(pictures["median_db"])) == (50.31, 66)
+    assert round(1 - pictures["bytes"]["loop"]/pictures["bytes"]["today"], 2) == .04

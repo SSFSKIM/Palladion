@@ -20,7 +20,7 @@ struct PictureOptions {
   std::string preset, sink;  // the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
-  bool cache = true, cache_write = false;  // the frame cache
+  bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
   std::filesystem::path store;  // <cache root>/chunks; empty: neither looked in nor written
   std::filesystem::path out;    // where the chunks go, as entries (media/store.h): a directory that is there
   // The chunks that start in frames [first, end): ranges that meet cover each chunk once, wherever they are cut.
@@ -44,6 +44,8 @@ struct Picture {
   };
   std::vector<Chunk> chunks;  // in order, covering every frame once (or those of the range)
   std::string render_epoch, preset_key, device;
+  std::string renderer;      // who drew it: "loop" or "present" (ipc/frame_path.h)
+  std::string loop_refused;  // why the frame loop did not, where it was asked first
   std::uint32_t width = 0, height = 0;
   media::Rate rate;
   std::vector<std::uint8_t> frame_keys;  // 32 bytes each

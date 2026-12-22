@@ -25,7 +25,7 @@ struct ServerOptions {
   // Where idle_exit came from: "default", "--idle-exit" or "PALLADION_DAEMON_IDLE_EXIT".
   std::string idle_exit_source = "default";
   // What the daemon draws with (ipc/frame_path.h), for its start line.
-  std::string frame_path = "present";
+  std::string frame_path = "each request's";
   // How many jobs of Lane::Processor run at once; 0 asks the machine (JobQueue::processors_here).
   std::size_t processors = 0;
 };

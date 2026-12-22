@@ -59,8 +59,7 @@ TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   EXPECT_TRUE(daemon.call<W::LintReply>("lint", ok)->outcome()->ok());
 }
 
-// A daemon has one device, its frame path's: what only the present renderer does is refused on the loop's before any is
-// opened.
+// The loop's own daemon has one device: what only the present renderer does is refused there before any is opened.
 TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
@@ -83,6 +82,16 @@ TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
                                         out.c_str(), nullptr, true, false, hash.c_str()));
   expect_refused([&] { daemon.call<W::RenderReply>("render", b); }, "PALLADION_2D=coverage2d");
   EXPECT_FALSE(fs::exists(out / "frames.json"));
+}
+
+TEST(Jobs, AVideosRendererIsOneOfTheTwo) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                           W::CreateRenderSettingsDirect(b, "preview"), "readback", "fast"));
+  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "renderer fast is not");
 }
 
 // One build holds both renderers, and the epoch is the chunk store's directory: equal inputs still give two.
