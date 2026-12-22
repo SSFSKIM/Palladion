@@ -123,7 +123,7 @@ const char* name(Mutation m) {
     case Mutation::SupersededLosesTurn: return "superseded-loses-turn";
     case Mutation::LayoutEndsJob: return "layout-ends-job";
     case Mutation::SpareEndsJob: return "spare-ends-job";
-    case Mutation::RestartWaitsAPass: return "restart-waits-a-pass";
+    case Mutation::WaitSkipsRestart: return "wait-skips-restart";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
     case Mutation::SettledRangeStaysOpen: return "settled-range-stays-open";
@@ -2393,6 +2393,9 @@ Core::WinnerWait Core::winnerWait() const {
   const Attempt* a = attempt(id);
   w.products = config_.mutation != Mutation::WaitSkipsProducts &&
                (lead_.deviceTurn || lead_.productTurn ||
+                // superseded, it has still to ask again, and may be held up before it can
+                (a && a->death == Death::None && a->askAgain != Obstacle::None &&
+                 config_.mutation != Mutation::WaitSkipsRestart) ||
                 (a && a->productWait && a->productObstacle == Obstacle::Root &&
                  config_.mutation != Mutation::WalkBesideDerivedWait));
   return w;
@@ -4832,8 +4835,6 @@ bool Core::advance(Attempt& a, bool winner) {
   if (a.death != Death::None) return false;
   if (a.reresolve && a.productWait && config_.mutation != Mutation::KeepParkedProduct) {
     restartSuperseded(a, pending_.at(a.productWait).kind, a.productWait, a.productObstacle);
-    // The winner asks again before an attempt behind it can start a walk into the same room.
-    if (config_.mutation != Mutation::RestartWaitsAPass) advance(a, winner);
     return true;
   }
   if (a.reresolve && (a.phase == Phase::WaitingClaims || a.phase == Phase::Candidate || a.phase == Phase::Admitting)) {
