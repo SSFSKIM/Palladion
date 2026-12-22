@@ -55,9 +55,12 @@ void FormulaProgram::Writer::loop(const Program& p, std::uint32_t i, const Frame
   std::vector<Name> states(m), next(m);
   for (std::uint32_t j = 0; j < m; ++j) states[j] = slot(p, p.operands_[n.first + j], f);
   std::vector<Name> scratch(p.nodes_.size());
-  for (std::uint32_t k = 0; k < n.index && !refused_; ++k) {
+  for (std::uint32_t k = 0; k < n.index; ++k) {
     Frame g{&scratch, static_cast<double>(k), states.data()};
-    for (std::uint32_t b : p.bodies_[n.body]) node(p, b, g, leaves);
+    for (std::uint32_t b : p.bodies_[n.body]) {
+      node(p, b, g, leaves);
+      if (refused_) return;  // cut short: no states are kept, so the next formula to read it writes it again
+    }
     for (std::uint32_t j = 0; j < m; ++j) next[j] = slot(p, p.operands_[n.first + m + j], g);
     std::swap(states, next);
   }
@@ -118,7 +121,10 @@ bool FormulaProgram::Writer::nodes(const Program& p, Resolver& leaves) {
 bool FormulaProgram::Writer::add(const Program& program, Resolver& leaves) {
   spent_ = 0;
   refused_ = false;
-  if (!nodes(program, leaves)) return false;  // what it wrote so far may stand: it is right, and read or not
+  if (!nodes(program, leaves)) return false;
+  // A refused formula leaves what it had written whole, which the next one may read: a node's name and a loop's
+  // states are kept only once they are complete (node(), loop()), and an operation no output reaches is dropped
+  // (make()). What it was in the middle of it does not leave.
   firsts_.push_back(std::uint32_t(outputs_.size()));
   for (std::uint32_t o : program.outputs_) outputs_.push_back(main_[program.nodes_[o].graph_index]);
   ends_.push_back(std::uint32_t(ops_.size()));
