@@ -232,7 +232,7 @@ def main() -> int:
                  not own & {f["render_key"] for f in ours["frames"]} and np.array_equal(pixels(video), drawn[name]),
                  f"{name}: one daemon and one store, and each function's chunks and keys its own")
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
-                                  (n5, "shared", "preset shared keeps today's 2D function"),
+                                  (n5, "shared", "preset shared"),  # which the loop has no 3D view for either
                                   ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function")):
             p = run("master", packages["shapes"], "--preset", preset, "--size", a.size, "--sink", "readback", "--out",
                     scratch / "no.mkv", env=its)
