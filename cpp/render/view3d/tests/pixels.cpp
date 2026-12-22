@@ -377,7 +377,7 @@ enum class Arithmetic { Pinned, Default };
 // boundary moves, so missing geometry cannot explain the lost column.
 void register_poison(Registry& r, bool shrink) {
   Registry source = r;
-  register_view3d(source, ViewStorage::Recyclable);
+  register_view3d(source, ViewStorage::Recyclable, CountLinks::Granted, TileResolve::Never);  // the box is what it moves
   for (const auto& item : source.implementations()) {
     if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
@@ -1500,16 +1500,21 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_EQ(whole.work.restricted_views, 0u);
   ASSERT_EQ(restricted.work.restricted_views, steps - 2);
   ASSERT_LT(restricted.work.view_raster_pixels, whole.work.view_raster_pixels);
-  // The resolve visits what the scissor admits: the grant is already whole tiles.
+  // The resolve visits what the scissor admits, which is whole tiles already, or on Vulkan those of it that the fold
+  // reads: this shot's movers fill well under two thirds of their box.
+  const bool listed = d.deviceClass() == gpu::DeviceClass::VulkanCore;
   ASSERT_EQ(whole.work.view_resolve_pixels, count * steps);
-  ASSERT_EQ(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
+  if (listed) ASSERT_LT(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
+  else ASSERT_EQ(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
   // A resolve cut into chunks, some wholly outside the grant, with what it leaves unwritten filled.
   Result cut;
   c.fill = 1;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, cut,
                                     Fold::Swept, Arithmetic::Pinned, true, false, c));
   c.fill = 0;
-  ASSERT_EQ(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
+  // A tile that two chunks share is listed for both.
+  ASSERT_GE(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
+  if (!listed) ASSERT_EQ(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
   if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, cut));
   Result retry;
   c.fail = 3;
@@ -1567,7 +1572,10 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     for (U k = 0; k < steps; ++k) ASSERT_EQ(poisoned.accepted[k][0], restricted.accepted[k][0]);
     if (!shrink) {
       ASSERT_NO_FATAL_FAILURE(exact(whole, poisoned));
-      ASSERT_EQ(restricted.accepted, poisoned.accepted);
+      // The poisoned view resolves the box, where a listed one finds no more edges and no more to defer.
+      if (!listed) ASSERT_EQ(restricted.accepted, poisoned.accepted);
+      for (U k = 0; k < steps; ++k) for (U pool = 1; pool < whole.demand.size(); ++pool)
+        ASSERT_LE(restricted.accepted[k][pool], poisoned.accepted[k][pool]);
     } else {
       ASSERT_EQ(whole.entity, poisoned.entity);
       U changed = 0;

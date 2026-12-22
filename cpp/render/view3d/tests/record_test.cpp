@@ -1272,7 +1272,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     ASSERT_TRUE(large);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else {
-    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
+    // Without a list of tiles after the step's record, whose bytes are compared.
+    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored, CountLinks::Granted, TileResolve::Never);
   }
   regions::register_composite(r, regions::ViewReads::ActiveTiles);
   const auto registry = r.freeze();

@@ -166,7 +166,30 @@ struct Arm {
   U views = 1;  // the steps that each of the fold's passes adds
   bool bounded = false;  // told where the view moves
   TileResolve tiles = TileResolve::Never;  // of its granted views
+  U fill = 0;         // InstanceContext::lifetime_fill
+  bool drop = false;  // its views leave out the first tile of their list
 };
+
+void register_views(Registry& r, const Arm& arm) {
+  Registry source = r;
+  Registry& to = arm.drop ? source : r;
+  register_view3d(to, ViewStorage::Recyclable, CountLinks::Granted, arm.tiles);
+  if (!arm.drop) return;
+  std::string error;
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.exec.cpu = [prepare = copy.exec.cpu](const CpuContext& c) {
+      prepare(c);
+      const auto list = c.stream[0].subspan(sizeof(StepUniforms));  // slot zero is the step's
+      if (list.empty()) throw std::logic_error("no list of tiles to shorten");
+      std::memset(list.data(), 0xff, sizeof(U));
+    };
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+  }
+  for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
+    ASSERT_TRUE(r.prefer("engine.view3d", cls, {view_implementation(cls, CountLinks::Granted)}, &error)) << error;
+}
 
 struct Pick final : Chooser {
   std::string id;
@@ -209,6 +232,12 @@ std::vector<std::pair<U, std::string>> bracket(Instance& inst, const gpu::Device
     const U first = list.firstPass;
     list.firstPass = U(g.passes.size());
     for (U p = first; p < first + list.passCount; ++p) {
+      if (sites.at(p).kind == PassSite::Kind::LifetimeFill) {
+        g.passes.push_back(decls.at(p));
+        u.passes.push_back(std::move(sites[p]));
+        u.labels.passes.push_back(std::move(labels.at(p)));
+        continue;
+      }
       const auto& w = inst.works.at(sites.at(p).work);
       auto name = w.fragment->passes.at(sites[p].tmpl).name;
       name = name.starts_with("steps.") ? "steps" : name.starts_with("compose.") ? "fold" : name == "sink" ? "sink" : "views";
@@ -233,7 +262,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r, ViewStorage::Recyclable, CountLinks::Granted, arm.tiles);
+  ASSERT_NO_FATAL_FAILURE(register_views(r, arm));
   regions::register_composite(r, regions::ViewReads::ActiveTiles);
   regions::register_composite_views(r, regions::ViewReads::ActiveTiles);
   ASSERT_NO_FATAL_FAILURE(register_overlay(r, *desc));
@@ -282,6 +311,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   ctx.resolver = &resolver;
   ctx.device = &d;
   ctx.capacities = &capacities;
+  ctx.lifetime_fill = arm.fill;
   ctx.frame = frame.context();
   Pick pick;
   pick.id = arm.views > 1 ? "motion.composite.views" + std::to_string(arm.views) : "motion.composite";
@@ -426,6 +456,22 @@ void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
         if (timed) for (const auto& [pass, ns] : sum) seen[arm][pass].push_back(double(ns) / 1e6);
         f.capture.clear();
         last[arm] = std::move(f);
+      }
+      // What a view leaves out of its box holds values that no view has, and no word of the picture may show them. With
+      // a tile left out that the fold does read, some must.
+      if (!timed && width == sizes[0].first) for (Arm arm : arms) {
+        if (arm.tiles == TileResolve::Never) continue;
+        for (bool drop : {false, true}) for (U fill : {1u, 2u}) {
+          if (drop && (fill > 1 || arm.tiles != TileResolve::Always)) continue;
+          SCOPED_TRACE(::testing::Message() << arm.name << " fill " << fill << " drop " << drop);
+          arm.fill = fill;
+          arm.drop = drop;
+          Sample f;
+          ASSERT_NO_FATAL_FAILURE(once(arm, f));
+          if (trace) continue;
+          ASSERT_EQ(f.capture.size(), expected.size());
+          ASSERT_EQ(std::memcmp(f.capture.data(), expected.data(), expected.size() * 4) != 0, drop);
+        }
       }
       for (U arm = 0; arm < arms.size(); ++arm) {
         auto row = [&]() -> std::ostream& {
