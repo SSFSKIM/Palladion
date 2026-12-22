@@ -113,10 +113,10 @@ std::uint64_t curve_samplings() { return g_curve_samplings.load(std::memory_orde
 namespace {
 /// sample_curve, counted (curve_samplings).
 EvaluatedPath counted_sample(const Program& program, double t0, double t1, double seconds,
-                             std::span<const double> inputs, std::span<const double> reads, double tolerance,
-                             std::span<const double> cuts, std::vector<double>* params = nullptr) {
+                             std::span<const double> reads, double tolerance, std::span<const double> cuts,
+                             std::vector<double>* params = nullptr) {
   g_curve_samplings.fetch_add(1, std::memory_order_relaxed);
-  return sample_curve(program, t0, t1, seconds, inputs, reads, tolerance, params, cuts);
+  return sample_curve(program, t0, t1, seconds, reads, tolerance, params, cuts);
 }
 }  // namespace
 
@@ -198,15 +198,14 @@ bool clips_curve(const NodePrep& p) {
 // ------------------------------------------------------------------ curves
 
 /// An enclosure of a parametric surface over its whole domain, by the interval evaluator.
-Bounds surface_bounds(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> inputs,
+Bounds surface_bounds(const Program& surface, const KernelInfo& k, double seconds,
                       std::span<const double> reads = {}) {
-  std::vector<Interval> in, rd;
-  for (double v : inputs) in.push_back(Interval::point(v));
+  std::vector<Interval> rd;
   for (double v : reads) rd.push_back(Interval::point(v));
   const Interval params[2] = {Interval::of(std::min(k.domain[0], k.domain[1]), std::max(k.domain[0], k.domain[1])),
                               Interval::of(std::min(k.domain[2], k.domain[3]), std::max(k.domain[2], k.domain[3]))};
   Interval xyz[3];
-  surface.evaluate(Box{Interval::point(seconds), in, params, rd}, std::span<Interval>(xyz, 3));
+  surface.evaluate(Box{Interval::point(seconds), params, rd}, std::span<Interval>(xyz, 3));
   Bounds b;
   if (!xyz[0].empty() && !xyz[1].empty() && !xyz[2].empty()) {
     b.min = {xyz[0].lo, xyz[1].lo, xyz[2].lo};
@@ -221,7 +220,7 @@ class Preparer {
  public:
   Preparer(SceneEvaluator::Impl& e, ir::Diagnostics& d) : e_(e), d_(d) {}
 
-  bool run(std::span<const double> inputs);
+  bool run();
 
  private:
   bool invalid(std::string message, std::int32_t node = -1) {
@@ -273,7 +272,7 @@ class Preparer {
   std::shared_ptr<const Program> compile(std::span<const std::uint32_t> outputs, std::uint32_t params,
                                          const std::string& what, std::int32_t node) {
     std::string error;
-    auto p = Program::compile(e_.graph, outputs, params, std::uint32_t(e_.inputs.size()), error);
+    auto p = Program::compile(e_.graph, outputs, params, error);
     if (!p) {
       invalid(what + ": " + error, node);
       return nullptr;
@@ -308,8 +307,8 @@ class Preparer {
   }
   /// Whether a warp's map is the same at every instant of its clip (C3 AD8's constant
   /// input): it reads neither its progress (Param 0), time nor a live read, any live read
-  /// counting as one that varies. Two leaves are treated as fixed: a captured read, taken
-  /// once at the clip's start, and a runtime input, which has one value for an evaluator.
+  /// counting as one that varies. A captured read is treated as fixed: it is taken once at
+  /// the clip's start.
   bool fixed_map(std::span<const std::uint32_t> outputs) const {
     const auto* reads = comp_->reads();
     std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
@@ -363,7 +362,7 @@ class Preparer {
     if (varies(outputs)) {
       out.program = std::move(program);
     } else {
-      program->evaluate(Point{0.0, e_.inputs, {}, {}}, std::span<double>(out.values.data(), components));
+      program->evaluate(Point{0.0, {}, {}}, std::span<double>(out.values.data(), components));
     }
     return true;
   }
@@ -402,7 +401,7 @@ class Preparer {
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
 
-bool Preparer::run(std::span<const double> inputs) {
+bool Preparer::run() {
   const S::ScenePackage& pkg = *e_.pkg;
   if (!e_.container->built()) return invalid("the package is the wire form; evaluation reads a built package");
   const S::Rational* fps = pkg.frame_rate();
@@ -414,16 +413,6 @@ bool Preparer::run(std::span<const double> inputs) {
     return invalid("the frame rate does not give a whole number of Flicks per frame");
   comp_ = pkg.composition();
   if (comp_ == nullptr) return invalid("the package has no composition");
-
-  const std::size_t slots = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
-  if (inputs.empty()) {
-    for (std::size_t i = 0; i < slots; ++i)
-      e_.inputs.push_back(pkg.runtime_inputs()->Get(std::uint32_t(i))->default_value());
-  } else if (inputs.size() != slots) {
-    return invalid(std::to_string(inputs.size()) + " runtime-input values for " + std::to_string(slots) + " slots");
-  } else {
-    e_.inputs.assign(inputs.begin(), inputs.end());
-  }
 
   // The properties evaluation computes: every one of schema version 5, and a later
   // one (C3's) only where the package sets or animates it.
@@ -452,7 +441,7 @@ bool Preparer::run(std::span<const double> inputs) {
     return false;
   e_.graph = package_graph(pkg, resources);  // from_schema's nodes, indexed as `through` is
   std::string error;
-  facts_ = validate(e_.graph, std::uint32_t(slots), error);
+  facts_ = validate(e_.graph, error);
   if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);
   if (through.size() == facts_.size()) through_ = std::move(through);  // else every value is taken as timed
 
@@ -965,12 +954,12 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       x.program = compile(x.points, 0, name + "'s points", std::int32_t(i));
       if (!x.program) return false;
       // A read's value only an instant gives, and time: realized per instant;
-      // otherwise once, here, with the evaluator's runtime inputs.
+      // otherwise once, here.
       x.per_instant = expr_path_varies(facts_, x.points) || reads(x.points);
       p.expr_path_time = x.per_instant && timed(x.points);
       p.geometry.kind = NodeGeometry::Kind::Path;
       if (!x.per_instant) {
-        p.geometry.path = realize_expr_path(x, 0.0, e_.inputs, {});
+        p.geometry.path = realize_expr_path(x, 0.0, {});
         p.local_bounds = path_bounds(*p.geometry.path);
       }
       return true;
@@ -1093,14 +1082,13 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
   for (const ExprNode& n : kernel.nodes) {
     if (n.op == ExprOp::Time) k.leaves.push_back(kTimeLeaf);
-    if (n.op == ExprOp::RuntimeInput) k.leaves.push_back(n.index);
     if (n.op == ExprOp::Read) k.leaves.push_back(kReadLeaf | n.index);
   }
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
-  if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0, e_.inputs);
+  if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0);
   return true;
 }
 
@@ -1398,16 +1386,15 @@ std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::placed_path_of(std::u
   });
 }
 
-void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
-          std::uint32_t components, Vec4& out) {
+void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, std::uint32_t components, Vec4& out) {
   if (!v.program) {
     out = v.values;
     return;
   }
-  v.program->evaluate(Point{FrameGrid::seconds(t), inputs, {}, reads}, std::span<double>(out.data(), components));
+  v.program->evaluate(Point{FrameGrid::seconds(t), {}, reads}, std::span<double>(out.data(), components));
 }
 
-void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value, std::span<const double> inputs,
+void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value,
                   std::span<const double> reads, Vec4& out) {
   const std::uint32_t dims = tr.components;
   switch (ce.kind) {
@@ -1416,12 +1403,12 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
       if (ce.from_current)
         from = start_value;
       else
-        read(ce.from, ce.end, inputs, reads, dims, from);
-      read(ce.to, ce.end, inputs, reads, dims, to);
+        read(ce.from, ce.end, reads, dims, from);
+      read(ce.to, ce.end, reads, dims, to);
       double r = 1.0;
       if (ce.rate) {
         const double one[1] = {1.0};
-        ce.rate->evaluate(Point{FrameGrid::seconds(ce.end), inputs, one, reads}, std::span<double>(&r, 1));
+        ce.rate->evaluate(Point{FrameGrid::seconds(ce.end), one, reads}, std::span<double>(&r, 1));
       }
       tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
                   std::span(out).first(dims));
@@ -1429,7 +1416,7 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
     }
     case S::ClipContent::ExprClip: {
       const double local[1] = {FrameGrid::seconds(ce.end - ce.start)};
-      ce.expr->evaluate(Point{FrameGrid::seconds(ce.end), inputs, local, reads},
+      ce.expr->evaluate(Point{FrameGrid::seconds(ce.end), local, reads},
                         std::span<double>(out.data(), dims));
       return;
     }
@@ -1437,7 +1424,7 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
       double params[6] = {1.0};
       for (std::uint32_t j = 0; j < dims; ++j) params[1 + j] = start_value[j];
       params[1 + dims] = FrameGrid::seconds(ce.end - ce.start);
-      ce.expr->evaluate(Point{FrameGrid::seconds(ce.end), inputs, std::span<const double>(params, 2 + dims), reads},
+      ce.expr->evaluate(Point{FrameGrid::seconds(ce.end), std::span<const double>(params, 2 + dims), reads},
                         std::span<double>(out.data(), dims));
       return;
     }
@@ -1452,11 +1439,11 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
   }
 }
 
-std::array<double, 2> NodePrep::Travel::at(std::int64_t t, std::span<const double> inputs) const {
+std::array<double, 2> NodePrep::Travel::at(std::int64_t t) const {
   double r = double(t - t_start) / double(t_end - t_start);  // integer Flicks first (FD6)
   if (rate) {
     const double p[1] = {r};
-    rate->evaluate(Point{FrameGrid::seconds(t), inputs, p, {}}, std::span<double>(&r, 1));
+    rate->evaluate(Point{FrameGrid::seconds(t), p, {}}, std::span<double>(&r, 1));
   }
   return {from[0] + (to[0] - from[0]) * r, from[1] + (to[1] - from[1]) * r};
 }
@@ -1526,9 +1513,9 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
         if (ce.pred >= 0)
           ce.start_value = tr.clips[std::uint32_t(ce.pred)].end_value;
         else
-          read(base, ce.start, e_.inputs, {}, dims, ce.start_value);
+          read(base, ce.start, {}, dims, ce.start_value);
       }
-      end_value_of(tr, ce, ce.start_value, e_.inputs, {}, ce.end_value);
+      end_value_of(tr, ce, ce.start_value, {}, ce.end_value);
     }
     state[c] = 2;
     return true;
@@ -1545,19 +1532,18 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
                 std::span<double> reads, Vec4& out) {
   const std::uint32_t dims = tr.components;
   const std::int64_t local = t - c.start;  // clip-local time: integer Flicks first (FD6)
-  const std::span<const double> inputs = e.inputs;
   switch (c.kind) {
     case S::ClipContent::Tween: {
       Vec4 from{}, to{};
       if (c.from_current)
         from = e.start_of(tr, c);
       else
-        read(c.from, t, inputs, reads, dims, from);
-      read(c.to, t, inputs, reads, dims, to);
+        read(c.from, t, reads, dims, from);
+      read(c.to, t, reads, dims, to);
       double r = double(local) / double(c.end - c.start);
       if (c.rate) {
         const double p[1] = {r};
-        c.rate->evaluate(Point{FrameGrid::seconds(t), inputs, p, reads}, std::span<double>(&r, 1));
+        c.rate->evaluate(Point{FrameGrid::seconds(t), p, reads}, std::span<double>(&r, 1));
       }
       tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
                   std::span(out).first(dims));
@@ -1565,7 +1551,7 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
     }
     case S::ClipContent::ExprClip: {
       const double p[1] = {FrameGrid::seconds(local)};
-      c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, p, reads}, std::span<double>(out.data(), dims));
+      c.expr->evaluate(Point{FrameGrid::seconds(t), p, reads}, std::span<double>(out.data(), dims));
       return;
     }
     case S::ClipContent::ProgressClip: {  // C3 AD7, AD13: progress, the current value, elapsed; captures
@@ -1576,7 +1562,7 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
       // Its captures in place of their reads while it evaluates (no live read takes
       // them), then the scene's values back.
       const CapturesIn in(e, tr, c, reads);
-      c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, std::span<const double>(params, 2 + dims), reads},
+      c.expr->evaluate(Point{FrameGrid::seconds(t), std::span<const double>(params, 2 + dims), reads},
                        std::span<double>(out.data(), dims));
       return;
     }
@@ -1702,7 +1688,7 @@ Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std
     std::array<double, 2> origin{};
     const NodePrep::Travel* next = travel == nullptr && left ? p.travel_at(frame) : nullptr;
     if (travel) {
-      origin = travel->at(t, inputs);
+      origin = travel->at(t);
     } else if (next && next->start == frame) {
       origin = next->from;  // its `from` as it stands: the rate need not give 0 at p = 0
     } else if (!p.layout.empty()) {
@@ -1903,7 +1889,7 @@ void base_value_of(const SceneEvaluator::Impl& e, std::uint32_t node, S::Propert
   // C3 AD15: a morph's fill and stroke are its bake's at its progress, whose step this one
   // waits for (reads.h); none where its bake is not made yet (a build stage before it).
   if (p.morph && morph_style(p.morph_prep, property, n[S::PropertyId::MorphProgress][0], out)) return;
-  read(p.base[std::size_t(property)], t, e.inputs, reads, property_info(property)->components, out);
+  read(p.base[std::size_t(property)], t, reads, property_info(property)->components, out);
 }
 
 }  // namespace
@@ -2052,7 +2038,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     auto sample = [&](double t_seconds, std::span<const double> reads, NodePrep::Sampling& out) {
       std::vector<double> params;
       out.path = std::make_shared<EvaluatedPath>(counted_sample(
-          *p.curve, source.t_min(), source.t_max(), t_seconds, inputs, reads, tolerance, cuts, by_param ? &params : nullptr));
+          *p.curve, source.t_min(), source.t_max(), t_seconds, reads, tolerance, cuts, by_param ? &params : nullptr));
       if (by_param) out.params = std::make_shared<const std::vector<double>>(std::move(params));
       out.bounds = path_bounds(*out.path);
     };
@@ -2060,16 +2046,14 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     curve_seconds = seconds;
     curve_reads = scene.reads;
     if (p.last && g_curve_reuse.load(std::memory_order_relaxed)) {
-      // Reused when what it read, the inputs and the exponent are the same bits as
-      // the slot's; else sampled outside the lock and put in the slot.
+      // Reused when what it read and the exponent are the same bits as the slot's; else
+      // sampled outside the lock and put in the slot.
       auto same = [&](const NodePrep::LastSampling& last) {
         if (!last.sampling.path || last.exponent != exponent) return false;
         auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
         const std::size_t r = p.curve_reads.size();
         for (std::size_t k = 0; k < r; ++k)
           if (bits(last.values[k]) != bits(scene.reads[p.curve_reads[k]])) return false;
-        for (std::size_t k = 0; k < inputs.size(); ++k)
-          if (bits(last.values[r + k]) != bits(inputs[k])) return false;
         return true;
       };
       NodePrep::Sampling sampling;
@@ -2080,9 +2064,8 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       if (!sampling.path) {
         sample(seconds, scene.reads, sampling);
         std::vector<double> values;
-        values.reserve(p.curve_reads.size() + inputs.size());
+        values.reserve(p.curve_reads.size());
         for (std::uint32_t r : p.curve_reads) values.push_back(scene.reads[r]);
-        values.insert(values.end(), inputs.begin(), inputs.end());
         std::lock_guard lock(p.last->mutex);
         p.last->exponent = exponent;
         p.last->values = std::move(values);
@@ -2109,9 +2092,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     }
     curve_tolerance_used = tolerance;
   } else if (p.surface_varies) {
-    local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs, scene.reads);
+    local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads);
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
-    n.geometry.path = realize_expr_path(p.expr_path, seconds, inputs, scene.reads);
+    n.geometry.path = realize_expr_path(p.expr_path, seconds, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
   } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
     set_trail_geometry(*p.trail, trail_range(*p.trail, t), n.geometry);
@@ -2163,11 +2146,11 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
           [&](double u) {
             std::array<double, 2> xy{};
             const double param[1] = {u};
-            p.curve->evaluate(Point{curve_seconds, inputs, param, curve_reads}, std::span<double>(xy.data(), 2));
+            p.curve->evaluate(Point{curve_seconds, param, curve_reads}, std::span<double>(xy.data(), 2));
             return xy;
           },
           [&](double t0, double t1) {
-            return counted_sample(*p.curve, t0, t1, curve_seconds, inputs, curve_reads, curve_tolerance_used,
+            return counted_sample(*p.curve, t0, t1, curve_seconds, curve_reads, curve_tolerance_used,
                                   cut_from.cuts);
           }};
       n.geometry.path = apply_curve_ops(p.ops, cut_from, context, n);
@@ -2200,7 +2183,7 @@ SceneEvaluator& SceneEvaluator::operator=(SceneEvaluator&&) noexcept = default;
 SceneEvaluator::~SceneEvaluator() = default;
 
 std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& package, ir::Diagnostics& diagnostics,
-                                                     std::span<const double> inputs, EvaluatorOptions options) {
+                                                     EvaluatorOptions options) {
   auto impl = std::make_unique<Impl>();
   impl->container = &package;
   impl->defer_missing_bakes = options.defer_missing_bakes;
@@ -2215,7 +2198,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
     impl->container = &impl->verified;
   }
   impl->pkg = impl->container->package();
-  if (!Preparer(*impl, diagnostics).run(inputs)) return std::nullopt;
+  if (!Preparer(*impl, diagnostics).run()) return std::nullopt;
   return SceneEvaluator(std::move(impl));
 }
 
@@ -2281,7 +2264,6 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
-std::span<const double> SceneEvaluator::inputs() const { return impl_->inputs; }
 std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }

@@ -70,8 +70,7 @@ const char* name(Evaluator e) { return e == Evaluator::Tape ? "tape" : "kernel";
 
 std::vector<float> leaves_of(const pe::testing::ReferenceExpr& e) {
   std::size_t n = 0;
-  for (const auto& node : e.graph.nodes) n += node.op == pe::ExprOp::Time || node.op == pe::ExprOp::RuntimeInput ||
-                                      node.op == pe::ExprOp::Read;
+  for (const auto& node : e.graph.nodes) n += node.op == pe::ExprOp::Time || node.op == pe::ExprOp::Read;
   return std::vector<float>(n, static_cast<float>(e.time));
 }
 

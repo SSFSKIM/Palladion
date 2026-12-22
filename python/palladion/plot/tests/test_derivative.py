@@ -21,15 +21,15 @@ def test_curve_components_through_zero_and_negative_bases():
 
 
 def test_only_the_curve_parameter_is_seeded_and_coefficients_stay_live():
-    t, r, u, y = X.time(), X.read(object()), X.runtime_input(0), X.param(1)
+    t, r, u, y = X.time(), X.read(object()), X.read(object()), X.param(1)
     x = X.param()
     slopes = derivative((r * X.sin(x + t) + u * x**2 + y * x, t, r, u, y))
     # Binding x to another time expression is not a request for a time derivative.
     bound = X.substitute(slopes, {0: 2 * t})
-    for time, read, slider, other in ((0, 4, 2, -1), (0.5, -2, 3, 7)):
-        values = {t: time, r: read, u: slider, y: other}
+    for time, read, scale, other in ((0, 4, 2, -1), (0.5, -2, 3, 7)):
+        values = {t: time, r: read, u: scale, y: other}
         got = X.replace_leaves(bound, values.get)
-        want = read * math.cos(3 * time) + 4 * slider * time + other
+        want = read * math.cos(3 * time) + 4 * scale * time + other
         assert tuple(map(float, got)) == pytest.approx((want, 0, 0, 0, 0))
 
 

@@ -21,7 +21,7 @@
 //   pld-ir eval <graph> [--resource i=<file>]...
 //                                       evaluates an ExprGraph buffer (the kernel-resource
 //                                       form) at the points read from stdin, one per line:
-//                                       `t=<v> i=<v>,... p=<v>,...` (any part may be left out,
+//                                       `t=<v> p=<v>,...` (either part may be left out,
 //                                       values as strtod reads them, hex floats included);
 //                                       prints every node's value per line as a hex float,
 //                                       `-` for a node a point cannot evaluate (a loop, or
@@ -29,22 +29,19 @@
 //                                       A Sampled node's table is a package resource, which a
 //                                       bare graph lacks: give resource i as a SampledFunction
 //                                       buffer with --resource i=<file>.
-//   pld-ir keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]...
+//   pld-ir keys <file.pldn> [--steps n] [--frames a:b] [--reverse]
 //                                       evaluates frames a..b-1 (default: the scene) under n
-//                                       shutter steps (default 1), in reverse order if asked,
-//                                       with each runtime input given in slot order (default:
-//                                       the slots' defaults); prints one JSON line per frame in
+//                                       shutter steps (default 1), in reverse order if asked;
+//                                       prints one JSON line per frame in
 //                                       ascending order: {"frame", "frame_key", "view", "tier1",
 //                                       "overlay", "snapshot"}, the last the BLAKE3 of its bytes
-//   pld-ir snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]...
+//   pld-ir snapshot <file.pldn> --frame f [--steps n] [-o <out>]
 //                                       one frame's FrameSnapshot: its bytes to <out>, else
 //                                       its JSON (floats as exact bits) to stdout
-//   pld-ir evaluate <file.pldn> [--frames a:b] [--input v]...
+//   pld-ir evaluate <file.pldn> [--frames a:b]
 //                                       the evaluated scene at the start of each of frames
 //                                       a..b-1 (default: the scene's frames and the frame at
-//                                       its end), under the evaluator's runtime inputs: each
-//                                       --input in slot order, the slots' defaults when none
-//                                       is given. One JSON line per frame, in double
+//                                       its end). One JSON line per frame, in double
 //                                       precision: {"frame", "nodes": {"<node id>": {"world":
 //                                       16 numbers, column-major, "visible" and "opacity" as
 //                                       inherited, "properties": {"<schema name>": components},
@@ -63,7 +60,6 @@
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
-#include <cerrno>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -96,9 +92,9 @@ namespace {
 int usage() {
   std::fputs(
       "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
-      " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
-      " | snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]..."
-      " | evaluate <file.pldn> [--frames a:b] [--input v]...\n",
+      " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--frames a:b] [--reverse]"
+      " | snapshot <file.pldn> --frame f [--steps n] [-o <out>]"
+      " | evaluate <file.pldn> [--frames a:b]\n",
       stderr);
   return 2;
 }
@@ -165,7 +161,7 @@ int eval(const char* path, const std::vector<std::pair<std::uint32_t, std::strin
     }
     graph.tables[index] = std::make_shared<const ev::SampledTable>(std::move(*table));
   }
-  const std::vector<ev::NodeFacts> facts = ev::validate(graph, 0xFFFFFFFFu, error);
+  const std::vector<ev::NodeFacts> facts = ev::validate(graph, error);
   if (facts.empty() && !graph.nodes.empty()) {
     std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
     return 1;
@@ -183,13 +179,12 @@ int eval(const char* path, const std::vector<std::pair<std::uint32_t, std::strin
     }
   }
   std::vector<std::uint32_t> outputs;
-  std::uint32_t params = 0, inputs = 0;
+  std::uint32_t params = 0;
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
     params = std::max(params, facts[i].params);
-    if (graph.nodes[i].op == ev::ExprOp::RuntimeInput) inputs = std::max(inputs, graph.nodes[i].index + 1);
     if (!facts[i].free && graph.nodes[i].type != ev::ExprType::Tuple) outputs.push_back(i);
   }
-  auto program = ev::Program::compile(graph, outputs, params, inputs, error);
+  auto program = ev::Program::compile(graph, outputs, params, error);
   if (!program) {
     std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
     return 1;
@@ -198,17 +193,14 @@ int eval(const char* path, const std::vector<std::pair<std::uint32_t, std::strin
   std::string line;
   while (std::getline(std::cin, line)) {
     ev::Point p;
-    std::vector<double> in, par;
+    std::vector<double> par;
     std::stringstream ss(line);
     std::string token;
     while (ss >> token) {
       if (token.starts_with("t=")) p.time = std::strtod(token.c_str() + 2, nullptr);
-      else if (token.starts_with("i=")) in = numbers(std::string_view(token).substr(2));
       else if (token.starts_with("p=")) par = numbers(std::string_view(token).substr(2));
     }
-    in.resize(inputs);
     par.resize(params);
-    p.inputs = in;
     p.params = par;
     program->evaluate(p, values);
     std::string out;
@@ -247,15 +239,6 @@ std::optional<T> integer(std::string_view text) {
   return v;
 }
 
-/// A decimal number, the entire string; nothing otherwise.
-std::optional<double> number(const char* text) {
-  char* end = nullptr;
-  errno = 0;
-  const double v = std::strtod(text, &end);
-  if (end == text || *end != '\0' || errno == ERANGE) return std::nullopt;
-  return v;
-}
-
 /// solve: the wire verified by the build's own first stage, then the timing solve alone. A wire
 /// the build would refuse at a later stage (validation, a bake) still solves.
 int solve(const char* path) {
@@ -281,7 +264,6 @@ int frames(std::string_view cmd, int argc, char** argv) {
   std::optional<std::int64_t> first, last, frame;
   bool reverse = false;
   const char* out = nullptr;
-  std::vector<double> inputs;
   for (int k = 3; k < argc; ++k) {
     const std::string_view a = argv[k];
     const bool more = k + 1 < argc;
@@ -300,10 +282,6 @@ int frames(std::string_view cmd, int argc, char** argv) {
       if (!first || !last) return usage();
     } else if (a == "--reverse") {
       reverse = true;
-    } else if (a == "--input" && more) {
-      const auto v = number(argv[++k]);
-      if (!v) return usage();
-      inputs.push_back(*v);
     } else if (a == "-o" && more) {
       out = argv[++k];
     } else {
@@ -316,7 +294,7 @@ int frames(std::string_view cmd, int argc, char** argv) {
   ir::Diagnostics diagnostics;
   auto c = ir::parse_container(*bytes, ir::Verify::Full, diagnostics);
   if (!c) return report(diagnostics) | 1;
-  auto evaluator = ev::SceneEvaluator::create(*c, diagnostics, inputs);
+  auto evaluator = ev::SceneEvaluator::create(*c, diagnostics);
   if (!evaluator) return report(diagnostics) | 1;
 
   if (cmd == "snapshot") {
@@ -371,7 +349,6 @@ std::string hex_floats(const Range& values, std::size_t count) {
 /// evaluate: the evaluated scene in double precision, frame by frame, each node under its id.
 int evaluate(int argc, char** argv) {
   std::optional<std::int64_t> first, last;
-  std::vector<double> inputs;
   for (int k = 3; k < argc; ++k) {
     const std::string_view a = argv[k];
     const bool more = k + 1 < argc;
@@ -382,10 +359,6 @@ int evaluate(int argc, char** argv) {
       first = integer<std::int64_t>(range.substr(0, colon));
       last = integer<std::int64_t>(range.substr(colon + 1));
       if (!first || !last || *last < *first) return usage();
-    } else if (a == "--input" && more) {
-      const auto v = number(argv[++k]);
-      if (!v) return usage();
-      inputs.push_back(*v);
     } else {
       return usage();
     }
@@ -395,7 +368,7 @@ int evaluate(int argc, char** argv) {
   ir::Diagnostics diagnostics;
   auto c = ir::parse_container(*bytes, ir::Verify::Full, diagnostics);
   if (!c) return report(diagnostics) | 1;
-  auto evaluator = ev::SceneEvaluator::create(*c, diagnostics, inputs);
+  auto evaluator = ev::SceneEvaluator::create(*c, diagnostics);
   if (!evaluator) return report(diagnostics) | 1;
   const auto* nodes = c->package()->composition()->nodes();
   const std::int64_t a = first.value_or(0), b = last.value_or(evaluator->duration() + 1);

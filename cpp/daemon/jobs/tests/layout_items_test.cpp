@@ -399,14 +399,14 @@ TEST(LayoutItems, NestedContainerUnderATurnStretchOrMirrorIsRefused) {
 }
 
 // A base value read from the scene is measured by its binding time through the read (the
-// validator's facts carried through reads): a scale that reads a tweened tracker, or one a
-// runtime input drives, varies, takes no room (a 2 by 2 box) and builds; one that reads a
+// validator's facts carried through reads): a scale that reads a tweened tracker, or one that
+// follows time, varies, takes no room (a 2 by 2 box) and builds; one that reads a
 // tracker nothing animates is Constant, but the build cannot evaluate a read before layout, so
 // it is refused, naming the node and the property, rather than measured at 1 and drawn at
 // another size. The same holds for a path inside a group item.
 TEST(LayoutItems, SceneReadIsMeasuredByItsBindingTime) {
-  enum class Tracker { Still, Tweened, Runtime };
-  for (const Tracker how : {Tracker::Still, Tracker::Tweened, Tracker::Runtime})
+  enum class Tracker { Still, Tweened, Timed };
+  for (const Tracker how : {Tracker::Still, Tracker::Tweened, Tracker::Timed})
     for (const bool grouped : {false, true}) {
       SCOPED_TRACE(std::to_string(int(how)) + (grouped ? " in a group" : " as an item"));
       et::Package p;
@@ -415,9 +415,8 @@ TEST(LayoutItems, SceneReadIsMeasuredByItsBindingTime) {
       const std::uint32_t tracker = p.add(std::move(k), 0, "Tracker");
       const std::uint32_t iv = p.frames(10);
       p.t().root = p.seq({p.frames(5), iv});
-      if (how == Tracker::Runtime) {
-        const ev::E slider = p.slider("spread");
-        p.base(tracker, S::PropertyId::Value, et::expr({slider.id, p.b.constant(0.0).id}));
+      if (how == Tracker::Timed) {
+        p.base(tracker, S::PropertyId::Value, et::expr({p.b.time().id, p.b.constant(0.0).id}));
       } else {
         p.base(tracker, S::PropertyId::Value, et::constant({2, 0}));
         if (how == Tracker::Tweened) p.tween(tracker, S::PropertyId::Value, iv, et::from_current(), et::constant({3, 0}));

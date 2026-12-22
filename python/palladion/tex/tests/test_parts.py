@@ -9,6 +9,7 @@ import pytest
 
 from palladion.animation import FadeIn
 from palladion.core import Glyph, Group
+from palladion.expr import time
 from palladion.mobject import VGroup, VMobject, point, set_measure_provider, using_measure_provider
 from palladion.layout.containers import Flex
 from palladion.mobject.embed import InWorld
@@ -178,8 +179,7 @@ def test_a_part_reads_and_moves_where_the_author_sees_it(fake) -> None:
 
 
 def test_a_part_of_an_equation_moved_by_an_expression_reads_as_one(fake) -> None:
-    s = Scene()
-    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    x = time()
     eq = MathTex("a", "b")
     eq.shift(point([x, 0, 0]))
     before = eq[1].get_center()
@@ -601,8 +601,7 @@ def test_an_assignment_keeps_its_own_parts_and_glyphs(fake) -> None:
 
 
 def test_a_move_between_owners_sharing_one_reads_only_below_it(fake) -> None:
-    s = Scene()
-    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    x = time()
     eq, line = MathTex("a"), _tick()
     world = InWorld(eq, line)
     world.shift(point([x, 0, 0]))  # cancels between the two sides: no expression enters the line
@@ -674,8 +673,7 @@ def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
         lifted.add(path)  # a real z offset, however large the in-plane one
     assert path.node.parent is None and np.allclose(path.points, TICK)
     for turn_first in (False, True):
-        s = Scene()
-        x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+        x = time()
         flipped, path = MathTex("a"), _tick()
         world = InWorld(flipped)
         if turn_first:
@@ -685,8 +683,7 @@ def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
             world.rotate(PI, axis=RIGHT, about_point=ORIGIN)
         flipped.add(path)  # a flip keeps the plane: no stray term of x in z
         assert path.node.parent is flipped.node and not np.any(path._points[:, 2])
-    s = Scene()
-    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    x = time()
     raised, path = MathTex("a"), _tick()
     InWorld(raised).shift(point([0, 0, x]))
     with pytest.raises(ValueError, match="picture plane"):

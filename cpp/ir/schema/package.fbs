@@ -166,8 +166,8 @@ table SampledCurve { data:ResourceRef (id: 0); }
 /// A path whose control points are expressions (C3 AD6): `verbs` names a PathVerbs
 /// resource, and `points` holds two outputs (x, y) per point the verbs consume, in
 /// local units. Evaluated on the CPU per frame into the snapshot's inline path with
-/// its verbs kept; realized once when no output varies with time. Runtime inputs are
-/// allowed: nothing of it is baked.
+/// its verbs kept; realized once when no output varies with time.
+/// Nothing of it is baked.
 /// A point that is not finite in float32 is no error (a pole is a legitimate frame):
 /// each segment touching it is left out and drawing resumes at the next finite point.
 /// A closed subpath that lost a segment is drawn open: its Close stays a line back to
@@ -235,9 +235,9 @@ enum LatticePart : ubyte {
 /// finer level is drawn with the weight w = log(z L(m)) / log(r), r = ratios[m mod n]: 0 at the main level's
 /// threshold, tending to 1 at the next. w = 0 when `ratios` is empty (one level),
 /// when z L(m) < 1 (past the coarsest level) and when m is the finest existing
-/// level. This rule is the evaluator's one implementation (cpp/eval
-/// lattice_lines.h, lattice_level) and the web player's contract alike: a change to
-/// it changes what an existing package draws, so it moves the version (FD4).
+/// level. This rule has one implementation, the evaluator's (cpp/eval lattice_lines.h,
+/// lattice_level): a change to it changes what an existing package draws, so it moves
+/// the version (FD4).
 /// `ratios` is the SDK's.
 ///
 /// Which lines exist. With `follows_view`, every line of a level, without end. If
@@ -376,8 +376,8 @@ enum TrimMode : ubyte {
   /// Where t_min == t_max every s is that one parameter. The interval is ordered in s, TrimStart <= s <=
   /// TrimEnd, whichever way the range runs in t, and the visible part is the curve over the parameters from
   /// t(TrimStart) to t(TrimEnd):
-  /// - evaluated as the untrimmed curve is at that shutter step: the same time, runtime inputs and reads,
-  ///   and the same tolerance (FD11). Nothing of another step or another frame enters it;
+  /// - evaluated as the untrimmed curve is at that shutter step: the same time and reads, and
+  ///   the same tolerance (FD11). Nothing of another step or another frame enters it;
   /// - in the untrimmed curve's pieces: a break of the untrimmed curve inside the interval (a declared one,
   ///   or where the curve is not finite) is a break of the visible part, and the trim adds none;
   /// - within the tolerance of the curve: each end of the visible part lies within that tolerance of the
@@ -628,8 +628,7 @@ table Tracker {
 /// nodes, as a node's own key or as one alternate. A box read of the node is over the
 /// chosen item at the instant read; at the empty choice the node contributes nothing
 /// to a box. A Morph endpoint that is this node takes the item chosen at the
-/// endpoint's instant (the Morph's start for `source`, its end for `target`); a Choice
-/// that is a runtime input is then refused at build (RUNTIME_INPUT_IN_BAKED_SINK), and
+/// endpoint's instant (the Morph's start for `source`, its end for `target`), and
 /// an endpoint at the empty choice is an empty path at choice 0's placement, so the
 /// Morph grows from or shrinks to that point. With no alternates the node draws its own
 /// item.
@@ -729,8 +728,7 @@ table Node {
 /// reads a Spring not yet baked, say), the build is refused with the reason the
 /// evaluation without the trial origin gives. The proof is conservative, so a clear
 /// candidate may be passed over (a tighter proof later is a build change, not a format
-/// change); a pose at which none is proven clear fails the build. A runtime input
-/// reaching an obstacle or the node's placement is refused at validation.
+/// change); a pose at which none is proven clear fails the build.
 table Avoid {
   /// Layout origins in the parent's coordinates, in order of preference: at least one,
   /// each finite. The node's own authored transform composes with the chosen origin
@@ -867,7 +865,7 @@ table ProgressClip { value:ExprRef (id: 0); }
 /// apply_function carries it (a cubic's first handle with its start anchor, its second
 /// with its end anchor: pulled to 0.01 of its distance from that anchor, mapped, and
 /// pushed back by 100 from the mapped anchor). Subpaths and curve counts are kept.
-/// Captured reads are taken at the start; Time, runtime inputs and live reads are the
+/// Captured reads are taken at the start; Time and live reads are the
 /// shutter step's. After the clip the geometry holds the map at progress 1, with Time
 /// at the clip's end and its live reads taken in the left limit of that instant (C3
 /// AD7), as a Tween's end value is. `smooth_handles` then recomputes handles by Manim's
@@ -930,8 +928,7 @@ enum SampleMode : ubyte { Mix = 0, Hold = 1 }
 /// when its sample_mode is Hold (SampleMode), and for any property when t is a frame's
 /// start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
 /// as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
-/// property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
-/// baked: no runtime input may reach it.
+/// property holds it after. Absolute only; a zero-length StepClip is refused.
 ///
 /// The external form (C3 AD13 under Y; the stage plan's section 4): in a scene with an
 /// external updater every updater is external, and every external StepClip (a piece) is
@@ -942,7 +939,7 @@ enum SampleMode : ubyte { Mix = 0, Hold = 1 }
 /// before its j = 0 call and has no ending piece there. `reads` are the reads the builder
 /// declares for the piece's callouts, each in a state (ReadState), sorted and unique.
 table StepClip {
-  step:ExprRef (id: 0, baked_sink);
+  step:ExprRef (id: 0);
   order:uint (id: 1);
   source:StepSource (id: 2);
   reads:[ExternalRead] (id: 3);
@@ -979,8 +976,8 @@ table Track {
 /// into ScenePackage.blobs, role "narration") plays from the solved start of `interval`, a
 /// Leaf under Timing.root whose min, preferred and max are `duration` rounded up to the frame
 /// grid. A pin at a word is a Constraint from that leaf's start, its offset rounded to the
-/// nearest whole frame (ties to the later); words are not in the package. The muxer and the
-/// web player read it; rendering does not. Two narrations may not overlap (mixing is undefined).
+/// nearest whole frame (ties to the later); words are not in the package. The muxer
+/// reads it; rendering does not. Two narrations may not overlap (mixing is undefined).
 table NarrationClip {
   blob:uint (id: 0);
   interval:uint (id: 1);
@@ -1046,7 +1043,7 @@ table LayoutPose {
   node:uint (id: 0);
   interval:uint (id: 1);
   /// The span's rate function: an ExprGraph node of Param 0 = linear progress in
-  /// [0, 1], as Tween.rate; `none` is linear. No runtime input: travels are baked.
+  /// [0, 1], as Tween.rate; `none` is linear.
   rate:uint = 4294967295 (id: 2, baked_sink);
   sets:[LayoutSet] (id: 3);
   provenance:Provenance (id: 4, non_semantic);
@@ -1092,15 +1089,6 @@ table Composition {
   /// such a read would carry the camera. So is an AnchorBox or PointsBox read of a node
   /// that holds it, whatever its frame: the box takes in the camera's content.
   view_group:uint = 4294967295 (id: 11);
-}
-
-/// A run-time input (root I2): a slider the player sets; never baked.
-table RuntimeInputSlot {
-  name:string (id: 0);
-  default_value:double (id: 1);
-  min:double (id: 2);
-  max:double (id: 3);
-  label:string (id: 4, non_semantic);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their
@@ -1306,11 +1294,10 @@ table ScenePackage {
   /// The output frame rate: part of the package hash (root I3).
   frame_rate:Rational (id: 1);
   composition:Composition (id: 2);
-  runtime_inputs:[RuntimeInputSlot] (id: 3);
-  resources:[ResourceEntry] (id: 4);
-  blobs:[Blob] (id: 5);
-  entities:[Entity] (id: 6);
-  baked:Baked (id: 7);
-  build_info:BuildInfo (id: 8, non_semantic);
+  resources:[ResourceEntry] (id: 3);
+  blobs:[Blob] (id: 4);
+  entities:[Entity] (id: 5);
+  baked:Baked (id: 6);
+  build_info:BuildInfo (id: 7, non_semantic);
 }
 

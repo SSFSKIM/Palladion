@@ -236,7 +236,7 @@ Err unary(const Dual& A, const Err& EA, const Dual& O, double fp, double ef, dou
 double v_leaf(const double* x, const OpContext&) { return x[0]; }
 Dual d_leaf(const Dual* x, const OpContext&) { return x[0]; }
 Interval i_leaf(const Interval* x, const OpContext&) { return x[0]; }
-/// Const, Time, RuntimeInput, Param, LoopIndex: rounded once into f32.
+/// Const, Time, Param, LoopIndex: rounded once into f32.
 Err b_input(const Dual* x, const Err*, const Dual&, const OpContext&) { return Err{representation(x[0].v), {}}; }
 /// LoopState, Loop's carry, LoopResult: the state's own error.
 Err b_pass(const Dual*, const Err* e, const Dual&, const OpContext&) { return e[0]; }
@@ -1501,7 +1501,6 @@ constexpr std::array<Operand, 3> kTup{O::Tuple, O::F64, O::F64};
 constexpr std::array kTable = {
     OpRow{ExprOp::Const, "Const", 0, kNone3, O::Any, kLeaf, v_leaf, d_leaf, i_leaf, b_input, nullptr, di_pass},
     LEAF(Time, b_input),
-    LEAF(RuntimeInput, b_input),
     LEAF(Param, b_input),
     OpRow{ExprOp::Add, "Add", 2, kF1, O::F64, 0, v_add, d_add, i_add, b_addsub, nullptr, di_add},
     OpRow{ExprOp::Sub, "Sub", 2, kF1, O::F64, 0, v_sub, d_sub, i_sub, b_addsub, nullptr, di_sub},
