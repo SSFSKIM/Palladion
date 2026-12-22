@@ -74,8 +74,8 @@ chunks. Cuts every eight seconds would encode 19,081. (`hold` at
 `ee693b418`, by the keys #735 gives frames. By the keys before it, 1,186
 frames.)
 
-Nearly all are `physics`: after the move its clock rounds
-differently, 67 of its frames are new, and they lie in all its chunks.
+1,034 of the 1,370 are `physics`: after the move its clock rounds
+differently, 67 of its frames are new, and most of its chunks hold one.
 The other nine keep every frame, `impulse` and `squeeze` too, which
 round the clock to a frame number first.
 
