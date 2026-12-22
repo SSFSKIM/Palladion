@@ -484,6 +484,26 @@ def test_late_word_keeps_end_references_and_the_next_word(narrated, pld_ir):
     assert spans["next"] == (9, 12) and spans["last"] == (12, 14)
 
 
+def test_an_until_with_no_hold_before_it_is_named_as_what_makes_the_one_before_late(narrated, pld_ir):
+    """It starts where the one before ends, so the gap to its word pulls that one off its own."""
+    def film(hold):
+        s, voice = narrated()
+        first = P.FadeIn(P.Square(), run_time=.2, key="first").at(voice.cue("two"))
+        second = P.FadeIn(P.Circle(), run_time=.2, key="second").until(voice.cue("two") + .7)
+        s.play(voice, P.Sequential(first, *([P.Hold()] if hold else []), second))
+        return s
+
+    line = inspect.currentframe().f_lineno - 4
+    with pytest.warns(UserWarning, match="late") as messages:
+        r = pld_ir.build(film(False))
+    assert r.returncode == 0, r.stderr
+    said = [str(m.message) for m in messages]
+    assert len(said) == 1 and f"Put a P.Hold() before FadeIn(...) 'second'.until(...) (line {line})" in said[0], said
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert pld_ir.build(film(True)).returncode == 0
+
+
 def test_end_can_be_late_but_the_window_still_holds(narrated, pld_ir):
     s, voice = narrated()
     s.play(voice, P.Wait((.8, 1), key="stretch").until(voice.cue("one") + .5))
