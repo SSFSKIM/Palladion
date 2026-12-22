@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
 from palladion.client import Client, Roots
 from palladion.ir.diagnostics import DiagnosticError
@@ -300,3 +301,23 @@ def test_a_long_play_is_ordered_without_comparing_every_pair(monkeypatch, how):
     if how != "beside a long one":
         assert a.get_x() == pytest.approx(.01 * n)
     assert calls < 5 * n
+
+
+def test_what_an_author_passes_to_a_read_after_a_play_stays_live():
+    s, x, k, view = P.Scene(fps=10), P.ValueTracker(0), P.ValueTracker(1), P.LiveRange((0, 4), (1, 3))
+    ax = P.Axes(x_range=view, y_range=(0, 4), x_length=8, y_length=4)
+    curve = ax.plot(lambda v: k.value * v, x_range=(0, 4))
+    s.add(x, k, ax, curve)
+    s.play(view.to(1), k.animate.set_value(2))
+
+    def at(point, value):
+        """`point`, which follows `x` alone, where `x` is `value`."""
+        reads = {e.owner.node for c in point if isinstance(c, X.Expr) for e in X.leaves(c) if e.op == X.Op.Read}
+        assert reads == {x.node}
+        return [float(c) for c in X.replace_leaves(point, lambda e: value if e.op == X.Op.Read else None)]
+
+    # The axes and the curve are as the play left them.
+    np.testing.assert_allclose(at(ax.c2p(2, x.value), 1), (0, -1, 0), atol=1e-9)
+    np.testing.assert_allclose(at(ax.c2p(2, x.value + 1), 0), (0, -1, 0), atol=1e-9)
+    np.testing.assert_allclose(at(ax.i2gp(x.value + 1, curve), .5), (-2, 1, 0), atol=1e-9)
+    np.testing.assert_allclose(np.asarray(ax.i2gp(1.5, curve), dtype=float), (-2, 1, 0), atol=1e-9)
