@@ -231,6 +231,9 @@ struct Witness {
                 // A Gate answer to an attempt whose cancel is pending, whose count read then stopped its job.
                 cancelGateStops = 0,
                 stopThenCancel = 0,  // a cancel that came after its attempt's job had stopped (too late: the stop decides)
+                // An edit's arrival that passed the lead inside a turn: a placement's, a Device creation's, a creation's at
+                // the derived budget.
+                leadPassedInPlacement = 0, leadPassedInDeviceCreation = 0, leadPassedInCreation = 0,
                 // Device turns begun; positions held out after losing on the device, by how they lost; how holds
                 // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
                 // products a served winner had made anew; and, with countRevocations, a position revoked twice for one

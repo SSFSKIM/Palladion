@@ -2381,6 +2381,7 @@ void World::apply(Core& core, const Action& a) {
           if (!core.attemptDead(id)) rivals.push_back(id);
       const auto headBefore = winnerPosition(core);
       const AttemptId winnerBefore = core.winnerAttempt();
+      const bool inPlacement = core.deviceTurn(), inTurn = core.productTurn();
       const std::uint64_t taken = counters(core).editTakeovers;
       bool candidateBefore = false;  // a candidate that has not lost to the winner
       if (waitingForRetryAnswer && !holdOff(cfg.core.mutation))
@@ -2399,7 +2400,10 @@ void World::apply(Core& core, const Action& a) {
       if (judged && !badEnd.empty() && core.failure(judged) == Failure::Impossible && violation.empty())
         violation = badEnd;
       if (!tickets.empty() || !retryTurns.empty() || turnOf) retryTurn(core, e, out);
-      if (turnOf && (core.attemptDead(turnOf) || (!turnDevice && turnOf != core.winnerAttempt()))) endTurn();
+      if (inTurn && e.kind == Event::Kind::AddJob && winnerPosition(core) != headBefore)
+        ++(turnDevice ? witness_.leadPassedInDeviceCreation : witness_.leadPassedInCreation);
+      if (inPlacement && e.kind == Event::Kind::AddJob && winnerPosition(core) != headBefore) ++witness_.leadPassedInPlacement;
+      if (turnOf && (core.attemptDead(turnOf) || turnOf != core.winnerAttempt())) endTurn();
       // A creation the derived root refused keeps its room from the step the core learns of it: whatever a walk makes,
       // that budget has too little for both.
       if (!turnOf)
@@ -3333,6 +3337,11 @@ std::string World::check(const Core& core) const {
     return "cover-need: a refused bind's learned need is above the limit of the budget that refused it";
   if (const std::vector<AttemptId> d = core.staleCoverDeferrals(); !d.empty())
     return "cover-wait: attempt " + std::to_string(d.front()) + " is deferred by the cover rule past its end";
+  // S4: what a position has for being the winner ends when it is the winner no more, whatever passed the lead.
+  for (const auto& [pos, what] : core.leadHolds())
+    if (std::optional(pos) != winnerPosition(core))
+      return "lead: " + what + " stays with position " + std::to_string(std::get<2>(pos)) + " of job " +
+             std::to_string(std::get<0>(pos)) + ", which is not the winner";
   // S4: a device turn has an end. It stands only from its winner's placement ticket's Room to that retry's answer.
   if (const AttemptId turn = core.deviceTurn(); turn && turn != turnOf)
     return "device turn: attempt " + std::to_string(turn) + " holds it past its retry's answer";
@@ -4196,8 +4205,11 @@ std::string endOf(const WorldConfig& config, const Core& core) {
 
 // The coverage run's seeded walks from `root`: each step picks among the enabled actions by its seed's sequence, until
 // no action is left or (at a final state, by the sequence) it stops; every step is checked as the exploration checks.
+// `late`: more walks, in which each late job arrives at a step drawn below it. An even pick takes an arrival, always
+// enabled, within a few steps, so what one does deep in a run goes unseen.
 void walks(const WorldConfig& config, const std::vector<Action>& prefix, const Core& root, const World& rootWorld,
-           std::uint32_t count, Result& res) {
+           std::uint32_t count, Result& res, std::uint64_t late = 0) {
+  const auto arrival = [](const Action& a) { return a.kind == Action::Kind::AddJob; };
   for (std::uint32_t seed = 1; seed <= count; ++seed) {
     Core core = root;
     World world = rootWorld;
@@ -4209,8 +4221,14 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
       return z ^ (z >> 31);
     };
+    std::uint64_t at = late ? next() % late : 0;  // the next arrival's step
     for (std::uint32_t depth = 0;; ++depth) {
-      const std::vector<Action> acts = world.actions(core);
+      std::vector<Action> acts = world.actions(core);
+      if (late && std::ranges::any_of(acts, arrival) && !std::ranges::all_of(acts, arrival)) {
+        const bool now = depth >= at;
+        std::erase_if(acts, [&](const Action& a) { return arrival(a) != now; });
+        if (now) at = depth + 1 + next() % late;
+      }
       if (world.final(core)) {
         ++res.finals;
         if (std::string v = world.checkFinal(core); !v.empty()) {
@@ -4249,7 +4267,7 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       }
     }
   }
-  res.walks = count;
+  res.walks += count;
 }
 
 }  // namespace
@@ -4413,7 +4431,12 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
   }
   res.complete = closed && !coverage;  // under coverage a budget, never a closure
   if (coverage) {
-    walks(config, prefix, *rootCore, *rootWorld, config.coverageWalks ? config.coverageWalks : coverageWalks(), res);
+    const std::uint32_t count = config.coverageWalks ? config.coverageWalks : coverageWalks();
+    const std::uint64_t explored = res.states;
+    walks(config, prefix, *rootCore, *rootWorld, count, res);
+    if (res.ok && count && std::ranges::any_of(config.jobs, &JobPlan::late))
+      walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res,
+            (res.states - explored) / count + 1);  // the length of a walk
   }
   return res;
 }

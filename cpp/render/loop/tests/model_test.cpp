@@ -183,6 +183,7 @@ void coverageBudget(WorldConfig& w) {
       {"edit-reserve/standing/2", {0, 3'000}},
       {"empty-after-refusal", {360'000, 0}},
       {"joint/hold-ends/displaced", {0, 3'000}},  // kind 263, past 100 thousand transitions depth first
+      {"lead/edit-in-placement-turn", {200'000, 0}},  // kind 263
       {"lent-master-over-backlog", {300'000, 0}},
       {"pack-quarantine-retry", {300'000, 0}},
       {"parked-holder/pooled", {100'000, 0}},
@@ -1957,7 +1958,7 @@ TEST(Mutant, StagingKeptAfterCarrier) {
   expectRed(stagingReturnedAtCompletion(), Mutation::StagingKeptAfterCarrier, "progress");
 }
 TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::CoverOwnRangesOnly, "progress"); }
-// Caught on S4's (i), a safety red, within the unit bound: 392,286 states, a trace of 45 actions (its progress
+// Caught by the lead's check, a safety red, within the unit bound: 392,286 states, a trace of 45 actions (its progress
 // failure was not reached in 150M transitions). No smaller form closes: with the edit there from the start no growth is
 // displaced, and the clean world does not close in 20M transitions.
 TEST(Mutant, DisplacedGrowerWaits) {
@@ -1972,7 +1973,7 @@ TEST(Mutant, DisplacedGrowerWaits) {
   std::printf("[mutant] %-48s -> %s (states %llu, %s)\n", w.name.c_str(), r.ok ? "GREEN (not caught)" : first.c_str(),
               (unsigned long long)r.unique, trace.c_str());
   EXPECT_FALSE(r.ok) << "mutant displaced-grower-waits was not caught";
-  EXPECT_EQ(first.rfind("wait-hold (i)", 0), 0u) << "mutant displaced-grower-waits broke " << first;
+  EXPECT_EQ(first.rfind("lead: a growth waited for while holding", 0), 0u) << "mutant displaced-grower-waits broke " << first;
 }
 
 // ---- M2, point 2: credit and classes measured ------------------------------------------------------------------
@@ -2908,7 +2909,7 @@ TEST(Stall, DisplacedPlacement) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 TEST(Stall, DisplacedPlacementWaits) {
-  expectRed(displacedPlacement(), Mutation::DisplacedPlacementWaits, "wait-hold (i)");
+  expectRed(displacedPlacement(), Mutation::DisplacedPlacementWaits, "lead: a kept placement");
 }
 
 TEST(Stall, NeighbourYieldsBesideKeptRetry) {
@@ -3274,8 +3275,7 @@ TEST(DeviceRoom, HoldEnds) {
 }
 TEST(DeviceRoom, HoldOutlivesWinner) {
   for (const HoldEnd end : {HoldEnd::Displaced, HoldEnd::Cancelled, HoldEnd::ByName, HoldEnd::DeviceLost})
-    expectHeldRed(holdEnds(end), toTheHold(end), Mutation::HoldOutlivesWinner,
-                  "hold: a position is held for one that is not the current winner");
+    expectHeldRed(holdEnds(end), toTheHold(end), Mutation::HoldOutlivesWinner, "lead: its lead's record");
 }
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
@@ -3724,6 +3724,59 @@ TEST(DeviceRoom, BesideDerivedWait) {
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+}
+// What the winner has by leading goes with the lead: an edit may arrive at any step, inside the winner's turn among
+// them, for each kind of turn (a placement's, a creation's at the device, a creation's at the derived budget). A master
+// whose turn stayed with it would be judged against its own turn at its ticket's next call.
+WorldConfig editInPlacementTurn() {
+  WorldConfig w = deviceWorld(true);
+  w.name = "lead/edit-in-placement-turn";
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+WorldConfig editInDeviceCreation() {
+  WorldConfig w = productDevice(true);
+  w.name = "lead/edit-in-device-creation";
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+WorldConfig editInCreation() {
+  WorldConfig w = besideDerivedWait();
+  w.name = "lead/edit-in-creation";
+  JobPlan waits = job(2, 1);
+  waits.positions[0].reads = {kK + 1};
+  w.jobs[1] = waits;
+  return w;
+}
+// The walk to the refused creation, no edit arrived yet: the turn begins at its ticket's call.
+std::optional<std::vector<Action>> toTheRefusedCreation(const WorldConfig& w) {
+  return steer(w, [](const World&, const Core&, const std::vector<Action>& acts) {
+    return std::size_t(std::ranges::find_if(acts, [](const Action& a) { return a.kind != Action::Kind::AddJob; }) - acts.begin());
+  }, [](const World& x, const Core&) { return !x.productWaiters.empty(); });
+}
+TEST(Lead, EditInATurn) {
+  struct Case {
+    WorldConfig world;
+    std::uint64_t Witness::*passed;
+    const char* ends;
+    bool walk = false;
+  };
+  for (const Case& c : {Case{editInPlacementTurn(), &Witness::leadPassedInPlacement, "none;none;"},
+                        Case{editInDeviceCreation(), &Witness::leadPassedInDeviceCreation, "none;none;"},
+                        Case{editInCreation(), &Witness::leadPassedInCreation, "none;none;none;", true}}) {
+    const auto prefix = c.walk ? toTheRefusedCreation(c.world) : std::optional(std::vector<Action>{});
+    ASSERT_TRUE(prefix) << c.world.name;
+    const Result r = run(c.world, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{c.ends});
+    EXPECT_GT(r.witness.*c.passed, 0u) << c.world.name << ": no edit arrived inside the turn";
+  }
+}
+TEST(Lead, TurnOutlivesWinner) {
+  expectRed(editInPlacementTurn(), Mutation::DeviceTurnOutlivesWinner, "lead: the device's turn");
+  expectRed(editInDeviceCreation(), Mutation::ProductTurnOutlivesWinner, "lead: the products' turn");
+  expectRed(editInCreation(), Mutation::ProductTurnOutlivesWinner, "lead: the products' turn");
 }
 TEST(DeviceRoom, DerivedTicketNoTurn) {
   expectRed(besideDerivedWait(), Mutation::DerivedTicketNoTurn, "return: non-winner's product walk started");

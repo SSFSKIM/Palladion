@@ -109,6 +109,8 @@ const char* name(Mutation m) {
     case Mutation::WaitSkipsProducts: return "wait-skips-products";
     case Mutation::WalkBesideDerivedWait: return "walk-beside-derived-wait";
     case Mutation::WaitSkipsChild: return "wait-skips-child";
+    case Mutation::DeviceTurnOutlivesWinner: return "device-turn-outlives-winner";
+    case Mutation::ProductTurnOutlivesWinner: return "product-turn-outlives-winner";
     case Mutation::ImmediateReplay: return "immediate-replay";
     case Mutation::ReadmitTogether: return "readmit-together";
     case Mutation::ReleasedTicket: return "released-ticket";
@@ -781,8 +783,8 @@ void Core::kill(Attempt& a, Death d) {
   }
   ++returnsEpoch_;
   a.death = d;
-  if (deviceTurn_ == a.id) deviceTurn_ = 0;
-  if (productTurn_ == a.id) productTurn_ = 0;
+  if (lead_.deviceTurn == a.id && config_.mutation != Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = 0;
+  if (lead_.productTurn == a.id) lead_.productTurn = 0;
   // A new refusal preserves its original turn even if another wake arrives before Released.
   // A genuinely independent end frees the turn; Release is dispatched before the next admission.
   served(a.id);
@@ -791,9 +793,9 @@ void Core::kill(Attempt& a, Death d) {
   Position& p = st.positions[a.pos];
   if (p.current == a.id && !p.committed) p.current = 0;
   if (d == Death::Revoked && deviceWait() && config_.mutation != Mutation::ReturnOnEmission) p.returning = a.id;
-  if (config_.mutation == Mutation::HoldNamesAttempt && heldFor_ == std::pair{a.stream, a.pos}) letGo(true);
+  if (config_.mutation == Mutation::HoldNamesAttempt && lead_.of == std::pair{JobId(a.stream), a.pos}) letGo(true);
   guard(a, true);
-  if (config_.mutation != Mutation::HeldClaimKept || !heldOut_.contains({a.stream, a.pos})) abandonClaims(a);
+  if (config_.mutation != Mutation::HeldClaimKept || !lead_.heldOut.contains({a.stream, a.pos})) abandonClaims(a);
   if (a.phase == Phase::Draining) {
     for (std::uint32_t ri = 0; ri < a.rounds.size(); ++ri)
       for (std::uint32_t i = 0; i < a.rounds[ri].units.size(); ++i) {
@@ -1158,27 +1160,6 @@ void Core::coverWinner() {
   }
 }
 
-// Only the winner may wait on its own frame. A displaced growth would gate the new winner's admissions;
-// a displaced placement would leave a second waiting holder in the layer.
-void Core::unwindDisplacedWaiters() {
-  const AttemptId w = winnerAttempt();
-  std::vector<AttemptId> displaced;
-  for (const auto& [id, a] : attempts_) {
-    if (id == w || a.death != Death::None || a.rounds.empty()) continue;
-    for (const Unit& u : a.rounds.back().units)
-      if (u.wait == Unit::Wait::GrowDone ||
-          (u.kept && config_.mutation != Mutation::DisplacedPlacementWaits)) {
-        displaced.push_back(id);
-        break;
-      }
-  }
-  for (AttemptId id : displaced)
-    if (Attempt* a = attempt(id); a && a->death == Death::None) {
-      tally_.add(&CoreCounters::displacedUnwinds);
-      unwindCold(*a);
-    }
-}
-
 // ---- Events ------------------------------------------------------------------------------------------------------
 
 void Core::step(const Event& e, std::vector<Effect>& out) {
@@ -1193,7 +1174,6 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   std::uint64_t chargedBefore = 0;
   if (charged)
     if (auto it = frames_.find(charged); it != frames_.end()) chargedBefore = it->second.bytes;
-  const auto beforeHead = bindWaiting_.empty() ? std::nullopt : winnerHead();
   AttemptId releasedOwner = 0;  // a released frame's attempt, found before the handler forgets the frame
   if (e.kind == Event::Kind::Released)
     if (auto it = frames_.find(e.frame); it != frames_.end()) releasedOwner = it->second.att;
@@ -1279,7 +1259,6 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
       default: break;
     }
   }
-  if (beforeHead && !bindWaiting_.empty() && beforeHead != winnerHead()) bindWake(0);
   pump();
   collect();
   out_ = nullptr;
@@ -1334,8 +1313,9 @@ void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
   // re-take the returned products ahead of that pending walk.
   if (const Attempt* head = attempt(winnerAttempt());
       head && head != &a && head->phase == Phase::Instantiating) {
-    if (productTurn_ != head->id) productTurnDevice_ = bool(deviceWait());
-    productTurn_ = head->id;
+    passLead();
+    if (lead_.productTurn != head->id) lead_.productTurnDevice = bool(deviceWait());
+    lead_.productTurn = head->id;
   }
   if (kind == Effect::Kind::Retry) {
     cause(a, Cause::LostSource);
@@ -1373,7 +1353,7 @@ void Core::onInstantiated(const Event& e) {
   if (a->leases) --a->leases;
   const bool superseded = a->req != e.req || a->reresolve;
   if (a->req == e.req) a->req = Req{};
-  if (productTurn_ == a->id && e.answer != Answer::Wait) productTurn_ = 0;
+  if (lead_.productTurn == a->id && e.answer != Answer::Wait) lead_.productTurn = 0;
   // S3: the subset visited by a resolution changes at a takeover. A
   // previous walk may have followed a producer edge that is now a hit.
   // Its registered ticket still drains but cannot answer another walk.
@@ -1945,26 +1925,84 @@ std::vector<std::uint64_t> Core::winnerRoomNeeds() const {
 void Core::holdOut(const Attempt& a) {
   if (config_.mutation == Mutation::LoserReturnsEarly || holdOff(config_.mutation)) return;
   if (const WinnerWait w = winnerWait(); !w.device && !w.deviceRetry) return;
-  settleHolds();
-  heldFor_ = winnerHead();
-  if (heldOut_.insert({a.stream, a.pos}).second) tally_.held(pkey(a), nowNs_);
+  passLead();
+  if (lead_.heldOut.insert({a.stream, a.pos}).second) tally_.held(pkey(a), nowNs_);
 }
 
 void Core::letGo(bool all) {
-  std::erase_if(heldOut_, [&](const auto& h) {
+  std::erase_if(lead_.heldOut, [&](const auto& h) {
     if (!all && !jobs_.at(streams_[h.first].job).stopped) return false;
     tally_.letGo(keyOf(h.first, h.second), nowNs_);
     return true;
   });
-  if (heldOut_.empty()) heldFor_.reset();
 }
 
-void Core::settleHolds() {
-  if (!heldOut_.empty()) letGo(heldFor_ != winnerHead() && config_.mutation != Mutation::HoldOutlivesWinner);
+void Core::passLead() {
+  const auto head = winnerHead();
+  if (lead_.of == head) return;
+  const Lead was = lead_;
+  lead_ = {};
+  lead_.of = head;
+  if (config_.mutation == Mutation::DeviceTurnOutlivesWinner) lead_.deviceTurn = was.deviceTurn;
+  if (config_.mutation == Mutation::ProductTurnOutlivesWinner) {
+    lead_.productTurn = was.productTurn;
+    lead_.productTurnDevice = was.productTurnDevice;
+  }
+  if (config_.mutation == Mutation::HoldOutlivesWinner && !was.heldOut.empty()) {
+    lead_.of = was.of;
+    lead_.heldOut = was.heldOut;
+  } else {
+    for (const auto& [s, p] : was.heldOut) tally_.letGo(keyOf(s, p), nowNs_);
+  }
+  bindWake(0);  // a refused bind waited for room beside the winner before
+}
+
+void Core::settleLead() {
+  passLead();
+  letGo(false);
+  if (config_.mutation == Mutation::CoverAtAnswerOnly) return;
+  // Only the winner may wait on its own frame. A displaced growth would gate the new winner's admissions;
+  // a displaced placement would leave a second waiting holder in the layer.
+  const AttemptId w = winnerAttempt();
+  std::vector<AttemptId> displaced;
+  for (const auto& [id, a] : attempts_) {
+    if (id == w || a.death != Death::None || a.rounds.empty()) continue;
+    if (std::ranges::any_of(a.rounds.back().units, [&](const Unit& u) {
+          return (u.wait == Unit::Wait::GrowDone && config_.mutation != Mutation::DisplacedGrowerWaits) ||
+                 (u.kept && config_.mutation != Mutation::DisplacedPlacementWaits);
+        }))
+      displaced.push_back(id);
+  }
+  for (AttemptId id : displaced)
+    if (Attempt* a = attempt(id); a && a->death == Death::None) {
+      tally_.add(&CoreCounters::displacedUnwinds);
+      unwindCold(*a);
+    }
+}
+
+std::vector<std::pair<Core::PositionKey, std::string>> Core::leadHolds() const {
+  std::vector<std::pair<PositionKey, std::string>> out;
+  const auto of = [&](AttemptId id) {
+    const Attempt* a = attempt(id);
+    return a ? pkey(*a) : PositionKey{};
+  };
+  Lead bare;
+  bare.of = lead_.of;
+  if (lead_.of && lead_ != bare) out.emplace_back(keyOf(lead_.of->first, lead_.of->second), "its lead's record");
+  if (lead_.deviceTurn) out.emplace_back(of(lead_.deviceTurn), "the device's turn");
+  if (lead_.productTurn) out.emplace_back(of(lead_.productTurn), "the products' turn");
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || a.rounds.empty()) continue;
+    for (const Unit& u : a.rounds.back().units) {
+      if (u.kept) out.emplace_back(pkey(a), "a kept placement");
+      if (u.wait == Unit::Wait::GrowDone && heldBy(a) > 0) out.emplace_back(pkey(a), "a growth waited for while holding");
+    }
+  }
+  return out;
 }
 
 std::optional<Core::PositionKey> Core::heldFor() const {
-  return heldFor_ ? std::optional(keyOf(heldFor_->first, heldFor_->second)) : std::nullopt;
+  return lead_.of && !lead_.heldOut.empty() ? std::optional(keyOf(lead_.of->first, lead_.of->second)) : std::nullopt;
 }
 
 Core::PositionKey Core::keyOf(std::uint32_t stream, std::uint32_t pos) const {
@@ -1973,7 +2011,7 @@ Core::PositionKey Core::keyOf(std::uint32_t stream, std::uint32_t pos) const {
 
 std::vector<Core::PositionKey> Core::heldOut() const {
   std::vector<PositionKey> out;
-  for (const auto& [s, p] : heldOut_) out.push_back(keyOf(s, p));
+  for (const auto& [s, p] : lead_.heldOut) out.push_back(keyOf(s, p));
   return out;
 }
 
@@ -1996,11 +2034,12 @@ Core::WinnerWait Core::winnerWait() const {
   w.frame = winnerNextNeed(&w.at, &w.from);
   w.device = config_.mutation != Mutation::WaitSkipsDevice && deviceWait();
   w.deviceRetry = config_.mutation != Mutation::WaitSkipsDeviceRetry && id &&
-                  (deviceTurn_ == id || (productTurn_ == id && productTurnDevice_));
+                  (lead_.deviceTurn == id || (lead_.productTurn == id && lead_.productTurnDevice));
   const Attempt* a = attempt(id);
   w.products = config_.mutation != Mutation::WaitSkipsProducts &&
-               (deviceTurn_ || productTurn_ || (a && a->productWait && a->productObstacle == Obstacle::Root &&
-                                               config_.mutation != Mutation::WalkBesideDerivedWait));
+               (lead_.deviceTurn || lead_.productTurn ||
+                (a && a->productWait && a->productObstacle == Obstacle::Root &&
+                 config_.mutation != Mutation::WalkBesideDerivedWait));
   return w;
 }
 
@@ -2008,7 +2047,7 @@ bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
   const WinnerWait w = winnerWait();
   switch (t) {
     case Take::Walk:  // a loser on the device waits the winner's round out
-      return !w.products && !heldOut_.contains({a.stream, a.pos});
+      return !w.products && !lead_.heldOut.contains({a.stream, a.pos});
     case Take::Product: return !w.products || config_.mutation == Mutation::ProductTicketPassesTurn;
     case Take::Range:  // a range waits for resident room, the winner's or one ahead of it
       return std::ranges::none_of(ranges_, [](const auto& r) { return r.second.waiting; });
@@ -2459,8 +2498,9 @@ void Core::onRoom(const Event& e) {
       }
       const bool device = a->productObstacle == Obstacle::Device;
       if (winner && (device || config_.mutation != Mutation::DerivedTicketNoTurn)) {
-        productTurn_ = a->id;
-        productTurnDevice_ = device;
+        passLead();
+        lead_.productTurn = a->id;
+        lead_.productTurnDevice = device;
       }
       a->productWait = {};
       a->productObstacle = Obstacle::None;
@@ -2478,8 +2518,10 @@ void Core::onRoom(const Event& e) {
         u.wait = Unit::Wait::None;
         // Protect only the interval from the ticket's call to the answer of the queued retry. Even
         // a standing Wait ends it: candidates then run under the cover rule, not behind a device gate.
-        if (u.obstacle == Obstacle::Device && isWinner(*a) && config_.mutation != Mutation::DeviceTurnEndsAtRoom)
-          deviceTurn_ = a->id;
+        if (u.obstacle == Obstacle::Device && isWinner(*a) && config_.mutation != Mutation::DeviceTurnEndsAtRoom) {
+          passLead();
+          lead_.deviceTurn = a->id;
+        }
         u.obstacle = Obstacle::None;
         // Still revocable if displaced between the wake and the actual retry.
         tally_.add(&CoreCounters::bindWakes);
@@ -2671,8 +2713,8 @@ void Core::onRecorded(const Event& e) {
   if (a->leases) --a->leases;
   Unit& u = a->rounds[pd.round].units[pd.unit];
   u.recording = false;
-  if (deviceTurn_ == a->id && (e.refusal != Refusal::Bind || config_.mutation != Mutation::DeviceTurnUntilService))
-    deviceTurn_ = 0;
+  if (lead_.deviceTurn == a->id && (e.refusal != Refusal::Bind || config_.mutation != Mutation::DeviceTurnUntilService))
+    lead_.deviceTurn = 0;
   // A replacement product may itself have been refused. It made no recording and has no onDone.
   if (e.answer != Answer::Granted || e.refusal == Refusal::Skipped || e.refusal == Refusal::BeforeRecord) {
     if (auto f = frames_.find(u.frame); f != frames_.end() && f->second.recordings) --f->second.recordings;
@@ -4183,7 +4225,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
   }
   if (allRecorded) {
     a.phase = Phase::Recorded;
-    if (heldFor_ == std::pair{a.stream, a.pos}) letGo(true);
+    if (lead_.of == std::pair{JobId(a.stream), a.pos}) letGo(true);
     // The whole round recorded, the refused unit with it: the position's bind markers end.
     Position& p = streams_[a.stream].positions[a.pos];
     p.refused = 0;
@@ -4712,10 +4754,9 @@ void Core::editClaims() {
 void Core::pump() {
   for (int pass = 0; pass < 256; ++pass) {
     const std::size_t before = out_->size();
-    settleHolds();
+    const auto head = winnerHead();
     reserveStep();
-    if (config_.mutation != Mutation::CoverAtAnswerOnly && config_.mutation != Mutation::DisplacedGrowerWaits)
-      unwindDisplacedWaiters();
+    settleLead();
     coverWinner();
     editClaims();
     winnerClaims();
@@ -4729,7 +4770,7 @@ void Core::pump() {
       if (!a) continue;
       changed |= advance(*a, id == w);
     }
-    if (!changed && out_->size() == before) break;
+    if (!changed && out_->size() == before && head == winnerHead()) break;  // a lead passed in this pass is settled
   }
   // An admission waiting at the pool's bound with nothing in flight: no completion will call its waiter (the layer calls
   // it only once its retry gets further), so the reclaim step is asked now (gpu.h, "Release").
@@ -4848,13 +4889,7 @@ std::string Core::waitHolds() const {
       continue;
     }
     bool room = false;
-    for (const Unit& u : a.rounds.back().units) {
-      if (u.kept) return "wait-hold (i): a non-winner kept a refused placement";
-      // (i) A growth asked while its attempt holds frames: only the winner waits so (a displaced grower unwinds).
-      if (u.wait == Unit::Wait::GrowDone && heldBy(a) > 0)
-        return "wait-hold (i): attempt " + std::to_string(id) + " waits to grow while holding, and is not the winner";
-      room |= u.wait == Unit::Wait::Room;
-    }
+    for (const Unit& u : a.rounds.back().units) room |= u.wait == Unit::Wait::Room;
     // (ii) A parked admission is not (i): its ask is a separate request that holds nothing. What its attempt holds
     // meanwhile is revocable, or is a frame its own submitted work uses, which drains at that work's completion.
     if (room && heldBy(a) > 0 && !revocableAttempt(a))
@@ -4963,11 +4998,12 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   h(pendingNext_);
   h(countAsked_);
   h(flushOut_);
-  h(deviceTurn_);
-  h(productTurn_);
-  h(productTurn_ && productTurnDevice_);
-  if (heldFor_) h(std::uint64_t(heldFor_->first) << 32 ^ heldFor_->second ^ 0x401d000000000000ull);
-  for (const auto& [s, p] : heldOut_) h(std::uint64_t(s) << 32 ^ p ^ 0x401e000000000000ull);
+  h(lead_.deviceTurn);
+  h(lead_.productTurn);
+  h(lead_.productTurn && lead_.productTurnDevice);
+  // The position is the winner's (passLead), hashed for the mutants that keep it.
+  if (!lead_.heldOut.empty()) h(std::uint64_t(lead_.of->first) << 32 ^ lead_.of->second ^ 0x401d000000000000ull);
+  for (const auto& [s, p] : lead_.heldOut) h(std::uint64_t(s) << 32 ^ p ^ 0x401e000000000000ull);
   h(readmitting_);
   h(reclaimOut_);
   h(reclaimDue_);
