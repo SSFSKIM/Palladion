@@ -27,8 +27,8 @@ landing starts (the owner's rulings of 2026-12-08 and 12-21 put landings before 
 project shares the machine otherwise, 12-22). A line that is only coming holds nobody back: a job's
 limit is far above its usual length, and keeping the machine empty for it is what this replaces.
 Their CI, which yields to our line, gets a turn once it has been held off for `after_min`: the next
-waiter, holding the slot, takes the line down and waits until no CI job runs, at least TURN_LOOK_S
-(their CI looks every 60 s) and at most `max_min`. A landing that arrives ends the turn.
+waiter, holding the slot, takes the line down and waits until none of its jobs has run for a while
+(TURN_LOOK_S at first, as their CI looks every 60 s; TURN_GAP_S after a job), at most `max_min`. A landing that arrives ends the turn.
 
 `python3 machine_queue.py run ...` is the same queue for a command outside the gate, another
 project's included: it takes a ticket, keeps a quiet line only while the command runs, and exits
@@ -58,6 +58,7 @@ SHORT_MIN = 2  # an untimed job with a limit up to this is short ...
 SHORT_GAP_S = 60  # ... and goes first, unless another short one ended this recently: then it is a long one's turn
 KEEP_S = 60  # how long a landing keeps the machine between two of its jobs
 TURN_LOOK_S = 180  # a CI turn with no job seen by then is over: nothing was waiting
+TURN_GAP_S = 90  # nor is one between two of its jobs: the next follows within seconds, or a minute for a guest
 BREAK_S = 180  # a pause this long gave the other projects' CI its chance
 SETTLE_S = 90  # `run --alone`: their CI reads the line every 60 s
 TICKET = re.compile(r"([01])-(\d{15})-(\d+)-[0-9a-f]+")
@@ -353,10 +354,13 @@ class Queue:
         if self.announce_file:  # ours or a finished run's, whose next job writes it again: we hold the slot
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(os.path.expanduser(self.announce_file))
-        while (gone := self.now() - now) < ceiling:
+        over = now + TURN_LOOK_S  # when the turn ends if no job of theirs is seen before
+        while self.now() - now < ceiling:
             if any(x.startswith("0-") for x in self.waiting()):
                 return False
-            if gone >= TURN_LOOK_S and not self.jobs(self.turn["jobs"]):
+            if self.jobs(self.turn["jobs"]):
+                over = max(over, self.now() + TURN_GAP_S)
+            elif self.now() >= over:
                 break
             self.sleep(POLL_S)
         write_json(p, {"since": self.now(), "end": self.now()})
@@ -519,8 +523,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--announce", default="~/.local/state/ci-quiet.d/palladion", help=argparse.SUPPRESS)
     ap.add_argument("--ci-jobs", default="Runner.Worker|com.apple.Virtualization.VirtualMachine",
                     help=argparse.SUPPRESS)
-    ap.add_argument("--ci-after", type=float, default=60, help=argparse.SUPPRESS)
-    ap.add_argument("--ci-max", type=float, default=20, help=argparse.SUPPRESS)
+    ap.add_argument("--ci-after", type=float, default=30, help=argparse.SUPPRESS)
+    ap.add_argument("--ci-max", type=float, default=30, help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("show", help="what runs, what waits, and how long at most")
     r = sub.add_parser("run", help="wait in line, then run a command with the machine's slot")

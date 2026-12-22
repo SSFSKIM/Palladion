@@ -208,12 +208,14 @@ def turned(tmp_path, clock, jobs, landing=False):
 
 def test_the_other_ci_gets_a_turn_after_a_long_stretch(tmp_path, clock):
     free_at = []
-    q, line = turned(tmp_path, clock, lambda _: [] if free_at and clock.now() >= free_at[0] else [1])
+    q, line = turned(tmp_path, clock, lambda _: [] if free_at and (clock.now() >= free_at[0] or 200 < free_at[0]
+                                                                   - clock.now() < 210) else [1])
     t = clock.now()
     free_at.append(t + 11 * 60)
     said = []
     s = q.take(who(clock), said.append)
-    assert 11 * 60 <= clock.now() - t < 11 * 60 + 5 and not line.exists() and "a turn for the other" in said[0], said
+    # ten seconds between two of its jobs did not end the turn; the end of the last one did, a little later
+    assert 11 * 60 + mq.TURN_GAP_S - 5 <= clock.now() - t < 11 * 60 + mq.TURN_GAP_S + 5 and not line.exists() and "a turn for the other" in said[0], said
     s.close()
     t = clock.now()
     q.take(who(clock), quiet).close()  # and the count starts again

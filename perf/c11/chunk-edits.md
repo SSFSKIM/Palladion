@@ -24,8 +24,8 @@ and measures no time.
 
 ## The changes
 
-- **Same length:** the ordinary edit of each of the library's 26
-  development timelines (math, illustration, 3D and mixed; the native cut
+- **Same length:** the ordinary edit of each of the 26 development
+  timelines the library had at `ee693b418` (math, illustration, 3D and mixed; the native cut
   where there is one). They were chosen as probes, not drawn from what
   authors change.
 - **Other arguments:** the six [native revisions](native-panel.md). Four
@@ -102,7 +102,7 @@ tools/env python3 -B -m perf.c11.chunk_edits
 # Check every recorded plan against the shipped rule, from the record alone:
 tools/env cmake --build --preset release --target pld-chunk-ranges
 tools/env python3 -B -m pytest -q perf/c11/test_chunk_edits.py
-# Again from the scenes; writes a new file only:
+# Again from the scenes the library has now, which is more than these; writes a new file only:
 tools/env cmake --build --preset release --target palladion palladiond pld-ir pld-scene pld-chunk-ranges
 tools/env python3 -B -m perf.c11.chunk_edits --build "$NEW_RECORD.gz"
 ```

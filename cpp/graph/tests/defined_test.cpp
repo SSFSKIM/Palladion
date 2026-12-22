@@ -812,7 +812,8 @@ TEST(DefinedBy, APublishedProductIsFilledWhereItsProducerWritesIt) {
     }
 }
 
-// A frame-local product whose memory another list's use orders: of textures, both of the forms' are filled.
+// A frame-local product whose memory another list's use orders: of textures, both of the forms' are filled, and the mask
+// that defines them too, as every frame-local texture is.
 TEST(DefinedBy, AFrameLocalTextureIsFilledWhateverItsUsage) {
   for (const std::string form : {"d.masked", "d.masked.target"}) {
     World w;
@@ -823,13 +824,14 @@ TEST(DefinedBy, AFrameLocalTextureIsFilledWhateverItsUsage) {
     const auto m = make(w, sum_of(*w.snapshot(), {1, 2}), keep, [](InstanceContext& x) { x.lifetime_fill = 1; });
     ASSERT_TRUE(m->in.instance);
     EXPECT_EQ(fills_of(m->in.instance->units.back(), "colour"), 2u);
-    EXPECT_EQ(fills_of(m->in.instance->units.back(), "mask"), 0u);
+    EXPECT_EQ(fills_of(m->in.instance->units.back(), "mask"), 2u);
     runs_on_trace(w, *m);
   }
 }
 
 // A retry carries the product, its undefined pixels with it: the fill goes before the write the first attempt made and
-// not before the retry's read, and the retry's picture is the first fit's.
+// not before the retry's read, and the retry's picture is the first fit's. No other slot carried in is filled either, a
+// texture above all, which the fill otherwise reaches whatever it is.
 TEST(DefinedBy, ARetryCarriesTheProductUnfilled) {
   for (const std::uint32_t fill : {0u, 1u, 2u}) {
     SCOPED_TRACE("fill " + std::to_string(fill));
@@ -867,6 +869,13 @@ TEST(DefinedBy, ARetryCarriesTheProductUnfilled) {
     for (std::uint32_t s = 0; s < u.slots.size(); ++s)
       carried += u.graph.slots[s].carried && u.labels.slots[s].starts_with("d.ink");
     EXPECT_EQ(carried, 2u) << "both components";
+    std::uint32_t textures = 0;
+    for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+      if (u.graph.slots[s].carried) {
+        textures += u.graph.slots[s].kind == gpu::SlotKind::Texture;
+        EXPECT_FALSE(lifetime_fills(u).contains(s)) << u.labels.slots[s];
+      }
+    EXPECT_GT(textures, 0u);
     run.before = nullptr;
     EXPECT_FALSE(run.run(*again.instance, m->ctx, &e).empty()) << e;
     run.release();

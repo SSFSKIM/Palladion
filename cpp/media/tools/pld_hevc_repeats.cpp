@@ -21,6 +21,9 @@ using namespace palladion::media;
 namespace {
 std::atomic<uint64_t> gAllocations{0};
 }
+#if defined(__has_feature) && __has_feature(thread_sanitizer)
+// ThreadSanitizer's runtime defines these itself, and the link fails on two: no allocations are counted there.
+#else
 void* operator new(std::size_t n) {
     gAllocations.fetch_add(1, std::memory_order_relaxed);
     if (void* p = std::malloc(n ? n : 1)) return p;
@@ -28,6 +31,7 @@ void* operator new(std::size_t n) {
 }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#endif
 
 namespace {
 

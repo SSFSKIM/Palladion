@@ -665,6 +665,35 @@ ExecOptions view_build_shape(std::uint32_t bumped) {
   return opts;
 }
 
+// The fill leaves a transient texture alone: only its own pass may use it (pass_graph.h, rule 10), so the unit would be
+// refused, and that pass discards what the texture held.
+TEST(LifetimeLocal, TheLifetimeFillLeavesATransientTextureAlone) {
+  World w(false, DeviceClass::AppleTile, view_build_shape(1));
+  const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}});
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  for (const bool reuse : {false, true}) {
+    SCOPED_TRACE(reuse ? "reuse on" : "reuse off");
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.reuse_scratch = reuse;
+    ctx.lifetime_fill = 1;
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+    const std::int64_t extent = slot_of(u, ".extent");
+    ASSERT_GE(extent, 0);
+    ASSERT_TRUE(u.graph.slots[std::size_t(extent)].texture.usage & gpu::kTexTransient);
+    const std::map<std::uint32_t, std::uint32_t> fills = lifetime_fills(u);
+    EXPECT_FALSE(fills.contains(std::uint32_t(extent)));
+    const std::set<std::uint32_t> all = textures_to_fill(u);
+    EXPECT_FALSE(all.empty());
+    for (const std::uint32_t s : all) EXPECT_TRUE(fills.contains(s)) << u.labels.slots[s];
+  }
+}
+
 /// What a record hands the layer, call by call, as text: every List and PassEncoder call with its arguments (a
 /// pipeline by its address: the instance and its warmed set are the same), forwarded to the recording's own.
 struct Tap {
@@ -880,7 +909,8 @@ TEST(LifetimeLocal, ARenderPassOpenedOnTheListIsCheckedToo) {
 // The per-lifetime fill (InstanceContext::lifetime_fill), structurally on the trace device, which runs no kernel:
 // today's 3D frame at 8 steps with the view's "heads" declared. Every Scratch slot reuse made hold several lifetimes
 // gets a fill (a texture a clear) before the first use of each, that use a whole Write of the same slot; the patterns
-// differ per lifetime and per fill; off, or with reuse off, there is none; and the instance records and completes.
+// differ per lifetime and per fill; a frame-local texture gets one with reuse off too, where bytes get none; off, there
+// is none; and the instance records and completes.
 TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
   ExecOptions o;
   o.wrap = lifetime_local("standin.abuf", 5);
@@ -903,6 +933,7 @@ TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
       const Unit& u = in.instance->units.back();
       EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
       EXPECT_EQ(check_unit(u, DeviceClass::AppleTile), "");
+      const std::map<std::uint32_t, std::uint32_t> lifetimes = lifetime_fills(u);
       std::map<std::uint32_t, std::uint32_t> fills;  // per slot
       std::uint32_t textures = 0;                    // of textures
       for (std::uint32_t q = 0; q < u.passes.size(); ++q) {
@@ -922,21 +953,33 @@ TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
           ++textures;
         }
         ++fills[s];
-        // The next pass that is no fill uses the slot first in its lifetime, by a whole Write.
+        // The next pass that is no fill uses the slot first in its lifetime, by a Write: a whole one where reuse shares the
+        // slot, which it does only then; a texture of one lifetime may be written in parts, the first of them here.
         std::uint32_t n = q + 1;
         while (n < u.passes.size() && u.passes[n].kind == PassSite::Kind::LifetimeFill) ++n;
         ASSERT_LT(n, u.passes.size());
         bool written = false;
         for (std::uint32_t i = u.graph.passes[n].firstUse; i < u.graph.passes[n].firstUse + u.graph.passes[n].useCount; ++i)
-          written |= u.graph.uses[i].slot == s && u.graph.uses[i].access == gpu::Access::Write && !u.parts[i].parts &&
-                     !u.parts[i].rows;
+          written |= u.graph.uses[i].slot == s && u.graph.uses[i].access == gpu::Access::Write &&
+                     (lifetimes.at(s) == 1 ? !u.parts[i].part : !u.parts[i].parts && !u.parts[i].rows);
+        if (lifetimes.at(s) == 1)
+          for (std::uint32_t i = 0; i < f.firstUse; ++i) EXPECT_NE(u.graph.uses[i].slot, s) << u.labels.passes[q];
         EXPECT_TRUE(written) << u.labels.passes[q] << " before " << u.labels.passes[n];
       }
-      if (!fill || !reuse) {
+      if (!fill) {
         EXPECT_TRUE(fills.empty());
         continue;
       }
-      EXPECT_GT(textures, 0u) << "no texture reuse shared was filled";
+      // Every frame-local texture, whatever its lifetimes; bytes only where reuse gave a slot several.
+      const std::set<std::uint32_t> all = textures_to_fill(u);
+      EXPECT_FALSE(all.empty());
+      for (const std::uint32_t s : all) EXPECT_TRUE(fills.contains(s)) << u.labels.slots[s] << " is not filled";
+      for (const auto& [s, n] : fills) EXPECT_TRUE(all.contains(s) || (reuse && n > 1)) << u.labels.slots[s] << ": " << n;
+      if (!reuse) {
+        EXPECT_EQ(textures, all.size());
+        continue;
+      }
+      EXPECT_GT(textures, all.size()) << "no texture reuse shared was filled";
       // The heads: one slot holding all eight views' lifetimes, filled eight times with eight patterns.
       std::size_t heads = 0;
       for (const auto& [s, n] : fills)
@@ -2252,6 +2295,56 @@ TEST(Stage7, UnderTimeEachDispatchTheHandOffFollowsTheLastWritersBracket) {
   }
   EXPECT_EQ(handoffs, 1u);
   EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+// A surface's plane is bound whole, so a byte component slot_bytes_limit would cut into parts is refused by name: every
+// part would be given the same plane from its start. At the limit exactly it is one part, and is bound.
+TEST(Stage7, ASurfaceFormsByteComponentThatWouldBeCutIntoPartsIsRefusedByName) {
+  World w;
+  Component luma;
+  luma.name = "luma";
+  luma.kind = gpu::SlotKind::Bytes;
+  luma.record_bytes = 4;
+  ASSERT_TRUE(w.r.add_form({"t.linear", {luma}, "", true}));
+  NodeKind k = *w.snapshot()->kind("t.encode_surface");
+  k.id = "t.encode_linear";
+  ASSERT_TRUE(w.r.add_kind(k));
+  add(w.r, impl(k.id, k.id, "", {"t.linear", "", {}}, generic));
+  line(w.r, k.id, {k.id});
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  b.picture(f);
+  b.root(RootKind::Output, b.add(k.id, {}, {{Input::of(f)}}));
+  const Graph g = built(b.build());
+  const std::uint64_t whole = std::uint64_t(w.width) * w.height * 4;
+  const auto surface = w.td->surface({{gpu::SlotKind::Bytes, whole, {}}}, "linear");
+  ASSERT_TRUE(surface.surface) << surface.what;
+  for (const std::uint64_t limit : {whole, whole - 4, whole / 4}) {
+    SCOPED_TRACE("a limit of " + std::to_string(limit));
+    const ResolvedPreset pr = w.preset({{"slot_bytes_limit", limit}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.surfaces = {surface.surface};
+    const Instantiated in = instantiate(ctx);
+    if (limit == whole) {
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units.back();
+      std::uint32_t planes = 0;
+      for (const gpu::SlotDecl& d : u.graph.slots) planes += d.own == gpu::Ownership::EncoderSurface;
+      EXPECT_EQ(planes, 1u);
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      continue;
+    }
+    EXPECT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_EQ(in.refusal->node, node_of(p, k.id));
+    for (const std::string part : {"t.encode_linear", "'luma'", "'t.linear'", "slot_bytes_limit"})
+      EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+    EXPECT_NE(in.error.find(std::to_string(limit == whole - 4 ? 2 : 4) + " parts"), std::string::npos) << in.error;
+  }
 }
 
 TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
