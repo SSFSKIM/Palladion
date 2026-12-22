@@ -5,11 +5,11 @@
 #include <cmath>
 #include <cstring>
 #include <map>
-#include <mutex>
 #include <stdexcept>
 
 #include "denorm.h"
 #include "path_input.h"
+#include "paths.h"
 #include "palladion/curve/flatten.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/scene/compose.h"
@@ -20,7 +20,6 @@ using U = uint32_t;
 using Wide = uint64_t;
 using curve::Point;
 static_assert(G2_GRID == kGrid && (1 << G2_TILE_GRID_BITS) == kTile*kGrid);
-struct Refused { const char* why; };
 // What P6's general kernel is let have, which walks a tile's segments in
 // every pixel: about 0.7 us each on the L4, so 23 ms for the fullest tile, and
 // 0.1 s for a whole frame of such tiles. The videos' fullest tile has 319 and
@@ -39,13 +38,6 @@ void add(U& x, U v, const char* why) {
   if (x == UINT32_MAX) throw Refused{why};
 }
 
-// A frame's draws and kept paths lie all over the heap, and a host that draws
-// many frames at once has few of them in its caches: most of this file's time
-// would be waiting for one after the other.
-void soon(const void* at, size_t bytes) {
-  for (size_t i=0; i<bytes; i+=64) __builtin_prefetch(static_cast<const char*>(at)+i);
-}
-
 struct Box {
   float x0=1e30f, y0=1e30f, x1=-1e30f, y1=-1e30f;
   void point(Point p) {
@@ -55,89 +47,6 @@ struct Box {
   }
   float mag() const { return std::max({std::abs(x0),std::abs(y0),std::abs(x1),std::abs(y1)}); }
 };
-
-// One work item per drawable verb. Make each implicit close explicit,
-// including on a new Move; after Close the next current is the Move's
-// point, not necessarily the preceding point in storage.
-PathRef pack(const scene::Path32& src) {
-  check_path(src);
-  auto made = std::make_shared<PathWords>();
-  auto& w = made->words;
-  if (src.points.size() > (UINT32_MAX-G2_HEADER)/8) throw Refused{"P0 path offsets"};
-  w.resize(G2_HEADER);
-  U start=0, cur=0, at=0;
-  auto close = [&] {
-    if (cur != start) w.insert(w.end(), {2,cur,start});
-    cur = start;
-  };
-  for (auto code : src.verbs) {
-    if (code == 0) {
-      close();
-      start = cur = at++;
-    } else if (code == 4) close();
-    else {
-      w.insert(w.end(), {U(code)+1,cur,at});
-      at += code;
-      cur = at-1;
-    }
-  }
-  close();
-  w[0] = U(w.size()-G2_HEADER)/G2_VERB_WORDS;
-  w[1] = U(w.size());
-  Box b;
-  for (auto xy : src.points) {
-    Point q{flush_denormal(xy[0]),flush_denormal(xy[1])};
-    b.point(q);
-    w.push_back(bits(q.x)); w.push_back(bits(q.y));
-  }
-  w[2] = bits(b.x0); w[3] = bits(b.y0);
-  w[4] = bits(b.x1); w[5] = bits(b.y1);
-  constexpr size_t N = PathWords::kLanes;
-  made->curves.resize((w[0]+N-1)/N);
-  for (size_t i=0; i<made->curves.size()*N; ++i) {
-    auto& c = made->curves[i/N];
-    const U* v = i < w[0] ? w.data()+G2_HEADER+i*G2_VERB_WORDS : nullptr;
-    c.lines[i%N] = v && v[0] == 2 ? -1 : 0;
-    c.quads[i%N] = v && v[0] == 3 ? -1 : 0;
-    for (U j=0; j<4; ++j) {
-      const U k = v ? std::min(j,v[0]-1) : 0;
-      const U at = v ? w[1]+2*(k ? v[2]+k-1 : v[1]) : 0;
-      c.x[j][i%N] = v ? real(w[at]) : INFINITY;
-      c.y[j][i%N] = v ? real(w[at+1]) : INFINITY;
-    }
-  }
-  made->groups.resize((made->curves.size()+N-1)/N);
-  for (size_t g=0; g<made->groups.size()*N; ++g) {
-    auto& to = made->groups[g/N];
-    const size_t j = g%N;
-    Box box;
-    float reach=0, count=0, bent=0, sum=0, most=0, roots=0;
-    if (g < made->curves.size()) {
-      const auto& c = made->curves[g];
-      for (size_t i=0; i<std::min(N,size_t(w[0])-N*g); ++i) {
-        Box own;
-        for (U k=0; k<4; ++k) own.point({c.x[k][i],c.y[k][i]});
-        box.point({own.x0,own.y0}); box.point({own.x1,own.y1});
-        reach = std::max(reach,std::hypot(own.x1-own.x0,own.y1-own.y0));
-        ++count;
-        if (c.lines[i]) continue;
-        auto second = [&](U k) {
-          const float x = c.x[k][i]-2*c.x[k+1][i]+c.x[k+2][i], y = c.y[k][i]-2*c.y[k+1][i]+c.y[k+2][i];
-          return x*x+y*y;
-        };
-        const float d = std::sqrt(c.quads[i] ? second(0)*(1/16.f) : std::max(second(0),second(1))*(9/16.f));
-        ++bent; sum += d; most = std::max(most,d); roots += std::sqrt(d);
-      }
-    }
-    constexpr float up = 1+0x1p-20f;
-    to.x[j] = count ? .5f*box.x0+.5f*box.x1 : INFINITY;  // no group: in no tile
-    to.y[j] = count ? .5f*box.y0+.5f*box.y1 : INFINITY;
-    to.w[j] = count ? std::max(box.x1-to.x[j],to.x[j]-box.x0)*up : 0;
-    to.h[j] = count ? std::max(box.y1-to.y[j],to.y[j]-box.y0)*up : 0;
-    to.reach[j] = reach*up; to.count[j] = count; to.bent[j] = bent; to.sum[j] = sum; to.most[j] = most; to.roots[j] = roots;
-  }
-  return made;
-}
 
 struct Rect {
   int x,y,r,b;  // half open
@@ -547,7 +456,7 @@ struct Summary {
   }
 
   void draw(const Draw& d, const PathWords& path) {
-    const std::vector<U>& w = path.words;
+    const std::span<const U> w = path.words;
     auto m = d.map;
     Box a;
     for (U i : {2,4}) for (U j : {3,5}) a.point(m.apply({real(w[i]),real(w[j])}));
@@ -667,48 +576,6 @@ struct Summary {
 
 }  // namespace
 
-size_t PathKeyHash::operator()(const PathKey& k) const {
-  if (k.outline) return size_t(k.outline->hash());
-  size_t h;
-  std::memcpy(&h,k.hash.bytes.data(),sizeof h);
-  return h ^ size_t(k.kind);
-}
-
-void PathStore::insert(const Item& item) {
-  const size_t n = item.words->bytes();
-  if (n > half_) return;  // it would push out everything else
-  if (now_.bytes+n > half_) {
-    before_ = std::move(now_);
-    now_ = {};
-  }
-  if (now_.words.try_emplace(item.key,item.words).second) now_.bytes += n;
-}
-void PathStore::find(std::span<Item> items) {
-  std::vector<const Item*> older;
-  {
-    std::shared_lock l(m_);
-    for (Item& i : items) {
-      if (const auto at = now_.words.find(i.key); at != now_.words.end()) i.words = at->second;
-      else if (const auto was = before_.words.find(i.key); was != before_.words.end()) {
-        i.words = was->second;
-        older.push_back(&i);
-      }
-    }
-  }
-  if (older.empty()) return;
-  std::unique_lock l(m_);
-  for (const Item* i : older) insert(*i);
-}
-void PathStore::keep(std::span<const Item> made) {
-  if (made.empty()) return;
-  std::unique_lock l(m_);
-  for (const Item& i : made) insert(i);
-}
-size_t PathStore::bytes() const {
-  std::shared_lock l(m_);
-  return now_.bytes+before_.bytes;
-}
-
 void write_paths(const Upload& u, std::span<std::byte> to) {
   if (to.size() < 4*size_t(u.path_words)) throw std::length_error("coverage2d: the paths' region is too short");
   for (size_t i=0; i<u.paths.size(); ++i) {
@@ -730,8 +597,8 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
   return points;
 }
 
-Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, OutlineStore& store,
-             const CpuResources& resources, float tolerance, PathStore* kept, bool lanes) try {
+Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
+             float tolerance, PathStore* kept, bool lanes) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
       !(tolerance>0 && tolerance<=curve::kMaxDeviceTolerance) ||
       !frame.view || !(frame.view->frame_size[0]>0 && std::isfinite(frame.view->frame_size[0])))
@@ -744,11 +611,31 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   Upload u;
   const float px = float(width)/frame.view->frame_size[0];
 
-  // The shown draws and the paths they name, each path once.
+  // The shown draws and the paths they name, each path once: `named` is a
+  // table of indices by the names' hashes.
   std::vector<Draw> shown;  // `path`: an index here
-  std::vector<PathStore::Item> paths;
+  std::vector<PathName> names;
   std::vector<const scene::Path32*> sources;  // null: a resource not decoded
-  std::unordered_map<PathKey,U,PathKeyHash> named;
+  std::vector<U> bits, starts;  // all names' words, and where each begins
+  std::vector<U> named(std::bit_ceil(2*s.draws.size()+2),UINT32_MAX);
+  // The path of the name from `start` in `bits`, which goes if it is not new.
+  const auto path_of = [&](size_t start, const scene::Path32* src) {
+    const std::span<const U> words(bits.data()+start,bits.size()-start);
+    const uint64_t hash = name_hash(words);
+    const size_t mask = named.size()-1;
+    size_t i = hash&mask;
+    for (; named[i] != UINT32_MAX; i=(i+1)&mask) {
+      const U at = named[i], end = at+1 < starts.size() ? starts[at+1] : U(start);
+      if (names[at].hash != hash || !std::ranges::equal(words,std::span(bits).subspan(starts[at],end-starts[at]))) continue;
+      bits.resize(start);
+      return at;
+    }
+    named[i] = U(names.size());
+    names.push_back({hash,{}});
+    starts.push_back(U(start));
+    sources.push_back(src);
+    return named[i];
+  };
   StrokePlan plan;
   std::map<ir::Hash,scene::Path32> decoded;
   auto decode = [&](const ir::Hash& hash) {
@@ -758,9 +645,10 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   };
   U index = 0;
   shown.reserve(s.draws.size());
-  paths.reserve(s.draws.size());
+  names.reserve(s.draws.size());
   sources.reserve(s.draws.size());
-  named.reserve(s.draws.size());
+  starts.reserve(s.draws.size());
+  bits.reserve(16*s.draws.size());
   for (size_t at=0; at<s.draws.size(); ++at) {
     if (at+12 < s.draws.size()) soon(s.draws[at+12],sizeof(scene::Draw2));
     if (at+6 < s.draws.size()) __builtin_prefetch(s.draws[at+6]->geometry.path.get());
@@ -776,41 +664,52 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const scene::Path32* src = ref.path.get();
     if (ref.kind != scene::GeometryRef::Kind::Resource && !src) throw std::invalid_argument("coverage2d: missing bin path");
     LastMap map;
-    PathKey key{ref.kind,ref.hash,{}};
+    const size_t start = bits.size();
     if (d->stroke) {
       if (ref.kind == scene::GeometryRef::Kind::Resource) src = decode(ref.hash);
       if (src->verbs.empty()) { check_path(*src); continue; }
       plan_stroke(*d,s.header,*src,px,width,height,tolerance,plan);
       map = plan.to_px;
-      key.outline = plan.key;
+      append_name(plan.key,bits);
     } else {
       map = fill_map(*d,s.header,px,width,height);
       if (ref.kind == scene::GeometryRef::Kind::Resource) src = nullptr;
+      append_name(ref.kind,ref.hash,bits);
     }
-    auto [it,fresh] = named.try_emplace(std::move(key),U(paths.size()));
-    if (fresh) {
-      paths.push_back({it->first,nullptr});
-      sources.push_back(src);
-    }
+    const U path = path_of(start,src);
     for (auto* v : {&map.a,&map.b,&map.c,&map.d,&map.about.x,&map.about.y,&map.at.x,&map.at.y})
       *v = flush_denormal(*v);
     U flags = U(!d->stroke && d->fill_rule == schema::FillRule::EvenOdd) | (U(a==1)<<1);
-    shown.push_back({original,it->second,map,flags,{{color[0]*a,color[1]*a,color[2]*a,a},d->entity}});
+    shown.push_back({original,path,map,flags,{{color[0]*a,color[1]*a,color[2]*a,a},d->entity}});
   }
 
-  if (kept) kept->find(paths);
-  std::vector<PathStore::Item> made;
-  std::optional<OutlineStore::Reader> reader;
-  for (size_t i=0; i<paths.size(); ++i) {
-    auto& p = paths[i];
-    if (p.words) continue;
-    const scene::Path32& src = sources[i] ? *sources[i] : *decode(p.key.hash);
-    if (p.key.outline) {
-      if (!reader) reader = store.read();
-      p.words = pack(*reader->get(*p.key.outline,src).outline);
-    } else p.words = pack(src);
-    if (kept) made.push_back(p);
+  for (size_t i=0; i<names.size(); ++i)
+    names[i].words = std::span(bits).subspan(starts[i],(i+1 < starts.size() ? starts[i+1] : bits.size())-starts[i]);
+  std::vector<const PathEntry*> paths(names.size());
+  Chunks made;
+  if (kept) {
+    std::vector<U> older;
+    for (auto& table : kept->find(names,paths,older)) u.held.push_back(std::move(table));
+    for (U i : older) paths[i] = made.copy(*paths[i]);  // into the present table
   }
+  curve::Stroker stroker;
+  OutlineKey outline;
+  for (size_t i=0; i<paths.size(); ++i) {
+    if (paths[i]) continue;
+    if (is_stroke(names[i])) {
+      outline_key(names[i],outline);
+      paths[i] = made.pack(names[i],outline_contours(outline,*sources[i],stroker));
+    } else {
+      const scene::Path32* src = sources[i];
+      if (!src) {
+        ir::Hash hash;
+        std::memcpy(&hash,names[i].words.data()+1,sizeof hash);
+        src = decode(hash);
+      }
+      paths[i] = made.pack(names[i],*src);
+    }
+  }
+  u.held.insert(u.held.end(),made.all().begin(),made.all().end());
   if (kept) kept->keep(made);
 
   Summary summary(u,width,height,tolerance,lanes);
@@ -818,25 +717,25 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   std::vector<U> offsets(paths.size(),kNone);
   u.draws.reserve(shown.size());
   for (size_t at=0; at<shown.size(); ++at) {
-    if (at+8 < shown.size()) soon(paths[shown[at+8].path].words.get(),sizeof(PathWords));
+    if (at+8 < shown.size()) soon(paths[shown[at+8].path],sizeof(PathEntry));
     if (at+4 < shown.size()) {
-      const PathWords& next = *paths[shown[at+4].path].words;
+      const PathWords& next = paths[shown[at+4].path]->path;
       soon(next.words.data(),64);
       soon(next.groups.data(),std::min(next.groups.size(),size_t(4))*sizeof(PathWords::Groups));
     }
     Draw& d = shown[at];
-    auto& p = paths[d.path];
-    if (!p.words->words[0]) continue;  // it draws nothing
+    const PathWords& p = paths[d.path]->path;
+    if (!p.words[0]) continue;  // it draws nothing
     if (u.draws.size() >= G2_BLOCK*G2_MAX_BLOCKS) throw Refused{"P1 scan"};
     U& offset = offsets[d.path];
     if (offset == kNone) {
       offset = u.path_words;
-      add(u.path_words,sat(p.words->words.size()),"P0 path offsets");
-      u.paths.push_back({p.key,p.words,offset});
+      add(u.path_words,sat(p.words.size()),"P0 path offsets");
+      u.paths.push_back({&p,offset});
     }
     d.path = offset;
     u.draws.push_back(d);
-    summary.draw(d,*p.words);
+    summary.draw(d,p);
   }
   summary.finish();
   return u;

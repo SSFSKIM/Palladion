@@ -58,13 +58,13 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   if (mode == "reopen") {
     const auto again = scene::OpenedScene::open_file(file, diag);
     require(again != nullptr, "cannot open the package");
-    const auto lay_out = [&](const std::shared_ptr<const scene::OpenedScene>& in, int64_t frame, OutlineStore& outlines, bin::PathStore& paths) {
+    const auto lay_out = [&](const std::shared_ptr<const scene::OpenedScene>& in, int64_t frame, bin::PathStore& paths) {
       scene::Worker worker(in);
       const auto f = worker.describe(frame, 1, diag);
       require(f && !diag.has_errors(), "cannot describe a frame");
       const CpuResources resources = [&](const ir::Hash& hash) { return in->evaluator().resource(hash).value(); };
       const auto start = cpu_ns();
-      const auto u = bin::build(*f, 0, w, h, outlines, resources, .05f, &paths);
+      const auto u = bin::build(*f, 0, w, h, resources, .05f, &paths);
       std::vector<uint32_t> words(size_t(u.path_words) + 1);
       write_paths(u, std::as_writable_bytes(std::span(words)));
       return std::pair{cpu_ns() - start, words};
@@ -79,11 +79,10 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
     }
     std::vector<uint64_t> fresh, warm;
     for (int k = 0; k < 9; ++k) {
-      OutlineStore none, outlines;
       bin::PathStore empty, paths;
-      const auto a = lay_out(again, fullest, none, empty);
-      lay_out(opened, std::max<int64_t>(fullest - 10, 0), outlines, paths);
-      const auto b = lay_out(again, fullest, outlines, paths);
+      const auto a = lay_out(again, fullest, empty);
+      lay_out(opened, std::max<int64_t>(fullest - 10, 0), paths);
+      const auto b = lay_out(again, fullest, paths);
       require(a.second == b.second, "what was kept changed the input");
       fresh.push_back(a.first), warm.push_back(b.first);
     }
@@ -128,7 +127,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
           require(f && !own.has_errors(), "cannot describe a frame");
           if (mode == "front") {
             const auto start = cpu_ns();
-            const auto u = bin::build(*f, 0, w, h, *kept, resources, .05f, paths.get());
+            const auto u = bin::build(*f, 0, w, h, resources, .05f, paths.get());
             words.resize(size_t(u.path_words) + 1);
             write_paths(u, std::as_writable_bytes(std::span(words)));
             const auto took = cpu_ns() - start;
@@ -140,7 +139,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
               for (uint32_t v : std::bit_cast<std::array<uint32_t, sizeof d / 4>>(d)) bits = (bits ^ v) * 0x100000001b3u;
             sum.digest ^= bits * (2 * i + 1);
             if (i % 16) continue;
-            const auto v = bin::build(*f, 0, w, h, *other, resources, .05f, nullptr, false);
+            const auto v = bin::build(*f, 0, w, h, resources, .05f, nullptr, false);
             std::vector<uint32_t> fresh(size_t(v.path_words) + 1);
             write_paths(v, std::as_writable_bytes(std::span(fresh)));
             fresh.back() = 0;
@@ -157,7 +156,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
             uint64_t points = 0;
             const auto counted = time([&] { points = bin::drawn_points(*f, 0, resources); });
             const auto front = time([&] {
-              const auto u = bin::build(*f, 0, w, h, *kept, resources, .05f, paths.get());
+              const auto u = bin::build(*f, 0, w, h, resources, .05f, paths.get());
               words.resize(size_t(u.path_words) + 1);
               write_paths(u, std::as_writable_bytes(std::span(words)));
             });
