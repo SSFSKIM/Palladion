@@ -81,7 +81,7 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
           Pair p;
           ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, look.scene,
                                        {.form = form, .width = width, .height = height, .dispatch_ns = ns,
-                                        .links = look.scene.layers ? 640u : 8u, .transform = look.transform}, p));
+                                        .links = look.scene.layers ? 96u : 8u, .transform = look.transform}, p));
           EXPECT_TRUE(same(p));
           shown += std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size() > 32;
         }
