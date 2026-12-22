@@ -2,7 +2,7 @@
 struct ViewPush {
     uint4* store;
     uint2 extent;
-    uint x;
+    uint x;       // high bit: leave a stale index wherever there is no edge
     uint id;
     DescriptorHandle<RWTexture2D<float4>> ow;
     DescriptorHandle<RWTexture2D<float4>> s;
@@ -18,12 +18,16 @@ void csView(uint3 t : SV_DispatchThreadID) {
     uint2 p = t.xy;
     if (any(p >= v.extent)) return;
     uint i = p.y * v.extent.x + p.x;
-    bool mover = p.x >= v.x && p.x < v.x + 6 && p.y >= 9 && p.y < 19;
+    uint x = v.x & 0x7fffffffu;
+    bool mover = p.x >= x && p.x < x + 6 && p.y >= 9 && p.y < 19;
     bool edge = p.y == 1u || p.y == 9u;
     float light = mover ? 2.0 : 0.0;
     v.ow[p] = float4(0, 0, 0, 1);
     v.s[p] = float4(light, 0, 0, 0);
     v.edge[p] = edge ? i + 1u : 0u;
+    // One past the store, and indices whose address would wrap or leave the allocation.
+    static const uint stale[3] = { v.extent.x * v.extent.y + 1u, 0x7fffffffu, 0xffffffffu };
+    if (!edge && (v.x >> 31) != 0u) v.edge[p] = stale[i % 3u];
     v.depth[p] = mover ? 0.5 : 0.0;
     // Only sample zero has green light. The overlay occludes just this sample.
     for (uint j = 0; j < 4u; ++j) {
