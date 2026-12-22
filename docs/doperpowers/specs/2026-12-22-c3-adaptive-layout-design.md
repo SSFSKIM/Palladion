@@ -44,7 +44,7 @@ longer = math.place(P.MathTex(...), align=P.UL)     # replaces it later, at the 
 P.LabelColumn({dot: label, ...}, side=P.RIGHT, within=page.area("ends"))
 ```
 
-Each label stands level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. The order is the marks' order at the start, and the given order where they coincide. A change of order during the scene stops the build unless the author allows crossed leaders. The ranked charts contain a private version of this rule; both should share one.
+Each label stands level with its mark, or as near as a minimum gap allows (least squares in a fixed order), with a leader where it had to move. The positions are a closed formula of the marks, so they hold while the marks move, with no jumps. The order is the marks' order when the labels first show, and the given order where they coincide or can't be known. If marks change places later, the labels keep their order and the leaders cross. (The draft stopped the build there; that needed a second evaluation of the timeline in Python, which kept producing wrong answers.) Once one label has to move, every label gets a leader, so a column never shows some and not others. The ranked charts contain a private version of this rule; both should share one.
 
 `Axes` checks its own labels: numbers never touch each other or the axis name.
 
