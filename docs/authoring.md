@@ -293,7 +293,7 @@ Run `tools/env python3 scene.py --storyboard --strict`. It renders one still for
 
 - **`<stem>.storyboard.<page>.png`**: the stills, twelve a page, each numbered with its frame and time. Open every page. Contrast, clutter and whether the picture says what the narration says are yours to judge; nothing measures them.
 - **`<stem>.storyboard.md`**: for each still, the words spoken since the last one, the texts that came and those that went. Read it against the script: a wrong digit, a label left from the step before and a formula that arrives after its sentence show up here. Below it is every action with its source line, the word it is pinned to, or else the action whose end or start holds it. To go from something wrong on screen to the line that made it, find the frame there.
-- **`<stem>.lint.json`**, and the lines printed: text printed over text, a line through letters, text past the frame's edge, and things never seen. Lint looks at the whole film, between the stills too.
+- **`<stem>.lint.json`**, and the lines printed: text printed over text, a line through letters, text past the frame's edge, a narration's silence over a still picture, things never seen, and an element that stands somewhere else from one frame to the next with no motion between. Lint looks at the whole film, between the stills too.
 
 A finding can be what you meant. Say so where the script makes the element, with the reason, and `--strict` lets it through:
 

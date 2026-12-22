@@ -181,18 +181,23 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
   // narration's start, which is a word's, rounded to a frame as the SDK rounds it (Scene.frame_offset).
   using Edge = std::pair<std::uint32_t, bool>;  // an interval, and whether its end
   std::map<Edge, std::string> pins;             // -> the word
-  std::map<Edge, std::pair<Edge, std::int64_t>> held;  // held at an offset (Flicks) from another interval's edge
+  std::map<Edge, Edge> held;                    // -> another interval's edge, at some offset
+  std::set<std::uint32_t> timed;                // intervals whose start the script gave as a time
   std::map<std::uint32_t, Edge> authored;       // the SDK's interval of a presence -> the edge it is held to
   if (const auto* constraints = c.timing()->constraints())
     for (const S::Constraint* k : *constraints) {
       auto edge = [](const S::TimeAnchor* a) {
         return a && (a->kind() == S::TimeAnchorKind::IntervalStart || a->kind() == S::TimeAnchorKind::IntervalEnd);
       };
-      if (k->lo() != k->hi() || !edge(k->a()) || !edge(k->b())) continue;
+      if (k->lo() != k->hi() || !k->a() || !edge(k->b())) continue;
+      if (!edge(k->a())) {  // a cue of the script's own or the scene's start: no action moves it
+        if (k->b()->kind() == S::TimeAnchorKind::IntervalStart) timed.insert(k->b()->index());
+        continue;
+      }
       const bool from_end = k->a()->kind() == S::TimeAnchorKind::IntervalEnd, to_end = k->b()->kind() == S::TimeAnchorKind::IntervalEnd;
       if (k->lo() == 0 && !to_end && k->label() && k->label()->string_view() == kPresence)
         authored[k->b()->index()] = {k->a()->index(), from_end};
-      held.try_emplace({k->b()->index(), to_end}, Edge{k->a()->index(), from_end}, k->lo());
+      held.try_emplace({k->b()->index(), to_end}, Edge{k->a()->index(), from_end});
       if (from_end) continue;
       const auto n = std::find_if(speech.clips.begin(), speech.clips.end(),
                                   [&](const Speech::Clip& x) { return x.interval == k->a()->index(); });
@@ -252,16 +257,16 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
   auto follows = [&](std::uint32_t interval) -> std::string {
     const std::int64_t start = solved->Get(interval)->start();
     auto told = [&](std::int64_t from, bool end, const std::string& what) {
-      const std::int64_t frames = start - from;
       if (what.empty()) return std::string();
       const std::string edge = (end ? "the end of " : "the start of ") + what;
-      if (frames == 0) return edge;
-      return fixed(std::abs(eval::FrameGrid::seconds(grid.frame_start(start) - grid.frame_start(from)))) +
-             (frames < 0 ? " s before " : " s after ") + edge;
+      const double apart = eval::FrameGrid::seconds(grid.frame_start(start) - grid.frame_start(from));
+      if (std::abs(apart) < 0.05) return edge;
+      return fixed(std::abs(apart)) + (apart < 0 ? " s before " : " s after ") + edge;
     };
     for (std::int32_t i = std::int32_t(interval); i >= 0; i = parent[std::size_t(i)]) {
+      if (timed.contains(std::uint32_t(i))) return "a time of its own";
       if (const auto h = held.find({std::uint32_t(i), false}); h != held.end()) {
-        const auto [to, end] = h->second.first;
+        const auto [to, end] = h->second;
         return told(end ? solved->Get(to)->end() : solved->Get(to)->start(), end, at_edge(to, end));
       }
       const std::int32_t up = parent[std::size_t(i)];
@@ -371,7 +376,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   md += "\n## Actions\n\n";
   if (spoken) md += "A word in quotes is one the script pinned the action to, or one of several that begin in its frame; *during* names the word being said as it starts." +
                     std::string(speech.measured() ? "" : " The words' times are estimated, so an action pinned to one moves when the audio is made.") + "\n\n";
-  md += "*Follows* is the action whose end or start this one's start is held to: move that one, and this one moves with it.\n\n";
+  md += "*Follows* is the action whose end or start this one's start is held to: move that one, and this one moves with it. One with a time of its own stays where the script put it.\n\n";
   md += "| frame | time | lasts | action | line | changes |" + std::string(spoken ? " word |" : "") + " follows |\n|--:|--:|--:|---|---|---|---|" +
         (spoken ? "---|" : "") + "\n";
   for (const Action& a : actions(e, pkg, evaluator, speech)) {

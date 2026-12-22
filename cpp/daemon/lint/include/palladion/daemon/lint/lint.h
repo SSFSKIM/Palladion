@@ -5,10 +5,12 @@
 //   check is here only when agents looking at frames were seen to miss its defect, or no frame
 //   shows it (docs/doperpowers/plans/2026-12-05-p1-c8-lint-review.md has the record). All are
 //   warnings, since each can be meant: TEXT_OVERLAP, TEXT_STRUCK and TEXT_PAST_FRAME, contacts
-//   that last a second in all, looked for every tenth of a second; OFF_FRAME and NEVER_SHOWN,
-//   what no frame shows. What is never reported, because it is meant: a strike-out, a line behind
-//   an opaque backing, an axis with its numerals, a plane's grid, a helper with no paint; nor a
-//   contact nobody sees, out of the frame or under a later opaque fill.
+//   that last a second in all, looked for every tenth of a second; JUMPS, an element that stands
+//   somewhere else from one frame to the next, looked for at every frame; DEAD_AIR, a still picture
+//   over a silence; OFF_FRAME and NEVER_SHOWN, what no frame shows. What is never reported, because
+//   it is meant: a strike-out, a line behind an opaque backing, an axis with its numerals, a
+//   plane's grid, a helper with no paint; nor a contact nobody sees, out of the frame or under a
+//   later opaque fill.
 // - the layout dump `palladion.layout/1`: per timestamp, per node, its entity (the one a frame's
 //   entity buffer holds for it, SceneEvaluator::entity), NodeId, file:line, world bounds, declared visibility, paint order (z_index, then paint_rank, then node order)
 //   and opacity, a text's words and how it is painted, as JSON; and `layout`, every layout box the build baked (node, pose frame,

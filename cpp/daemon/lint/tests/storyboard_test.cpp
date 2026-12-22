@@ -211,6 +211,27 @@ TEST(Storyboard, AnActionNamesTheOneItsStartIsHeldTo) {
   EXPECT_TRUE(has(md, "| 0.1 s before the end of two " + at + "20 |\n")) << md;
 }
 
+TEST(Storyboard, AnActionTheScriptGaveATimeFollowsNone) {
+  for (const bool cued : {true, false}) {
+    et::Package p;
+    const std::uint32_t a = p.path(0, et::unit_square());
+    const std::uint32_t one = p.frames(30, "one"), hold = p.elastic(0), two = p.frames(30, "two"), three = p.frames(30, "three");
+    const std::uint32_t pair = p.seq({two, three});
+    p.t().root = p.seq({one, hold, pair});
+    using K = S::TimeAnchorKind;
+    const std::uint32_t cue = p.cue("scene two", 2 * palladion::eval::kFlicksPerSecond);
+    if (cued) p.constrain({K::Cue, cue}, {K::IntervalStart, pair}, 0, 0);
+    else p.constrain({K::SceneStart, 0}, {K::IntervalStart, pair}, 2 * palladion::eval::kFlicksPerSecond, 2 * palladion::eval::kFlicksPerSecond);
+    p.tween(a, P::Translation, one, constant({0, 0, 0}), constant({1, 0, 0}));
+    p.tween(a, P::Translation, two, constant({1, 0, 0}), constant({2, 0, 0}));
+    p.tween(a, P::Translation, three, constant({2, 0, 0}), constant({3, 0, 0}));
+    const std::string md = markdown(p);
+    EXPECT_TRUE(has(md, "| a time of its own |\n")) << md;
+    EXPECT_FALSE(has(md, "of one")) << md;
+    EXPECT_TRUE(has(md, "| the end of two ")) << md;
+  }
+}
+
 TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
   for (const bool measured : {true, false}) {
     et::Package p;
