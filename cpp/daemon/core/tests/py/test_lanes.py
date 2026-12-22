@@ -24,7 +24,7 @@ class Hold:
     """A job that runs until it is released, from a client of its own."""
 
     def __init__(self, rt, name: str, job: str = "test.hold", wait: bool = True, **client):
-        self.release, self.started = rt.dir / name, rt.dir / f"{name}.started"
+        self.release, self.started = rt.dir / f"{name}.release", rt.dir / f"{name}.release.started"
         self.client = rt.client(rt.roots(name), **client)
         self.queued: list[int] = []
         self.client.progress = lambda what, ahead: self.queued.append(ahead) if what == "queued" else None
@@ -210,7 +210,7 @@ def test_a_signal_ends_a_daemon_with_both_lanes_at_work(rt):
     for h in (device, processor):
         h.thread.join(WAIT)
         assert isinstance(h.out[0], DaemonDied)
-    assert not rt.socket.exists()
+    assert "a job still runs; exiting without waiting for it" in rt.log.read_text()
 
 
 def test_many_clients_with_jobs_of_every_lane(rt):

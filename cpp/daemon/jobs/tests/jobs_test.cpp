@@ -23,6 +23,10 @@
 namespace {
 
 using namespace palladion::daemon::jobs::test;
+using palladion::daemon::Bytes;
+using palladion::daemon::JobRegistry;
+using palladion::daemon::Lane;
+using palladion::daemon::jobs::register_jobs;
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   Daemon daemon;
