@@ -35,8 +35,9 @@ Open, in this order:
 
 - [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). It freezes after `graph-cost` on the mini.
 - [ ] `M3` part 2: the reuse and other-frames arms on the GPUs (#717, in the forty-fifth landing, after its run on the mini; the comparison is a library, `pld_graph_reuse_check`, that `N4` and `N5` run on their own forms); `graph-check` on `linux` follows as a row of its own ("Smaller open rows"). After `C`, and on `main` before `N5`'s first fused form over a 3D view: with #656 the frame loop decides frame by frame whether a product is read, published or kept, and until these arms exist only whole-video hashes on two scenes check that the choice changes no picture.
-- [ ] "Publishing inside the frame's unit", whose tests use part 2's comparison.
-- [ ] `D`, kept entries ("Kept entries"): designed, being read, no code. Its second user is the blurred pictures of `C2`'s paint and effects design, so it no longer waits for `N5`'s child `R`.
+- [ ] A unit may write several products: the first part of "Publishing inside the frame's unit", and what `D` builds on.
+- [ ] `D`, kept entries ("Kept entries"): its measurement, then the rest. The form is accepted; no code yet. Its second user is the blurred pictures of `C2`'s paint and effects design, so it no longer waits for `N5`'s child `R`.
+- [ ] The rest of "Publishing inside the frame's unit", whose tests use part 2's comparison.
 - [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`).
 
 Open, each waiting for what it names:
@@ -485,7 +486,7 @@ Agreed with the frame loop's plan author and `C12`'s writer; no code yet. The lo
 
 ### Kept entries (request `D`)
 
-*Proposed on 2026-12-22 and being read by the advisor, render-research, the frame loop's plan author and `C12`'s writer. No code until `C12`'s writer has read it.*
+*Accepted by `C12`'s writer on 2026-12-22, and the advisor's answers are folded in. Still to come: the frame loop's plan author on the store and its claims, and render-research on the large entry.*
 
 **What it is for.** Some results on the GPU are worth keeping from one frame to the next, but are smaller or larger than a node's product:
 - *Blurred pictures* (`C2`'s paint and effects design, sections 2 and 4): many small ones a frame, their sizes counted exactly on the CPU, each found by its content.
@@ -499,8 +500,10 @@ A product does not fit either: it is keyed whole, so one moving shadow would red
 1. An implementation states, per frame, the entries it can use: key and size, each key once. The CPU knows them all before anything is recorded.
 2. The instance asks the store for a node's entries in one call, when the walk reaches the node, and so from the picture inward. A node that makes pictures for another is asked only for those its readers still have to draw.
 3. Each entry is answered in one of three ways. *Found:* its page is trusted, and the instance holds the page from that moment. *Make and keep:* this attempt has the entry's claim and writes it into its new page. *Make for this frame:* it goes into a frame-local slot. The same passes write both, and a selector in the stream data says which.
-4. Every reader finds an entry by page number and offset in stream data. The pages a node reads are ordinary read-only slots, at most 16 a node, taken by how many of its entries they hold. An entry in a further page counts as not found, so it is made again and kept: entries that came one at a time gather in one page.
+4. Every reader finds an entry by page number and offset in stream data. The pages a node reads are ordinary read-only slots, at most 16 a node, the ones that hold the most of its entries first.
 5. A node whose entries are all found is not lowered: no pass, no slot, no CPU work.
+
+**Gathering.** Entries that arrive one at a time leave a page each. When a node's entries lie in more than 16 pages, one attempt takes the claims of every entry outside the 8 fullest pages and makes them again into one page. Remaking only the entries of the 17th page would move them to another page of their own, and every later frame would do it again. An attempt that does not get the claims reads 16 pages and draws only the rest for itself. The numbers 16 and 8 are tuning.
 
 **Binding, each with its reason:**
 - **Where an entry lies never reaches a byte, a key or a capacity.** Page, offset and the found/made answers are in stream data and bindings only. An entry holds no address and no reference to another entry. A reader's product key comes from the entries' content keys.
@@ -526,12 +529,16 @@ A product does not fit either: it is keyed whole, so one moving shadow would red
 **Who builds what:**
 - *Here:* the statement of entries on an implementation, the batch call on `Resolver`, the two slots, a port form that hands a node's entries to its readers, the walk's rule for a node that lacks nothing, the retry rule, `LocalResolver`'s version, the checks. It needs from "Publishing inside the frame's unit" only that a unit may write several products; that part is built first and serves both. None of that section's other rules bind a page, since nobody waits for one.
 - *The frame loop:* the index, the claims, the limit, eviction, the figures in the record, the model's worlds.
-- *The clients:* keys, kernels, and what the entries hold. Pictures are bytes, not textures: the paint design reads cells by whole numbers and interpolates in the shader.
+- *The clients:* keys, kernels, and what the entries hold. Pictures are bytes, not textures: the paint design reads cells by whole numbers and interpolates in the shader, loading a tile's cells once. A cell is 16 bits a channel, with one channel where the content has one colour and four elsewhere. A picture kept in blocks is several entries, each complete with its own border. The key of an outer picture contains the keys of the inner ones it draws.
 - *The layer:* nothing.
 
-**Tests.** The bytes agree, through `pld_graph_reuse_check`, with every entry found, none found, a fixed scatter of them found, every page refused, pages evicted by force, and entries placed in another order across other pages. The check-only fills cover a page's unwritten bytes. A frame that lacks nothing records no pass of the node. A page that alone is too small costs no retry, and the next frame's fits. In the model: two frames that lack the same entry both finish without waiting; a rejected frame's page is never found; a mutant that finds a page before its trust is red.
+**Tests.** The bytes agree, through `pld_graph_reuse_check`, with every entry found, none found, a fixed scatter of them found, every page refused, pages evicted by force, and entries placed in another order across other pages. The check-only fills cover a page's unwritten bytes. A frame that lacks nothing records no pass of the node. A page that alone is too small costs no retry, and the next frame's fits. Sixty entries that arrive one a frame end in a bounded number of pages, and no entry is made again on every frame. An entry whose content changes every frame leaves no page in a master job, and the record shows it. In the model: two frames that lack the same entry both finish without waiting; a rejected frame's page is never found; a mutant that finds a page before its trust is red.
 
-**To measure first,** since it could change the form: the host time of the batch call at 350 entries, and of making a page, on the L4. The paint design allows 0.2 ms of host time a frame for everything it adds.
+**To measure first,** since it could change the form, on the L4:
+- *The host time of the batch call* at 350 entries (the 90th percentile of single imported illustrations) and at 1,000 (a scene with several passes; the worst single illustration has 600). The case that matters most is a frame that finds them all, which is every frame of a pan or a push-in. The paint design allows 0.2 ms of host time a frame for everything it adds.
+- *The host time of making a page.*
+- *A cut to a new scene.* A master has up to 26 frames in flight and none waits, so all of them may make the same 350 pictures. Show the frame times across the cut.
+- *The frame that gathers:* its GPU time beside its neighbours', in a scene that builds up over 60 frames.
 
 ### Smaller open rows
 
