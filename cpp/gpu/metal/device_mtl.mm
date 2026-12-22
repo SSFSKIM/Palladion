@@ -10,7 +10,8 @@
 //    (newTextureWithDescriptor:offset:, its size and alignment from heapTextureSizeAndAlignWithDescriptor:). A
 //    transient texture is memoryless (tile memory). Every buffer, heap and texture joins one MTLResidencySet attached
 //    to the queue (a Metal 4 command buffer makes nothing resident), committed at once when it is made (an admitted
-//    frame's memory is resident before admit returns). Its removals and their commit happen only in the core's reclaim
+//    frame's memory is resident before admit returns), and so does a texture over an imported IOSurface's plane
+//    (import.h), whose memory is not the device's. Its removals and their commit happen only in the core's reclaim
 //    step (free, then reclaim), never on a frame's path; each commit is timed (residencyStats). The backend keeps
 //    nothing back: the core's pools recycle memory.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
@@ -52,9 +53,13 @@
 #include "../src/brackets.h"
 #include "../src/pools.h"
 #include "../src/watchdog.h"
+#include "palladion/gpu/import.h"
 
+#import <CoreVideo/CVPixelBuffer.h>
+#import <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <objc/runtime.h>
 #include <sys/sysctl.h>
 
 #include <algorithm>
@@ -368,6 +373,7 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
+    std::string importPlane(void* object, size_t plane, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
     void reclaim() override;
     FeedbackHold feedbackHold() const override {
@@ -637,6 +643,8 @@ private:
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
     // Under resM: adds `a` to the residency set and commits it (an allocation is resident before it is handed out).
+    // The allocation of a texture of its own in the residency set, `bytes` of it the device's memory.
+    void publishTexture(id<MTLTexture> t, const TextureDesc& d, uint64_t bytes, Allocation& out);
     void addResident(id<MTLAllocation> a) {
         [residency addAllocation:a];
         countDriver(DriverOp::Residency, DriverClass::ResidencySet);
@@ -1139,6 +1147,11 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     countDriver(DriverOp::Made, DriverClass::Texture);
     id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     if (!t) return false;
+    publishTexture(t, d, textureBytes(d), out);
+    return true;
+}
+
+void MtlBackend::publishTexture(id<MTLTexture> t, const TextureDesc& d, uint64_t bytes, Allocation& out) {
     {
         std::lock_guard<std::mutex> rl(resM);
         addResident(t);
@@ -1147,10 +1160,37 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     out.id = ++nextId;
     out.texture = reinterpret_cast<uint64_t>(x.get());
     out.buffer = toId(t);
-    out.bytes = textureBytes(d);
+    out.bytes = bytes;
     std::lock_guard<std::mutex> l(m);
     textures[out.texture] = std::move(x);
-    return true;
+}
+
+// newTextureWithDescriptor:iosurface:plane: (MTLDevice.h). Shared storage: the CPU and the encoder read what the GPU
+// wrote after completion, as with every buffer here (MTLStorageModeShared, MTLResource.h: coherent at command buffer
+// boundaries). What the call would assert on under the debug layer is asked first, so it is a refusal by name.
+std::string MtlBackend::importPlane(void* object, size_t plane, const TextureDesc& d, Allocation& out) {
+    Pool pool;
+    IOSurfaceRef io = static_cast<IOSurfaceRef>(object);
+    const uint32_t most = facts_.limits.maxTextureExtent;
+    if (!d.width || !d.height || d.width > most || d.height > most)
+        return std::to_string(d.width) + "x" + std::to_string(d.height) + " texels: this device's textures are 1 to " +
+               std::to_string(most) + " a side";
+    const size_t row = IOSurfaceGetBytesPerRowOfPlane(io, plane);
+    const NSUInteger align = [device minimumLinearTextureAlignmentForPixelFormat:toMtl(d.format)];
+    if (align && row % align)
+        return "rows of " + std::to_string(row) + " bytes, which this device takes only in multiples of " +
+               std::to_string(align);
+    countDriver(DriverOp::Made, DriverClass::Texture);
+    id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeShared)
+                                              iosurface:io
+                                                  plane:plane];
+    if (!t) return "Metal makes no texture over it";
+    // A texture does not keep its IOSurface (cpp/media's finding), whose id names the surface while it lives (the core's
+    // key), so it is made to: the reference goes with the texture, wherever that is let go.
+    static const char kMemory = 0;
+    objc_setAssociatedObject(t, &kMemory, (__bridge id)io, OBJC_ASSOCIATION_RETAIN);
+    publishTexture(t, d, 0, out);
+    return {};
 }
 
 Serial MtlBackend::free(const Allocation& a) {
@@ -1885,7 +1925,7 @@ void MtlList::open(const PassOpen& po) {
             break;
         }
         case PassKind::Fill: fill(po.dst, po.dstOffset, po.size, po.value); break;
-        case PassKind::HandOff: break;  // encoder surfaces are M5's
+        case PassKind::HandOff: break;  // completion makes the writes visible outside (import.h)
         case PassKind::Timestamp: writeTimestamp(po.pass); break;
     }
 }
@@ -2455,3 +2495,47 @@ std::unique_ptr<BackendImpl> makeMetalBackend(const DeviceOptions& opt, std::str
 }
 
 }  // namespace palladion::gpu::detail
+
+namespace palladion::gpu {
+
+// The planes read from the IOSurface itself; what this device's Metal does not take is the backend's to say (importPlane).
+ImportedSurface importSurface(Device& d, IOSurfaceRef memory, std::string label) {
+    ImportedSurface out;
+    auto never = [&](const std::string& why) {
+        out.refused = detail::neverRefusal();
+        out.what = "surface '" + label + "': " + why;
+        return out;
+    };
+    if (!(d.facts().encoderInterop & kInteropVideoToolbox)) return never("this device imports no IOSurface");
+    if (!memory) return never("no IOSurface");
+    const OSType format = IOSurfaceGetPixelFormat(memory);
+    if (format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+        format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+        std::string name;
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            const char c = char(format >> shift & 0xff);
+            name += c >= 0x20 && c < 0x7f ? c : '?';
+        }
+        return never("an IOSurface of pixel format '" + name + "' (" + std::to_string(format) +
+                     "); it takes '420v' and '420f'");
+    }
+    if (const size_t n = IOSurfaceGetPlaneCount(memory); n != 2)
+        return never("an IOSurface of " + std::to_string(n) + " planes, not two");
+    detail::Core::SurfaceImport in;
+    const Format formats[] = {Format::R8Unorm, Format::RG8Unorm};
+    for (size_t i = 0; i < 2; ++i) {
+        PlaneDesc p;
+        p.texture.format = formats[i];
+        p.texture.width = uint32_t(IOSurfaceGetWidthOfPlane(memory, i));
+        p.texture.height = uint32_t(IOSurfaceGetHeightOfPlane(memory, i));
+        p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
+        in.planes.push_back(p);
+    }
+    in.key = IOSurfaceGetID(memory), in.object = memory, in.bytes = IOSurfaceGetAllocSize(memory);
+    in.label = std::move(label);
+    detail::SurfaceAnswer a = detail::coreOf(d).importSurface(std::move(in));
+    out.surface = std::move(a.surface), out.refused = std::move(a.refused), out.what = std::move(a.what);
+    return out;
+}
+
+}  // namespace palladion::gpu
