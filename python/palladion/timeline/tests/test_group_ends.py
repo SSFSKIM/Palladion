@@ -155,6 +155,23 @@ def test_a_hold_a_pin_needs_comes_no_earlier_than_it_must(shape, monkeypatch, ne
     assert {x.key: span(x)[0] for x in starts} == {x.key: n for x, n in starts.items()}
 
 
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("cap", [.7, .8])
+@pytest.mark.parametrize("most, until, later, ends", [(1.8, 3.3, 4.4, 50), (None, 8, 10, 106)])
+def test_an_early_elastic_action_makes_nothing_later(most, until, later, ends, cap, turned, monkeypatch,
+                                                     needs_solver) -> None:
+    """Neither its own length nor the order two branches are written in: the solve asked for
+    lengths that hold nothing late may not stretch it."""
+    def shape():
+        a, step = fade("open", (.6, most)), fade("step")
+        branches = [S(fade("beat", (.2, None)).until(until), fade("next")), S(fade("cap", cap)).until(a.end + later)]
+        return S(a, S(step), L(*(branches[::-1] if turned else branches))), a, step
+
+    root, a, step = shape()
+    _, span = frames(monkeypatch, root)
+    assert (span(a), span(step)) == ((0, 6), (6, 11)) and span(root)[1] <= ends
+
+
 def test_a_scene_no_group_holds_in_has_the_table_its_tree_writes(monkeypatch, needs_solver) -> None:
     comp, _ = frames(monkeypatch, S(fade("a"), L(fade("b"), fade("c", .2)), fade("d").at(3), L(fade("e"), fade("f"))))
     assert not comp.group_ties
@@ -166,12 +183,14 @@ def test_a_scene_no_group_holds_in_has_the_table_its_tree_writes(monkeypatch, ne
 WORDS = "one two three four five six seven eight nine ten".split()
 
 
-def tree(rng: random.Random, voice=None):
-    """A random timeline. Every maker takes the frame its item starts on and gives the one it
+def tree(rng: random.Random, voice=None, turned=False):
+    """A random timeline. `turned`: the same with every
+    `Parallel`'s branches written the other way round. Every maker takes the frame its item starts on and gives the one it
     ends on, as if nothing stretched; pins stand near those, so that most timelines can be met
     and many only by holding a group."""
     count = iter(range(10_000))
     made: list = []  # (item, its start, its end), for a pin to follow
+    early: list = []  # those of them that are elastic
 
     def seconds():
         return rng.randint(1, 9)
@@ -203,7 +222,7 @@ def tree(rng: random.Random, voice=None):
         """(a point near frame `t`, no earlier; the frame it is)."""
         kind = rng.random()
         if kind < .4 and made:
-            x, *edges = rng.choice(made)
+            x, *edges = rng.choice(early if early and rng.random() < .3 else made)
             k = rng.randrange(2)
             later = max(t - edges[k], 0) + rng.choice([0, 0, rng.randint(0, 9)])
             return (x.end if k else x.start) + later / FPS, edges[k] + later
@@ -227,6 +246,8 @@ def tree(rng: random.Random, voice=None):
             until, end = point(end)
             x = x.until(until, late=0) if isinstance(until, NarrationCue) else x.until(until)
         made.append((x, t, end))
+        if getattr(x, "length", ("fixed",))[0] != "fixed":
+            early.append(made[-1])
         return x, end
 
     def sequential(t, depth):
@@ -238,9 +259,33 @@ def tree(rng: random.Random, voice=None):
 
     def parallel(t, depth):
         got = [item(t, depth) for _ in range(rng.randint(1, 3))]
-        return L(*(x for x, _ in got)), max(e for _, e in got)
+        return L(*(x for x, _ in (got[::-1] if turned else got))), max(e for _, e in got)
 
-    return sequential(0, 3)[0]
+    def closing(t, _depth):
+        """A branch that ends on a pin its elastic action reaches, beside one whose end is
+        pinned to something earlier."""
+        beat, at = leaf(t, 0)
+        if getattr(beat, "length", ("fixed",))[0] == "fixed":
+            beat = fade(f"k{next(count)}", (.2, None))
+        until, at = point(at)
+        beat = beat.until(until, late=0) if isinstance(until, NarrationCue) else beat.until(until)
+        after, end = leaf(at, 0)
+        side = S(fade(f"k{next(count)}", seconds() / FPS))
+        x, *edges = rng.choice(early or made)
+        side = side.until(x.end + (max(end - edges[1], 0) + rng.choice([0, 0, rng.randint(0, 9)])) / FPS)
+        got = [S(beat, after), side]
+        return L(*(got[::-1] if turned else got)), end
+
+    x, end = sequential(0, 3) if rng.random() < .7 else (None, 0)
+    if x is None:  # an early elastic action, a group, and what ends beside it
+        first = fade(f"k{next(count)}", (seconds() / FPS, rng.choice([None, 2])))
+        made.append((first, 0, round(first.length[1] * FPS)))
+        early.append(made[-1])
+        middle, end = sequential(made[-1][2], rng.randint(0, 1))
+        last, end = closing(end, 0)
+        x = S(first, middle, last, *([fade(f"k{next(count)}").at((end + rng.randint(0, 20)) / FPS)]
+                                     if rng.random() < .5 else []))
+    return x
 
 
 class Oracle:
@@ -327,8 +372,8 @@ def broken(root, span, before) -> list:
     for x in o.items:
         if x._at is None and at[id(x), "start"] > least.get((id(x), "start"), 0):
             out.append(f"{x!r} at {at[id(x), 'start']} could start at {least.get((id(x), 'start'), 0)}")
-        if x._at is None and span(x)[0] > before(x)[0]:
-            out.append(f"{x!r} at {span(x)[0]} started at {before(x)[0]} before")
+        if any(now > then for now, then in zip(span(x), before(x))):
+            out.append(f"{x!r} at {span(x)} was at {before(x)} in the first solve")
     # Nor is a length the reason a group is held: with the elastic ones free, no hold is shorter.
     freed = o.earliest(span, fixed)
     out += [f"{x!r} is held {o.held(x, at)} frames, not {o.held(x, freed)}" for x in o.groups
@@ -336,14 +381,29 @@ def broken(root, span, before) -> list:
     return out
 
 
+def placed(root, span, turned=False) -> list:
+    """The frames of every item, a `Parallel`'s in the order `tree` made them."""
+    out = [span(root)]
+    items = getattr(root, "items", ())
+    for x in items[::-1] if turned and isinstance(root, L) else items:
+        out += placed(x, span, turned)
+    return out
+
+
 def judged(seed: int, frames_of, voice=None):
     """What is wrong with the build of timeline `seed`, or None for one that cannot be met."""
-    root = tree(random.Random(seed), voice)
+    root, other = (tree(random.Random(seed), voice, turned) for turned in (False, True))
     try:
-        before = frames_of(root, settled=False)
+        before, after = frames_of(root, settled=False), frames_of(root)
     except SolveRefused:
+        with pytest.raises(SolveRefused):
+            frames_of(other)
         return None
-    return broken(root, frames_of(root), before)
+    wrong = broken(root, after, before)
+    if placed(root, before) == placed(other, frames_of(other, settled=False), True):
+        here, there = placed(root, after), placed(other, frames_of(other), True)
+        wrong += [f"the branches' order moves item {k} from {a} to {b}" for k, (a, b) in enumerate(zip(here, there)) if a != b]
+    return wrong
 
 
 STEP = 25
