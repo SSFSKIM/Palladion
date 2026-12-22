@@ -610,8 +610,8 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
   // S5's edit reserve: master work is admitted on a child of the frame budget whose limit the core lowers and raises.
   if (core_.config().reserveForm != ReserveForm::None)
     masterBudget_ = dev_.frameBudget().child("loop.master", core_.config().frameLimit);
-  const std::uint32_t threads = options_.poolThreads ? options_.poolThreads : defaultPoolThreads(usableCpus());
-  for (std::uint32_t i = 0; i < threads; ++i) pool_.emplace_back([this] { poolLoop(); });
+  poolSize_ = options_.poolThreads ? options_.poolThreads : defaultPoolThreads(usableCpus());
+  for (std::uint32_t i = 0; i < poolSize_; ++i) pool_.emplace_back([this] { poolLoop(); });
   reaper_ = std::thread([this] { reapLoop(); });
   // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
   // judged on the events' time).
@@ -1182,7 +1182,7 @@ void Engine::poolLoop() {
       requireNonWorker("pool queue");
       pCv_.wait(l, [&] { return poolStop_ || !poolEmpty(); });
       if (poolStop_) return;
-      if (pq_[0].empty() && !over_.empty()) {
+      if (over_.size() > (pq_[0].empty() ? 0 : poolSize_)) {
         over = std::move(over_.front());
         over_.pop_front();
       } else {
@@ -1338,6 +1338,8 @@ void Engine::reclaim() {
         ++it;
       } else {
         over.products.push_back(std::move(it->second.product));
+        over.charge += it->second.charge;
+        droppingCharge_ += it->second.charge;
         ++dropping_;
         it = products_.erase(it);
       }
@@ -1397,6 +1399,7 @@ Engine::Over Engine::takeOver() {
     std::ranges::move(o.attempts, std::back_inserter(over.attempts));
     std::ranges::move(o.products, std::back_inserter(over.products));
     std::ranges::move(o.described, std::back_inserter(over.described));
+    over.charge += o.charge;
   }
   over_.clear();
   return over;
@@ -1404,6 +1407,7 @@ Engine::Over Engine::takeOver() {
 
 void Engine::destroy(Over over) {
   const std::size_t n = over.size();
+  const std::uint64_t charge = over.charge;
   std::vector<JobId> jobs;  // one entry a thing that was a job's
   for (const auto& a : over.attempts) jobs.push_back(a->job);
   for (const auto& [job, d] : over.described) jobs.push_back(job);
@@ -1417,6 +1421,7 @@ void Engine::destroy(Over over) {
       ended |= j.ended && !j.dropping;
     }
     last = !(dropping_ -= n);
+    droppingCharge_ -= charge;
   }
   if (last) dropped_.notify_all();
   if (ended) reapDue();
@@ -1512,7 +1517,7 @@ void Engine::reapJob(JobId job) {
 
 Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
   std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
-  std::uint64_t now = 0, later = 0;
+  std::uint64_t now = 0, later = droppingCharge_;
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
     if (std::any_of(first, last, [&](const auto& w) { return w.second == at; })) continue;  // its own
