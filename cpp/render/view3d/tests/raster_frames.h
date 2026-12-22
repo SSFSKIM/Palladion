@@ -24,6 +24,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/raster_outputs.h"
+#include "palladion/render/view3d/shutter.h"
 #include "scratch.h"
 #include "store.h"
 
@@ -82,7 +83,9 @@ inline void register_overlay(Registry& r, bool tiled) {
 
 /// The production registry of an engine, with engine.out.surface's two planes or its linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
-inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true, bool tiled = false) {
+/// `shutter_fits`: register_shutter's.
+inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true, bool tiled = false,
+                                                       U shutter_fits = 64) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -92,6 +95,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster
   register_view3d(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
+  register_shutter(r, shutter_fits);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -252,6 +256,7 @@ struct Ask {
   A dispatch_ns = 0;
   bool fused = true;  // off: every link by itself
   bool ids = false;
+  bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   const char* transform = "AgX";
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
@@ -301,7 +306,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   std::string why;
   f.preset = resolve_preset(*p, *reg, d.deviceClass(), d.facts(), &why);
   ASSERT_TRUE(f.preset) << why;
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids});
+  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   f.canon = canonical(*f.built.graph);
   f.lowered = lower(f.canon.shape, *f.preset, *reg);
@@ -309,6 +314,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
   producers.view = std::make_shared<const FrameData>(desc, *p->settings, resources, store);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *p->settings, resources, producers);
   f.resolver = std::make_unique<LocalResolver>(d, d.derivedBudget());

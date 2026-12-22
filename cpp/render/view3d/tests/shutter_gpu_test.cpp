@@ -1,0 +1,102 @@
+// engine.shutter's pictures on a GPU.
+#include "palladion/gpu/testkit.h"
+#include "shutter_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+constexpr U kWidth = 640, kHeight = 360;
+
+struct Drawer {
+  gpu::Device& d;
+  std::shared_ptr<const RegistrySnapshot> reg;
+  std::shared_ptr<const Pipelines> pl;
+  const Meshes& meshes;
+  TestStore store;
+  Drawer(gpu::Device& device, const Meshes& m, U fits = 64, bool tiled = false)
+      : d(device), reg(registry(false, true, tiled, fits)), meshes(m), store(device) {
+    std::string why;
+    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    EXPECT_TRUE(pl) << why;
+  }
+  std::vector<std::uint8_t> operator()(const Shutter& s, bool two_views = false) {
+    std::vector<std::uint8_t> out;
+    Frame f;
+    [&] {
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store,
+                                                {.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views}, f));
+      ASSERT_EQ(f.ran().contains("shutter.lookup"), two_views);
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
+    }();
+    EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
+    out.resize(std::size_t(kWidth) * kHeight * 4);
+    return out;
+  }
+};
+double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+  double sum = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) sum += (double(a[i]) - b[i]) * (double(a[i]) - b[i]);
+  return std::sqrt(sum / double(a.size()));
+}
+
+TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  for (bool overlay : {false, true})
+    for (bool display : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << display);
+      Drawer& draw = display ? tiled : plain;
+      const auto two = draw({.display = display, .overlay = overlay}, true);
+      const auto held = draw({.only = 2, .display = display, .overlay = overlay});
+      // Left of the crossing cube and its reach: a third of the frame.
+      std::size_t differ = 0;
+      std::set<std::uint8_t> values;
+      for (U y = 0; y < kHeight; ++y)
+        for (U x = 0; x < kWidth / 3 * 4; ++x) {
+          const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+          differ += two[i] != held[i];
+          values.insert(two[i]);
+        }
+      EXPECT_EQ(differ, 0u);
+      EXPECT_GT(values.size(), 16u);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const Shutter& s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.overlay = true}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay);
+    const auto two = draw(s, true), eight = draw(s);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = draw(many);
+    const double ours = rms(two, exposure), steps = rms(eight, exposure);
+    std::printf("[shutter] rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
+    EXPECT_LT(ours, steps);
+    EXPECT_GT(steps, .5);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Tiles that are given more motions than there is room for take them again: another picture, perhaps, but always the same.
+TEST(ShutterGpu, WhatATileKeepsDoesNotDependOnTiming) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer full(*dev, meshes, 1);
+  const Shutter s{.way = 2, .pan = true};
+  const auto first = full(s, true);
+  for (int k = 0; k < 4; ++k) EXPECT_EQ(full(s, true), first);
+  Drawer draw(*dev, meshes);
+  EXPECT_LT(rms(draw(s, true), first), 1.);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test
