@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
@@ -37,5 +38,8 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
 // across view and composite; this implementation refuses them by name.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted);
+
+// Measurement only, with a distinct registry per arm.
+void register_view_trial(graph::Registry&, ViewStorage, std::string_view arm);
 
 }  // namespace palladion::render::view3d

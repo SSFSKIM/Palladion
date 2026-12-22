@@ -31,7 +31,7 @@ class FixedStore final : public loop::ResidentStore {
     auto e = std::make_shared<Entry>();
     e->id = r.key;
     e->layout = r.measure();
-    e->range = device_.allocate(device_.residentBudget(), e->layout.bytes, r.label);
+    e->range = device_.allocate(device_.residentBudget(), e->layout.bytes, r.label, {}, gpu::ResidentUsage::Index);
     if (e->range->state() == gpu::RangeState::Refused) return refuse(e->range->refusal());
     if (auto* dst = e->range->cpu()) {
       r.write({dst, e->layout.bytes});

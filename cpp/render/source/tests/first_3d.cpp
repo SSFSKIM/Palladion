@@ -159,7 +159,10 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   const bool restricted = arm == "regions";
-  view3d::register_view3d(registry, restricted ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored);
+  const auto storage = restricted ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored;
+  const auto* trial = std::getenv("PALLADION_VIEW_TRIAL");
+  if (trial) view3d::register_view_trial(registry, storage, trial);
+  else view3d::register_view3d(registry, storage);
   if (restricted)
     source::rate::active_tiles(registry, regions::register_composite);
   else if (mode == "default-contraction" || mode == "both")

@@ -480,6 +480,7 @@ struct Cycle {
   bool restrict_views = false;
   bool poison = false, shrink = false;
   bool region_pair = false;
+  std::string_view trial;
 };
 
 A node_capacity(const Work& w) {
@@ -863,6 +864,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else if (!cycle.trial.empty()) {
+    register_view_trial(r, storage, cycle.trial);
   } else if (cycle.plane_proxy) {
     ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
   } else if (cycle.poison) {
@@ -922,6 +925,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   std::string impl = view_implementation(d.deviceClass(), counts);
+  if (!cycle.trial.empty()) impl += "." + std::string(cycle.trial);
   if (cycle.plane_proxy) impl += ".plane";
   if (cycle.poison) impl += ".poison";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
@@ -975,6 +979,18 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   ASSERT_EQ(inst.instance->units.size(), 1u);
+  if (!cycle.trial.empty()) {
+    const auto& unit = inst.instance->units.front();
+    const auto& w = inst.instance->works.at(unit.judged.at(0).work);
+    ASSERT_TRUE(w.implementation.ends_with("." + std::string(cycle.trial))) << w.implementation;
+    const bool lean = cycle.trial == "opaque" || cycle.trial == "all";
+    const bool tails = !lean && cycle.trial != "notail";
+    const auto& passes = w.fragment->passes;
+    EXPECT_EQ(std::ranges::count(passes, "build", &PassTemplate::name), !lean);
+    EXPECT_EQ(std::ranges::count(passes, "tail args", &PassTemplate::name), tails);
+    EXPECT_EQ(std::ranges::count(passes, "tail", &PassTemplate::name), tails);
+    EXPECT_EQ(std::ranges::count(passes, "clear heads", &PassTemplate::name), !lean);
+  }
   const auto& need = inst.instance->units.front().reservation;
   if (cycle.capacity_only || cycle.compare_policy) {
     const auto pool = tk::framePool(d);
@@ -1166,6 +1182,40 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   compare_pixels(whole, swept);
   const auto mismatch = std::ranges::mismatch(whole.linear, swept.linear);
   EXPECT_EQ(mismatch.in1, whole.linear.end()) << "first differing linear word " << mismatch.in1 - whole.linear.begin();
+}
+
+TEST(ViewControlSoftware, OpaqueArms) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  const auto shot = testing::pressure(width, height, 1, 1);
+  scene::DescriptionBuilder b;
+  b.view(*shot.frame->view);
+  b.light({{0, 0, -1}, {1, 1, 1}, 2});
+  auto draw = shot.frame->scene3->draws.front();
+  draw.translucent = false;
+  draw.material.base_color[3] = 1;
+  draw.model[0][12] = 0.5f;  // exercise the partial-coverage edge store
+  b.draw3(draw);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+  TestStore cache(*d);
+  ShapeCache shapes;
+  Result reference;
+  ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, reference));
+  ASSERT_NE(reference.entity[width * (height / 2) + width / 2], 0u);
+  for (auto arm : {"light", "double", "indexed", "raster", "nocount", "noread", "notail", "opaque", "all"}) {
+    SCOPED_TRACE(arm);
+    Result got;
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, got,
+                                      Fold::Whole, Arithmetic::Pinned, true, false, {.group_limit = 48, .trial = arm}));
+    EXPECT_EQ(reference.entity, got.entity);
+    EXPECT_EQ(reference.linear, got.linear);
+    EXPECT_EQ(reference.rgba8, got.rgba8);
+    if (std::string_view(arm) == "opaque" || std::string_view(arm) == "all")
+      EXPECT_LT(got.initial_bytes, reference.initial_bytes);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
 }
 
 void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {

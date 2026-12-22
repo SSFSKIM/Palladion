@@ -53,12 +53,20 @@ import palladion.gpu.bump;
 
     geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID) {
     uint draw = gScene.draw;
+#ifdef TRIAL_INDEXED
+    uint base = vid * 6u;
+#else
     uint base = gScene.indices[vid] * 6u;
+#endif
     VSIn i;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
     emit("tier1_geometry", geom)
-    emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
+    opaque = replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;")
+    emit("view_opaque", opaque)
+    emit("view_two_sided", read("opaque"))
+    emit("view_indexed", "#define TRIAL_INDEXED\n" + opaque)
+    emit("view_indexed_two_sided", "#define TRIAL_INDEXED\n" + read("opaque"))
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
@@ -116,6 +124,8 @@ import palladion.gpu.bump;
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
+    emit("view_nocount", "#define VIEW_RESOLVE\n#define NO_COUNT\n" + shallow)
+    emit("view_noread", "#define VIEW_RESOLVE\n#define NO_COUNT\n#define NO_LIST\n" + shallow)
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):

@@ -469,6 +469,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   const auto after = counts();
   if (after.loadPauses) throw std::runtime_error("load guard interrupted measurement");
   std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs);
+  if (const auto* trial = std::getenv("PALLADION_VIEW_TRIAL"))
+    extra += std::string(",\"view_trial\":\"") + trial + "\"";
   if (facts) extra += facts->json(count, alone);
   if (gpu) gpu->finish(), extra += gpu->json();
   if (nodes) extra += nodes->json(count);

@@ -1,10 +1,142 @@
 """CPU-only checks for pairing and the measurement gates. No renderer launch."""
+from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+import io
+import json
+import os
+from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 
 import rate
+
+
+class ViewTrialTest(unittest.TestCase):
+    def test_normal_runs_cannot_inherit_a_trial(self):
+        with patch.dict(os.environ, PALLADION_VIEW_TRIAL="indexed"):
+            self.assertNotIn("PALLADION_VIEW_TRIAL", rate.environment(False, Path("out")))
+
+    def run_trial(self, change=None, height=1080, steps=1, parts=False, legacy=False):
+        target = (str(height*16//9), str(height), str(steps))
+        self.calls = Counter()
+
+        def render(cmd, *, env, **kwargs):
+            binary, _, path, first, count, width, height, steps, mode, *settings = cmd
+            if binary.name == "pld-source-legacy":
+                self.assertFalse(settings)
+                self.assertNotIn("PALLADION_VIEW_TRIAL", env)
+                trial = kind = "legacy"
+            else:
+                kind, pool, slots, queue = settings
+                trial = env["PALLADION_VIEW_TRIAL"]
+                self.assertEqual((binary.name, first, count, width, height, steps, pool, slots, queue),
+                             ("pld-first-3d", "102", "96", *target, "16", "4", "4"))
+            self.calls[trial, kind, mode] += 1
+            # Only deliveries 33 through 80 are at 10 ms cadence. The first 32 and last 16 are slower.
+            times = [20 * (i + 1) for i in range(32)] + [660 + 10*i for i in range(48)] + [1150 + 20*i for i in range(16)]
+            row = dict(mode="profile" if mode == "passes" else mode, arm=kind, view_trial=trial,
+                       package="p", adapter="gpu", slots=4, workers=16, queue_ms=4, count=96, width=int(width), height=int(height),
+                       recycled_views=[int(steps)]*2 if kind == "regions" else [0, 0], recycling_declined="",
+                       hash="pixels" if mode == "verify" else "", kept=16, tail="tail", sampled="words",
+                       delivered_ns=[t * 1_000_000 for t in times], began_ns=1, elapsed_ns=1_500_000_000,
+                       cpu_ns=1_000_000_000, gpu_ns=900_000_000 if mode in ("profile", "passes") else 0,
+                       copy_thread=0, copy_cpu_ns=0, copied_frames=16, threads=[], retries=0,
+                       driver_allocations=0, driver_frees=0, driver_bytes=0)
+            if mode == "passes":
+                row["node_ns"] = {"view#1": [2_000_000] * 96}
+            if change:
+                change(mode, trial, row)
+            path.write_text(json.dumps(row))
+
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            argv = ["rate.py", str(out), "--view-trial", "--regions", "--settings", "16x4",
+                    "--sizes", str(height), "--steps", str(steps), "--blocks", "1"]
+            if parts:
+                argv.append("--view-parts")
+            if legacy:
+                argv.append("--with-legacy")
+            with (patch.object(sys, "argv", argv), patch.object(rate, "build_package", return_value="package"),
+                  patch.object(rate.subprocess, "run", render), patch.object(rate, "DeviceMemory") as memory,
+                  patch.object(rate, "Clocks") as clocks, redirect_stdout(io.StringIO())):
+                memory.return_value.__enter__.return_value.bytes.return_value = None
+                mhz = dict(low=1000, median=1100, most=1200)
+                clocks.return_value.__enter__.return_value.over.return_value = dict(
+                    samples=3, core_mhz=mhz, memory_mhz=mhz, watts=50, slowdown_reasons={}, states={"P0": 3})
+                rate.main()
+            return json.loads((out / "summary.json").read_text())["cases"][f"{height}p-{steps}step"]
+
+    def test_balanced_regions_rates_and_separate_plain_node_timings(self):
+        data = self.run_trial()
+        trials = {"stock", "opaque", "light", "double", "indexed", "all"}
+        self.assertEqual(self.calls, {(arm, kind, mode): n for arm in trials for kind, mode, n in (
+            ("regions", "verify", 1), ("regions", "rate", 6), ("regions", "profile", 1),
+            ("plain", "verify", 1), ("plain", "passes", 1))})
+        self.assertEqual([set(block) for block in data["blocks"]], [trials] * 6)
+        self.assertEqual(set(data["paired"]), {f"{a}/stock {k}" for a in trials - {"stock"} for k in ("fps", "steady_fps")})
+        self.assertEqual({line["arm"]: (line["first ms"], line["steady fps"]) for line in data["overview"]},
+                         dict.fromkeys(trials, (20, 100)))
+        for arm in trials:
+            row = data["blocks"][0][arm]
+            self.assertEqual((row["fps"], row["first_ms"], row["steady_fps"]), (64, 20, 100))
+            self.assertEqual(data["profiles"][arm]["gpu_ms_per_frame"], 9.375)
+            self.assertEqual(data["nodes"][arm], {"view": 2})
+            self.assertEqual(data["node_clocks"][arm]["samples"], 3)
+
+    def test_a_different_full_hash_aborts_before_timing_even_when_tail_and_samples_match(self):
+        def change(mode, trial, row):
+            if mode == "verify" and trial == "indexed":
+                row["hash"] = "changed"
+        with self.assertRaisesRegex(ValueError, "indexed"):
+            self.run_trial(change)
+        self.assertEqual({mode for _, _, mode in self.calls}, {"verify"})
+
+    def test_reject_an_unconfirmed_variant_and_wrong_pixels_in_the_node_run(self):
+        for mode, key, bad in (("verify", "hash", ""), ("verify", "view_trial", None), ("rate", "view_trial", "stock"),
+                               ("profile", "view_trial", "stock"), ("passes", "view_trial", "stock"),
+                               ("passes", "sampled", "wrong")):
+            def change(asked, trial, row):
+                if asked == mode and trial == "light":
+                    row[key] = bad
+            with self.subTest(mode=mode, key=key), self.assertRaisesRegex(ValueError, key):
+                self.run_trial(change)
+
+    def test_4k_eight_steps_keeps_recycling_and_skips_stored_views(self):
+        data = self.run_trial(height=2160, steps=8)
+        self.assertFalse(data["nodes"])
+        self.assertFalse(any(kind == "plain" for _, kind, _ in self.calls))
+        def lose_recycling(mode, arm, row):
+            if mode == "verify" and arm == "opaque":
+                row["recycled_views"] = [0, 0]
+        with self.assertRaisesRegex(ValueError, "recycled"):
+            self.run_trial(lose_recycling, 2160, 8)
+
+    def test_legacy_in_same_sitting_but_not_a_loop_variant(self):
+        data = self.run_trial(legacy=True)
+        self.assertEqual(self.calls["legacy", "legacy", "rate"], 8)
+        self.assertEqual(self.calls["raster", "regions", "rate"], 8)
+        self.assertIn("legacy", data["nodes"])
+        self.assertIn("raster", data["nodes"])
+        self.assertIn("legacy/stock steady_fps", data["paired"])
+
+    def test_separate_list_costs(self):
+        data = self.run_trial(parts=True)
+        self.assertEqual(set(data["nodes"]), {"stock", "nocount", "noread", "notail", "opaque", "all"})
+
+    def test_require_one_setting_and_one_step_count_before_starting(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            for flags in ("--steps 1", "--steps 1 --settings 16x4 8x4", "--steps 1 8 --settings 16x4",
+                          "--settings 16x4", "--long --steps 1 --settings 16x4"):
+                argv = ["rate.py", str(out), "--view-trial", "--regions", *flags.split()]
+                with (self.subTest(flags=flags), patch.object(sys, "argv", argv), redirect_stderr(io.StringIO()),
+                      self.assertRaises(SystemExit)):
+                    rate.main()
+                self.assertFalse(out.exists())
 
 
 class RateTest(unittest.TestCase):

@@ -4,7 +4,7 @@ set(_old "${CMAKE_CURRENT_SOURCE_DIR}/../tier1")
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/kernels")
 set(_modules "")
 set(_sources "")
-foreach(name opaque build card_build build_metal card_build_metal resolve
+foreach(name two_sided indexed indexed_two_sided nocount noread opaque build card_build build_metal card_build_metal resolve
              count_build count_card_build count_build_metal count_card_build_metal shallow
              requested_build requested_card_build requested_build_metal requested_card_build_metal
              tail_32 tail_128 tail_512 tail_4096)

@@ -28,7 +28,7 @@ class TestStore final : public loop::ResidentStore {
     e->id = req.key;
     e->serial = ++generation_;
     e->layout = req.measure();
-    e->range = device_.allocate(device_.residentBudget(), e->layout.bytes, req.label);
+    e->range = device_.allocate(device_.residentBudget(), e->layout.bytes, req.label, {}, gpu::ResidentUsage::Index);
     if (e->range->state() == gpu::RangeState::Refused) return {{}, req.label + ": " + e->range->refusal()};
     if (auto* dst = e->range->cpu()) {
       req.write({dst, e->layout.bytes});

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 FIRST, COUNT = 102, 96
 SIZES = {1080: (1920, 1080), 2160: (3840, 2160)}
 LONG_COUNT, LONG_ENDS, LONG_LIMIT = 3000, 500, 1.25
+VIEW_TRIALS = ("stock", "opaque", "light", "double", "indexed", "all")
 
 
 def orders(arms, blocks=6):
@@ -69,7 +70,7 @@ def check_recycling(refs, views):
     """The regions arm is only that arm if every frame reuses one view's storage for all of them.
     With one view there is nothing to reuse."""
     for arm, row in refs.items():
-        if not arm.startswith("regions") or views == 1 or row["recycled_views"] == [views, views]:
+        if not (arm.startswith("regions") or row.get("arm") == "regions") or views == 1 or row["recycled_views"] == [views, views]:
             continue
         raise ValueError(f"{arm} recycled {row['recycled_views']} of {views} views a frame (fewest, most): "
                          f"{row['recycling_declined'] or 'no view is made in the unit that holds the output'}")
@@ -120,16 +121,17 @@ def match(reference, sample):
             raise ValueError(f"{reference['arm']} changed {key}: {reference[key]} -> {sample[key]}")
 
 
-def metrics(row):
+def metrics(row, *, view_trial=False):
     n = row["count"]
     t = row["delivered_ns"]
     wall = row["elapsed_ns"]
     if (len(t) != n or n < 60 or not 0 < t[0] < t[-1] <= wall or
             any(x >= y for x, y in zip(t, t[1:])) or row["cpu_ns"] <= 0):
         raise ValueError("missing or unordered delivery times")
-    trim = 8
-    steady = t[-trim-1] - t[trim]
-    result = dict(fps=1e9*n/wall, first_ms=t[0]/1e6, steady_fps=1e9*(n-2*trim-1)/steady,
+    # For the view trial exclude the first third and the final sixth (the 16 copied frames).
+    start, stop = (n//3, n-n//6) if view_trial else (8, n-8)
+    steady = t[stop-1] - t[start]
+    result = dict(fps=1e9*n/wall, first_ms=t[0]/1e6, steady_fps=1e9*(stop-start-1)/steady,
                   cpu_ms_per_frame=row["cpu_ns"]/n/1e6)
     gpu = row["gpu_ns"]
     if row["mode"] == "profile":
@@ -146,6 +148,7 @@ def environment(verify, out, copy=True):
     env = {k: v for k, v in os.environ.items()
            if (not k.startswith(("VK_", "MTL_", "PALLADION_GPU_")) or
                k in {"VK_ADD_LAYER_PATH", "VK_LAYER_PATH"})}
+    env.pop("PALLADION_VIEW_TRIAL", None)
     env.update(PALLADION_RUNTIME_DIR=str(out / "runtime"), PALLADION_SELF_CHECK="0",
                PLD_CONSUME="copy" if copy else "in-place")
     if verify and sys.platform == "darwin":
@@ -373,6 +376,11 @@ def main():
     parser.add_argument("output", type=Path, help="fresh directory for the complete result set")
     parser.add_argument("--build", type=Path, default=ROOT / "build/release")
     parser.add_argument("--regions", action="store_true", help="add #636 on builds that support it")
+    parser.add_argument("--view-trial", action="store_true",
+                        help="compare view variants to stock at one setting and one shutter count; "
+                             "steady fps excludes the first third and last sixth")
+    parser.add_argument("--view-parts", action="store_true", help="isolate the empty-list costs instead of raster switches")
+    parser.add_argument("--with-legacy", action="store_true", help="include legacy and combined raster switches")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the arms")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--sizes", type=int, nargs="+", choices=list(SIZES), default=list(SIZES), help="frame heights")
@@ -384,6 +392,11 @@ def main():
                              "copy only the last 16")
     parser.add_argument("--long", action="store_true", help="only the long job on the CPU executor: no GPU, no rates")
     args = parser.parse_args()
+    if (args.view_parts or args.with_legacy) and not args.view_trial:
+        parser.error("--view-parts and --with-legacy require --view-trial")
+    if args.view_trial and (args.long or len(args.steps) != 1 or len(args.settings or []) != 1 or
+                            (8 in args.steps and not args.regions)):
+        parser.error("--view-trial requires one --steps count (8 needs --regions) and one --settings value, without --long")
     out = args.output.resolve()
     out.mkdir()
     if args.long:
@@ -391,30 +404,43 @@ def main():
     package = build_package(args.build, out, "classroom")
 
     kind = "regions" if args.regions else "plain"
-    cases = {(height, steps): loop_arms(kind, args.settings or default_settings(steps, height))
+    variants = ("stock", "nocount", "noread", "notail", "opaque", "all") if args.view_parts else VIEW_TRIALS
+    if args.with_legacy:
+        variants += ("raster",)
+    trials = dict.fromkeys(variants, (kind, *args.settings[0])) if args.view_trial else None
+    cases = {(height, steps): trials or loop_arms(kind, args.settings or default_settings(steps, height))
              for steps in args.steps for height in args.sizes}
 
-    def launch(arm, mode, width, height, steps, index=0):
-        path = out / f"{height}-{steps}step-{mode}-{index}-{arm}.json"
+    def launch(arm, mode, width, height, steps, index=0, *, force_plain=False):
+        label = f"plain-{arm}" if force_plain else arm
+        path = out / f"{height}-{steps}step-{mode}-{index}-{label}.json"
         binary = "pld-source-legacy" if arm == "legacy" else "pld-first-3d"
         cmd = [args.build / "bin" / binary, package, path, *map(str, (FIRST, COUNT, width, height, steps)), mode]
         kind, *settings = {**cases[height, steps], "plain": ("plain", *FIRST_RUN)}.get(arm, ("legacy",))
+        if force_plain:
+            kind = "plain"
         if arm != "legacy":
             cmd += [kind, *map(str, settings)]
+        env = environment(mode == "verify", out, args.copy)
+        if args.view_trial and arm != "legacy":
+            env["PALLADION_VIEW_TRIAL"] = arm
         print(path.name, flush=True)
         with path.with_suffix(".log").open("x") as log:
-            subprocess.run(cmd, env=environment(mode == "verify", out, args.copy), stdout=log, stderr=subprocess.STDOUT,
-                           timeout=720, check=True)
+            subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=720, check=True)
         row = json.loads(path.read_text())
+        if args.view_trial and arm != "legacy" and row.get("view_trial") != arm:
+            raise ValueError(f"{path.name}: expected view_trial {arm}, got {row.get('view_trial')!r}")
+        if args.view_trial and mode == "verify" and not row.get("hash"):
+            raise ValueError(f"{path.name}: missing full validation hash")
         if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"]] != settings:
             raise ValueError(f"{path.name}: ran with other settings")
         if (row["arm"], "passes" if "node_ns" in row else row["mode"], row["width"], row["height"], row["count"]) != (kind, mode, width, height, COUNT):
             raise ValueError(f"{path.name}: wrong sample identity")
         return row
 
-    def reference(arm, width, height, steps):
+    def reference(arm, width, height, steps, *, force_plain=False):
         with DeviceMemory() as memory:
-            row = launch(arm, "verify", width, height, steps)
+            row = launch(arm, "verify", width, height, steps, force_plain=force_plain)
         return dict(row, device_peak_bytes=memory.bytes())
 
     report = {"first": FIRST, "count": COUNT, "cpus": os.cpu_count(), "copied": args.copy, "cases": {}}
@@ -424,12 +450,20 @@ def main():
 
     for (height, steps), loops in cases.items():
         width = SIZES[height][0]
-        arms = ["legacy", *loops]
+        arms = list(loops) if args.view_trial else ["legacy", *loops]
+        if args.with_legacy:
+            arms.append("legacy")
         schedule = orders(arms, args.blocks)
-        # With --regions, plain is drawn once for its pixels and never timed. Not at 4K and eight steps: its eight kept
-        # views want one allocation larger than a card may give.
-        plain = ["plain"] if args.regions and (height, steps) != (2160, 8) else []
-        refs = {arm: reference(arm, width, height, steps) for arm in [*arms, *plain]}
+        # With --regions, plain is a pixel check, not a throughput arm. Skip it at 4K and eight steps:
+        # its eight kept views want one allocation larger than a card may give.
+        plain = args.regions and (height, steps) != (2160, 8)
+        refs = {arm: reference(arm, width, height, steps) for arm in arms}
+        if plain:
+            if args.view_trial:
+                # Each diagnostic pass has its own plain reference at the production pool, window and queue.
+                refs.update({f"plain-{arm}": reference(arm, width, height, steps, force_plain=True) for arm in loops})
+            else:
+                refs["plain"] = reference("plain", width, height, steps)
         check_references(refs)
         check_recycling(refs, steps)
         info = {arm: {k: v for k, v in r.items() if k != "delivered_ns"} for arm, r in refs.items()}
@@ -443,7 +477,8 @@ def main():
             with Clocks() as clocks:
                 row = launch(arm, mode, width, height, steps, index)
             match(refs[arm], row)
-            result = dict(metrics(row), workers=row["workers"], slots=row["slots"], retries=row["retries"],
+            result = dict(metrics(row, view_trial=args.view_trial), workers=row["workers"], slots=row["slots"],
+                          retries=row["retries"],
                           cpu_by_thread=cpu_by_thread(row), clocks=clocks.over(row),
                           driver_allocations_per_frame=row["driver_allocations"] / COUNT,
                           driver_frees_per_frame=row["driver_frees"] / COUNT, driver_bytes=row["driver_bytes"])
@@ -454,20 +489,38 @@ def main():
             return result
 
         data["blocks"] = [{arm: sample(arm, "rate", i) for arm in order} for i, order in enumerate(schedule)]
-        data["paired"] = paired(data["blocks"], "legacy")
-        between = paired(data["blocks"], arms[1])  # and the loop's own arms against the first of them
-        data["paired"].update({k: v for k, v in between.items() if not k.startswith("legacy")})
+        data["paired"] = paired(data["blocks"], arms[0])
+        if not args.view_trial:
+            between = paired(data["blocks"], arms[1])  # and the loop's own arms against the first of them
+            data["paired"].update({k: v for k, v in between.items() if not k.startswith("legacy")})
         print(json.dumps(data["paired"]), flush=True)
         data["profiles"] = {arm: sample(arm, "profile", 0) for arm in arms}
         data["pressure"] = {arm: pressure([b[arm] for b in data["blocks"]], data["profiles"][arm]) for arm in arms}
         print(json.dumps(data["pressure"]), flush=True)
         data["overview"] = [overview(arm, refs[arm], [b[arm] for b in data["blocks"]], data["profiles"][arm])
                             for arm in arms]
+        if args.view_trial:
+            for line in data["overview"]:
+                samples = [b[line["arm"]] for b in data["blocks"]]
+                line["first ms"] = median(s["first_ms"] for s in samples)
+                line["steady fps"] = median(s["steady_fps"] for s in samples)
         save()
         # Once more with the graph's timestamps around each node: in program order, which a recycled view refuses.
         # Today's renderer names its own passes; `step3d` there contains the ones after it.
-        data["nodes"] = {arm: nodes(launch(arm, "passes", width, height, steps))
-                         for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]}
+        if args.view_trial:
+            data["nodes"], data["node_clocks"] = {}, {}
+            for arm in arms:
+                if arm != "legacy" and args.regions and not plain:
+                    continue  # stored 4K × 8 exceeds the device limit
+                stored = plain and arm != "legacy"
+                with Clocks() as clocks:
+                    row = launch(arm, "passes", width, height, steps, force_plain=stored)
+                match(refs[f"plain-{arm}" if stored else arm], row)
+                data["nodes"][arm] = nodes(row)
+                data["node_clocks"][arm] = clocks.over(row)
+        else:
+            data["nodes"] = {arm: nodes(launch(arm, "passes", width, height, steps))
+                             for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]}
         for arm, by_node in data["nodes"].items():
             print(f"{arm}, GPU ms by node (median frame): " +
                   ", ".join(f"{name} {ms:.3f}" for name, ms in by_node.items()), flush=True)

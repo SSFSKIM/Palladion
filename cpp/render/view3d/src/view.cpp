@@ -299,7 +299,7 @@ Sizes sizes(const SizeContext& c, bool apple) {
 void prepare_step(const CpuContext& c) {
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
-  Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
+  Report report{{0, c.sizes.slots.size() > Nodes ? U(c.sizes.slots[Nodes] / 4) : 0u}, {0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
   const auto q = pages(c.sizes);
   for (U i = 0; i < 4; ++i) report.queues[i].capacity = 2 * q.tickets[i];
   std::uint64_t written = 0;
@@ -328,11 +328,11 @@ void prepare_step(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
-Judgement judge_pools(bool requested, bool apple, std::span<const std::span<const std::byte>> words) {
+Judgement judge_pools(bool requested, bool apple, bool opaque, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   Report r{};
   if (!words.empty() && words[0].size() >= sizeof r) std::memcpy(&r, words[0].data(), sizeof r);
-  if (r.truncated || !r.nodes.capacity || !r.samples.capacity) {
+  if (r.truncated || (!opaque && !r.nodes.capacity) || !r.samples.capacity) {
     // Not recoverable by growing a pool. Refuse before any output escapes,
     // and name the terminal failure at the retry's size check.
     j.overflowed(0, kUnmeetableDemand);
@@ -360,16 +360,29 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4 };
 
-void record(RecordContext& c, bool requested) {
-  switch (c.template_index) {
+struct Trial {
+  bool light = false, two_sided = false, indexed = false;
+  bool no_count = false, no_read = false, no_tail = false, opaque = false;
+};
+
+void record(RecordContext& c, bool requested, Trial trial) {
+  // Lean: opaque, pool init, resolve, report. Without tails: report follows resolve.
+  U pass = c.template_index;
+  if (trial.opaque) {
+    constexpr U order[] = {Opaque, InitCounters, Resolve, ReportPools};
+    pass = order[pass];
+  } else if (trial.no_tail && pass == Arguments) {
+    pass = ReportPools;
+  }
+  switch (pass) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
     case ReportPools: c.list.copy(c.pass, 0, 0, sizeof(Report)); return;
   }
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
-  const bool build = c.template_index == Build;
-  const bool opaque = c.template_index == Opaque;
+  const bool build = pass == Build;
+  const bool opaque = pass == Opaque;
   // Only graph can certify the reader set, including retry carries and
   // publication. The scissor leaves the viewport and clears whole; every
   // exterior pixel thus resolves to defined background with no list.
@@ -385,7 +398,7 @@ void record(RecordContext& c, bool requested) {
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   auto tex = [&](U i) { return e->handle(c.uses[i][0]); };
-  if (c.template_index == Arguments) {
+  if (pass == Arguments) {
     const U count = U(c.chunk.end - c.chunk.begin);
     const U groups = std::min((count + 31) / 32, group_limit(c.sizes));
     const TailArgs push{addr(0) + offsetof(Report, queues), addr(1), pages(c.sizes).quantum,
@@ -394,24 +407,27 @@ void record(RecordContext& c, bool requested) {
     e->end();
     return;
   }
-  if (c.template_index == Resolve || c.template_index == Tail) {
-    const auto& y = c.uses[8];
-    const bool deep = c.template_index == Tail;
-    const bool ids = c.uses.size() == (deep ? 12 : 11);
+  if (pass == Resolve || pass == Tail) {
+    const U output = trial.opaque ? 6 : 8;
+    const auto& y = c.uses[output];
+    const bool deep = pass == Tail;
+    const bool ids = c.uses.size() == output + (deep ? 4 : 3);
     const auto q = pages(c.sizes);
     const auto page = q.page(c.repetition);
-    if (!deep) {
+    const U counter = output - 4;
+    if (!deep && !trial.no_tail) {
       for (U i = 0; i < 4; ++i)
         e->bump({4, offsetof(Report, queues) + i * sizeof(gpu::BumpCounterWords), 2 * q.tickets[i], 2, 0,
                  gpu::BumpForm::Guarded});
     }
-    e->bump({4, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
+    e->bump({counter, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
     const U ticket = deep && page.count ? U(tail::scratch_words(Bytes(c.width) * c.height) + 2 * page.first) : 0;
-    abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
-                            addr(4) + offsetof(Report, samples), e->address(y[4]), deep ? page.count : U(c.chunk.begin),
-                            deep ? ticket : c.width,
-                            tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
-                            ids ? tex(10) : 0, e->handle(y[3])};
+    abi::Resolve push{addr(0), addr(1), trial.opaque ? 0 : addr(2), trial.opaque ? 0 : addr(3),
+                      ids ? addr(output + 1) : 0, addr(counter) + offsetof(Report, samples), e->address(y[4]),
+                      deep ? page.count : U(c.chunk.begin), deep ? ticket : c.width,
+                      tex(counter + 1), tex(counter + 2), tex(counter + 3),
+                      e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
+                      ids ? tex(output + 2) : 0, e->handle(y[3])};
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
@@ -462,7 +478,18 @@ void record(RecordContext& c, bool requested) {
     push.indices = pin.address + mesh.index_offset;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
-    emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);
+    if (trial.indexed && opaque) {
+      if (mesh.index_offset / 24 > Bytes(c.device.facts().limits.maxDrawIndexValue) + 1)
+        throw std::runtime_error("mesh exceeds index value limit");
+      e->drawIndexed(c.pipelines[OpaqueMesh], &push, sizeof push,
+                     gpu::IndexSource::pinned(pin, mesh.index_offset), mesh.index_count);
+      if (counts) {
+        ++counts->view_draws;
+        counts->view_triangles += mesh.index_count / 3;
+      }
+    } else {
+      emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);
+    }
   }
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
@@ -476,11 +503,26 @@ void record(RecordContext& c, bool requested) {
 
 }  // namespace
 
-static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts) {
+static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts, std::string_view arm = "stock") {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
   i.kind = "engine.view3d";
   i.id = view_implementation(cls, counts);
+  Trial trial;
+  if (arm != "stock") {
+    const bool all = arm == "all";
+    const bool raster = all || arm == "raster";
+    trial.light = raster || arm == "light";
+    trial.two_sided = raster || arm == "double";
+    trial.indexed = raster || arm == "indexed";
+    trial.opaque = all || arm == "opaque";
+    trial.no_tail = trial.opaque || arm == "notail";
+    trial.no_read = trial.no_tail || arm == "noread";
+    trial.no_count = trial.no_read || arm == "nocount";
+    if (!trial.light && !trial.two_sided && !trial.indexed && !trial.no_count)
+      throw std::invalid_argument("unknown view trial");
+    i.id += "." + std::string(arm);
+  }
   i.classes = {cls};
   // Opaque writes three targets later read per sample; build uses a
   // separate depth-only extent. sampleDepthAt assumes the standard pattern.
@@ -503,10 +545,15 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
   }
+  if (trial.indexed)
+    x.modules[0] = trial.two_sided ? shaders::view_indexed_two_sided() : shaders::view_indexed();
+  else if (trial.two_sided)
+    x.modules[0] = shaders::view_two_sided();
+  if (trial.no_count) x.modules[3] = trial.no_read ? shaders::view_noread() : shaders::view_nocount();
   gpu::RenderPipelineDesc p;
   p.module = x.modules[0];
   p.vertex = "vsMesh";
-  p.fragment = "fsOpaque";
+  p.fragment = trial.light ? "fsOpaqueL1" : "fsOpaque";
   p.label = "view3d.opaque";
   p.samples = 4;
   p.depth = gpu::Format::Depth32Float;
@@ -529,8 +576,18 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   for (U k = 0; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", "view3d.resolve.limited"});
-  x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext& pc) {
+  x.plan = [storage, trial](std::span<const NodeShape> nodes, const PlanContext& pc) {
     auto f = plan(nodes, pc);
+    if (trial.indexed) f.passes[Opaque].flags |= gpu::kPassIndexPinned;
+    if (trial.opaque) {
+      auto& uses = f.passes[Resolve].uses;
+      uses.erase(uses.begin() + 2, uses.begin() + 4);  // no heads or nodes
+      f.passes = {f.passes[Opaque], f.passes[InitCounters], f.passes[Resolve], f.passes[ReportPools]};
+      f.slots.resize(RasterExtent);
+    } else if (trial.no_tail) {
+      f.passes.erase(f.passes.begin() + Arguments, f.passes.begin() + ReportPools);
+      f.slots.resize(Indirect);
+    }
     // Each view writes the full raster before its tail corrections.
     // The edge bump header is separate; only this view indexes its records.
     f.recyclable = storage == ViewStorage::Recyclable;
@@ -539,11 +596,23 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.outputs = [](const SizeContext& c) {
     return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c) * 64}, {0}};
   };
-  x.sizes = [metal](const SizeContext& c) { return sizes(c, metal); };
+  x.sizes = [metal, trial](const SizeContext& c) {
+    auto s = sizes(c, metal);
+    if (!s.error.empty()) return s;
+    const auto& v = frame(c.frame).view3d;
+    if (trial.no_count && (!v.translucent.empty() || !v.glyphs.empty()))
+      s.error = "opaque trial requires empty transparency lists";
+    if (trial.light && v.steps[c.nodes.front()->params[2].u].band[1] != 1)
+      s.error = "light trial requires one directional light";
+    if (trial.two_sided && std::ranges::any_of(v.opaque, [&](U i) { return !v.double_sided[i]; }))
+      s.error = "no-discard trial requires double-sided meshes";
+    if (trial.no_tail) s.slots.resize(c.fragment.slots.size());
+    return s;
+  };
   x.cpu = prepare_step;
-  x.record = [requested](RecordContext& c) { record(c, requested); };
-  x.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
-    return judge_pools(requested, metal, words);
+  x.record = [requested, trial](RecordContext& c) { record(c, requested, trial); };
+  x.judge = [requested, metal, trial](U, std::span<const std::span<const std::byte>> words) {
+    return judge_pools(requested, metal, trial.opaque, words);
   };
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
@@ -553,6 +622,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
 void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts);
   register_variant(r, gpu::DeviceClass::AppleTile, storage, counts);
+}
+
+void register_view_trial(graph::Registry& r, ViewStorage storage, std::string_view arm) {
+  register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, arm);
+  register_variant(r, gpu::DeviceClass::AppleTile, storage, CountLinks::Granted);
 }
 
 }  // namespace palladion::render::view3d
