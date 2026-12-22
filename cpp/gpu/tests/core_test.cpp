@@ -12458,6 +12458,25 @@ TEST(FramePool, LittleLeftOfTheSystemsBudgetTakesNothingFromARunningLoop) {
     EXPECT_EQ(f.t->framePool().idleBytes, 28 * MiB) << "trimmed for a budget that had recovered";
 }
 
+// With no more idle than a trim leaves, there is nothing to read the budget for: the thread sleeps through the time.
+TEST(FramePool, LittleLeftIsNotReadForWhereATrimWouldTakeNothing) {
+    using namespace std::chrono_literals;
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimWarnedIdleMs = 1000;
+    o.lowHeadroomBytes = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto runs = [&] { return detail::coreOf(f.d()).reclaimStats().runs; };
+    for (int i = 0; i < 4; ++i) frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    f.t->memoryBudget(f.t->budgetedBytes() + 1 * MiB);
+    std::this_thread::sleep_for(500ms);  // past the steps for what the frames let go
+    ASSERT_EQ(f.t->framePool().idleBytes, 16 * MiB);
+    const uint64_t before = runs();
+    std::this_thread::sleep_for(1500ms);
+    EXPECT_EQ(runs(), before) << "read with nothing a trim would take";
+}
+
 // What counts as little is a sixteenth of the heap where the owner says nothing, and the level the backend hears stands
 // where it is the more severe.
 TEST(FramePool, LittleLeftIsASixteenthOfTheHeapAndNoLessThanWhatTheSystemSays) {
