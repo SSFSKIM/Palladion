@@ -42,16 +42,16 @@ why = "the cart stands still between cues and cuts to where it has got to, as in
 scene = "perf/c11/library/projectile"
 code = "JUMPS"
 says = "Dot jumps"
-why = "the ball skips the last half unit of its flight"
+why = "the slow replay is cut to the landing point, as in the film it reproduces"
 
 [[finding]]
 scene = "perf/c11/library/squeeze"
 code = "JUMPS"
 says = "small.dot"
-why = "the marker of Q goes to its new place in one frame, half a unit along its scale"
+why = "one reaction halves Q in a frame, and its marker steps along the log scale, as in the film it reproduces"
 
 [[finding]]
 scene = "perf/c11/library/tetrahedron"
 code = "JUMPS"
 says = "VMobject jumps"
-why = "the angle's arc turns over to the other side of its corner in one frame"
+why = "the arc follows the smaller angle, so it changes sides as the angle passes 180 degrees, as in the film it reproduces"
