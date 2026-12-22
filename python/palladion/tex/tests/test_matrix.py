@@ -54,6 +54,15 @@ def test_a_matrix_keys_what_it_makes_and_keeps_the_authors_keys(boxes) -> None:
                                   key="y").get_entries()] == ["y.entry.1.1"]
 
 
+def test_a_brace_labels_colour_is_its_labels(boxes) -> None:
+    from palladion.theme.colors import RED, WHITE
+
+    for made in (BraceLabel, BraceText):
+        b = made(Square(), "x", color=RED)
+        assert (b.label.get_color(), b.brace.get_color()) == (RED, WHITE)
+        assert b.change_label("y").label.get_color() == RED
+
+
 def test_a_brace_label_keys_its_brace_and_label_and_shift_brace_keeps_drawing_the_old_brace(boxes) -> None:
     s = Square()
     b = BraceLabel(s, "x", key="b")

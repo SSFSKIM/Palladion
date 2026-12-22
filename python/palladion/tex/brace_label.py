@@ -28,8 +28,11 @@ Kept as Manim 0.20.1 does it, since a translated scene shows it:
   not a member (it is unkeyed, being no piece of the label);
 - `change_label(*text)` makes the new label at the constructor's default font size,
   not the one the brace label was made with, unless `font_size=` is given again;
-- the style keywords a brace label is made with reach the label only when `text` is a
-  list or a tuple (then the label takes them all); otherwise it takes `font_size` alone.
+- the brace takes its style from `brace_config` alone.
+
+A second difference, named: the style keywords a brace label is made with (`color=`) are
+the label's, and every later label's. Manim passes them on only where `text` is a list or a
+tuple, and drops them without a word where it is a string.
 
 `creation_anim` (Manim's `AnimationGroup(GrowFromCenter(brace), FadeIn(label))`) is not
 built yet: it waits for the animation vocabulary (V5); meanwhile animate `brace` and
@@ -57,7 +60,8 @@ _LABEL_MOVES = ("shift it before the timeline names the brace label, or animate 
 
 
 class BraceLabel(KeyedGroup):
-    """Manim's `BraceLabel`: `brace` on the `brace_direction` side of `obj`, `label` at its tip."""
+    """Manim's `BraceLabel`: `brace` on the `brace_direction` side of `obj`, `label` at its tip.
+    `color=` and other style is the label's; the brace's is `brace_config={"color": ...}`."""
 
     # One object made of pieces (V8's protocol): a layout container refuses it as an item until
     # it has a node of its own, rather than laying its pieces out as separate items.
@@ -72,8 +76,8 @@ class BraceLabel(KeyedGroup):
         if brace_config is None:
             brace_config = {}
         self.brace = Brace(obj, brace_direction, buff, **{"key": self.child_key("brace"), **brace_config})
-        args, config = (tuple(text), {"font_size": font_size, **kwargs}) if isinstance(text, (tuple, list)) else \
-            ((str(text),), {"font_size": font_size})
+        args = tuple(text) if isinstance(text, (tuple, list)) else (str(text),)
+        self._label_style, config = kwargs, {"font_size": font_size, **kwargs}
         label_key = key_for(label_constructor, self.child_key("label"), *args, **config)
         self.label = self.label_constructor(*args, **{**label_key, **config})
         self._labels = 1  # how many labels it has had: a replacement is keyed `label.<n>`
@@ -81,9 +85,12 @@ class BraceLabel(KeyedGroup):
         self.add(self.brace, self.label)
 
     def _put_at_tip(self, frame: MembersFrame, brace, label) -> None:
-        """The brace's `put_at_tip(label)` (Manim's `next_to` the tip in the rounded
-        direction), with `brace` in `frame`'s coordinates: computed in the frame, so under
-        an owner the label goes where Manim's would relative to the brace label."""
+        """The brace's `put_at_tip(label)`, with `brace` in `frame`'s coordinates: computed in
+        the frame, so under an owner the label goes where it would relative to the brace label."""
+        at = brace._beyond([frame.length(label, i) / 2 for i in range(3)], DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
+        if at is not None:
+            label.shift(frame.shift_in_scene(at - frame.critical(label, np.zeros(3))))
+            return
         frame.next_to(label, brace.get_tip(), np.round(brace.get_direction()), DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
 
     def shift_brace(self, obj, **kwargs):
@@ -110,7 +117,7 @@ class BraceLabel(KeyedGroup):
         refuse_on_view(self, "change_label", "a change of members (a new label)", _NEW_LABEL)
         self._keeps_a_taken_label()
         frame = MembersFrame(self.submobjects)
-        role = f"label.{self._labels + 1}"
+        role, kwargs = f"label.{self._labels + 1}", {**self._label_style, **kwargs}
         label = self.label_constructor(*text, **{**key_for(self.label_constructor, self.child_key(role), *text,
                                                            **kwargs), **kwargs})
         if frame.scene:

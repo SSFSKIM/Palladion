@@ -184,6 +184,21 @@ def test_a_place_that_is_asked_for_and_not_clear_says_so():
         P.CurveLabels({c: tag(1)}, within=ax, at="crest")
 
 
+@pytest.mark.parametrize("f, crest", [
+    (lambda x: 3 + X.cos(x * P.PI / 4), 8), (lambda x: 3 + X.cos(x * P.PI / 2), 4),
+    (lambda x: 1 + .3 * x + .8 * X.cos(x * P.PI / 2), 4), (lambda x: 3 - .3 * X.cos(x * P.PI / 4), 4)],
+    ids=["none inside", "as high as its ends", "lower than its end", "above its ends"])
+def test_a_crest_is_where_the_curve_comes_down_both_ways_however_high_its_ends(f, crest):
+    ax = axes()
+    c = ax.plot(f, key="c")
+    if crest == 8:  # one valley, no crest
+        with pytest.raises(ValueError, match="no crest"):
+            P.CurveLabels({c: tag(1)}, within=ax, at="crest")
+        return
+    x, y = ax.p2c(P.CurveLabels({c: tag(1)}, within=ax, at="crest")[c].get_center())
+    assert abs(x - crest) < .8 and y > f(x)
+
+
 def test_where_and_which_side_are_said_for_one_or_for_all():
     ax = axes()
     a, b = (ax.plot(lambda x, k=k: k * x + 1, key=f"c{k}") for k in (.1, .4))
