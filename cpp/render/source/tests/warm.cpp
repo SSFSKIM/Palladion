@@ -4,7 +4,8 @@
 // `getconf DARWIN_USER_CACHE_DIR`.
 //   pld-source-warm each | THREADS
 // each: one after another, the time of each, the slowest first. THREADS: all of them as the daemon makes them, on that
-// many. On the device that $PALLADION_GPU_ADAPTER names, or the default one.
+// many. On the device that $PALLADION_GPU_ADAPTER names, or the default one. $PLD_PIPELINE_CACHE: the directory of the
+// GPU layer's own cache, saved once they are made, as the daemon does; without it that cache is off.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -27,9 +28,12 @@ int main(int argc, char** argv) try {
   gpu::DeviceOptions options;
   options.validation = false;
   if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
+  if (const char* dir = std::getenv("PLD_PIPELINE_CACHE")) options.pipelineCache = dir;
   std::string why;
+  const auto opened = Clock::now();
   const auto device = gpu::Device::create(options, &why);
   if (!device) throw std::runtime_error(why);
+  std::printf("device %.0f ms, ", ms(opened));
   const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass()),
                                                     std::make_shared<const render::exprnodes::Package>());
   const auto preset = render::source::make_preset("master-1080p", *registry, *device);
@@ -63,6 +67,8 @@ int main(int argc, char** argv) try {
   }
   std::printf("%s: %s: %.0f ms", device->facts().adapter.c_str(), how.c_str(), ms(start));
   std::printf(how == "each" ? " for %zu pipelines\n" : "\n", each.size());
+  if (const auto from = Clock::now(); !options.pipelineCache.empty() && device->savePipelines())
+    std::printf("their cache was saved in %.0f ms\n", ms(from));
   std::ranges::sort(each, std::greater{});
   for (const auto& [t, label] : each) std::printf("%8.1f  %s\n", t, label.c_str());
   device->wait(device->mark());

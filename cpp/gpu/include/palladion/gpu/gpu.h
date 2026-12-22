@@ -158,7 +158,9 @@ struct DeviceOptions {
     bool guard = false;
     bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
     BudgetLimits budgets;
-    std::string pipelineCache;  // a directory for the pipeline cache by content hash; empty: none
+    // A directory, which is there, for the pipeline cache by content hash; empty: none. A file cut short, damaged or
+    // another driver's costs what no file costs.
+    std::string pipelineCache;
     std::string adapter;        // pick a device by name (the CPU driver is asked for by name, never fallen to)
     // Which API: none given, Metal on macOS and Vulkan elsewhere (Vulkan on macOS is the KosmicKrisp pre-flight).
     std::optional<Backend> backend;
@@ -1970,6 +1972,11 @@ public:
     // device on an Apple GPU is given a module without the mutation-safe mark.
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
+    // Writes the pipeline cache's file now, for an owner that never closes its device: a close writes it by itself. From
+    // any thread, beside creations and frames. Writes nothing where every pipeline made since the last time was found in
+    // the cache. False where there is no such file: none asked for, a write that failed, and on Metal, whose archive is
+    // written only at the close.
+    virtual bool savePipelines() { return false; }
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
