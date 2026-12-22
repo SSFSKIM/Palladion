@@ -34,8 +34,15 @@ float3 finalValue(float3 lin) {
 }
 
 // The word of csRgba8's product: R, G, B, 255.
+// Trial: one half of the encoded value's 16 bits in place of the 8-bit code, so that two runs give a picture finely.
+#define DEEP_HALF 0
 uint rgba8Word<P : IPicture>(P picture, uint2 xy) {
-    const uint3 c = finalCode(picture.linearAt(xy));
+    const float3 lin = saturate(picture.linearAt(xy));
+    float3 v;
+    v.x = lin.x <= 0.0031308 ? 12.92 * lin.x : 1.055 * pow(lin.x, 1.0 / 2.4) - 0.055;
+    v.y = lin.y <= 0.0031308 ? 12.92 * lin.y : 1.055 * pow(lin.y, 1.0 / 2.4) - 0.055;
+    v.z = lin.z <= 0.0031308 ? 12.92 * lin.z : 1.055 * pow(lin.z, 1.0 / 2.4) - 0.055;
+    const uint3 c = (uint3(saturate(v) * 65535.0 + 0.5) >> (8u * DEEP_HALF)) & 255u;
     return c.x | (c.y << 8) | (c.z << 16) | (255u << 24);
 }
 
