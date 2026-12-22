@@ -32,6 +32,75 @@ memory), 1080p / 4K:
 - On the Mac the fresh path is P's CPU coverage plus the G.1 composite.
   Tune the pair, by whole-frame time.
 
+### What bounds the fine pass, and what could be saved
+
+Counted with F's reference at `3493daedf` on the timed frames of
+`W-illus-flat` (median of ten), with no change to its pixels. Entry, cut and
+complex-pixel counts equal the spike's. Here an *entry* is one draw in one
+tile, and it is *edged* if one of its segments meets the tile.
+
+| 1080p / 4K | Count | Share |
+|---|---|---|
+| Segments × tiles, all | 593,958 / 833,711 | |
+| hidden below an opaque solid, already skipped by P6 | 100,616 / 186,061 | 17% / 22% of all |
+| &nbsp;&nbsp;in tiles where one opaque solid covers everything | 1,968 / 9,722 | 0.3% / 1.2% of all |
+| **evaluated by P6** | 493,302 / 647,503 | 83% / 78% of all |
+| &nbsp;&nbsp;of edged entries with no visible pixel | 25,471 / 21,219 | 5% / 3% of evaluated |
+| Edged entries evaluated | 43,836 / 76,931 | |
+| &nbsp;&nbsp;with no visible pixel | 4,999 / 5,490 | 11% / 7% |
+| Edge pixels evaluated (entry × pixel) | 739,365 / 1,347,190 | |
+| &nbsp;&nbsp;taking 64 samples | 643,007 / 1,139,641 | 87% / 85% |
+| &nbsp;&nbsp;**hidden by a later opaque draw** | 186,451 / 234,246 | **25% / 17%** |
+| Tiles showing only solids | 3,045 / 18,171 | 37% / 56% |
+| &nbsp;&nbsp;one opaque solid | 2,062 / 10,922 | 25% / 34% |
+
+On the file where nothing is opaque (`-paint`, frame 1) the hidden shares
+are zero, so occlusion can't help there.
+
+**Most of what P6 evaluates is visible.** Skipping hidden edge pixels could
+save at most about 0.4–0.8 ms at 1080p and 0.4–1.1 ms at 4K. That assumes
+time follows the entry or the edge-pixel share, which is not measured.
+One-solid tiles are common but hold almost no segments: the cut has already
+taken them.
+
+**The larger gap is the cost of a visible edged entry.**
+
+- P6 takes 72 ns per evaluated edged entry at 1080p and 79 ns at 4K, on both
+  illustration files, although one evaluates 1.4–1.6 times as many as the
+  other. On the stress file it is 65 / 84 ns.
+- Such an entry has about **17 edge pixels in a tile of 256**. The spike
+  runs its phases once per entry with the whole group, so most lanes have no
+  edge pixel to work on in most phases.
+- Computing coverage is most of it. On `-paint` frame 1, P6 takes
+  4.56 / 10.06 ms, and compositing the same frame from kept records takes
+  0.78 / 1.71 ms.
+
+**So G tries these in order,** each timed alone against the spike's form,
+with F's bytes unchanged:
+
+1. **One queue of edge pixels per tile, not one pass per entry.** Mark all
+   entries' edge pixels, evaluate the queue across all lanes, then composite
+   once in paint order. This goes after the 83% that is coverage, and it
+   works without any opaque draw. Its cost is group memory: a mask is 8 B,
+   and a tile with an edged entry averages 145 / 95 edge pixels on
+   `W-illus-flat` but can hold thousands, so the queue needs batches.
+2. **Skip hidden edge pixels in that queue.** Find each pixel's last fully
+   covering opaque draw first. This is exact: such a draw resets the colour,
+   all four point alphas and the id. A hidden draw's edges **still count**
+   when deciding whether the pixel is complex. Kept records and the test
+   that compares records need the hidden coverage too, so the skip is only
+   for fresh frames that write no record.
+3. **Tiles showing only solids:** one evaluation for the whole tile. They are
+   37% / 56% of tiles here but have no coverage to compute, so the gain is
+   in compositing only.
+
+**F's closed tile edges add work on the stress file.** `S-60k` now has
+123,457 / 206,693 entries a frame, against 109,632 / 171,568 in the timed
+spike: 13% / 20% more, because many of its shapes end exactly on a tile
+edge. Illustration does not change. At the rates above that is up to
+0.9 / 3 ms, and less if an entry that only touches the tile's edge is
+cheaper than average. Compare G's stress row with this in mind.
+
 **Reuse is a separate step (R), added to this path and never a substitute
 for it.** It is justified per video, by the share of `segments × tiles` work
 left in the tiles that changed: reusing many cheap tiles saves little. Its
