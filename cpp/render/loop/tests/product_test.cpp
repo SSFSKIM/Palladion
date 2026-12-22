@@ -117,6 +117,7 @@ struct EngineTestPeer {
       ++refusals;
     };
     EngineOptions options;
+    options.publishAll = true;  // the walks here are over published products
     options.core.mutation = mutation;
     std::unique_ptr<Engine> owner(new Engine(dev, options, &hooks));
     Engine& e = *owner;
@@ -265,6 +266,7 @@ struct EngineTestPeer {
     budget.setLimit(1 << 16);
     td.refuseAllocationsAfter(~0ull);
     EngineOptions options;
+    options.publishAll = true;  // the walks here are over published products
     options.core.mutation = mutation;
     Engine::ProductProbe hooks;
     Engine e(dev, options, &hooks);

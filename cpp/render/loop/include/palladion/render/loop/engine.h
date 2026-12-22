@@ -39,6 +39,15 @@
 // without a loan, once a position. A sink's failed I/O fails the job by name (Failure::Sink) and refuses every later
 // commit check of the job.
 //
+// What is stored (S3). A frame publishes a product only where another frame is known to want it: an edit job's, since
+// the next edit of the same frame reads it; a master job's when another described position not yet committed asks for
+// the same key, or a position kept that key not long ago. Everything else is kept: drawn into the frame's own slots,
+// where views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
+// attempts, so a replay has the units it had, unless the store has the key by then. A key the store holds or an attempt
+// is making is read, whatever the job. Two limits override the choice: a product that would take what one frame pins
+// past the derived budget is kept, and a master's frame too large for its budget because of what it keeps is made again
+// with everything published.
+//
 // The frame's data and the worker's scratch (S11, S12). The loop holds an attempt's regions::FrameContext from its start
 // until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
 // it back with FrameContext::from. Each pool thread owns one strip builder and one shape cache for its life, and the
@@ -60,6 +69,8 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -133,6 +144,8 @@ struct EngineOptions {
   // process's environment (which only tools/env gives the daemon); while one is set, the load is sampled this often on
   // a thread of the engine's (0: never; a test injects samples with sampleLoad).
   std::uint32_t loadSampleMs = 1000;
+  // Every product is published, whatever else wants it.
+  bool publishAll = false;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
   // Tests only: the slots of a unit of an attempt's round that hold its output (whose readback holds the hook takes),
@@ -149,6 +162,8 @@ struct EngineOptions {
   // layer (which refuses so only over a lent chunk larger than its charge, in a budget without room for the rest);
   // `noLoan`: its frame was admitted without a loan.
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
+  // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
+  std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
 };
 
 class Engine {
@@ -190,6 +205,13 @@ class Engine {
     std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
   };
   RecordTimes recordTimes() const;
+  // Products a position of this job made though another position had kept them (counted once a position and product):
+  // that position not yet committed when this one asked, or committed. What keeping costs in repeated drawing, as far
+  // back as the engine remembers kept products.
+  struct KeptAsks {
+    std::uint64_t live = 0, gone = 0;
+  };
+  KeptAsks keptAsks(JobId job) const;
   // How many unit shapes S6's estimates have learned from completions.
   std::size_t learnedShapes();
 
@@ -212,6 +234,7 @@ class Engine {
   std::function<void(AttemptId, std::size_t)> onHoldDropped_;
   class Resolver;
   class Capacities;
+  class FixedCapacities;
   struct UnitTrack;
   // The product conformance driver runs the same worker synchronously;
   // no thread or scheduler can race a forced resolver interleaving.
@@ -256,6 +279,7 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  std::uint64_t frameRoom(JobId job) const;  // the most the frame budget can ever give one frame of the job
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
@@ -298,6 +322,12 @@ class Engine {
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
   Key keyOf(const ir::Hash& h);
+  // A position of any job, by the core's stream index.
+  using Where = std::tuple<JobId, std::uint32_t, std::uint32_t>;
+  // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
+  // what the frame pins within the derived budget.
+  bool keeps(AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
+  void dropWants(JobRt& j, const Where& at);  // under eM_
 
   gpu::Device& dev_;
   EngineOptions options_;
@@ -329,6 +359,12 @@ class Engine {
   FrameId nextFrame_ = 0;
   std::map<ir::Hash, Key> keys_;
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
+  std::multimap<Key, Where> wants_;  // the products each described position not yet committed can ask for
+  // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
+  // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
+  // shot: a second render of it would then publish every view.
+  static constexpr std::size_t kKeptBefore = 64;
+  std::deque<std::pair<Key, Where>> keptBefore_;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

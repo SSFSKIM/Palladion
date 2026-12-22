@@ -446,6 +446,7 @@ struct Rig {
     plan = p.plan;
     gpu = std::make_unique<Gpu>(*w.td, jitterUs, 7);
     EngineOptions o;
+    o.publishAll = true;  // the tests are over units that make and read one another's products
     o.poolThreads = 4;
     o.shuffleSeed = shuffle;
     o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
@@ -1007,6 +1008,28 @@ TEST(SinkLoop, HoldRefusedInTheHookGoesColdWithoutALoan) {
   EXPECT_EQ(refused, std::vector<std::uint32_t>{1});
   expectFrames(c, 4);
   expectDelivered(r, 4);
+}
+
+// A cold replay has the units its position had: a product the first attempt kept is kept again, though the engine
+// remembers it as kept a moment ago (the core's marks for the replay name units, Position::noLoanUnits).
+TEST(SinkLoop, AColdReplayKeepsWhatItsPositionKept) {
+  std::mutex m;
+  std::vector<std::size_t> units;
+  Rig r(true, 0, 0, [&](EngineOptions& o) {
+    o.publishAll = false;
+    o.refuseHold = [&](std::uint32_t, std::uint32_t, bool noLoan) { return !noLoan; };
+    o.onInstance = [&](JobId, std::uint32_t, bool, const graph::Instance& i) {
+      std::lock_guard l(m);
+      units.push_back(i.units.size());
+    };
+  });
+  Collected c;
+  r.start(1, 1, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  expectFrames(c, 1);
+  EXPECT_EQ(r.counts().cold, 1u);
+  std::lock_guard l(m);
+  EXPECT_EQ(units, (std::vector<std::size_t>{1, 1}));
 }
 
 // ... and refused again in the attempt admitted without a loan, the job ends by name: the position, slot and action.
