@@ -730,6 +730,79 @@ TEST_F(Encode, TheLoopsSinkRepeatsARunOfEqualFrames) {
     }
 }
 
+// Commits one after another whose rows are equal make one picture and its repeats, as a run does.
+TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    // Picture, frames. Over a key frame's place (59), over a cut (90), and a picture that comes back later.
+    const std::vector<std::array<uint32_t, 2>> commits = {{0, 1}, {1, 1}, {1, 2}, {1, 1}, {2, 1}, {3, 50}, {3, 1}, {3, 3}, {3, 1}, {3, 1},
+                                                          {3, 1}, {4, 1}, {1, 1}, {1, 22}, {1, 4}, {5, 1}, {5, 1}, {6, 1}, {6, 7}};
+    std::vector<uint8_t> frames;
+    std::vector<uint32_t> counts;
+    std::vector<std::shared_ptr<const render::loop::RowHashes>> rows;
+    uint32_t at = 0, key = 0, coded = 0, before = ~0u;
+    const uint32_t interval = 2 * kHardware.rate.num / kHardware.rate.den, cut = 90;
+    for (const auto& [picture, n] : commits) {
+        frames.insert(frames.end(), nv12.begin() + long(picture * size), nv12.begin() + long((picture + 1) * size));
+        counts.push_back(n);
+        rows.push_back(std::make_shared<const render::loop::RowHashes>((kH + 15) / 16, std::array<uint64_t, 2>{picture, 1}));
+        const bool newKey = !at || at - key >= interval || at == cut, over = at < cut && at + n > cut;
+        if (newKey) key = at;
+        coded += picture != before || newKey, coded += over;
+        if (over) key = cut;
+        before = picture, at += n;
+    }
+    const uint32_t total = at;
+    ASSERT_GT(total, cut);
+    ASSERT_LT(coded, commits.size());
+    for (uint32_t ring : {1u, 4u}) {
+        SCOPED_TRACE(ring);
+        const std::string file = g.out + "/loop-equal-" + std::to_string(ring) + ".mp4";
+        loopfeed::Feeder feeder(kHardware, ring, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        feeder.rows = rows;
+        feeder.sink.parts = {cut, total - cut};
+        std::vector<uint32_t> written;
+        uint32_t pictures = 0, inFirst = 0;
+        feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t>) { ++pictures, inFirst += !part; };
+        feeder.sink.written = [&](uint32_t part) { written.push_back(part); };
+        std::string failure;
+        EXPECT_EQ(feeder.run(frames, file, loopfeed::Fault::None, &failure, counts), total);
+        EXPECT_EQ(failure, "");
+        EXPECT_EQ(feeder.stats().coded, coded);
+        EXPECT_GT(feeder.stats().equal, 0u);
+        EXPECT_EQ(feeder.released(), commits.size()) << "every surface came back once";
+        EXPECT_EQ(feeder.wokenEarly(), 0u);
+        EXPECT_EQ(feeder.errors(), 0u);
+        EXPECT_EQ(pictures, total);
+        EXPECT_EQ(inFirst, cut);
+        EXPECT_EQ(written, (std::vector<uint32_t>{0, 1}));
+        const auto decoded = decode(file);
+        ASSERT_EQ(decoded.size(), total);
+        // The first and the last frame that show each picture.
+        const std::vector<ref::YuvFrame> wanted(sources().begin(), sources().begin() + 7);
+        std::vector<ref::YuvFrame> first(7), last(7);
+        uint32_t f = 0;
+        for (const auto& [picture, n] : commits)
+            for (uint32_t k = 0; k < n; ++k, ++f) {
+                if (first[picture].y.empty()) first[picture] = decoded[f];
+                last[picture] = decoded[f];
+            }
+        for (const auto& shown : {first, last}) {
+            const Judged j = judge(wanted, shown, "decode");
+            EXPECT_TRUE(j.pass) << j.summary();
+        }
+    }
+    // Without repeats every frame is the encoder's.
+    loopfeed::Feeder every(kHardware, 4, g.validation, false);
+    ASSERT_EQ(every.why(), "");
+    every.rows = rows;
+    std::string failure;
+    EXPECT_EQ(every.run(frames, g.out + "/loop-equal-every.mp4", loopfeed::Fault::None, &failure, counts), total);
+    EXPECT_EQ(every.stats().coded, total);
+}
+
 // With repeats off a run gives the file that its frames give one by one.
 TEST_F(Encode, TheLoopsSinkEncodesEveryFrameWithoutRepeats) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
@@ -884,8 +957,10 @@ TEST_F(Encode, TheLoopsSinkEncodesOnlyTheStripsThatChange) {
     EXPECT_EQ(r.written, 36u);
     EXPECT_EQ(whole.written, 36u);
     EXPECT_EQ(whole.stats.inStrips, 0u);
-    EXPECT_EQ(r.stats.coded, counts.size());
-    EXPECT_EQ(r.stats.inStrips, 22u) << "two parts of three, and no repeat";
+    EXPECT_EQ(r.stats.coded, counts.size() - 1) << "the picture in which nothing changes is not encoded";
+    EXPECT_EQ(whole.stats.coded, counts.size() - 1) << "nor in whole pictures";
+    EXPECT_EQ(r.stats.equal, 1u);
+    EXPECT_EQ(r.stats.inStrips, 21u) << "two parts of three, and no repeat";
     EXPECT_EQ(r.stats.strips, 8 + 11 + 8 + 3 + 2 + 1 + 0 + 4u);
     const auto got = stripsPsnr(file, v, shows), want = stripsPsnr(plain, v, shows);
     double worst = 0, lowest = 100;
@@ -904,7 +979,7 @@ TEST_F(Encode, TheLoopsSinkEncodesOnlyTheStripsThatChange) {
     StripsVideo wrong = v;
     for (size_t n = 9; n < 12; ++n) wrong.rows[n] = wrong.rows[8];
     const std::string bad = g.out + "/loop-strips-wrong.mp4";
-    EXPECT_EQ(stripsRun(wrong, StripsVideo::options(true), bad, counts).stats.inStrips, 22u);
+    EXPECT_EQ(stripsRun(wrong, StripsVideo::options(true), bad, counts).stats.inStrips, 18u);
     const auto seen = stripsPsnr(bad, v, shows);
     ASSERT_GT(seen.size(), 11u);
     EXPECT_LT(seen[11][2], want[11][2] - 10);
