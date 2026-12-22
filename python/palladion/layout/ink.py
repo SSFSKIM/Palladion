@@ -11,6 +11,7 @@ none, and an object that reads one is `Later`.
 from __future__ import annotations
 
 import math
+from functools import partial
 
 import numpy as np
 
@@ -22,12 +23,14 @@ from palladion.expr import Expr
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject.frame import frame_of
 from palladion.mobject.membership import to_scene
+from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.typeset import Typeset
 
 from .beside import Mark, evenly, length, lies_on
 
 SAMPLES = 1200, 400         # points a formula is read at along a curve, and along one that follows values
-STEPS = 33, 9, 5            # values tried of each one an object follows, where it follows 1, 2 or 3
+STEPS = 98, 12, 6           # values tried of each one an object follows, where it follows 1, 2 or 3: a prime
+                            # number of steps, so that what goes to and fro is not met at one phase each time
 _FLAT = np.linspace(0., 1., 9)[:, None]
 
 
@@ -42,11 +45,18 @@ class Unread(Exception):
 # -- the values ------------------------------------------------------------------------------
 
 class Reads:
-    """The values the scene's expressions read. `known` once the timeline's clips are written."""
+    """The values the scene's expressions read, `known` once a compile has written the timeline's clips."""
 
-    def __init__(self, known: bool = False):
-        self.known = known
-        self._spans: dict = {}
+    def __init__(self, compiler=None):
+        self.known = compiler is not None
+        self._compiler, self._spans = compiler, {}
+        self._items = {} if compiler is None else {
+            id(iv): item for item in compiler.items if (iv := compiler.intervals.get(id(item))) is not None}
+
+    def _in_turn(self, a, b) -> bool:
+        """Whether clip `a` is known to be over when `b` starts."""
+        a, b = self._items.get(id(a.interval)), self._items.get(id(b.interval))
+        return a is not None and b is not None and self._compiler._before(a, b)
 
     def followed(self, exprs) -> list:
         """The `(node, property, component)` that change, of those `exprs` read in the end."""
@@ -81,25 +91,35 @@ class Reads:
         return spans[k]
 
     def _swept(self, node, prop, n) -> list[tuple[float, float]]:
+        """All it takes, `now`. `rest` is what it can be as a clip starts: what the clip before
+        left it at, where they are known to come in turn, not what it passed on the way."""
         now = [_hull(self.over([_base(node, prop, k)])) for k in range(n)]
+        rest, before = now, None
         for clip in node.clips(prop):
+            if before is not None and not self._in_turn(before, clip):
+                rest = now
+            before, now = clip, list(now)
             if clip.additive or clip.kind not in ("tween", "progress"):
                 raise Unread(f"a value it follows is moved by a {clip.kind if not clip.additive else 'sum'}, which "
                              "gives no ends to it")
             if clip.kind == "tween":
                 rate = np.array([0., 1.]) if clip.rate is None else self.over([clip.rate], np.linspace(0., 1., 65))
                 least, most = min(0., float(rate.min())), max(1., float(rate.max()))
-                ends = [clip.end] + ([] if isinstance(clip.start, FromCurrent) else [clip.start])
+                first = rest if isinstance(clip.start, FromCurrent) else [self.over([clip.start[k]]) for k in range(n)]
+                rest = [_hull(self.over([clip.end[k]])) for k in range(n)]
                 for k in range(n):
-                    reach = _hull(np.append(np.concatenate([self.over([end[k]]) for end in ends]), now[k]))
-                    size = reach[1] - reach[0]
-                    now[k] = reach[0] - max(most - 1., -least) * size, reach[1] + max(most - 1., -least) * size
+                    reach = _hull(np.append(first[k], rest[k]))
+                    more = max(most - 1., -least) * (reach[1] - reach[0])
+                    now[k] = min(now[k][0], reach[0] - more), max(now[k][1], reach[1] + more)
+                if clip.rate is not None and abs(float(self.over([clip.rate], np.array([1.])).ravel()[0]) - 1.) > 1e-9:
+                    rest = now  # it does not end at its end (`there_and_back`)
             else:  # by its progress and what each component is as it starts, at the ends of what that can be
-                starts = np.array(np.meshgrid(*now)).reshape(n, -1)[:, :, None]
+                starts = np.array(np.meshgrid(*rest)).reshape(n, -1)[:, :, None]
                 p = np.linspace(0., 1., 65)[None, :]
                 held = {(id(node), prop, k): starts[k] for k in range(n)}
                 got = [self.over([e], p, starts, held) for e in clip.expr[:n]]
                 now = [_hull(np.append(v, now[k])) for k, v in enumerate(got)]
+                rest = [_hull(v[:, -1]) for v in got]
         return now
 
     def over(self, exprs, along=None, starts=(), held=None) -> np.ndarray:
@@ -142,7 +162,7 @@ class _Over(X._Eval):
                 v = _base(*key)
                 got = self.value(v, None) if isinstance(v, Expr) else v
             return got
-        rule = _RULES.get(e.op)
+        rule = _RULES.get(e.op) if e.op != Op.Sampled else partial(_sampled, e)
         if rule is None:
             return super().value(e, frame)
         memo = frame[2] if e.has_loop else self.memo
@@ -279,13 +299,21 @@ def line_of(mob, reads: Reads, room) -> tuple[list[np.ndarray], bool]:
     return whole, all(lies_on(runs, whole, slack=.04) for v, runs in enumerate(drawn) if v != longest)
 
 
-def reach_of(mob) -> float:
-    """Half the width of the widest stroke `mob` is drawn with, in units."""
-    return max((_reach(p) for p in pieces(mob)), default=0.)
+def reach_of(mob, reads: Reads) -> float:
+    """Half the width of the widest stroke `mob` is ever drawn with, in units."""
+    return max((_reach(p, reads) for p in pieces(mob)), default=0.)
 
 
-def _reach(part) -> float:
-    return part.get_stroke_width() / 200. if not isinstance(part, Typeset) and hasattr(part, "get_stroke_width") else 0.
+def _reach(part, reads: Reads) -> float:
+    if isinstance(part, Typeset) or not hasattr(part, "get_stroke_width"):
+        return 0.
+    widest = float(reads.over([part.get_stroke_width()]).max()) * STROKE_WIDTH_UNIT
+    if reads.known and part.node is not None and hasattr(type(part.node), "stroke_width") and part.node.clips("stroke_width"):
+        try:
+            widest = max(widest, reads.span((part.node, "stroke_width", 0))[1])
+        except Unread:  # no ends can be given to it: as wide as it starts
+            pass
+    return widest / 2.
 
 
 def _filled(part) -> bool:
@@ -309,7 +337,7 @@ def mark_of(name: str, parts, reads: Reads, room) -> Mark:
                     more = [_growth(part, k) for k in (0, 1)]
                 boxes.append([*(at.min(axis=0) - more), *(at.max(axis=0) + more)])
             continue
-        reach = max(reach, _reach(part))
+        reach = max(reach, _reach(part, reads))
         if isinstance(part, ParametricFunction) and isinstance(part.node, CoreCurve):
             runs = [q for shape in _formula(part, reads) for run in shape for q in _unjoined(run, room)]
         else:

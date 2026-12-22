@@ -31,7 +31,9 @@ from palladion.expr import call_site
 from palladion.geometry import Line
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
+from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, family_nodes, is_view
+from palladion.mobject.membership import scene_linear
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.tex.matrix import KeyedGroup
 from palladion.tex.numbers import DecimalNumber
@@ -617,6 +619,18 @@ def _extent(label, dim: int) -> float:
     return size + (max if dim else sum)(more or [0.])
 
 
+def _reading(number, dim: int) -> tuple[int, float]:
+    """Which way of a number's own runs along x (0) or y (1) of the scene, 0 where it reads and
+    1 where it is high, and its sign there: a number may be turned by quarters."""
+    above, M = scene_linear(number), frame_of(number).M
+    try:
+        row = np.asarray((M if above is None else above @ M)[dim, :2], dtype=float)
+    except (TypeError, ValueError):  # turned by a value
+        return dim, 1.
+    own = int(np.argmax(np.abs(row)))
+    return own, 1. if row[own] >= 0 else -1.
+
+
 def _growth(number, dim: int) -> float:
     """How much larger a number that follows a value can become, by its own arrangement
     (`tex.arrangement`) with each digit as large as the largest. A number between the ends of
@@ -627,20 +641,20 @@ def _growth(number, dim: int) -> float:
     from palladion.tex.following import CHOICE
 
     number._declare()
-    follow = number._follow
+    follow, own = number._follow, _reading(number, dim)[0]
     typeset = follow.fmt, follow.composition, number._structure
     boxes, fmt = CHOICE.boxes(*typeset, number.node.style.font_size), CHOICE.layout_format(*typeset)
     buff, gap = number._buffs()
 
     def size(value, boxes) -> float:
         box = lay_out(NUMBERS, value, fmt, boxes, buff=buff, unit_gap=gap).box
-        return box[2 * dim + 1] - box[2 * dim]
+        return box[2 * own + 1] - box[2 * own]
 
     widths, heights = zip(*(boxes[str(d)] for d in range(10)))
     largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
     start = float(at_base(number.get_value(), "LabelColumn"))
     now, most = size(start, boxes), max(size(v, largest) for v in (start, *number.value_range))
-    if dim and min(start, *number.value_range) < 0:  # a minus hangs lower after a short digit
+    if own and min(start, *number.value_range) < 0:  # a minus hangs lower after a short digit
         most += (max(heights) - min(heights)) / 2
     return (most / now - 1.) * float(at_base(number.length_over_dim(dim), "LabelColumn"))
 

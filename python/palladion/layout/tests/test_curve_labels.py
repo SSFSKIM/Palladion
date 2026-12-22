@@ -364,6 +364,119 @@ def test_a_thing_to_keep_clear_of_counts_where_it_goes():
     ax, c, _ = got
 
 
+@pytest.mark.parametrize("move", ["shift", "scale", "small"])
+def test_a_label_found_at_the_build_stays_with_its_plot_once_it_has_moved(move, tmp_path, pld_ir):  # noqa: F811
+    u = P.ValueTracker(0.)
+    c = P.ParametricFunction(lambda t: (4 * t * u.value, 0, 0), t_range=(0, 1))
+    name = tag(1)
+    room = P.Area(-1, -1, 4.5, 2) if move != "small" else P.Area(-1, -.05, 4.5, .13 + .9 * name.height)
+    names = P.CurveLabels({c: name}, room, side=P.UP)
+    s = scene_of(c, names, u, *corners(names[c]))
+    s.play(u.animate.set_value(1.))
+    plot = P.VGroup(c, names).animate
+    s.play(plot.scale(.5, about_point=P.ORIGIN) if move == "scale" else plot.shift(P.UP))
+    s.wait(.5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", AreaFitWarning)
+        ev = _run(s, tmp_path, pld_ir)
+    (first, size), (last, after) = (boxes(ev, ["l1"], f)["l1"] for f in (0, len(ev.frames) - 1))
+    np.testing.assert_allclose(last, first * .5 if move == "scale" else first + (0, 1), atol=1e-6)
+    np.testing.assert_allclose(after, size * (.5 if move == "scale" else 1), atol=1e-6)
+
+
+def test_a_value_that_goes_and_comes_back_by_steps_draws_no_more_than_it_drew():
+    ax, u = axes(), P.ValueTracker(0.)
+    c = P.ParametricFunction(lambda t: ax.c2p(6 * t * u.value, 2), t_range=(0, 1))
+    s = scene_of(ax, u, c, P.CurveLabels({c: tag(1)}, within=ax))
+    s.play(u.animate.set_value(.6))
+    s.play(u.animate.increment_value(-.6))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("turn", [lambda c: c.animate.rotate(P.PI / 2, about_point=P.ORIGIN), lambda c: P.Rotate(c, P.PI / 2),
+                                  lambda c: c.animate.flip(P.UP)])
+def test_labels_made_after_their_curve_was_turned_are_refused(turn):
+    c = P.Line((-2, -2, 0), (2, 2, 0), key="c")  # as wide and as high as before
+    s = scene_of(c)
+    s.play(turn(c))
+    with pytest.raises(ValueError, match="the curve 'c'.*was scaled, turned or bent by a play before"):
+        s.play(P.FadeIn(P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), at="end")))
+        s.to_wire()
+
+
+def test_a_label_is_gone_when_its_last_part_is():
+    for parts in (1, 2):
+        c = P.Line((-2, 0, 0), (2, 0, 0), key="c")
+        label = P.VGroup(tag(1), tag(2)).arrange(P.RIGHT)
+        s = scene_of(c, P.CurveLabels({c: label}, P.Area(-5, -3, 5, 3)))
+        for m in label[:parts]:
+            s.play(P.FadeOut(m))
+        s.play(c.animate.shift(P.DOWN))
+        if parts == 2:
+            s.to_wire()
+            continue
+        with pytest.raises(ValueError, match="would stay where it is"):
+            s.to_wire()
+
+
+def test_a_stroke_that_grows_over_its_label_is_refused_or_kept_clear_of():
+    def drawn(u):
+        c = P.ParametricFunction(lambda t: (4 * t * u, 0, 0), t_range=(0, 1), key="c")
+        return c, P.CurveLabels({c: tag(1)}, P.Area(-1, -1, 4.5, 2), side=P.UP)
+
+    for width in (8, 50):
+        c, names = drawn(1.)
+        s = scene_of(c, names)
+        s.play(c.animate.set_stroke(width=width))
+        if width == 8:
+            s.to_wire()
+            continue
+        with pytest.raises(ValueError, match="now touches its curve: a line is drawn wider.*buff="):
+            s.to_wire()
+    u = P.ValueTracker(0.)
+    c, names = drawn(u.value)
+    s = scene_of(c, names, u)
+    s.timeline = u.animate.set_value(1.)
+    s.to_wire()
+    before = names._plan._asked[1][0][0][1]
+    c.set_stroke(width=50)
+    s.to_wire()
+    assert names._plan._asked[1][0][0][1] - before == pytest.approx(.25 - .02, abs=.01)
+
+
+def test_a_thing_that_goes_to_and_fro_quickly_is_kept_clear_of():
+    u = P.ValueTracker(0.)
+    ball = P.Dot(radius=.15).move_to((4, 2 - 1.75 * X.sin(32 * P.PI * u.value), 0))
+    c = P.Line((-4, 0, 0), (4, 0, 0))
+    names = P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), clear_of=[ball], side=P.UP)
+    s = scene_of(c, u, ball, names)
+    s.play(u.animate(run_time=6.4, rate_func=P.linear).set_value(1.))
+    s.to_wire()
+    at = names._plan._asked[1][0][0]
+    assert abs(at[0] - 4) > .15 + names[0].width / 2
+
+
+def test_clear_of_may_be_made_as_it_is_read():
+    c = P.Line((-4, 0, 0), (4, 0, 0))
+    wall = P.Rectangle(width=3, height=2, fill_opacity=1).move_to((4, 0, 0))
+    names = P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), clear_of=iter([wall]))
+    assert names[0].get_right()[0] < 2.5
+
+
+def test_a_label_may_stand_past_the_start():
+    c = P.Line((-2, 0, 0), (2, 0, 0))
+    names = P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), at="start", side=P.LEFT)
+    np.testing.assert_allclose(names[0].get_right()[:2], (-2 - .12 - .02, 0), atol=1e-3)
+
+
+def test_a_plot_of_a_table_is_a_curve():
+    ax = axes()
+    table = X.SampledTable(0, 8, [1, 2, 3])
+    c = ax.plot(lambda x: X.sampled(table, x))
+    at = P.CurveLabels({c: tag(1)}, within=ax, at="end")[0].get_center()
+    assert abs(at[1] - ax.c2p(8, 3)[1]) < .8
+
+
 def test_what_was_moved_after_the_labels_were_made_is_refused():
     ax, c, names = one()
     P.VGroup(ax, c, names).shift(.5 * P.UP)
@@ -404,6 +517,29 @@ def test_a_live_number_in_a_label_keeps_its_room(tmp_path, pld_ir):  # noqa: F81
     np.testing.assert_allclose(lefts, lefts[0], atol=1e-6)
     assert places[-1][1][0] > 1.4 * places[0][1][0]
     assert all(at[0] + size[0] / 2 <= 6. + 1e-6 for at, size in places)
+
+
+@pytest.mark.parametrize("later", [False, True])
+@pytest.mark.parametrize("edge", [P.LEFT, P.ORIGIN, P.RIGHT])
+def test_a_live_number_keeps_the_room_on_the_side_it_grows_to(edge, later, tmp_path, pld_ir):  # noqa: F811
+    v, u = P.ValueTracker(1.), P.ValueTracker(0. if later else 1.)
+    c = P.Line((-4, 0, 0), (4, 0, 0)) if not later else P.ParametricFunction(lambda t: (8 * t * u.value - 4, 0, 0), t_range=(0, 1))
+    n = P.DecimalNumber(v.value, value_range=(0, 10000), edge_to_fix=edge, key="n")
+    area = P.Area(-5, -3, 5, 3)
+    names = P.CurveLabels({c: n}, area, at="start", side=P.UP)
+    s = scene_of(c, v, u, names, *corners(n))
+    s.play(v.animate(run_time=.5).set_value(10000.), u.animate(run_time=.5).set_value(1.))
+    ev = _run(s, tmp_path, pld_ir)
+    for f in range(len(ev.frames)):
+        at, size = boxes(ev, ["n"], f)["n"]
+        assert at[0] - size[0] / 2 > area.x0 - 1e-6 and at[1] - size[1] / 2 > .02 + .12 - .02
+
+
+def test_a_live_number_that_would_grow_over_the_rest_of_its_label_is_refused():
+    v = P.ValueTracker(1.)
+    label = P.VGroup(P.DecimalNumber(v.value, value_range=(0, 10000)), P.MathTex("m")).arrange(P.RIGHT, buff=.1)
+    with pytest.raises(ValueError, match="CurveLabels.*grows to .*Put the number last in the row"):
+        P.CurveLabels({P.Line((-4, 0, 0), (4, 0, 0)): label}, P.Area(-5, -3, 5, 3))
 
 
 def test_labels_are_found_by_curve_label_and_place():

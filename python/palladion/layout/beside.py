@@ -179,11 +179,12 @@ class _Line:
     points: np.ndarray
     along: np.ndarray
     ways: np.ndarray
-    ends: np.ndarray  # whether a point is the last of its piece
+    starts: np.ndarray  # whether a point is the first of its piece
+    ends: np.ndarray  # whether it is the last
 
     @classmethod
     def of(cls, curve: Curve, room, window: float) -> _Line:
-        points, along, ways, ends, start = [], [], [], [], 0.
+        points, along, ways, starts, ends, start = [], [], [], [], [], 0.
         for run in curve.runs:
             if len(run) < 2:
                 continue
@@ -193,13 +194,14 @@ class _Line:
             way = run[np.minimum(i + k, len(run) - 1)] - run[np.maximum(i - k, 0)]
             size = np.hypot(*way.T)
             way = np.where(size[:, None] > 1e-9, way / np.maximum(size, 1e-9)[:, None], (1., 0.))
-            points.append(run), along.append(start + at), ways.append(way), ends.append(i == len(run) - 1)
+            points.append(run), along.append(start + at), ways.append(way)
+            starts.append(i == 0), ends.append(i == len(run) - 1)
             start += at[-1]
         if not points:
-            return cls(np.zeros((0, 2)), np.zeros(0), np.zeros((0, 2)), np.zeros(0, dtype=bool))
-        points, along, ways, ends = map(np.concatenate, (points, along, ways, ends))
+            return cls(np.zeros((0, 2)), np.zeros(0), np.zeros((0, 2)), *[np.zeros(0, dtype=bool)] * 2)
+        points, along, ways, starts, ends = map(np.concatenate, (points, along, ways, starts, ends))
         inside = np.all((points >= room[:2]) & (points <= room[2:]), axis=1)
-        return cls(points[inside], along[inside], ways[inside], ends[inside])
+        return cls(points[inside], along[inside], ways[inside], starts[inside], ends[inside])
 
     def crest(self, height: float) -> float | None:
         """How far along the highest point is, where the curve comes down from it both ways by
@@ -242,10 +244,11 @@ def _places(line: _Line, half, off: float) -> _Places:
     for extra in (0., .5 * off, 1.2 * off):
         for sign in (1., -1.):
             add(p, sign * upper, along, np.full(len(p), sign), extra)
-    last = np.flatnonzero(line.ends)[-1:]  # past the end of the curve, straight on
-    for d in ((1., 0.), (-1., 0.), (0., 1.), (0., -1.)):
-        i = last[line.ways[last] @ d > .5]
-        add(line.points[i], np.tile(d, (len(i), 1)), line.along[i], np.zeros(len(i)), 0.)
+    # Past the ends of the curve, straight on.
+    for which, sign in ((np.flatnonzero(line.ends)[-1:], 1.), (np.flatnonzero(line.starts)[:1], -1.)):
+        for d in ((1., 0.), (-1., 0.), (0., 1.), (0., -1.)):
+            i = which[sign * line.ways[which] @ d > .5]
+            add(line.points[i], np.tile(d, (len(i), 1)), line.along[i], np.zeros(len(i)), 0.)
     return _Places(*map(np.concatenate, zip(*parts)))
 
 

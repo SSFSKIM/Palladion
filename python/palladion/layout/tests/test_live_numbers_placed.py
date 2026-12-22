@@ -115,3 +115,18 @@ def test_the_built_number_stays_inside_at_every_frame(tmp_path, pld_ir):  # noqa
         assert np.all(low >= (area.x0 - 1e-6, area.y0 - 1e-6)) and np.all(high <= (area.x1 + 1e-6, area.y1 + 1e-6)), f
         widths.append(high[0] - low[0])
     assert max(widths) > 2 * widths[0]  # it did grow
+
+
+@pytest.mark.parametrize("fixed", [P.LEFT, P.RIGHT, P.ORIGIN])
+@pytest.mark.parametrize("angle", [P.PI / 2, -P.PI / 2, P.PI])
+def test_a_turned_number_keeps_its_room_the_way_it_grows(angle, fixed, tmp_path, pld_ir):  # noqa: F811
+    v, n = live(0, 10000, 1., edge_to_fix=fixed)
+    area = P.Area(-2., -2., 2., 2.)
+    area.place(n.rotate(angle), align=P.UL)
+    s = P.Scene(fps=10)
+    s.add(v, n, P.Dot(n.live.get_corner(P.DL), key="low"), P.Dot(n.live.get_corner(P.UR), key="high"))
+    s.play(v.animate(run_time=.5).set_value(10000.))
+    ev = _run(s, tmp_path, pld_ir)
+    for f in range(len(ev.frames)):
+        for k in ("low", "high"):
+            assert np.all(np.abs(ev.points(k, f)[:, :2].mean(axis=0)) <= 2 + 1e-3)

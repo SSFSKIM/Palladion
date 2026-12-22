@@ -584,12 +584,13 @@ def _box(mob) -> np.ndarray:
 
 def _grown(number) -> np.ndarray:
     """The box of the widest value a number can show: it grows away from the edge it keeps."""
-    from .columns import _growth
+    from .columns import _growth, _reading
 
-    box, edge = _box(number), number.edge_to_fix
+    box = _box(number)
     for k in (0, 1):
-        more = _growth(number, k)
-        before = 0.0 if edge[k] < 0 else 1.0 if edge[k] > 0 else 0.5
+        more, (own, sign) = _growth(number, k), _reading(number, k)
+        edge = number.edge_to_fix[own] * sign
+        before = 0.0 if edge < 0 else 1.0 if edge > 0 else 0.5
         box[k] -= before * more
         box[k + 2] += (1.0 - before) * more
     return box
@@ -605,7 +606,7 @@ def _kept_room(mob) -> np.ndarray:
     return np.concatenate([boxes[:, :2].min(axis=0), boxes[:, 2:].max(axis=0)])
 
 
-def _check_numbers(mob, site) -> None:
+def _check_numbers(mob, site, who: str | None = None) -> None:
     """Refuses a number that would grow over what stands beside it in `mob`, and says of one
     that gives no range that no room is kept for it."""
     from .ink import pieces
@@ -627,7 +628,7 @@ def _check_numbers(mob, site) -> None:
             box = _grown(other) if _is_live(other) and other.value_range is not None else _box(other)
             if _overlap(most, box) and not _overlap(now, _box(other)):
                 raise ValueError(
-                    f"place({label(mob)}): {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
+                    f"{who or f'place({label(mob)})'}: {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
                     f"within its value_range={n.value_range}, over {label(other)} beside it. Put the number last in the "
                     "row, give its unit as unit=, keep its other edge (edge_to_fix=P.RIGHT), or leave more room between")
 

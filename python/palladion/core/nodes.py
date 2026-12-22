@@ -1032,6 +1032,9 @@ class Tracker(Node):
 
     KIND = fb.NodeKind.Tracker
     value = Prop(P.Value, 2)
+    # True of one that holds a constant which only the compile can find, and that nothing
+    # moves: what reads it is not bound to it, and an animation of that stays where it ends.
+    found_at_build = False
 
 
 class _Container(Node):
