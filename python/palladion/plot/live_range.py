@@ -71,10 +71,9 @@ __all__ = ["LiveRange"]
 
 
 def _graduations(stops):
-    """Each possible value once, with its coarsest step. The scales nest: a tick
-    never has to leave to make way for the finer ones. At each scale only visit
-    the part of a zoom where the step fits: span <= ten steps. Both bounds are
-    affine in span, so cut the segment there before enumerating the multiples."""
+    """Each possible value once, with its coarsest step. Visit only the part
+    of a zoom where the step fits. Both bounds are affine in span, so cut
+    each segment at twelve steps before enumerating the multiples."""
     values = {}
     for (a, b), (c, d) in zip(stops, stops[1:]):
         if b - a > d - c:
@@ -84,9 +83,9 @@ def _graduations(stops):
             for digit in (5, 2, 1):
                 step = digit, power
                 unit = multiple(1, step)
-                if 10 * unit < small * (1 - 1e-10):
+                if 12 * unit < small * (1 - 1e-10):
                     continue
-                t = 1. if 10 * unit >= large or small == large else max(0., (10 * unit - small) / (large - small))
+                t = 1. if 12 * unit >= large or small == large else max(0., (12 * unit - small) / (large - small))
                 lo = min(a, a + t * (c - a))
                 hi = max(b, b + t * (d - b))
                 i, j = math.ceil(lo / unit - 1e-9), math.floor(hi / unit + 1e-9)
@@ -94,12 +93,9 @@ def _graduations(stops):
                     raise ValueError(f"LiveRange{stops} would draw over 256 graduations: zoom out before panning, "
                                      "or turn off the ticks and numbers")
                 for k in range(i, j + 1):
-                    # Between halves, introduce .2 and .8 but leave .4 and
-                    # .6 for tenths: they are only a tenth from .5.
-                    if digit == 2 and k % 5 not in (0, 1, 4):
-                        continue
                     v = multiple(k, step)
-                    values[v] = max(unit, values.get(v, 0.))
+                    if v not in values or unit > values[v][0]:
+                        values[v] = unit, step, k
     return values
 
 
@@ -124,7 +120,7 @@ class _RollingPlan(_fit.Plan):
         self.ticks, self.ticked = [], []
         self.plain = bool(self.length and (says == "NumberLine" or not numbers))
         self.steps = _graduations(view.stops) if numbers or config.get("include_ticks", True) else {}
-        self.marks = {v: self._label(v, self._written([v - self.steps[v], v]))
+        self.marks = {v: self._label(v, self._written([v - self.steps[v][0], v]))
                       for v in sorted(self.steps) if numbers and v not in self.exclude}
 
     def make_labels(self, covered):
@@ -184,14 +180,15 @@ class _RollingPlan(_fit.Plan):
 
     def draw(self, line, fit):
         n, d = self.length, self.dim
-        pitch = max(n / 10 - .001, min(.55, n * .65))
+        pitch = max(n / 12, min(.55, n * .65))
         before = after = 0.
+        levels = sorted({(step, scale) for step, scale, _ in self.steps.values()}, reverse=True)
         pitches = {}
-        for scale in sorted(set(self.steps.values()), reverse=True):
-            for v, l in self.marks.items():
-                if self.steps[v] == scale:
-                    before = max(before, -l.box[d])
-                    after = max(after, l.box[d + 2])
+        for _, scale in levels:
+            for v, label in self.marks.items():
+                if self.steps[v][1] == scale:
+                    before = max(before, -label.box[d])
+                    after = max(after, label.box[d + 2])
             pitches[scale] = max(pitch, before + after + _fit.TOUCH + .1)
         obstacles = list(self._obstacles(fit))
         spans = [b - a for a, b in self.view.stops]
@@ -199,13 +196,21 @@ class _RollingPlan(_fit.Plan):
         tip = 0. if self.over else self.tip
         angle = line.get_angle()
         ticks, numbers = [], []
-        for v, step in sorted(self.steps.items()):
-            pitch = pitches[step]
-            if step * n <= min(spans) * pitch:
+        on = {scale: _rise(step * n / (hi - lo) - pitches[scale], [step * n / s - pitches[scale] for s in spans])
+              for step, scale in levels if step * n > min(spans) * pitches[scale]}
+        for v, (_, scale, k) in sorted(self.steps.items()):
+            if scale not in on:
                 continue
             at = n * (v - lo) / (hi - lo)
             positions = [n * (v - a) / (b - a) for a, b in self.view.stops]
-            visible = _rise(step * n / (hi - lo) - pitch, [step * n / s - pitch for s in spans])
+            visible = on[scale]
+            # 1, 2, 5 nest except at the handoff from halves to fifths.
+            # Retire .5 before .4 and .6 arrive. It rejoins the tenths.
+            digit, power = scale
+            if digit == 5 and k % 2:
+                visible *= X.maximum(1 - 2 * on.get((2, power), 0.), on.get((1, power), 0.))
+            elif digit == 2 and k % 5 in (2, 3):
+                visible = X.maximum(0., 2 * visible - 1.)
             # A bare line starts with Manim's unit step. Blend in finer
             # graduations once the first move has begun.
             if self.plain and self.low.is_integer() and not v.is_integer():

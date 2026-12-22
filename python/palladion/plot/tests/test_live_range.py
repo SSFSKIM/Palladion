@@ -194,3 +194,17 @@ def test_an_explicit_domain_and_fill_intersect_the_window_in_either_direction():
     view._progress.set_value(1.)
     points = area._base_vertices()
     np.testing.assert_allclose([points[:, 0].min(), points[:, 0].max()], [-4., 0.], atol=1e-10)
+
+
+def test_round_steps_are_uniform_at_rest():
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        view = P.LiveRange((0., .38), (.24, .38))
+        line = P.NumberLine(view, within=P.Area(-6, -1, 6, 1), include_numbers=True)
+        for i in (0, 1):
+            view._progress.set_value(i)
+            shown = [float(m.node.source) for m in line.numbers if at_base([m.node.base("opacity")], "label")[0]]
+            assert len(shown) >= 3
+            np.testing.assert_allclose(np.diff(shown), shown[1] - shown[0], atol=1e-12)

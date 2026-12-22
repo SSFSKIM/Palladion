@@ -66,7 +66,32 @@ The vertical axis now ends at 1 and numbers itself in finer steps. Three of the 
 - `P.data_range` gives round limits around lists of numbers and functions.
 - `P.LabelColumn({mark: label})` puts labels beside their marks, apart from each other, also while the marks move. `P.FadeIn(labels)` shows them all; `labels[mark]` is one label with its line.
 
-A stack of lines is one object: `area.place(P.Flex(first, second, direction="column", gap=.3))`. For a mark that leaves the plot, mix two maps in one expression: `mark.move_to((1 - u.value) * ax.c2p(1, v) + u.value * line.n2p(v))` flies from the axes to a number line as `u` goes from 0 to 1.
+A stack of lines is one object: `area.place(P.Flex(first, second, direction="column", gap=.3))`.
+
+## Look closer without enlarging the type
+
+Give the ruler all the ranges it will visit. It starts on the first, reserving room for the widest numbers. The last four answers spread out while zero fades away:
+
+```python
+import palladion as P
+
+scene = P.Scene(fps=30)
+view = P.LiveRange((0, .38), (.24, .38))
+ruler = P.NumberLine(view, within=P.Area(-6, -1, 6, 1), include_numbers=True)
+dots = [P.Dot(ruler.n2p(v), color="#ffbe68") for v in (0, .25, .316, .352, .364)]
+scene.add(ruler, *dots)
+scene.wait(.5)
+scene.play(view.to((.24, .38), run_time=1.4))
+scene.wait(1)
+scene.play(view.to(0))  # back to the first stop
+P.run(scene)
+```
+
+`view.to` takes a declared pair or its index. It travels through intervening stops in order. Time it like any animation: `view.to(1, rate_func=P.linear).at(voice.cue("look closer"))` zooms by the same factor each second. `view.low` and `view.high` are expressions, not numbers Python can read.
+
+Use the same view for `P.Axes(x_range=view, ...)` to keep two scales in step. Either axis can move. A continuous, traceable `ax.plot` (use NumPy or `P.expr`, not `math`) and `ax.get_area(curve)` stop at the plot edges. Dots, labels placed with `next_to` on the point and `LabelColumn` rows follow it and fade as it leaves. For a flight between maps that keeps following the second, give every mark the same `u = P.ValueTracker(0)`: place it at `P.interpolate(ax.c2p(1, v), ruler.n2p(v), u.value)` and play `u.animate.set_value(1)`.
+
+Live ranges are for linear axes and number lines, not planes, log scales, sampled plots or Riemann strips.
 
 ## Let one number drive the picture
 
