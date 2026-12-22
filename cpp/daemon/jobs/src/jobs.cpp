@@ -1001,7 +1001,6 @@ JobReply frame_job(const JobRequest& q) {
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
   const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
-  std::vector<std::uint8_t> png;
   ir::Hash frame_key, render_key;
   std::string source;
   std::uint32_t width = 0, height = 0;
@@ -1013,7 +1012,10 @@ JobReply frame_job(const JobRequest& q) {
       const render::frame::CpuFrame& px = f.pixels();
       width = px.width;
       height = px.height;
-      png = encode_png(px.rgba8, px.width, px.height, 4, &delegate.workers());
+      // The picture is what the job is asked for, so it is written before the frame's cache entry, which takes longer
+      // to compress than to draw; the reply still waits for the entry. pixels() has thrown if a submission the frame
+      // depends on failed. After any other backend error nothing is written, and the job is refused below.
+      if (backend_errors(g) == errors) write(out, encode_png(px.rgba8, px.width, px.height, 4, &delegate.workers()));
       frame_key = f.frame_key;
       render_key = f.render_key;
       source = source_name(f);
@@ -1028,7 +1030,6 @@ JobReply frame_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "frame");
   report_store_errors(stats, d);
-  write(out, png);
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fk = fbb.CreateString(frame_key.hex());
