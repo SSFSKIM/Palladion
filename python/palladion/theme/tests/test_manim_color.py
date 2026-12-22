@@ -157,11 +157,14 @@ def test_parsable_is_a_type_alias() -> None:
     assert isinstance(RED, ParsableManimColor) and isinstance("#FFFFFF", ParsableManimColor)
 
 
-def test_interpolation_by_a_varying_alpha_raises_the_read_guard() -> None:
+def test_interpolation_by_a_varying_alpha_gives_a_colour_that_varies() -> None:
+    from palladion.expr import Expr
     from palladion.ir.diagnostics import DiagnosticError
 
+    mixed = interpolate_color(RED, BLUE, palladion.ValueTracker(0.5).value)
+    assert len(mixed) == 3 and all(isinstance(c, Expr) for c in mixed)
     with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
-        interpolate_color(RED, BLUE, palladion.ValueTracker(0.5).get_value())
+        mixed.to_hex()
 
 
 # -- the HIGH review's cases and C3's ruling on number tuples -------------------------------

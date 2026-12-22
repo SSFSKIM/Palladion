@@ -61,3 +61,35 @@ The changed lines that repair layout (first round's definition) are counted from
 - **A**: the author's own programming or teaching choice, which no layout form could make for them.
 
 *Passes* if S and G are both 0 in all three. The author counts first, then a reader who has seen neither the SDK work nor the author's count, then this session; a line they place differently is named here. Films are judged as in the first round. The bar is on S + G because A is what any script in any library costs; A is reported beside it.
+
+## Results of the second round (2026-12-23, films on palladion-l4-spot2, SDK frozen at 7e93f4011)
+
+**No revision passes the bar of zero; the cost has come down.** Three new authors finished three lessons and three substantial revisions from the public material, with no SDK change. Repairs were about a fifth of the changed lines in the first round's two unseen revisions (53 of 280, 58 of 286), and are about an eighth here.
+
+| Revision | Author: lines, repairs (S / G / A) | Independent reader: lines, repairs (S / G / A) |
+|---|---|---|
+| Fit: six plants to ten flats, weights, two lines | 222, 17 (2 / 9 / 6) | 222, 17 (3 / 10 / 4) |
+| Test: one test to two, counts to odds | 292, 39 (17 / 7 / 15) | 279, 28 (12 / 6 / 10) |
+| Wave: square to sawtooth, error added | 325, 44 (34 / 9 / 1) | 298, 23 (6 / 6 / 11) |
+| All | 839, 100 (53 / 25 / 22) | 799, 68 (21 / 22 / 25) |
+
+The two readers differ most on the wave: its author counts as repairs what had to be written another way because the SDK failed (14 quick waves that never finished building, a fill too coarse for a rippled curve, a zoomed axis that can't be numbered in π); a reader of the diff alone sees new content there. I follow the author: without those failures the lines would not exist.
+
+`film_check` on every fifth frame of the revised films: no text touching or cut at rest; one strong finding, two curve names their author dimmed on purpose.
+
+**What the S lines were, and what is done about each**
+
+| Cause | Where | Done about it |
+|---|---|---|
+| No object for a counted crowd: whole rows and columns, visible marks, split again, gathered side by side | test, 11 to 12 lines | being built on `c3/crowd` |
+| A `Sequential` of `Parallel`s doubles the compiler's work at every step: 14 steps never finish, without a message | wave, 9 | `c3/fix-motion` |
+| After a `Parallel` of unequal lengths an unpinned action waits until just before the next pinned one, up to 5 s late, without a message | wave, 2 | `c3/fix-motion` |
+| `CurveLabels` after a `LiveRange` has moved asks for 74.7 GiB; refused after a plot was scaled into place | fit, 2 and names placed by hand | `c3/fix-placing` |
+| `ax.c2p(x, tracker.value)` after a play freezes the tracker without a message | wave, draft | `c3/fix-placing` |
+| Stacked plots of different ranges can't share a unit of y | wave, 6 to 10 | open |
+| A `LiveRange` axis numbered in multiples of π | wave, 6 | open |
+| `get_area` samples a rippled curve too coarsely | wave, 4 | open |
+| A part kept out of a matching rewrite | test, 3; fit | `c3/fix-motion` |
+| A label for a marked point that keeps clear of the curves | test, 3 | open |
+
+The G lines were mostly type cut by hand where `area.place` shrinks it, typed ranges where `P.data_range` follows, and times shortened by hand where an elastic `run_time` with `.until` follows. In the [comparison with Manim CE](2026-12-23-p1-c3-ce-comparison-results.md) the same habit is the largest cause: positions typed as in Manim.

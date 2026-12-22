@@ -69,6 +69,17 @@ fade: the two syntax trees, normalised (below), matched with S2's tie-breaks:
    its atoms on one side with all on the other instead, by Manim's distribution:
    `x + x -> 2x` merges both `x` into one, `a(b + c) -> ab + ac` splits `a` into two.
 
+Two things keep it from taking apart what a reader sees as one:
+
+- **A term goes whole where it can.** A part of its own that these rules would send to two parts
+  of the other side, where one part there holds all of it, is matched with that one first, the one with
+  the least beside it (`P(\\text{ill})` goes into `P(\\text{ill} \\mid A)`, and no letter of it to
+  `P(A)`); so is a part that would be made from two, where one holds it all. A part no other
+  holds, as the `a(b + c)` above, still splits.
+- **Letters of text pair only between texts that share most of them** (`_phrases`): more than half
+  of the longer one's, so `the` becomes `then` and `well` does not lend `before` its e. A letter of a text of
+  two or more letters never pairs with a symbol of mathematics.
+
 The tree stage is deterministic: nothing in it depends on item order, node order or
 string hashing, only on source positions and item content (every field the structure
 gives, ink included).
@@ -134,8 +145,8 @@ class Pair:
     fades out as it arrives (the extra arms of a merge). `fade`: a fade-transform
     (Manim's `FadeTransformPieces`: the source moves onto the target while fading out,
     the target in from the source) rather than a morph of outlines. `rule` says which
-    rule paired them: "part", "key_map", "mismatch" (stage 1), "subtree", "isolated",
-    "atom" (stage 2)."""
+    rule paired them: "part", "key_map", "mismatch" (stage 1), "term", "subtree",
+    "isolated", "atom" (stage 2)."""
 
     source: int | None
     target: int | None
@@ -353,6 +364,7 @@ class _View:
         # is unknown; its command's name may still be known) labels each of its items by
         # what it draws.
         self.key: dict[int, tuple[str, bool, int]] = {}
+        self.phrase = self._phrases()
         for n, ks in on.items():
             seen: dict[tuple, int] = {}
             lab = self._label(n)
@@ -417,6 +429,23 @@ class _View:
             here = inside or (kind == "ItemCmd" and self._command(n) in _TEXT_COMMANDS)
             stack.extend((c, here) for c in self._kids.get(n, []))
         return out
+
+    def _phrases(self) -> dict[int, int]:
+        """Per item of typeset text, the topmost text node that holds it: one `\\text{...}`, or a
+        paragraph's words (its formulas are not its text). An item of a text of one letter has
+        none: it pairs as a symbol does."""
+        out: dict[int, int] = {}
+        stack: list[tuple[int, int | None]] = [(r, None) for r in self._kids.get(None, [])]
+        while stack:
+            n, top = stack.pop()
+            top = (n if top is None else top) if n in self._textual else None
+            if top is not None:
+                out.update((k, top) for k in self._on.get(n, []))
+            stack.extend((c, top) for c in self._kids.get(n, []))
+        size: dict[int, int] = {}
+        for top in out.values():
+            size[top] = size.get(top, 0) + 1
+        return {k: top for k, top in out.items() if size[top] > 1}
 
     def _command(self, n: int) -> str | None:
         for c in self._kids.get(n, []):
@@ -536,7 +565,56 @@ def _subtrees(vs: _View, vt: _View, fs: set[int], ft: set[int], rule: str, out: 
 
 def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str] | None, rule: str, out: list) -> None:
     """Free atoms by key, the k-th with the k-th in reading order; a key in `many` by
-    Manim's distribution."""
+    Manim's distribution. The letters of a text go first, to a text that shares most of them
+    (`_alike`), and to nothing else."""
+    letters_s, letters_t = fs & vs.phrase.keys(), ft & vt.phrase.keys()
+    if letters_s or letters_t:
+        for a, b in _alike(vs, vt, letters_s, letters_t):
+            sa, sb = set(a), set(b)
+            _by_key(vs, vt, sa, sb, many, rule, out)
+            fs.difference_update(set(a) - sa)
+            ft.difference_update(set(b) - sb)
+        rest_s, rest_t = fs - letters_s, ft - letters_t
+        before_s, before_t = set(rest_s), set(rest_t)
+        _by_key(vs, vt, rest_s, rest_t, many, rule, out)
+        fs.difference_update(before_s - rest_s)
+        ft.difference_update(before_t - rest_t)
+        return
+    _by_key(vs, vt, fs, ft, many, rule, out)
+
+
+def _alike(vs: _View, vt: _View, fs: set[int], ft: set[int]) -> list[tuple[list[int], list[int]]]:
+    """The texts of free letters that pair, each with one of the other side: those that share
+    more than half of the longer one's, the most shared first, ties by reading order."""
+    def texts(v: _View, free: set[int]) -> list[tuple[list[int], dict]]:
+        got: dict[int, list[int]] = {}
+        for k in sorted(free, key=v.reading):
+            got.setdefault(v.phrase[k], []).append(k)
+        out = []
+        for items in got.values():
+            count: dict[tuple, int] = {}
+            for k in items:
+                count[v.key[k]] = count.get(v.key[k], 0) + 1
+            out.append((items, count))
+        return out
+
+    a, b = texts(vs, fs), texts(vt, ft)
+    cands = []
+    for i, (x, cx) in enumerate(a):
+        for j, (y, cy) in enumerate(b):
+            common = sum(min(n, cy.get(key, 0)) for key, n in cx.items())
+            if 2 * common > max(len(x), len(y)):
+                cands.append((-common, i, j))
+    out, seen_i, seen_j = [], set(), set()
+    for _, i, j in sorted(cands):
+        if i not in seen_i and j not in seen_j:
+            seen_i.add(i)
+            seen_j.add(j)
+            out.append((a[i][0], b[j][0]))
+    return out
+
+
+def _by_key(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str] | None, rule: str, out: list) -> None:
     groups: dict[tuple, tuple[list[int], list[int]]] = {}
     for k in sorted((k for k in fs if k in vs.key), key=vs.reading):
         groups.setdefault(vs.key[k], ([], []))[0].append(k)
@@ -583,6 +661,65 @@ def _units(s: MatchSide, t: MatchSide, vs: _View, vt: _View, fs: set[int], ft: s
             ft.difference_update(taken_b - sb)
 
 
+def _whole_terms(s: MatchSide, t: MatchSide, parts_s: list[int], parts_t: list[int], vs: _View, vt: _View,
+                 fs: set[int], ft: set[int], many, out: list) -> None:
+    """Matches, before the rest, each part of its own that `_trees` would take apart between two
+    parts of the other side while one part there holds all of it: with that one alone, the one
+    with the least beside it. Decided on what `_trees` gives with nothing held back."""
+    got: list[Pair] = []
+    _trees(s, t, vs, vt, set(fs), set(ft), many, got)
+
+    def scattered(mine: MatchSide, its: list[int], other: MatchSide, theirs: list[int], ends) -> list[tuple]:
+        home = {k: j for j in theirs for k in other.parts[j][1]}
+        out = []
+        for i in its:
+            items = set(mine.parts[i][1])
+            to = {home.get(b) for a, b in ends if a in items}
+            if len(items) > 1 and len(to) > 1:
+                out.append(i)
+        return out
+
+    def holds(small: tuple[set, _View], large: tuple[set, _View]) -> bool:
+        def count(items: set, v: _View) -> dict:
+            n: dict[tuple, int] = {}
+            for k in items:
+                n[v.key.get(k, k)] = n.get(v.key.get(k, k), 0) + 1
+            return n
+
+        a, b = count(*small), count(*large)
+        return all(b.get(key, 0) >= n for key, n in a.items())
+
+    def pair(i: int, j: int) -> None:
+        sa, sb = fs.intersection(s.parts[i][1]), ft.intersection(t.parts[j][1])
+        a, b = set(sa), set(sb)
+        _subtrees(vs, vt, sa, sb, "term", out)
+        _by_key(vs, vt, sa, sb, frozenset(), "term", out)
+        fs.difference_update(a - sa)
+        ft.difference_update(b - sb)
+
+    def free(side: MatchSide, i: int, left: set[int]) -> set[int] | None:
+        items = set(side.parts[i][1])
+        return items if items and items <= left else None
+
+    for i in scattered(s, parts_s, t, parts_t, [(p.source, p.target) for p in got]):
+        mine = free(s, i, fs)
+        at = [(len(b), j) for j in parts_t if mine and (b := free(t, j, ft)) and holds((mine, vs), (b, vt))]
+        if at:
+            pair(i, min(at)[1])
+    for j in scattered(t, parts_t, s, parts_s, [(p.target, p.source) for p in got]):
+        mine = free(t, j, ft)
+        at = [(len(a), i) for i in parts_s if mine and (a := free(s, i, fs)) and holds((mine, vt), (a, vs))]
+        if at:
+            pair(min(at)[1], j)
+
+
+def _trees(s: MatchSide, t: MatchSide, vs: _View, vt: _View, fs: set[int], ft: set[int], many, out: list) -> None:
+    """Stage 2's three rules over the free items (the module's docstring)."""
+    _subtrees(vs, vt, fs, ft, "subtree", out)
+    _units(s, t, vs, vt, fs, ft, many, out)
+    _atoms(vs, vt, fs, ft, many, "atom", out)
+
+
 # -- the function -------------------------------------------------------------------------
 
 
@@ -593,7 +730,8 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
     then (`trees`) the syntax trees over what that leaves; see the module docstring.
     `many`: atom keys (a character, or a command such as `\\alpha`) whose atoms align
     many-to-one or one-to-many in the tree stage. None aligns all repeated
-    atoms. Explicit pairs of part indices take priority over key matching."""
+    atoms. Explicit pairs of part indices take priority over key matching; one with None
+    in place of an index keeps the part out of every match, so it fades."""
     if trees:
         for name, side in (("source", source), ("target", target)):
             if not side.structure.syntax:
@@ -620,7 +758,10 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
 
     part_pairs = tuple(part_pairs)
     for i, j in part_pairs:
-        _align(ordered(source, source.parts[i][1]), ordered(target, target.parts[j][1]), out, "pinned", False)
+        if i is not None and j is not None:
+            _align(ordered(source, source.parts[i][1]), ordered(target, target.parts[j][1]), out, "pinned", False)
+    alone_s = {k for i, j in part_pairs if j is None for k in source.parts[i][1]}
+    alone_t = {k for i, j in part_pairs if i is None for k in target.parts[j][1]}
     smap = key_groups(source, {i for i, _ in part_pairs})
     tmap = key_groups(target, {j for _, j in part_pairs})
     # key_map first (what Manim draws: its later animation drives these glyphs).
@@ -630,15 +771,16 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
     for key in [k for k in smap if k in tmap]:
         _align(smap.pop(key), tmap.pop(key), out, "part", False)
 
-    paired_s = {p.source for p in out}
-    paired_t = {p.target for p in out}
+    paired_s = alone_s | {p.source for p in out}
+    paired_t = alone_t | {p.target for p in out}
     free_s = {k for k in range(len(source.structure.items)) if k not in paired_s}
     free_t = {k for k in range(len(target.structure.items)) if k not in paired_t}
 
     if trees and free_s and free_t:
-        _subtrees(vs, vt, free_s, free_t, "subtree", out)
-        _units(source, target, vs, vt, free_s, free_t, many, out)
-        _atoms(vs, vt, free_s, free_t, many, "atom", out)
+        _whole_terms(source, target, *([i for i, (_, items) in enumerate(side.parts) if left.issuperset(items)]
+                                       for side, left in ((source, free_s), (target, free_t))),
+                     vs, vt, free_s, free_t, many, out)
+        _trees(source, target, vs, vt, free_s, free_t, many, out)
 
     if transform_mismatches or fade_transform_mismatches:
         def leftover(groups: dict[str, list[list[int]]], free: set[int], side: MatchSide) -> list:
@@ -662,7 +804,7 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
     pairs = tuple(sorted(out, key=lambda p: (-1 if p.source is None else p.source,
                                              -1 if p.target is None else p.target,
                                              p.rule, p.appears, p.vanishes, p.fade)))
-    return Matching(pairs, tuple(sorted(free_s)), tuple(sorted(free_t)))
+    return Matching(pairs, tuple(sorted(free_s | alone_s)), tuple(sorted(free_t | alone_t)))
 
 
 __all__ = ["Pair", "Matching", "MatchSide", "match_tex"]
