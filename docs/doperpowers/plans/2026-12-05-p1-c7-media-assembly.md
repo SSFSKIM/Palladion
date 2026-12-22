@@ -99,8 +99,8 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
 
 - [x] (2026-12-22) Grounded against main; `D9` and `D10` agreed with palladion-e4; `D3` agreed with `C8`.
 - [x] (2026-12-22) Independent review of this plan: eight findings, all taken (`D1`, `D4`, `D6`–`D9`, `D11`, `M4`).
-- [ ] (2026-12-22) `M1` built and reviewed (pull request #658). On the L4, `master-check` holds; still to run: `mac`.
-- [ ] (2026-12-22) `M2` built and reviewed (one review, seven findings, all taken), on branch `c7/chunks`, stacked on #658. On the L4, `chunk-check`, `master-check`, `encode-check` and `examples` hold; still to run: `mac`. Measured on the L4, the 8.91-minute narrated scene (32,078 frames, 640x360, 53 of its 67 chunks repeats of others):
+- [x] (2026-12-22) `M1` is on main (#658, in the 44th landing). `master-check` holds on the L4 and the mini.
+- [x] (2026-12-22) `M2` is on main (#670, in the 44th; one review, seven findings, all taken). `chunk-check`, `master-check`, `encode-check` and `examples` hold on the L4 and the mini. Measured on the L4, the 8.91-minute narrated scene (32,078 frames, 640x360, 53 of its 67 chunks repeats of others):
 
   | | `M1` | `M2`, nothing kept | `M2`, run again |
   |---|---|---|---|
@@ -109,9 +109,11 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
   | the whole command | 18.7 s | 22 s, 20.5 s of it mixing and encoding the sound | 1.7 s |
 
   A sheet asked for during a master took 1.5 s. A first run was as long as its sound, 7 s of mixing and 13 s of encoding on one thread each, until the next item.
-- [ ] (2026-12-22) `M3` and `M5`'s bound built and reviewed (one review, six findings, all taken), with the sound's work shared over threads (`D14`): on branch `c7/shards`, stacked on `M2`'s. On the L4, `worker-check`, `chunk-check` and `master-check-long` hold; still to run: `mac`, and a join of the MacBook's and the mini's chunks. The 8.91-minute scene from nothing takes 5.9 s in place of 22: 4.6 s of sound beside 2.0 s of picture, and 1.0 s of joining.
-- [ ] (2026-12-22) `M4` built but for interpolation and reviewed (one review, five findings, all taken), on branch `c7/clips`: the reader, cadence, colour, match and identity (`pld_media_clip`), schema 38 with the SDK's and the materializer's side of it, and clip sound in the mix. What `C2`'s draw needs is there; its acceptance in a frame waits for that draw.
-- [ ] (2026-12-22) The chunk plan of a long video of real shots (`C11`'s film: 20,271 frames, eleven shots), on branch `c7/plan-cost`. On the L4, `palladion chunks` of its first chunk took 22.6 s on every run, nearly all of it frame keys. It now takes 7.2 s the first time after an edit and 2.1 s for a package the daemon has seen.
+- [ ] (2026-12-22) `M3` and `M5`'s bound are on main (#679, in the 44th; one review, six findings, all taken), with the sound's work shared over threads (`D14`). `worker-check`, `chunk-check` and `master-check-long` hold on the L4 and the mini; still to run: a join of the MacBook's and the mini's chunks. The 8.91-minute scene from nothing takes 5.9 s in place of 22: 4.6 s of sound beside 2.0 s of picture, and 1.0 s of joining.
+- [ ] (2026-12-22) `M4` is on main but for interpolation (#684, in the 44th; one review, five findings, all taken): the reader, cadence, colour, match and identity (`pld_media_clip`), schema 38 with the SDK's and the materializer's side of it, and clip sound in the mix. What `C2`'s draw needs is there; its acceptance in a frame waits for that draw.
+- [x] (2026-12-22) On main (#735, in the 45th): the chunk plan of a long video of real shots (`C11`'s film: 20,271 frames, eleven shots) is remembered. On the L4, `palladion chunks` of its first chunk took 22.6 s on every run, nearly all of it frame keys. It now takes 7.2 s the first time after an edit and 2.1 s for a package the daemon has seen.
+- [x] (2026-12-22) On main (#741, in the 45th): the mix's loudness and limiter over threads, and `palladion master` names a generated clip whose picture it leaves out.
+- [ ] (2026-12-23) Shorter pieces of sound for a short track (`D14`): #761, for the 46th.
 - [x] (2026-12-22) `M5`'s peaks on the 8.91-minute video from nothing, at the `preview` preset on the L4 (resident memory; the frame cache is not written by `--encode`):
 
   | | daemon | client | ffmpeg | GPU | disk, the video included | time |

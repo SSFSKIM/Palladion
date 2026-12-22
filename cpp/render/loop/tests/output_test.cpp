@@ -78,7 +78,7 @@ namespace {
 using namespace std::chrono_literals;
 using graph::OutputKind;
 using U = std::uint32_t;
-constexpr OutputKind kKinds[] = {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface};
+constexpr OutputKind kKinds[] = {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10};
 constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
 
 // ---- The world ----------------------------------------------------------------------------------------------------
@@ -146,12 +146,12 @@ Planned plan_of(const World& w, const graph::ResolvedPreset& p, const std::set<O
   return out;
 }
 
-// A two-plane surface of the even extent, as an encoder's NV12 surface (R8 luma, RG8 CbCr at half size).
-std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width, U height, U luma_width = 0) {
+// A two-plane surface of the even extent, as an encoder's NV12 surface (R8 luma, RG8 CbCr at half size), or its P010 one.
+std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width, U height, U bits = 8, U luma_width = 0) {
   const Extent e = even_extent(width, height);
   gpu::PlaneDesc luma, chroma;
-  luma.texture = {gpu::Format::R8Unorm, luma_width ? luma_width : e.width, e.height, 1, 1, 1, gpu::kTexStorage};
-  chroma.texture = {gpu::Format::RG8Unorm, (luma_width ? luma_width : e.width) / 2, e.height / 2, 1, 1, 1, gpu::kTexStorage};
+  luma.texture = {bits > 8 ? gpu::Format::R16Unorm : gpu::Format::R8Unorm, luma_width ? luma_width : e.width, e.height, 1, 1, 1, gpu::kTexStorage};
+  chroma.texture = {bits > 8 ? gpu::Format::RG16Unorm : gpu::Format::RG8Unorm, (luma_width ? luma_width : e.width) / 2, e.height / 2, 1, 1, 1, gpu::kTexStorage};
   auto a = td.surface({luma, chroma}, "nv12 surface");
   EXPECT_TRUE(a.surface) << a.what;
   return a.surface;
@@ -159,7 +159,7 @@ std::shared_ptr<gpu::Surface> nv12_surface(gpu::trace::TraceDevice& td, U width,
 
 // The surface engine.out.surface writes on a class: the two planes, or on vulkan_core NVENC's one padded buffer.
 std::shared_ptr<gpu::Surface> encoder_surface(gpu::trace::TraceDevice& td, U width, U height, U bits = 8) {
-  if (td.device().deviceClass() == gpu::DeviceClass::AppleTile) return nv12_surface(td, width, height);
+  if (td.device().deviceClass() == gpu::DeviceClass::AppleTile) return nv12_surface(td, width, height, bits);
   gpu::PlaneDesc p;
   p.kind = gpu::SlotKind::Bytes;
   p.bytes = linear_surface_bytes(width, height, bits);
@@ -176,7 +176,7 @@ TEST(OutputKinds, ModuleIsPinned) {
   const auto m = shaders::outputs();
   ASSERT_TRUE(m);
   EXPECT_TRUE(m->noContract) << "shaders/loop/outputs.slang must be built with NO_CONTRACT";
-  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPlanes"}) {
+  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPlanes", "csPlanes10"}) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
   }
@@ -194,7 +194,8 @@ TEST(OutputKinds, GroupSizesAreTheKernels) {
       {outputs.get(), "csPlanes", abi::kPlanesGroup},         {bytes.get(), "csFusedRgba8", abi::kFusedRgba8Group},
       {bytes.get(), "csFusedRgba32", abi::kFusedWideGroup},   {bytes.get(), "csFusedBlocks", abi::kFusedBlocksGroup},
       {bytes.get(), "csFusedBlocks32", abi::kFusedWideGroup}, {bytes.get(), "csFusedWords", abi::kFusedWordsGroup},
-      {planes.get(), "csFusedPlanes", abi::kFusedPlanesGroup}};
+      {planes.get(), "csFusedPlanes", abi::kFusedPlanesGroup}, {planes.get(), "csFusedPlanes10", abi::kFusedPlanesGroup},
+      {outputs.get(), "csPlanes10", abi::kPlanesGroup}};
   for (const auto& [module, name, group] : kernels) {
     const auto e = std::ranges::find_if(module->entries, [&](const gpu::ShaderEntry& x) { return x.name == name; });
     ASSERT_NE(e, module->entries.end()) << name;
@@ -234,10 +235,10 @@ TEST(OutputKinds, EverySetOfRootsPlans) {
     World w(cls);
     auto p = w.preset(64, 48);
     ASSERT_TRUE(p);
-    for (U set = 0; set < 8; ++set)
+    for (U set = 0; set < 1u << std::size(kKinds); ++set)
       for (bool cache : {false, true}) {
         std::set<OutputKind> kinds;
-        for (U k = 0; k < 3; ++k)
+        for (U k = 0; k < std::size(kKinds); ++k)
           if (set & (1u << k)) kinds.insert(kKinds[k]);
         const Planned pl = plan_of(w, *p, kinds, 64, 48, cache);
         ASSERT_TRUE(pl.plan) << gpu::className(cls) << " set " << set << " cache " << cache << ": " << pl.error;
@@ -361,15 +362,16 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   ASSERT_EQ(I.units.size(), 1u);
   const graph::Unit& unit = I.units[0];
 
-  // Its work, and the Cost it declared on this class. On vulkan_core engine.out.surface is the linear buffer.
-  const bool eight = cls == gpu::DeviceClass::VulkanCore && c.kind == OutputKind::Surface, linear = ten || eight;
+  // Its work, and the Cost it declared on this class. On vulkan_core a surface kind is the linear buffer.
+  const bool linear = cls == gpu::DeviceClass::VulkanCore && (ten || c.kind == OutputKind::Surface);
+  const char* implementation = !linear ? output_implementation(c.kind) : ten ? kLinearSurface10Implementation : kLinearSurfaceImplementation;
   const graph::Work* work = nullptr;
   for (U wi : unit.works)
-    if (I.works[wi].implementation == (eight ? kLinearSurfaceImplementation : output_implementation(c.kind))) work = &I.works[wi];
+    if (I.works[wi].implementation == implementation) work = &I.works[wi];
   ASSERT_TRUE(work);
   ASSERT_EQ(work->fragment->passes.size(), 1u);
   const graph::PassTemplate& tmpl = work->fragment->passes[0];
-  const graph::Cost declared = eight ? linear_surface_cost() : output_cost(c.kind, cls);
+  const graph::Cost declared = linear ? linear_surface_cost() : output_cost(c.kind, cls);
   ASSERT_TRUE(tmpl.cost);
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
@@ -502,7 +504,6 @@ TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
       for (const auto& [wd, ht] : std::vector<std::pair<U, U>>{{64, 48}, {1366, 11}, {1367, 13}, {1368, 11},
                                                                {65, 33}, {1, 1}, {130, 7}})
         for (std::uint64_t ns : {0, 7'000, 9'000, 20'000}) {
-          if (k == OutputKind::Surface10 && cls != gpu::DeviceClass::VulkanCore) continue;
           drift(cls, {k, wd, ht, ns});
           if (HasFatalFailure()) return;
         }
@@ -605,7 +606,7 @@ void refuses_planes_of_another_extent(const World& w) {
   ctx.device = &w.td->device();
   const auto frame = test::frame_context(0);
   ctx.frame = frame->context();
-  ctx.surfaces = {nv12_surface(*w.td, 64, 64, /*luma_width=*/128)};
+  ctx.surfaces = {nv12_surface(*w.td, 64, 64, 8, /*luma_width=*/128)};
   graph::Instantiated inst = graph::instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   const graph::Unit& unit = inst.instance->units.at(0);
@@ -1076,24 +1077,27 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
   }
 }
 
-// An encoder of 10-bit samples: a job in 10 bits has its surfaces, and neither depth takes the other's ring:
-// rows of more than 128 samples are longer in 10 bits.
+// The surfaces of an encoder that takes the kind.
+MakeSurface ring(OutputKind k) {
+  return [bits = k == OutputKind::Surface10 ? 10u : 8u](gpu::trace::TraceDevice& td, U width, U height) { return encoder_surface(td, width, height, bits); };
+}
+
+// An encoder of 10-bit samples: a job in 10 bits has its surfaces, and neither depth takes the other's ring: its planes
+// are of another format, and in one linear plane rows of more than 128 samples are longer in 10 bits.
 TEST(OutputKinds, AnotherDepthsSurfaceFailsByName) {
-  const auto ring = [](U bits) -> MakeSurface {
-    return [bits](gpu::trace::TraceDevice& td, U width, U height) { return encoder_surface(td, width, height, bits); };
-  };
-  for (U kind : {8u, 10u})
+  for (gpu::DeviceClass cls : kClasses) for (U kind : {8u, 10u})
     for (U surface : {8u, 10u}) {
-      SCOPED_TRACE(std::to_string(kind) + " bits into a ring of " + std::to_string(surface));
-      const EngineRun r = run_engine(World(gpu::DeviceClass::VulkanCore), {kind == 10 ? OutputKind::Surface10 : OutputKind::Surface},
-                                     2, false, 3, ring(surface), 0, 0, {}, 130, 34);
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(kind) + " bits into a ring of " + std::to_string(surface));
+      const EngineRun r = run_engine(World(cls), {kind == 10 ? OutputKind::Surface10 : OutputKind::Surface},
+                                     2, false, 3, ring(surface == 10 ? OutputKind::Surface10 : OutputKind::Surface), 0, 0, {}, 130, 34);
       if (kind == surface) {
         EXPECT_EQ(r.failure, Failure::None) << r.text;
         EXPECT_EQ(r.given, 3u);
         continue;
       }
       EXPECT_NE(r.failure, Failure::None);
-      EXPECT_NE(r.text.find("of rows " + std::string(kind == 10 ? "512" : "256") + " bytes apart"), std::string::npos) << r.text;
+      const std::string why = cls == gpu::DeviceClass::AppleTile ? "is of format" : "of rows " + std::string(kind == 10 ? "512" : "256") + " bytes apart";
+      EXPECT_NE(r.text.find(why), std::string::npos) << r.text;
       EXPECT_TRUE(r.committed.empty());
     }
 }
@@ -1125,13 +1129,16 @@ struct FusedWorld {
       for (auto c : i.classes) ASSERT_TRUE(r.prefer(i.kind, c, {i.id}, &e)) << e;
     };
     add(*production.implementation("engine.composite", "motion.composite"), counts->composite);
-    for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface10}) add(output_implementation_of(k), counts->output);
-    for (graph::Implementation i : {linear_surface_implementation(), output_implementation_of(OutputKind::Surface)}) {
-      counted(i.exec, counts->output);
-      ASSERT_TRUE(r.add_implementation(i, &e)) << e;
+    for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12}) add(output_implementation_of(k), counts->output);
+    for (OutputKind k : {OutputKind::Surface, OutputKind::Surface10}) {
+      graph::Implementation planes = output_implementation_of(k), one = linear_surface_implementation(k == OutputKind::Surface10 ? 10 : 8);
+      for (graph::Implementation* i : {&planes, &one}) {
+        counted(i->exec, counts->output);
+        ASSERT_TRUE(r.add_implementation(*i, &e)) << e;
+      }
+      ASSERT_TRUE(r.prefer(planes.kind, gpu::DeviceClass::AppleTile, {planes.id}, &e)) << e;
+      ASSERT_TRUE(r.prefer(planes.kind, gpu::DeviceClass::VulkanCore, {one.id}, &e)) << e;
     }
-    ASSERT_TRUE(r.prefer("engine.out.surface", gpu::DeviceClass::AppleTile, {output_implementation(OutputKind::Surface)}, &e)) << e;
-    ASSERT_TRUE(r.prefer("engine.out.surface", gpu::DeviceClass::VulkanCore, {kLinearSurfaceImplementation}, &e)) << e;
     for (FusedOutput o : kFusedOutputs) {
       graph::FusedForm f = fused_output(o);
       counted(f.exec, counts->fused);
@@ -1141,8 +1148,9 @@ struct FusedWorld {
 };
 
 FusedOutput form_of(OutputKind k, gpu::DeviceClass cls) {
-  if (k != OutputKind::Surface) return k == OutputKind::Rgba8 ? FusedOutput::Rgba8 : FusedOutput::Nv12;
-  return cls == gpu::DeviceClass::VulkanCore ? FusedOutput::Linear : FusedOutput::Planes;
+  for (FusedOutput o : kFusedOutputs)
+    if (kind_of(o) == k && (cls == gpu::DeviceClass::VulkanCore ? !planar(o) : !linear(o))) return o;
+  throw std::logic_error("no form of this kind");
 }
 
 // What the graph takes a form for: one step and one reader of the picture. The rest is the chain's.
@@ -1172,10 +1180,11 @@ TEST(FusedOutputs, TheEnginesFramesTakeTheForm) {
       for (Class of : {Class::Master, Class::Edit}) {
         SCOPED_TRACE(std::string(gpu::className(cls)) + " " + name(form_of(k, cls)) + (of == Class::Edit ? " edit" : " master"));
         const FusedWorld f(cls);
-        const EngineRun r = run_engine(f.w, {k}, k == OutputKind::Surface ? 2 : 0, false, 3, {}, 0, 0, {}, 64, 64, of);
+        const bool surface = k == OutputKind::Surface || k == OutputKind::Surface10;
+        const EngineRun r = run_engine(f.w, {k}, surface ? 2 : 0, false, 3, surface ? ring(k) : MakeSurface{}, 0, 0, {}, 64, 64, of);
         EXPECT_EQ(r.failure, Failure::None) << r.text;
         EXPECT_EQ(r.committed.size(), 3u);
-        if (k == OutputKind::Surface) EXPECT_EQ(r.given, 3u);  // the form's surfaces are the consumer's before its commits
+        if (surface) EXPECT_EQ(r.given, 3u);  // the form's surfaces are the consumer's before its commits
         EXPECT_GE(f.counts->fused, 3u);
         EXPECT_EQ(f.counts->composite, 0u);
         EXPECT_EQ(f.counts->output, 0u);
@@ -1369,6 +1378,7 @@ TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
   }
   reference::Picture white{2, 2, std::vector<float>(16, 1.0f)}, black{2, 2, std::vector<float>(16, 0.0f)};
   EXPECT_EQ(reference::p010(white), (std::vector<std::uint16_t>{940 << 6, 940 << 6, 940 << 6, 940 << 6, 512 << 6, 512 << 6}));
+  EXPECT_EQ(reference::p010(white, reference::SumOrder::Rows), reference::p010(white));
   EXPECT_EQ(reference::p010(black), (std::vector<std::uint16_t>{64 << 6, 64 << 6, 64 << 6, 64 << 6, 512 << 6, 512 << 6}));
 }
 

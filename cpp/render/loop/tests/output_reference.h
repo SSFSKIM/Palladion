@@ -54,8 +54,9 @@ std::vector<std::uint8_t> nv12(const Picture& p);
 
 /// The sRGB encoding engine.out.surface10 takes of a display-linear channel.
 float srgb_value(float linear);
-/// engine.out.surface10's rows of the even width without padding (in Columns order): luma, then CbCr pairs.
-std::vector<std::uint16_t> p010(const Picture& p);
+/// engine.out.surface10's rows of the even width without padding: luma, then CbCr pairs. Its linear plane's in Columns
+/// order, its two planes' in Rows order.
+std::vector<std::uint16_t> p010(const Picture& p, SumOrder order = SumOrder::Columns);
 
 /// engine.out.surface's planes (in Rows order): luma, then CbCr pairs.
 struct Planes {

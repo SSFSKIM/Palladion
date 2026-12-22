@@ -34,8 +34,8 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, on ? out.fused : out.chain));
   }
   ASSERT_FALSE(out.chain.empty());
-  if (is_linear(ask.form))
-    for (auto* bytes : {&out.chain, &out.fused}) *bytes = tight(*bytes, ask.form == FusedOutput::Linear10 ? 10 : 8, ask.width, ask.height);
+  if (linear(ask.form))
+    for (auto* bytes : {&out.chain, &out.fused}) *bytes = tight(*bytes, bits_of(ask.form), ask.width, ask.height);
   ASSERT_EQ(out.fused.size(), out.chain.size());
 }
 // How many bytes differ, and the most that one does.
@@ -63,12 +63,12 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
   constexpr Look looks[] = {{{}, "AgX"}, {{.overlay = true}, "AgX"}, {{.empty = true}, "AgX"}, {{.overlay = true}, "test:reinhard-w4"},
                             {{.overlay = true, .formula = true}, "AgX"}};
   for (FusedOutput form : loop::kFusedOutputs) {
-    if (is_linear(form) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
-    const auto reg = registry(is_linear(form));
+    if (linear(form) && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    const auto reg = registry(linear(form));
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
-    const auto tiled = registry(is_linear(form), true, true);
+    const auto tiled = registry(linear(form), true, true);
     const auto tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(tiled_pl) << why;
     U shown = 0;  // frames in which the overlay's or the scene's many colours reach the bytes

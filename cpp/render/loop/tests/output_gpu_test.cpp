@@ -119,8 +119,7 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
     }
-    if (which != World::Linear) return;
-    const Implementation ten = linear_check(OutputKind::Surface10);
+    const Implementation ten = which == World::Linear ? linear_check(OutputKind::Surface10) : planes_check(OutputKind::Surface10);
     ASSERT_TRUE(r.add_implementation(ten, &error)) << error;
     for (auto cls : ten.classes) ASSERT_TRUE(r.prefer(ten.kind, cls, {ten.id}, &error)) << error;
   });
@@ -194,8 +193,7 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   std::string why;
   const auto preset = resolve_preset(*p, *reg, dev.deviceClass(), dev.facts(), &why);
   ASSERT_TRUE(preset) << why;
-  std::set<OutputKind> kinds{OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface};
-  if (!reg->members(output_kind_id(OutputKind::Surface10), "check.out.surface10.linear").empty()) kinds.insert(OutputKind::Surface10);
+  const std::set<OutputKind> kinds{OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10};
   const BuildResult built = test::picture_graph(*reg, kinds, pic.width, pic.height);
   ASSERT_TRUE(built.graph) << built.errors.at(0).message;
   const Canonical canon = canonical(*built.graph);
@@ -248,14 +246,15 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   }
 }
 
-// The first difference of two byte strings, or empty.
-std::string first_difference(const std::vector<std::uint8_t>& got, const std::vector<std::uint8_t>& want) {
+// The first difference of two planes, or empty.
+template <class T>
+std::string first_difference(const std::vector<T>& got, const std::vector<T>& want) {
   if (got.size() != want.size()) return "sizes " + std::to_string(got.size()) + " and " + std::to_string(want.size());
   std::size_t n = 0, first = 0;
   for (std::size_t i = 0; i < got.size(); ++i)
     if (got[i] != want[i] && !n++) first = i;
   if (!n) return {};
-  return std::to_string(n) + " bytes differ, the first at " + std::to_string(first) + ": " + std::to_string(got[first]) +
+  return std::to_string(n) + " values differ, the first at " + std::to_string(first) + ": " + std::to_string(got[first]) +
          " for " + std::to_string(want[first]);
 }
 
@@ -295,6 +294,15 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
       const reference::Planes g = planes_of(got.bytes["engine.out.surface"], x.width, x.height);
       EXPECT_EQ(first_difference(g.luma, planes.luma), "") << "luma";
       EXPECT_EQ(first_difference(g.chroma, planes.chroma), "") << "chroma";
+      const auto ten = samples_of(got.bytes["engine.out.surface10"]);
+      EXPECT_EQ(first_difference(ten, reference::p010(pic, reference::SumOrder::Rows)), "") << "10 bits";
+      EXPECT_TRUE(std::ranges::all_of(ten, [](std::uint16_t v) { return v % 64 == 0; }));
+      if (x.width >= 64) {  // the 8-bit codes moved up are another picture
+        std::vector<std::uint16_t> eight;
+        for (const auto* plane : {&planes.luma, &planes.chroma})
+          for (std::uint8_t v : *plane) eight.push_back(std::uint16_t(v * 4 * 64));
+        EXPECT_NE(first_difference(ten, eight), "");
+      }
       // The pad (S16's fixture case): an odd width's last column and an odd height's last row repeat the edge's codes.
       const auto& n = got.bytes["engine.out.nv12"];
       const Extent e = even_extent(x.width, x.height);

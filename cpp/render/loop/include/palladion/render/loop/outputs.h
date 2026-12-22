@@ -1,5 +1,5 @@
 // The output kinds' implementations (C12 N4, the frame loop plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md,
-// S16): engine.out.rgba8, engine.out.nv12 and engine.out.surface (graph/today.h), each one compute pass that reads the
+// S16): engine.out.rgba8, engine.out.nv12, engine.out.surface and engine.out.surface10 (graph/today.h), each one compute pass that reads the
 // picture (regions::kPicture, the composite's display-linear RGBA32Float) and writes one form. Their kernels are
 // shaders/loop/outputs.slang.
 //
@@ -15,9 +15,11 @@
 //                   reads one buffer through CUDA: gpu/export.h). A second implementation of engine.out.surface, on
 //                   vulkan_core only and preferred there. Its bytes are loop.nv12.v1's, not the two-plane form's, whose
 //                   chroma sums in another order; what a row holds past the picture's width is unspecified.
-//   loop.p010-linear.v1  engine.out.surface10's, on vulkan_core only: the same planes with a 10-bit sample in the high
-//                   bits of 16, so its rows are twice as long. Its samples come from the picture's own values and not
-//                   from an 8-bit code of them.
+//   loop.p010-surface.v1  engine.out.surface10's: loop.nv12-surface.v1's planes with a 10-bit sample in the high bits of
+//                   16 (R16Unorm, RG16Unorm). Its samples come from the picture's own values and not from an 8-bit
+//                   code of them.
+//   loop.p010-linear.v1  the same samples in one linear plane, as loop.nv12-linear.v1 lays it out with rows twice as long,
+//                   summed in that form's order; on vulkan_core only and preferred there.
 //
 // The bytes: writeFinal's code (shaders/frame/composite_common.slang) decided exactly by thresholds, then the
 // conversion's BT.709 limited-range matrix (kVideoTags, cpp/media) on those codes as k / 255, in binary32 in a fixed
@@ -46,10 +48,12 @@ inline constexpr char kNv12Form[] = "loop.nv12.v1";
 inline constexpr char kSurfaceForm[] = "loop.nv12-surface.v1";
 inline constexpr char kLinearSurfaceForm[] = "loop.nv12-linear.v1";
 inline constexpr char kLinearSurfaceImplementation[] = "loop.out.surface-linear";
+inline constexpr char kSurface10Form[] = "loop.p010-surface.v1";
 inline constexpr char kLinearSurface10Form[] = "loop.p010-linear.v1";
+inline constexpr char kLinearSurface10Implementation[] = "loop.out.surface10-linear";
 
-/// The implementation of an output kind ("loop.out.rgba8", "loop.out.nv12", "loop.out.surface"), on both classes; and
-/// "loop.out.surface10-linear", on vulkan_core.
+/// The implementation of an output kind on both classes: "loop.out.rgba8", "loop.out.nv12", "loop.out.surface",
+/// "loop.out.surface10".
 const char* output_implementation(graph::OutputKind k);
 /// The form it writes.
 const char* output_form(graph::OutputKind k);
@@ -88,7 +92,7 @@ VideoRows video_rows(std::uint32_t bits = 8);
 
 /// Each kind's pass's declared Cost on a class (what its fragment declares).
 graph::Cost output_cost(graph::OutputKind k, gpu::DeviceClass c);
-graph::Cost linear_surface_cost();  // on vulkan_core, its one class
+graph::Cost linear_surface_cost();  // of either depth, on vulkan_core, their one class
 
 /// The pushed blocks of the kinds' kernels (shaders/loop/outputs.slang), as record writes them; outputs.cpp asserts their
 /// layout against the shader tool's.
@@ -122,20 +126,20 @@ inline constexpr std::uint32_t kNv12Group[2] = {64, 1};
 inline constexpr std::uint32_t kPlanesGroup[2] = {8, 8};
 }  // namespace abi
 
-/// Registers the five forms. On a registry with register_today_kinds and the picture's form
+/// Registers the six forms. On a registry with register_today_kinds and the picture's form
 /// (regions::register_composite).
 void register_output_forms(graph::Registry& r);
-/// A kind's implementation, on the classes it has, as register_output_kinds registers it (a test wraps it).
+/// A kind's implementation on both classes, as register_output_kinds registers it (a test wraps it).
 graph::Implementation output_implementation_of(graph::OutputKind k);
-/// engine.out.surface's linear implementation, on vulkan_core.
-graph::Implementation linear_surface_implementation();
-/// The forms and the implementations, each the line of its kind on both classes (engine.out.surface's on vulkan_core:
-/// the linear one, then the planes).
+/// The linear implementation of engine.out.surface, or of engine.out.surface10 for `bits` of 10, on vulkan_core.
+graph::Implementation linear_surface_implementation(std::uint32_t bits = 8);
+/// The forms and the implementations, each the line of its kind on both classes (a surface kind's on vulkan_core: the
+/// linear one, then the planes).
 void register_output_kinds(graph::Registry& r);
 
 /// Why a sink's surface cannot be bound as a product of the surface form `form` for a picture of width x height, or
 /// empty when it can. Any surface form: one plane a component, each of the component's kind, a texture plane of its
-/// format with at least its usage, one layer, one level and one sample. engine.out.surface's forms also need the picture's
+/// format with at least its usage, one layer, one level and one sample. The surface kinds' own forms also need the picture's
 /// even extent: the two planes that extent and half of it, the linear plane exactly linear_surface_bytes. The engine asks before it binds, so a sink that does not fit fails the job by
 /// name and is never indexed past its planes or written past them.
 std::string surface_refusal(const graph::Form& form, const gpu::Surface& surface, std::uint32_t width,

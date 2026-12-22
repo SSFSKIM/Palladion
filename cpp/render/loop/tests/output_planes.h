@@ -20,7 +20,7 @@ inline constexpr char kPlanesForm[] = "loop.check.planes";
 
 struct CapturePush {
   std::uint64_t bytes;
-  std::uint32_t width, height, pad0, pad1;
+  std::uint32_t width, height, most, pad1;
   std::uint64_t luma, chroma;
 };
 static_assert(sizeof(CapturePush) == check::push::check::gCapture::size);
@@ -50,12 +50,12 @@ inline void register_readback_forms(graph::Registry& r) {
 }
 
 /// `x`, `passes` passes whose last writes the planes as link `link`'s main product, with that pass after it.
-inline graph::Executable captured(graph::Executable x, const std::string& id, std::uint32_t link = 0, std::uint32_t passes = 1) {
+inline graph::Executable captured(graph::Executable x, const std::string& id, std::uint32_t bits, std::uint32_t link = 0, std::uint32_t passes = 1) {
   using namespace graph;
   const auto m = check::check();
   x.modules.push_back(m);
   x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCapturePlanes", id + ".capture"});
-  x.plan = [plan = x.plan, link, passes](std::span<const NodeShape> s, const PlanContext& pc) {
+  x.plan = [plan = x.plan, bits, link, passes](std::span<const NodeShape> s, const PlanContext& pc) {
     Fragment f = plan(s, pc);
     const std::uint32_t luma = std::uint32_t(f.slots.size()), chroma = luma + 1;
     for (UseTemplate& u : f.passes.at(passes - 1).uses) {
@@ -63,8 +63,8 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
       else if (u.slot == SlotRef::output(Port::Main, 1, link)) u.slot = SlotRef::own(chroma);
     }
     constexpr auto usage = gpu::kTexStorage | gpu::kTexSampled;
-    f.slots.push_back({"luma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::R8Unorm, usage});
-    f.slots.push_back({"chroma", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RG8Unorm, usage});
+    f.slots.push_back({"luma", gpu::SlotKind::Texture, gpu::Memory::Scratch, bits > 8 ? gpu::Format::R16Unorm : gpu::Format::R8Unorm, usage});
+    f.slots.push_back({"chroma", gpu::SlotKind::Texture, gpu::Memory::Scratch, bits > 8 ? gpu::Format::RG16Unorm : gpu::Format::RG8Unorm, usage});
     PassTemplate capture;
     capture.name = "capture";
     capture.uses = {{SlotRef::own(luma), gpu::Access::Read, gpu::kStageCompute},
@@ -83,12 +83,12 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
     s.slots.resize(s.extents.size());
     return s;
   };
-  x.record = [record = x.record, passes](RecordContext& c) {
+  x.record = [record = x.record, bits, passes](RecordContext& c) {
     if (c.template_index < passes) return record(c);
     auto* e = c.open();
     if (!e) return;
     const Extent x = even_extent(c.width, c.height);
-    const CapturePush p{e->address(c.uses[2][0]), x.width, x.height, 0, 0, e->handle(c.uses[0][0]),
+    const CapturePush p{e->address(c.uses[2][0]), x.width, x.height, bits > 8 ? 65535u : 255u, 0, e->handle(c.uses[0][0]),
                         e->handle(c.uses[1][0])};
     e->dispatch(c.pipelines.back(), &p, sizeof p, (x.width + 7) / 8, (x.height + 7) / 8);
     e->end();
@@ -96,12 +96,13 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
   return x;
 }
 
-/// engine.out.surface's production implementation, its planes captured.
-inline graph::Implementation planes_check() {
-  graph::Implementation i = output_implementation_of(graph::OutputKind::Surface);
-  i.id = "check.out.surface";
+/// The production implementation of a surface kind's two planes, captured.
+inline graph::Implementation planes_check(graph::OutputKind k = graph::OutputKind::Surface) {
+  const bool ten = k == graph::OutputKind::Surface10;
+  graph::Implementation i = output_implementation_of(k);
+  i.id = ten ? "check.out.surface10" : "check.out.surface";
   i.forms.main = kPlanesForm;
-  i.exec = captured(std::move(i.exec), i.id);
+  i.exec = captured(std::move(i.exec), i.id, ten ? 10 : 8);
   i.exec.outputs = [](const graph::SizeContext& c) -> std::vector<std::vector<std::uint64_t>> {
     const Extent e = even_extent(c.width, c.height);
     return {{std::uint64_t(e.width) * e.height * 3 / 2 * 4}, {}};
@@ -114,11 +115,18 @@ inline graph::Implementation planes_check() {
 /// is the encoder sink's test).
 inline graph::Implementation linear_check(graph::OutputKind k = graph::OutputKind::Surface) {
   const bool ten = k == graph::OutputKind::Surface10;
-  graph::Implementation i = ten ? output_implementation_of(k) : linear_surface_implementation();
+  graph::Implementation i = linear_surface_implementation(ten ? 10 : 8);
   i.id = ten ? "check.out.surface10.linear" : "check.out.surface.linear";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms.main = kLinearForm;
   return i;
+}
+
+/// The capture's words of 16-bit planes: every luma sample, then every Cb and Cr.
+inline std::vector<std::uint16_t> samples_of(const std::vector<std::uint8_t>& words) {
+  std::vector<std::uint32_t> w(words.size() / 4);
+  std::memcpy(w.data(), words.data(), w.size() * 4);
+  return {w.begin(), w.end()};
 }
 
 /// The capture (one word a byte) as the planes' bytes.

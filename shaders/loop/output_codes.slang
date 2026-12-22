@@ -214,3 +214,29 @@ void planesFlat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D
     const uint2 cc = chromaCode(m, ((v + v) + v) + v);
     chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
 }
+
+// A 16-bit sample as its normalized format holds it, to a rounding or two of binary32: 1/200 of a step of the format's
+// 65535 at most, so the store's own rounding gives the sample back.
+float unorm16Value(uint stored) { return float(stored) * (1.0 / 65535.0); }
+float2 unorm16Pair(uint cc) { return float2(unorm16Value(cc & 0xffffu), unorm16Value(cc >> 16)); }
+
+// planesBlock for 10-bit samples: planes of 16-bit texels, summed row by row too.
+void planes10Block<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D<float> luma,
+                                 RWTexture2D<float2> chroma, uint2 block) {
+    float3 sum = float3(0, 0, 0);
+    for (uint k = 0; k < 4; ++k) {
+        const uint2 at = block * 2u + uint2(k & 1u, k >> 1u);
+        const float3 c = paddedEncoded(picture, source, at.x, at.y);
+        luma[at] = unorm16Value(luma10(m, c));
+        sum += c;
+    }
+    chroma[block] = unorm16Pair(chroma10(m, sum));
+}
+
+// planes10Block where its four texels have the one display-linear value.
+void planes10Flat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
+    const float3 v = float3(srgbValue(linear.x), srgbValue(linear.y), srgbValue(linear.z));
+    const float y = unorm16Value(luma10(m, v));
+    for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = y;
+    chroma[block] = unorm16Pair(chroma10(m, ((v + v) + v) + v));
+}
