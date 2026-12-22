@@ -86,6 +86,10 @@ tools/env cmake --build --preset release --target palladion palladiond pld-ir pl
 tools/env python3 -B -m perf.c11.sheet_audit --build "$NEW_RECORD.gz"
 ```
 
+Recorded again on schema 36 (`f2201aac0`, 2026-12-22): every changed
+position, sample and count is the same. Only package and key digests
+differ, so the archive stands. A replay refuses an altered archive.
+
 The repair comparison replays the same committed tape in both commands.
 The live panel follows the development catalog, so keep later additions
 separate from this sample.
