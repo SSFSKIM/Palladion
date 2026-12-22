@@ -13375,6 +13375,38 @@ TEST(Surface, ImportsOfOneMemoryAtOnceAreOneSurface) {
     }
 }
 
+// A surface ending while its memory is imported again leaves the new one's entry: the next import finds it. A third
+// thread keeps the device's lock busy, so that the end waits for it with the last reference gone.
+TEST(Surface, AnImportStaysFoundWhileAnEarlierOneOfItsMemoryEnds) {
+    Fixture f;
+    std::shared_ptr<Surface> ending = f.t->importSurface(7, 5000, nv12Planes(), "round").surface;
+    std::atomic<bool> done{false};
+    std::thread busy([&] {
+        while (!done.load()) (void)f.d().surfaceBudget().used();
+    });
+    bool found = true;
+    for (int round = 0; round < 1000 && found; ++round) {
+        std::shared_ptr<Surface> next;
+        std::atomic<int> ready{0};
+        auto together = [&] {
+            ++ready;
+            while (ready.load() < 2) {}
+        };
+        std::thread t([&] {
+            together();
+            next = f.t->importSurface(7, 5000, nv12Planes(), "round").surface;
+        });
+        together();
+        ending.reset();
+        t.join();
+        found = next && f.t->importSurface(7, 5000, nv12Planes(), "round").surface == next;
+        EXPECT_TRUE(found) << "round " << round;
+        ending = std::move(next);
+    }
+    done = true;
+    busy.join();
+}
+
 TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {
     Fixture f;
     auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
