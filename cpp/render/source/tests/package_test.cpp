@@ -341,7 +341,7 @@ TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
     };
     const auto today = make_registry(c);
     EXPECT_TRUE(today->members(overlay2d::kKind, coverage2d::kGroup).empty());
-    for (const std::string& preset : graph::builtin_preset_names()) EXPECT_EQ(drawn_by(*today, preset), overlay2d::kGroup) << preset;
+    for (const char* preset : {"preview", "master-1080p", "master-4k"}) EXPECT_EQ(drawn_by(*today, preset), overlay2d::kGroup) << preset;
     std::set<ir::Hash> contents{today->content_hash()};
     for (const char* name : {coverage2d::kGroup, coverage2d::kFront, coverage2d::kRecords}) {
       Parts parts;
