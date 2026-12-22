@@ -414,6 +414,10 @@ streams as a time estimate.
 
 ## Edits during a master
 
+[How much of a finished video an edit encodes again](chunk-edits.md):
+the shipped chunk cuts over 32 videos, each with an edit and with a
+longer hold.
+
 Use `suite: revision`, `endpoint: master`, `method: wall` and a nonempty
 `requests` list on the case. See [one complete synthetic take](test_interaction.py)
 and [the reader](interaction.py). This is the C11 projection of the loop's

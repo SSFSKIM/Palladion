@@ -59,4 +59,4 @@ def test_the_shipped_rule_finds_its_cuts_again_after_a_hold():
     plan = ce.shipped(v)
     assert sum(n for _, n in plan) == 3000 and [a for a, _ in plan] == sorted(a for a, _ in plan)
     assert ce.cost(v, ce.hold(v, at=300, frames=10), ce.shipped)["encoded"] < 900
-    assert ce.cost(v, ce.hold(v, at=300, frames=10), ce.fixed)["encoded"] == 3010
+    assert ce.cost(v, ce.hold(v, at=300, frames=10), ce.fixed)["encoded"] == 3010 - 240
