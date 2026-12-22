@@ -40,11 +40,11 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
       words.push_back(flat[f]);
       words.insert(words.end(), value.begin(), value.end());
     }
+    // An edged tile's key holds its place.
     for (; e < edged.size() && edged[e] < end; e += 2) {
       const size_t t = edged[e];
       const Record r = v.tile(t);
       const auto entries = r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]);
-      words.push_back(uint32_t(t));
       words.insert(words.end(), v.index[t].key.begin(), v.index[t].key.end());
       words.push_back(r[0]);
       for (const uint32_t entry : entries)

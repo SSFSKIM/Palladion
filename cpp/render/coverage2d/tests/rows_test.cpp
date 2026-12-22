@@ -81,11 +81,17 @@ TEST(CoverageRows, ChangeWithEveryKindOfPaintAndOrder) {
   EXPECT_EQ(differ(a.rows, draw({back, other}).rows), std::vector<int>{});  // who drew it is no pixel's
 }
 
-TEST(CoverageRows, TellATilesPlaceInItsRow) {
-  // The same whole tile, one place on: nothing but its number differs.
-  const auto at = [](int tx) { return box(float(tx * 16) - 104, 75 - 48, float(tx * 16 + 16) - 104, 75 - 32); };
-  EXPECT_EQ(differ(draw({at(4)}).rows, draw({at(5)}).rows), std::vector<int>{2});
-  EXPECT_EQ(differ(draw({at(4)}).rows, draw({at(4), at(5)}).rows), std::vector<int>{2});
+TEST(CoverageRows, ChangeWithAPictureOfWholeTilesOnly) {
+  const auto sheet = box(-200, -200, 200, 200, .5f);
+  auto colour = sheet;
+  colour.color[1] += 1.f / 64;
+  std::vector<int> all(kRows);
+  for (int r = 0; r < kRows; ++r) all[size_t(r)] = r;
+  const auto a = draw({sheet});
+  EXPECT_EQ(differ(a.rows, draw({sheet}).rows), std::vector<int>{});
+  EXPECT_EQ(differ(a.rows, draw({colour}).rows), all);
+  EXPECT_EQ(differ(a.rows, draw({sheet, sheet}).rows), all);
+  EXPECT_EQ(differ(a.rows, draw({}).rows), all);
 }
 
 TEST(CoverageRows, HoldWhatElseThePictureDependsOn) {

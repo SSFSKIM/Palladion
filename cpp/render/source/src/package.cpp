@@ -102,10 +102,10 @@ std::shared_ptr<const loop::RowHashes> PackageSource::rows_of(const graph::Graph
   if (rows_ == Rows::None || !outlines_ || roots_.ids || context.description->overlay.size() > 1) return nullptr;
   // Everything between the overlay and the output is in these nodes' parameters. A node of any other kind: not known.
   std::vector<std::uint32_t> rest;
-  const graph::Node* overlay = nullptr;
+  bool overlay = false;  // one step has one such node at the most
   for (const auto& node : graph.nodes()) {
     if (node.kind->id == coverage2d::kKind) {
-      if (std::exchange(overlay, &node)) return nullptr;
+      overlay = true;
     } else if (node.kind->id == "engine.composite") {
       for (const auto& value : node.params) {
         if (value.type != graph::ParamType::F32) return nullptr;
