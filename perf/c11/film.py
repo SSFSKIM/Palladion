@@ -41,9 +41,10 @@ def speech(shots, seconds):
     return out
 
 
-def stage(root, names=SHOTS, *, edit=None, longer=0):
+def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene"):
     """An author's project: the film's script, the shots' own scripts, and the narration's lock. `edit` names a shot to
-    revise; `longer` holds the first shot's last picture that many frames more, so that everything after it moves."""
+    revise; `longer` holds the first shot's last picture that many frames more, so that everything after it moves;
+    `clock="own"` gives each shot a clock of its own, driven by an animation, in place of the scene's."""
     takes = {name: json.loads(path.read_text()) for name, path in TAKES.items()}
     data = suite.catalog(list(names))
     require(not data["gaps"] and all(s["fps"] == FPS for s in data["shots"]), "a shot is missing or at another rate")
@@ -65,15 +66,15 @@ def stage(root, names=SHOTS, *, edit=None, longer=0):
     project = "palladion-c11-film"
     (root/"scene.lock/lock.json").write_text(json.dumps(dict(format="palladion.lock/1", project=project, scene="scene")))
     (root/"palladion.json").write_text(json.dumps(dict(format="palladion.project/1", project=project)))
-    (root/"film.json").write_text(json.dumps(dict(shots=shots, narration=said)))
+    (root/"film.json").write_text(json.dumps(dict(shots=shots, narration=said, clock=clock)))
     shutil.copyfile(SCENE, root/"scene.py")
     return root/"scene.py", shots
 
 
 class Built:
     """The film and each of its shots alone, built by one private daemon."""
-    def __init__(self, names, *, alone=True, longer=0):
-        self.names, self.alone, self.longer = names, alone, longer
+    def __init__(self, names, *, alone=True, **film):
+        self.names, self.alone, self.options = names, alone, film
 
     def __enter__(self):
         shot, = suite.catalog([self.names[0]])["shots"]
@@ -82,7 +83,7 @@ class Built:
         try:
             self.root, self.env, self.report = root, env, {}
             (root/"film").mkdir()
-            script, self.shots = stage(root/"film", self.names, longer=self.longer)
+            script, self.shots = stage(root/"film", self.names, **self.options)
             self.film = self._build("film", script)
             if self.alone:
                 for s in suite.catalog(list(self.names))["shots"]:
@@ -219,11 +220,11 @@ def as_video(names, out):
     return dict(film=dict(path=path, keys=found, hash=info["package_hash"], fps=FPS))
 
 
-def hold(longer=10, jobs=8):
+def hold(longer=10, jobs=8, clock="scene"):
     """What C7's chunk cuts encode again once the first shot's end is held longer, and the frames of each shot that are new."""
     videos = []
     for more in (0, longer):
-        with Built(SHOTS, alone=False, longer=more) as built:
+        with Built(SHOTS, alone=False, longer=more, clock=clock) as built:
             spans = list(built.spans())
             videos.append(dict(keys=keys(built.film, sum(n for *_, n in spans), jobs), beats=chunk_edits._beats(built.film), fps=FPS))
     before, after = videos
@@ -288,6 +289,8 @@ if __name__ == "__main__":
     p.add_argument("--size", choices=PRESETS, default="1920x1080")
     p.add_argument("--shots", nargs="+", choices=SHOTS, default=list(SHOTS), help="a shorter film, for a check")
     p.add_argument("--edits", nargs="+", choices=SHOTS, help="default: every shot's")
+    for name in ("check", "cost", "hold"):
+        sub.choices[name].add_argument("--clock", choices=("scene", "own"), default="scene")
     p = sub.add_parser("encoded", help="cpp/render/source/tests/encoded.py on the film: today's renderer and the new one to a closed file")
     p.add_argument("arguments", nargs=argparse.REMAINDER, help="encoded.py's, its fresh directory first")
     args = parser.parse_args()
@@ -295,13 +298,13 @@ if __name__ == "__main__":
         args.directory.mkdir()
         print(stage(args.directory, edit=args.edit)[0])
     elif args.command == "check":
-        with Built(SHOTS) as built:
+        with Built(SHOTS, clock=args.clock) as built:
             rows = check(built)
         for row in rows:
             print(*row)
         require(not any(r[2] for r in rows), "a shot looks different in the film")
     elif args.command == "hold":
-        print(json.dumps(hold(), indent=1))
+        print(json.dumps(hold(clock=args.clock), indent=1))
     elif args.command == "encoded":
         sys.path.insert(0, str(suite.ROOT/"cpp/render/source/tests"))
         import encoded
@@ -313,8 +316,9 @@ if __name__ == "__main__":
     else:
         record = {}
         plain = tuple(n for n in SHOTS if n not in CLOCK)
-        for label, names in dict(two=SHOTS[:2], four=SHOTS[:4], no_clock=plain, all=SHOTS).items():
-            with Built(names) as built:
+        films = dict(two=SHOTS[:2], four=SHOTS[:4], no_clock=plain, all=SHOTS) if args.clock == "scene" else dict(all=SHOTS)
+        for label, names in films.items():
+            with Built(names, clock=args.clock) as built:
                 rows = cost(built)
                 record[label] = dict(shots=list(names), builds=built.report, rows=rows,
                                      package_bytes=built.film.stat().st_size)

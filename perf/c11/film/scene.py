@@ -35,11 +35,11 @@ class Cut(animation.Animation):
         return self.subjects
 
 
-def shot(name, path, start):
-    """The shot's scene as its script makes it, its seconds counted from `start`."""
+def shot(name, path, start, own=None):
+    """The shot's scene as its script makes it, its seconds counted from `start`, or read from `own`, a clock of its own."""
     clock, point = X.time, animation._point
     began = Fraction(start, FPS)
-    X.time = lambda: clock() - float(began)
+    X.time = (lambda: clock() - float(began)) if own is None else lambda: own.value
     animation._point = lambda at, *rest: point(at + began if isinstance(at, (int, float, Fraction)) else at, *rest)
     try:
         spec = importlib.util.spec_from_file_location(f"film_{name}", path)
@@ -64,10 +64,14 @@ def shown(root):
 
 def build():
     plan = json.loads((HERE/"film.json").read_text())
-    picture, start = [], 0
+    picture, clocks, start = [], [], 0
     for part in plan["shots"]:
         name, end = part["name"], start + part["frames"]
-        made = shot(name, HERE/part["script"], start)
+        own = None
+        if plan["clock"] == "own":  # a value that an animation drives from 0 to the shot's length in seconds
+            own, length = P.ValueTracker(0.), Fraction(part["frames"], FPS)
+            clocks.append(own.animate(run_time=length, rate_func=P.linear).set_value(float(length)).at(Fraction(start, FPS)))
+        made = shot(name, HERE/part["script"], start, own)
         held = list(made._handles)
         made._edit([], "film", foreground=[])  # the film's scene holds them, so that they paint in one order
         off = list({id(m): m for m in [*held, *shown(made.timeline)]}.values())
@@ -81,7 +85,7 @@ def build():
     scene = P.Scene(fps=FPS)
     speech = [scene.narrate(f"narr/{n['id']}", n["text"], key=n["id"], **n["voice"]).at(Fraction(n["frame"], FPS))
               for n in plan["narration"]]
-    scene.timeline = P.Parallel(P.Sequential(*picture), *speech) if speech else P.Sequential(*picture)
+    scene.timeline = P.Parallel(P.Sequential(*picture), *([P.Sequential(*clocks)] if clocks else []), *speech)
     return scene
 
 
