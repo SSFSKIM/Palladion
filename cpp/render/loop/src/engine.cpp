@@ -949,6 +949,26 @@ void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
   }
 }
 
+// The output's surface goes to its consumer as its frame is released, which would free it: past here a commit finds it
+// the consumer's, and an attempt that never commits gets it back by ReturnSurface. Only the last instance that writes
+// the surface may give it, and only when none of that unit's segments asked for the output again, since the layer calls a
+// frame that overflowed good. A round that is retried writes it again, in a later instance or in the same frame.
+void Engine::giveSurfaces(AttRt& a, FrameId frame) {
+  for (const auto& s : a.ctx.surfaces) {
+    const UnitTrack* writer = nullptr;
+    for (std::uint32_t r = std::uint32_t(a.rounds.size()); r-- > 0 && !writer;)
+      for (std::uint32_t u = 0; u < a.rounds[r]->units.size() && !writer; ++u) {
+        const auto& bound = a.rounds[r]->units[u].reservation.surfaces;
+        if (std::find(bound.begin(), bound.end(), s) == bound.end()) continue;
+        const auto t = a.tracks.find({r, u});
+        if (t == a.tracks.end()) return;  // written again, and not recorded yet
+        writer = t->second.get();
+        if (std::lock_guard l(t->second->m); writer->again || writer->frame != frame) return;
+      }
+    if (writer) s->give();  // refused by the layer unless this frame finished it and completed
+  }
+}
+
 Engine::KeptSet Engine::takeHolds(AttemptId att) {
   std::lock_guard l(eM_);
   if (auto a = atts_.find(att); a != atts_.end()) keepHolds(att, *a->second);
@@ -1587,6 +1607,7 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::Release: {
       std::shared_ptr<gpu::Frame> f;
+      const bool ended = dead(e.att);  // before the engine's lock (the core's comes first)
       {
         std::lock_guard l(eM_);
         if (auto it = frames_.find(e.frame); it != frames_.end()) {
@@ -1596,6 +1617,7 @@ void Engine::execSched(const Effect& e) {
         if (auto a = atts_.find(e.att); a != atts_.end()) {
           for (auto& [ru, t] : a->second->tracks)
             if (std::lock_guard tl(t->m); t->frame == e.frame) t->frameReleased = true;
+          if (f && !ended) giveSurfaces(*a->second, e.frame);
           keepHolds(e.att, *a->second, e.frame);
         }
       }
@@ -1834,7 +1856,14 @@ void Engine::execSched(const Effect& e) {
       }
       return;
     }
-    case Effect::Kind::ReturnSurface: return;  // the ring's state is the core's; nothing was given
+    case Effect::Kind::ReturnSurface: {
+      // The ring's state is the core's. A surface given at its frame's release and never committed comes back here,
+      // before the core can hand it to another attempt; one never given is refused by the layer and goes with its frame.
+      Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
+      if (sink)
+        if (const std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(e.value))) s->released();
+      return;
+    }
     case Effect::Kind::Reclaim: {
       // Only the scheduler reclaims. Tickets post their own Room events independently of this answer.
       Event r;
