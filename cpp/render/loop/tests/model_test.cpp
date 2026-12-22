@@ -465,6 +465,13 @@ TEST(Repeats, TheConservativeScheduler) {
   w.core.conservative = true;
   repeatsEnd(w, {"none;"});
 }
+// A master's picture finishes behind an edit's, its chain's end never asked for: the edit has it drawn again.
+TEST(Repeats, TheConservativeSchedulerBesideAnEdit) {
+  WorldConfig w = repeats("conservative-edit", ".r.");
+  w.core.conservative = true;
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  repeatsEnd(w, {"none;none;"});
+}
 TEST(Mutant, CommitBeforeChainEnds) { expectRed(repeats("chain", ".rr.r."), Mutation::CommitBeforeChainEnds, "chain:"); }
 TEST(Mutant, ChainEndNotAsked) {
   expectRed(repeats("window-one", ".rr.r", 1), Mutation::ChainEndNotAsked, "progress");

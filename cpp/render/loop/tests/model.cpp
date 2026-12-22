@@ -2819,6 +2819,12 @@ void World::apply(Core& core, const Action& a) {
           }
           begun = std::max(begun, x.pos);
         }
+      // A window that opened stays open, though nothing was left to describe for it then (repeats).
+      if (cfg.core.firstAlone)
+        for (auto& [stream, begun] : begunTo)
+          if (const auto [head, phase, rounds] = core.head(stream);
+              head || rounds > 1 || (phase >= Phase::Final && phase <= Phase::Committed))
+            begun = std::max(begun, 1u);
       absorb(out);
       // A cancel counts as first only if it came before its job's stop; after it, the stop decides.
       if (e.kind == Event::Kind::CancelAttempt && !deadBefore && !committedBefore) {
