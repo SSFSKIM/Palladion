@@ -613,6 +613,118 @@ TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {
   EXPECT_FALSE(builtin_preset("nonesuch", *r.freeze()));
 }
 
+/// `registry()` with a stand-in for engine.expr_surface: groups "tape" (two members) and "kernel", registered in the
+/// order `kernel_first` gives, on both classes; the kernel's member needs a feature where `kernel_needs`. With a line
+/// of the registry's own where `lines` names a group.
+Registry with_expr(bool kernel_first = false, bool kernel_needs = true, std::string_view lines = {}) {
+  Registry r = registry();
+  NodeKind k = *r.kind("t.grade");
+  k.id = kExprSurface;
+  std::string e;
+  EXPECT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  const std::string id(kExprSurface);
+  for (const bool kernel : {kernel_first, !kernel_first}) {
+    if (kernel) {
+      EXPECT_TRUE(r.add_implementation({id, "expr.jit", {kApple, kVulkan}, kernel_needs ? std::vector<Need>{kSubgroup32} : std::vector<Need>{}, "kernel"}, &e)) << e;
+    } else {
+      EXPECT_TRUE(r.add_implementation({id, "expr.walk", {kApple, kVulkan}, {}, "tape"}, &e)) << e;
+      EXPECT_TRUE(r.add_implementation({id, "kernel", {kApple, kVulkan}, {}, "tape"}, &e)) << e;  // an id is no group
+    }
+  }
+  if (!lines.empty())
+    for (DeviceClass c : {kApple, kVulkan}) EXPECT_TRUE(r.prefer(id, c, {lines}, &e)) << e;
+  return r;
+}
+
+// Each built-in preset draws expressions with the group its evaluator names, on both classes, whatever line the
+// registry holds; its other lines are as they were.
+TEST(ExprEvaluator, EachBuiltinPresetTakesTheGroupItsSettingNames) {
+  for (const std::string_view lines : {"", "tape", "kernel"}) {
+    const Registry r = with_expr(false, true, lines), without = registry();
+    for (const std::string& n : builtin_preset_names()) {
+      const auto p = builtin_preset(n, *r.freeze()), plain = builtin_preset(n, *without.freeze());
+      ASSERT_TRUE(p && plain);
+      for (DeviceClass c : {kApple, kVulkan}) {
+        std::string e;
+        const auto out = resolve(*p, r, c, &e), as_was = resolve(*plain, without, c, &e);
+        ASSERT_TRUE(out && as_was) << n << ": " << e;
+        EXPECT_EQ(out->group(kExprSurface), p->settings->expr_evaluator == S::ExprEvaluator::Kernel ? "kernel" : "tape") << n;
+        for (const std::string kind : {"t.blur", "t.grade"}) EXPECT_EQ(out->group(kind), as_was->group(kind)) << n;
+        EXPECT_NE(out->key, as_was->key);
+      }
+    }
+  }
+}
+
+// "shared" keeps its own rule, the first group that needs nothing: where that is not the group its setting names, it
+// does not resolve, and says so.
+TEST(ExprEvaluator, SharedArrivesAtItsSettingsGroupByItsOwnRuleOrIsRefused) {
+  for (const auto& [kernel_first, kernel_needs, resolves] : {std::tuple{false, false, true}, {true, true, true}, {true, false, false}}) {
+    const Registry r = with_expr(kernel_first, kernel_needs);
+    const auto shared = builtin_preset("shared", *r.freeze());
+    ASSERT_TRUE(shared);
+    for (DeviceClass c : {kApple, kVulkan}) {
+      std::string e;
+      EXPECT_EQ(resolve(*shared, r, c, &e).has_value(), resolves) << e;
+      if (!resolves)
+        for (const char* want : {"preset 'shared'", "'engine.expr_surface'", "'kernel'", "expr_evaluator names 'tape'"})
+          EXPECT_NE(e.find(want), std::string::npos) << want << ": " << e;
+    }
+  }
+}
+
+// A line and a setting that disagree are refused by name, whichever was changed: at resolution, and in a resolved
+// table from outside. A member whose id is the other group's name is no disagreement.
+TEST(ExprEvaluator, ALineAndASettingThatDisagreeAreRefusedByName) {
+  const Registry r = with_expr();
+  const std::string id(kExprSurface);
+  for (DeviceClass c : {kApple, kVulkan})
+    for (const auto& [evaluator, groups, resolves] : std::vector<std::tuple<S::ExprEvaluator, std::vector<std::string>, bool>>{
+             {S::ExprEvaluator::Tape, {"tape"}, true},
+             {S::ExprEvaluator::Kernel, {"kernel"}, true},
+             {S::ExprEvaluator::Tape, {"tape", "kernel"}, true},  // the first that runs is the line's
+             {S::ExprEvaluator::Tape, {"kernel"}, false},
+             {S::ExprEvaluator::Kernel, {"tape"}, false},
+             {S::ExprEvaluator::Tape, {"kernel", "tape"}, false}}) {
+      S::PresetT p = preset(r);
+      p.settings->expr_evaluator = evaluator;
+      line(p, id, c, groups);
+      std::string e;
+      EXPECT_EQ(resolve(p, r, c, &e).has_value(), resolves) << groups[0] << ": " << e;
+      if (resolves) continue;
+      const std::string other = groups[0] == "tape" ? "kernel" : "tape";
+      for (const std::string& want : {"preset '" + p.name + "'", "kind '" + id + "'", "group '" + groups[0] + "'", "expr_evaluator names '" + other + "'"})
+        EXPECT_NE(e.find(want), std::string::npos) << want << ": " << e;
+    }
+  const auto resolved = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(resolved);
+  std::string e;
+  EXPECT_TRUE(admit_class_preset(packed(*resolved, [](auto&) {}), &e)) << e;
+  EXPECT_FALSE(admit_class_preset(packed(*resolved, [](auto& t) { t.settings->expr_evaluator = S::ExprEvaluator::Kernel; }), &e));
+  EXPECT_NE(e.find("expr_evaluator names 'kernel'"), std::string::npos) << e;
+}
+
+// Where no package registers the kind no built-in preset has a line for it. A kind implemented on one class has one
+// there, and none on the other.
+TEST(ExprEvaluator, ThereIsNoLineWhereTheKindIsNotImplemented) {
+  Registry r = registry();
+  const auto lines = [](const Registry& of, const std::string& n) {
+    std::vector<S::DeviceClass> out;
+    for (const auto& l : builtin_preset(n, *of.freeze())->class_preferences)
+      if (l->node == kExprSurface) out.push_back(l->device_class);
+    return out;
+  };
+  for (const std::string& n : builtin_preset_names()) EXPECT_TRUE(lines(r, n).empty()) << n;
+  NodeKind k = *r.kind("t.grade");
+  k.id = kExprSurface;
+  std::string e;
+  ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  for (const std::string& n : builtin_preset_names()) EXPECT_TRUE(lines(r, n).empty()) << n;
+  ASSERT_TRUE(r.add_implementation({std::string(kExprSurface), "expr.walk", {kVulkan}, {}, "tape"}, &e)) << e;
+  EXPECT_EQ(lines(r, "preview"), (std::vector<S::DeviceClass>{S::DeviceClass::vulkan_core}));
+  for (DeviceClass c : {kApple, kVulkan}) EXPECT_TRUE(resolve(preset(r), r, c, &e)) << e;
+}
+
 TEST(Registry, RefusesWhatItCannotHold) {
   Registry r = registry();
   std::string e;
