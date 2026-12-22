@@ -98,11 +98,11 @@ def _by_origin(values, origins):
     return mean(mean(v) for v in groups.values())
 
 
-def score(frozen, report, origins):
+def score(frozen, report, origins, failed=()):
     body = {k: v for k, v in frozen.items() if k != "sha256"}
     require(digest(body) == frozen["sha256"], "the forecast changed after it was frozen")
-    require(report["shots"].keys() == frozen["targets"].keys(), "need every forecast shot and no other")
-    require(_videos(report) == frozen["targets"], "another timeline or package")
+    require(sorted([*report["shots"], *failed]) == sorted(frozen["targets"]), "need every forecast shot and no other")
+    require(all(v == frozen["targets"][k] for k, v in _videos(report).items()), "another timeline or package")
     times = _times(report, frozen["clock"])
     require(times.keys() == frozen["sizes"].keys(), "need every forecast size")
     result = {}
@@ -123,11 +123,58 @@ def score(frozen, report, origins):
                 speedup_error=_by_origin({s: abs(g["today"]/g["core"]/rows[s]["speedup"] - 1) for s, g in guess.items()}, origins),
                 wrong_winner=sorted(s for s in rows if rows[s]["winner"] and pick[s] != rows[s]["winner"]),
                 extra_seconds=sum(rows[s][pick[s]] - min(rows[s][r] for r in RENDERERS) for s in rows))
-        result[size] = dict(shots=rows, origins=len({origins[s] for s in rows}),
+        result[size] = dict(shots=rows, failed=sorted(failed), origins=len({origins[s] for s in rows}),
                             speedup=sum(r["today"] for r in rows.values())/sum(r["core"] for r in rows.values()),
                             tuning_speedup=frozen["tuning_speedup"][size],
                             slower=sorted(s for s, r in rows.items() if r["winner"] == "today"),
                             undecided=sorted(s for s, r in rows.items() if r["winner"] is None), forecasts=checks)
+    return result
+
+
+def _merge(reports):
+    """encoded.py's reports of single shots, as one."""
+    first = next(iter(reports.values()))
+    require(all(r["cpus"] == first["cpus"] and r["sizes"].keys() == first["sizes"].keys() for r in reports.values()),
+            "the parts differ in machine or size")
+    return dict(whole=all(r["whole"] for r in reports.values()), cpus=first["cpus"],
+                shots={k: r["shots"][k] for k, r in reports.items()},
+                sizes={size: dict(rows={k: r["sizes"][size]["rows"][k] for k, r in reports.items()}) for size in first["sizes"]})
+
+
+def sitting(out, shots, targets, run, boot):
+    """The tuned shots, the forecast, then the others, one part a shot. A dropped run goes on where it stopped, on the
+    same boot alone. `run(shot, folder)` fills the folder, or says why it could not."""
+    def group(name):
+        reports, failed = {}, []
+        for shot in shots[name]:
+            folder = out/name/shot
+            if not (folder/"part.json").exists():
+                shutil.rmtree(folder, ignore_errors=True)  # an unfinished part of this same run
+                folder.parent.mkdir(exist_ok=True)
+                failure = run(shot, folder)
+                for movie in folder.glob("*.mp4"):
+                    movie.unlink()
+                _create(folder/"part.json", dict(failure=failure))
+            if failure := json.loads((folder/"part.json").read_bytes())["failure"]:
+                require(name != "tuning", f"a tuned shot failed: {shot}: {failure}")
+                failed.append(shot)
+            else:
+                reports[shot] = json.loads((folder/"summary.json").read_bytes())
+        return _merge(reports), failed
+
+    if not (out/"boot.json").exists():
+        _create(out/"boot.json", boot)
+    require(json.loads((out/"boot.json").read_bytes()) == boot, "the machine has another boot than the parts so far")
+    tuning, _ = group("tuning")
+    frozen = {clock: forecast(tuning, targets, clock) for clock in CLOCKS}
+    if not (out/"forecast.json").exists():
+        _create(out/"forecast.json", frozen)
+    require(json.loads((out/"forecast.json").read_bytes()) == json.loads(json.dumps(frozen)), "another forecast")
+    print("forecast", digest(frozen), flush=True)
+    report, failed = group("untouched")
+    origins = {k: s["project"] for k, s in shots["untouched"].items()}
+    result = {clock: score(f, report, origins, failed) for clock, f in frozen.items()}
+    _create(out/"score.json", result)
     return result
 
 
@@ -184,14 +231,11 @@ def main():
     covering.add_argument("directory", type=Path, help="fresh, for packages and logs")
     covering.add_argument("output", type=Path, help="inputs.json")
     covering.add_argument("--jobs", type=int, default=3)
-    freeze = commands.add_parser("forecast")
-    freeze.add_argument("tuning", type=Path, help="encoded.py's summary.json of the tuned shots")
-    freeze.add_argument("targets", type=Path, help="cover's inputs.json")
-    freeze.add_argument("output", type=Path)
-    judge = commands.add_parser("score")
-    judge.add_argument("forecast", type=Path)
-    judge.add_argument("untouched", type=Path, help="encoded.py's summary.json of the other shots")
-    judge.add_argument("output", type=Path)
+    sit = commands.add_parser("sitting", help="on a booked device; again after a drop, with the same directory")
+    sit.add_argument("inputs", type=Path, help="cover's inputs.json")
+    sit.add_argument("directory", type=Path)
+    sit.add_argument("--blocks", type=int, default=4)
+    sit.add_argument("--size", action="append", help="WIDTHxHEIGHT, as encoded.py's")
     args = parser.parse_args()
     if args.command == "shots":
         print(*panel()[args.part])
@@ -202,19 +246,21 @@ def main():
         bad = [k for k, v in got.items() if v["failure"] or v["streams"] != 1]
         if bad:
             sys.exit(f"refused or unstable: {' '.join(bad)}")
-    elif args.command == "forecast":
-        tuning = json.loads(args.tuning.read_bytes())
-        targets = {k: {f: v[f] for f in ("frames", "runs", "package")}
-                   for k, v in json.loads(args.targets.read_bytes())["untouched"].items()}
-        result = {clock: forecast(tuning, targets, clock) for clock in CLOCKS}
-        _create(args.output, result)
-        print(digest(result))
     else:
-        origins = {k: s["project"] for k, s in panel()["untouched"].items()}
-        frozen, report = (json.loads(p.read_bytes()) for p in (args.forecast, args.untouched))
-        require(set(frozen) == set(CLOCKS), "need both clocks")
-        result = {clock: score(f, report, origins) for clock, f in frozen.items()}
-        _create(args.output, result)
+        targets = {k: {f: v[f] for f in ("frames", "runs", "package")}
+                   for k, v in json.loads(args.inputs.read_bytes())["untouched"].items()}
+
+        def run(shot, folder):
+            log = folder.with_suffix(".log")
+            cmd = [sys.executable, "-u", suite.ROOT/"cpp/render/source/tests/encoded.py", folder, "--shots", shot,
+                   "--blocks", str(args.blocks), *(f"--size={size}" for size in args.size or ())]
+            with log.open("w") as f:
+                code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=suite.ROOT).returncode
+            print(shot, "exit", code, flush=True)
+            return log.read_text().strip().splitlines()[-1] if code else None
+
+        args.directory.mkdir(exist_ok=True)
+        result = sitting(args.directory, panel(), targets, run, Path("/proc/sys/kernel/random/boot_id").read_text().strip())
         for clock, sizes in result.items():
             for size, r in sizes.items():
                 print(clock, size, json.dumps({k: v for k, v in r.items() if k != "shots"}))

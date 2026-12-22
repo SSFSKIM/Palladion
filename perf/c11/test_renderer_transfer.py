@@ -1,6 +1,8 @@
 """Costs here are invented. They exercise the arithmetic and the refusals, not either renderer."""
 import copy
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from . import renderer_transfer as rt
@@ -18,14 +20,14 @@ def videos(shots):
 
 def summary(shots, today, core, *, blocks=2, build="p", whole=True):
     """`today` and `core`: seconds from (positions, runs) at a size."""
-    report = dict(whole=whole, shots={}, sizes={})
+    report = dict(whole=whole, cpus=16, shots={}, sizes={})
     for name, (n, runs) in shots.items():
         report["shots"][name] = dict(frames=n, runs=runs, package=f"{build}-{name}", fps=30)
     for size in SIZES:
         rows = {}
         for name, (n, runs) in shots.items():
             def row(seconds):
-                samples = [dict(fps_with_session=n/(seconds*(1 + 0.01*i))) for i in range(blocks)]
+                samples = [{clock: n/(seconds*(1 + 0.01*i)) for clock in rt.CLOCKS} for i in range(blocks)]
                 return dict(samples=samples, load=dict(encoder_percent=50, gpu_percent=60))
             rows[name] = {"reuse": row(today(n, runs, size)), CORE: row(core(n, runs, size))}
         report["sizes"][size] = dict(rows=rows)
@@ -71,8 +73,8 @@ class Score(unittest.TestCase):
         self.frozen = rt.forecast(summary(TUNING, self.today, self.core), videos(OTHERS), CLOCK)
         self.origins = {"e": "one", "f": "one", "g": "two"}
 
-    def score(self, got, frozen=None):
-        return rt.score(frozen or self.frozen, got, self.origins)
+    def score(self, got, frozen=None, failed=()):
+        return rt.score(frozen or self.frozen, got, self.origins, failed)
 
     def test_a_perfect_transfer(self):
         got = self.score(summary(OTHERS, self.today, self.core))["1080"]
@@ -115,6 +117,73 @@ class Score(unittest.TestCase):
         changed["sizes"]["1080"]["e"]["one_ratio"]["core"] *= 2
         with self.assertRaisesRegex(ValueError, "after it was frozen"):
             self.score(good, changed)
+
+
+    def test_a_failed_shot_is_named_and_not_scored(self):
+        report = summary({k: OTHERS[k] for k in "ef"}, self.today, self.core)
+        got = self.score(report, failed=("g",))["1080"]
+        self.assertEqual((got["failed"], set(got["shots"]), got["origins"]), (["g"], {"e", "f"}, 1))
+        with self.assertRaisesRegex(ValueError, "every forecast shot"):
+            self.score(report, failed=("e", "g"))
+
+
+class Sitting(unittest.TestCase):
+    """The run in parts, with a stand-in for encoded.py."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)/"out"
+        self.out.mkdir()
+        self.today, self.core = linear(.001, .010), linear(.002, .003)
+        self.calls, self.broken = [], set()
+        self.shots = dict(tuning={k: dict(project=k) for k in TUNING}, untouched={k: dict(project=k) for k in OTHERS})
+        self.targets = videos(OTHERS)
+
+    def run_part(self, shot, folder):
+        self.calls.append(shot)
+        folder.mkdir()
+        (folder/"big.mp4").write_bytes(b"x")
+        if shot in self.broken:
+            return "no picture"
+        report = summary({shot: {**TUNING, **OTHERS}[shot]}, self.today, self.core)
+        (folder/"summary.json").write_text(json.dumps(report))
+
+    def sit(self, boot="one"):
+        return rt.sitting(self.out, self.shots, self.targets, self.run_part, boot)
+
+    def test_forecast_is_written_before_any_other_shot_runs(self):
+        seen = []
+        inner = self.run_part
+        self.run_part = lambda shot, folder: (seen.append((shot, (self.out/"forecast.json").exists())), inner(shot, folder))[1]
+        got = self.sit()
+        self.assertEqual(seen, [(s, False) for s in TUNING] + [(s, True) for s in OTHERS])
+        self.assertEqual(got[CLOCK]["1080"]["speedup"] > 1, True)
+        self.assertFalse(list(self.out.rglob("*.mp4")))
+
+    def test_a_dropped_run_goes_on_with_the_parts_it_lacks(self):
+        whole = self.sit()
+        self.calls.clear()
+        (self.out/"untouched/f/part.json").unlink()
+        (self.out/"score.json").unlink()
+        self.assertEqual(self.sit(), whole)
+        self.assertEqual(self.calls, ["f"])
+
+    def test_another_boot_cannot_continue_it(self):
+        self.sit()
+        (self.out/"untouched/f/part.json").unlink()
+        with self.assertRaisesRegex(ValueError, "boot"):
+            self.sit("two")
+
+    def test_failures(self):
+        self.broken = {"g"}
+        self.assertEqual(self.sit()[CLOCK]["1080"]["failed"], ["g"])
+        self.assertEqual(json.loads((self.out/"untouched/g/part.json").read_text())["failure"], "no picture")
+
+    def test_a_tuned_shot_must_not_fail(self):
+        self.broken = {"b"}
+        with self.assertRaisesRegex(ValueError, "tuned shot failed: b"):
+            self.sit()
+        self.assertFalse(set(self.calls) & OTHERS.keys())
 
 
 class Panel(unittest.TestCase):
