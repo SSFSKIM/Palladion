@@ -50,6 +50,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 POLL_S = 2.0
+FIRST_POLL_S = 0.25  # the first in line's: a gate from before the queue takes no ticket and looks every 3 s
 STALL_S = 60  # a waiter that has not looked for this long is suspended: others go past it
 KEEP_S = 60  # how long a landing keeps the machine between two of its jobs
 TURN_LOOK_S = 180  # a CI turn with no job seen by then is over: nothing was waiting
@@ -280,7 +281,7 @@ class Queue:
                     if why != said:
                         said = why
                         say(f"waiting: {why}{self.holder()}")
-                    self.sleep(POLL_S)
+                    self.sleep(FIRST_POLL_S if why == "the machine is busy" else POLL_S)
             ok = False
             try:
                 if held():
