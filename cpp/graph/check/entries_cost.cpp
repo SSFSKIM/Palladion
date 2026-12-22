@@ -484,9 +484,9 @@ TEST(EntriesCostPages, Large) {
 }
 
 // What the layer keeps while frames are in flight, when no size comes back: one range a frame, of a size of its own and
-// dropped 16 frames later, until the device refuses one or 14 GB are kept. Then what the refusal's sweep gives back,
-// with the frames still in flight, and whether the same request is served. By hand, on a card of its own: never on a
-// Mac, whose memory this is.
+// dropped 16 frames later, until the device refuses one, 14 GB are kept or 1,500 frames have passed (36 GB asked for in
+// all: a layer that bounds what it keeps ends there). Then what the refusal's sweep gives back, with the frames still in
+// flight, and whether the same request is served. By hand, on a card held alone: never on a Mac, whose memory this is.
 TEST(EntriesCostPages, KeptUntilRefused) {
   if (testkit::appleGpu()) GTEST_SKIP() << "takes the machine's own memory";
   PLD_ENTRIES_DEVICE(d, true);
@@ -544,7 +544,7 @@ TEST(EntriesCostPages, KeptUntilRefused) {
     live.push_back(std::move(range)), live_bytes += n;
     if (live.size() > 16) live_bytes -= live.front()->bytes(), live.pop_front();
     if (i % 100 == 99) print("going on", i + 1);
-    if (d->outstanding().spareBytes > kEnough) {
+    if (d->outstanding().spareBytes > kEnough || i == 1499) {
       print("stopped, never refused", i + 1);
       break;
     }
