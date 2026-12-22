@@ -88,9 +88,13 @@ scene.add(f)
 scene.play(P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2 * P.RIGHT))
 ```
 
-Straight links aim between the moving circles and stop at their outlines. Layered links carry each port and its last bend with the box. They **do not** search for a new route around obstacles; check the crossings after the move. The arrowhead stays at the destination, even if you reveal the shaft separately with `Create`.
+Straight links stop at the moving outline, including when you stretch a circle into an ellipse. Layered links carry each port and its last bend with the box. They **do not** search for a new route around obstacles; check the crossings after the move. The arrowhead stays at the destination, even if you reveal the shaft separately with `Create`.
 
-The build attaches the links, including for moves made before the timeline. A Python read of `edge.points` still gives the authored path, not the evaluated one.
+Use `edge.get_end()` to take a position once, including after a shift before the first play. After a play, a plain geometry read uses the poses the script can establish at that cut. Use `edge.live.get_end()` to follow the end throughout a move.
+
+**Placement only.** If you change a vertex’s outline to another shape, or use `Transform`, `ReplacementTransform` or `FadeTransform` on it (including through a group or the whole chart), its links keep their authored paths for the entire scene. This includes moves before or after the transform. To move a vertex and keep it connected, use `.animate.move_to(...)` instead of transforming it into a translated copy.
+
+A chart in `Flex` or `Grid` keeps its fixed routes during vertex animations: layout measures the very paths it draws. Put the chart outside the container if you need the links to move independently. A link used to drive a vertex’s placement also stays fixed rather than feeding its own position back into the move.
 
 ## Choose when a value is read
 
