@@ -388,10 +388,9 @@ error / largest change between two frames of a slow zoom, in px:
 | kept outline, map about a point in view | 0.009 / 0.0004 | 0.017 / 0.001 |
 
 Rule 5a of the below-package design (4.3) already binds the third form,
-`px = M·(p − a) + b`. F's input does not have it yet. It joins F after the
-42nd landing, for every draw, with `a` = 0 where no mapped position is beyond
-4,096 px. For G.2 that is two more floats a draw, and one subtraction a
-coordinate in P0, P2 and P5.
+`px = M·(p − a) + b`. F has it in #669, `coverage2d/last_map.h`, for every
+draw; `a` is 0 where the plain translation is within 4,096 px. For G.2 that is
+two more floats a draw, and one subtraction a coordinate in P0, P2 and P5.
 
 ## Fully transparent draws
 
