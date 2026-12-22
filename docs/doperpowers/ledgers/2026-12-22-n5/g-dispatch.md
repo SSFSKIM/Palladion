@@ -372,6 +372,27 @@ Not built in G.1. For G.2 the memory is small: the distinct outlines of any
 12 frames in a row came to under 1 MB on the four videos, counted with a
 rough form of the rule. Eviction is G.2's to decide.
 
+### Deep zooms: the last map goes about a point in view
+
+The function applies a draw's last map in binary32. Deep in a zoom, a large
+product and a large translation cancel there, for fills and strokes, kept
+outline or not. The evaluator re-bases a draw about the view once zoom ×
+distance passes 1,024 frame units, so the worst case lies just below that.
+Rounding of points alone, from a small script and not the engine, as largest
+error / largest change between two frames of a slow zoom, in px:
+
+| | 1080p | 4K |
+|---|---|---|
+| built in place, as today | 0.022 / 0.034 | 0.043 / 0.067 |
+| kept outline | 0.025 / 0.032 | 0.049 / 0.064 |
+| kept outline, map about a point in view | 0.009 / 0.0004 | 0.017 / 0.001 |
+
+Rule 5a of the below-package design (4.3) already binds the third form,
+`px = M·(p − a) + b`. F's input does not have it yet. It joins F after the
+42nd landing, for every draw, with `a` = 0 where no mapped position is beyond
+4,096 px. For G.2 that is two more floats a draw, and one subtraction a
+coordinate in P0, P2 and P5.
+
 ## Fully transparent draws
 
 **G drops them on the CPU, before any upload, bound or bin.** A draw is
