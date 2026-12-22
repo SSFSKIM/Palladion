@@ -42,6 +42,7 @@ set(PALLADION_DIRECTORIES
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/overlay2d                                 # N4 2D nodes (C12)
+  shaders/coverage2d                                # N5 2D function (C12)
   shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
   tests/reference                                   # K4
