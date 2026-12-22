@@ -113,6 +113,7 @@ SAMPLES = {
     "ChangingDecimal": _grouped(lambda cls: cls(palladion.Integer(0), lambda a: a)),
     "ChangeDecimalToValue": _grouped(lambda cls: cls(palladion.Integer(0), 5)),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
+    "BarChart": _measured(lambda cls: cls([1, 2], bar_names=["a", "b"])),
     # V6's matrices, tables and brace labels
     "Matrix": _measured(lambda cls: cls([["a", "b"], ["c", "d"]])),
     "DecimalMatrix": _structured(lambda cls: cls([[0]], element_to_mobject_config={"num_decimal_places": 0})),
@@ -234,6 +235,8 @@ CALLS = {
     "class:ParametricFunction.get_point_from_function": lambda m: m(0.5),
     "class:ArrowVectorField.get_vector": lambda m: m((1., 2.)),
     "class:ArrowVectorField.scale_func": lambda m: m(lambda p: p, 2.),
+    "class:BarChart.get_bar_labels": _measured(lambda m: m()),
+    "class:BarChart.change_bar_values": lambda m: m([2, 1]),
     "class:NumberPlane.get_vector": lambda m: m((1.0, 1.0)),
     "class:ComplexPlane.n2p": lambda m: m(1 + 1j),
     "class:ComplexPlane.number_to_point": lambda m: m(1 + 1j),

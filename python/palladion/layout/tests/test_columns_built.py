@@ -431,3 +431,34 @@ def test_a_copy_checks_its_own_rows():
     with pytest.raises(ValueError, match="moved after the column was made"):
         scene.to_wire()
     assert twin[twin[1].label] is twin[1] is twin[dots[1]]
+
+
+@pytest.mark.parametrize("through", ["tracker", "another"])
+def test_labels_follow_the_outline_of_what_a_value_draws(film, through):
+    ax = P.Axes(x_range=(0, 4), y_range=(-3, 3), x_length=4, y_length=6, tips=False)
+    u, v = P.ValueTracker(-2.), P.ValueTracker(0.)
+    top = u.value if through == "tracker" else v.value
+    if through == "another":
+        v.set_value(u.value)
+    bar = ax.plot_bars({1: top})[1]
+    still = P.Dot((3, 2, 0), key="d1")
+    column = P.LabelColumn([(bar, P.Rectangle(width=.8, height=.4, key="l0")), (still, P.Rectangle(width=.8, height=.4, key="l1"))],
+                           key="c")
+    scene = P.Scene(fps=10)
+    scene.add(ax, bar, still, column)
+    scene.play(u.animate.set_value(1.))
+    f = film(scene)
+    for frame, level in ((0, -1.), (f.length - 1, .5)):
+        assert f.middle("l0", frame)[1] == pytest.approx(level, abs=1e-6)
+
+
+def test_labels_follow_a_number_that_grows(film):
+    v = P.ValueTracker(1.)
+    n = P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 10000)).move_to(P.ORIGIN)
+    column = P.LabelColumn([(n, P.Rectangle(width=.8, height=.4, key="l0"))], key="c")
+    s = P.Scene(fps=10)
+    s.add(n, column, P.Dot(n.live.get_right(), key="edge"))
+    s.play(v.animate.set_value(10000.))
+    f = film(s)
+    for frame in (0, f.length - 1):
+        assert f.box("l0", frame)[0][0] - f.middle("edge", frame)[0] == pytest.approx(.5, abs=2e-3)

@@ -378,9 +378,10 @@ class SequentialSlots:
         self.held = self.owners.final()
 
     def view(self, h):
+        from palladion.mobject.collection import projection
         from palladion.mobject.handle import MEMBERSHIP, is_taken
 
-        if not self.held or h.node is not None:
+        if not self.held or (h.node is not None and not getattr(h, "LAYS_OUT", False)):
             return h
         # An off-stage selection can itself be edited between plays.
         version = len(self.owners.edges), MEMBERSHIP[0]
@@ -397,6 +398,12 @@ class SequentialSlots:
         now = tuple(self.view(m) for m in children)
         if prior is None and len(old) == len(now) and all(a is b for a, b in zip(old, now)):
             return h
+
+        if h.node is not None:
+            # A layout container draws nothing: an edit acts on its items one by one (`stands_apart`).
+            result = projection(h, now)
+            self.views[id(h)] = _Projection(version, h, result, {id(h): result})
+            return result
 
         # Retain the actual collection class and all member aliases, even
         # indirect ones (e.g. a matrix's cell grid and flat entry list).

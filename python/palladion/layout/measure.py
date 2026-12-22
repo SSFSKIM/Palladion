@@ -652,6 +652,49 @@ def solve_areas(grid, names) -> dict[str, LayoutBox]:
     return dict(zip(names, boxes[len(kept):], strict=True))
 
 
+def content_heights(container, items, subject: str) -> dict[int, float]:
+    """How high each of the core nodes `items` of `container`'s tree is where nothing is said of
+    its height, by `id`, in the units of its slot."""
+    root = chain(container)[-1]
+    request, nodes = _describe(root)
+    wanted = {id(n) for n in items}
+    free = [replace(r, item=replace(r.item, height=None, basis=None, grow=0.0, shrink=0.0, align_self="start"))
+            if id(n) in wanted and r.item is not None else r for r, n in zip(request.nodes, nodes, strict=True)]
+    provider, request = _prepared(LayoutRequest(tuple(free)), nodes)
+    boxes = _ask(provider, request, root, subject).boxes
+    return {id(n): b.y1 - b.y0 for n, b in zip(nodes, boxes, strict=True) if id(n) in wanted}
+
+
+def fixed_cells(grid) -> dict[int, tuple[float | None, float | None]]:
+    """The width and the height of the cells each item of `grid` is in, by `id` of its core node, None
+    where a track of them is not of a stated size: such a track grows with what it holds."""
+    request, nodes = _describe(grid)
+    spec = request.nodes[0].container
+    tracks = spec.column_tracks or (), spec.row_tracks or ()
+    if not any(t.sizing == "fixed" for ts in tracks for t in ts):
+        return {}
+    items = [i for i, r in enumerate(request.nodes) if r.parent == 0]
+    # Which tracks an item is in is asked of the layout: one of the same grid with tracks of 1 and nothing in it.
+    ones = [tuple(GridTrack("fixed", 1.0) for _ in ts) or None for ts in tracks]
+    root = LayoutNode(None, container=replace(spec, column_gap=0.0, row_gap=0.0, padding=None, width=None, height=None,
+                                              column_tracks=ones[0], row_tracks=ones[1]))
+    probes = [LayoutNode(0, container=FlexLayout(), item=replace(
+        request.nodes[i].item or ItemLayout(), width=None, height=None, basis=None, align_self="stretch",
+        justify_self="stretch")) for i in items]
+    provider, asked = _prepared(LayoutRequest((root, *probes)), [grid.node, *(Flex() for _ in items)])
+    boxes = _ask(provider, asked, grid, f"the cells of {label(grid.node)}").boxes
+    out = {}
+    for i, b in zip(items, boxes[1:], strict=True):
+        sizes = []
+        for ts, gap, first, last in ((tracks[0], spec.column_gap, b.x0 - boxes[0].x0, b.x1 - boxes[0].x0),
+                                     (tracks[1], spec.row_gap, boxes[0].y1 - b.y1, boxes[0].y1 - b.y0)):
+            in_it = ts[round(first):round(last)]
+            stated = in_it and round(last) <= len(ts) and all(t.sizing == "fixed" for t in in_it)
+            sizes.append(sum(t.value for t in in_it) + gap * (len(in_it) - 1) if stated else None)
+        out[id(nodes[i])] = tuple(sizes)
+    return out
+
+
 def _prepared(request, nodes):
     """The provider that answers `request`, and the request as that provider takes it."""
     try:

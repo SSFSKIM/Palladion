@@ -19,7 +19,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.rate import linear
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, moved
 
 from . import _direct as D
 from ._base import ScoreValue
@@ -81,7 +81,6 @@ class _Turn(Recorded):
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
-        self._moved = {id(node) for node, *_ in made["nodes"]}
         for node, i, n, frame in made["nodes"]:  # at the scene's root, or in containers that turn nothing
             c = frame.point(centre)
             def phi(p, i=i, n=n):
@@ -96,6 +95,7 @@ class _Turn(Recorded):
                 return D.compose((s * float(u[0]), s * float(u[1]), s * float(u[2]), X.cos(half)), cur)
 
             out += [Change(node, "translation", translation), Change(node, "rotation", rotation)]
+        self._moved = moved(out)
         return out
 
 

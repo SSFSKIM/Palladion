@@ -1,8 +1,8 @@
 // The sparse fixture (the plan's D9, for D6 and D17): glyph tiling with one glyph moving through
 // the run and nothing else varying. A frame writes the moving glyph's records and no other; the
 // description is the oracle's bytes at 1 and 8 shutter steps. A worker's bytes at 715 and 7,143
-// copies are reported (the same bytes at both sizes is D6's property, which waits on the plan's
-// entry 15: until then a worker copies the whole scene per shutter step). The packages for
+// copies are reported (the same bytes at both sizes is D6's property: a worker owns only the
+// nodes that can vary, over the read-only resident scene). The packages for
 // `pld-scene` are written by DISABLED_WriteSparsePackages, with a pan and a zoom of the whole tiling
 // beside them, a camera pan (the view group's translation, `vpan`) and a camera zoom as the SDK
 // emits it (`vzoom`).

@@ -88,13 +88,6 @@
 
 namespace palladion::render::loop {
 
-// What admitting `r` charges the frame budget: each part a chunk of the frame pool, exact up to 1 MiB and above it
-// rounded up to one of eight sizes per doubling (gpu.h, Budget "Release"). The core's view of the budget is in these
-// charges, not in what the reservation asks for: a wait the core judged coverable by the free bytes of its view, when
-// the layer charges more, is a wait no return would end while the edit gate holds what could. A mirror of the layer's
-// rule until the layer names it (an R-item); a test holds it to what the trace device's admission reserves.
-std::uint64_t frameCharge(const gpu::Reservation& r);
-
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
   std::shared_ptr<const regions::FrameContext> context;
@@ -115,10 +108,32 @@ class JobSource {
   virtual ~JobSource() = default;
   // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
+  // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
+  // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
+  // makes a run (scene::OpenedScene::runs), never equal keys at its ends.
+  virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
+    (void)stream, (void)pos;
+    return 1;
+  }
 };
 
+// The pool's threads when nobody names a count: the CPUs this process may run on, less one each for the scheduler, the
+// device's completion thread and a stream's delivery, and never fewer than 3.
+std::uint32_t defaultPoolThreads(std::uint32_t cpus);
+std::uint32_t usableCpus();
+// A stream's window when its job names none: twice the pool's threads, shared by the job's streams, never below 4.
+// Delivery is in order, so a finished frame keeps its place until the slower ones before it are out, and a window of
+// one frame a thread leaves threads idle. What it holds is bounded by the frame budget: a frame with no room waits
+// holding none.
+std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams);
+
 struct EngineJob {
-  JobSpec spec;  // its streams' rings are the sinks'
+  // Its streams' rings are the sinks'. Window 0, which it is unless named: defaultWindow for the engine's pool.
+  JobSpec spec = [] {
+    JobSpec s;
+    s.window = 0;
+    return s;
+  }();
   std::shared_ptr<JobSource> source;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
   std::shared_ptr<const graph::ResolvedPreset> preset;
@@ -140,7 +155,12 @@ struct SubmittedSegment {
 
 struct EngineOptions {
   Config core;  // frameLimit and residentLimit 0: the device's budgets' limits
-  std::uint32_t poolThreads = 3;
+  // 0: defaultPoolThreads of this machine. Each thread keeps its own strip builder and its own cache of decoded shapes.
+  std::uint32_t poolThreads = 0;
+  // Config::firstAlone: a wide window doesn't delay a job's first frame. Off for tests whose positions begin together.
+  bool narrowStart = true;
+  // Config::mastersAhead: the other master submissions that may be outstanding when one is granted, whatever T_q says.
+  std::uint32_t mastersAhead = 1;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
   // S5's load guard: core.loadCeiling (hundredths of the one-minute load) when set, else PALLADION_LOAD_CEILING from the
@@ -216,6 +236,8 @@ class Engine {
     std::uint64_t live = 0, gone = 0;
   };
   KeptAsks keptAsks(JobId job) const;
+  // The pool's threads: the option's, or what the engine chose for this machine.
+  std::uint32_t poolThreads() const { return std::uint32_t(pool_.size()); }
   // How many unit shapes S6's estimates have learned from completions.
   std::size_t learnedShapes();
 
@@ -332,6 +354,8 @@ class Engine {
     bool taken = false;        // by the commit or DiscardHold, which drops it
   };
   using KeptSet = std::vector<std::shared_ptr<Kept>>;
+  // Under eM_: gives the attempt's surface to its consumer, if `frame` finished it.
+  void giveSurfaces(AttRt& a, FrameId frame);
   // Under eM_: moves the holds of an attempt's units into kept_, one record a frame (all, or one frame's).
   void keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame = {});
   KeptSet takeHolds(AttemptId att);
@@ -341,6 +365,7 @@ class Engine {
   // it passes.
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
+  bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget.
@@ -363,7 +388,10 @@ class Engine {
 
   std::mutex pM_;
   std::condition_variable pCv_;
-  std::deque<Effect> pq_;
+  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival. A submit is
+  // short, its order was settled before it was queued, and an edit can be waiting for a master's.
+  std::deque<Effect> pq_[2];
+  bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty(); }  // under pM_
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
   std::uint32_t poolBusy_ = 0;  // under pM_

@@ -84,6 +84,15 @@ struct Overlay {
   std::vector<Y5> pixels;
   std::vector<uint32_t> entity;
 };
+// All 256 pixels of a tile with no edged entry.
+struct FlatValue {
+  Y5 y5;
+  uint32_t entity;
+  bool operator==(const FlatValue&) const = default;
+};
+static_assert(sizeof(FlatValue) == 20);
+FlatValue composite_solids(Record entries, std::span<const Paint> paints);
+
 // Coverage and paints must describe the same frame (rebase before replay).
 Overlay replay(Coverage coverage, std::span<const Paint> paints);
 

@@ -267,6 +267,7 @@ class NumberPlane(Axes):
                          axis_config=self.axis_config, y_axis_config=self.y_axis_config, **kwargs)
         self._init_background_lines()
 
+    _CROSSES = False
     _planned = (None, None)  # each axis's ticks, where a fit settled them
 
     def _settle_fit(self, *args):

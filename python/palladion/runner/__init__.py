@@ -6,7 +6,7 @@ is an existing `.py` file Python was started on (`palladion.core.invocation.scen
 run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `run` exits with
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
-    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--render] [--encode] [--all]
+    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS]
@@ -23,19 +23,22 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        what the builder and the build warned of; a warning the script accepts
                        with `# lint: ok CODE why` is marked and counted apart (accepted.py), and
                        with --strict any other fails the run
-    <stem>.layout.json the layout dump palladion.layout/0 (--dump), at the sheet's frames
+    <stem>.layout.json the layout dump palladion.layout/1 (--dump), at the sheet's frames; its schema is
+                       cpp/daemon/lint/schema/layout-1.schema.json
     <stem>.storyboard.md, <stem>.storyboard.<page>.png
                        the storyboard (--storyboard): every picture the scene settles into, twelve
                        cells a page, and for each the texts on screen; then every action with its
                        time and source line, and lint's findings with the cells that show them
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
+    <stem>.strip.png   frames A to B (--strip A-B), at most twelve even ones, each with its frame and
+                       time: how something moves
     <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name, by
                        a copy of the process while this one builds the whole scene (`runner/first.py`)
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
-                       listing each frame's render key
+                       listing each frame's render key and the chunks they are in
     <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
     report.json        each job's result, diagnostics, timings, and the client's report lines;
                        `builder`: whether the script ran in a fresh Python or in the spare one
@@ -46,9 +49,16 @@ The frame cache (FD6, FD14): every job that makes frames serves a frame whose re
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
 they render, so a second run of an unchanged scene renders nothing; the encode job writes only
 with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
-reads nor writes it. The cache
-root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
+reads nor writes it. It holds at most 10 GB ($PALLADION_FRAME_CACHE_GB), the frames served longest ago
+going first. The cache root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
     requests.json      the request manifest, when the scene has something a project scopes
+
+The chunk store (C7): --encode makes the picture in chunks cut where beats start or end, and keeps
+each under the cache root's chunks/ by its frames' keys, with the finished sound beside them. After an
+edit it encodes the chunks whose frames changed and joins the rest as they are, and a run whose daemon
+or client was killed goes on from what it had. The store holds at most 8 GB
+($PALLADION_CHUNK_STORE_GB), the least recently used going first. `--no-cache` neither reads nor
+writes it.
 
 The project and the two builds (FD3, as C6 drives them; C6-D6). A scene that has a request, a
 file reference or a lock directory (`<stem>.lock/` beside the script) belongs to the project
@@ -208,10 +218,12 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
                        ("--render", "raw frames"),
                        ("--encode", "a video"), ("--all", "every artifact")):
         p.add_argument(flag, action="store_true", help=what)
+    p.add_argument("--strip", default=None, metavar="A-B",
+                   help="a sheet of frames A to B, at most twelve even ones: how something moves")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
-    p.add_argument("--no-cache", action="store_true", help="read and write no frame cache")
+    p.add_argument("--no-cache", action="store_true", help="read and write neither the frame cache nor the chunk store")
     p.add_argument("--cache-write", action="store_true",
                    help="--encode also writes the frame cache (it reads it whenever the cache is on)")
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
@@ -232,6 +244,7 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     flags = p.parse_args(argv)
     try:
         _size(flags.size)
+        _strip(flags.strip)
     except ValueError as e:
         p.error(str(e))  # the usage status, before anything is written
     return flags
@@ -274,6 +287,16 @@ def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple
 # The native CLI's bound on a dimension (cpp/daemon/cli `positive`), inside the uint32 that
 # RenderSettings carries.
 SIZE_LIMIT = 1 << 20
+
+
+def _strip(text: str | None) -> tuple[int, int] | None:
+    """`--strip A-B` as (A, B), None when not given. ValueError otherwise."""
+    if text is None:
+        return None
+    run = re.fullmatch(r"([0-9]+)-([0-9]+)", text, re.ASCII)
+    if not run or int(run[2]) < int(run[1]) or int(run[2]) >= 1 << 31:
+        raise ValueError(f"--strip takes a first and a last frame A-B, got {text!r}")
+    return int(run[1]), int(run[2])
 
 
 def _size(text: str | None) -> tuple[int, int]:
@@ -535,8 +558,9 @@ class Runner:
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
-              frames: list[int] | None = None, first_cell: int = 0) -> bool:
-        """Twelve even cells, or one for each of `frames`, captioned and numbered from `first_cell`."""
+              frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
+        """Twelve even cells; with `run`, at most twelve even ones from its first frame to its last, or
+        one for each of `frames`: these two captioned, and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph = b.CreateString(self.package_hash)
@@ -558,8 +582,11 @@ class Runner:
         J.SheetRequestAddCache(b, cache)
         if frames:
             J.SheetRequestAddFrames(b, fv)
-            J.SheetRequestAddCaptions(b, True)
-            J.SheetRequestAddFirstCell(b, first_cell)
+        elif run:
+            J.SheetRequestAddFirstFrame(b, run[0])
+            J.SheetRequestAddLastFrame(b, run[1])
+        J.SheetRequestAddCaptions(b, bool(frames or run))
+        J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
         payload, dt = self._job("sheet", bytes(b.Output()), (), "SheetReply")
         r = J.SheetReply.GetRootAs(payload, 0)
@@ -600,34 +627,6 @@ class Runner:
             ok = ok and self.sheet(package, out / f"{package.stem}.storyboard.{page}.png", preset, size, cache=cache,
                                    frames=frames[at:at + cells], first_cell=at + 1)
         return ok
-
-    def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
-               cache: bool = True, cache_write: bool = False) -> bool:
-        b = flatbuffers.Builder(256)
-        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph, sk = b.CreateString(self.package_hash), b.CreateString(sink)
-        st = self._settings(b, preset, size)
-        J.EncodeRequestStart(b)
-        J.EncodeRequestAddJobsSchema(b, sid)
-        J.EncodeRequestAddPackage(b, pkg)
-        J.EncodeRequestAddPackageHash(b, ph)
-        J.EncodeRequestAddSettings(b, st)
-        J.EncodeRequestAddOut(b, o)
-        J.EncodeRequestAddSink(b, sk)
-        J.EncodeRequestAddCache(b, cache)
-        J.EncodeRequestAddCacheWrite(b, cache_write)
-        b.Finish(J.EncodeRequestEnd(b))
-        payload, dt = self._job("encode", bytes(b.Output()), (), "EncodeReply")
-        r = J.EncodeReply.GetRootAs(payload, 0)
-        oc = r.Outcome()
-        self._record("encode", dt, oc, {
-            "out": (r.Out() or b"").decode(), "sink": (r.Sink() or b"").decode(), "frames": r.Frames(),
-            "rendered": r.Rendered(), "reused": r.Reused(), "cached": r.Cached(), "size": [r.Width(), r.Height()],
-            "rate": [r.RateNum(), r.RateDen()], "bitstream_bytes": r.BitstreamBytes(),
-            "frame_bytes_read_on_cpu": r.FrameBytesReadOnCpu(), "host_barriers": r.HostBarriers(),
-            "readbacks": r.Readbacks(), "cache_readback_bytes": r.CacheReadbackBytes(), "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
-            "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
-        return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
     def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
               cache: bool = True) -> bool:
@@ -729,11 +728,11 @@ class Runner:
                   file=sys.stderr)
         return self.frame(package, out, preset, size, at, cache=cache)
 
-    def master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
-               cache: bool = True, cache_write: bool = False) -> bool:
-        """The finished video of a narrated scene: the native `palladion master`, beside this client's
-        palladiond, which needs no Python and does the whole of it (the encode job, the sound, the
-        captions). Its `encode` part is recorded as the encode job is."""
+    def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
+               sink: str = "hardware", cache: bool = True, cache_write: bool = False) -> bool:
+        """The finished video: the native `palladion master`, beside this client's palladiond, which needs
+        no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
+        its picture as `encode` and, for a narrated scene, the sound and the join as `master`."""
         c = self.connect()
         cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
                "--package-hash", self.package_hash, "--build-id", c.build_id, "--project", str(self.project),
@@ -756,12 +755,17 @@ class Runner:
             result = json.loads(done.stdout)
         except ValueError:  # refused before the encode: its message is on standard error
             result = {"ok": False, "encode": None, "master": {}}
-        encode = result["encode"]
+        ok = bool(result["ok"]) and done.returncode == EXIT_OK
+        encode, master = result["encode"], result["master"]
+        if not narrated:  # one job: the picture, joined
+            join = {"join_seconds": master["join_seconds"]} if "join_seconds" in master else {}
+            self.report["jobs"].append({"job": "encode", "diagnostics": [], **(encode or {}), **join, "ok": ok,
+                                        "seconds": round(seconds, 4)})
+            return ok
         if encode:
             self.report["jobs"].append({"job": "encode", **encode})
-        self.report["jobs"].append({"job": "master", "ok": result["ok"], "seconds": round(seconds, 4), "diagnostics": [],
-                                    **result["master"]})
-        return bool(result["ok"]) and done.returncode == EXIT_OK
+        self.report["jobs"].append({"job": "master", "ok": ok, "seconds": round(seconds, 4), "diagnostics": [], **master})
+        return ok
 
     def lint(self, package: Path, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
         """The daemon's checks, with the builder's and the build's own diagnostics, into `out`;
@@ -1239,7 +1243,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_render = flags.render or flags.all
     want_encode = flags.encode or flags.all
     cache = not flags.no_cache
-    size = _size(flags.size)
+    size, strip = _size(flags.size), _strip(flags.strip)
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     # The store the build checks blobs in: --blob-root, else the one the scene selected (the
     # timeline scene's `selected_blob_store`, which creates and imports nothing), the store its
@@ -1319,20 +1323,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
+            if strip and not runner.sheet(package, out / f"{stem}.strip.png", flags.preset, size, cache=cache, run=strip):
+                status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
             # A rehearsal's silence is never taken for a delivery, whatever directory it was sent to.
             name = f"{stem}.rehearsal" if "rehearsal" in runner.report else stem
             video = out / f"{name}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
-            if want_encode:
-                narrated = _composition(wire).NarrationsLength() > 0
-                if not narrated:  # captions of an earlier run, when the scene still had words
-                    (video.with_suffix(".vtt") if video.suffix == ".mp4" else
-                     video.with_name(video.name + ".vtt")).unlink(missing_ok=True)
-                if not (runner.master if narrated else runner.encode)(
-                        package, video, flags.preset, size, sink=flags.sink, cache=cache,
-                        cache_write=cache and flags.cache_write):
-                    status = EXIT_ERROR
+            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, cache=cache,
+                                                 cache_write=cache and flags.cache_write,
+                                                 narrated=_composition(wire).NarrationsLength() > 0):
+                status = EXIT_ERROR
     except _Stop as e:
         status = e.status
     except TypesetMeasureError as e:  # a measurement refused while the scene was handed over

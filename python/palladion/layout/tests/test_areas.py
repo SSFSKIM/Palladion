@@ -497,3 +497,66 @@ def test_a_scene_stopped_by_a_misfit_lets_the_next_one_start():
         after = P.Scene(fps=30)
         after.play(P.FadeIn(P.Square()))
         after.to_wire()
+
+
+# -- slots of a stated height ------------------------------------------------------------------
+def fraction(size=48):
+    return P.MathTex(r"x=\frac{a}{b}", font_size=size)
+
+
+@pytest.mark.parametrize("make", [fraction, lambda: P.Tex(r"one\\two"), lambda: P.MathTable([[1, 2], [3, 4]])])
+@pytest.mark.parametrize("said", ["height", "basis"])
+def test_type_higher_than_the_slot_its_author_gives_it_is_named(make, said):
+    a, b = make(), make()
+    stack = P.Flex(a, P.Flex(b, direction="column"), direction="column", gap=.05)
+    stack.layout(a, **{said: .1})
+    assert "high where there is 0.10" in misfit(page().area("math").place(stack))
+    stack = P.Flex(b := make(), direction="column")
+    stack.layout(b, **{said: 2.5})
+    assert misfit(page().area("math").place(stack)) is None
+
+
+@pytest.mark.parametrize("tracks, inside", [((.3, .3, "1fr"), False), ((1., 1., "1fr"), True), (("auto", .3, 1.2), True)])
+def test_an_item_higher_than_the_tracks_of_its_cells_is_named(tracks, inside):
+    grid = P.Grid(P.Text("a"), fraction(), P.Text("Áj"), columns=1, rows=tracks, height=4)
+    if tracks[0] == "auto":
+        grid.layout(grid[1], row_span=2, row=2)
+        grid.layout(grid[2], row=1)
+    found = misfit(page().area("math").place(grid))
+    assert found is None if inside else "high where there is 0.30" in found
+
+
+def test_letters_may_pass_the_line_of_a_slot_as_high_as_it():
+    word = P.Text("Ájp")
+    stack = P.Flex(word, P.Text("Ájp"), direction="column")
+    stack.layout(word, height=.48)
+    assert misfit(page().area("math").place(stack)) is None
+
+
+def test_a_misfit_is_not_looked_for_once_it_is_gone():
+    import gc
+
+    from palladion.layout.fitting import refuse_misfits
+
+    gc.collect()
+    asked = []
+
+    def handles():
+        asked.append(1)
+        return []
+
+    refuse_misfits(handles)
+    before = len(asked)  # another test may still hold one
+    moved = P.Area(0, 0, 1, 1).place(P.Text("incomprehensibilities"))
+    P.Area(0, 0, 9, 1).place(moved)
+    gc.collect()
+    refuse_misfits(handles)
+    assert len(asked) == 2 * before
+    wide = P.Area(0, 0, 1, 1).place(P.Text("incomprehensibilities"))
+    copied = wide.copy()
+    del wide
+    gc.collect()
+    refuse_misfits(handles)
+    assert len(asked) == 2 * before + 1
+    with pytest.raises(DiagnosticError, match="does not fit"):
+        scene(copied).to_wire()
