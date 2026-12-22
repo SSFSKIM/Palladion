@@ -38,14 +38,14 @@ trap finish EXIT
 trap 'stop 130' INT
 trap 'stop 143' TERM
 trap 'stop 129' HUP
-# SIGKILL runs no trap: a guard in a session of its own outlives this script and releases the clocks then.
-# It gets `reset` as text: an exported function is lost if a POSIX shell stands between, and `reset` is also a program.
-setsid bash -c "$(declare -f reset)"'
-while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; [ ! -e "$2" ] || { reset; rm -f "$2"; }' \
-  guard "$$" "$log" </dev/null >/dev/null 2>&1 &
 # The sampler starts first: with persistence mode off, the driver forgets the setting once nothing has the GPU open.
 nvidia-smi --query-gpu=clocks.sm,clocks.mem,utilization.gpu --format=csv,noheader,nounits -lms 200 > "$log" 2>/dev/null &
 sampler=$!
+# SIGKILL runs no trap: a guard in a session of its own outlives this script and then ends the sampler and releases the clocks.
+# It gets `reset` as text: an exported function is lost if a POSIX shell stands between, and `reset` is also a program.
+setsid bash -c "$(declare -f reset)"'
+while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; [ ! -e "$2" ] || { kill "$3"; reset; rm -f "$2"; }' \
+  guard "$$" "$log" "$sampler" </dev/null >/dev/null 2>&1 &
 if ! sudo -n nvidia-smi -i 0 -lgc "$sm,$sm" >/dev/null || ! sudo -n nvidia-smi -i 0 -lmc "$mem,$mem" >/dev/null; then
   no "nvidia-smi could not hold the clocks through passwordless sudo"
 fi
