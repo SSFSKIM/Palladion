@@ -40,7 +40,7 @@ def cost(before, after, plan):
     drawn = [k for c in fresh for i, k in enumerate(c) if not i or k != c[i - 1]]
     return dict(frames=len(b), chunks=len(cut), encoded=sum(map(len, fresh)), made=len(fresh),
                 changed=sum(i >= len(a) or a[i] != k for i, k in enumerate(b)), novel=sum(k not in old for k in b),
-                drawn=len(drawn), drawn_old=sum(k in old for k in drawn))
+                drawn=len(drawn), drawn_old=sum(k in old for k in drawn), distinct=len(old))
 
 
 def hold(video, *, at, frames):
@@ -111,12 +111,12 @@ def record(jobs):
 
 
 def pack(rows):
-    """Keys as small numbers, the same number for the same key within a shot, and the ranges the shipped rule gave."""
+    """Each key as its rank among the shot's keys, since the rule compares them, and the ranges the shipped rule gave."""
     out = {}
     for name, r in rows.items():
-        ids = {}
+        ids = {k: i for i, k in enumerate(sorted({*r["before"]["keys"], *r["after"]["keys"]}))}
         def version(v):
-            return dict(v, keys=[ids.setdefault(k, len(ids)) for k in v["keys"]])
+            return dict(v, keys=[ids[k] for k in v["keys"]])
         at = early_beat(r["before"])
         videos = dict(before=r["before"], after=r["after"])
         if at:
@@ -124,6 +124,16 @@ def pack(rows):
         out[name] = dict({k: r[k] for k in ("project", "family", "edit")}, at=at,
                          **{k: dict(version(v), ranges=shipped(v)) for k, v in videos.items()})
     return out
+
+
+def unpack(video):
+    return dict(video, keys=[f"{k:064x}" for k in video["keys"]])
+
+
+def unlike_the_rule(packed):
+    """Recorded plans the shipped rule does not give for the recorded frames and beats."""
+    return [(name, k) for name, r in packed.items() for k in ("before", "after", "held")
+            if k in r and shipped(unpack(r[k])) != [tuple(c) for c in r[k]["ranges"]]]
 
 
 def study(packed):
@@ -141,11 +151,11 @@ def study(packed):
 
 def total(rows, change, rule):
     got = [r[change][rule] for r in rows.values() if change in r]
-    return dict(videos=len(got), **{k: sum(g[k] for g in got) for k in ("frames", "encoded", "changed", "novel", "drawn", "drawn_old")})
+    return dict(videos=len(got), **{k: sum(g[k] for g in got) for k in ("frames", "encoded", "changed", "novel", "drawn", "drawn_old", "distinct")})
 
 
 ARCHIVE = Path(__file__).with_name("chunk-edits.json.gz")
-RECORD = "8d8fb4148219abe62ff8c4aa3203b3a59abce5f74308b8e6cf3894014402a565"
+RECORD = None
 
 
 def recorded():

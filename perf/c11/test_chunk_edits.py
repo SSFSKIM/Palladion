@@ -17,7 +17,7 @@ def video(text, beats=()):
 
 def test_a_changed_frame_costs_its_whole_chunk_and_no_other():
     got = ce.cost(video("abcdefghij"), video("abcdeXghij"), thirds)
-    assert got == dict(frames=10, chunks=3, encoded=4, made=1, changed=1, novel=1, drawn=4, drawn_old=3)
+    assert got == dict(frames=10, chunks=3, encoded=4, made=1, changed=1, novel=1, drawn=4, drawn_old=3, distinct=10)
 
 
 def test_a_chunk_is_reused_wherever_it_moved_to():
@@ -50,6 +50,19 @@ def test_a_longer_hold_moves_every_later_beat():
 def test_the_held_beat_is_the_first_past_a_tenth_with_room_on_both_sides():
     v = dict(keys=["k"]*900, beats=[30, 95, 400, 890], fps=30)
     assert ce.early_beat(v) == 95
+
+
+def test_packing_keeps_the_order_of_the_keys(monkeypatch):
+    monkeypatch.setattr(ce, "shipped", lambda v: [(0, len(v["keys"]))])
+    row = dict(project="p", family="f", edit="e", before=video("cab", [2]), after=video("cdb", [2]))
+    got = ce.pack({"x": row})["x"]
+    assert got["before"]["keys"] == [2, 0, 1] and got["after"]["keys"] == [2, 3, 1]
+    assert ce.unpack(got["before"])["keys"] == ["0"*63 + c for c in "201"]
+
+
+@pytest.mark.skipif(not ce.TOOL.exists(), reason="pld-chunk-ranges is not built")
+def test_the_recorded_plans_are_the_shipped_rule_s():
+    assert ce.unlike_the_rule(ce.recorded()) == []
 
 
 @pytest.mark.skipif(not ce.TOOL.exists(), reason="pld-chunk-ranges is not built")
