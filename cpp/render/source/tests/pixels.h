@@ -40,6 +40,10 @@ class Pixels {
         int most = 0;
         for (std::size_t c = 0; c < 4; ++c) most = std::max(most, std::abs(int(other_[i + c]) - int(bytes[i + c])));
         ++here, ++by_size_[std::size_t(most)];
+        if (most > largest_) {
+          largest_ = most, largest_frame_ = seen_, largest_pixel_ = i / 4;
+          std::memcpy(largest_here_.data(), &bytes[i], 4), std::memcpy(largest_other_.data(), &other_[i], 4);
+        }
       }
     if (here) ++frames_;
     if (here > worst_) worst_ = here, worst_frame_ = seen_;
@@ -52,15 +56,19 @@ class Pixels {
     std::string out = ",\"difference\":{\"compared\":" + std::to_string(seen_) + ",\"frames\":" + std::to_string(frames_) +
                       ",\"pixels\":" + std::to_string(total_) + ",\"worst_frame\":" + std::to_string(worst_frame_) +
                       ",\"worst_frame_pixels\":" + std::to_string(worst_);
-    int largest = 0;
-    for (int d = 1; d < 256; ++d)
-      if (by_size_[std::size_t(d)]) largest = d;
     for (int least : {2, 5, 17}) {
       std::uint64_t n = 0;
       for (int d = least; d < 256; ++d) n += by_size_[std::size_t(d)];
       out += ",\"pixels_by_" + std::to_string(least) + "_or_more\":" + std::to_string(n);
     }
-    return out + ",\"largest\":" + std::to_string(largest) + "}";
+    out += ",\"largest\":" + std::to_string(largest_);
+    if (!largest_) return out + "}";
+    // The first pixel with it, in reading order, as this program drew it and as the other did.
+    const auto rgb = [](const std::array<std::uint8_t, 4>& c) {
+      return "[" + std::to_string(c[0]) + "," + std::to_string(c[1]) + "," + std::to_string(c[2]) + "]";
+    };
+    return out + ",\"largest_frame\":" + std::to_string(largest_frame_) + ",\"largest_pixel\":" + std::to_string(largest_pixel_) +
+           ",\"largest_rgb\":" + rgb(largest_here_) + ",\"other_rgb\":" + rgb(largest_other_) + "}";
   }
 
  private:
@@ -79,6 +87,9 @@ class Pixels {
   const int fd_;
   std::vector<std::uint8_t> other_;
   std::array<std::uint64_t, 256> by_size_{};
+  int largest_ = 0;
+  std::uint64_t largest_frame_ = 0, largest_pixel_ = 0;
+  std::array<std::uint8_t, 4> largest_here_{}, largest_other_{};
   std::uint64_t seen_ = 0, frames_ = 0, total_ = 0, worst_ = 0, worst_frame_ = 0;
 };
 
