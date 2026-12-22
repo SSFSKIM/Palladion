@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
@@ -44,12 +46,33 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
   if (!data) return {};
-  return [data = std::move(data)](std::size_t draw, std::uint32_t step) {
+  // Each card's glyph quads as uploaded, margins included, on its plane z = 0. Widened for the
+  // vertex shader's float map from path to plane.
+  const auto& view = data->view3d;
+  std::vector<regions::Box> cards(view.draw_count - view.meshes.size(), {{INFINITY, INFINITY, 0}, {-INFINITY, -INFINITY, 0}});
+  for (const auto& g : view.glyphs) {
+    auto& box = cards.at(g.meta[0] - view.meshes.size());
+    for (int axis = 0; axis < 2; ++axis) for (int corner = 0; corner < 4; ++corner) {
+      const double a = double(g.xf[axis]) * g.box[corner & 1 ? 2 : 0], b = double(g.xf[2 + axis]) * g.box[corner & 2 ? 3 : 1];
+      const double error = 8 * (std::abs(a) + std::abs(b) + std::abs(double(g.xfe[axis]))) * std::numeric_limits<float>::epsilon();
+      box.lo[axis] = std::min(box.lo[axis], float(a + b + g.xfe[axis] - error));
+      box.hi[axis] = std::max(box.hi[axis], float(a + b + g.xfe[axis] + error));
+    }
+  }
+  return [data = std::move(data), cards = std::move(cards)](std::size_t draw, regions::Region& out) {
     const auto& view = data->view3d;
-    const auto& record = view.records.at(std::size_t(step) * view.record_count + draw);
-    scene::Mat4 clip;
-    std::copy_n(record.mvp, clip.size(), clip.begin());
-    return regions::project({&data->mesh(draw).bounds, 1}, clip, data->width, data->height);
+    const std::size_t meshes = view.meshes.size();
+    if (draw >= view.draw_count) return false;
+    const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
+    if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
+    std::array<scene::Mat4, 16> clips;
+    for (std::uint32_t step = 0; step < view.steps3d;) {
+      std::size_t n = 0;
+      for (; n < clips.size() && step < view.steps3d; ++n, ++step)
+        std::copy_n(view.records[std::size_t(step) * view.record_count + draw].mvp, 16, clips[n].begin());
+      if (!regions::project_spans(box, {clips.data(), n}, data->width, data->height, 8, out)) return false;
+    }
+    return true;
   };
 }
 

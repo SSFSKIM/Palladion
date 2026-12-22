@@ -201,3 +201,59 @@ Treat short stages in the full split as unresolved. Cross-check with
 eight steps and four arms. The remaining steps still run. These single
 observations show scale, not stable rates. Do not add them to the full
 split or infer a copy cost below the empty-bracket noise.
+
+## Tight active tiles instead of an "empty" mark
+
+**Measured on L4, 09baccf3d.** Medians of four rounds, ms; all 48 instrumented
+arms reconcile with their submission. 4K, eight steps, frame 317, serial
+tail sort. Outer views are steps 0 and 7.
+
+| Stage | Outer | Middle, whole | Middle, scissored | Middle, no draws |
+|---|---:|---:|---:|---:|
+| Build | 15.8 | 47.5 | 44.8 | 0.1 |
+| Shallow resolve | 5.9 | 18.0 | 16.1 | 8.0 |
+| Tails | 21.6 | 66.7 | 66.1 | 0.1 |
+| Fold, fixed camera | 7.3 | 6.4 | 6.4 | 5.8 |
+| Fold, moving camera | 7.8 | 14.4 | 14.4 | 13.5 |
+
+Geometry is about 1.3 ms of the frame (one-pixel scissor against no
+draws). The middle fold costs 0.28–0.29 ns per pixel with either camera:
+the moving one folds 49.8M pixels, the fixed one 22.8M.
+
+**Measured geometry.** A CPU rasterization of the prepared matrices at 4K
+with four samples reproduced the GPU's counters at step 3 (534,976 deep
+pixels against 535,310; 11.37M links in the scissor against 11.39M), so
+its answers for other regions can be trusted. It left out the cards.
+
+- 41% of the 8×8 tiles hold no triangle, the same ones at all eight
+  steps, moving camera included (38–42% over five orbit frames).
+- The draws' axis-aligned rectangles cover every one of them. Their
+  boxes' projected silhouettes cover 62%, against 59% exact.
+- 99.4% of deep pixels lie on the tiles that moving draws touch. No
+  choice of region reduces the tail sort. Building only on those tiles
+  rather than their rectangle would drop 4% more links.
+
+**Decision.** An empty tile holds through the shutter, and the fold
+already skips tiles that hold. So no GPU mark: `project_spans` follows
+each box's silhouette in 8-pixel bands, and `visit_backdrop` lets a
+moving camera or card change only what some draw or card covers. No
+shader, graph or arithmetic change; a held tile adds the same values in
+the same order. Active tiles at frame 317: 45.8% to 21.9% with the fixed
+camera, 100% to 63.9% with the moving one. #636's scissor encloses the
+tighter set.
+
+**What it relies on.** Background, environment and lights are given once
+per shutter in the description. A box that reaches the camera plane, a
+kernel or a missing bound falls back to the whole frame. Card bounds come
+from the uploaded glyph quads, margins included, so a producer that
+widens a quad widens its bound.
+
+**CPU cost.** W-3d on a shared engineering host: 0.12 ms a frame fixed,
+0.41 ms moving, next to 0.89 ms for the view's preparation. It is linear
+in moving draws, about 3 µs each for 900-pixel-tall boxes at eight poses
+(5,200 of them: 18 ms). Marking stops once an eighth of the tiles or less
+is left, so a scene that fills the frame early does not pay for the rest.
+
+**Expected, not timed.** Middle fold about −3.4 ms fixed and −5.2 ms
+moving, from the rate above; about −3 ms of build through the scissor
+with the fixed camera. Time it with the same breakdown job.

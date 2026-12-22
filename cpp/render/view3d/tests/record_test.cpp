@@ -528,6 +528,61 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
   }
 }
 
+// Under an orbiting camera every draw moves on screen, cards included. Each vertex the GPU will
+// place, at every pose, must land on an active tile; the background beyond them must not be one.
+TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
+  const perf::w3d::Workload workload({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  schema::PresetSettingsT settings;
+  constexpr U width = 3840, height = 2160, cols = width / 8;
+  const auto preset = workload.preset(width, height);
+  flatbuffers::GetRoot<schema::Preset>(preset.data())->settings()->UnPackTo(&settings);
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(workload.snapshot(317).data())->UnPack());
+  snap->overlay->steps.resize(1);
+  snap->overlay->steps.front()->draws.clear();
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
+  ir::Diagnostics diagnostics;
+  const auto desc = scene::describe_snapshot(std::span(fb.GetBufferPointer(), fb.GetSize()), diagnostics);
+  ASSERT_TRUE(desc);
+  ASSERT_EQ(desc->view->steps.size(), 8u);
+  regions::Producers data;
+  data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+  const auto bounds = footprint(data.view);
+  const regions::FrameContext frame(desc, settings, resources, data, bounds, true);
+  ASSERT_TRUE(frame.local());
+  const double share = double(frame.active()) / (cols * (height / 8));
+  EXPECT_GT(share, .55);  // 59.1% of the tiles hold some triangle
+  EXPECT_LT(share, .67);  // the draws' rectangles cover all of them
+  const auto& v = data.view->view3d;
+  for (U k = 0; k < 8; ++k) {
+    auto place = [&](U draw, float x, float y, float z) {
+      const float* m = v.records[std::size_t(k) * v.record_count + draw].mvp;
+      const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      const float px = (.5f + .5f * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * width;
+      const float py = (.5f - .5f * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * height;
+      return !(px >= 0 && py >= 0 && px < width && py < height) || frame.tiles()[U(py) / 8 * cols + U(px) / 8] != 0;
+    };
+    for (U draw = 0; draw < v.meshes.size(); ++draw) {
+      const auto& p = *flatbuffers::GetRoot<schema::MeshData>(resources(v.meshes[draw]).data())->positions();
+      U missed = 0;
+      for (U i = 0; i < p.size(); i += 3) missed += !place(draw, float(p[i]), float(p[i + 1]), float(p[i + 2]));
+      ASSERT_EQ(missed, 0u) << "draw " << draw << " step " << k;
+    }
+    for (const auto& g : v.glyphs) for (U corner = 0; corner < 4; ++corner) {
+      const float a = g.box[corner & 1 ? 2 : 0], b = g.box[corner & 2 ? 3 : 1];
+      ASSERT_TRUE(place(g.meta[0], g.xf[0] * a + g.xf[2] * b + g.xfe[0], g.xf[1] * a + g.xf[3] * b + g.xfe[1], 0)) << "step " << k;
+    }
+  }
+  regions::Region out;
+  EXPECT_TRUE(bounds(v.meshes.size(), out));
+  EXPECT_FALSE(out.empty());                      // the first card has glyphs
+  EXPECT_FALSE(bounds(v.draw_count, out));     // no such draw: unbounded, not empty
+}
+
 // No estimate of mesh density decides a frame. CPU only: even a packed
 // 512-layer stack with an offscreen outlier follows the same bounded
 // schedule, with actual work assigned by the GPU after the list build.
