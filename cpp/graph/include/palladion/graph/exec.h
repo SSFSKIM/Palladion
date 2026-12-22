@@ -413,8 +413,8 @@ struct Fragment {
   std::vector<std::string> capacities;
   bool cpu = false;  // it has CPU work (Executable::cpu)
   /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
-  /// step at a time (a shutter's fold), each step's product may take the storage of the step before it once that one
-  /// has been read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
+  /// few at a time (a shutter's fold), each batch may take the storage of the batch before it once that one has been
+  /// read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
   /// it states, as SlotTemplate::lifetime_local does of an own slot:
   ///   - each of its components begins its lifetime with a whole Write by this work (a Write the time rule cuts counts
   ///     when its chunks cover the cut axis exactly, the proof reuse makes of a cut whole Write): the declared access,
@@ -422,8 +422,8 @@ struct Fragment {
   ///   - nothing past the product's last read identifies its words, so no component of it holds a bump pool's header.
   /// The plan marks the product "recyclable" where a member of its node's group declares it, so the flag moves the
   /// hash of the plans that use it and of no other. Whether it applies is the instance's to decide, structurally: the
-  /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several, and its
-  /// reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
+  /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several (but a form
+  /// that states what its first link reads, input_region), and its reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
   bool recyclable = false;
   /// A regional fragment's row granularity (Executable::regional, L8): every rectangle its passes compute starts and ends
   /// on a multiple of this many rows, as a 4:2:0 output's chroma rows pair its luma rows. The lowering honours it at the
@@ -786,9 +786,12 @@ struct Executable {
   /// product's own raster (Region); none, the whole of it. Zero in width or height: it reads nothing of it. One that
   /// does not lie inside the product's raster is refused by name (Defect).
   /// It is a promise: what lies outside is undefined (RecordContext::needed), so every pass of the work, in every path
-  /// it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked once per
-  /// input once a unit's recycling and reuse are settled, and only for an input the lowering may grant (a recycled
-  /// product whose ids are not demanded; Unit::needed). Read of an implementation only: a fused form is never asked.
+  /// it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked at most once
+  /// per input, and only for one the lowering may grant (a product whose ids are not demanded, of a group nothing has
+  /// declined; Unit::needed): once a unit's recycling and reuse are settled, or before, where the answer decides whether
+  /// a group read as one batch is recycled (Recycling). A fused form states it for itself, of its first
+  /// link's inputs (`port` and `element` are that link's); one that does not is needed whole, and never taken for the
+  /// member it stands in for, since the promise is about the form's own passes.
   std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
   /// Optional: whether it can run this frame: within the device's dispatch limits, and within any limit of its own, such
   /// as none of a kind of content it is not made for (then another member of its group takes the frames it does not).

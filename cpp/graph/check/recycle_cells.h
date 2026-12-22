@@ -22,11 +22,12 @@ struct Cell {
   std::uint64_t dispatch_ns;  // 0: the class's default (none on vulkan_core)
   bool cut;                   // the view's render is heavy enough that the bound cuts it on its own axis
   bool ids = false;           // an ids root on the fold: view 0's ids read at step 0
+  std::uint32_t batch = 1;    // the views a pass of the regional fold reads (the last pass: what is left)
   std::string name() const {
     return std::string(gpu::className(cls)) + " steps " + std::to_string(steps) + (banded ? " banded" : " whole") +
            " lists " + std::to_string(lists) + " stream_steps " + std::to_string(stream) +
            (accumulate ? " fold.acc" : " fold") + " dispatch_ns " + std::to_string(dispatch_ns) + (cut ? " cut" : "") +
-           (ids ? " ids" : "");
+           (ids ? " ids" : "") + (batch > 1 ? " batch " + std::to_string(batch) : "");
   }
 };
 
@@ -54,6 +55,23 @@ inline std::vector<GpuCase> gpu_subset() {
       {{D::VulkanCore, 8, false, 2, false, false, 0, false}, 0},
       {{D::VulkanCore, 8, false, 2, true, false, 0, false}, 7},
   };
+}
+
+/// The eight cells more whose fold reads several views a pass: 4, whose second batch takes the first one's storage, and 8,
+/// one batch, recycled only where the fold states less than the whole of a view; each complete, and with an overflow in
+/// the last batch.
+inline std::vector<GpuCase> batch_cells() {
+  using D = gpu::DeviceClass;
+  std::vector<GpuCase> out;
+  for (const std::uint32_t batch : {4u, 8u})
+    for (GpuCase g : {GpuCase{{D::AppleTile, 8, true, 4, true, false, 100'000, true}, -1},
+                      GpuCase{{D::AppleTile, 8, false, 2, false, false, 8'000'000, false}, 6},
+                      GpuCase{{D::VulkanCore, 8, true, 4, true, false, 0, false}, -1},
+                      GpuCase{{D::VulkanCore, 8, false, 2, false, false, 0, false}, 6}}) {
+      g.cell.batch = batch;
+      out.push_back(g);
+    }
+  return out;
 }
 
 }  // namespace palladion::graph::recycle
