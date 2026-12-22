@@ -14150,5 +14150,353 @@ TEST(SpeculativeRelease, TakeReleasedHereIsThisThreadsAndThisBackends) {
     EXPECT_EQ(again.speculative, 0u);
 }
 
+// ---- Indexed draws (gpu.h, PassEncoder::drawIndexed) -------------------------------------------------------------
+
+std::shared_ptr<Pipeline> indexedPipeline(Fixture& f) {
+    RenderPipelineDesc r;
+    r.module = trace::module("indexed"), r.vertex = "vs", r.fragment = "fs", r.label = "indexed";
+    r.colors.push_back({Format::RGBA8Unorm});
+    return f.d().renderPipeline(r);
+}
+// A published range of `bytes`, written in place.
+std::shared_ptr<ResidentRange> mappedRange(Fixture& f, uint64_t bytes, ResidentUsage usage, const char* label) {
+    auto r = f.d().allocate(f.d().residentBudget(), bytes, label, {}, usage);
+    EXPECT_EQ(r->state(), RangeState::Allocated) << r->refusal();
+    EXPECT_TRUE(r->cpu());
+    EXPECT_TRUE(r->publish());
+    return r;
+}
+// One flagged render pass (and, with `compute`, a compute pass before it), recorded up to the open render pass.
+struct IndexedPass {
+    std::shared_ptr<Frame> frame;
+    std::shared_ptr<Recording> r;
+    PassEncoder* e = nullptr;
+};
+IndexedPass openIndexedPass(Fixture& f, uint32_t flags = kPassIndexPinned) {
+    Builder b;
+    const uint32_t t = b.texture();
+    b.render({{t, W, kStageColorTarget}}, flags);
+    IndexedPass out;
+    out.frame = f.admit();
+    out.r = f.d().record(out.frame, b.build());
+    EXPECT_EQ(out.r->state(), RecordingState::Recording) << out.r->refusal();
+    out.e = out.r->list(0)->render(0, std::array{Attachment{.use = 0}});
+    EXPECT_TRUE(out.e) << out.r->refusal();
+    return out;
+}
+
+// A gated Bytes refusal stands for the same size and kind only. An Index request presenting it must get its own
+// attempt, not the Bytes request's Never, and only its own lineage can hold its retry back.
+TEST(IndexedDraw, AnIndexRangeDoesNotInheritABytesRangesStandingRefusal) {
+    Fixture f;
+    Budget& rb = f.d().residentBudget();
+    f.t->capMemory(f.t->liveBytes());
+    ASSERT_TRUE(f.d().allocate(rb, 256, "first")->refused().waits());  // enter pressure
+    auto bytes = f.d().allocate(rb, 256, "bytes");
+    ASSERT_TRUE(bytes->refused().lineage()) << bytes->refusal();
+    auto index = f.d().allocate(rb, 256, "index", bytes->refused().lineage(), ResidentUsage::Index);
+    ASSERT_TRUE(index->refused().waits() && index->refused().lineage()) << index->refusal();
+    auto retry = f.d().allocate(rb, 256, "retry", index->refused().lineage(), ResidentUsage::Index);
+    EXPECT_TRUE(retry->refused().never()) << retry->refusal();
+}
+
+// A range allocated ResidentUsage::Index is a buffer of its own kind (the trace device records what each allocation was
+// made as), reads its usage back, and its staged copy's dependency alone reaches the index fetch: a Bytes range's is
+// exactly the dependency of before, on both classes, and a batch holding both kinds is one dependency that reaches it.
+TEST(IndexedDraw, AnIndexRangeIsItsOwnKindAndOnlyItsUploadReachesTheIndexFetch) {
+    using namespace detail;
+    const Dep before{kStageCopy, kAccCopyWrite, kStagesAll, kAccDevice & ~kAccWrites};
+    const Dep widened{kStageCopy, kAccCopyWrite, kStagesAll | kStageIndex, (kAccDevice & ~kAccWrites) | kAccIndexRead};
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        Fixture f(c);
+        auto bytes = f.d().allocate(f.d().residentBudget(), 256, "bytes");
+        auto index = f.d().allocate(f.d().residentBudget(), 256, "index", {}, ResidentUsage::Index);
+        EXPECT_EQ(bytes->usage(), ResidentUsage::Bytes);
+        EXPECT_EQ(index->usage(), ResidentUsage::Index);
+        EXPECT_EQ(f.t->usageOf(*bytes), ResidentUsage::Bytes);
+        EXPECT_EQ(f.t->usageOf(*index), ResidentUsage::Index);
+        EXPECT_NE(bytes->location().buffer, index->location().buffer);
+        const auto uploadDep = [&](std::initializer_list<std::shared_ptr<ResidentRange>> ranges) {
+            for (const auto& r : ranges) {
+                auto st = f.d().stage(r);
+                EXPECT_TRUE(st->commit());
+            }
+            const Serial s = f.d().flushUploads();
+            auto rec = f.t->submission(s);
+            EXPECT_TRUE(rec);
+            std::vector<Dep> deps;
+            for (const Command& x : rec->head)
+                if (x.kind == Command::Barrier) deps.push_back(x.barrier.dep);
+            f.t->completeAll();
+            EXPECT_EQ(deps.size(), 1u);
+            return deps.empty() ? Dep{} : deps[0];
+        };
+        EXPECT_EQ(uploadDep({bytes}), before) << className(c) << ": a Bytes range's upload changed";
+        EXPECT_EQ(uploadDep({index}), widened) << className(c);
+        auto b2 = f.d().allocate(f.d().residentBudget(), 256, "bytes 2");
+        auto i2 = f.d().allocate(f.d().residentBudget(), 256, "index 2", {}, ResidentUsage::Index);
+        EXPECT_EQ(uploadDep({b2, i2}), widened) << className(c) << ": one batch, one dependency";
+        // A texture is Bytes; a refused range reads back what it was asked as.
+        TextureDesc td;
+        td.format = Format::R8Unorm, td.width = td.height = 4, td.usage = kTexSampled;
+        EXPECT_EQ(f.d().allocateTexture(f.d().residentBudget(), td, "t")->usage(), ResidentUsage::Bytes);
+        EXPECT_EQ(f.d().allocate(f.d().residentBudget(), 0, "none", {}, ResidentUsage::Index)->usage(), ResidentUsage::Index);
+    }
+}
+
+// On the transfer queue: the next main-queue submission's wait names the index fetch only when a copy it waits for went
+// into an Index range; a wait for Bytes ranges' copies names every stage as before.
+TEST(IndexedDraw, ATransferWaitNamesTheIndexFetchOnlyForAnIndexRangesCopy) {
+    DeviceOptions o;
+    o.transferQueue = true;
+    o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = 64 * KiB;
+    DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+    facts.transferQueue = true;
+    Fixture f;
+    f.t = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+    const auto waitStages = [&](ResidentUsage u) {
+        auto range = f.d().allocate(f.d().residentBudget(), 256, "r", {}, u);
+        auto st = f.d().stage(range);
+        EXPECT_TRUE(st->commit());
+        Builder g;
+        g.compute({{g.scratch(), W, kStageCompute}});
+        auto r = f.record(f.admit(), g.build());
+        EXPECT_TRUE(r->pin(range).ok());
+        const Serial s = f.submitAll(r);
+        auto rec = f.t->submission(s);
+        EXPECT_TRUE(rec && rec->waits.size() == 1u);
+        const uint32_t stages = rec && !rec->waits.empty() ? rec->waits[0].stages : 0u;
+        f.t->completeAll();
+        return stages;
+    };
+    EXPECT_EQ(waitStages(ResidentUsage::Bytes), detail::kStagesAll);
+    EXPECT_EQ(waitStages(ResidentUsage::Index), detail::kStagesAll | kStageIndex);
+    EXPECT_EQ(waitStages(ResidentUsage::Bytes), detail::kStagesAll) << "the index stage outlived its wait";
+}
+
+// A range retired on a frame's path is kept for the next range of its size and kind only: a Bytes range never takes an
+// Index range's buffer (whose usage it would then carry), nor the other way round.
+TEST(IndexedDraw, AKeptRangeIsTakenOnlyByARangeOfItsOwnKind) {
+    Fixture f;
+    auto frame = f.admit();  // a frame in flight: a retired range is kept, not freed
+    {
+        auto index = f.d().allocate(f.d().residentBudget(), 512, "index", {}, ResidentUsage::Index);
+        ASSERT_EQ(index->state(), RangeState::Allocated);
+    }
+    const uint64_t made = f.t->allocationsMade();
+    auto bytes = f.d().allocate(f.d().residentBudget(), 512, "bytes");
+    EXPECT_EQ(f.t->allocationsMade(), made + 1) << "a Bytes range took an Index range's buffer";
+    EXPECT_EQ(f.t->usageOf(*bytes), ResidentUsage::Bytes);
+    auto again = f.d().allocate(f.d().residentBudget(), 512, "index again", {}, ResidentUsage::Index);
+    EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the kept Index buffer was not reused";
+    EXPECT_EQ(f.t->usageOf(*again), ResidentUsage::Index);
+    frame->release();
+}
+
+// A retired range's buffer comes back to the next Index range of its size, so a Pin another recording took of the
+// retired range names a buffer this recording pinned: it is refused all the same, by the recording it names.
+TEST(IndexedDraw, AnOldPinOfAKeptBufferIsNotThisRecordingsPin) {
+    Fixture f;
+    auto pipe = indexedPipeline(f);
+    ASSERT_TRUE(pipe);
+    auto frame = f.admit();  // a frame in flight: a retired range is kept, not freed
+    Pin old;
+    uint64_t buffer = 0;
+    {
+        auto first = mappedRange(f, 256, ResidentUsage::Index, "first");
+        IndexedPass a = openIndexedPass(f);
+        ASSERT_TRUE(a.e);
+        old = a.r->pin(first);
+        ASSERT_TRUE(old.ok());
+        EXPECT_NE(old.owner, 0u);
+        buffer = first->location().buffer;
+        a.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(old), 3);
+        a.e->end();
+        ASSERT_TRUE(a.r->list(0)->end()) << a.r->refusal();
+        EXPECT_NE(f.submitAll(a.r), 0u);
+        f.t->completeAll();
+    }
+    auto second = mappedRange(f, 256, ResidentUsage::Index, "second");
+    ASSERT_EQ(second->location().buffer, buffer) << "the kept buffer did not come back";
+    IndexedPass b = openIndexedPass(f);
+    ASSERT_TRUE(b.e);
+    ASSERT_TRUE(b.r->pin(second).ok());
+    const uint64_t errors = f.d().errorCount();
+    b.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(old), 3);
+    EXPECT_EQ(b.r->state(), RecordingState::Refused);
+    EXPECT_NE(b.r->refusal().find("not one this recording took"), std::string::npos) << b.r->refusal();
+    EXPECT_EQ(f.d().errorCount(), errors + 1);
+    EXPECT_EQ(f.t->indexedDraws().size(), 1u) << "the old pin drew the kept buffer's new range";
+    frame->release();
+}
+
+// Two devices that allocate and record alike give a buffer the same handle, and their recordings the same id: one's pin
+// passed to the other's recording names a buffer that recording pinned. It is refused all the same (Pin::owner is
+// unique in the process).
+TEST(IndexedDraw, AnotherDevicesPinOfTheSameHandleIsNotThisRecordingsPin) {
+    Fixture fx, fy;
+    auto px = indexedPipeline(fx), py = indexedPipeline(fy);
+    ASSERT_TRUE(px && py);
+    auto rx = mappedRange(fx, 256, ResidentUsage::Index, "x's");
+    auto ry = mappedRange(fy, 256, ResidentUsage::Index, "y's");
+    IndexedPass x = openIndexedPass(fx), y = openIndexedPass(fy);
+    ASSERT_TRUE(x.e && y.e);
+    const Pin xs = x.r->pin(rx), ys = y.r->pin(ry);
+    ASSERT_TRUE(xs.ok() && ys.ok());
+    ASSERT_EQ(xs.location.buffer, ys.location.buffer) << "the two devices' handles differ: the case shows nothing";
+    ASSERT_EQ(x.r->id(), y.r->id()) << "the two recordings' ids differ: the case shows nothing";
+    EXPECT_NE(xs.owner, ys.owner);
+    const uint64_t errors = fy.d().errorCount();
+    y.e->drawIndexed(py.get(), nullptr, 0, IndexSource::pinned(xs), 3);
+    EXPECT_EQ(y.r->state(), RecordingState::Refused);
+    EXPECT_NE(y.r->refusal().find("not one this recording took"), std::string::npos) << y.r->refusal();
+    EXPECT_EQ(fy.d().errorCount(), errors + 1);
+    EXPECT_TRUE(fy.t->indexedDraws().empty()) << "x's pin drew y's range";
+    x.e->drawIndexed(px.get(), nullptr, 0, IndexSource::pinned(xs), 3);  // its own recording's: drawn
+    EXPECT_EQ(fx.t->indexedDraws().size(), 1u) << x.r->refusal();
+}
+
+// The draw reaches the backend with the range the recording pinned, found by the Pin's buffer: its address and extent
+// are the range's own, whatever the Pin's other fields say. Zero indices or instances record nothing and refuse nothing.
+TEST(IndexedDraw, TheBackendGetsThePinnedRangesBufferAddressAndExtent) {
+    Fixture f;
+    auto pipe = indexedPipeline(f);
+    ASSERT_TRUE(pipe);
+    auto range = mappedRange(f, 256, ResidentUsage::Index, "mesh");
+    IndexedPass x = openIndexedPass(f);
+    ASSERT_TRUE(x.e);
+    Pin pin = x.r->pin(range);
+    ASSERT_TRUE(pin.ok());
+    Pin forged = pin;
+    forged.address += 4096;  // the layer reads the range, not this
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(forged, 64), 48, 2);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin, 0), 0);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin, 0), 3, 0);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin, 252), 1);  // the range's last index
+    x.e->end();
+    ASSERT_TRUE(x.r->list(0)->end()) << x.r->refusal();
+    EXPECT_EQ(x.r->state(), RecordingState::Recording) << x.r->refusal();
+    const auto draws = f.t->indexedDraws();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws[0].recording, x.r->id());
+    EXPECT_EQ(draws[0].pass, 0u);
+    EXPECT_EQ(draws[0].buffer, range->location().buffer);
+    EXPECT_EQ(draws[0].address, pin.address);
+    EXPECT_EQ(draws[0].bytes, 256u);
+    EXPECT_EQ(draws[0].offset, 64u);
+    EXPECT_EQ(draws[0].count, 48u);
+    EXPECT_EQ(draws[0].instances, 2u);
+    EXPECT_EQ(draws[1].offset, 252u);
+    EXPECT_EQ(draws[1].count, 1u);
+    EXPECT_NE(f.submitAll(x.r), 0u);
+    f.t->completeAll();  // before `pipe` goes: it outlives the recording that drew with it (gpu.h, Pipeline)
+    EXPECT_EQ(f.d().errorCount(), 0u);
+}
+
+// Each refusal names its cause, counts one error, and refuses the recording.
+TEST(IndexedDraw, EachRefusalNamesItsCause) {
+    struct Case {
+        const char* what;
+        std::function<void(Fixture&, PassEncoder*, Recording&, Pipeline*)> draw;
+        uint32_t flags = kPassIndexPinned;
+        bool compute = false;
+    };
+    const auto pinned = [](Fixture& f, Recording& r, ResidentUsage u, uint64_t bytes = 256) {
+        return r.pin(mappedRange(f, bytes, u, "mesh"));
+    };
+    const std::vector<Case> cases = {
+        {"not a Render pass",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index)), 3);
+         },
+         kPassIndexPinned, true},
+        {"not built",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             IndexSource s = IndexSource::pinned(pinned(f, r, ResidentUsage::Index));
+             s.kind = IndexSource::Kind::Slot;
+             e->drawIndexed(p, nullptr, 0, s, 3);
+         }},
+        {"not flagged kPassIndexPinned",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index)), 3);
+         },
+         0},
+        {"not one this recording took",
+         [&](Fixture& f, PassEncoder* e, Recording&, Pipeline* p) {
+             Builder b;
+             b.compute({{b.scratch(), W, kStageCompute}});
+             auto other = f.d().record(f.admit(), b.build());
+             const Pin pin = other->pin(mappedRange(f, 256, ResidentUsage::Index, "other's"));
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pin), 3);
+         }},
+        {"was not allocated ResidentUsage::Index",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Bytes)), 3);
+         }},
+        {"is not a multiple of 4",
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index), 2), 3);
+         }},
+        {"run past range",  // the offset past the range's end
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index), 260), 0);
+         }},
+        {"run past range",  // one index too many
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index), 4), 64);
+         }},
+        {"run past range",  // a count whose bytes overflow 32 bits
+         [&](Fixture& f, PassEncoder* e, Recording& r, Pipeline* p) {
+             e->drawIndexed(p, nullptr, 0, IndexSource::pinned(pinned(f, r, ResidentUsage::Index)), 0x40000001u);
+         }},
+    };
+    for (const Case& c : cases) {
+        Fixture f;
+        auto pipe = indexedPipeline(f);
+        ASSERT_TRUE(pipe);
+        Builder b;
+        if (c.compute) b.compute({{b.scratch(), W, kStageCompute}});
+        else b.render({{b.texture(), W, kStageColorTarget}}, c.flags);
+        auto r = f.d().record(f.admit(), b.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        PassEncoder* e = c.compute ? r->list(0)->compute(0) : r->list(0)->render(0, std::array{Attachment{.use = 0}});
+        ASSERT_TRUE(e) << r->refusal();
+        const uint64_t errors = f.d().errorCount();
+        c.draw(f, e, *r, pipe.get());
+        EXPECT_EQ(r->state(), RecordingState::Refused) << c.what;
+        EXPECT_NE(r->refusal().find("drawIndexed"), std::string::npos) << r->refusal();
+        EXPECT_NE(r->refusal().find(c.what), std::string::npos) << r->refusal();
+        EXPECT_EQ(f.d().errorCount(), errors + 1) << c.what;
+        EXPECT_TRUE(f.t->indexedDraws().empty()) << c.what;
+        e->end();
+    }
+}
+
+// The index buffer is a name the list holds (the lifetime rule): retired and let go by its owner while the draw's
+// submission is in flight, the range's memory stays until the recording's last segment completes, and goes after.
+TEST(IndexedDraw, TheIndexBufferOutlivesItsOwnersHandleUntilTheDrawCompletes) {
+    Fixture f;
+    auto pipe = indexedPipeline(f);
+    IndexedPass x = openIndexedPass(f);
+    ASSERT_TRUE(x.e);
+    auto range = mappedRange(f, 256, ResidentUsage::Index, "mesh");
+    const Pin pin = x.r->pin(range);
+    x.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(pin), 6);
+    x.e->end();
+    ASSERT_TRUE(x.r->list(0)->end());
+    const Serial s = f.submitAll(x.r);
+    ASSERT_NE(s, 0u);
+    x.frame->release();
+    const uint64_t live = f.t->liveAllocations();
+    range->retire();
+    range.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->liveAllocations(), live) << "the index buffer went while its draw was in flight";
+    f.t->completeAll();
+    x.r.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
+}
+
 }  // namespace
 }  // namespace palladion::gpu
