@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import fractions as fr
 import numbers
+from collections.abc import Mapping
+from types import MappingProxyType
 
 import numpy as np
 
@@ -37,7 +39,7 @@ from palladion.core import Group
 from palladion.expr import Expr
 from palladion.geometry.arc import Circle
 from palladion.geometry.line import Arrow, Line
-from palladion.mobject import Mobject, VGroup
+from palladion.mobject import Mobject, VGroup, plain_reads
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import Vector, as_point, fold
 from palladion.mobject.values import point as make_point
@@ -286,7 +288,7 @@ class Axes(Owner, CoordinateSystem):
 
     Either range can be a `LiveRange` of declared (low, high) pairs. The axes
     keep their first crossing and lengths while the values, ticks, marks and
-    numbers follow the moving window. Give a traceable function to `plot`.
+    numbers follow the moving window. Give a traceable function to `plot`. Bars need fixed ranges.
 
     With `within=` or `numbers=`, a range of two numbers, or `data_range`'s, has its step
     chosen: round, and with numbers that keep apart at the size they are drawn. A step given
@@ -332,7 +334,10 @@ class Axes(Owner, CoordinateSystem):
                 raise ValueError("Axes: equal_units cannot hold as a LiveRange changes scale. Leave out equal_units")
             for config in (self.x_axis_config, self.y_axis_config):
                 LiveRange._check(config.get("scaling"))
-        self._trimmed = x_range.trim if isinstance(x_range, BarRange) else 0.0
+        if isinstance(x_range, BarRange):
+            self._trimmed, self._bar_places = x_range.trim, x_range.places
+        if isinstance(numbers, (tuple, list)) and numbers and isinstance(numbers[0], Mapping):
+            self._labelled = {text: float(v) for v, text in numbers[0].items() if isinstance(text, str)}
         cross = self._settle_cross(cross_at, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
         if (within is not None or names is not None or numbers is not None or equal_units or any(views)
                 or cross != (None, None)):
@@ -348,8 +353,8 @@ class Axes(Owner, CoordinateSystem):
         self.shift(-self.coords_to_point(*lines_center_point))
         if fit is not None:
             self._finish_fit(fit, within is not None)
-        if within is not None:  # the area, and where the x axis began in it, for what else goes in it
-            self._room = within, np.array(self.x_axis.get_start(), dtype=float)[:2]
+        if within is not None:  # the area, and where the axes' ends were in it, for what else goes in it
+            self._room = within, self._corners()
         ground = (isinstance(x_range, BarRange) and self.y_axis.x_min < 0 < self.y_axis.x_max
                   and self._cross[1] not in (None, 0))
         if any(views):
@@ -365,8 +370,16 @@ class Axes(Owner, CoordinateSystem):
                                   stroke_width=x.get_stroke_width(), key=self._role_key("zero_line"))
             self.add(self.zero_line)
 
+    def _corners(self) -> np.ndarray:
+        """Where the ends of the x axis and the far end of the y axis are drawn, plays aside."""
+        with plain_reads.Off():
+            return np.array([p[:2] for p in (self.x_axis.get_start(), self.x_axis.get_end(), self.y_axis.get_end())],
+                            dtype=float)
+
     _live_ranges = False
     _trimmed = 0.0  # what a `bar_range` left out (`Bars._in_range`)
+    _bar_places: dict[str, float] | None = None  # where the bar of each name stands (`bars._places_of`)
+    _labelled: Mapping[str, float] = MappingProxyType({})  # the labels by value of the x axis, as given
     _cross = None, None  # the value of each axis the other crosses at, where it is not `_origin_shift`'s
     _CROSSES = True  # takes `cross_at=`
 
@@ -625,7 +638,9 @@ class Axes(Owner, CoordinateSystem):
         - The bars stand on 0; `baseline=` says otherwise.
 
         Give the axes `x_range=P.bar_range(values)`, which has room for the whole first and last
-        bar. Bars finer than their gaps can show are drawn as one outline."""
+        bar. Bars given by name stand over their names there, in whatever order the dict has them,
+        and a name the axes were not made with is refused. Bars finer than their gaps can show are
+        drawn as one outline."""
         return Bars(self, values, at, width=width, color=color, fill_opacity=fill_opacity, stroke_width=stroke_width,
                     stroke_color=stroke_color, baseline=baseline, key=key)
 

@@ -2479,7 +2479,10 @@ class Compiler(PresenceMixin):
         writers = by or (item,)
         maps = by is not None and len(writers) == 1 and mapped.maps(writers[0], prop)
         if id(interval) in self.brief:
-            return _Write.MAP if maps else _Write.SKIP
+            # A hold gives the binding back at its end, which is where an instant is.
+            held = any(id(node) in self._expression_holds(x) for x in (item, *self._ancestors(item))
+                       if isinstance(x, Animation))
+            return _Write.MAP if maps and not held else _Write.SKIP
         if self._held_for_write(node, prop, interval, absolute=absolute):
             return _Write.OVERRIDE
         if maps:

@@ -9,6 +9,9 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.animation.tests.test_transform_owned_build import _run
+from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.core import nodes as N
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -28,7 +31,9 @@ class Film:
     def __init__(self, scene, build, tmp_path):
         built = build(scene)
         assert built.returncode == 0, built.stderr
-        path, exe = tmp_path / "scene.pldn", built.args[0]
+        self.read(built.args[0], tmp_path / "scene.pldn")
+
+    def read(self, exe, path):
         self.nodes = json.loads(subprocess.run([exe, "dump", str(path)], capture_output=True, text=True,
                                                check=True).stdout)["composition"]["nodes"]
         got = subprocess.run([exe, "evaluate", str(path)], capture_output=True, text=True)
@@ -65,6 +70,17 @@ class Film:
 
     def end(self, frame: int, k: int = -1) -> np.ndarray:
         return self.pieces(frame)[k][-1]
+
+
+@pytest.fixture
+def laid_out(release, tmp_path, pld_ir):  # noqa: F811
+    """A scene built with the layout stage, which places a row's items."""
+    def film(scene):
+        built = Film.__new__(Film)
+        built.read(pld_ir, _run(scene, tmp_path, pld_ir).package)
+        return built
+
+    return film
 
 
 @pytest.fixture
@@ -496,3 +512,53 @@ def test_the_trace_keeps_the_moved_binding_after_the_clip(film):
     f = film(s)
     under(f)
     np.testing.assert_allclose(f.end(90), [2., 1.], atol=1e-9)
+
+
+def test_until_a_moment_beside_an_animations_edge_ends_there(film):
+    for edge, later, frame in (("end", -.5, 15), ("start", .5, 15), ("end", .2, 36)):
+        s, dot, trail = start()
+        move = dot.animate(rate_func=P.linear).shift(P.UP)
+        s.add(trail, dot)
+        s.play(move)
+        s.play(dot.animate(rate_func=P.linear).shift(P.UP))
+        trail.until(getattr(move, edge) + later)
+        f = film(s)
+        np.testing.assert_allclose(f.end(59), (2, frame / 30), atol=1e-9)
+
+
+def test_a_move_shorter_than_a_frame_lifts_the_pen(film):
+    s, dot, trail = start()
+    s.add(trail, dot)
+    s.play(dot.animate(run_time=0.5).shift(P.UP))
+    s.play(dot.animate(run_time=0.001).move_to(3 * P.LEFT))
+    s.play(dot.animate(run_time=0.5).shift(P.UP))
+    before, after = film(s).pieces(29)
+    np.testing.assert_allclose(before[-1], (2, 1), atol=1e-9)
+    np.testing.assert_allclose(after[0], (-3, 0), atol=1e-9)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_layout_changed_at_once_lifts_the_pen(laid_out, nested):
+    s = P.Scene(fps=FPS)
+    a, b, c = (P.Square(1., key=k) for k in "abc")
+    row = P.Flex(a, b, gap=.5)
+    trail = P.TracedPath(c if nested else a)
+    s.add(P.Flex(row, c, gap=.5) if nested else row, trail)
+    s.wait(.5)
+    s.play(row.animate(run_time=0).layout(gap=1.) if nested else row.animate(run_time=0).invert())
+    s.wait(.5)
+    before, after = laid_out(s).pieces(29)
+    np.testing.assert_allclose(np.ptp(before, axis=0), 0, atol=1e-9)
+    np.testing.assert_allclose(after[0] - before[0], (.25, 0) if nested else (1.5, 0), atol=1e-6)
+
+
+@pytest.mark.parametrize("run_time", [.5, 0])
+def test_a_trail_is_cut_only_where_its_own_row_changes(laid_out, run_time):
+    s = P.Scene(fps=FPS)
+    a, b, c, d = (P.Square(1., key=k) for k in "abcd")
+    row, other = P.Flex(a, b, gap=.5), P.Flex(c, d, gap=.5)
+    s.add(row, other, P.TracedPath(a))
+    s.wait(.2)
+    s.play((other if run_time == 0 else row).animate(run_time=run_time).invert())
+    s.wait(.2)
+    assert len(laid_out(s).lines) == 1

@@ -888,8 +888,10 @@ class GraphMethods:
     def _window_plot(self, function, x_range, key, **kwargs):
         a, b = self.x_range[:2]
         lo, hi = self.y_range[:2]
+        step = ()
         if x_range is not None:
             a, b, _ = _common(x_range[:2], (a, b))
+            step = x_range[2:3]
         formula = _GraphFormula(function)
         _traced(formula, X.param(), "Axes.plot with LiveRange")
 
@@ -899,18 +901,37 @@ class GraphMethods:
             y = formula(x)
             return self.c2p(x, X.where((y >= lo) & (y <= hi), y, math.nan))
 
-        graph = ParametricFunction(point, t_range=(a, b), key=key, **kwargs)
+        graph = ParametricFunction(point, t_range=(a, b, *step), key=key, **kwargs)
         graph.underlying_function = function
         graph._formula = formula.expression
         graph._windowed = True
+        graph._window = self._window_corners(), x_range
         graph._plotted_on = (self, self._probe())
         return graph
 
+    def _window_corners(self) -> list:
+        """The ends of the two axes as they stand: they do not follow the window."""
+        x, y = self.get_x_axis(), self.get_y_axis()
+        return [x.get_start(), x.get_end(), y.get_start(), y.get_end()]
+
     def _window_area(self, graph, x_range, color, opacity, **kwargs):
+        then, domain = graph._window
+        for at, drawn in zip(self._window_corners(), _placed_points(graph._plot_pose(), then)):
+            if any((off := constant(_diff(drawn[i], at[i]))) is None or abs(off) > 1e-9 for i in range(2)):
+                raise NotImplementedError("get_area with LiveRange: the graph was moved off its axes since it was plotted. "
+                                          "Move them as one, VGroup(ax, graph), or put the change in the function you plot")
         a, b = graph.t_min, graph.t_max
         if x_range is not None:
             a, b, _ = _common(x_range, (a, b))
         lo, hi = self.y_range[:2]
+        n = 128
+        if domain is not None and len(domain) > 2:  # its step, over the most of it the window ever shows
+            view = self.get_x_axis()._range_view
+            widest = max(d - c for c, d in ([self.x_range[:2]] if view is None else view.stops))
+            for c, d in (domain[:2], (a, b) if x_range is None else x_range[:2]):
+                if (width := constant(_diff(d, c))) is not None:
+                    widest = min(widest, abs(width))
+            n = max(1, min(_REGION_VERTICES_MAX, math.ceil(widest / abs(constant(graph.t_step)) - 1e-9)))
 
         def point(x, y):
             return self.c2p(x, X.minimum(hi, X.maximum(lo, y)))
@@ -921,7 +942,9 @@ class GraphMethods:
         x = a + u * (b - a)
         y, = X.substitute((graph._formula,), {0: x})
         edge = tuple(map(X.lift, point(x, y)[:2]))
-        points = [point(a, 0.), *(X.substitute(edge, {0: X.const(i / 128)}) for i in range(129)), point(b, 0.)]
+        points = [point(a, 0.), *(X.substitute(edge, {0: X.const(i / n)}) for i in range(n + 1)), point(b, 0.)]
+        if domain is not None or x_range is not None:  # out of the window there is no outline to draw either
+            points = [[X.where(X.eq(a, b), math.nan, v) for v in p[:2]] for p in points]
         if _colour_sequence(color):
             color = _midpoint_colour(color)
         return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)

@@ -37,6 +37,12 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
     # The freeze's motion check: where a pose of the layout may move a node a path's points read.
     ("timeline/compile.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # A trail's: where a pose of the layout puts a row's items elsewhere at once.
+    ("timeline/trails.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # The copy of a row that an instant's edit measures by: the poses that lay out the row, for the copy.
+    ("timeline/mapped.py", "_layout_poses"): "a public way to lay out a copy of a row as the row (C1)",
+    # The edits of live places and instants, taken in the order their intervals were listed.
+    ("timeline/mapped.py", "_intervals"): "a public order of the scene's intervals (C1)",
     # Presence's check of an object kept off: where a pose of the layout may move a node it reads.
     ("timeline/presence.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
     # A text written on its own lines for the wire: the poses that name it name its group.

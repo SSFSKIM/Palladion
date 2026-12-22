@@ -225,7 +225,7 @@ P.run(scene)
 Add the rates 3 and 4, and draw the curves only to `set_value(.6)`: three names now stand past the ends of their curves, and the last, whose end is too close to its neighbour's, further back.
 
 - The label stands near the end of its curve; at the top of one that rises and comes down. `at="start"`, `"end"`, `"crest"` or a share of the length, and `side=P.UP`, `DOWN`, `LEFT` or `RIGHT`, say it yourself, for all the labels or by curve: `at={curves[5]: .3}`.
-- `clear_of=[arrow, note]` names what else to keep off. On a plot with no axes, give an area: `within=page.area("plot")`.
+- `clear_of=[arrow, note]` names what else to keep off, wherever it goes as the film plays. On a plot with no axes, give an area: `within=page.area("plot")`.
 - `names[curve]` is one label. Its place is settled before its curve is drawn, by `Create` or by a value as here, so it can also be shown first. Move the plot with `P.VGroup(ax, *curves.values(), names).animate.shift(P.UP)`. A curve that bends, or moves without its label, stops the build. Name the moving end of such a curve with `P.LabelColumn`.
 - Where a label has no clear place, first the labels get smaller, down to 85%, with a warning. Then the build stops and says which label, and what is in its way.
 - A number that follows a value never leaves its area: `area.place` keeps the room of the widest value in its `value_range`, alone or in a row or stack (`P.VGroup(words, number).arrange(P.RIGHT)`). It grows away from its left edge; `edge_to_fix=P.RIGHT` keeps the right one still.
@@ -266,11 +266,11 @@ The bars of the largest poll are too fine for gaps between them, so they are dra
 
 For the edit, ask about something rare and ask more people: `TRUTH, NEAR, SIZES = .04, .02, (25, 100, 400)`. The axis now runs from 0% to 20%, numbered at the bars of the smallest poll. The bar at 0% is as wide as the others, and the vertical axis stands to its left.
 
-- `ax.plot_bars` takes a dict by place, `{0: .2, 1: .5}`, or by name, `{"walk": 12, "bus": 7}`; a list with `at=[...]`; or a function with `at=range(11)`. A value may be an expression of trackers: its bar follows.
-- `P.bar_range(values)` is the axis for them, with room for the whole first and last bar and the names of named bars. `trim=.002` leaves off the tails, the bars at either end under that share of the tallest.
+- `ax.plot_bars` takes a dict by place, `{0: .2, 1: .5}`, or by name, `{"walk": 12, "bus": 7}`; a list with `at=[...]`; or a function with `at=range(11)`. A value may be an expression of trackers: its bar follows, on an axis whose range you give, `P.data_range([least, greatest], zero=True)`.
+- `P.bar_range(values)` is the axis for them, with room for the whole first and last bar and the names of named bars. `trim=.002` leaves off the tails, the bars at either end under that share of the tallest. A named bar stands over its name, in whatever order a dict has them. Where names come and go, make the axis from every set, `P.bar_range([before, after])`.
 - `bars[3]` is one bar, `bars.select(test)` a group, `bars.values[3]` the value it is drawn from, and `bars.top(3)` the point for an arrow or a label. `bars.get_bar_labels()` writes the values over the bars; leave them room with `P.data_range(values, zero=True, headroom=.15)`.
-- `P.ReplacementTransform(bars, ax.plot_bars(others))` changes the data. When the number of bars changes, they split or join where they stand.
-- `P.aligned_axes(areas, ...)` makes plots whose edges line up, one above another or side by side. A list gives each plot its own value of a keyword. `one_scale=True` also gives them one unit and one ground line.
+- `P.ReplacementTransform(bars, ax.plot_bars(others))` changes the data. When the number of bars changes, they split or join where they stand; a bar whose name is new grows, and one whose name is gone shrinks away. Fade the old numbers out and the new ones in then: a transform pairs them in order.
+- `P.aligned_axes(areas, ...)` makes plots whose edges line up, one above another or side by side. A list gives each plot its own value of a keyword. `one_scale=True` also gives them one unit and one ground line (with a `LiveRange`, the same one for all).
 - `P.Axes(cross_at=("low", None))` says where the axes cross. Without it they cross at 0, or at the end of the range nearest 0.
 
 ## Look closer without enlarging the type
@@ -294,9 +294,9 @@ P.run(scene)
 
 `view.to` takes a declared pair or its index. It travels through intervening stops in order. Time it like any animation: `view.to(1, rate_func=P.linear).at(voice.cue("look closer"))` zooms by the same factor each second. `view.low` and `view.high` are expressions, not numbers Python can read.
 
-Use the same view for `P.Axes(x_range=view, ...)` to keep two scales in step. Either axis can move. A continuous, traceable `ax.plot` (use NumPy or `P.expr`, not `math`) and `ax.get_area(curve)` stop at the plot edges. Dots, labels placed with `next_to` on the point and `LabelColumn` rows follow it and fade as it leaves. For a flight between maps that keeps following the second, give every mark the same `u = P.ValueTracker(0)`: place it at `P.interpolate(ax.c2p(1, v), ruler.n2p(v), u.value)` and play `u.animate.set_value(1)`.
+Use the same view for `P.Axes(x_range=view, ...)` to keep two scales in step. Either axis can move. A continuous, traceable `ax.plot` (use NumPy or `P.expr`, not `math`) and `ax.get_area(curve)` stop at the plot edges. Move the axes and the curve as one, `P.VGroup(ax, curve)`: a fill under a curve moved off its axes is refused. Dots, labels placed with `next_to` on the point and `LabelColumn` rows follow it and fade as it leaves. For a flight between maps that keeps following the second, give every mark the same `u = P.ValueTracker(0)`: place it at `P.interpolate(ax.c2p(1, v), ruler.n2p(v), u.value)` and play `u.animate.set_value(1)`.
 
-Live ranges are for linear axes and number lines, not planes, log scales, sampled plots or Riemann strips.
+Live ranges are for linear axes and number lines, not planes, log scales, sampled plots, Riemann strips or bars.
 
 ## Leave the path of a moving point
 
@@ -326,10 +326,10 @@ P.run(scene)
 
 Now move the point outside the rim, and roll twice as fast: `RADIUS, REACH, TURNS = .8, 1.4, 2` and `run_time=2`. The path becomes a chain of loops that dip below the ground, and still ends under the dot at every frame. No line about the trail changes. The same holds when you add, reorder or replace motions, in `scene.play` or in a tree.
 
-- **When.** It starts where it comes on the scene: `scene.play(P.FadeIn(trail))` later, and the path starts there. `trail.until(roll.end)` stops the drawing and keeps the line, while the dot goes on. `dissipating_time=.5` keeps only the last half second, for a comet's tail.
+- **When.** It starts where it comes on the scene: `scene.play(P.FadeIn(trail))` later, and the path starts there. `trail.until(roll.end)` stops the drawing and keeps the line, while the dot goes on (`roll.end - .5` stops it half a second earlier). `dissipating_time=.5` keeps only the last half second, for a comet's tail.
 - **Of what.** An object (its centre), or a point that follows the scene: `rim.live.get_top()`, `ax.live.i2gp(x.value, g.live)`. A plain `rim.get_center()` is one place, and is refused.
 - **On what.** In a group, `P.VGroup(ax, curve, dot, trail)`, moving, scaling or fading the group carries the line, and the next part lands under the dot. On the scene, the line stays where the dot was.
-- **Jumps.** A move with `run_time=0` lifts the pen. No line joins the two places. The same for a `MoveAlongPath` that begins somewhere else.
+- **Jumps.** A move with `run_time=0`, or a row laid out anew at once, lifts the pen. No line joins the two places. The same for a `MoveAlongPath` that begins somewhere else.
 
 There is one vertex a frame, so a circle run in half a second shows its corners at 30 fps: raise `fps`. The line cannot be undrawn (`Uncreate`) or morphed; fade it out.
 
@@ -429,9 +429,13 @@ scene.play(P.Rotate(dot, P.PI / 2, about_point=P.ORIGIN))
 scene.play(x.animate.set_value(3))  # from (-1, 1) to (-1, 3)
 ```
 
-Scale or turn a single object about its own centre and the centre travels with it. A group uses one pivot, taken when the play starts. An attachment such as `label.always.next_to(dot)` already follows the dot: a group shift that includes both moves it once. For an accent that comes back, use `P.Indicate(dot)` or `dot.animate(rate_func=P.there_and_back).shift(P.UP)`.
+Scale or turn a single object about its own centre and the centre travels with it. An arrow, a table or a pair of axes is one object too. A `VGroup` is not, even of one member: it uses one pivot, taken when the play starts.
 
-To **replace** a live position, use `dot.animate.move_to(point)`. The dot stays at the destination instead of returning to the tracker. `set_x` replaces just x; `put_start_and_end_on` sets the ends of a line. Move a group with `move_to` and its members keep their individual bindings. Omit `suspend_mobject_updating` for these rules: an explicit hold (`True`) gives the binding back at the cut, and `False` lets the binding take precedence over a position change.
+An attachment such as `label.always.next_to(dot)` already follows the dot: a group move that includes both moves it once. So does each coordinate by itself. In a group with its dot, `P.Dot((dot.live.get_x(), -1, 0))` takes x from the dot and is moved in y. A turn cannot take such a pair apart and is refused: turn the group without that object, or let it follow in both directions. For an accent that comes back, use `P.Indicate(dot)` or `dot.animate(rate_func=P.there_and_back).shift(P.UP)`.
+
+To **replace** a live position, use `dot.animate.move_to(point)`. The dot stays at the destination instead of returning to the tracker. So do `next_to` and `to_corner`; `set_x` replaces just x, `to_edge(P.UP)` just y. In a chain, edits apply as written: after `dot.animate.set_x(3).rotate(P.PI / 2, about_point=P.ORIGIN)` y stays at 3 and x still follows the tracker. Move a group with `move_to` and its members keep their individual bindings.
+
+`put_start_and_end_on` sets the ends of a line drawn between fixed points, `P.Line(a, b).shift((x.value, 0, 0))`. A line whose ends are themselves expressions refuses it: animate what the ends follow. Omit `suspend_mobject_updating` for these rules: an explicit hold (`True`) gives the binding back at the cut (so with `run_time=0` nothing moves), and `False` lets the binding take precedence over a position change.
 
 ## Follow a plot by its input
 
