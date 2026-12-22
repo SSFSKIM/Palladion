@@ -159,6 +159,8 @@ struct EngineOptions {
   std::uint32_t poolThreads = 0;
   // Config::firstAlone: a wide window doesn't delay a job's first frame. Off for tests whose positions begin together.
   bool narrowStart = true;
+  // Config::mastersAhead: the other master submissions that may be outstanding when one is granted, whatever T_q says.
+  std::uint32_t mastersAhead = 1;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
   // S5's load guard: core.loadCeiling (hundredths of the one-minute load) when set, else PALLADION_LOAD_CEILING from the

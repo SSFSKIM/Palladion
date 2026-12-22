@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -374,6 +375,40 @@ TEST(Model, AStreamsFirstPositionStartsAlone) {
   }
 }
 TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
+
+// frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
+// at a time. One waits behind the one that runs, and never two; a copy goes ahead likewise; and beside an edit, or before
+// the quiet after it is over, T_q alone decides.
+WorldConfig frameWaits(const char* what) {
+  const bool edit = !std::strcmp(what, "edit"), copy = !std::strcmp(what, "copy");
+  const std::uint32_t frames = edit || copy ? 2 : 3;
+  WorldConfig w = world(std::string("frame-waits/") + what, frames);
+  w.core.firstAlone = true;  // the engine's; a second position's copy is so asked for with the first frame on the queue
+  w.core.mastersAhead = 1;
+  w.core.editQuietNs = 100'000;  // steps; only the action ends it
+  JobPlan m = job(1, frames, 1, 0, frames);
+  for (PositionPlan& p : m.positions) p.frame.estimate = 3;
+  if (copy) m.positions[1].ranges = {RangeNeed{11, 1, true, false, 3}};
+  w.jobs.push_back(std::move(m));
+  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Credit, OneFrameWaitsBehindTheRunningOne) {
+  for (const char* what : {"three", "copy", "edit"}) {
+    SCOPED_TRACE(what);
+    const Result r = run(frameWaits(what));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.waitsPastBound, 0u);
+    const bool edit = !std::strcmp(what, "edit"), copy = !std::strcmp(what, "copy");
+    if (edit) EXPECT_GT(r.witness.editsBehindTwo, 0u) << "no edit met one frame running and one waiting";
+    if (copy) EXPECT_GT(r.witness.copiesPastBound, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{edit ? "none;none;" : "none;"});
+  }
+}
+TEST(Mutant, SecondWaits) { expectRed(frameWaits("three"), Mutation::SecondWaits, "credit:"); }
+TEST(Mutant, WaitsBesideEdit) { expectRed(frameWaits("edit"), Mutation::WaitsBesideEdit, "credit:"); }
+TEST(Mutant, WaitsInQuiet) { expectRed(frameWaits("edit"), Mutation::WaitsInQuiet, "credit:"); }
 
 // ---- The named cases (M1) ----------------------------------------------------------------------------------------
 

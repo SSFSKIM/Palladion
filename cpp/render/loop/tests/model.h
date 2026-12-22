@@ -199,6 +199,7 @@ struct Action {
     EvictProduct,  // optional store eviction after the last reader
     WorkerReturn,  // after publishing the answer, no new scheduler event
     Learn,  // another frame's overflow teaches the larger sizes (WorldConfig::learnedSizes): later walks ask at them
+    EndQuiet,  // editQuietNs pass since the last edit job, at any point while a master job runs
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -212,6 +213,7 @@ struct Witness {
                 drains = 0, drainFailures = 0, flushes = 0, debtCarriedByOther = 0, trustWithheld = 0, packs = 0,
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
+                waitsPastBound = 0, copiesPastBound = 0, editsBehindTwo = 0,  // Config::mastersAhead
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
                 donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
@@ -390,6 +392,7 @@ class World {
     std::set<JobId> jobs;
     std::set<AttemptId> atts;
     std::uint64_t estimate = 0;  // the master estimates it carries (truth for the credit check)
+    bool master = false;         // it carries a master's units (a copy alone does not make it one)
   };
   struct Product {
     enum class State : std::uint8_t { Empty, Producing, Complete, Failed } state = State::Empty;
@@ -528,6 +531,8 @@ class World {
   std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
   std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
+  std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
+  bool quiet = false;         // the last of them is over and editQuietNs have not passed
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
   std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
   // Cancels the core took while their attempt lived and had not committed. Digested while the attempt is not gone (the
@@ -616,10 +621,12 @@ class World {
   void dropHolds(AttemptId att, std::optional<FrameId> of = {});  // all of them, or one frame's
   void memoryReturned(bool elsewhere = false);  // elsewhere: on the device, not under the frame root
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
-  void creditBound(std::uint64_t work, const char* what);
+  void creditBound(std::uint64_t work, bool copy);
+  void editStep(const Core& core, const Event& e, const std::vector<Effect>& out);  // Config::mastersAhead, at each step
   bool lateToCome() const;  // a late job has not arrived yet
   // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
   std::uint64_t copyEstimate(Req c) const;
+  std::uint64_t rangeEstimate(RangeId id) const;
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t masterUsed() const;

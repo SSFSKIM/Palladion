@@ -41,6 +41,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::Spin: return "spin";
     case Action::Kind::DeviceLost: return "device-lost";
     case Action::Kind::ExpireReserve: return "expire-reserve";
+    case Action::Kind::EndQuiet: return "end-quiet";
     case Action::Kind::EvictProduct: return "evict-product";
     case Action::Kind::Learn: return "learn";
     case Action::Kind::WorkerReturn: return "worker-return";
@@ -492,6 +493,9 @@ std::vector<Action> World::actions(const Core& core) const {
           if (usedRevokes < cfg.revokes) v.push_back({Action::Kind::Revoke, att});
           if (usedCancels < cfg.cancels) v.push_back({Action::Kind::CancelAttempt, att});
         }
+  if (quiet && std::ranges::none_of(events, [](const Event& e) { return e.kind == Event::Kind::Tick; }) &&
+      std::ranges::any_of(cfg.jobs, [&](const JobPlan& j) { return j.spec.cls == Class::Master && !core.jobDone(j.spec.id); }))
+    v.push_back({Action::Kind::EndQuiet, 0});
   if (v.empty() && cfg.core.reserveLingerNs && masterLim() < cfg.core.frameLimit &&
       std::ranges::all_of(cfg.jobs, [&](const JobPlan& j) { return j.spec.cls != Class::Edit || core.jobDone(j.spec.id); }))
     v.push_back({Action::Kind::ExpireReserve, 0});
@@ -1364,7 +1368,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       } else {
         q.flag = true;
         r.copy = e.req;
-        creditBound(copyEstimate(e.req), "a copy's commit");
+        creditBound(copyEstimate(e.req), true);
         if (cfg.core.transferQueue) {
           Sub s;
           s.serial = Serial(subs.size() + 1);
@@ -2104,6 +2108,7 @@ void World::execPool(Core& core, const Effect& e) {
         if (jobPlan(core.jobOf(r.att)).spec.cls == Class::Master && insts.count(r.att) &&
             r.unit < insts[r.att].plans.size()) {
           sub.estimate += insts[r.att].plans[r.unit].estimate;
+          sub.master = true;
           masterWork += insts[r.att].plans[r.unit].estimate;
         }
         for (std::uint32_t g = 0; g < r.segments; ++g) sub.segs.push_back(Seg{i, g});
@@ -2115,7 +2120,7 @@ void World::execPool(Core& core, const Effect& e) {
         atts.insert(r.att);
       }
       if (atts.size() > 1) ++witness_.packs;
-      creditBound(masterWork, "a submission's master work");  // against the backlog before it, queued debt included
+      creditBound(masterWork, false);  // against the backlog before it, queued debt included
       sub.copies = queuedCopies;
       for (Req c : queuedCopies) sub.estimate += copyEstimate(c);
       for (Req c : queuedCopies)
@@ -2735,6 +2740,7 @@ void World::apply(Core& core, const Action& a) {
             violation = "device turn: a standing Wait kept out a candidate that has not lost to it";
         }
       }
+      if (cfg.core.mastersAhead) editStep(core, e, out);
       if (cfg.core.firstAlone && violation.empty())
         for (const Effect& x : out) {
           if (x.kind != Effect::Kind::Describe) continue;
@@ -3005,10 +3011,11 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::EvictProduct:
       if (collectProducts(core, a.index)) memoryReturned();
       break;
+    case Action::Kind::EndQuiet:
     case Action::Kind::ExpireReserve: {
       Event e;
       e.kind = Event::Kind::Tick;
-      e.ns = steps + cfg.core.reserveLingerNs;
+      e.ns = steps + (a.kind == Action::Kind::EndQuiet ? cfg.core.editQuietNs : cfg.core.reserveLingerNs);
       events.push_back(e);
       break;
     }
@@ -3984,6 +3991,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     }
   };
   auto ef = [&](const Effect& e) { digestEffect(e, w, reqAt); };
+  if (cfg.core.mastersAhead) w.push_back(quiet);  // editsLive: the core's jobs say it
   w.push_back(0x1111);
   for (const Event& e : events) ev(e);
   w.push_back(0x2222);
@@ -4173,29 +4181,79 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
 // S6's bound, from above: master work is granted only onto an empty backlog or within T_q of it (no backfill). The
 // backlog the world sees when the act is executed is at most the one its grant was decided on (acts of the scheduler
 // lane execute in order, and completions only lower it), so an act over the bound here was granted over it.
-void World::creditBound(std::uint64_t work, const char* what) {
+void World::creditBound(std::uint64_t work, bool copy) {
   if (!work || !violation.empty()) return;
+  std::uint64_t outstanding = 0, copies = work;
+  std::uint32_t masters = 0;
+  for (const Sub& s : subs) {
+    if (s.final) continue;
+    outstanding += s.estimate;
+    masters += s.master;
+    for (Req c : s.copies) copies += copyEstimate(c);
+  }
+  for (Req c : queuedCopies) outstanding += copyEstimate(c), copies += copyEstimate(c);
+  if (!outstanding || outstanding + work <= cfg.core.tq) return;
+  // mastersAhead: that many other submissions, whatever the estimates; the copies ahead are bounded by themselves.
+  if (cfg.core.mastersAhead && masters <= cfg.core.mastersAhead && (!copy || copies <= cfg.core.tq)) {
+    ++(copy ? witness_.copiesPastBound : witness_.waitsPastBound);
+    return;
+  }
+  violation = std::string("credit: ") + (copy ? "a copy's commit" : "a submission's master work") + " of " +
+              std::to_string(work) + " was granted over a backlog of " + std::to_string(outstanding) + " in " +
+              std::to_string(masters) + " submissions (T_q " + std::to_string(cfg.core.tq) + ")";
+}
+
+// While an edit job is live, and until the quiet after the last one is over, nothing is granted past T_q. Judged as the
+// step that decides it emits it, against what is outstanding in truth or queued before it.
+void World::editStep(const Core& core, const Event& e, const std::vector<Effect>& out) {
+  if (e.kind == Event::Kind::AddJob && e.spec.cls == Class::Edit) {
+    editsLive.insert(e.spec.id);
+    quiet = false;
+    std::uint32_t masters = 0;
+    for (const Sub& s : subs) masters += s.master && !s.final;
+    witness_.editsBehindTwo += masters > 1;
+  }
+  if (e.kind == Event::Kind::Tick && editsLive.empty()) quiet = false;
+  const bool held = !editsLive.empty() || quiet;
+  if (std::erase_if(editsLive, [&](JobId j) { return core.jobDone(j); }) && editsLive.empty()) quiet = true;
+  if (!held || !violation.empty()) return;
+  const auto workOf = [&](const Effect& x) {
+    std::uint64_t w = 0;
+    if (x.kind == Effect::Kind::Submit)
+      for (const Effect::Entry& en : x.entries)
+        if (const auto it = insts.find(en.att); it != insts.end() && en.unit < it->second.plans.size() &&
+                                                jobPlan(core.jobOf(en.att)).spec.cls == Class::Master)
+          w += it->second.plans[en.unit].estimate;
+    if (x.kind == Effect::Kind::CommitCopy) w = rangeEstimate(x.range);
+    return w;
+  };
   std::uint64_t outstanding = 0;
-  for (const Sub& s : subs)
-    if (!s.final) outstanding += s.estimate;
+  for (const Sub& s : subs) outstanding += s.final ? 0 : s.estimate;
   for (Req c : queuedCopies) outstanding += copyEstimate(c);
-  if (outstanding > 0 && outstanding + work > cfg.core.tq)
-    violation = std::string("credit: ") + what + " of " + std::to_string(work) + " was granted over a backlog of " +
-                std::to_string(outstanding) + " (T_q " + std::to_string(cfg.core.tq) + ")";
+  for (const Effect& x : sched) outstanding += workOf(x);
+  for (const Effect& x : out) {
+    const std::uint64_t w = workOf(x);
+    if (w && outstanding && outstanding + w > cfg.core.tq)
+      violation = "credit: " + std::to_string(w) + " was granted over a backlog of " + std::to_string(outstanding) +
+                  " beside an edit, or before the quiet after it was over";
+    outstanding += w;
+  }
 }
 
 std::uint64_t World::copyEstimate(Req c) const {
-  if (!c) return 0;
-  for (const auto& [id, r] : ranges) {
-    if (r.copy != c) continue;
-    std::uint64_t est = 0;
-    for (const JobPlan& jp : cfg.jobs)
-      for (const PositionPlan& pp : jp.positions)
-        for (const RangeNeed& rn : pp.ranges)
-          if (rn.id == id && jp.spec.cls == Class::Master) est = rn.estimate;
-    return est;
-  }
+  if (c)
+    for (const auto& [id, r] : ranges)
+      if (r.copy == c) return rangeEstimate(id);
   return 0;
+}
+
+std::uint64_t World::rangeEstimate(RangeId id) const {
+  std::uint64_t est = 0;
+  for (const JobPlan& jp : cfg.jobs)
+    for (const PositionPlan& pp : jp.positions)
+      for (const RangeNeed& rn : pp.ranges)
+        if (rn.id == id && jp.spec.cls == Class::Master) est = rn.estimate;
+  return est;
 }
 
 std::string World::describe(const Core& core) const {

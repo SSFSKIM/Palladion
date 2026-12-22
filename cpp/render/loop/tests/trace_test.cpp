@@ -2701,6 +2701,39 @@ TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
   EXPECT_EQ(drawn[1], drawn[0]) << "frames were drawn that had no room";
 }
 
+// Frames that each take most of T_q: with the engine's rule the GPU finds one waiting whenever one ends, and never two;
+// under T_q alone it runs dry behind every frame.
+TEST(TraceLoop, OneFrameWaitsBehindTheRunningOne) {
+  constexpr std::uint32_t kPositions = 24;
+  for (const std::uint32_t ahead : {0u, 1u}) {
+    SCOPED_TRACE(ahead);
+    std::atomic<std::uint32_t> submitted{0}, dry{0}, most{0};
+    ShotRig w(false, {}, [&](EngineOptions& o) {
+      o.mastersAhead = ahead;
+      o.onSubmitted = [&, before = std::move(o.onSubmitted)](gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
+        ++submitted;
+        before(s, segs);
+      };
+    });
+    std::uint32_t done = 0;  // the GPU thread's
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      if (done + 1 < kPositions) dry += !within(ahead ? 5000ms : 20ms, [&] { return submitted >= done + 2; });
+      std::this_thread::sleep_for(1ms);  // a third would come
+      most = std::max(most.load(), submitted - done);
+      ++done;
+      return Decision{};
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, kPositions, 8, sink);
+    j.source = std::make_shared<ShotSource>(w.r, *j.preset, 1, kPositions, kMoving, kStill);
+    j.estimateNs = 3'000'000;
+    w.r.engine->add(std::move(j));
+    w.delivered(1, *sink, kPositions);
+    EXPECT_EQ(most, 1 + ahead);
+    EXPECT_EQ(dry, ahead ? 0u : kPositions - 1);
+  }
+}
+
 // The pool takes an edit's tasks before a master's that have waited longer: with both threads held inside a master's
 // descriptions and the rest of its window queued, the edit that comes then is described next. (The master's first
 // position passes: its window opens behind it.)

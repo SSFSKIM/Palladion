@@ -259,6 +259,9 @@ enum class Mutation : std::uint8_t {
   JudgeFirstAsk,             // ends an already cold position on its first refusal, not on a fresh ask           -> device finality
   WaitSkipsChild,            // its frame need at the master class's child                                  -> return
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
+  SecondWaits,               // a second master submission waits beyond T_q                              -> credit
+  WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
+  WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
 };
 const char* name(Mutation);
 // S4's hold on the device is off under the mutants of three older rules that it also backs, so that each still shows
@@ -678,6 +681,7 @@ struct Ledger {
     std::uint64_t estimate = 0;
     Serial serial = 0;  // bound once its submission is made
     bool debt = false;  // a queued copy's prepaid debt
+    Req submission;      // the Submit effect that carries this master unit (0: a copy's, or an edit's)
   };
   std::map<Req, Grant> grants;
   // Edit attempts not yet submitted (S5: while any is, no master unit is granted), set by the core before it asks.
@@ -687,11 +691,13 @@ struct Ledger {
   bool fits(Class c, std::uint64_t charged) const;
   // `charged` is what the backlog carries: a master job's estimate, whatever class it was decided at (the backlog an
   // edit's bound is stated against counts master work that runs ahead of it, lent the edit's class or not).
-  void grant(Req r, std::uint64_t charged, bool debt = false);
+  void grant(Req r, std::uint64_t charged, bool debt = false, Req submission = {});
   void refund(Req r);
   void bind(Req r, Serial s);
   void retire(Serial s);  // a serial's final completion returns every grant and debt it carried
   std::uint64_t uncarriedDebt() const;
+  std::uint32_t submissions() const;  // master submissions granted and not yet final: a round's units, or a pack's, are one
+  std::uint64_t debt() const;         // the estimates of the copies among the grants, carried or not
 };
 
 // ---- The core -----------------------------------------------------------------------------------------------------
@@ -796,6 +802,11 @@ struct Config {
   // position's round is submitted; from then on it stays open. On in the engine; off in the model's worlds that need
   // several positions to start together.
   bool firstAlone = false;
+  // Beyond T_q: master work is also granted while at most this many other master submissions are outstanding, whatever
+  // the estimates, so the GPU finds the next frame waiting when one ends. Off while an edit job is live and for
+  // `editQuietNs` after the last one ended (the core reads time only from its events). 0: T_q alone.
+  std::uint32_t mastersAhead = 0;
+  std::uint64_t editQuietNs = 0;
   // The conservative scheduler (M2's baseline): one attempt at a time on the device, windows of one, no packs.
   bool conservative = false;
   // S5's edit reserve: memory master frames may not take, by lowering the master class's frame budget (its child of
@@ -1251,6 +1262,7 @@ class Core {
   void onLoad(const Event&);
   FrameId chargedFrame(const Event&) const;
   void reserveStep();
+  bool mastersMayWait() const;  // Config::mastersAhead
   void bindWake(AttemptId except, bool byReclaim = false);
   void reinstantiate(Attempt& a, Effect::Kind kind);  // after a derived product's Room
   bool unwindReclaimDue() const;
@@ -1363,7 +1375,7 @@ class Core {
   bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
   bool loadPaused_ = false;  // the load guard pauses master admission and submission
   bool reserveHeld_ = false;  // the edit reserve lowers the master class's limit
-  bool editLive_ = false;  // an edit job was live at the last reserve step
+  bool editLive_ = false;  // an edit job was live at the last pass (kept for the reserve and for mastersAhead)
   std::uint64_t nowNs_ = 0, lastEditNs_ = 0;  // the latest event's time; the last time an edit job was live
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
   PositionKey pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
