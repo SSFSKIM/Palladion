@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/instance.h"
@@ -17,9 +18,10 @@ using A = std::uint64_t;
 
 enum class Trial { Off, Serial, Parallel };
 struct Pick final : Chooser {
-  U choose(std::string_view kind, std::string_view group, std::span<const std::string> members) override {
+  std::string member;
+  U choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
     if (kind != "engine.view3d") return 0;
-    const auto it = std::ranges::find(members, std::string(group) + ".parallel32");
+    const auto it = std::ranges::find(members, member);
     return U(it - members.begin());  // no silent fallback
   }
 };

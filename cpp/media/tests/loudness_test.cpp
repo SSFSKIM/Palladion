@@ -88,3 +88,15 @@ TEST(Limiter, LeavesAMixUnderTheCeilingAlone) {
     EXPECT_EQ(limit(s, 1, 1, 10), 1);
     EXPECT_EQ(s, dry);
 }
+
+// A long track is worked out in stretches side by side (loudness.cpp): where they meet cannot be heard or measured. The
+// same sound from its sixth second on meets elsewhere, and comes out the same once the limiter has forgotten its start.
+TEST(Limiter, StretchesLeaveNoTrace) {
+    std::vector<float> whole = bursts(25, 2);
+    std::vector<float> later(whole.begin() + long(6 * kMixRate * 2), whole.end());
+    limit(whole, 2, 8, 0.89);
+    limit(later, 2, 8, 0.89);
+    float most = 0;
+    for (size_t i = kMixRate * 2; i < later.size(); ++i) most = std::max(most, std::fabs(later[i] - whole[i + 6 * kMixRate * 2]));
+    EXPECT_LT(most, 1e-6f);
+}

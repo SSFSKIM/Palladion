@@ -797,7 +797,8 @@ int preview(int argc, char** argv) {
     Client client(ClientOptions{});
     client.prepare_runtime_dir();
     const fs::path& daemon = client.socket();
-    const std::string socket = daemon.parent_path() / ("spare-" + client.build_id().substr(0, 32) + ".sock");
+    // One beside each daemon, whose name after "palladiond-" it shares.
+    const std::string socket = daemon.parent_path() / ("spare-" + daemon.filename().string().substr(sizeof "palladiond-" - 1));
     bool leave = false;
     if (const std::optional<int> status = run_in_spare(socket, key, cwd, args, leave)) {
       if (!WIFSIGNALED(*status)) return WEXITSTATUS(*status);

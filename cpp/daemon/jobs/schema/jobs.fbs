@@ -404,7 +404,7 @@ table StoryboardReply {
 // A video in chunks (C7): what `palladion master` asks for in place of `encode`.
 //
 // chunk_plan: where the package's video is cut and what each chunk is called (media/chunks.h),
-// with every frame's frame key. It draws nothing. Replay::Yes.
+// with what every frame shows (a digest). It draws nothing. Replay::Yes.
 table ChunkSpec {
   first: long;
   count: long;
@@ -426,7 +426,7 @@ table ChunkPlanReply {
   rate_num: uint;
   rate_den: uint;
   device: string;
-  frame_keys: [ubyte];   // 32 bytes for each frame, in order
+  frame_keys: [ubyte];   // 32 bytes for each frame, in order: its description's digest (cpp/scene)
   chunks: [ChunkSpec];   // in order, covering every frame once
   job_seconds: double;
   // What a chunk made here records of its maker (media/store.h's facts): a chunk made elsewhere

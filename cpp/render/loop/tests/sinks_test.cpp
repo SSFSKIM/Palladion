@@ -35,6 +35,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "frame_context.h"
+#include "no_load_guard.h"
 #include "output_world.h"
 #include "support.h"
 

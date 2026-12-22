@@ -459,7 +459,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           PackagePush<TintParams> q{{0, 0}, {w, h}, {w, h}, 0, 0, tp, e->handle(1), e->handle(0)};
           e->dispatch(effect, &q, sizeof q, pp.gx(effect, w), pp.gy(effect, h));
         } else {
-          // n records in ranges the device takes (its maxDispatch in x; 4K at 64 a group is 129,600 groups, past
+          // n records in ranges the device takes (its maxDispatch in x; at 64 a group 4K would be 129,600 groups, past
           // Vulkan's guaranteed 65,535), each from its first record with its output advanced to it. The ranges are
           // cut for the smaller of the two entries' groups, so both sides do the same ranges, the same work.
           for (const RecordRange& r : ranges) {
@@ -633,14 +633,14 @@ ArmWorld arm_world() {
   return a;
 }
 
-/// For an unsalted arm: whether its kernel text is the text cf709b7d1's run warmed (salt.h), so a first unsalted line
-/// on a rebuilt binary says whether Apple's cache answers text it has seen from another binary.
+/// For an unsalted arm: whether its kernel text is the pinned one (salt.h), so two runs' unsalted lines say whether they
+/// warmed the same text.
 std::string text_note(const std::vector<PipelineDecl>& decls, const ArmWorld& w) {
   if (w.registry != world()) return "";
   const std::uint64_t h = text_hash(decls);
   char line[200];
-  std::snprintf(line, sizeof line, "; the shipped modules' text hash %016llx, %s cf709b7d1's build's", (unsigned long long)h,
-                h == kShippedTextAtCf709b7d1 ? "the same as" : "NOT");
+  std::snprintf(line, sizeof line, "; the shipped modules' text hash %016llx, %s the pinned text's", (unsigned long long)h,
+                h == kShippedText ? "the same as" : "NOT");
   return line;
 }
 

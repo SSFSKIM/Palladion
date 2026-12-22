@@ -237,6 +237,51 @@ std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, s
   return {};
 }
 
+/// The component of an input's main product that a pass reads without naming the one that says where it is defined
+/// (Component::defined_by), or "". Named by its index, of the same element in the same repetition: a use of the step's
+/// element is element r in repetition r, as it is bound (element 0 of a list of one), and elements with one producer are
+/// one product (InputShape::first_same). How many bands or tiles there are is the frame's, so on those axes every
+/// element counts. An accumulator writes in the first repetition and reads in each later one. A use of every component
+/// reads both and names neither: a form written for another layout reads its input so.
+std::string undefined_read(const PassTemplate& pt, std::span<const NodeShape> shapes,
+                           std::span<const NodeKind* const> kinds, const RegistrySnapshot& reg) {
+  const auto reads = [](const UseTemplate& u, std::uint32_t rep) {
+    return u.slot.space == SlotRef::Space::Input && u.slot.product == Port::Main &&
+           (u.accumulate ? rep > 0 : u.access != gpu::Access::Write);
+  };
+  for (const UseTemplate& u : pt.uses) {
+    if (u.slot.space != SlotRef::Space::Input) continue;
+    const std::vector<InputShape>& port = shapes[u.slot.link].inputs[u.slot.index];
+    const auto producer = [&](const SlotRef& r, std::uint32_t rep) {
+      const std::size_t e = r.element == SlotRef::kStep ? (port.size() == 1 ? 0 : rep) : std::size_t(r.element);
+      return e < port.size() ? port[e].first_same : ~0u;
+    };
+    const std::uint32_t repetitions = pt.repeat == Axis::None   ? 1
+                                      : pt.repeat == Axis::Step ? shapes.back().steps
+                                                                : std::max(std::uint32_t(port.size()), 2u);
+    for (std::uint32_t rep = 0; rep < repetitions; ++rep) {
+      if (!reads(u, rep)) continue;
+      const std::uint32_t e = producer(u.slot, rep);
+      const Form* form = e == ~0u ? nullptr : reg.form(port[e].form);
+      if (!form) continue;
+      for (std::size_t k = 0; k < form->components.size(); ++k) {
+        const Component& c = form->components[k];
+        if (c.defined_by.empty() || (u.slot.component != SlotRef::kAll && u.slot.component != k)) continue;
+        const bool named = std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& v) {
+          return reads(v, rep) && v.slot.link == u.slot.link && v.slot.index == u.slot.index && producer(v.slot, rep) == e &&
+                 v.slot.component < form->components.size() && form->components[v.slot.component].name == c.defined_by;
+        });
+        if (!named)
+          return "reads component '" + c.name + "' of form '" + form->id + "' (element " + std::to_string(e) + " of port '" +
+                 kinds[u.slot.link]->inputs[u.slot.index].name + "'" +
+                 (shapes.size() > 1 ? " of link " + std::to_string(u.slot.link) : std::string()) + ") and does not name '" +
+                 c.defined_by + "', which says where it is defined (Component::defined_by): elsewhere its content is undefined";
+      }
+    }
+  }
+  return {};
+}
+
 /// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                            std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
@@ -296,6 +341,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
       if ((u.parts != 0 || u.accumulate) && u.access == gpu::Access::Read)
         return where + " declares a read as a part or an accumulator";
     }
+    if (std::string e = undefined_read(pt, shapes, kinds, reg); !e.empty()) return where + " " + e;
   }
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
