@@ -244,6 +244,10 @@ Reclaim reclaim(Device&);
 // the backend's queue submission alone), waits for a device lock by role, the delivering thread's delay from a
 // submission's end reaching the layer to its delivery (and how often an earlier one's delivery held it), the hooks'
 // time, and admissions that said "wait".
+// What a backend allocation is for: a frame pool's chunk by its kind (Scratch, Stream, Readback, Textures), a resident
+// byte range, a staging buffer, a product's component, a surface's image, a resident index range.
+enum class MemoryKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex };
+inline constexpr size_t kMemoryKinds = 9;
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
@@ -265,6 +269,22 @@ struct Instruments {
     uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock
     uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock, timed arm only
     bool holdsTimed = false;
+    // The backend's memory calls that succeeded, by kind of memory: allocations made (byte ranges and textures) and
+    // frees asked. A steady job after its warm-up makes none of either. Indexed by MemoryKind.
+    uint64_t backendAllocs[kMemoryKinds] = {}, backendFrees[kMemoryKinds] = {};
+    // Of the frees, those made on a thread other than a device's own reclaim thread: an explicit Device::reclaim, or
+    // a device closing. No drop of an owner's frees on the dropping thread.
+    uint64_t backendFreesOffReclaimThread = 0;
+    uint64_t backendAllocsTotal() const {
+        uint64_t n = 0;
+        for (uint64_t v : backendAllocs) n += v;
+        return n;
+    }
+    uint64_t backendFreesTotal() const {
+        uint64_t n = 0;
+        for (uint64_t v : backendFrees) n += v;
+        return n;
+    }
 };
 Instruments instruments();
 void resetInstruments();

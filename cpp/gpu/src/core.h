@@ -168,6 +168,7 @@ struct ReclaimStats {
 //  - the delivering thread's account: from a submission's end reaching the core (Core::backendFinished) to its
 //    delivery, the delay serial order adds (an earlier submission's hook still running), and the hooks' own time;
 //  - admissions, and those that said "wait".
+inline constexpr size_t kMemKinds = 9;  // MemKind's values, below
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
@@ -191,6 +192,11 @@ struct Instruments {
     uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock, waited for
     uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock (timed arm)
     bool holdsTimed = false;                             // whether holds are being timed now (timeLockHolds)
+    // The backend's memory calls that succeeded, by MemKind: allocations made (bytes and textures), and frees asked
+    // (each allocation's first ask). Of the frees, those made on a thread other than a device's own reclaim thread:
+    // an explicit Device::reclaim, or a device closing.
+    uint64_t backendAllocs[kMemKinds] = {}, backendFrees[kMemKinds] = {};
+    uint64_t backendFreesOffReclaimThread = 0;
 };
 Instruments instruments();
 void resetInstruments();
@@ -218,6 +224,7 @@ struct ResidencyStats {
 enum class MemKind : uint8_t {
     Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex
 };
+static_assert(size_t(MemKind::ResidentIndex) + 1 == kMemKinds);
 constexpr bool residentKind(MemKind k) { return k == MemKind::Resident || k == MemKind::ResidentIndex; }
 const char* memKindName(MemKind);
 
