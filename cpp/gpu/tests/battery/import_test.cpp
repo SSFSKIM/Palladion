@@ -238,6 +238,25 @@ TEST(Import, TheConsumerReadsTheFramesBytesAndNoFrameWritesASurfaceItHolds) {
     EXPECT_EQ(d->errorCount(), 0u);
 }
 
+// A 64 x 32 IOSurface that says it is '420v', its second plane of this extent and element.
+Cf<IOSurfaceRef> biplanar(int32_t chromaWidth, int32_t chromaHeight, int32_t chromaElement) {
+    const auto format = number(int32_t(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)), w = number(64), h = number(32);
+    const auto cw = number(chromaWidth), ch = number(chromaHeight), ce = number(chromaElement), one = number(1);
+    const auto luma = dictionary({{kIOSurfacePlaneWidth, w.ref},
+                                  {kIOSurfacePlaneHeight, h.ref},
+                                  {kIOSurfacePlaneBytesPerElement, one.ref}});
+    const auto chroma = dictionary({{kIOSurfacePlaneWidth, cw.ref},
+                                    {kIOSurfacePlaneHeight, ch.ref},
+                                    {kIOSurfacePlaneBytesPerElement, ce.ref}});
+    const void* both[] = {luma.ref, chroma.ref};
+    const Cf<CFArrayRef> planes(CFArrayCreate(nullptr, both, 2, &kCFTypeArrayCallBacks));
+    const auto properties = dictionary({{kIOSurfaceWidth, w.ref},
+                                        {kIOSurfaceHeight, h.ref},
+                                        {kIOSurfacePixelFormat, format.ref},
+                                        {kIOSurfacePlaneInfo, planes.ref}});
+    return IOSurfaceCreate(properties.ref);
+}
+
 TEST(Import, AnIOSurfaceTheLayerDoesNotTakeIsRefusedByName) {
     PLD_GPU_OPEN(d, testkit::options());
     const auto format = number(int32_t(kCVPixelFormatType_32BGRA)), side = number(16), element = number(4);
@@ -248,8 +267,16 @@ TEST(Import, AnIOSurfaceTheLayerDoesNotTakeIsRefusedByName) {
     const Cf<IOSurfaceRef> bgra(IOSurfaceCreate(properties.ref));
     ASSERT_TRUE(bgra.ref);
     const bool can = d->facts().encoderInterop & kInteropVideoToolbox;
+    // A format's name alone does not make its planes: a texture of the format's would reach past these ones' memory, or
+    // read it as another's.
+    const auto wide = biplanar(64, 16, 2), tall = biplanar(32, 32, 2), thin = biplanar(32, 16, 1), good = biplanar(32, 16, 2);
+    ASSERT_TRUE(wide.ref && tall.ref && thin.ref && good.ref);
+    if (can) EXPECT_TRUE(importSurface(*d, good.ref, "good").surface) << "the case's own form is refused";
     for (const auto& [memory, why] : {std::pair<IOSurfaceRef, const char*>{bgra.ref, "an IOSurface of pixel format 'BGRA'"},
-                                      std::pair<IOSurfaceRef, const char*>{nullptr, "no IOSurface"}}) {
+                                      std::pair<IOSurfaceRef, const char*>{nullptr, "no IOSurface"},
+                                      std::pair<IOSurfaceRef, const char*>{wide.ref, "plane 1 is 64x16 of 2-byte elements"},
+                                      std::pair<IOSurfaceRef, const char*>{tall.ref, "plane 1 is 32x32 of 2-byte elements"},
+                                      std::pair<IOSurfaceRef, const char*>{thin.ref, "plane 1 is 32x16 of 1-byte elements"}}) {
         const ImportedSurface x = importSurface(*d, memory, "bad");
         EXPECT_FALSE(x.surface);
         EXPECT_TRUE(x.refused.never());

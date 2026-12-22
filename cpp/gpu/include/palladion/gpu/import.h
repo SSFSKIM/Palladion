@@ -31,8 +31,8 @@ namespace palladion::gpu {
 // CVPixelBuffer, until the consumer has it.
 //
 // `surface` is null exactly when refused: `refused` Wait (the surface budget: whenRoom) or Never, with `what` saying why
-// where it was no budget (a device that is not Metal's, no IOSurface, another pixel format, a plane the device cannot
-// take). From any thread that is not delivering or recording: it makes textures.
+// where it was no budget (a device that is not Metal's, no IOSurface, another pixel format or planes that are not
+// its, a plane the device cannot take). From any thread that is not delivering or recording: it makes textures.
 struct ImportedSurface {
     std::shared_ptr<Surface> surface;
     Refusal refused;
