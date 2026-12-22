@@ -56,9 +56,19 @@ python3 spikes/bandencode/splice.py nvenc build/splice   # one or two minutes, u
 
 In this order, stopping where the answer is no (Palladion-advisor):
 
-1. **Size at equal quality, and borders** (`size.py`, c14c5709c, not run yet): the four videos and a slow pan, as 2, 4 and 8 strips. Up to a few percent more, strips could be a default. Above about 10% they are for previews and edits, since a finished file can always be encoded whole. It also counts how much of each cut really changes per frame.
+1. **Size at equal quality, and borders** (`size.py`, fa9f3610b, not run yet): the four videos and a slow pan, as 2, 4 and 8 strips. Up to a few percent more, strips could be a default. Above about 10% they are for previews and edits, since a finished file can always be encoded whole. It also counts how much of each cut really changes per frame.
 2. **Speed** (`speed.py`, f8a1ed8ee, not run yet): strips a second on both encoders, and the fixed cost of a picture, which limits how many strips make sense. Whole pictures reach 1,965 frames a second at 1080p and about 500 at 4K (2026-12-10 ledger).
 3. **Expected gain** from 1's counts and 2's costs.
 4. **Edits:** encode only the strips and the time range that changed, and put them into the finished file. `edit.py` replaces one strip for one second inside a finished file: exact on x265, everything outside it included, with content x265 can keep inside a strip; not run on NVENC yet. The file needs a fixed cut, constrained strips, one constant QP, equal parameter sets, and a key frame wherever a replaced range starts. A replaced range must also run to the next key frame, because the old pictures after it predict from the old pixels (stopping short fails in the test, in just those frames).
+
+**What rounding to key frames adds.** From the 23 edits in C11's library (`perf/c11/library/README.md`), which change 47 to 2,978 frames:
+
+| Key frame every | Median edit | Shortest edit | All edits together |
+|---|---:|---:|---:|
+| 60 frames (2 s at 30 fps, today) | 1.08 times its frames | 2.3 times | 1.06 times |
+| 30 frames | 1.04 | 1.6 | 1.03 |
+| 15 frames | 1.02 | 1.3 | 1.02 |
+
+So closer key frames help only short edits. This takes each edit as one stretch at a random place, which is favourable where its changes are scattered. The library's edits were chosen as examples and are not a sample of authors' work. What closer key frames cost in size comes from the size run.
 
 **Not considered yet:** scene cuts and key frames (every strip must start one together), rate control other than constant QP, and 4K, where NVENC already splits a picture between its two engines.
