@@ -75,6 +75,10 @@ class CurveLabels(KeyedGroup):
     its label stops the build: name its moving end with `P.LabelColumn`, or label the shape
     it has while the label shows, `{ax.plot(final_shape): label}`, a curve that need not be in the scene.
 
+    **Labels made after a play** stand where the plays so far have left the plot, whether they moved
+    it, scaled it or closed in on it (`LiveRange`). They are made for that view: fade them out before
+    the next change of it.
+
     `names[curve]` is that curve's label. Place the plot first and make the labels last.
     """
 
@@ -147,13 +151,25 @@ class _Plan:
         # From the middle of the room a label keeps to the label's own: not one, where a number in it grows.
         self.off = [(b[:2] + b[2:] - room[:2] - room[2:]) / 2 for b, room in zip(map(_box, self.labels), rooms)]
         self.live = [any(n.value_tracker is not None for n in _numbers(label)) for label in self.labels]
-        self.stores, self._asked, self.state = None, None, None
+        self.stores, self._asked, self.state, self.standing = None, None, None, None
         script = plain_reads.HOOK[0]
         scene = None if script is None else script._scene()
         self.played = [] if scene is None else list(scene._plays)  # what a read made here has seen
         try:
-            found = self._look(Reads())
+            try:
+                found = self._look(Reads())
+            except (DiagnosticError, Unread) as e:  # a play has scaled or turned it, say
+                if not self.played or self._stand(script) is None:
+                    raise e from None
+                found = self.standing[0]
+            else:
+                if self.played and self._stand(script) and not self._alike(found, self.standing[0]):
+                    found = self.standing[0]  # turned in its own box, which its corners do not tell
+                else:
+                    self.standing = None
         except Later:
+            if self.played:
+                self._stand(script)
             self.stores = [Tracker(label="place") for _ in self.labels]
             for t in self.stores:
                 t.found_at_build = True
@@ -165,7 +181,7 @@ class _Plan:
             places, scale = self._choose(*found, "CurveLabels")
             for label, place, off in zip(self.labels, places, self.off):
                 self._put(label, place + scale * off, scale)
-            self.state = self._state(*found[:2])
+            self.state = None if self.standing else self._state(*found[:2])
         self.stood = [_stands(m) for label in self.labels for m in label.get_family() if m.node is not None]
 
     def _each(self, name, given, check) -> list:
@@ -199,16 +215,39 @@ class _Plan:
         key = getattr(self.curves[k], "key", None)
         return f"the curve {key!r}" if key else f"the curve of {_named(self.labels[k])}"
 
-    def _look(self, reads: Reads) -> tuple:
-        """The curves, what else is drawn and the room there is."""
-        room, marks = self._room(reads)
+    def _stand(self, script):
+        """What is drawn as the plays so far leave it, and the values that is at (`standing`): None
+        where the script cannot tell. It is measured on copies, which stand as their originals do."""
+        reads = Reads(state=script)
+        try:
+            things = [*self.curves, *([] if isinstance(self.within, Area) else [self.within]), *self.clear_of]
+            copies = {id(m): m.copy() for m in things}
+            self.standing = self._look(reads, lambda m: copies[id(m)]), list(reads.at_line.values())
+        except (DiagnosticError, Later, NotImplementedError, TypeError, Unread):
+            self.standing = None
+        return self.standing
+
+    @staticmethod
+    def _alike(a, b) -> bool:
+        """Whether two of `_look` have everything in one place."""
+        def points(found):
+            curves, marks, _ = found
+            return [r for c in curves for r in c.runs] + [p for m in marks for p in (m.points, m.boxes, *m.fills)]
+
+        a, b = points(a), points(b)
+        return len(a) == len(b) and all(p.shape == q.shape and np.allclose(p, q, atol=1e-6) for p, q in zip(a, b))
+
+    def _look(self, reads: Reads, standing=None) -> tuple:
+        """The curves, what else is drawn and the room there is; `standing` gives what stands for
+        each where the plays have left it."""
+        room, marks = self._room(reads, standing)
         curves = []
-        for k, curve in enumerate(self.curves):
+        for k, curve in enumerate(self.curves if standing is None else map(standing, self.curves)):
             try:
                 runs, whole = line_of(curve, reads, room)
             except Unread as e:
                 raise Unread(f"{self._called(k)} cannot be read before the scene plays: {e}. {_STILL}") from None
-            if (by := self._carried(curve, self._called(k), reads)).any():
+            if (by := self._carried(curve, self._called(k), reads, standing)).any():
                 runs, whole = line_of(curve, reads, _shifted(room, -by))
             if not whole:
                 raise Unread(f"{self._called(k)} does not only grow along itself as the values it follows change: it "
@@ -221,9 +260,9 @@ class _Plan:
             curves.append(Curve(self._called(k), [run + by for run in runs], reach_of(curve, reads)))
         return curves, marks, room
 
-    def _carried(self, mob, name, reads: Reads) -> np.ndarray:
+    def _carried(self, mob, name, reads: Reads, standing) -> np.ndarray:
         """How far the plays so far have shifted `mob`, for labels made after them."""
-        if reads.known or not self.played:
+        if reads.known or not self.played or standing is not None:
             return np.zeros(2)
         now = np.array([mob.get_corner(c) for c in (DL, UR)], dtype=float)
         with plain_reads.Off():
@@ -236,31 +275,35 @@ class _Plan:
     def _where(self) -> str:
         return self.within._label() if isinstance(self.within, Area) else "the axes"
 
-    def _room(self, reads) -> tuple:
+    def _room(self, reads, standing) -> tuple:
+        stand = standing or (lambda m: m)
         named = []
         if isinstance(self.within, Area):
             room = tuple(float(v) for v in (self.within.x0, self.within.y0, self.within.x1, self.within.y1))
         else:
-            named = [(*part, self.within) for part in _parts_of_axes(self.within)]
-            fitted = getattr(self.within, "_room", None)
-            now = None if fitted is None else self.within._corners()
-            if fitted is not None and abs((now[1] - now[0]) @ (now[2] - now[0])) + min(np.abs(now[1] - now[0])) > 1e-6:
+            ax = stand(self.within)
+            named = [(*part, ax) for part in _parts_of_axes(ax)]
+            fitted = getattr(ax, "_room", None)
+            if fitted is not None:
+                area, then = fitted
+                now = ax._corners()
+                turn = np.linalg.solve(then[1:] - then[0], now[1:] - now[0])
+            if fitted is not None and abs(turn[0, 1]) + abs(turn[1, 0]) > 1e-6:
                 raise Unread("the axes are turned or sheared, so the room they have is no rectangle of the page: give the "
                              "labels an area, within=P.Area(x0, y0, x1, y1), or make them first and turn it all as one")
             boxes = [mark_of("", parts, reads, (-1e3, -1e3, 1e3, 1e3)) for _, parts, _ in named]
-            by = self._carried(self.within, "the plot", reads)
+            by = self._carried(ax, "the plot", reads, standing)
             at = np.concatenate([b.boxes.reshape(-1, 2) for b in boxes] + [b.points for b in boxes]) + by
             room = (*at.min(axis=0), *at.max(axis=0))
             if fitted is not None:  # the area the axes were made for, where they stand now
-                area, then = fitted
-                turn = np.linalg.solve(then[1:] - then[0], now[1:] - now[0])
                 ends = (np.array([[area.x0, area.y0], [area.x1, area.y1]]) - then[0]) @ turn + now[0] + by
                 room = tuple(map(float, (*np.minimum(room[:2], ends.min(axis=0)), *np.maximum(room[2:], ends.max(axis=0)))))
         for m in self.clear_of:
-            named += [(*part, m) for part in (_parts_of_axes(m) if _is_axes(m) else [(_called(m), pieces(m))])]
+            at = stand(m)
+            named += [(*part, at) for part in (_parts_of_axes(at) if _is_axes(m) else [(_called(m), pieces(at))])]
         marks = []
         for name, parts, whole in named:
-            by = self._carried(whole, name, reads)
+            by = self._carried(whole, name, reads, standing)
             try:
                 mark = mark_of(name, parts, reads, _shifted(room, -by))
                 marks.append(Mark(name, mark.points + by, mark.reach, [f + by for f in mark.fills],
@@ -333,16 +376,25 @@ class _Plan:
                              "plot first and make the labels last, and say where one stands with at= and side=")
         held = {id(h) for h in compiler._declaring_handles()}
         shown = [label for label in self.labels if any(id(m) in held for m in label.get_family())]
+        moved = None
         try:
             moved = self._refuse_moves(compiler, shown, who)
+            if self.standing and self.stores is None:
+                return self._refuse_values(compiler, shown, who)
             if moved and self.stores is None:
                 return  # the plot was moved, and then the labels were made for where it is
             if moved:
-                raise ValueError(f"{who}: {moved}, and the places of these labels are found when the scene is built, a "
-                                 "curve among them being drawn by a value: make the labels before the first play")
-            found = self._look(Reads(compiler))
+                moved += (", and the places of these labels are found when the scene is built, a curve among them being "
+                          "drawn by a value: make the labels before the first play")
+                if not self.standing:
+                    raise ValueError(f"{who}: {moved}")
+            found = self.standing[0] if moved else self._look(Reads(compiler))
         except Unread as e:
-            raise ValueError(f"{who}: {e}") from None
+            if not self.standing:
+                raise ValueError(f"{who}: {e}") from None
+            found = self.standing[0]  # a value moved it before the labels were made, and may move it no more
+        if self.standing and found is self.standing[0]:
+            self._refuse_values(compiler, shown, who, moved)
         if self.stores is None:
             self._check_still(*found, who)
             return
@@ -410,7 +462,7 @@ class _Plan:
             for name, m, movers in moves:
                 for key, item in movers.items():
                     if seen and _within(compiler, item, seen):
-                        if key[0] == "morph" or _turns(compiler, item, m):
+                        if not self.standing and (key[0] == "morph" or _turns(compiler, item, m)):
                             raise ValueError(f"{who}: {_played_on(name)}: {type(item).__name__} at "
                                              f"{item.site[0]}:{item.site[1]}")
                         before = f"{type(item).__name__} at {item.site[0]}:{item.site[1]} moves {name} first"
@@ -428,6 +480,22 @@ class _Plan:
                             f"{who}: {type(item).__name__} at {item.site[0]}:{item.site[1]} moves {_named(label)} away "
                             f"from {name}. Move them as one, P.VGroup(ax, *curves, names).animate.shift(...)")
         return before
+
+
+    def _refuse_values(self, compiler, shown, who, moved=None) -> None:
+        """Labels placed where the plays before them left the plot: no later animation changes a value
+        it is drawn from, or finds them gone."""
+        from palladion.timeline.animation import played
+
+        seen = {id(played(p)) for p in self.played}
+        for node, prop in self.standing[1]:
+            for item in compiler.writers(node, prop):
+                left = [label for label in shown if not _gone(compiler, label, item)]
+                if left and not _within(compiler, item, seen):
+                    raise ValueError(f"{who}: " + (moved or (
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} changes a value the plot is drawn from, "
+                        f"and {_named(left[0])} would stay where it is. Fade the label out by then, and make another for "
+                        "what comes after, or name a point that moves with P.LabelColumn([(point, label)])")))
 
 
 # -- the axes ----------------------------------------------------------------------------------

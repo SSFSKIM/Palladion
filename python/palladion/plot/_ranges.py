@@ -60,6 +60,7 @@ class BarRange(DataRange):
     first = 0.0                          # the first bar of the set that is widest apart, by `step`
     names: dict[float, str] | None = None
     places: dict[str, float] | None = None  # where each name stands, those the range leaves out too
+    sets: tuple = ()                     # the places of each set of bars that stand at numbers, and its spacing
     trim = 0.0                           # how low the bars left out at the ends are, of the highest
 
     def steps(self):

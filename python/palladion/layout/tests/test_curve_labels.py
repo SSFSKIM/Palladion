@@ -184,6 +184,21 @@ def test_a_place_that_is_asked_for_and_not_clear_says_so():
         P.CurveLabels({c: tag(1)}, within=ax, at="crest")
 
 
+@pytest.mark.parametrize("f, crest", [
+    (lambda x: 3 + X.cos(x * P.PI / 4), 8), (lambda x: 3 + X.cos(x * P.PI / 2), 4),
+    (lambda x: 1 + .3 * x + .8 * X.cos(x * P.PI / 2), 4), (lambda x: 3 - .3 * X.cos(x * P.PI / 4), 4)],
+    ids=["none inside", "as high as its ends", "lower than its end", "above its ends"])
+def test_a_crest_is_where_the_curve_comes_down_both_ways_however_high_its_ends(f, crest):
+    ax = axes()
+    c = ax.plot(f, key="c")
+    if crest == 8:  # one valley, no crest
+        with pytest.raises(ValueError, match="no crest"):
+            P.CurveLabels({c: tag(1)}, within=ax, at="crest")
+        return
+    x, y = ax.p2c(P.CurveLabels({c: tag(1)}, within=ax, at="crest")[c].get_center())
+    assert abs(x - crest) < .8 and y > f(x)
+
+
 def test_where_and_which_side_are_said_for_one_or_for_all():
     ax = axes()
     a, b = (ax.plot(lambda x, k=k: k * x + 1, key=f"c{k}") for k in (.1, .4))
@@ -395,13 +410,61 @@ def test_a_value_that_goes_and_comes_back_by_steps_draws_no_more_than_it_drew():
 
 @pytest.mark.parametrize("turn", [lambda c: c.animate.rotate(P.PI / 2, about_point=P.ORIGIN), lambda c: P.Rotate(c, P.PI / 2),
                                   lambda c: c.animate.flip(P.UP)])
-def test_labels_made_after_their_curve_was_turned_are_refused(turn):
+def test_labels_made_after_their_curve_was_turned_stand_beside_it(turn):
     c = P.Line((-2, -2, 0), (2, 2, 0), key="c")  # as wide and as high as before
     s = scene_of(c)
     s.play(turn(c))
-    with pytest.raises(ValueError, match="the curve 'c'.*was scaled, turned or bent by a play before"):
-        s.play(P.FadeIn(P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), at="end")))
-        s.to_wire()
+    names = P.CurveLabels({c: tag(1)}, P.Area(-5, -3, 5, 3), at="end")
+    s.play(P.FadeIn(names))
+    s.to_wire()
+    x, y = names[c].get_center()[:2]
+    assert abs(x + y) / 2**.5 < .7 < abs(x - y) / 2**.5  # beside the line from the upper left to the lower right
+
+
+def plot_that(opens):
+    """A plot whose view a play has changed, its two curves, and how to change it again."""
+    if opens == "closes in":
+        view = P.LiveRange((0, 8), (2, 4))
+        ax, again = axes(x=view), view.to(0)
+        curves = {k: ax.plot(lambda x, k=k: 1 + .8 * x / k, x_range=(0, 8), key=f"c{k}") for k in (1, 2)}
+        return ax, curves, [view.to(1)], again
+    slope = P.ValueTracker(.5)
+    ax = axes()
+    curves = {k: ax.plot(lambda x, k=k: 1 + slope.value * x / k, key=f"c{k}") for k in (1, 2)}
+    plot = P.VGroup(ax, *curves.values())
+    return ax, curves, [plot.animate.scale(.6, about_point=P.ORIGIN).shift(P.RIGHT)], slope.animate.set_value(.2)
+
+
+@pytest.mark.parametrize("opens", ["closes in", "large"])
+def test_labels_made_after_a_play_stand_by_the_plot_as_it_left_it(opens, tmp_path, pld_ir):  # noqa: F811
+    ax, curves, plays, again = plot_that(opens)
+    s = scene_of(ax, *curves.values())
+    s.play(*plays)
+    names = P.CurveLabels({c: tag(k) for k, c in curves.items()}, within=ax)
+    s.play(P.FadeIn(names))
+    low, high, rise = (2, 4, .8) if opens == "closes in" else (0, 8, .5)
+    shapes = {f"l{k}": points(ax, lambda x, k=k: 1 + rise * x / k, low, high) for k in curves}
+    s.play(P.FadeIn(P.VGroup(*(d for n in names for d in corners(n)))))
+    ev = _run(s, tmp_path, pld_ir)
+    check(boxes(ev, shapes, -1), shapes)
+
+
+@pytest.mark.parametrize("opens", ["closes in", "large"])
+def test_labels_made_after_a_play_are_for_that_view(opens):
+    for gone in (False, True):
+        ax, curves, plays, again = plot_that(opens)
+        s = scene_of(ax, *curves.values())
+        s.play(*plays)
+        names = P.CurveLabels({c: tag(k) for k, c in curves.items()}, within=ax)
+        s.play(P.FadeIn(names))
+        if gone:
+            s.play(P.FadeOut(names))
+        s.play(again)
+        if gone:
+            s.to_wire()
+            continue
+        with pytest.raises(ValueError, match=r"changes a value the plot is drawn from.*Fade the label out by then"):
+            s.to_wire()
 
 
 def test_a_label_is_gone_when_its_last_part_is():
@@ -720,3 +783,13 @@ def test_a_label_found_clear_is_clear_in_every_frame(seed, tmp_path, pld_ir):  #
             assert far(middle, size, drawn) > .02, (frame, k, kinds, values)
             for lo, hi in [*text, *((m - e / 2, m + e / 2) for j, (m, e) in at.items() if j != k)]:
                 assert np.any(np.abs(middle - (lo + hi) / 2) > (size + hi - lo) / 2), (frame, k)
+
+
+def test_axes_that_cross_in_the_middle_of_their_area_are_not_turned():
+    ax = P.Axes(x_range=(-np.pi, np.pi), y_range=(-1.2, 1.2), within=P.Area(-5, -3, 5, 3))
+    sine, cosine = ax.plot(np.sin), ax.plot(np.cos)
+    names = P.CurveLabels({sine: P.MathTex(r"\sin x"), cosine: P.MathTex(r"\cos x")}, within=ax, at="crest")
+    assert abs(names[cosine].get_center()[0] - ax.c2p(0, 0)[0]) < abs(names[cosine].get_center()[0] - ax.c2p(np.pi / 2, 0)[0])
+    with pytest.raises(ValueError, match="turned or sheared"):
+        P.VGroup(ax, sine, cosine).rotate(.2)
+        P.CurveLabels({sine: P.MathTex(r"\sin x")}, within=ax)

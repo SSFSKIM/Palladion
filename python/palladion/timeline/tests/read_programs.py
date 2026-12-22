@@ -16,9 +16,12 @@ from pathlib import Path
 import numpy as np
 
 import palladion as P
+from palladion import expr as X
+from palladion.expr.containers import expressions, mapped
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.client import Client, Roots
 from palladion.mobject import plain_reads, using_measure_provider
+from palladion.mobject.values import fold
 from palladion.runner.measure import DaemonMeasure
 from palladion.timeline.tests.pose_matrix import evaluated
 from palladion_materializer.blobstore.local import BlobStore
@@ -222,6 +225,36 @@ def _package_value(ev, key, read, frame, members):
     return np.asarray(value) / P.mobject.STROKE_WIDTH_UNIT if field == "stroke_width" else value
 
 
+# Reads that take a coordinate, a parameter or a share of a length, of axes, a plot, a number line and an arc.
+ARGUMENTS = {
+    "c2p": lambda v, ax, plot, line, arc: ax.c2p(1, v),
+    "p2c": lambda v, ax, plot, line, arc: ax.p2c((v, .5, 0)),
+    "polar_to_point": lambda v, ax, plot, line, arc: ax.polar_to_point(v, .3),
+    "i2gp": lambda v, ax, plot, line, arc: ax.i2gp(v, plot),
+    "slope_of_tangent": lambda v, ax, plot, line, arc: ax.slope_of_tangent(v, plot),
+    "get_vertical_line": lambda v, ax, plot, line, arc: ax.get_vertical_line(ax.i2gp(v, plot))._pts,
+    "n2p": lambda v, ax, plot, line, arc: line.n2p(v + 1),
+    "p2n": lambda v, ax, plot, line, arc: line.p2n((v, 0, 0)),
+    "point_from_proportion": lambda v, ax, plot, line, arc: arc.point_from_proportion(v / 2)}
+
+
+def _arguments(x, objects, at=1.5) -> list:
+    """The reads that do not follow the tracker `x` passed to them, or give another point at `at` than
+    the read of that number does."""
+    def held(e):
+        return at if e.op == X.Op.Read and e.owner.node is x.node else None
+
+    wrong = []
+    for name, read in ARGUMENTS.items():
+        got, want = read(x.value, *objects), np.asarray(read(at, *objects), dtype=float)
+        follows = expressions(got, [])
+        there = dict(zip(map(id, follows), map(fold, X.replace_leaves(follows, held)), strict=True))
+        got = mapped(got, there)
+        if not follows or expressions(got, []) or not np.allclose(np.asarray(got, dtype=float), want, atol=1e-9):
+            wrong.append((name, got, want))
+    return wrong
+
+
 def run(doc, exe, tmp, blobs):
     with Client(roots=Roots.for_project(Path(tmp))) as client, using_measure_provider(DaemonMeasure(client.connect)):
         return _run(doc, exe, tmp, blobs)
@@ -249,6 +282,12 @@ def _run(doc, exe, tmp, blobs):
     else:
         s.add(a, b, tracker)
     objects.update(new1=new1, new2=new2)
+    x = P.ValueTracker(.25)  # what the reads below are given, and the dots made of them
+    ax = P.Axes(x_range=(0, 4), y_range=(0, 4), x_length=2, y_length=1)
+    plot, line = ax.plot(lambda v: v * v / 4, x_range=(0, 4)), P.NumberLine(x_range=(0, 4), length=2)
+    plane, arc = P.VGroup(ax, plot).shift(3 * P.DOWN), P.Arc(radius=.5, angle=2)
+    s.add(x, plane, line, arc)
+    place, dots = random.Random(doc["seed"]), []
     answers, members = [], []
     try:
         for i, items in enumerate(doc["plays"]):
@@ -258,7 +297,12 @@ def _run(doc, exe, tmp, blobs):
             actions = [_make(item, objects, voice, made) for item in items]
             if voice is not None:
                 actions.insert(0, voice)
+            by = place.choice([.5, -.25]) * P.RIGHT
+            actions += [m.animate(run_time=.1).shift(by) if turn is None else m.animate(run_time=.1).scale(turn)
+                        for m in (plane, line, arc) for turn in [place.choice([None, .8])]]
             s.play(*actions)
+            wrong += _arguments(x, (ax, plot, line, arc))
+            dots.append((P.Dot(ax.c2p(1, x.value), key=f"at{i}"), ax.c2p(1, 3)))
             observed = _reads(objects)
             replaced = {x["subject"] for play in doc["plays"][:i + 1] for x in _items(play) if x.get("what") == "replace"}
             for name in [name for name in observed if name[0] in replaced]:
@@ -272,7 +316,8 @@ def _run(doc, exe, tmp, blobs):
                 occupant = follow[occupant]
             members.append((occupant, "b"))
             answers.append(observed)
-            s.wait(1 / doc["fps"])
+            s.play(P.Add(dots[-1][0]), P.Wait(1 / doc["fps"]))
+        s.play(x.animate(run_time=.1).set_value(3))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             ev = evaluated(exe, s, Path(tmp), doc["group"] == "flex")
@@ -290,7 +335,12 @@ def _run(doc, exe, tmp, blobs):
     root = package["composition"]["timing"]["root"]
     cuts = [i for i in intervals[root]["children"] if intervals[i]["label"] != "hold"][::2]
     solved = package["baked"]["solved"]
-    for i, (cut, answer) in enumerate(zip(cuts, answers, strict=True)):
+    for dot, want in dots:
+        counts["followed"] += 1
+        points = ev.points(dot.key, -1)
+        if not np.allclose((points.min(0) + points.max(0)) / 2, want, atol=1e-6):
+            wrong.append((dot.key, points.tolist(), want.tolist()))
+    for i, (cut, answer) in enumerate(zip(cuts[:len(answers)], answers, strict=True)):
         frame = int(solved[cut]["end"])
         for (key, read), got in answer.items():
             if key not in GROUPS and key not in ev.ids:  # a target no play brought in
