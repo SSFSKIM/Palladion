@@ -28,13 +28,25 @@
 Each is worth a decision by whoever next works there. None is adopted by being listed.
 
 1. **Shutter steps sit at the start of their intervals, and centring them looks clearly better.** `SceneEvaluator::step_times` places step `s` of `N` at `s/N`. Four CPU studies on different scenes compared this with interval centres or the times `2j/15` at eight steps, and each found a large drop in error: for centres, 3.49 to 0.95 levels RMS on the classroom reveal, 2.75 to 0.85 codes on a full-frame parallax pair, 11.81 to 0.89 on an illustration panel. Picking must still use the frame's opening, which costs a separate evaluation. No GPU cost or whole shot was measured. Rows: [motion blur](shutter-and-edges.md). Relevant once a preset turns motion blur on; all built-in presets use one step today.
-2. **The usual prefiltered environment lookup fails at grazing angles.** Root `I4` and `C5` plan image-based lighting. On synthetic maps at roughness .35, the best possible lookup by reflection direction still misses by 35 to 48 codes near the horizon, and by nothing facing the viewer. Rows: [lighting](lighting.md).
+2. **The usual prefiltered environment lookup fails at grazing angles.** Root `I4` and `C5` plan image-based lighting. On synthetic maps at roughness .35, the best possible lookup by reflection direction still misses by 35 to 48 codes near the horizon, and by nothing facing the viewer. Rows: [lighting](lighting.md). The [3D light design](../../specs/2026-12-23-c5-3d-light-design.md) links it since 2026-12-23, and finding 3.
 3. **A large-blur gather pass cannot focus sharp reflections** from colour and depth alone (a toy scene at roughness .06). `C5` plans one for large circles of confusion. Rows: [lighting](lighting.md).
 4. **Relighting from stored hits.** The below-package design (4.13) keeps it as an option; a note of 2026-12-22 argues, by reasoning only, against a GPU trial. Rows: [edit reuse](reuse-after-edit.md), [lighting](lighting.md).
 5. **The softer rule for grouping shutter steps needs less memory than root `I4` records.** `I4` gives up to 24 slots of 120 B a pixel; a later note reaches identical output with four slots (480 B) and a few rereads. `I4` cites `2026-12-20-classroom-joint/PARALLAX-EDITS.md`, which is one of these unpublished notes. Rows: [motion blur](shutter-and-edges.md).
 6. **A still overlay over moving 3D does not mean still pixels**, and packed overlay pixels cannot be blended by exact edge area later. The second matters before `N5` fixes its output format. Rows: [motion blur](shutter-and-edges.md).
 7. **Joining strips from several NVENC sessions** needs constrained mode set for each picture as well as for the session; with plain settings the joined picture is wrong. The decoder ledger records only that joined strips decode. Rows: [delivery](delivery-and-encoding.md).
 8. **A revised lossless file can be built from the old file and the changed slices**, byte for byte, with an encoder profile the shipped sink does not use. A candidate for `C7`. Rows: [delivery](delivery-and-encoding.md).
+
+## Left without an owner when the leads changed work
+
+Checked on 2026-12-23 against the designs and plans on `main`, the open pull requests and the leads' records. Nobody was found to be working on these. A row goes when somebody takes it or decides against it.
+
+| What | Where it stands | What would move it |
+|---|---|---|
+| Small marks on **lit** 3D cards can still vanish, and coverage is wrong where marks on a card overlap inside a pixel | #635 fixes small marks on unlit cards, awaits its Mac jobs, and says it leaves both of these. The C12 design (`N4`, "Two quality rows owed after parity") owes a second row, "the loss of correlation along a card's joints" | An owner after #635 lands |
+| Centred shutter times (finding 1 above) | Not raised since 2026-12-21. It concerns the plain-steps form alone: `--shutter-steps`, and scenes the two-view form does not draw yet | A decision by whoever next changes `SceneEvaluator::step_times` |
+| What no shutter step changes in a formula surface, computed once a frame | A candidate in the C12 design (`N4`), not built. Two views instead of eight steps leave at most half of that work to save | A scene whose formula surfaces take a large share of a blurred frame |
+| Indexed drawing on a smooth mesh | The design says no time has been measured. One has: `classroom`, one step, L4 at 1500 MHz, 2026-12-22: 585 against 584 frames a second at 1080p and 142 at 4K in both, so the switch was dropped for that view. The smooth `W-3d` surface, where the count promises most (23.8 to about 8 million vertex runs), was not timed | A film limited by its vertex stage |
+| The straightforward port, the middle arm of the three-arm comparison | Still a condition for closing `N4` in the C12 design. Today's renderer and the finished loop have been compared on the L4; no run of the middle arm is planned | Run it, or strike it from the condition |
 
 ## Whole-shot rates measured on `palladion-l4`, 2026-12-22
 
