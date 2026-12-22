@@ -4,27 +4,30 @@ namespace palladion::render::coverage2d {
 
 std::span<const CostRow> cost_rows() {
   using graph::Cost;
-  // Starting prices, not fits: the plan's table for the L4, about four times
-  // what the spike's composite took there. On the Mac the overlay node's
-  // provisional row, whose groups are 256 pixels too: 1 us a group, 0.5 us a
-  // command, 8 ns a word, and a slow single lane for the deep tiles. Neither
-  // is evidence about this node's time.
-  const auto cost = [](uint64_t fixed_ns, uint64_t tile_ns, std::vector<std::pair<const char*, uint64_t>> counts) {
-    Cost c;
-    c.fixed = Cost::Fs::fs(fixed_ns * 1'000'000);
-    c.unit = Cost::Fs::fs(tile_ns * 1'000'000);
-    for (const auto& [name, ns] : counts) c.counts.push_back({name, Cost::Fs::fs(ns * 1'000'000)});
+  // The L4's come to 2 to 7 times what the node took there on 20 frames at
+  // 1080p and 4K (2026-12-22, held clocks, g-dispatch.md): 5 to 14 ns a flat
+  // tile, up to 30 an edged one, 15 to 42 a batch of complex pixels. A
+  // dispatch lasts at least as long as its deepest tile's walk, which is
+  // priced apart; no frame was deep enough to show it. The Mac's are a guess
+  // from the overlay node's row, whose groups are 256 pixels too, and are no
+  // evidence about this node's time.
+  const auto cost = [](uint64_t fixed, uint64_t tile, std::vector<std::pair<const char*, uint64_t>> counts) {
+    Cost c;  // in picoseconds
+    c.fixed = Cost::Fs::fs(fixed * 1'000);
+    c.unit = Cost::Fs::fs(tile * 1'000);
+    c.dispatches = 3;
+    for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     return c;
   };
   static const CostRow rows[] = {
-      {gpu::DeviceClass::AppleTile, cost(100'000, 1'000, {}),
-       cost(100'000, 1'000, {{kEdgedEntries, 500}, {kEdgedPayload, 8}, {kEdgedDepth, 4'000}}),
-       cost(100'000, 1'000, {{kComplexEntries, 500}, {kComplexMasks, 8}, {kComplexDepth, 4'000}}),
-       cost(100'000, 100'000, {})},
-      {gpu::DeviceClass::VulkanCore, cost(8'000, 96, {}),
-       cost(8'000, 96, {{kEdgedEntries, 16}, {kEdgedPayload, 1}, {kEdgedDepth, 64}}),
-       cost(8'000, 96, {{kComplexEntries, 64}, {kComplexMasks, 1}, {kComplexDepth, 64}}),
-       cost(8'000, 32'000, {})}};
+      {gpu::DeviceClass::AppleTile,
+       cost(100'000'000, 1'000'000,
+            {{kEdgedTiles, 1'000'000}, {kEdgedEntries, 500'000}, {kEdgedPayload, 8'000}, {kEdgedDepth, 4'000'000},
+             {kComplexTiles, 1'000'000}, {kComplexEntries, 500'000}, {kComplexMasks, 8'000}, {kComplexDepth, 4'000'000}})},
+      {gpu::DeviceClass::VulkanCore,
+       cost(8'000'000, 28'000,
+            {{kEdgedTiles, 28'000}, {kEdgedEntries, 2'000}, {kEdgedPayload, 100}, {kEdgedDepth, 500'000},
+             {kComplexTiles, 16'000}, {kComplexEntries, 5'000}, {kComplexMasks, 100}, {kComplexDepth, 500'000}})}};
   return rows;
 }
 

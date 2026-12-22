@@ -314,13 +314,3 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 COVERAGE2D_ENTRY(coverage_flat, 256, flatTile)
 COVERAGE2D_ENTRY(coverage_edged, 256, edgedTile)
 COVERAGE2D_ENTRY(coverage_complex, 32, complexTile)
-
-// The member that finishes on the CPU: its ids go through a kernel, because
-// an ids.v1 texture is no copy's target. A group is 64 pixels of one row;
-// `begin` and `count` are rows of 16.
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void coverage_ids(uint3 id : SV_DispatchThreadID) {
-    const uint2 p = uint2(id.x, id.y + 16u * g.begin);
-    if (inside(p)) g.ids.Store(p, g.words[p.y * g.width + p.x]);
-}

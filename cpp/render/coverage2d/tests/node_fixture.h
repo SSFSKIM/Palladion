@@ -105,20 +105,6 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   return r.freeze();
 }
 
-// The member by id; every other group takes its first.
-struct Member final : graph::Chooser {
-  std::string id;
-  uint32_t asked = 0;
-  explicit Member(std::string m) : id(std::move(m)) {}
-  uint32_t choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
-    if (kind != kKind || members.size() < 2) return 0;
-    ++asked;
-    for (uint32_t i = 0; i < members.size(); ++i)
-      if (members[i] == id) return i;
-    throw std::logic_error("no member " + id);
-  }
-};
-
 // The capture's registry has no engine.view3d, so the graph is built from
 // the overlay alone. The frame context keeps the description itself.
 inline Frame overlay_only(const Frame& d) {
@@ -379,7 +365,7 @@ inline constexpr uint64_t kFinestNs = 8'000'000;
 inline Options finest(Options o = {}) {
   graph::Cost c;
   c.unit = graph::Cost::Fs::fs(kFinestNs * 1'000'000);
-  o.costs = {{gpu::DeviceClass::AppleTile, c, c, c, c}, {gpu::DeviceClass::VulkanCore, c, c, c, c}};
+  o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
   return o;
 }
 inline Tuning finest_bound() { return {{"dispatch_ns", kFinestNs}}; }

@@ -37,12 +37,11 @@ regions::ResourceFn nothing() {
   return [](const ir::Hash&) { return std::span<const uint8_t>{}; };
 }
 
-TEST(CoverageNode, TwoMembersOfAGroupNoPresetNames) {
+TEST(CoverageNode, OneMemberOfAGroupNoPresetNames) {
   const auto reg = registry();
   const auto members = reg->members(kKind, kGroup);
-  ASSERT_EQ(members.size(), 2u);
+  ASSERT_EQ(members.size(), 1u);
   EXPECT_EQ(members[0]->id, kRecords);
-  EXPECT_EQ(members[1]->id, kFinished);
   for (const auto* m : members) {
     EXPECT_EQ(m->forms.main, regions::kOverlay);
     EXPECT_EQ(m->forms.ids, graph::kIds);
@@ -70,7 +69,7 @@ TEST(CoverageNode, TwoMembersOfAGroupNoPresetNames) {
 
 TEST(CoverageNode, ThePushedBlockIsTheKernels) {
   for (const auto& [entry, threads] : {std::pair{"coverage_flat", 256u}, {"coverage_edged_ids", 256u},
-                                       {"coverage_complex", 32u}, {"coverage_complex_ids", 32u}, {"coverage_ids", 64u}}) {
+                                       {"coverage_complex", 32u}, {"coverage_complex_ids", 32u}}) {
     EXPECT_EQ(gpu::pushBytesOf(*controls::coverage2d_compose_found(), entry), sizeof(ComposePush)) << entry;
     EXPECT_EQ(gpu::groupThreadsOf(*controls::coverage2d_compose_found(), entry), threads) << entry;
   }
@@ -78,18 +77,18 @@ TEST(CoverageNode, ThePushedBlockIsTheKernels) {
 
 // What the dispatches of one frame cover, from what the encoder was handed.
 struct Seen {
-  std::map<std::string, std::vector<uint32_t>> tiles;  // by pass, in order
+  std::map<std::string, std::vector<uint32_t>> tiles;  // by list, in order
   std::vector<Options::Dispatched> calls;
 };
 Options watched(Options o, Seen& seen) {
   o.observe = [&seen](const Options::Dispatched& d) {
     seen.calls.push_back(d);
-    auto& t = seen.tiles[std::string(d.pass)];
+    auto& t = seen.tiles[std::string(d.list)];
     for (uint32_t i = 0; i < d.push.count; ++i) t.push_back(d.push.begin + i);
-    EXPECT_GE(uint64_t(d.x) * d.y, d.push.count) << d.pass;
-    EXPECT_LT(uint64_t(d.x) * d.y - d.push.count, d.y) << d.pass << ": groups with nothing to do";
-    EXPECT_EQ(d.push.columns, d.x) << d.pass;
-    EXPECT_LE(d.x, 65535u) << d.pass;
+    EXPECT_GE(uint64_t(d.x) * d.y, d.push.count) << d.list;
+    EXPECT_LT(uint64_t(d.x) * d.y - d.push.count, d.y) << d.list << ": groups with nothing to do";
+    EXPECT_EQ(d.push.columns, d.x) << d.list;
+    EXPECT_LE(d.x, 65535u) << d.list;
   };
   return o;
 }
@@ -118,18 +117,20 @@ TEST(CoverageNode, EveryChunkOfEveryListIsDispatchedOnce) {
         ASSERT_GT(l.edged.count, 1u);
         ASSERT_GT(l.complex.count, 1u);
         const std::map<std::string, uint32_t> want{
-            {kFlatPass, l.empty.count + l.flat.count}, {kEdgedPass, l.edged.count}, {kComplexPass, l.complex.count}};
+            {"flat", l.empty.count + l.flat.count}, {"edged", l.edged.count}, {"complex", l.complex.count}};
         Recorded r = record_unit(f, *in.instance, 0);
         ASSERT_TRUE(r.error.empty()) << r.error;
         r.frame->release();
-        for (const auto& [pass, n] : want) {
+        uint32_t tiles = 0;
+        for (const auto& [list, n] : want) {
           std::vector<uint32_t> all(n);
           for (uint32_t i = 0; i < n; ++i) all[i] = i;
-          EXPECT_EQ(seen.tiles[pass], all) << pass;
-          if (cut) EXPECT_EQ(node_passes(u, pass).size(), n) << pass;
+          EXPECT_EQ(seen.tiles[list], all) << list;
+          tiles += n;
         }
-        // Only the first pass of the set writes; the rest keep what it wrote.
         const auto passes = node_passes(u);
+        EXPECT_EQ(passes.size(), cut ? tiles : 1u);
+        // The first chunk writes; the rest keep what it wrote.
         for (size_t q = 0; q < passes.size(); ++q) {
           const gpu::PassDecl& p = u.graph.passes[passes[q]];
           ASSERT_EQ(p.useCount, ids ? 5u : 4u);
@@ -139,6 +140,32 @@ TEST(CoverageNode, EveryChunkOfEveryListIsDispatchedOnce) {
                                                                     : gpu::Access::ReadWrite);
         }
       }
+}
+
+// A chunk that begins in one list and ends in another has a dispatch in each.
+TEST(CoverageNode, AChunkMayRunFromOneListIntoTheNext) {
+  PathStore paths;
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view());
+  b.overlay_step(overlay2d::test::scene_draws(paths, 10));
+  const Frame d = b.finish();
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  Seen seen;
+  Options o = watched(finest(), seen);
+  NodeFrame f(*dev, registry(o), d, std::cref(paths), {320, 180}, 1, {{"dispatch_ns", 7 * kFinestNs}});
+  std::string error;
+  run(f, error);
+  EXPECT_TRUE(error.empty() || error == "not captured") << error;
+  const TileLists& l = f.data->find(d->overlay[0]->hash)->lists;
+  std::map<uint32_t, std::set<std::string_view>> of;
+  for (const auto& c : seen.calls) of[c.index].insert(c.list);
+  EXPECT_LT(of.size(), size_t(l.empty.count) + l.flat.count + l.edged.count + l.complex.count);
+  EXPECT_TRUE(std::ranges::any_of(of, [](const auto& p) { return p.second.size() > 1; }));
+  for (const auto& [list, n] : {std::pair{"flat", l.empty.count + l.flat.count}, {"edged", l.edged.count}, {"complex", l.complex.count}}) {
+    std::vector<uint32_t> all(n);
+    for (uint32_t i = 0; i < n; ++i) all[i] = i;
+    EXPECT_EQ(seen.tiles[list], all) << list;
+  }
 }
 
 TEST(CoverageNode, TheStreamsHoldWhatTheCpuHalfWrites) {
@@ -177,7 +204,7 @@ TEST(CoverageNode, TheStreamsHoldWhatTheCpuHalfWrites) {
   r.frame->release();
 }
 
-// Frames that miss a list. The set's first pass with work is its writer.
+// Frames that miss a list.
 TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
   // In pixels: the view is the raster. A square to the frame's edges and
   // past them leaves no edge; one at half a pixel leaves edges.
@@ -201,9 +228,9 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
       std::string error;
       run(f, error);
       EXPECT_TRUE(error.empty() || error == "not captured") << error;
-      EXPECT_EQ(seen.tiles.count(kFlatPass) != 0, c.flat);
-      EXPECT_EQ(seen.tiles.count(kEdgedPass) != 0, c.edged);
-      EXPECT_EQ(seen.tiles.count(kComplexPass) != 0, c.complex);
+      EXPECT_EQ(seen.tiles.count("flat") != 0, c.flat);
+      EXPECT_EQ(seen.tiles.count("edged") != 0, c.edged);
+      EXPECT_EQ(seen.tiles.count("complex") != 0, c.complex);
     }
   // A frame of one tile, with an edge in it: no flat tile.
   const Frame d = frame({{square(5, {.8f, .6f, -.6f, .8f, .3f, .7f}, {0, 1, 0, .5f}, 3)}}, 16, 16);
@@ -213,8 +240,8 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
   std::string error;
   run(f, error);
   EXPECT_TRUE(error.empty() || error == "not captured") << error;
-  EXPECT_EQ(seen.tiles.count(kFlatPass), 0u);
-  EXPECT_EQ(seen.tiles[kEdgedPass].size(), 1u);
+  EXPECT_EQ(seen.tiles.count("flat"), 0u);
+  EXPECT_EQ(seen.tiles["edged"].size(), 1u);
 }
 
 TEST(CoverageNode, MoreTilesThanAGridRowTakeTwoFullRows) {
@@ -253,30 +280,25 @@ TEST(CoverageNode, EachDistinctStepIsBuiltAndSentOnce) {
     std::set<ir::Hash> hashes;
     for (const auto& s : x.d->overlay)
       if (s && !s->draws.empty()) hashes.insert(s->hash);
-    for (const char* member : {kRecords, kFinished}) {
-      SCOPED_TRACE(x.name + " " + member);
-      auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
-      Member pick(member);
-      NodeFrame f(*dev, registry(), x.d, std::cref(paths), {}, x.steps, {}, &pick);
-      ASSERT_TRUE(f.error.empty()) << f.error;
-      regions::ProducerCounts counts;
-      std::string error;
-      {
-        regions::CounterScope scope(&counts);
-        run(f, error);
-      }
-      EXPECT_TRUE(error.empty() || error == "not captured") << error;
-      uint64_t want = 0;
-      for (const auto& h : hashes) {
-        const StepData* s = f.data->find(h);
-        ASSERT_NE(s, nullptr);
-        const StreamBytes n = stream_bytes(s->lists, *s->drawn);
-        want += pick.id == kRecords ? n.tiles + n.words + n.paints : 160u * 90 * 16;
-      }
-      if (pick.id == kFinished && !x.d->overlay.empty() && x.d->overlay[0] && !x.d->overlay[0]->draws.empty())
-        want += 160 * 90 * 4;
-      EXPECT_EQ(counts.overlay_stream_bytes, want);
+    SCOPED_TRACE(x.name);
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    NodeFrame f(*dev, registry(), x.d, std::cref(paths), {}, x.steps);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    regions::ProducerCounts counts;
+    std::string error;
+    {
+      regions::CounterScope scope(&counts);
+      run(f, error);
     }
+    EXPECT_TRUE(error.empty() || error == "not captured") << error;
+    uint64_t want = 0;
+    for (const auto& h : hashes) {
+      const StepData* s = f.data->find(h);
+      ASSERT_NE(s, nullptr);
+      const StreamBytes n = stream_bytes(s->lists, *s->drawn);
+      want += n.tiles + n.words + n.paints;
+    }
+    EXPECT_EQ(counts.overlay_stream_bytes, want);
   }
 }
 
@@ -317,20 +339,6 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
   one.frame->release();
 }
 
-TEST(CoverageNode, TheTimedArmsLowerOnBothClasses) {
-  const Frame d = frame({{square(9, {.8f, .6f, -.6f, .8f, 3.3f, 4.7f}, {0, 1, 0, .5f}, 3)}});
-  for (const auto c : kClasses)
-    for (const bool copied : {false, true}) {
-      auto dev = gpu::trace::TraceDevice::running(c);
-      Options o;
-      o.copied = copied, o.one_pass = !copied;
-      NodeFrame f(*dev, registry(o), d, nothing(), {160, 96});
-      std::string error;
-      run(f, error);
-      EXPECT_TRUE(error.empty() || error == "not captured") << error;
-    }
-}
-
 TEST(CoverageNode, RefusalsAreNamed) {
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
   const Frame d = frame({{square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1)}});
@@ -363,25 +371,20 @@ TEST(CoverageNode, RefusalsAreNamed) {
   }
 }
 
-TEST(CoverageNode, EveryPassHasAPriceForEachOfItsLoops) {
-  const auto names = [](const std::optional<graph::Cost>& c) {
-    std::set<std::string> out;
-    for (const auto& n : c->counts) out.insert(n.name);
-    return out;
-  };
+TEST(CoverageNode, EveryLoopHasAPrice) {
   for (const CostRow& r : cost_rows()) {
-    EXPECT_EQ(names(r.edged), (std::set<std::string>{kEdgedEntries, kEdgedPayload, kEdgedDepth}));
-    EXPECT_EQ(names(r.complex), (std::set<std::string>{kComplexEntries, kComplexMasks, kComplexDepth}));
-  }
-  for (const CostRow& r : cost_rows())
-    for (const auto* c : {&r.flat, &r.edged, &r.complex, &r.ids}) {
-      ASSERT_TRUE(*c);
-      EXPECT_GT((*c)->fixed.value(), 0u);
-      EXPECT_GT((*c)->unit.value(), 0u);
-      for (const auto& n : (*c)->counts) EXPECT_GT(n.price.value(), 0u) << n.name;
-      EXPECT_EQ((*c)->provenance, graph::Cost::Provenance::Provisional);
-      EXPECT_EQ((*c)->dispatches, 1u);
+    std::set<std::string> names;
+    for (const auto& n : r.compose.counts) {
+      EXPECT_GT(n.price.value(), 0u) << n.name;
+      names.insert(n.name);
     }
+    EXPECT_EQ(names, (std::set<std::string>{kEdgedTiles, kEdgedEntries, kEdgedPayload, kEdgedDepth, kComplexTiles,
+                                            kComplexEntries, kComplexMasks, kComplexDepth}));
+    EXPECT_GT(r.compose.fixed.value(), 0u);
+    EXPECT_GT(r.compose.unit.value(), 0u);
+    EXPECT_EQ(r.compose.provenance, graph::Cost::Provenance::Provisional);
+    EXPECT_EQ(r.compose.dispatches, 3u);
+  }
   EXPECT_EQ(cost_rows().size(), std::size(kClasses));
 }
 

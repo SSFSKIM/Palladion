@@ -143,7 +143,6 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
 
 struct Arm {
   Options options;
-  const char* member = kRecords;
   Tuning tuning;
   bool stepped = false;  // the stepped capture, which has no ids
 };
@@ -153,19 +152,18 @@ struct Bench {
   gpu::Device& device;
   std::shared_ptr<const graph::RegistrySnapshot> reg;
   std::shared_ptr<const graph::Pipelines> pipelines;
-  Member member;
   Tuning tuning;
   bool stepped;
   std::string error;
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), member(arm.member), tuning(arm.tuning), stepped(arm.stepped) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped) {
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
   // Runs one frame; `after` sees the frame's data too.
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, &member, pipelines, !stepped);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
     const auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
@@ -201,18 +199,6 @@ TEST(CoverageCompose, EveryPixelAndIdIsTheCpus) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   EXPECT_EQ(against_cpu(*d, "records", {}, true).all(), 0u);
-  EXPECT_EQ(against_cpu(*d, "finished", {{}, kFinished, {}}, true).all(), 0u);
-  EXPECT_TRUE(tk::noErrors(*d));
-}
-
-TEST(CoverageCompose, TheTimedArmsWriteTheSameBytes) {
-  PLD_GPU_OPEN(d, tk::options());
-  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  Arm one, copied;
-  one.options.one_pass = true;
-  copied.options.copied = true;
-  EXPECT_EQ(against_cpu(*d, "one pass", one, true).all(), 0u);
-  EXPECT_EQ(against_cpu(*d, "streams copied", copied, true).all(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -223,8 +209,6 @@ TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
   arm.options = finest();
   arm.tuning = finest_bound();
   EXPECT_EQ(against_cpu(*d, "finest", arm, false).all(), 0u);
-  arm.member = kFinished;
-  EXPECT_EQ(against_cpu(*d, "finest finished", arm, false).all(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -258,7 +242,7 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
   Bench bench(*d, {});
   Differences diff;
   for (const Input& in : made()) {
-    NodeFrame f(*d, bench.reg, in.frame, in.resources, in.size, in.steps, {}, &bench.member, bench.pipelines);
+    NodeFrame f(*d, bench.reg, in.frame, in.resources, in.size, in.steps, {}, nullptr, bench.pipelines);
     ASSERT_TRUE(f.error.empty()) << f.error;
     const auto first = graph::instantiate(f.ic);
     ASSERT_TRUE(first.instance) << first.error;
@@ -279,10 +263,10 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-// The passes are priced by counts the CPU made from the records. The check
+// The pass is priced by counts the CPU made from the records. The check
 // build counts again in the kernels' own loops; tile by tile they are the
 // CPU's, and summed they are the terms the instance was cut by.
-TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassesWerePriced) {
+TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   Arm arm;
@@ -308,6 +292,9 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassesWerePriced) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
         const TileCounts& c = s.drawn->counts()[t];
         const bool flat = !s.drawn->view().index[t].length || !c.edged;
+        // Which list a tile is in is the CPU's to say; its loops are checked here.
+        if (!flat) add(kEdgedTiles, 1);
+        if (c.complex) add(kComplexTiles, 1);
         std::array<uint64_t, kFoundWords> want{};
         if (!flat)
           want = {e.entries, e.payload, e.pixel_payload, 0, x.batch_entries, x.payload, x.pixel_payload, x.batches};
@@ -331,17 +318,16 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassesWerePriced) {
       ASSERT_NE(row, nullptr);
       for (const auto& work : instance.works)
         for (size_t p = 0; p < work.fragment->passes.size() && p < work.cuts.size(); ++p) {
-          const std::string& name = work.fragment->passes[p].name;
-          const auto* cost = name == kEdgedPass ? &row->edged : name == kComplexPass ? &row->complex : nullptr;
-          if (!cost) continue;
-          ASSERT_EQ(work.cuts[p].terms.size(), (*cost)->counts.size());
-          for (size_t k = 0; k < work.cuts[p].terms.size(); ++k) {
-            const auto& term = work.cuts[p].terms[k];
-            const auto at = counts.find((*cost)->counts[k].name);
-            const graph::Count want = at == counts.end() ? graph::Count{"", 0, 0, term.per_dispatch} : at->second;
-            EXPECT_EQ(term.total, want.total) << in.name << " " << (*cost)->counts[k].name;
-            EXPECT_EQ(term.per_unit, *want.worst) << in.name << " " << (*cost)->counts[k].name;
-            EXPECT_EQ(term.per_dispatch, want.per_dispatch) << in.name << " " << (*cost)->counts[k].name;
+          if (work.fragment->passes[p].name != kComposePass) continue;
+          const auto& prices = row->compose.counts;
+          const auto& terms = work.cuts[p].terms;
+          ASSERT_EQ(terms.size(), prices.size());
+          for (size_t k = 0; k < terms.size(); ++k) {
+            const auto at = counts.find(prices[k].name);
+            const graph::Count want = at == counts.end() ? graph::Count{"", 0, 0, terms[k].per_dispatch} : at->second;
+            EXPECT_EQ(terms[k].total, want.total) << in.name << " " << prices[k].name;
+            EXPECT_EQ(terms[k].per_unit, *want.worst) << in.name << " " << prices[k].name;
+            EXPECT_EQ(terms[k].per_dispatch, want.per_dispatch) << in.name << " " << prices[k].name;
             ++priced;
           }
         }
@@ -366,13 +352,12 @@ TEST(CoverageCompose, EveryByteIsWritten) {
   struct Case {
     const char* name;
     std::shared_ptr<const gpu::ShaderModule> module;
-    const char* member;
     bool equal;
   };
   const auto inputs = made();
-  for (const Case& c : {Case{"records", nullptr, kRecords, true}, Case{"finished", nullptr, kFinished, true},
-                        Case{"an empty tile skipped", controls::coverage2d_empty_skipped(), kRecords, false},
-                        Case{"a complex pixel skipped", controls::coverage2d_complex_skipped(), kRecords, false}})
+  for (const Case& c : {Case{"records", nullptr, true},
+                        Case{"an empty tile skipped", controls::coverage2d_empty_skipped(), false},
+                        Case{"a complex pixel skipped", controls::coverage2d_complex_skipped(), false}})
     for (const Input& in : inputs) {
       if (in.name != "fixture one-step" && in.name != "fixture absent-opening-and-middle") continue;
       int call = 0;
@@ -382,7 +367,6 @@ TEST(CoverageCompose, EveryByteIsWritten) {
         arm.options.module = c.module;
         arm.options.prefill = overlay2d::controls::overlay2d_prefill_ids();
         arm.options.prefill_pattern = call++ == 0 ? 0xA5A5A5A5u : 0x5A5A5A5Au;
-        arm.member = c.member;
         Bench bench(device, arm);
         tk::Captures out(2);
         bench.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& got) {
