@@ -1,6 +1,6 @@
 # From a saved edit to a correct picture in 0.1 seconds
 
-> **Status:** step 1 approved by the owner on 2026-12-22, through Palladion-advisor's question sheet (rulings below). Steps 2 to 4 are the plan, and each starts with its own small test; moving SDK parts to C++ has not been put to the owner and waits for step 2's. Section 5's proposal is palladion-architecture-design's.
+> **Status:** step 1 approved by the owner on 2026-12-22, through Palladion-advisor's question sheet (rulings below), and built. The steps after it are the plan; each starts with its own small test. Step 4 keeps several sleeping processes, which the owner has not been asked about yet.
 
 **The owner's rulings, 2026-12-22.**
 1. *May one ready Python process stay in memory between runs?* "Yes, keep one ready (Recommended)". As asked: the SDK loaded and no scene in it, each edit still built in a clean process, gone when the daemon goes, about 100 MB, with `python3 scene.py` unchanged and used when the ready one is missing. The root spec's `I5` says so.
@@ -8,27 +8,35 @@
 
 **Binding.** No process that has built a scene builds another. A package never depends on an earlier build. The author sees the same errors, source lines, arguments, environment and exit codes as from `python3 scene.py`.
 
-**In short.** Keep one spare Python process ready with the SDK loaded; each edit uses it up, and the next one starts behind it. That alone removes 0.3 s from every edit. Then cut the SDK's own work: first the repeated work, then its scene objects and compile from Python to C++, in parts. Then let the daemon keep what an edit did not change. Building long videos in sections solves another problem: it makes a 5-minute video cost what one scene costs.
+**In short.** Keep one spare Python process ready with the SDK loaded; each edit uses it up, and the next one starts behind it. That alone removes 0.3 s from every edit. Then make expressions in C++; compile only what the asked frame needs, with the whole compile following behind it; resume the script from a sleeping copy taken just before the edit; and make objects cheaper, for the edits that still rerun everything.
 
 ## Where the time goes
 
-Save to first picture (one 1080p frame), colour edit, in ms, **on the L4 host** with a warm daemon. An author works on a Mac, whose Python is probably much faster; those figures are pending (measured later today). The first three columns are measured. The third adds up parts measured separately, and leaves out the command itself: about 5 ms if it is a small compiled one (estimate), about 20 through `python3`. The last two are **my estimates**. Bold is under 0.1 s.
+Save to first picture (one 1080p frame) from outside, colour edit, in ms, medians of 7 (`perf/c11/edit_preview.py`, 2026-12-22, with #653–#655 and #666). The L4 host was quiet; the Mac mini had a load of 8 to 20 from other work.
 
-| Scene | Main this morning | With the three PRs | + spare process, expression nodes in C | + scene objects and compile in C++ (est.) | + daemon keeps what is unchanged (est.) |
-|---|---:|---:|---:|---:|---:|
-| expr_surface | 479 | 411 | **72** | **60** | **60** |
-| vertex_form | 691 | 563 | 170 | **95** | **85** |
-| live_tangent | 672 | 574 | 199 | 100 | **95** |
-| illustration | 899 | 643 | 298 | 210 | 120 |
-| formula (one lesson scene) | 1366 | 1161 | 750 | 360 | 260 |
-| recap (one lesson scene, 48 s) | 1691 | 1364 | 809 | 400 | 275 |
-| 10,000 shapes | 2476 | 1334 | 969 | 710 | 310 |
+| Scene | L4: `python3 scene.py --at` | L4: `palladion preview` | Mac: `python3 scene.py --at` | Mac: `palladion preview` |
+|---|---:|---:|---:|---:|
+| expr_surface | 417 | **91** | 269 | **89** |
+| vertex_form | 551 | 216 | 332 | 157 |
+| live_tangent | 563 | 226 | 379 | 174 |
+| illustration | 653 | 324 | 390 | 212 |
+| formula (one lesson scene) | 1107 | 776 | 540 | 387 |
+| recap (one lesson scene, 48 s) | 1247 | 885 | 703 | 487 |
+| 10,000 shapes | 1299 | 960 | 715 | 583 |
 
-The third column splits into Python / native build / opening and drawing: recap 616 / 83 / 109, formula 589 / 99 / 62, 10,000 shapes 393 / 230 / 346, live_tangent 155 / 11 / 33. The columns with the PRs also include #648, which makes building and opening cheaper on long scenes. Clocks were held for them; that is worth at most about 10 ms on one frame, and 35–50 on the 10,000 shapes.
+The contact sheet is complete 0.1 to 0.6 s after the picture. The parts of `palladion preview` on the L4:
 
-**The goal needs a machine beside it.** The same Python takes about 2.6 times longer on the L4 host than on palladion-cpu (recap 616 against 239 ms). I propose: 0.1 s for a short scene on every machine, and for a one-minute lesson scene on the Mac an author works on.
+| ms | script | compile | package build | frame |
+|---|---:|---:|---:|---:|
+| expr_surface | 33 | 18 | 3 | 30 |
+| vertex_form | 120 | 38 | 16 | 34 |
+| live_tangent | 130 | 45 | 12 | 32 |
+| illustration | 108 | 39 | 59 | 109 |
+| formula | 334 | 277 | 98 | 55 |
+| recap | 135 | 566 | 83 | 92 |
+| 10,000 shapes | 204 | 201 | 228 | 316 |
 
-**Contact sheet.** After the third column it is complete at 0.18 s (expr_surface) to 0.99 s (recap), 1.6 s for the 10,000 shapes. It opens the same package a second time; one job for both saves about 80 ms on recap.
+With the SDK loaded, the script's own time is nearly all the SDK making objects: about 270 of formula's 312 ms (sampled), the scene's own code about 35. Formula spends 308 of them before its first play. On recap, a third to a half of the compile looks at the whole scene and the rest writes each animation's clips.
 
 ## The steps
 
@@ -36,30 +44,35 @@ The third column splits into Python / native build / opening and drawing: recap 
 - *Saves* about 310 ms on every scene.
 - *Parts:* `python/palladion/runner/spare.py` is the waiting Python. Its parent is a small native process, the keeper (`cpp/daemon/cli/src/preview.h`, 5 MB), which starts it, hands it the script, and gives the command the run's exit status. It is outside `palladiond`, so a daemon that dies takes no script with it, and it leaves with the daemon. `palladiond` itself did not change.
 - *When the run is a fresh one instead:* there is no spare yet, or it is in use; a file it loaded has changed; the caller's Python, limits or start-up environment are not the spare's. A script whose import path leads to another copy of a loaded module, or to another checkout's SDK, gets that one, from disk.
-- *Shown on Linux:* all 18 supported examples and about 30 small scripts give the same package, exit status, stdout and stderr as `python3 scene.py`; the scripts fail in eight ways, forget an import, read their standard input, or die by a signal (`test_preview.py`). The spare is as fast as forking a ready process, which I tried first.
+- *Shown on Linux and macOS:* all 18 supported examples and about 30 small scripts give the same package, exit status, stdout and stderr as `python3 scene.py`; the scripts fail in eight ways, forget an import, read their standard input, or die by a signal (`test_preview.py`). The spare is as fast as forking a ready process, which I tried first.
 - *Costs:* the next spare takes about 0.2 s to be ready (palladion-cpu), so a second edit within that time, or a second build at once, pays part or all of the old start.
 - `report.json` says which process built the scene, and how long the script itself took.
-- *Still to come:* the Mac; expression nodes in C, which go with it (187 ms on recap, 55 on formula, nothing on 10,000 shapes, same bytes on all 30 edits tried).
 
-**2. Less work in the SDK, then its scene objects and compile in C++.** What is left in Python is spread thin: on recap no function takes over 4%, but about 75% is the SDK's own objects, expressions and compile.
-- *First, repeated work.* One build of recap made 3.9 million calls for 321 objects and 1,876 animation clips. Five small changes, with the same bytes, removed a third of the calls: recap 237 → 204 ms on palladion-cpu, formula 220 → 208 (#666). There is more of this kind.
-- *Compiling the present Python is not enough:* 39 of its modules through Cython gave the same bytes and only 9–15%. The cost is in how the data is held.
-- *Then C++.* It took about a sixth of the time for writing and a quarter for expression nodes. The author's functions stay Python.
-- *Why before remembering results per object:* it has no memory, so nothing can be out of date. It helps every kind of edit, first runs and long videos. Remembering skips only per-object work. On recap over half the compile looks at the whole scene, and a script that makes 10,000 objects still has to make them. A text edit changes 40–50% of recap's and formula's bytes. My estimate for remembering alone, in place of this step: about 580 on recap, 490 on formula, no gain on the 10,000 shapes.
-- *Smallest test:* the node and property classes and two compile passes in C++, private, on recap. Stop if Python time does not fall by 30%, or any byte differs.
-- *Agreed with C3:* the storage can move after the 42nd landing, behind a small read interface that C3's code switches to.
+**2. Expression nodes in C++.** The class, its arithmetic and its intern table, with the same code in Python where there is no build. A build makes hundreds of thousands of them.
+- *Measured on the L4, a private branch:* recap 885 → 639 ms, formula 776 → 690, vertex_form 216 → 172, live_tangent 226 → 197; the others stay as they are. Same graphs, same packages.
+- *Smaller repeated work goes with it* (#666 took a third of recap's Python calls). Compiling the present Python through Cython was tried: 9–15%, because the cost is in how the data is held.
 
-**3. The daemon keeps what is unchanged.** It builds and opens each package from nothing. A colour, position or timing edit leaves 97–100% of the bytes as they were. The result must equal a fresh build's, byte for byte.
-- *Smallest test:* count, per edit, the compiled tables whose inputs are unchanged. Stop below 80% on recap.
+**3. Compile only what the asked frame needs.** `--at` wants one frame. A play that ended before it matters only through the state it leaves, and a play that starts after it not at all.
+- *The least it could cost, on the L4 with step 2's nodes* (every play dropped but one, what earlier plays had shown added as standing objects, so the pictures are wrong and the costs are not): recap's compile 313 → 10 ms at the median and 44 at most, package 82 → 4, frame 91 → 26; formula's compile 201 → 16 and 32, package 97 → 5, frame 57 → 30. Finding the state is not in these.
+- *The state comes from the list of changes the compiler itself lowers* (`timeline/settled.py` answers a plain read after a play from it), not from rules of its own.
+- *The whole compile always follows.* Where its frame differs, it replaces the quick one without the author doing anything, and the scene, the time and the property are recorded as our fault. A quick picture never reaches the contact sheet, a video or the frame cache.
+- *A scene that uses what this does not cover* (first of all: updaters, and animations that outlive their play) goes to the whole compile. How often the examples and the library scenes do, and why, is counted beside the milliseconds: a quick path that lessons rarely take buys nothing.
+- *Smallest test:* recap and formula at many times, the quick frame equal to the full one.
 
-**4. Remembering unchanged objects,** on top of step 2, if recap and formula are still too slow. In C++ the comparison is cheap. *Smallest test:* stop if finding what is unchanged costs a third of what it saves, or any package differs.
+**4. Resume the script from just before the edit.** The run executes the scene's body statement by statement and calls `fork()` at a few points; the copies sleep. An edit wakes the last one before the first changed statement. What that statement and everything after it make is made anew; what stands above it is already there.
+- *Not yet approved:* it keeps several processes that hold part of a scene. The binding rule above still holds in the sense that matters, since a copy only ever continues the text it has already run, but the owner decides.
+- *Costs, measured:* `fork()` 1.0 ms on the L4 and 1.2 on the mini, waking under 0.1. What eight copies hold after a whole script is not measured yet.
+- *Script time left by where the edit falls (L4):* formula 331 in all, 232 from the first quarter of the body, 27 from the middle, 14 from the last quarter; recap 114, 45, 37, 28.
+- *With step 3, my sum of the medians:* about 75 to 95 ms on both scenes for an edit from the middle on. An edit to a constant or a helper at the top still reruns the script: about 390 on formula, 165 on recap.
+- *What could rule it out:* numpy or the SDK misbehaving in a copy on macOS; a script that reads files, the clock or random numbers; a changed line count above code that has already run (its source positions would be old).
 
-**5. Sections,** for videos over about a minute. A 5-minute video takes 9.7 s per edit and a 10-second one 0.2 s with a ready process, before any of the PRs. Opening its package takes 247 ms after #648. Sections do not help recap or formula, whose objects stay on screen throughout. They need the script and compile skipped as well, and authors must state what carries over between sections. The owner deferred this on 2026-12-06; palladion-architecture-design is preparing that proposal.
+**5. Cheaper objects,** for the edits step 4 does not help: node properties, points and placement, with C3. Perhaps in C++; the private test is the node and property classes, stopped if Python time does not fall by 30% or any byte differs.
 
-**6. Building at the save,** before the command arrives. In the little data we have, 72 of 85 agent runs edited and ran in one command, so it would help few of them; it helps a person with an editor open. **Not now**; steps 1–3 do not change if we add it. It would show a picture only if the script, its imports and its assets still match what was built, cancel a build when a newer save arrives, and let a running export go first (palladion-e4 has agreed the interface).
+**6. Building at the save,** before the command arrives. In the little data we have, 72 of 85 agent runs edited and ran in one command, so it would help few of them; it helps a person with an editor open. **Not now**; the other steps do not change if we add it. It would show a picture only if the script, its imports and its assets still match what was built, cancel a build when a newer save arrives, and let a running export go first (palladion-e4 has agreed the interface).
 
-## Tried and dropped
+## Measured and dropped
 
-- **Building only what the first picture shows.** At a middling frame recap still needs 65% of its expressions, at a late one nearly all. The 10,000 shapes and illustration need everything at any frame.
-- **Resuming the script from the changed line.** It can save only the script's own body, never the compile behind it, and nothing when the edit is near the top.
+- **A compile that remembers each animation's result.** At the most it skips 407 of recap's 621 ms, 190 for a text edit, about 120 of formula's 292, and none of the script; finding what is unchanged costs extra. Step 3 skips more, and has no memory that could be out of date.
+- **Building in sections,** one per cue or play. It skips most of the compile and none of the setup every section shares (308 of formula's 312 ms), and the author has to write the scene that way. It waits until a long scene needs it.
+- **The daemon keeping what is unchanged,** as a step of its own: with step 3 the package is small.
 - **A smaller first picture** (960x540). It saves 15–30 ms (70 on the 10,000 shapes). Keep it as the existing `--size`, not the default.
