@@ -727,8 +727,8 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
       return s;
     }
     // A generation nobody has produced is its producer's to size. One made at another layout (an earlier walk of its
-    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. Sizes only
-    // grow, so this ends.
+    // own, before a larger size was learned, or a reader's) is left for a new one, and the caller asks again. A position's
+    // sizes only grow, but for the spare on them, which it gives up once: so this ends.
     s.reopened = s.gen;
     s.gen = openAnew(*attempt(att), key, ClaimState::Abandoned, claims_.at(key).state);
     tally_.add(&CoreCounters::generationsResized);

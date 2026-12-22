@@ -1,0 +1,315 @@
+// What keeps a film's frames from being drawn twice, and what it costs: the same frames through the loop with learned sizes
+// asked for as they are, with the engine's own margin on them (EngineOptions::capacityMargin), and with the margin and
+// views that count every link asked for (view3d::CountLinks::Requested: a first try that overflows several pools reports
+// them all). Each run's engine has learned nothing.
+//   pld-source-spare PACKAGE|w3d FIRST COUNT WIDTH HEIGHT STEPS check|time [LAPS]
+// `check` hashes every frame and compares bytes, and the frame keys of the first two (the third is another
+// implementation, so another preset); PALLADION_GPU_EXECUTOR=lavapipe runs it on the CPU. `time` takes the three in
+// turn, in every order, for LAPS laps (6), with no validation and nothing read back but by the sink. `w3d` is the synthetic
+// 3D shot (perf/tools/w3d) with its camera, movers and overlay moving. One line a run; the last ones are medians.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <numeric>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "fixed_store.h"
+#include "folds.h"
+#include "palladion/eval/scene.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/key.h"
+#include "palladion/ir/container.h"
+#include "palladion/media/loop_sinks.h"
+#include "palladion/perf/w3d.h"
+#include "palladion/render/loop/outputs.h"
+#include "palladion/render/loop/tally_view.h"
+#include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/render/overlay2d/node.h"
+#include "palladion/render/source/package.h"
+#include "palladion/render/view3d/view.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/math_identity.h"
+
+namespace {
+using namespace palladion;
+using namespace palladion::render;
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+using U = std::uint32_t;
+using Bytes = std::uint64_t;
+
+void require(bool ok, const std::string& message) {
+  if (!ok) throw std::runtime_error(message);
+}
+
+const graph::TodayRoots kRoots{{graph::OutputKind::Rgba8}, false, false};
+
+// PackageSource's preparation, of snapshots that have no package.
+class Shot final : public loop::JobSource {
+ public:
+  Shot(std::shared_ptr<const perf::w3d::Workload> scene, U first, const loop::EngineJob& job,
+       std::shared_ptr<loop::ResidentStore> store)
+      : scene_(std::move(scene)), first_(first), registry_(job.registry), preset_(job.preset), store_(std::move(store)) {}
+
+  std::shared_ptr<const loop::Described> describe(U, U pos) override {
+    ir::Diagnostics diagnostics;
+    const auto description = scene::describe_snapshot(scene_->snapshot(first_ + pos), diagnostics);
+    require(description != nullptr, "the shot has no frame " + std::to_string(first_ + pos));
+    auto built = graph::build_today(*description, *registry_, kRoots);
+    require(built.graph.has_value(), "graph construction failed");
+    auto shaped = plans_.get(*built.graph, *preset_, *registry_);
+    require(shaped.plan != nullptr, shaped.error);
+    const auto& settings = *preset_->table.settings;
+    regions::ResourceFn resources = [scene = scene_](const ir::Hash& id) -> std::span<const std::uint8_t> {
+      const auto at = scene->resources().find(id);
+      return at == scene->resources().end() ? std::span<const std::uint8_t>{} : at->second;
+    };
+    regions::Producers data;
+    data.overlay = overlay2d::FrameData::make(*description);
+    data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+    auto out = std::make_shared<loop::Described>();
+    const auto bounds = view3d::footprint(data.view);
+    out->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
+                                                                std::move(data), bounds, true);
+    out->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
+    out->canonical = std::move(shaped.canonical);
+    out->plan = std::move(shaped.plan);
+    const auto key = graph::frame_key(*out->graph);
+    for (U i = 0; i < 8; ++i) out->frameKey |= std::uint64_t(key.bytes[i]) << (8 * i);
+    return out;
+  }
+
+ private:
+  const std::shared_ptr<const perf::w3d::Workload> scene_;
+  const U first_;
+  const std::shared_ptr<const graph::RegistrySnapshot> registry_;
+  const std::shared_ptr<const graph::ResolvedPreset> preset_;
+  const std::shared_ptr<loop::ResidentStore> store_;
+  graph::PlanMemo plans_;
+};
+
+loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Hash& build, view3d::CountLinks counts) {
+  loop::EngineJob job;
+  graph::Registry registry;
+  graph::register_today_kinds(registry);
+  graph::register_engine_forms(registry);
+  graph::register_graph_tuning(registry);
+  view3d::register_view3d(registry, view3d::ViewStorage::Recyclable, counts);
+  source::test::register_folds(registry, d.deviceClass(), regions::ViewReads::ActiveTiles);
+  overlay2d::register_overlay2d(registry);
+  loop::register_output_kinds(registry);
+  job.registry = registry.freeze();
+  auto preset = graph::builtin_preset("preview", *job.registry).value();
+  preset.settings->output_width = width;
+  preset.settings->output_height = height;
+  preset.settings->shutter_steps = steps;
+  std::string why;
+  auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
+  require(resolved.has_value(), why);
+  job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  job.pipelines = graph::Pipelines::warm(*job.registry, d, nullptr, &why);
+  require(job.pipelines != nullptr, why);
+  job.renderEpoch = graph::render_epoch({build, job.registry->content_hash(), build,
+                                         graph::device_fingerprint_hash(d.facts()), scene::math_library_identity()});
+  return job;
+}
+
+struct Frame {
+  ir::Hash bytes;
+  std::uint64_t key = 0;
+};
+// The raw sink, and the key each frame came with.
+class Keyed final : public loop::Sink {
+ public:
+  Keyed(std::shared_ptr<loop::Sink> raw, std::vector<Frame>& out) : raw_(std::move(raw)), out_(out) {}
+  U ring() const override { return raw_->ring(); }
+  bool readsBytes() const override { return raw_->readsBytes(); }
+  loop::BytesLayout bytesLayout() const override { return raw_->bytesLayout(); }
+  std::shared_ptr<gpu::Surface> surface(U index) override { return raw_->surface(index); }
+  void onRelease(std::function<void(U)> wake) override { raw_->onRelease(std::move(wake)); }
+  void commit(const loop::Output& o) override {
+    raw_->commit(o);
+    if (o.position < out_.size()) out_[o.position].key = o.frameKey;
+  }
+  bool drain() override { return raw_->drain(); }
+  U finish() override { return raw_->finish(); }
+  std::string failure() const override { return raw_->failure(); }
+
+ private:
+  std::shared_ptr<loop::Sink> raw_;
+  std::vector<Frame>& out_;
+};
+
+struct Arm {
+  const char* name;
+  loop::EngineJob base;
+  U margin;
+};
+struct Run {
+  std::size_t arm = 0;
+  std::vector<Frame> frames;
+  std::set<U> again;             // positions drawn more than once
+  std::set<std::string> folds;   // the composite's members that ran
+  Bytes frame = 0, most = 0;     // a frame's reservation as first made: the mean, the largest
+  Bytes held = 0;                // the frame budget's most use, seen at a submission
+  double fps = 0;
+};
+
+class Film {
+ public:
+  gpu::Device& device;
+  std::vector<Arm> arms;
+  std::shared_ptr<source::SceneWorkers> package;  // or
+  std::shared_ptr<const perf::w3d::Workload> shot;
+  U first = 0, count = 0, width = 0, height = 0;
+
+  std::shared_ptr<loop::JobSource> source(const loop::EngineJob& base, const std::shared_ptr<loop::ResidentStore>& store) const {
+    if (shot) return std::make_shared<Shot>(shot, first, base, store);
+    std::vector<std::int64_t> asked(count);
+    std::iota(asked.begin(), asked.end(), std::int64_t(first));
+    return std::make_shared<source::PackageSource>(package, std::move(asked), base.registry, base.preset, store, kRoots,
+                                                   source::ViewBounds::Swept, source::Positions::Frames);
+  }
+
+  Run run(std::size_t at, bool hash, const std::shared_ptr<loop::ResidentStore>& store, Bytes residents) const {
+    const Arm& arm = arms.at(at);
+    Run out;
+    out.arm = at;
+    out.frames.resize(count);
+    std::mutex m;
+    Bytes sum = 0;
+    std::map<U, U> made;
+    loop::EngineOptions options;
+    options.core.residentLimit = residents;
+    options.capacityMargin = arm.margin;
+    options.onInstance = [&](loop::JobId, U pos, bool, const graph::Instance& i) {
+      Bytes charge = 0;
+      for (const graph::Unit& u : i.units) charge += device.frameCharge(u.reservation);
+      std::lock_guard l(m);
+      if (++made[pos] > 1) out.again.insert(pos);
+      else sum += charge, out.most = std::max(out.most, charge);
+      for (const graph::Work& w : i.works)
+        if (const auto& id = w.implementation; id.contains("composite")) out.folds.insert(id);
+    };
+    options.onSubmitted = [&](gpu::Serial, const auto&) {
+      const Bytes used = device.frameBudget().used();
+      std::lock_guard l(m);
+      out.held = std::max(out.held, used);
+    };
+    loop::Engine engine(device, options);
+    media::LoopRawSinkOptions raw;
+    raw.format = {width, height, {30, 1}};
+    raw.deliver = [&](U at, std::span<const std::uint8_t> bytes) {
+      if (at >= count) return false;
+      if (hash) out.frames[at].bytes = ir::blake3(bytes);
+      return true;
+    };
+    std::string why;
+    auto sink = media::createLoopRawSink(raw, &why);
+    require(sink != nullptr, why);
+    loop::EngineJob job = arm.base;
+    job.spec.id = 1;
+    job.spec.streams.push_back({count, 0});
+    job.source = source(arm.base, store);
+    job.sinks.push_back(std::make_shared<Keyed>(std::move(sink), out.frames));
+    const auto start = Clock::now();
+    engine.add(std::move(job));
+    const bool ended = engine.wait(1, 3600s);
+    out.fps = count / std::chrono::duration<double>(Clock::now() - start).count();
+    if (!ended || !engine.settle(60s)) {
+      std::cerr << "the job did not end\n";
+      std::_Exit(2);
+    }
+    require(engine.failure(1) == loop::Failure::None, engine.failureText(1));
+    require(!device.errorCount(), "GPU errors");
+    out.frame = sum / count;
+    std::string folds;
+    for (const std::string& id : out.folds) folds += " " + id;
+    std::printf("spare arm=%s frames=%u again=%zu fps=%.3f frame_B=%llu most_B=%llu held_B=%llu folds=%s\n", arm.name, count,
+                out.again.size(), out.fps, (unsigned long long)out.frame, (unsigned long long)out.most,
+                (unsigned long long)out.held, folds.c_str() + !folds.empty());
+    std::fflush(stdout);
+    return out;
+  }
+};
+}  // namespace
+
+int main(int argc, char** argv) try {
+  require(argc == 8 || argc == 9, "usage: pld-source-spare PACKAGE|w3d FIRST COUNT WIDTH HEIGHT STEPS check|time [LAPS]");
+  const auto number = [&](int i) { return U(std::stoul(argv[i])); };
+  const std::string what = argv[1], mode = argv[7];
+  require(mode == "check" || mode == "time", "check or time?");
+  const bool check = mode == "check";
+  const U steps = number(6), laps = argc == 9 ? number(8) : check ? 1 : 6;
+  std::string why;
+  gpu::DeviceOptions options;
+  options.validation = check;
+  const char* executor = std::getenv("PALLADION_GPU_EXECUTOR");
+  const bool cpu = executor && std::string(executor) == "lavapipe";
+  if (cpu) options.adapter = "llvmpipe";
+  auto device = gpu::Device::create(options, &why);
+  require(device != nullptr, why);
+  require(cpu || device->facts().executor == gpu::Executor::Hardware, "expected a GPU");
+  require(device->validationState().on() == check, "validation is not as asked");
+  Film film{*device, {}, {}, {}, number(2), number(3), number(4), number(5)};
+  {
+    const auto build = ir::blake3(ir::read_file(argv[0], why).value());
+    const auto base = [&](view3d::CountLinks counts) { return prepare(*device, film.width, film.height, steps, build, counts); };
+    const loop::EngineJob today = base(view3d::CountLinks::Granted);
+    const U margin = loop::EngineOptions{}.capacityMargin;
+    film.arms = {{"bare", today, 0}, {"spare", today, margin}, {"early", base(view3d::CountLinks::Requested), margin}};
+  }
+  if (what == "w3d") {
+    film.shot = std::make_shared<const perf::w3d::Workload>(perf::w3d::Options{.frames = 417, .steps = steps});
+  } else {
+    ir::Diagnostics diag;
+    auto scene = scene::OpenedScene::open_file(what, diag);
+    for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
+    require(scene != nullptr, "the package does not open");
+    film.package = std::make_shared<source::SceneWorkers>(scene);
+  }
+  std::printf("spare %s first=%u count=%u %ux%u steps=%u adapter=%s\n", what.c_str(), film.first, film.count, film.width,
+              film.height, steps, device->facts().adapter.c_str());
+  auto store = std::make_shared<source::test::FixedStore>(*device);
+  {
+    const auto preload = film.source(film.arms[0].base, store);
+    for (U i = 0; i < film.count; ++i)
+      if (const auto d = preload->describe(0, i); !d->refusal.empty()) throw std::runtime_error(d->refusal);
+  }
+  const Bytes residents = store->seal();
+  std::vector<Run> runs;
+  if (!check) film.run(1, false, store, residents);  // the device's own warm-up, not counted
+  std::vector<std::size_t> order{0, 1, 2};
+  for (U lap = 0; lap < laps; ++lap, std::ranges::next_permutation(order))
+    for (const std::size_t arm : order) runs.push_back(film.run(arm, check, store, residents));
+  U bytes = 0, keys = 0;
+  for (const Run& r : runs)
+    for (U k = 0; k < film.count; ++k) {
+      bytes += r.frames[k].bytes != runs.front().frames[k].bytes;
+      keys += r.arm != 2 && r.frames[k].key != runs.front().frames[k].key;
+    }
+  for (std::size_t arm = 0; arm < film.arms.size(); ++arm) {
+    std::vector<double> fps;
+    std::size_t again = 0;
+    for (const Run& r : runs)
+      if (r.arm == arm) fps.push_back(r.fps), again += r.again.size();
+    std::ranges::sort(fps);
+    const std::size_t n = fps.size();
+    std::printf("spare median arm=%s laps=%zu fps=%.3f again=%.1f of %u\n", film.arms[arm].name, n,
+                (fps[(n - 1) / 2] + fps[n / 2]) / 2, double(again) / double(n), film.count);
+  }
+  if (check) std::printf("spare bytes differ in %u frames\n", bytes);
+  std::printf("spare keys differ in %u frames\n", keys);
+  device->wait(device->mark());
+  return bytes || keys;
+} catch (const std::exception& e) {
+  std::cerr << "spare: " << e.what() << '\n';
+  return 1;
+}
