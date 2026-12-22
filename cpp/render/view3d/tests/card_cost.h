@@ -37,7 +37,7 @@ void open(gpu::Device& d, CardMeter& meter, bool census) {
   register_view3d(source, ViewStorage::Recyclable);
   std::string why;
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
     copy.exec.cpu = [upload = item->exec.cpu, &meter](const CpuContext& c) {
       const U k = c.nodes.front()->params[2].u;

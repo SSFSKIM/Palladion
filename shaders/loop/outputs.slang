@@ -1,7 +1,9 @@
 // The frame loop's output kinds (C12 N4, the frame loop plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md,
 // S16): each reads the display-linear picture and writes one form.
-//   csRgba8    engine.out.rgba8: RGBA8, sRGB-encoded, four bytes a texel (R, G, B, 255), rows 4 * width bytes apart.
-//   csNv12     engine.out.nv12: NV12 of the even extent, luma rows `width` bytes apart, then interleaved CbCr rows, in
+//   csRgba8, csRgba32
+//              engine.out.rgba8: RGBA8, sRGB-encoded, four bytes a texel (R, G, B, 255), rows 4 * width bytes apart.
+//   csNv12, csPack32
+//              engine.out.nv12: NV12 of the even extent, luma rows `width` bytes apart, then interleaved CbCr rows, in
 //              whole words (a zero tail where the bytes are not a multiple of 4).
 //   csPlanes   engine.out.surface: the same NV12 into an encoder surface's two planes (R8 luma, RG8 CbCr at half size).
 // The arithmetic is the present path's, with every rounding pinned so that each byte equals the CPU reference's on every
@@ -59,14 +61,21 @@ struct Rgba8Push {
 };
 [[vk::push_constant]] ConstantBuffer<Rgba8Push> gRgba8;
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csRgba8(uint3 t : SV_DispatchThreadID) {
+void rgbaAt(uint3 t) {
     if (t.x >= gRgba8.width || t.y >= gRgba8.rows) return;
     const uint y = gRgba8.row0 + t.y;
     const uint3 c = finalCode(gRgba8.picture.Load(int3(int(t.x), int(y), 0)).rgb);
     gRgba8.bytes[y * gRgba8.width + t.x] = c.x | (c.y << 8) | (c.z << 16) | (255u << 24);
 }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csRgba8(uint3 t : SV_DispatchThreadID) { rgbaAt(t); }
+
+// Each warp writes 128 contiguous bytes to Readback instead of four short runs.
+[shader("compute")]
+[numthreads(32, 2, 1)]
+void csRgba32(uint3 t : SV_DispatchThreadID) { rgbaAt(t); }
 
 // ---- The conversion (shaders/media/convert.slang's codes) -----------------------------------------------------------
 
@@ -157,6 +166,30 @@ void csNv12(uint3 t : SV_DispatchThreadID) {
         v |= (cc.x | (cc.y << 8)) << (8u * k);
     }
     gNv12.bytes[word] = v;
+}
+
+// For word-aligned rows a 4x2 block owns exactly two luma words and one CbCr word. Code the eight texels
+// once, keeping nv12Chroma's column-first sum. For widths of 2 mod 4, csNv12 still owns the straddling words.
+[shader("compute")]
+[numthreads(32, 2, 1)]
+void csPack32(uint3 t : SV_DispatchThreadID) {
+    const uint w = gNv12.width;
+    if ((w & 3u) != 0u || t.y >= gNv12.pairs || t.x >= w / 4u) return;
+    const uint p = gNv12.pair0 + t.y;
+    uint top = 0, bottom = 0, uv = 0;
+    for (uint i = 0; i < 4; i += 2) {
+        const uint x = t.x * 4u + i, y = p * 2u;
+        const float3 a = nv12Texel(x, y), b = nv12Texel(x, y + 1u);
+        const float3 c = nv12Texel(x + 1u, y), d = nv12Texel(x + 1u, y + 1u);
+        const uint2 cc = chromaCode(gNv12.rows, (a + b) + (c + d));
+        top |= (lumaCode(gNv12.rows, a) | (lumaCode(gNv12.rows, c) << 8)) << (8u * i);
+        bottom |= (lumaCode(gNv12.rows, b) | (lumaCode(gNv12.rows, d) << 8)) << (8u * i);
+        uv |= (cc.x | (cc.y << 8)) << (8u * i);
+    }
+    const uint stride = w / 4u;
+    gNv12.bytes[2u * p * stride + t.x] = top;
+    gNv12.bytes[(2u * p + 1u) * stride + t.x] = bottom;
+    gNv12.bytes[(gNv12.height + p) * stride + t.x] = uv;
 }
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------

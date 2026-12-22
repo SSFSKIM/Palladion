@@ -21,6 +21,10 @@ struct ProducerCounts {
   // Recorded draw commands and their input triangles, including cards.
   // Not submission counts or visible geometry: discarded attempts count too.
   std::uint64_t view_draws = 0, view_triangles = 0;
+  // Raster area per recorded view, once across opaque and build, and the area its first resolve
+  // visits, in whole groups, without the one group a chunk with nothing needed still dispatches.
+  // Attachment clears stay full size even on a restricted view.
+  std::uint64_t view_raster_pixels = 0, view_resolve_pixels = 0, restricted_views = 0;
 
   ProducerCounts& operator+=(const ProducerCounts& x) noexcept {
     strip_builds += x.strip_builds;
@@ -41,6 +45,9 @@ struct ProducerCounts {
     composite_stream_bytes += x.composite_stream_bytes;
     view_draws += x.view_draws;
     view_triangles += x.view_triangles;
+    view_raster_pixels += x.view_raster_pixels;
+    view_resolve_pixels += x.view_resolve_pixels;
+    restricted_views += x.restricted_views;
     return *this;
   }
 };

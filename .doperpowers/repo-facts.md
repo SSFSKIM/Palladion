@@ -343,7 +343,9 @@ requirements and never relaxes a plan.
 - A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
   that machine and nothing else (other projects take their own locks), and records the load average
   beside its rows. Calls do not nest: a script that holds it across a matrix runs the benchmarks
-  directly.
+  directly. A benchmark that submits single GPU passes and waits between them adds `--hold-clocks`
+  on an NVIDIA host: the driver lowers an idle GPU's clocks, and such passes then time up to ten
+  times too slow.
 
 ## Landing
 

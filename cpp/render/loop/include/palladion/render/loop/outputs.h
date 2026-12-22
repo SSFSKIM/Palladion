@@ -45,7 +45,7 @@ const char* output_form(graph::OutputKind k);
 /// The cut axis of each kind's pass: its name (the count its sizes give) and the picture rows one unit covers.
 inline constexpr char kRowsAxis[] = "rows";
 inline constexpr char kPairsAxis[] = "pairs";
-/// The work count each Cost prices: the even extent's texels (the picture's for RGBA8), its worst unit one unit's.
+/// The pixel count: the even extent's texels (the picture's for RGBA8), its worst unit one unit's.
 inline constexpr char kPixelsCount[] = "pixels";
 const char* output_axis(graph::OutputKind k);
 std::uint32_t output_rows_per_unit(graph::OutputKind k);
@@ -95,6 +95,7 @@ struct alignas(16) Planes {
 };
 /// The threads of one group of each kernel (x, y).
 inline constexpr std::uint32_t kRgba8Group[2] = {8, 8};
+inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32 and csPack32
 inline constexpr std::uint32_t kNv12Group[2] = {64, 1};
 inline constexpr std::uint32_t kPlanesGroup[2] = {8, 8};
 }  // namespace abi

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,9 @@ public:
     // Queues bytes for the child's standard input. Blocks while `maxQueued` writes are waiting (back-pressure from a
     // slow child). False once the child has stopped reading (it exited or failed); the bytes are then dropped.
     bool write(std::vector<uint8_t> bytes);
+    // The same, returning once the child's pipe has taken every byte of it (false: the child stopped reading first).
+    // `bytes` is read in place, and not after the return.
+    bool writeThrough(std::span<const uint8_t> bytes);
     // Writes what is queued, closes the pipe and waits for the child. True when every byte was written and it exited
     // with status 0.
     bool close();

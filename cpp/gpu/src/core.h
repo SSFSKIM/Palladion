@@ -8,6 +8,7 @@
 #include "watchdog.h"
 
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <functional>
 #include <optional>
@@ -34,23 +35,30 @@ inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? 
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
 // device. Only the reclaim step frees them (core.cpp).
 namespace framepool {
-// A chunk of at most this size is made at its exact size (256-byte aligned); a larger one is rounded up to one of
-// kSizesPerDoubling sizes per doubling, at most 12.5% over, so that frames whose estimates differ slightly take the
-// same chunks and a steady loop makes none.
-inline constexpr uint64_t kExactUpTo = uint64_t(1) << 20;
+// A chunk's size is one of few, so that frames whose parts differ take the same chunks and a steady loop makes none. Up
+// to this size an admission's chunk is a power of two, from kAlign: a small part follows its frame's content and may
+// change size every frame, over several doublings, and the bytes at stake are few. Above, one of kSizesPerDoubling
+// sizes per doubling, at most 12.5% over.
+inline constexpr uint64_t kSmall = uint64_t(1) << 20;
 inline constexpr uint64_t kSizesPerDoubling = 8;
-// At an idle point the reclaim step trims each pool (a root's idle chunks; idle staging and kept ranges) to this many
-// bytes, the most recently used staying.
+// Once the device has been idle for DeviceOptions::reclaimIdleMs, the reclaim step trims to this many bytes each root's
+// idle chunks, the most recently used staying, and the idle staging and kept ranges together.
 inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
-// The size of the chunk a part of `bytes` takes, saturating at UINT64_MAX.
-inline uint64_t chunkSize(uint64_t bytes) {
+// The size class of a chunk made as a frame places a slot or a stream region, saturating at UINT64_MAX: up to kSmall
+// the bytes themselves, 256-byte aligned, since a growth reserves its bytes and no rounding of them.
+inline uint64_t placedSize(uint64_t bytes) {
     const uint64_t b = alignUpSat(bytes);
-    if (b <= kExactUpTo) return b;
+    if (b <= kSmall) return b;
     uint64_t top = uint64_t(1) << 63;
     while (!(b & top)) top >>= 1;
     const uint64_t step = top / kSizesPerDoubling;
     if (b > UINT64_MAX - (step - 1)) return UINT64_MAX;
     return (b + step - 1) / step * step;
+}
+// The size of the chunk a reservation's part of `bytes` takes, likewise.
+inline uint64_t chunkSize(uint64_t bytes) {
+    const uint64_t b = placedSize(bytes);
+    return b && b <= kSmall ? std::bit_ceil(b) : b;
 }
 }  // namespace framepool
 
@@ -168,6 +176,7 @@ struct ReclaimStats {
 //  - the delivering thread's account: from a submission's end reaching the core (Core::backendFinished) to its
 //    delivery, the delay serial order adds (an earlier submission's hook still running), and the hooks' own time;
 //  - admissions, and those that said "wait".
+inline constexpr size_t kMemKinds = 9;  // MemKind's values, below
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
@@ -191,6 +200,12 @@ struct Instruments {
     uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock, waited for
     uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock (timed arm)
     bool holdsTimed = false;                             // whether holds are being timed now (timeLockHolds)
+    // The device's own memory calls to its backend, by MemKind: allocations made (bytes and textures), and frees the
+    // backend answered as done (once for an allocation: a free a submission holds counts when it is asked again and
+    // answered 0). Of the frees, those made on a thread other than a device's own reclaim thread: an explicit
+    // Device::reclaim, or a device closing. A test's direct call to the backend is not counted.
+    uint64_t backendAllocs[kMemKinds] = {}, backendFrees[kMemKinds] = {};
+    uint64_t backendFreesOffReclaimThread = 0;
 };
 Instruments instruments();
 void resetInstruments();
@@ -218,6 +233,7 @@ struct ResidencyStats {
 enum class MemKind : uint8_t {
     Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface, ResidentIndex
 };
+static_assert(size_t(MemKind::ResidentIndex) + 1 == kMemKinds);
 constexpr bool residentKind(MemKind k) { return k == MemKind::Resident || k == MemKind::ResidentIndex; }
 const char* memKindName(MemKind);
 

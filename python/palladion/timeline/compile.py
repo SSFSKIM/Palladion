@@ -1834,8 +1834,13 @@ class Compiler(PresenceMixin):
         e = item.entry
         if e is None:
             raise UnboundSpeech([item])
+        speech = e["speech"]
+        # A rehearsal's estimated words place its events; they are no measurement for a check to trust.
+        measured = speech["timestamps"]["trust"] == "cue" and speech["timestamps"]["source"] != "estimate"
         return self.core.narration(e["blob"].removeprefix("sha256:"), size=e["size"],
-                                   duration_flicks=e["media"]["duration_flicks"], key=item.key,
+                                   duration_flicks=e["media"]["duration_flicks"], key=item.key, text=item.text,
+                                   words=[(w["c0"], w["c1"], w["t0"], w["t1"]) for w in speech["words"]],
+                                   cue_grade=measured,
                                    label=item.key or item.asset_id, site=item.site)
 
     def _bind_group(self, g: AnimationGroup, beat: T.Interval) -> None:
@@ -4425,8 +4430,15 @@ def _followed(node: Node) -> list[str]:
     freeze holds by an identity warp (`_held_point`), so a frozen object is held whole."""
     from palladion.core.nodes import Prop
 
+    from .composition import _reads_live
+
+    live = {k for k, es in node.authored_exprs() if _reads_live(es)}
+    if isinstance(getattr(type(node), "geometry", None), Prop) and _follows(node, "geometry"):
+        live.add("geometry")
+    if len(live) < 2:
+        return list(live)
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
-    return [k for k in dict.fromkeys(names) if _follows(node, k)]
+    return [k for k in dict.fromkeys(names) if k in live]
 
 
 def _function_reads(node: Node) -> list[str]:

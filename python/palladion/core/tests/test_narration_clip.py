@@ -36,6 +36,16 @@ def test_a_narration_is_a_clip_on_a_rounded_leaf():
     assert (iv.Min(), iv.Preferred(), iv.Max(), iv.Group()) == (75 * F30, 75 * F30, 75 * F30, fb.IntervalGroup.Leaf)
 
 
+def test_a_narrations_words_travel_with_it():
+    s = Scene(fps=30)
+    words = ((0, 1, 5, 100), (2, 6, 100, 75 * F30))
+    leaf = s.narration(AUDIO, size=1, duration_flicks=75 * F30, text="r é²..", words=words, cue_grade=True)
+    s.timeline = s.seq(leaf)
+    clip = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir).Composition().Narrations(0)
+    assert clip.Text().decode() == "r é².." and clip.CueGrade()
+    assert tuple((w.C0(), w.C1(), w.T0(), w.T1()) for w in map(clip.Words, range(clip.WordsLength()))) == words
+
+
 def test_word_offsets_round_to_the_nearest_frame_ties_later():
     s = Scene(fps=30)
     assert isinstance(s.frame_offset(0), T.Flicks)

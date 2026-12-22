@@ -22,6 +22,7 @@ import functools
 import re
 import sys
 import tomllib
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -117,6 +118,17 @@ def __getattr__(name: str):
     if name == "REGISTRY":
         return registry()
     raise AttributeError(name)
+
+
+# What `warn_at` gave: (warning, file, line). A script declares its scene before `run` watches for
+# warnings, and `--strict` fails on those too; `run` takes them from here (runner `_builder_diagnostics`).
+given: list[tuple[Warning, str, int]] = []
+
+
+def warn_at(warning: Warning, file: str, line: int) -> None:
+    """Gives a warning that carries a registered `code` at the author's line, kept for the run."""
+    given.append((warning, file, line))
+    warnings.warn_explicit(warning, type(warning), file, line)
 
 
 class DiagnosticError(Exception):

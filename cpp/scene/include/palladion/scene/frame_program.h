@@ -7,18 +7,20 @@
 // realizations (D7, D8): the records of every node none of whose steps can ever vary, the whole
 // overlay when nothing of it can, and the drawn geometry of a node whose geometry never varies,
 // each realized at its first use by whichever worker gets there first, published once, read
-// without a lock, and emptied by a control. A worker holds one EvaluatedScene per shutter step it
-// has needed, copied from the resident scene at first need, and for each the records of every
-// varying node from that scene's previous instant (D17); a frame runs again only the steps that
-// can vary between that scene's previous instant and the new one (D5.4) and writes again only the
-// records of the nodes whose steps ran. Generators (a geometry step's output, the narrowing to
+// without a lock, and emptied by a control. A worker holds one scene, owning only the nodes that
+// can vary over the read-only resident scene (D6), and walks it through a frame's shutter steps,
+// with the records of every varying node kept from the step before (D17); a step runs again only
+// the evaluation steps that can vary since the scene's previous instant (D5.4), and a node that
+// held takes the step before's record (adoption), so only the records of the nodes whose steps
+// ran are written again. Generators (a geometry step's output, the narrowing to
 // float32 with the cut to the view, a lattice's lines) go through the worker's own memos (D7).
 //
 // Properties other children read (the plan's "Interfaces other children read"): an opened scene
 // is immutable once open returns, but for its once-realized slots, and is safe to share between
-// any number of workers on any threads; a worker is used by one thread; describe(frame, steps)
-// is a pure function of the opened scene and its two arguments, the same bytes whatever any
-// worker did before; a description is immutable and pins what it references (the opened scene,
+// any number of workers on any threads. A worker is used by one thread at a time; it may move
+// between threads between calls. describe(frame, steps) is a pure function of the opened scene
+// and its two arguments, the same bytes whatever any worker did before. A description is
+// immutable and pins what it references (the opened scene,
 // the resident realizations it reads, its record blocks and generated outputs); the opened scene
 // answers whether nothing can vary between two frames; EvaluatedScene(t) stays a query on the
 // opened scene's evaluator; every cache has a bound, a control that empties it and counters.
