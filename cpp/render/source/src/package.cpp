@@ -88,8 +88,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }
+    // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
-                                                                   std::move(data));
+                                                                   std::move(data), regions::Footprint{}, true);
   } catch (const std::exception& e) {
     // acquire_mesh names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
