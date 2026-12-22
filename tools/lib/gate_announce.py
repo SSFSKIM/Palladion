@@ -1,8 +1,8 @@
 """The gate's announcement on a shared machine (C1 FD2). Palladion's jobs come before
 every other job on the mini (the owner's ruling of 2026-12-08), so while a run uses
 that machine the gate keeps one line in a drop-in file that the machine's other CI
-reads and yields to. The gate never reads that directory and writes nothing else in
-it. The file's owner fixes the line's format:
+reads and yields to. The gate writes nothing else in that directory; its queue reads the
+other files there (machine_queue.py). The file's owner fixes the line's format:
 
   YYYY-MM-DDTHH:MMZ YYYY-MM-DDTHH:MMZ <reason>
 
