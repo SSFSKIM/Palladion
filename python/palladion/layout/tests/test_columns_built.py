@@ -322,6 +322,7 @@ def test_the_plot_moves_with_its_labels_whatever_else_moves(film, within):
                t.animate(run_time=1).set_value(1.))
     scene.play(dots[1].animate(run_time=1).shift(1.2 * P.UP))
     scene.play(P.VGroup(*dots, column).animate(run_time=.5).move_to((0, 0, 0)))
+    scene.play(P.VGroup(*dots, column).animate(run_time=0).shift((.5, -1, 0)))
     scene.wait(.2)
     f = film(scene)
     before = None

@@ -165,7 +165,7 @@ class Digits(FakeStructures):
     def _get(self, request):
         got, src = super()._get(request), request.source
         def ink(it):
-            c, (x0, y0, x1, y1) = src[it.source[0]:it.source[1]], it.ink
+            c, (x0, y0, _, y1) = src[it.source[0]:it.source[1]], it.ink
             return (x0, y0, x0 + .2 + .03 * int(c), y1 + .01 * int(c)) if c.isdigit() else it.ink
         return dataclasses.replace(got, items=tuple(dataclasses.replace(it, ink=ink(it)) for it in got.items))
 
