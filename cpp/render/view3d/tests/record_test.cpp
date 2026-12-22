@@ -648,7 +648,11 @@ TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame
     cam.ortho_height = 4;
     cam.near = 1;
     cam.far = 9;
-    if (orbit) view.steps.assign(3, view.steps[0]), view.steps[2].view_from_world[12] = .01f;
+    if (orbit) {
+      const auto held = cam;  // assign must not be given an element of the vector it fills
+      view.steps.assign(3, held);
+      view.steps[2].view_from_world[12] = .01f;
+    }
     scene::DescriptionBuilder b;
     b.view(view);
     scene::Draw3 draw;
