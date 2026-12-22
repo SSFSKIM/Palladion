@@ -85,6 +85,13 @@ class VideoTest(unittest.TestCase):
         self.assertAlmostEqual(result["loop_cpu_by_quarter"]["scheduler"][1], .1)
         self.assertAlmostEqual(result["loop_cpu_by_quarter"]["scheduler"][3], .5)
 
+    def test_gpu_time_by_node_and_kind(self):
+        row = dict(node_ns={"published product": [300_000] * 10 + [0] * 90, "output": [1_600_000] * 100})
+        result = video.nodes(row, KINDS)
+        self.assertAlmostEqual(result["published product"]["every frame"], .03)
+        self.assertEqual((result["published product"]["new"], result["published product"]["held"]), (.3, 0))
+        self.assertEqual(result["output"]["repeat"], 1.6)
+
     def test_a_timed_run_matches_its_own_validated_row(self):
         ref = verified("reuse")
         video.match(ref, timed("reuse"))

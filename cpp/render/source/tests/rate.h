@@ -3,6 +3,8 @@
 // A whole video does not fit in memory: with `ring`, keep only that many
 // frames. A verify run then digests every frame as it arrives. A timed one
 // samples a few KiB of each, and digests what is left once the clock stops.
+// With PLD_CONSUME=in-place in the environment, a timed run copies only the
+// frames it will keep and reads the samples of the others where they lie.
 // The copy is both renderers' and neither one's work: a timed run reports its
 // thread's CPU time on its own.
 #pragma once
@@ -10,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +20,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <time.h>
 #ifdef __linux__
@@ -47,6 +51,8 @@ class Capture {
   Capture(std::uint32_t count, std::uint32_t width, std::uint32_t height, bool measure, std::uint32_t ring = 0)
       : width_(width), height_(height), measure_(measure), ring_(ring && ring < count),
         kept_(ring_ ? ring : count), times_(count) {
+    const char* consume = std::getenv("PLD_CONSUME");
+    in_place_ = consume && std::string_view(consume) == "in-place" && ring_ && measure_;
     if (!count || !width || !height || std::uint64_t(width) * height > bytes_.max_size() / 4 / kept_)
       throw std::invalid_argument("bad capture size");
     stride_ = std::size_t(width) * height * 4;
@@ -62,8 +68,13 @@ class Capture {
   bool deliver(std::uint64_t pos, std::span<const std::uint8_t> bytes) noexcept {
     if (pos != next_ || pos >= times_.size() || bytes.size() != stride_) return false;
     const auto began = measure_ ? thread_cpu() : 0;
-    auto* frame = bytes_.data() + pos % kept_ * stride_;
-    std::memcpy(frame, bytes.data(), stride_);
+    const std::uint8_t* frame = bytes.data();
+    if (!in_place_ || pos + kept_ >= times_.size()) {
+      auto* mine = bytes_.data() + pos % kept_ * stride_;
+      std::memcpy(mine, frame, stride_);
+      frame = mine;
+      ++copied_;
+    }
     if (ring_) {
       sample(frame, pos);
       if (!measure_) {
@@ -106,7 +117,7 @@ class Capture {
       << ",\"slots\":" << slots << ",\"workers\":" << workers << ",\"width\":" << width_
       << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << digest()
       << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"copy_cpu_ns\":" << copy_
-      << ",\"copy_thread\":" << copier_
+      << ",\"copy_thread\":" << copier_ << ",\"copied_frames\":" << copied_
       << ",\"began_ns\":" << std::chrono::nanoseconds(start_.time_since_epoch()).count()  // the clock of perf -k mono
       << ",\"gpu_ns\":" << gpuNs
       << ",\"retries\":" << retries;
@@ -144,7 +155,7 @@ class Capture {
   }
 
   std::uint32_t width_, height_;
-  bool measure_, ring_;
+  bool measure_, ring_, in_place_ = false;
   std::uint32_t kept_;
   std::uint64_t sampled_ = 0xcbf29ce484222325ull;
   std::vector<std::uint8_t> frames_;  // each frame's digest, in order (ring, verify)
@@ -153,6 +164,7 @@ class Capture {
   std::vector<std::uint8_t> bytes_;
   Clock::time_point start_{};
   std::uint64_t wall_ = 0, cpu_ = 0, copy_ = 0;
+  std::uint32_t copied_ = 0;
   int copier_ = 0;  // Linux: the delivering thread, as resources.h lists it
 };
 
