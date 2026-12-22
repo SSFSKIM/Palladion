@@ -510,6 +510,24 @@ def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the
     tb.join(WAIT)
     assert a_result and a_result[0].payload == b""
     assert b_result and all(m.ok for m in b_result[0])
+
+
+def test_a_reply_does_not_wait_for_what_its_job_does_after_it_and_the_next_job_does(rt):
+    a, b = rt.client(), rt.client()
+    release = rt.dir / "release"
+    a.call("test.hold_after", str(release).encode(), deadline=WAIT)  # returns while the worker is held
+    wait_for(lambda: (rt.dir / "release.started").exists(), "what the job left for later to start")
+    queued, started = [], []
+    b.progress = lambda what, ahead: (queued if what == "queued" else started).append(ahead)
+    t, out = in_thread(b.call, "test.echo", b"next", deadline=WAIT)
+    wait_for(lambda: queued, "the next job to be queued")
+    time.sleep(0.2)
+    assert queued == [1] and not started and not out
+    release.touch()
+    t.join(WAIT)
+    assert out[0].payload == b"next"
+    # What it throws is only the log's.
+    assert "job test.hold_after, after its reply: test.hold_after was released" in rt.log.read_text()
     assert started_at[0] - queued_at[0] > b_deadline  # queue time beyond the deadline did not count
     assert a.pid == b.pid == daemon and alive(daemon)
     assert len(a.started) == 1 and not b.started

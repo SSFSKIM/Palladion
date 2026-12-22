@@ -358,15 +358,15 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
     while (!stores.empty() && (stores.front().cpu || delegate.read_completed(*stores.front().read))) retire_store();
   };
 
-  const std::function<const frame::CpuFrame&()> fetch = [&]() -> const frame::CpuFrame& {
+  const std::function<const std::shared_ptr<frame::CpuFrame>&()> fetch = [&]() -> const std::shared_ptr<frame::CpuFrame>& {
     if (!last.have_cpu) {
       last.cpu = std::make_shared<frame::CpuFrame>(delegate.read(*last.output));
       last.have_cpu = true;
       stats.readback_bytes += last.cpu->rgba8.size();
     }
-    return *last.cpu;
+    return last.cpu;
   };
-  const std::function<const frame::CpuFrame&()> no_pixels = []() -> const frame::CpuFrame& {
+  const std::function<const std::shared_ptr<frame::CpuFrame>&()> no_pixels = []() -> const std::shared_ptr<frame::CpuFrame>& {
     throw std::logic_error("a repeated frame has no pixels of its own: they are its first frame's");
   };
 

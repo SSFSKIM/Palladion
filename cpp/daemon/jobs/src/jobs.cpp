@@ -1004,7 +1004,8 @@ JobReply frame_job(const JobRequest& q) {
   std::string source;
   bool tier1 = false;
   const std::int64_t frames[] = {r.frame()};
-  path->draw(frames, {.cache = r.cache()}, [&](const Picture& f) {
+  std::function<void()> later;
+  path->draw(frames, {.cache = r.cache(), .later = &later}, [&](const Picture& f) {
     const Pixels px = f.pixels();
     laps("picture");
     png = encode_png(px.rgba8, px.width, px.height, 4, &path->threads());
@@ -1040,7 +1041,9 @@ JobReply frame_job(const JobRequest& q) {
   b.add_height(maker.height);
   b.add_typeset_calls(typeset_calls() - calls);
   b.add_backend_errors(path->errors());
-  return reply_of(fbb, b.Finish());
+  JobReply reply = reply_of(fbb, b.Finish());
+  reply.after = std::move(later);
+  return reply;
 }
 
 // ------------------------------------------------------------------ keys
