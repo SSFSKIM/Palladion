@@ -35,7 +35,9 @@
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
 // whose row gives its index; no command renders by anchor).
-// --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14).
+// --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14), nor
+// master the chunk store beside it, <cache root>/chunks, which holds at most 8 GB
+// ($PALLADION_CHUNK_STORE_GB).
 // keys prints {"render_epoch", "preset_key", "frames": [{"frame": <descriptor>, "index",
 // "within", "frame_key", "render_key"}]} and renders nothing; FILE holds a JSON array of frame
 // descriptors, each exactly one of {"v": 1, "frame": <index on the package's frame grid>} and

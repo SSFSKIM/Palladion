@@ -24,12 +24,13 @@ struct MasterOptions {
   bool json = false;  // print the result as one JSON object, in place of the line for a reader
 };
 
-/// Writes `out`, `out`.json (the encode job's list of its frames' render keys) and, when the
-/// package's narration has words, its captions beside it (scene.vtt for scene.mp4, scene.mkv.vtt
-/// for scene.mkv); captions an earlier run left for it go. The package file is read once, and the encode is asked for the package read:
-/// one replaced meanwhile is refused (PACKAGE_CHANGED). False when it could not, the reason printed
-/// on standard error, and `out` as it was unless only the captions failed. DaemonError as
-/// Client::call throws it.
+/// Writes `out`, `out`.json (its frames' render keys, as the encode job lists them, and its chunks)
+/// and, when the package's narration has words, its captions beside it (scene.vtt for scene.mp4,
+/// scene.mkv.vtt for scene.mkv); captions an earlier run left for it go. What the chunk store has
+/// is joined as it is, and what this run makes is kept there, so a run that was killed is gone on
+/// with by the next. The package file is read once, and every job is asked for the package read: one
+/// replaced meanwhile is refused (PACKAGE_CHANGED). False when it could not, the reason printed on
+/// standard error, and `out` as it was. DaemonError as Client::call throws it.
 bool master(Client& client, const MasterOptions& options);
 
 }  // namespace palladion::daemon::cli
