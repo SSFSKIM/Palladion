@@ -90,13 +90,6 @@ std::unique_ptr<S::ScenePackageT> awkward_package() {
   cue->name = "riemann";
   cue->time = kMin + 1;
   comp.cues.push_back(std::move(cue));
-
-  auto slot = std::make_unique<S::RuntimeInputSlotT>();
-  slot->name = "k";
-  slot->default_value = bits(kAwkward[0]);
-  slot->min = -std::numeric_limits<double>::infinity();
-  slot->max = bits(kAwkward[6]);
-  pkg->runtime_inputs.push_back(std::move(slot));
   return pkg;
 }
 
@@ -153,7 +146,6 @@ TEST(Container, RoundTripIsBitExact) {
   EXPECT_EQ(iv->preferred(), 0);
   EXPECT_EQ(iv->weight(), 0x1p-16);
   EXPECT_EQ(comp->cues()->Get(0)->time(), kMin + 1);
-  EXPECT_EQ(bits_of(pkg.runtime_inputs()->Get(0)->default_value()), kAwkward[0]);
   EXPECT_EQ(comp->nodes()->Get(4)->kind_as_Equation()->source()->str(), "e^{i\\pi} + 1 = 0 \xcf\x80");
 
   // Resources: hashed, sorted, the two equal ones merged, references rewritten.

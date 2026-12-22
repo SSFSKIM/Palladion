@@ -41,9 +41,8 @@ Manim, named:
 
 A bounded area's interval is the bounds within the bounded graph's range, as Manim's; one
 Manim refuses at the base values is refused, and one that moves apart later draws nothing
-there (every vertex one point); one whose ends Python cannot evaluate (a read of geometry,
-a run-time input) is left to that test alone. An edge is the graph as drawn, as the constant
-area reads it: where the graph has moved relative to its axes since it was plotted, the
+there (every vertex one point); one whose ends Python cannot evaluate (a read of geometry)
+is left to that test alone. An edge is the graph as drawn, as the constant area reads it: where the graph has moved relative to its axes since it was plotted, the
 function's points at the two ends and, between, the drawn curve over each x of the
 interval on the axes, in the order of the graph's parameter (a reflected graph's runs
 back), a sample beyond the graph's range no point of the edge; a graph turned or sheared
@@ -358,7 +357,7 @@ class _PlotReader:
     def ordinate(self):
         graph, formula = self.graph, self.formula
         if formula is not None:
-            fixed = not (formula.has_time or formula.has_runtime_input or formula.has_loop)
+            fixed = not (formula.has_time or formula.has_loop)
 
             def height(x):
                 if fixed and _plain(x):
@@ -1239,7 +1238,7 @@ class GraphMethods:
             lo, hi = _ordered(u, v, True), _ordered(u, v, False)
             try:  # Manim's refusals, where the interval's base values are knowable at build
                 at = {k: float(at_base([v], what)[0]) for k, v in (("a", a), ("b", b), ("lo", lo), ("hi", hi))}
-            except NotImplementedError:  # an end that reads geometry or a run-time input: the engine's test below
+            except NotImplementedError:  # an end that reads geometry: the engine's test below
                 at = None
             if at is not None and at["lo"] > at["b"]:
                 raise ValueError(f"Ranges not matching: {at['lo']} < {at['b']}")

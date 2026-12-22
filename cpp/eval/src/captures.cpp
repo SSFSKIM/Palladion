@@ -509,8 +509,7 @@ bool check_captures(const S::ScenePackage& pkg, std::span<const S::SolvedInterva
   // The reads as the validation stage checks them (a direct caller may not have run it).
   const Graph graph = from_schema(comp->expr());
   std::string error;
-  const std::vector<NodeFacts> facts =
-      validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  const std::vector<NodeFacts> facts = validate(graph, error);
   if (facts.empty() && !graph.nodes.empty()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
@@ -617,7 +616,7 @@ std::shared_ptr<const EvaluatedPath> warp(const SceneEvaluator::Impl& e, const T
   const WarpMap map = [&](double x, double y) -> std::array<double, 2> {
     const double params[3] = {progress, x, y};
     double xy[2];
-    c.expr->evaluate(Point{seconds, e.inputs, params, reads}, std::span<double>(xy, 2));
+    c.expr->evaluate(Point{seconds, params, reads}, std::span<double>(xy, 2));
     return {xy[0], xy[1]};
   };
   return std::make_shared<const EvaluatedPath>(apply_warp(*memo.warp_start, memo.warp_frame, map, c.smooth_handles));
@@ -954,7 +953,7 @@ void SceneEvaluator::Impl::make_end(const TrackEval& tr, const ClipEval& c) cons
   in_state(tr, c, Memo::Kind::End, true, [&](EvaluatedScene& sc, const Activation& activation) {
     take_in_force(tr, &c, sc, activation);
     const CapturesIn in(*this, tr, c, sc.reads);
-    end_value_of(tr, c, start, inputs, sc.reads, c.memo->end);
+    end_value_of(tr, c, start, sc.reads, c.memo->end);
   });
 }
 
@@ -982,10 +981,9 @@ std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::fixed_warp(const Trac
   // (ClipEval::warp_fixed) is realized once, not at every shutter step. It is exact, not
   // an approximation: a step's points are the map applied to the start points and frame
   // the clip captured once, and such a map reads nothing that differs between steps (not
-  // its progress, time or a live read; a captured read is taken once at the clip's start,
-  // a runtime input is one value for this evaluator), so every step computes the same
-  // operations on the same numbers, bit for bit. The memo is this evaluator's, which has
-  // one set of runtime inputs.
+  // its progress, time or a live read; a captured read is taken once at the clip's start), so
+  // every step computes the same operations on the same numbers, bit for bit. The memo is
+  // this evaluator's.
   //
   // From the captures alone: no state of the scene at the clip's end is evaluated, since
   // the map reads nothing live there. A computation that already holds an instant's
