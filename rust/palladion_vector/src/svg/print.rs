@@ -27,6 +27,30 @@ impl Import {
     }
 }
 
+impl lower::Lowered {
+    /// What is refused and what is drawn otherwise, each kind at the first element it stands on.
+    pub fn listing(&self, doc: &Document) -> String {
+        let mut out = String::new();
+        for (head, remarks) in [("refused", &self.refused), ("altered", &self.altered)] {
+            for (i, r) in remarks.iter().enumerate() {
+                if remarks[..i].iter().any(|b| b.what == r.what) {
+                    continue;
+                }
+                let _ = write!(out, "\n  {head} {}", r.what);
+                if let Some(s) = &doc.nodes[r.node].source {
+                    let id = s.id.as_ref().map_or(String::new(), |id| format!(" #{id}"));
+                    let _ = write!(out, ": <{}>{id} line {}", s.element, s.line);
+                }
+                match remarks[i + 1..].iter().filter(|b| b.what == r.what).count() {
+                    0 => {}
+                    more => { let _ = write!(out, " and {more} more"); }
+                }
+            }
+        }
+        out
+    }
+}
+
 impl Document {
     fn list(&self, from: NodeId, depth: usize, out: &mut String) {
         let mut stack = vec![(from, depth)];

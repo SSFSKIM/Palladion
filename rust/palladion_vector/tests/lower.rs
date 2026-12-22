@@ -1,0 +1,180 @@
+//! What a document is in the renderer's terms: names and places stay, equal effects become equal items however a
+//! program wrote them, and what can't be said is refused by name.
+use kurbo::{Affine, Shape as _};
+use palladion_vector::svg::lower::{Draw, Ground, Group, Ink, Item, Lowered, Soft};
+use palladion_vector::svg::{Color, Document, Fonts, import};
+
+fn read(body: &str) -> (Document, Lowered) {
+    let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{body}</svg>"#);
+    let doc = import(text.as_bytes(), &Fonts::new([])).unwrap().document;
+    let lowered = doc.lower();
+    (doc, lowered)
+}
+
+/// The item of the element of that id, wherever it is.
+fn item<'a>(doc: &Document, items: &'a [Item], id: &str) -> Option<&'a Item> {
+    let node = doc.find(id).unwrap();
+    items.iter().find_map(|i| match i {
+        Item::Draw(d) => (d.node == node).then_some(i),
+        Item::Group(g) if g.node == node => Some(i),
+        Item::Group(g) => item(doc, &g.items, id),
+    })
+}
+
+fn group<'a>(doc: &Document, l: &'a Lowered, id: &str) -> &'a Group {
+    match item(doc, &l.items, id) {
+        Some(Item::Group(g)) => g,
+        i => panic!("{id} is {i:?}"),
+    }
+}
+
+fn draw<'a>(doc: &Document, l: &'a Lowered, id: &str) -> &'a Draw {
+    match item(doc, &l.items, id) {
+        Some(Item::Draw(d)) => d,
+        i => panic!("{id} is {i:?}"),
+    }
+}
+
+/// Every draw of a filtered group, in order, through groups that only hold them.
+fn draws<'a>(items: &'a [Item]) -> Vec<&'a Draw> {
+    let one = |i: &'a Item| match i {
+        Item::Draw(d) => vec![d],
+        Item::Group(g) => draws(&g.items),
+    };
+    items.iter().flat_map(one).collect()
+}
+
+fn soft(d: &Draw) -> &Soft {
+    match &d.paint {
+        Ground::Soft(s) => s,
+        p => panic!("{p:?}"),
+    }
+}
+
+#[test]
+fn an_element_is_found_and_moved_by_its_id() {
+    let (doc, l) = read(
+        r#"<g id="arm" transform="translate(5 6)"><rect id="hand" transform="scale(2)" width="4" height="4" opacity="0.5"/>
+        <path id="line" d="M0,0H9" stroke="red" fill="blue"/></g>"#,
+    );
+    assert_eq!(group(&doc, &l, "arm").place, Affine::translate((5.0, 6.0)));
+    let hand = draw(&doc, &l, "hand");
+    assert_eq!((hand.place, hand.opacity), (Affine::scale(2.0), 0.5));
+    // A fill and a stroke are two draws of one element.
+    assert!(matches!(group(&doc, &l, "line").items[..], [Item::Draw(_), Item::Draw(Draw { ink: Ink::Stroke { .. }, .. })]));
+}
+
+#[test]
+fn a_shadow_is_its_picture_moved_whoever_wrote_it() {
+    let shape = r#"<rect x="20" y="20" width="10" height="10" fill="red"/>"#;
+    let short = r#"<feDropShadow dx="3" dy="4" stdDeviation="2" flood-color="lime" flood-opacity="0.5"/>"#;
+    let long = r#"<feOffset in="SourceAlpha" dx="3" dy="4"/><feGaussianBlur stdDeviation="2" result="b"/>
+        <feFlood flood-color="lime" flood-opacity="0.5"/><feComposite in2="b" operator="in"/>
+        <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>"#;
+    for filter in [short, long] {
+        let (doc, l) = read(&format!(
+            r##"<filter id="f" x="-2" y="-2" width="5" height="5" color-interpolation-filters="sRGB">{filter}</filter>
+            <g id="g" filter="url(#f)">{shape}</g>"##
+        ));
+        let all = draws(&group(&doc, &l, "g").items);
+        let [shadow, graphic] = all[..] else { panic!("{} draws", all.len()) };
+        assert_eq!(graphic.paint, Ground::Color(Color { r: 255, g: 0, b: 0 }));
+        assert_eq!((shadow.place, shadow.opacity), (Affine::translate((3.0, 4.0)), 0.5));
+        let s = soft(shadow);
+        assert_eq!((s.sigma, s.tint, s.inverse), ([2.0; 2], Some(Color { r: 0, g: 255, b: 0 }), false));
+        // The picture is the shape where it is, so shadows that lie elsewhere share it.
+        assert_eq!(draws(&s.content)[0].outline.bounding_box(), graphic.outline.bounding_box());
+        assert!(l.refused.is_empty() && l.altered.is_empty());
+    }
+}
+
+/// As Figma writes it.
+const INNER: &str = r#"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="60" height="60" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="none"/><feBlend in="SourceGraphic" in2="none" result="shape"/>
+<feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hard"/>
+<feOffset dy="2"/><feGaussianBlur stdDeviation="3"/><feComposite in2="hard" operator="arithmetic" k2="-1" k3="1"/>
+<feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0"/><feBlend in2="shape"/></filter>"#;
+
+#[test]
+fn an_inner_shadow_is_the_shape_again_and_needs_no_mask() {
+    let one = r##"<g id="g" filter="url(#f)"><rect x="10" y="10" width="20" height="20" opacity="0.5"/></g>"##;
+    let two = r##"<g id="g" filter="url(#f)"><rect x="10" y="10" width="20" height="20"/><circle cx="30" cy="30" r="9"/></g>"##;
+    for (shapes, body) in [(1, one), (2, two)] {
+        let (doc, l) = read(&format!("{INNER}{body}"));
+        let items = &group(&doc, &l, "g").items;
+        let all = draws(items);
+        assert_eq!(all.len(), shapes + 1);
+        let shadow = all[shapes];
+        let s = soft(shadow);
+        assert_eq!((s.sigma, s.tint, s.inverse), ([3.0; 2], Some(Color { r: 255, g: 0, b: 0 }), true));
+        assert_eq!((shadow.place, shadow.opacity), (Affine::translate((0.0, 2.0)), 0.25));
+        // Of two shapes, their union.
+        let corner = if shapes == 1 { 30.0 } else { 39.0 };
+        let b = (shadow.place * shadow.outline.clone()).bounding_box();
+        assert!((b.x0 - 10.0).abs() < 1e-6 && (b.x1 - corner).abs() < 1e-6 && (b.y1 - corner).abs() < 1e-6, "{b}");
+        assert!(!items.iter().any(|i| matches!(i, Item::Group(Group { mask: Some(_), .. }))));
+    }
+}
+
+#[test]
+fn blurs_in_a_row_are_one_and_the_filters_region_cuts() {
+    let (doc, l) = read(
+        r##"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="50" height="30">
+        <feGaussianBlur stdDeviation="3"/><feGaussianBlur stdDeviation="4"/></filter>
+        <rect id="far" x="22" y="12" width="2" height="2" filter="url(#f)"/>
+        <rect id="cut" x="40" y="10" width="20" height="10" filter="url(#f)"/>"##,
+    );
+    let far = draws(&group(&doc, &l, "far").items);
+    assert_eq!((far.len(), soft(far[0]).sigma), (1, [5.0; 2]));
+    // The part of the graphic outside the region is not blurred, nor is anything shown there.
+    let cut = draws(&group(&doc, &l, "cut").items)[0];
+    assert_eq!(cut.outline.bounding_box().x1, 50.0);
+    let mut inner = soft(cut);
+    while let Item::Draw(d) = &inner.content[0] {
+        inner = soft(d);
+    }
+    let Item::Group(Group { clip: Some(clip), .. }) = &inner.content[0] else { panic!("{:?}", inner.content) };
+    assert_eq!(clip.path.bounding_box().x1, 50.0);
+}
+
+#[test]
+fn a_colour_matrix_goes_into_the_colours() {
+    let (doc, l) = read(
+        r##"<filter id="f" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>
+        <g id="g" filter="url(#f)"><rect width="9" height="9" fill="#ff0000"/><rect width="4" height="4" fill="#ffffff"/></g>"##,
+    );
+    let gray = |v| Ground::Color(Color { r: v, g: v, b: v });
+    let paints: Vec<_> = draws(&group(&doc, &l, "g").items).iter().map(|d| d.paint.clone()).collect();
+    assert_eq!(paints, [gray(54), gray(255)]);
+}
+
+#[test]
+fn what_cannot_be_said_is_refused_with_its_element() {
+    let (doc, l) = read(
+        r##"<pattern id="p" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>
+        <filter id="n"><feTurbulence baseFrequency="0.1"/></filter>
+        <filter id="unread"><feTurbulence baseFrequency="0.1"/><feOffset in="SourceGraphic" dx="1"/></filter>
+        <rect id="a" width="9" height="9" fill="url(#p)"/><rect id="b" width="9" height="9" filter="url(#n)"/>
+        <rect id="c" width="9" height="9" style="mix-blend-mode:hue"/><rect id="d" width="9" height="9" filter="url(#unread)"/>
+        <rect id="e" width="9" height="9" shape-rendering="crispEdges"/>"##,
+    );
+    let refused: Vec<_> = l.refused.iter().map(|r| (r.what.as_str(), r.node)).collect();
+    let at = |id: &str| doc.find(id).unwrap();
+    assert_eq!(refused, [("pattern", at("a")), ("feTurbulence", at("b")), ("blend mode hue", at("c"))]);
+    assert_eq!((l.altered.len(), l.altered[0].node), (1, at("e")));
+    assert!(l.listing(&doc).contains("refused feTurbulence: <rect> #b line"), "{}", l.listing(&doc));
+    assert!(item(&doc, &l.items, "d").is_some() && item(&doc, &l.items, "a").is_none());
+}
+
+#[test]
+fn a_stroke_that_no_width_can_say_is_an_outline() {
+    let (doc, l) = read(
+        r#"<path id="plain" d="M10,10H50" fill="none" stroke="red" stroke-width="4" transform="rotate(30) scale(2)"/>
+        <path id="squeezed" d="M10,10H50" fill="none" stroke="red" stroke-width="4" transform="scale(1 0.5)"/>
+        <path id="dashed" d="M10,10H50" fill="none" stroke="red" stroke-width="4" stroke-dasharray="5 5"/>"#,
+    );
+    let ink = |id| draw(&doc, &l, id).ink;
+    assert!(matches!(ink("plain"), Ink::Stroke { width: 4.0, .. }));
+    assert!(matches!((ink("squeezed"), ink("dashed")), (Ink::Fill(_), Ink::Fill(_))));
+    assert_eq!(draw(&doc, &l, "dashed").outline.bounding_box().height(), 4.0);
+}

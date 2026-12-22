@@ -1,0 +1,13 @@
+# Files whose picture in the renderer's terms (src/svg/lower.rs) differs from the original's, and why.
+suite/filters/feBlend/mode=screen.svg	A filter blends in linear light, and the renderer in encoded values.
+suite/filters/feBlend/with-subregion-on-input-1.svg	As above.
+suite/filters/feBlend/with-subregion-on-input-2.svg	As above.
+suite/filters/feColorMatrix/type=saturate-with-a-large-coefficient.svg	A gradient through a matrix that makes every step hard, which takes more stops than it gets.
+suite/filters/feColorMatrix/type=saturate-with-negative-coefficient.svg	As above, by less.
+suite/filters/feComposite/with-subregion-on-input-1.svg	A filter merges its layers in linear light, and the renderer in encoded values.
+suite/filters/feMerge/color-interpolation-filters=linearRGB.svg	A filter merges its layers in linear light, and the renderer in encoded values.
+suite/filters/feMerge/complex-transform.svg	A filter merges its layers in linear light, and the renderer in encoded values.
+suite/filters/filter/default-color-interpolation-filters.svg	resvg's blur moves by a part of a pixel with the filter's region, which is written wider.
+suite/filters/filter/multiple-primitives-4.svg	A filter merges its layers in linear light, and the renderer in encoded values.
+suite/painting/stroke-dasharray/n-0.svg	Dashes that end in a corner: which of them the corner belongs to.
+suite/painting/stroke-linejoin/miter-clip.svg	The join has no counterpart, and is drawn as a miter.
