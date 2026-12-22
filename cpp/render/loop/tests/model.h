@@ -76,6 +76,7 @@ struct UnitPlan {
 
 struct PositionPlan {
   UnitPlan frame;                  // the frame's own unit
+  std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // resident ranges it pins
@@ -129,10 +130,14 @@ struct WorldConfig {
   // growth while it waits) starts the free of idle chunks not its matches, one matching no other need's part first,
   // then the least recently used, until H + M <= L. A started free completes at the reclaim step (the reclaim thread,
   // an action; else Device::reclaim). Room waiters the pool can now serve are called each as its own action (service
-  // in no order). Not modelled, conservatively (fewer frees make the loop's case harder, and the model does not claim
-  // the layer has none): the idle point's trim past its floor, and the frees the device's own refusals cause.
+  // in no order). The device's own refusals free idle chunks too: the next reclaim step after the device refuses
+  // memory, and every step while a wait on the device stands, frees all of them, whoever's step it is. The core's own
+  // Device::reclaim() does so when it runs; a reclaim thread's step does so at any moment (Action::ReclaimStep), before,
+  // between or after the core's own. No other reclaim frees an idle chunk, the idle time apart.
   bool pooled = false;
-  bool idlePoint = false;  // each reclaim reaches an idle point; a chunk exceeds the 16 MiB floor
+  // With nothing in flight the idle time may have passed, at any step: then it frees the idle chunks (each stands for
+  // one larger than the floor a pool keeps). Off, the time never passes: fewer frees, the harder case for the loop.
+  bool idlePoint = false;
   // Form B: Yield never starts a wait. The one winner's retry can Wait; if a second holder waits on
   // the same credit the layer answers AHolderEnds. Every model placement checks that never happens.
   // The device form: frame chunks, resident allocation and staging, products and an asynchronous free share
@@ -185,6 +190,9 @@ struct WorldConfig {
   // default). Raised per world, never the assertion dropped.
   std::uint64_t coverageStates = 0;
   std::uint32_t coverageWalks = 0;
+  // ... and the walks in which one actor is kept waiting for long (model.cpp, walks): what a budget reaches only past
+  // its early branchings, they reach at the cost of a few thousand walks. None unless the world asks.
+  std::uint32_t starvedWalks = 0;
 };
 
 struct Action {
@@ -199,6 +207,9 @@ struct Action {
     EvictProduct,  // optional store eviction after the last reader
     WorkerReturn,  // after publishing the answer, no new scheduler event
     Learn,  // another frame's overflow teaches the larger sizes (WorldConfig::learnedSizes): later walks ask at them
+    ReclaimStep,  // the reclaim thread's own step frees the idle chunks (the device's pressure, or idlePoint)
+    SchedIdlePoint,  // the core's own Device::reclaim() finds that the idle time has passed (idlePoint)
+    EndQuiet,  // editQuietNs pass since the last edit job, at any point while a master job runs
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -212,6 +223,7 @@ struct Witness {
                 drains = 0, drainFailures = 0, flushes = 0, debtCarriedByOther = 0, trustWithheld = 0, packs = 0,
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
+                waitsPastBound = 0, copiesPastBound = 0, editsBehindTwo = 0,  // Config::mastersAhead
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
                 donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
@@ -239,7 +251,7 @@ struct Witness {
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
                 freshAfterRevoke = 0, freshAfterCancel = 0, stoppedPastReader = 0,
                 lateTrust = 0, admitAfterCharge = 0, productWaits = 0, pinnedDuringPressure = 0,
-                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0,
+                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0, ownSteps = 0, idlePoints = 0,
                 bindWakes = 0, deviceLosts = 0,
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
                 stoppedButCommitted = 0,
@@ -256,10 +268,12 @@ struct Witness {
                 // ended (the winner's round recorded, or its job cancelled, ended by name, stopped or displaced);
                 // products a served winner had made anew; and, with countRevocations, a position revoked twice for one
                 // winner and the most any was revoked.
-                deviceTurns = 0, heldRevoked = 0, heldAtBind = 0, holdsServed = 0, holdsCancelled = 0,
+                deviceTurns = 0, heldRevoked = 0, heldParked = 0, heldAtBind = 0, holdsServed = 0, holdsCancelled = 0,
                 holdsEndedByName = 0, holdsStopped = 0, holdsDisplaced = 0, madeByWinner = 0, revokedAgain = 0,
                 mostRevocations = 0,
                 deviceAdmitWaits = 0,  // admissions the device refused
+                deviceRangeWaits = 0, deviceStageWaits = 0,  // ... ranges, and their staging copies
+                lastAsks = 0,          // instances made as a position's last ask
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -390,6 +404,7 @@ class World {
     std::set<JobId> jobs;
     std::set<AttemptId> atts;
     std::uint64_t estimate = 0;  // the master estimates it carries (truth for the credit check)
+    bool master = false;         // it carries a master's units (a copy alone does not make it one)
   };
   struct Product {
     enum class State : std::uint8_t { Empty, Producing, Complete, Failed } state = State::Empty;
@@ -408,6 +423,7 @@ class World {
     Req copy;
     Serial carrier = 0;
     bool queued = false;
+    AttemptId maker = 0;
   };
   struct Incident {
     std::set<JobId> owners;       // truth
@@ -478,6 +494,9 @@ class World {
   std::map<NeedKey, Need> needs;
   std::map<Req, Wait3> waits3;
   std::vector<Req> ready;
+  bool pressure = false;  // the device refused memory and no reclaim step has run since
+  bool devicePressed() const;
+  bool nothingInFlight() const;
   bool closesStall(FrameId refused) const;
   void releaseFrame(FrameId id);
   bool serveDue = false;             // memory came back: served after the planner has run (not state: within an action)
@@ -502,7 +521,12 @@ class World {
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
   std::set<Req> productWaiters;
+  // The attempts instantiated without a word that it was their position's last ask (Effect::lastAsk). The core's digest has
+  // the mark of each live one.
+  std::set<AttemptId> notLastAsks;
   std::set<Req> deviceAdmits;  // admissions the device refused: called on a return to it, or detached
+  std::set<Req> deviceRanges;  // ... ranges and staging copies
+  std::map<Req, RangeId> rangeAsks;  // of these, the ones whose call or detachment the core has not heard
   std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
   // At device close, a detached callback can run on the last resident
   // drop after the inbox dies. A weak callback cannot enter then.
@@ -528,6 +552,9 @@ class World {
   std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
   std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
+  std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
+  bool quiet = false;         // the last of them is over and editQuietNs have not passed
+  std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
   std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
   // Cancels the core took while their attempt lived and had not committed. Digested while the attempt is not gone (the
   // cancel check's verdict on it can still change); once it is gone its cause and its death are final (recordStep).
@@ -558,6 +585,7 @@ class World {
     bool growth;
     std::uint64_t generation;
     Req request;
+    RangeId range = 0;  // a range's or its staging copy's
   };
   std::map<Req, Ticket> tickets;
   std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
@@ -567,6 +595,7 @@ class World {
   AttemptId turnOf = 0;
   bool turnDevice = false;
   FrameId turnFrame = 0;
+  RangeId turnRange = 0;
   bool walksOnly = false;  // the turn is a creation's
   std::set<Req> walksBefore;
   // S4's hold as the world derives it: the positions that lost to the winner's position while it waited on the device.
@@ -584,6 +613,7 @@ class World {
     unsigned at = 0;
     AttemptId att = 0;
     bool again = false;  // a cold round asked once more at the same rung (the verdict's fresh ask)
+    bool told = false;   // that ask was already the one the engine was told is the last
   };
   std::map<NeedKey, Rung> frontier;
   std::map<Core::PositionKey, AttemptId> quietAt;  // the attempt first unwound because its Device refusal stood
@@ -596,13 +626,15 @@ class World {
   bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
   bool workerRuns(const Core&, const Effect&) const;
   void observeWait(const Core&, const Event&);
+  std::optional<Ticket> winnerRange(const Core&) const;
+  void stranded(const Core& core, const Ticket& t, unsigned rung, bool cold);
   unsigned mode(const Ticket&) const;
   bool enabled(const Core&, const Ticket&, bool judging) const;
   std::string returnCheck(const Core&) const;
   std::string finalError(const Core&, const Ticket&) const;
   void post(Event e);
   void absorb(std::vector<Effect>& out);
-  void execSched(Core& core, const Effect& e, bool earlyRoom);
+  void execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint = false);
   void applyGuard(const Effect& e);
   void execPool(Core& core, const Effect& e);
   void endPrepare(Core& core, const Effect& e);
@@ -615,10 +647,12 @@ class World {
   void dropHolds(AttemptId att, std::optional<FrameId> of = {});  // all of them, or one frame's
   void memoryReturned(bool elsewhere = false);  // elsewhere: on the device, not under the frame root
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
-  void creditBound(std::uint64_t work, const char* what);
+  void creditBound(std::uint64_t work, bool copy);
+  void editStep(const Core& core, const Event& e, const std::vector<Effect>& out);  // Config::mastersAhead, at each step
   bool lateToCome() const;  // a late job has not arrived yet
   // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
   std::uint64_t copyEstimate(Req c) const;
+  std::uint64_t rangeEstimate(RangeId id) const;
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t masterUsed() const;

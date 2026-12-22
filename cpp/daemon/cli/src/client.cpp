@@ -30,6 +30,7 @@
 #include <string_view>
 
 #include "palladion/daemon/ipc/frame.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/ipc/socket.h"
 #include "palladion/daemon/ipc/wire.h"
 
@@ -113,6 +114,8 @@ bool peer(int fd, int& pid, uid_t& uid) {
 #endif
 }
 
+}  // namespace
+
 fs::path self_path() {
 #ifdef __APPLE__
   char buf[4096];
@@ -124,6 +127,8 @@ fs::path self_path() {
   return fs::read_symlink("/proc/self/exe", ec);
 #endif
 }
+
+namespace {
 
 std::vector<std::uint8_t> message(const std::function<flatbuffers::Offset<wire::Message>(flatbuffers::FlatBufferBuilder&)>& make) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -451,7 +456,11 @@ fs::path runtime_dir() {
 }
 
 fs::path socket_path(const std::string& build_id, const fs::path& directory) {
-  return (directory.empty() ? runtime_dir() : directory) / ("palladiond-" + build_id.substr(0, 32) + ".sock");
+  try {
+    return (directory.empty() ? runtime_dir() : directory) / ipc::socket_name(build_id, ipc::frame_path_from_env());
+  } catch (const std::invalid_argument& e) {
+    throw DaemonError(e.what());
+  }
 }
 
 // ------------------------------------------------------------------ Client

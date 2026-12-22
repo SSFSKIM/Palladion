@@ -68,6 +68,13 @@ By hand, recorded here, repeated when the renderer changes and at `C9`'s close:
 2. **A bare machine:** a `.pldn` and its blobs, rendered with an empty cache, no Python on the path, the network off and the checkout unreadable. The frame count and the cue schedule equal the origin's, and the frames pass the comparison across machines. The captioned master waits for `C7`.
 3. **The manifest on the L4:** the device's record kept as an artifact, and a device made to lack a required entry refused by name.
 
+## Progress
+
+- **M1: done 2026-12-22** (item 5 waits for the importers). Clean search after the last fix: `package` 24 CPU-hours, `typeset` 8, `pldn` and `ipc` 4 each. `package`'s corpus reaches 74% of the lines of the IR, the evaluator, the build stages and the curve library; what it never reaches is the external step, whose values come from the builder's Python, and the stroker, which only a renderer calls.
+- **M2: done 2026-12-22.** In #716. The hang and the damaged caches pass on Linux; order, kills and damage on Metal and on the L4. The order check takes 43 s on either and joins premerge.
+- **M3: done 2026-12-22.** In #716. The fixed list (252 cases, 20 s at most, in premerge) and the five closed-form fixtures pass on both backends, and every pixel agrees between them within 1 code. About 85,000 random cases on the CPU mirror show no wrong picture.
+- **M4:** 2 and 3 done 2026-12-22. On a machine without the checkout, Python, the network or a cache, `foundation_seams` renders the origin's 1,696 frames and render keys. Every premerge keeps the L4's device record (`rhi-battery`, `manifest.json`), and a driver without 4-sample targets is refused by name. 1 waits for `C7`'s chunks: no render uses two machines before then.
+
 ## Tolerances, registered 2026-12-22 before any run
 
 | Comparison | Tolerance |
@@ -100,8 +107,13 @@ Each goes to the owner of the code with its reproduction; this list keeps the ou
 
 | Found | Where | Outcome |
 |---|---|---|
-| A build whose typesetting never returns: the script waits for ever, and every other session's builds and lints wait behind it | `python/palladion/runner/__init__.py`, `cpp/daemon/` | Fix in #661: 60 s for each typesetting call and 30 minutes for a build, an error that names the request, a daemon restart that keeps the caches |
-| `\newcommand` and its relatives given a name that cannot be defined, and `\limits` in a script's place, panic in the LaTeX parser | `rust/palladion_typeset/vendor/mitex` | Fix in #663: conversion errors that name the input |
+| A build whose typesetting never returns: the script waits for ever, and every other session's builds and lints wait behind it | `python/palladion/runner/__init__.py`, `cpp/daemon/` | Fixed in #661: 60 s for each typesetting call and 30 minutes for a build, an error that names the request, a daemon restart that keeps the caches |
+| `\newcommand` and its relatives given a name that cannot be defined, and `\limits` in a script's place, panic in the LaTeX parser | `rust/palladion_typeset/vendor/mitex` | Fixed in #663: conversion errors that name the input |
 | One flipped bit in a typesetting cache entry: 2,664 of 6,660 answers wrong with no message (864 in a size), and the bad entry is never replaced. Truncated and zero-filled entries were always misses | `TypesetCache::load` in `cpp/daemon/core/src/measure.cpp` | Shipped with, as registered (tech-debt issue #2): no such corruption has been met outside the test |
 | A job lost to two crashes names both processes and the log but not how to go on | `python/palladion/client/client.py`, `cpp/daemon/cli/src/client.cpp` | Shipped with: wording only |
 | The runner's other jobs (lint, dump, sheet, render, encode) and the native client have no deadline | the same files | Shipped with: only typesetting has been seen able to hang, and its own limit now covers it in every job |
+| A topology morph between outlines of many thousand contours: nesting them compares every pair, so 2^20 dashes never finish | `align_topology` in `cpp/curve/src/morph.cpp` | Fixed in #686: at most 8192 contours a side, and an error that says so |
+| A GPU that lacks a required feature is reported by the render command as no GPU found | `cpp/daemon/jobs/src/jobs.cpp` | Fixed in #716: the message says the host's devices were refused and where the reasons are |
+| Very many dashes on one shared morph end, or on a long dense curve, can take several GiB | `cpp/curve/src/morph.cpp`, `cpp/eval/src/path_ops.cpp` | Shipped with (tech-debt issue #2): no scene an author would write reaches it |
+| Plots that never settle: each spends its whole sampling budget and is then refused by name, about a dozen in a scene costing seconds a frame | `sample_curve` in `cpp/eval/src/plot.cpp` | Not a defect: the answer is right and the scene has to change |
+| One random curve shape 3 px across: RMS 0.0262 against the tolerance's 0.025 | the geometry search, `curves:5700` | Shipped with: 5% over, no pixel far off, in one of about 85,000 cases |

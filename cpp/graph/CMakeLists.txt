@@ -50,9 +50,17 @@ pld_graph_test(pld_graph_instance_test SOURCES tests/instance_test.cpp
 # L5's rows), on the trace backend.
 pld_graph_test(pld_graph_run_test SOURCES tests/run_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# An executable that says whether it fits a frame (Executable::fits): what is picked, taken and refused, and what a retry
+# holds to.
+pld_graph_test(pld_graph_fit_test SOURCES tests/fit_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 # Recycling a shutter step's private view (Fragment::recyclable): pins for graphs that declare nothing, the declined
 # reasons, the recycled order and reservation, and byte equality against the staged order on a CPU model of the passes.
 pld_graph_test(pld_graph_recycle_test SOURCES tests/recycle_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
+# A component defined only where another of its form says so (Component::defined_by): the refusals, and on a CPU model
+# of the passes that what is left undefined shows in no reader that tests, and in one that does not under the fill.
+pld_graph_test(pld_graph_defined_test SOURCES tests/defined_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
 # The tripwire between the two registries (D12): the built-in presets' names and settings against cpp/rhi's, and the
 # present path's preset keys as cpp/rhi resolves them.

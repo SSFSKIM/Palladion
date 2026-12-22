@@ -9,5 +9,5 @@ import encodeover;
 [[vk::push_constant]] ConstantBuffer<EffectEncodePush<TintParams>> gEffect;
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void csEffectEncode(uint3 t : SV_DispatchThreadID) { effectEncode<Tint, kRoundHalf>(t.x, gEffect); }

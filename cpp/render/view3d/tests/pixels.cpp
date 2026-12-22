@@ -332,8 +332,13 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   for (const auto& j : u.judged) {
     const U report[26] = {0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
     auto b = trace.bytes(rec, j.readbacks.at(0));
-    ASSERT_EQ(b.size(), sizeof report);
-    std::memcpy(b.data(), report, sizeof report);
+    if (instance.works[j.work].implementation.ends_with(".opaque")) {
+      ASSERT_EQ(b.size(), 6 * sizeof(U));
+      std::memcpy(b.data(), report + 4, b.size());
+    } else {
+      ASSERT_EQ(b.size(), sizeof report);
+      std::memcpy(b.data(), report, sizeof report);
+    }
   }
 }
 
@@ -343,7 +348,7 @@ void register_plane_trial(Registry& r) {
   Registry base = r;
   register_view3d(base);
   for (const auto& item : base.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
     copy.id += ".plane";
     copy.exec.cpu = [prepare = item->exec.cpu](const CpuContext& c) {
@@ -372,9 +377,9 @@ enum class Arithmetic { Pinned, Default };
 // boundary moves, so missing geometry cannot explain the lost column.
 void register_poison(Registry& r, bool shrink) {
   Registry source = r;
-  register_view3d(source, ViewStorage::Recyclable);
+  register_view3d(source, ViewStorage::Recyclable, CountLinks::Granted, TileResolve::Never);  // the box is what it moves
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
     copy.id += ".poison";
     testing::poison_exterior(copy, shrink);
@@ -391,7 +396,7 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
   Registry source = r;
   register_view3d(source, storage);
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
     copy.exec.sizes = [measure = item->exec.sizes, step](const SizeContext& c) {
       auto s = measure(c);
@@ -449,7 +454,7 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
   register_view3d(source, storage, counts);
   const bool requested = counts == CountLinks::Requested;
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
     ASSERT_EQ(copy.classes.size(), 1u);
     const bool apple = copy.classes.front() == gpu::DeviceClass::AppleTile;
@@ -488,6 +493,8 @@ struct Cycle {
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
+  PlanMemo* memo = nullptr;
+  bool force_lists = false, expect_opaque = false;
 };
 
 A node_capacity(const Work& w) {
@@ -614,7 +621,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   ASSERT_EQ(work.restricted_views, proxy ? steps : grants);
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
-    ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
+    if (!cycle.memo) ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
     if (cycle.capture_large) {
       for (U i = 0; i < u.slots.size(); ++i) {
         const auto& slot = u.slots[i];
@@ -836,7 +843,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
   const auto& next = retrying.instance->units.front();
   ASSERT_EQ(next.continues, 0u);
   const U prefix = cycle.enabled ? 0 : first;
-  ASSERT_EQ(next.judged.size(), steps - prefix);
+  ASSERT_EQ(next.judged.size(), ctx.preset->table.settings->shutter_steps - prefix);
   std::array<bool, steps> seen{};
   for (const auto& j : next.judged) {
     const auto& w = retrying.instance->works.at(j.work);
@@ -922,7 +929,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else {
     register_view3d(r, storage, counts);
   }
-  if (cycle.tail != tail_control::Trial::Off) register_parallel_tail32(r, counts);
+  if (cycle.tail != tail_control::Trial::Off) register_other_tail32(r, counts);
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
@@ -942,14 +949,14 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   s.output_width = large ? 3840 : compact_trace ? 256 : width;
   s.output_height = large ? 2160 : compact_trace ? 144 : height;
   const U pixels = s.output_width * s.output_height;
-  s.shutter_steps = steps;
+  s.shutter_steps = cycle.memo ? scene::scene3_steps(desc) : steps;
   s.samples_3d = 4;
   s.view_transform = "AgX";
   s.output_transform = "sRGB";
   std::string why;
   // The real scene, not the deliberately generous pool, now sets
   // the walk count. Force a cut on both classes even for a 320px view.
-  constexpr U tight_ns = 100'000;
+  const U tight_ns = cycle.memo ? 25'000 : 100'000;
   if (cycle.group_limit) {
     auto entry = std::make_unique<schema::TuningEntryT>();
     entry->name = "dispatch_limit";
@@ -969,7 +976,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   const auto built = build_today(desc, *registry, roots);
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
-  const auto plan = lower(canon.shape, *resolved, *registry);
+  const auto plan = cycle.memo ? cycle.memo->get(canon.shape, *resolved, *registry)
+                               : lower(canon.shape, *resolved, *registry);
   ASSERT_TRUE(plan.plan) << plan.error;
   LocalResolver resolver(d, d.derivedBudget());
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
@@ -987,7 +995,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       if (auto n = cycle.history->get(id)) cycle.history->learn({id.kind, impl, role, resolved->key}, *n);
     }
   }
-  if (cycle.tail == tail_control::Trial::Parallel) impl += ".parallel32";
+  if (cycle.tail != tail_control::Trial::Off)
+    impl = tail_implementation(d.deviceClass(), counts,
+                               cycle.tail == tail_control::Trial::Parallel ? TailSort::Parallel : TailSort::Serial);
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -1030,12 +1040,22 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.registry = registry;
   ctx.preset = &*resolved;
   ctx.resolver = &resolver;
+  if (cycle.expect_opaque && cycle.history && !trace && !cycle.history->size())
+    cycle.history->learn({"engine.view3d", impl + ".opaque", "edges", resolved->key}, 1);
   ctx.capacities = cycle.history ? cycle.history : &capacities;
   ctx.device = &d;
   ctx.frame = view.context();
   ctx.lifetime_fill = cycle.fill;
+  struct FullLists final : Chooser {
+    U choose(std::string_view kind, std::string_view group, std::span<const std::string> members) override {
+      if (kind != "engine.view3d") return 0;
+      return U(std::ranges::find(members, group) - members.begin());
+    }
+  } lists;
+  if (cycle.force_lists) ctx.chooser = &lists;
   tail_control::Pick pick;
-  if (cycle.tail == tail_control::Trial::Parallel) ctx.chooser = &pick;
+  pick.member = impl;
+  if (cycle.tail != tail_control::Trial::Off) ctx.chooser = &pick;
   if (cycle.meter) {
     ctx.time_each_pass = true;
     ctx.bracket_only = [first = cycle.meter->first_step](const Work& w) {
@@ -1077,6 +1097,17 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     for (const auto& j : u.judged) ASSERT_EQ(inst.instance->works.at(j.work).implementation, impl);
   }
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
+  if (cycle.memo) for (const auto& j : u.judged) {
+    const auto& w = inst.instance->works.at(j.work);
+    ASSERT_EQ(w.implementation, cycle.expect_opaque ? impl + ".opaque" : impl);
+    if (cycle.expect_opaque) {
+      EXPECT_EQ(w.fragment->capacities, (std::vector<std::string>{"edges"}));
+      for (auto name : {"build", "clear heads", "tail args", "tail"})
+        EXPECT_EQ(std::ranges::count(w.fragment->passes, name, &PassTemplate::name), 0);
+      for (auto role : {"heads", "nodes", "tail arguments", "extent"})
+        EXPECT_EQ(std::ranges::count(w.fragment->slots, role, &SlotTemplate::role), 0);
+    }
+  }
   {
     U split = 0;
     for (const auto& site : u.passes) {
@@ -1119,7 +1150,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     // Copying counts out for the audit makes heads ineligible for
     // Vulkan's normal scratch aliasing (#343). Check the uninstrumented
     // layout on the retry and large-colour controls, not these copies.
-    if (trace && !cycle.audit) {
+    if (trace && !cycle.audit && !cycle.memo) {
       const U sizes = cycle.fail != UINT32_MAX && unit.judged.size() > 1 ? 2 : 1;
       ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, sizes));
     }
@@ -1317,6 +1348,57 @@ void exact(const Result& reference, const Result& next) {
   ASSERT_EQ(reference.entity, next.entity);
 }
 
+// Keep one plan while draw opacity changes. Compare against the same registry
+// forced through the list member; only completed frames teach either history.
+void check_opacity(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const auto shot = testing::pressure(width, height, 9, 1);
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  for (bool motion : {false, true}) {
+    PlanMemo memo;
+    LocalCapacityTable full, automatic;
+    for (U frame = 0; frame < 4; ++frame) {
+      SCOPED_TRACE(frame);
+      const bool opaque = frame % 2 == 0;
+      scene::DescriptionBuilder b;
+      b.view(*shot.frame->view);
+      b.light({{0, 0, -1}, {1, 1, 1}, 2});
+      for (auto draw : shot.frame->scene3->draws) {
+        draw.translucent = !opaque;
+        draw.material.base_color[0] = .5f + float(frame) / 8;
+        draw.material.base_color[3] = opaque ? 1.f : .25f;
+        draw.model.resize(motion ? steps : 1, draw.model.front());
+        for (U k = 0; k < draw.model.size(); ++k) draw.model[k][12] = .5f + float(k) / 8;
+        b.draw3(draw);
+      }
+      b.overlay_step({});
+      const auto desc = b.finish();
+      Result reference, got;
+      for (bool force : {true, false}) {
+        Cycle c{.enabled = motion, .history = force ? &full : &automatic, .requested = motion,
+                .group_limit = motion ? 32u : 0u, .restrict_views = motion,
+                .memo = &memo, .force_lists = force, .expect_opaque = opaque && !force};
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, force ? reference : got,
+            motion ? Fold::Adaptive : Fold::Whole, Arithmetic::Pinned, !motion, false, c));
+      }
+      ASSERT_EQ(memo.size(), 1u);
+      if (opaque) EXPECT_LT(got.initial_bytes, reference.initial_bytes);
+      if (trace) continue;
+      ASSERT_NO_FATAL_FAILURE(exact(reference, got));
+      ASSERT_NE(got.entity[width * (height / 2) + width / 2], 0u);
+      if (frame == 0) EXPECT_GT(got.attempts, 1u) << "one edge record must not fit";
+      if (frame == 2) EXPECT_EQ(got.attempts, 1u);
+      if (!opaque) {
+        EXPECT_LE(got.attempts, reference.attempts);
+        if (frame == 1) EXPECT_GT(got.attempts, 1u);
+        if (frame == 3) EXPECT_EQ(got.attempts, 1u);
+      }
+    }
+    EXPECT_GT(memo.hits(), 0u);
+  }
+}
+
 // Never accept a partial measurement: e.g. the failed submission
 // has no interval but the replay has one.
 TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
@@ -1421,16 +1503,21 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_EQ(whole.work.restricted_views, 0u);
   ASSERT_EQ(restricted.work.restricted_views, steps - 2);
   ASSERT_LT(restricted.work.view_raster_pixels, whole.work.view_raster_pixels);
-  // The resolve visits what the scissor admits: the grant is already whole tiles.
+  // The resolve visits what the scissor admits, which is whole tiles already, or on Vulkan those of it that the fold
+  // reads: this shot's movers fill well under two thirds of their box.
+  const bool listed = d.deviceClass() == gpu::DeviceClass::VulkanCore;
   ASSERT_EQ(whole.work.view_resolve_pixels, count * steps);
-  ASSERT_EQ(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
+  if (listed) ASSERT_LT(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
+  else ASSERT_EQ(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
   // A resolve cut into chunks, some wholly outside the grant, with what it leaves unwritten filled.
   Result cut;
   c.fill = 1;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, cut,
                                     Fold::Swept, Arithmetic::Pinned, true, false, c));
   c.fill = 0;
-  ASSERT_EQ(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
+  // A tile that two chunks share is listed for both.
+  ASSERT_GE(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
+  if (!listed) ASSERT_EQ(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
   if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, cut));
   Result retry;
   c.fail = 3;
@@ -1488,7 +1575,10 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     for (U k = 0; k < steps; ++k) ASSERT_EQ(poisoned.accepted[k][0], restricted.accepted[k][0]);
     if (!shrink) {
       ASSERT_NO_FATAL_FAILURE(exact(whole, poisoned));
-      ASSERT_EQ(restricted.accepted, poisoned.accepted);
+      // The poisoned view resolves the box, where a listed one finds no more edges and no more to defer.
+      if (!listed) ASSERT_EQ(restricted.accepted, poisoned.accepted);
+      for (U k = 0; k < steps; ++k) for (U pool = 1; pool < whole.demand.size(); ++pool)
+        ASSERT_LE(restricted.accepted[k][pool], poisoned.accepted[k][pool]);
     } else {
       ASSERT_EQ(whole.entity, poisoned.entity);
       U changed = 0;
@@ -2329,6 +2419,15 @@ void timed_pairs(Control check) {
 }
 TEST(ViewTiming, LargeColour) { timed_pairs(region_pairs); }
 TEST(ViewTiming, Breakdown) { timed_pairs(check_breakdown); }
+TEST(ViewControlTrace, Opacity) { traced(check_opacity); }
+TEST(ViewControl, Opacity) { validated(check_opacity); }
+TEST(ViewControlSoftware, Opacity) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_opacity(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
 TEST(ViewControlTrace, ParallelTail) { traced(check_tail); traced(check_large_tail); }
 TEST(ViewControl, ParallelTail) { validated(check_tail); }
 TEST(ViewControl, ParallelTailLarge) { validated(check_large_tail); }

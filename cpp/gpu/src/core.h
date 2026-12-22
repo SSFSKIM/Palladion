@@ -5,6 +5,7 @@
 #pragma once
 
 #include "derive.h"
+#include "palladion/gpu/export.h"
 #include "watchdog.h"
 
 #include <atomic>
@@ -90,6 +91,7 @@ struct FramePoolStats {
     uint64_t made = 0, freed = 0;            // chunks the backend was asked for, and given back, since the device opened
     uint64_t reused = 0;                     // chunks a frame took from the idle ones
     uint64_t limit = 0;                      // the root budget's limit
+    uint64_t bound = 0;                      // what new frames are held to: the limit, or less for the system's sake
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory (heaps on Metal)
 };
 
@@ -168,6 +170,8 @@ struct ReclaimStats {
     uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
     uint64_t stagingMade = 0, stagingReused = 0;
     uint32_t framesInFlight = 0;
+    // What the last step read of the system's budget (BackendImpl::memoryBudget), and its heap's size; 0: it was not told.
+    uint64_t systemBudget = 0, systemUsed = 0, systemHeap = 0;
 };
 
 // What the pipelined-rate row prints beside the fps (P3), process-wide since the last reset (resetInstruments):
@@ -831,6 +835,7 @@ struct PassOpen {
     // Copy: from `src` at srcOffset to `dst` at dstOffset, `size` bytes (texture copies: level `level`, rows of
     // `bytesPerRow`). Fill: `size` bytes of `dst` at dstOffset, of the 32-bit `value`.
     SlotView src, dst;
+    std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
 };
@@ -887,6 +892,14 @@ public:
     virtual ~NativeUpload() = default;
 };
 
+// Whose timestamp: a submission can hold several recordings, whose passes are counted from 0 in each.
+struct StampKey {
+    Serial serial = 0;
+    uint64_t recording = 0;  // SegmentRec::recording
+    uint32_t pass = 0;
+    auto operator<=>(const StampKey&) const = default;
+};
+
 struct SubmissionRec {
     Serial serial = 0;
     uint32_t queue = 0;  // 0: main; 1: transfer
@@ -940,6 +953,10 @@ public:
     // of a submission that does not hold it initialises, or memory under one). Deciding and freeing are one
     // step of the backend's, so no submission can come to name it in between.
     virtual Serial free(const Allocation&) = 0;
+    // Surfaces for another API (export.h): whether MemKind::Surface buffers are made exportable, and one's memory as a
+    // new file descriptor (fd -1: refused by the driver, or no such memory).
+    virtual ExportFacts exportFacts() const { return {}; }
+    virtual ExportedPlane exportMemory(const Allocation&) { return {}; }
     // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
     // that releases at once; Metal: a removal parked in the residency set, when it is released), by releasedHere. A
     // backend that does not move it (countsReleases false) has the core count a free answered 0 as released.
@@ -1011,6 +1028,16 @@ public:
     // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
     // each change until shutdown. Called once, as the core is ready for it.
     virtual void watchSystemMemory() {}
+    // What the system now lets this process hold of the heap the GPU's own memory comes from, what the process holds of
+    // it (this device and everything else in it), which kinds of the layer's memory are of that heap (one bit a MemKind)
+    // and the heap's size, where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
+    struct MemoryBudget {
+        uint64_t budget = 0, used = 0;
+        uint32_t kinds = 0;
+        uint64_t heap = 0;
+    };
+    virtual std::optional<MemoryBudget> memoryBudget() { return std::nullopt; }
+    virtual bool tellsMemoryBudget() const { return false; }  // whether memoryBudget answers; asked under the core's lock
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}
@@ -1100,7 +1127,7 @@ public:
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
     // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check
     // waits (Recording::timestamp); asked again for one not yet, under the device's lock.
-    virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
+    virtual uint64_t timestamp(const StampKey&) = 0;
 
     Core* core = nullptr;
     // The last serial the backend took (submit, above): written only by submit, on the submitting thread, so it only
@@ -1209,8 +1236,10 @@ public:
 
 // The device's core, for its backend and for tests.
 Core& coreOf(Device&);
-// The device's backend, for the battery's hooks.
+// The device's backend, for the battery's hooks and export.cpp.
 BackendImpl& backendOf(Device&);
+// A surface's plane from its device's backend (export.h, exportFd).
+ExportedPlane exportPlane(Surface&, size_t plane);
 // The answer that nothing will ever serve (Refusal::never), for a refusal made before the core is asked.
 Refusal neverRefusal();
 // Testing: `a` freed as the reclaim step frees a retired allocation (the backend asked, and the release counted by the

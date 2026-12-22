@@ -246,7 +246,8 @@ bool nativeIsRender(const PassGraph&, uint32_t pass);
 //  - OwnCompute (a Native pass with no rasterised use) and OwnRender (a Render pass, or a Native pass with one,
 //    nativeIsRender): an encoder of its own, which no later pass joins;
 //  - EndsEncoder (Timestamp): ends the open encoder (it splits the command buffer); the next pass opens one;
-//  - Nothing (HandOff): records nothing, and leaves an open encoder open.
+//  - Nothing (HandOff): records nothing, and leaves an open encoder open (Vulkan releases an exportable surface's
+//    linear planes to the outside API here: export.h).
 // On VulkanCore every pass is NoEncoders: a list is one command buffer with no encoders, and a pass costs no boundary.
 enum class EncoderUse : uint8_t { NoEncoders, SharesCompute, OwnCompute, OwnRender, EndsEncoder, Nothing };
 EncoderUse encoderUseOf(const PassGraph&, uint32_t pass, DeviceClass);

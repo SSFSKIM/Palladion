@@ -12,6 +12,7 @@
 
 #include "palladion/graph/key.h"
 #include "palladion/render/loop/engine.h"
+#include "no_load_guard.h"
 #include "product_cases.h"
 #include "support.h"
 
@@ -54,6 +55,7 @@ struct Plans {
     add(w.r, std::move(x));
     for (auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) w.r.prefer(k.id, c, {k.id});
     job.spec.id = 1;
+    job.spec.window = 4;
     job.spec.streams = {{3, 0}};
     job.registry = w.snapshot();
     job.pipelines = w.pipelines();
@@ -160,7 +162,7 @@ struct EngineTestPeer {
     EXPECT_EQ(rooms + detached, refusals);
     if (resident) EXPECT_GT(detached, 0u);
     EXPECT_EQ(e.core_.attemptRecords().size(), 2u);
-    EXPECT_TRUE(e.core_.attemptRecords().rbegin()->second.cold);
+    EXPECT_TRUE(e.core_.attemptRecords().uncounted().rbegin()->second.cold);
     EXPECT_EQ(e.core_.failure(1), Failure::Impossible);
     EXPECT_TRUE(e.core_.failureText(1).starts_with("the loop judged the instance final: a product creation"));
     EXPECT_EQ(e.productTicketsOutstanding(), 0u);
