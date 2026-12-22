@@ -113,6 +113,18 @@ EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
 # one part known to be able to hang (cpp/daemon/jobs/src/typeset_call.h). $PALLADION_BUILD_LIMIT sets it.
 BUILD_DEADLINE = 1800.0
 
+
+def _build_deadline() -> float:
+    """Checked before the job is sent: a deadline already past would kill a daemon others use."""
+    text = os.environ.get("PALLADION_BUILD_LIMIT")
+    try:
+        seconds = float(text) if text else BUILD_DEADLINE
+    except ValueError:
+        seconds = 0.0
+    if not 0 < seconds <= 1e6:
+        raise DaemonError(f"PALLADION_BUILD_LIMIT is {text!r}: a number of seconds above 0, at most 1e6")
+    return seconds
+
 __all__ = ["run", "Runner", "main_flags", "exit_on_diagnostic", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON",
            "EXIT_UNBOUND"]
 
@@ -413,7 +425,7 @@ class Runner:
         J.BuildRequestAddJobsSchema(b, sid)
         J.BuildRequestAddPackage(b, pkg)
         b.Finish(J.BuildRequestEnd(b))
-        payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=float(os.environ.get("PALLADION_BUILD_LIMIT") or BUILD_DEADLINE))
+        payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())
         r = J.BuildReply.GetRootAs(payload, 0)
         o = r.Outcome()
         extra = {}
