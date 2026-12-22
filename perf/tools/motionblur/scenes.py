@@ -1,4 +1,5 @@
-"""The study's scenes: `python scenes.py NAME OUT.wire`."""
+"""The study's scenes: `python scenes.py NAME OUT.wire [FPS]`."""
+from fractions import Fraction
 import math
 from pathlib import Path
 import sys
@@ -7,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "python")]
 
 from palladion import expr as E  # noqa: E402
-from palladion.core import Camera, Light, Scene, Surface, Tracker  # noqa: E402
+from palladion.core import Camera, Equation, Light, Scene, Surface, Text, TextStyle, Tracker  # noqa: E402
 from palladion.rate import smooth  # noqa: E402
 from perf.c11.library.cube_shell.scene import TRIANGLES, VERTICES  # noqa: E402
 
@@ -73,5 +74,45 @@ def classroom():
     return scene(revised=False, move_seconds=4)
 
 
+def caption():
+    """Thin text that stands still, over bright and dark posts that go past behind it: an overlay's edge pixels have the
+    3D's moving edges under them. Text is typeset by the daemon: give the scene to palladion.run, not to pld-ir."""
+    s = Scene(fps=30, key="caption", background=(.012, .016, .03))
+    cube = boxes(((0, 0, 0), (1., .4, 9.)))
+    crossing, rest = s.beat(3), s.beat(.5)
+    s.timeline = s.seq(crossing, rest)
+    run = Tracker(key="run")
+    run.value = (0., 0.)
+    run.tween("value", to=(22., 0.), during=crossing)
+    for i in range(14):
+        post = Surface(**cube, key=f"post-{i}")
+        post.base_color, post.roughness = ((1., .45, .06), (.75, .78, .8), (.03, .12, .45))[i % 3], .7
+        post.scale = (.35 + .13 * (i % 3), 1., 1.)
+        post.rotation = (0., math.sin(.07), 0., math.cos(.07))
+        post.translation = (-24. + 2.1 * i + run.read("value"), .5 * (i % 2), 0.)
+        s.add(post)
+    key = Light(key="key")
+    key.rotation = (.5, .1, 0, math.sqrt(1 - .5**2 - .1**2))
+    key.illuminance = 4.
+    sky = Light(kind="environment", key="sky")
+    sky.illuminance = .7
+    eye = Camera(key="eye")
+    eye.vertical_fov = math.radians(34)
+    eye.translation, eye.rotation = (0., -16., 0.), (math.sin(math.pi / 4), 0., 0., math.cos(math.pi / 4))
+    s.add(run, key, sky, eye)
+    white, dark, yellow = (1., 1., 1.), (.004, .005, .01), (1., .66, .04)
+    marks = [(Text(text, style=TextStyle(font_size=size), key=f"line-{i}"), colour, y) for i, (text, size, colour, y) in enumerate((
+        ("The mass of the pendulum does not matter,", .42, white, 1.7), ("only its length and the pull of gravity.", .42, dark, 1.1),
+        ("For small swings this holds to one part in a thousand", .24, white, .4), ("and the period stays the same as the swing dies away.", .24, yellow, 0.)))]
+    marks.append((Equation(r"T = 2\pi\sqrt{\ell/g}", style=TextStyle(font_size=.62), key="formula"), white, -1.4))
+    for mark, colour, y in marks:
+        mark.fill_color, mark.fill_opacity, mark.stroke_width, mark.translation = colour, 1., 0., (-4.5, y, 0.)
+        s.add(mark)
+    return s
+
+
 if __name__ == "__main__":
-    {"flight": flight, "flight-solid": lambda: flight(glass=False), "classroom": classroom}[sys.argv[1]]().write_wire(Path(sys.argv[2]))
+    scene = {"flight": flight, "flight-solid": lambda: flight(glass=False), "classroom": classroom, "caption": caption}[sys.argv[1]]()
+    if len(sys.argv) > 3:
+        scene._frame_rate = Fraction(int(sys.argv[3]))  # their beats are in seconds
+    scene.write_wire(Path(sys.argv[2]))

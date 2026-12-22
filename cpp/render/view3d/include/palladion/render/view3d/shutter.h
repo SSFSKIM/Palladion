@@ -11,6 +11,9 @@
 // first view's, its samples under the overlay's as in a frame of one step, so that a held part of a shot stays as it is
 // when something else begins to move. For the few pixels where something that neither view shows is seen in between, as
 // behind a cube that passes, the first view is drawn once more, in their tiles alone, without each pixel's nearest object.
+// One case stays wrong: what comes out from behind something still and shows only before the first view's instant or after
+// the second's, where both have the background. No pixel there knows of it, and that much of it, at most as wide as a
+// quarter of its motion, is missing for one frame.
 //
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
