@@ -122,7 +122,7 @@ class _RollingPlan(_fit.Plan):
         self.chosen = False
         self._steps = iter(())
         self.ticks, self.ticked = [], []
-        self.plain = self.length and (says == "NumberLine" or not numbers)
+        self.plain = bool(self.length and (says == "NumberLine" or not numbers))
         self.steps = _graduations(view.stops) if numbers or config.get("include_ticks", True) else {}
         self.marks = {v: self._label(v, self._written([v - self.steps[v], v]))
                       for v in sorted(self.steps) if numbers and v not in self.exclude}

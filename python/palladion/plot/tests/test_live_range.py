@@ -174,3 +174,23 @@ def test_moving_range_starts_as_the_ordinary_line():
         expected = P.NumberLine((0, 1), **kwargs)
         points = [m.get_center() for m in line.ticks if at_base([m.node.base("opacity")], "tick")[0]]
         np.testing.assert_allclose(at_base(points, "ticks"), [m.get_center() for m in expected.ticks], atol=1e-12)
+
+
+def test_departing_point_cannot_drag_other_labels_off_the_page():
+    view = P.LiveRange((0, 4), (0, 1))
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    stays, leaves = ax.c2p(.5, 1), ax.c2p(4, 3)
+    label = P.Dot()
+    P.LabelColumn([(stays, label), (leaves, P.Dot())], P.RIGHT, within=P.Area(4.5, -2, 6, 2))
+    view._progress.set_value(1.)
+    assert 4.5 < at_base(label.get_center(), "label")[0] < 6.
+
+
+def test_an_explicit_domain_and_fill_intersect_the_window_in_either_direction():
+    view = P.LiveRange((0, 4), (2, 3))
+    ax = P.Axes(view, (0, 4), x_length=8, y_length=4, tips=False)
+    curve = ax.plot(lambda x: x, x_range=(3.25, 1.5))
+    area = ax.get_area(curve, x_range=(1, 2.5))
+    view._progress.set_value(1.)
+    points = area._base_vertices()
+    np.testing.assert_allclose([points[:, 0].min(), points[:, 0].max()], [-4., 0.], atol=1e-10)

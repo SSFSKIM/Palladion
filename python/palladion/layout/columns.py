@@ -409,6 +409,14 @@ class _Plan:
 
     def _edge(self, reaches, gone=0.):
         """The edge the labels stand on, counted outward."""
+        opacity = [getattr(m.mark, "_plot_opacity", None) for m in self.marks]
+        if any(a is not None for a in opacity):
+            # A point leaving the plot must not push every visible label
+            # out with it. Relinquish its reach as it fades at the edge.
+            back = reaches[0]
+            for r in reaches[1:]:
+                back = X.minimum(back, r)
+            reaches = [r if a is None else r + (1. - a) * (back - r) for r, a in zip(reaches, opacity)]
         out = reaches[0]
         for r in reaches[1:]:
             out = X.maximum(out, r)
