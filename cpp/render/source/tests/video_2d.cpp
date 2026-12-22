@@ -313,7 +313,10 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
     retries = after.retries - before.retries;
   }
   const media::LoopEncoderOpening opening = encoder->opening();
-  rate::Encoded::span(clock.close, [&] { encoder.reset(), session.host.reset(); });
+  rate::Encoded::span(clock.close, [&] {
+    encoder.reset();
+    if (!cold) session.host.reset();  // a cold video did not open it either
+  });
   clock.write(output, movie,
               {mode, "core", "core", scene->package_hash().hex(), device.facts().adapter, count, format.width,
                format.height, drawn, stats.bitstreamBytes},

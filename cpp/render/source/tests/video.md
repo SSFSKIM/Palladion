@@ -146,8 +146,8 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
 - `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
   encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
   video, and `fps` for a run of videos, over which the new core keeps its session open.
-  `fps_with_session` also adds closing the encoder after the file was finished. Part of today's closing
-  lies inside `fps`, since its sink closes the session before the file.
+  `fps_with_session` also adds closing the encoder after the file was finished. Up to and
+  including `encoded-f10e48556`, runs counted today's closing inside its `fps`, a few percent too low.
 - A validated file of each row comes first. It must hold every picture and carry the same stream
   properties as today's, and no decoded picture may be further than 35 dB from today's. Every
   timed file must equal its row's validated file byte for byte, and is then deleted.

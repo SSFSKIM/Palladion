@@ -40,7 +40,8 @@ class Encoded {
     return body();
   }
   void start() { cpu_ = cpu(), began_ = Clock::now(); }
-  void stop() { elapsed_ = since(began_), cpu_ = cpu() - cpu_; }
+  // `after`: how much of the span came after the file was closed. It counts as closing the encoder.
+  void stop(std::uint64_t after = 0) { elapsed_ = since(began_) - after, close += after, cpu_ = cpu() - cpu_; }
 
   struct Row {
     std::string_view mode, arm, row;

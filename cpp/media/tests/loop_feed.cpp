@@ -83,9 +83,10 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
     std::condition_variable freed;
     std::vector<uint32_t> ready;
     for (uint32_t i = 0; i < sink->ring(); ++i) ready.push_back(i);
-    wokenEarly_ = 0;
+    wokenEarly_ = released_ = 0;
     sink->onRelease([&](uint32_t i) {
         std::lock_guard l(m);
+        ++released_;
         wokenEarly_ += sink->surface(i)->state() != gpu::SurfaceState::Free;
         ready.push_back(i);
         freed.notify_one();

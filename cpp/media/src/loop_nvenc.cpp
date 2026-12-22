@@ -140,7 +140,8 @@ public:
     NvencLoopEncoder(const LoopEncoderOptions& o, std::shared_ptr<NvencHost> host)
         : o_(o), host_(std::move(host)), cuda_(host_->cuda()) {}
     ~NvencLoopEncoder() override {
-        if (opener_.joinable()) opener_.join();
+        if (!opener_.joinable()) return;  // no more than surfaces was made, and the host may still be opening
+        opener_.join();
         // In dependency order: the session's resources, the session, CUDA's view of the memory, the surfaces, the host.
         if (cuda_.ctx) {
             Current c(cuda_);
@@ -466,6 +467,7 @@ public:
         if (o.surface < 0 || size_t(o.surface) >= encoder_->slots.size()) return;
         const uint32_t index = uint32_t(o.surface);
         if (why.empty() && !coded_) why = begin();
+        if (!why.empty()) return release(index);  // before anything the session's opening writes is read
         // One picture with its repeats; more only for a run past the writer's reach, or without repeats.
         const uint32_t most = encoder_->repeats() ? kReach : 1;
         for (uint32_t at = 0; why.empty() && at < o.count; at += most) {
