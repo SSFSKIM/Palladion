@@ -142,12 +142,12 @@ def settle(c, got):
         return {id(iv): times[id(iv)][1] - times[id(iv)][0] for iv in of}
 
     def held(times) -> list:
-        """(each group, the point its last member ends at, how long it is held past that)."""
+        """(each group, the points its last members end at, how long it is held past them)."""
         out = []
         for iv in groups:
-            last = max(iv.children, key=lambda x: times[id(x)][1], default=None)
-            point, frame = (iv.start, times[id(iv)][0]) if last is None else (last.end, times[id(last)][1])
-            out.append((iv, point, times[id(iv)][1] - frame))
+            start, end = times[id(iv)]
+            last = max((times[id(x)][1] for x in iv.children), default=start)
+            out.append((iv, [x.end for x in iv.children if times[id(x)][1] == last] or [iv.start], end - last))
         return out
 
     def longer(a, b) -> bool:
@@ -156,9 +156,10 @@ def settle(c, got):
     def bound(table, times, lasting) -> None:
         """Holds no group longer than in the placement `times`, and `lasting` as long as in it:
         what it meets itself."""
-        for iv, point, n in held(times):
-            table.constrain(point, iv.end, hi=T.Flicks(n * table.frame), label="a group ends with its members",
-                            site=iv.site)
+        for iv, points, n in held(times):
+            for point in points:  # each, so the order they are written in decides nothing
+                table.constrain(point, iv.end, hi=T.Flicks(n * table.frame), label="a group ends with its members",
+                                site=iv.site)
         for iv in lasting:
             if iv.min // table.frame != iv.max // table.frame:
                 n = T.Flicks((times[id(iv)][1] - times[id(iv)][0]) * table.frame)
@@ -171,9 +172,13 @@ def settle(c, got):
     if longer(least, shortest):
         # A length is itself the reason a group is held: a `Hold` before an action pinned to one
         # that came late has stretched with it. The lengths of a solve that holds none longer
-        # than the shortest ones need.
+        # than the shortest ones need, and ends nothing later than the first: stretching an early
+        # action would do both of these no harm, and make what follows it late. The least
+        # placement of the shortest lengths meets every one of these bounds.
         table = c.core.timing_fork()
         bound(table, shortest, fixed)
+        for iv in intervals:
+            table.constrain(T.SCENE_START, iv.end, hi=T.Flicks(solved[id(iv)][1] * table.frame), site=iv.site)
         least = _least(c, lengths(frames(solve.solved_frames(table.timing_wire()))))
     bound(c.core, least, actions)
     return solve.solved_frames(c.core.timing_wire())

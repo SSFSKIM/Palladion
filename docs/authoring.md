@@ -70,7 +70,7 @@ The axes take new ranges and steps, and a third point gets its mark, its colour,
 
 Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. The next request is usually an arc, a number or a label that depends on the same motion. What else there is, by what you want to do, is [listed at the end](#what-there-is).
 
-**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, then a contact sheet (`--no-sheet` leaves it out).
+**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
 
 ## Small scenes too
 
@@ -322,7 +322,7 @@ rule = P.Underline(words)                       # under the text as it broke
 
 ## Read a plot
 
-`ax.c2p(x, y)` is the map from data to the frame. `ax.i2gp(x.value, curve)` is the point of the drawn curve at `x`, `ax.i2gc` its coordinates; both take values that move. For a mark that also moves with the whole plot, read both live: `P.Dot(ax.live.i2gp(x.value, curve.live))`. Move axes, curve and fills together, `P.VGroup(ax, curve, fill)`.
+`ax.c2p(x, y)` is the map from data to the frame. `ax.i2gp(x.value, curve)` is the point of the drawn curve at `x`, `ax.i2gc` its coordinates; both take values that move. Given one after a play, they read the plot where that play left it and all it follows, its trackers, formula and range, live. For a mark that also moves with the whole plot, read both live: `P.Dot(ax.live.i2gp(x.value, curve.live))`. Move axes, curve and fills together, `P.VGroup(ax, curve, fill)`.
 
 - Change a formula through a tracker inside one plot: `ax.plot(lambda t: k.value*t*t)`. `Transform(g, h)` morphs the drawing, and `g` still answers for the old one.
 - `ax.get_area(curve, x_range=(0, x.value))` fills. `ax.get_riemann_rectangles(curve, x_range=(0, x.value), count=4)` keeps the number of strips, `dx=` their width.
