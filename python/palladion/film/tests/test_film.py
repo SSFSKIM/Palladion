@@ -124,13 +124,13 @@ def test_the_sheet_shows_every_shot_as_often():
     rate = Fraction(30)
     (page,) = sheet.pages([("a", 0, 300), ("b", 30, 150)], rate)
     assert page[0][1] == [25, 75, 125, 175, 225, 275] and page[1][1] == [40, 60, 80, 100, 120, 140]
-    assert page[1][2][:2] == ["b 1.34 s", "b 2.00 s"]
+    assert page[1][2][:2] == ["1.34 s  b", "2.00 s  b"]
     for n, each in ((1, 6), (4, 6), (5, 4), (11, 2), (12, 2), (13, 1), (24, 1), (39, 1)):
         found = sheet.pages([(f"s{i}", 0, 1000) for i in range(n)], rate)
         assert {len(frames) for page in found for _, frames, _ in page} == {each}
         assert [i for page in found for i, _, _ in page] == list(range(n))
         assert all(sum(len(f) for _, f, _ in page) <= 24 for page in found) and len(found) == (2 if n == 39 else 1)
-    assert sheet.pages([("short", 5, 7)], rate) == [[(0, [5, 6], ["short 0.17 s", "short 0.20 s"])]]
+    assert sheet.pages([("short", 5, 7)], rate) == [[(0, [5, 6], ["0.17 s  short", "0.20 s  short"])]]
 
 
 def test_a_label_takes_you_to_its_picture():
@@ -138,8 +138,7 @@ def test_a_label_takes_you_to_its_picture():
         for frame in (*range(300), 20_270):
             at = Fraction(sheet.frame_at_or_after(frame, rate))
             assert int(at * rate) == frame == frame_of(at, rate)
-    long = sheet.label("n" * 50, 100, Fraction(30))
-    assert len(long) == 39 and long.endswith("n 3.34 s")
+    assert sheet.label("02_area", 372, Fraction(30)) == "12.40 s  02_area"
 
 
 def test_the_worst_status():

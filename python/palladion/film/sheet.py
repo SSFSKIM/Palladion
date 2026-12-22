@@ -5,7 +5,6 @@ from __future__ import annotations
 from fractions import Fraction
 
 PAGE = 24  # cells
-LABEL = 39  # characters a cell's strip has room for
 
 
 def frame_at_or_after(frame: int, rate: Fraction) -> str:
@@ -19,9 +18,9 @@ def frame_at_or_after(frame: int, rate: Fraction) -> str:
 
 
 def label(name: str, frame: int, rate: Fraction) -> str:
-    """The scene's name and the time in it, which `--scene` and `--at` take."""
-    at = f" {frame_at_or_after(frame, rate)} s"
-    return name[:LABEL - len(at)] + at
+    """The time in the scene and its name, which `--at` and `--scene` take. The time first: the
+    sheet cuts a caption at about 39 characters."""
+    return f"{frame_at_or_after(frame, rate)} s  {name}"
 
 
 def pages(shots: list[tuple[str, int, int]], rate: Fraction) -> list[list[tuple[int, list[int], list[str]]]]:

@@ -212,8 +212,8 @@ def test_the_pictures_that_are_asked_for(bench, monkeypatch, capsys):
     assert "1 s of the film is --scene tall --at 0.50" in capsys.readouterr().err
     assert sheet == "both.sheet.png" and kw["first_cell"] == 1
     assert [(p[0].name, p[1], len(p[2]), p[3][0]) for p in parts] == [
-        ("lesson.question.pldn", shots[0]["package_hash"], 6, "question 0.04 s"),
-        ("lesson.tall.pldn", shots[1]["package_hash"], 6, "tall 0.10 s")]
+        ("lesson.question.pldn", shots[0]["package_hash"], 6, "0.04 s  question"),
+        ("lesson.tall.pldn", shots[1]["package_hash"], 6, "0.10 s  tall")]
 
 
 def test_a_film_in_the_spare_process_is_the_same(bench):
