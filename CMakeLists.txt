@@ -21,6 +21,7 @@ set(PALLADION_DIRECTORIES
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
   cpp/render/view3d                                 # N4 3D producer (C12)
+  cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/loop                                   # N4 frame loop (C12)
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
@@ -38,6 +39,7 @@ set(PALLADION_DIRECTORIES
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/loop                                      # N4 frame loop (C12)
+  shaders/overlay2d                                 # N4 2D nodes (C12)
   shaders/expr                                      # K8
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
