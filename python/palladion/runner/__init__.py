@@ -7,7 +7,8 @@ run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `r
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
-                     [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
+                     [--preset NAME] [--size WxH] [--shutter-angle DEGREES] [--shutter-steps N]
+                     [--sink hardware|readback] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
                      [--at SECONDS]
 
@@ -15,6 +16,11 @@ the usage status unless it is given the script it means, `run(scene, script=...)
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
 after the build starts from the `.pldn` and needs no Python (`palladion render` does the same
 from the package alone).
+
+`--shutter-angle` draws motion blur of that shutter length in every picture and in the video, 1 to 360
+degrees: 180 is a film camera's, 360 the whole frame. `--shutter-steps`, 1 to 8, asks for plain steps
+instead, for whoever wants a certain number of them: over the angle, or over 180 degrees with none given.
+Neither, or one step, is no blur.
 
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
@@ -248,6 +254,11 @@ def _parser(strict: bool) -> _Parser:
                    help="a sheet of frames A to B, at most twelve even ones: how something moves")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
+    p.add_argument("--shutter-angle", type=_up_to(360), default=0, metavar="DEGREES",
+                   help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); no blur "
+                        "without this or --shutter-steps")
+    p.add_argument("--shutter-steps", type=_up_to(8), default=0, metavar="N",
+                   help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write neither the frame cache nor the chunk store")
     p.add_argument("--cache-write", action="store_true",
@@ -269,6 +280,15 @@ def _parser(strict: bool) -> _Parser:
                         "else $PALLADION_HOME/blobs)")
     p.made = True
     return p
+
+
+def _up_to(most: int):
+    """A flag's whole number from 1 to `most`; 0, its default, says it was not given."""
+    def value(text: str) -> int:
+        if not (text.isascii() and text.isdigit() and len(text) < 10 and 1 <= int(text) <= most):
+            raise argparse.ArgumentTypeError(f"takes a whole number from 1 to {most}, got {text!r}")
+        return int(text)
+    return value
 
 
 def _seconds(text: str) -> Fraction:
@@ -429,6 +449,7 @@ class Runner:
     blob_root: Path | None = None
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
+    shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -558,6 +579,8 @@ class Runner:
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
+        J.RenderSettingsAddShutterAngle(b, self.shutter[0])
+        J.RenderSettingsAddShutterSteps(b, self.shutter[1])
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -769,6 +792,8 @@ class Runner:
                "--blob-root", str(c.roots.blobs), "--preset", preset, "--sink", sink]
         if size != (0, 0):
             cmd += ["--size", f"{size[0]}x{size[1]}"]
+        for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
+            cmd += [flag, str(value)] if value else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         t0 = time.perf_counter()
@@ -1283,8 +1308,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     store = getattr(scene, "selected_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(core.blobs))
-    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "cache": cache,
+                    needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps))
+    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size),
+                          "shutter_angle": flags.shutter_angle, "shutter_steps": flags.shutter_steps, "cache": cache,
                           "builder": invocation.builder()})
     status = EXIT_OK
     from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider

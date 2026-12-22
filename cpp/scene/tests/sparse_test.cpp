@@ -143,7 +143,7 @@ TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
     for (std::int64_t f = 0; f < kFrames; ++f) {
       const std::uint64_t before = w.counts().records_made, hashed = w.counts().overlay_groups_hashed;
       ir::Diagnostics x;
-      const auto desc = w.describe(f, steps, x);
+      const auto desc = w.describe(f, {steps}, x);
       ASSERT_TRUE(desc) << messages(x);
       const std::uint64_t now = w.counts().records_made - before;
       // The glyph is filled (one record) in each overlay step evaluated: the frame moves at every
@@ -159,7 +159,7 @@ TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
     RecordProperty("worker_state_bytes_" + n + "_s" + std::to_string(steps), std::to_string(w.state_bytes()));
     std::printf("sparse %d at %u steps: records made %llu over %lld frames; worker state %zu bytes\n", kSmall, steps,
                 static_cast<unsigned long long>(made), static_cast<long long>(kFrames), w.state_bytes());
-    VerifyMode m{"sparse-" + n, steps, VerifyMode::Order::InOrder};
+    VerifyMode m{"sparse-" + n, {steps}, VerifyMode::Order::InOrder};
     const SelfCheckAs check(modes_self_check());
     const auto r = verify(b->file, m, 0, kFrames, d);
     ASSERT_TRUE(r) << messages(d);
@@ -189,7 +189,7 @@ InOrder in_order(const Built& b, std::uint32_t steps, std::int64_t frames) {
   for (std::int64_t f = 0; f < frames; ++f) {
     const WorkerCounts before = w.counts();
     ir::Diagnostics x;
-    const auto desc = w.describe(f, steps, x);
+    const auto desc = w.describe(f, {steps}, x);
     EXPECT_TRUE(desc) << messages(x);
     if (!desc) return out;
     const WorkerCounts now = w.counts();
@@ -370,7 +370,7 @@ TEST(SceneSparse, AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison) {
   const auto b = sparse(7143, ts, moving);
   ASSERT_TRUE(b);
   ir::Diagnostics d;
-  VerifyMode eight{"sparse-7143-s8", 8, VerifyMode::Order::InOrder};
+  VerifyMode eight{"sparse-7143-s8", {8}, VerifyMode::Order::InOrder};
   const auto r = verify(b->file, eight, 0, 2, d);
   ASSERT_TRUE(r) << messages(d);
   EXPECT_TRUE(clean(*r));
@@ -380,7 +380,7 @@ TEST(SceneSparse, AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison) {
   // table limit) as the description N1 makes of it.
   auto e = eval::SceneEvaluator::create(*b->container, d);
   ASSERT_TRUE(e) << messages(d);
-  const auto bytes = e->snapshot(1, 8, d);
+  const auto bytes = e->snapshot(1, {8}, d);
   ASSERT_TRUE(bytes) << messages(d);
   ir::Diagnostics bridge_d;
   const auto bridged = describe_snapshot(*bytes, bridge_d);
@@ -388,7 +388,7 @@ TEST(SceneSparse, AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison) {
   const auto o = OpenedScene::open(b->file, d);
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
-  const auto described = w.describe(1, 8, d);
+  const auto described = w.describe(1, {8}, d);
   ASSERT_TRUE(described) << messages(d);
   EXPECT_EQ(bridged->digest, described->digest);
 }
@@ -434,9 +434,9 @@ TEST_P(SceneSparseCamera, ACameraMoveLeavesTheNodesUnderTheViewGroupResident) {
     for (std::uint32_t steps : {1u, 8u}) {
       Worker w(o);
       ir::Diagnostics x;
-      ASSERT_TRUE(w.describe(0, steps, x)) << messages(x);
+      ASSERT_TRUE(w.describe(0, {steps}, x)) << messages(x);
       const WorkerCounts first = w.counts();
-      for (std::int64_t f = 1; f < kFrames; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+      for (std::int64_t f = 1; f < kFrames; ++f) ASSERT_TRUE(w.describe(f, {steps}, x)) << messages(x);
       const WorkerCounts now = w.counts();
       const std::uint64_t under = now.steps_by_class[0] + now.steps_by_class[1] - first.steps_by_class[0] -
                                   first.steps_by_class[1];
@@ -458,7 +458,7 @@ TEST_P(SceneSparseCamera, ACameraMoveLeavesTheNodesUnderTheViewGroupResident) {
   }
   for (std::uint32_t steps : {1u, 8u}) {
     ir::Diagnostics d;
-    VerifyMode m{"camera-715", steps, VerifyMode::Order::InOrder};
+    VerifyMode m{"camera-715", {steps}, VerifyMode::Order::InOrder};
     const auto r = verify(b->file, m, 0, kFrames, d);
     ASSERT_TRUE(r) << messages(d);
     EXPECT_TRUE(clean(*r));

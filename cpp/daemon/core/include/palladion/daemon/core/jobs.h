@@ -76,6 +76,10 @@ struct JobReply {
   Bytes payload;
   std::vector<Bytes> resources;  // sent as resource frames after the Result
   bool shutdown = false;         // the daemon exits once this reply is sent
+  // Work of the job's that its client need not wait for: run by the worker with the reply on its way, and over before
+  // the next job starts. It says itself, in the log, what fails. A stopping daemon gives it a moment and then ends.
+  // Of a Calls::Yes job: run before the reply.
+  std::function<void()> after;
 };
 
 // What a job throws to fail: the client gets status Failed with this message. Any

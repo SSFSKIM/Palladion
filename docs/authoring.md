@@ -46,6 +46,8 @@ From a checkout with the release tools built, run `tools/env python3 scene.py --
 
 While you are changing a scene, run `tools/env build/release/bin/palladion preview scene.py --at 1.5` instead. It writes the frame at 1.5 s to `scene.out/scene.frame.png` first and says so, before it builds the rest of the scene, then the contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture. From the second run on it starts faster than `python3 scene.py`, and does the same otherwise.
 
+`--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 180 is a film camera's, 360 the whole frame. Without it there is none. `--shutter-steps N` is for a certain number of plain steps instead.
+
 ## Make an edit
 
 Now the dollar shrinks instead. Change what the lesson says and nothing about where it goes:

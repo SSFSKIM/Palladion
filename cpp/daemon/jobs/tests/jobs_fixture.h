@@ -8,6 +8,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -134,6 +135,7 @@ struct Daemon {
   fs::path dir;
   Roots roots;
   std::vector<JobReply> replies;  // the tables call() returns read from these
+  bool hold_after = false;        // what a job leaves for after its reply is the test's to run, from its reply
 
   Daemon() {
     register_jobs(registry);
@@ -156,6 +158,7 @@ struct Daemon {
     static const std::string build_id(64, '0');
     const JobRequest q{job, roots, payload, {}, build_id};
     replies.push_back(j->run(q));
+    if (!hold_after && replies.back().after) std::exchange(replies.back().after, nullptr)();
     flatbuffers::Verifier v(replies.back().payload.data(), replies.back().payload.size());
     EXPECT_TRUE(v.VerifyBuffer<T>(nullptr));
     return flatbuffers::GetRoot<T>(replies.back().payload.data());

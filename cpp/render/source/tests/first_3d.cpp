@@ -199,7 +199,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   std::vector<ir::Hash> expected;
   scene::Worker oracle(scene);
   for (U pos = 0; pos < count; ++pos) {
-    auto value = oracle.describe_oracle(frames[pos], steps);
+    auto value = oracle.describe_oracle(frames[pos], {steps});
     require(value && !value->scene3->draws.empty(), "expected a Classroom view");
     expected.push_back(value->digest);
     // Demand every position once before sealing. Discard the descriptions:

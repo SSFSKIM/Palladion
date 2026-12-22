@@ -77,8 +77,8 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(graph::frame_key(*first->graph), graph::frame_key(*again->graph));
   EXPECT_TRUE(first->ranges.empty());
   EXPECT_TRUE(other->ranges.empty());
-  EXPECT_EQ(other->context->description->digest, scene::Worker(opened).describe_oracle(1, 2)->digest);
-  EXPECT_EQ(first->context->description->digest, scene::Worker(opened).describe_oracle(8, 2)->digest);
+  EXPECT_EQ(other->context->description->digest, scene::Worker(opened).describe_oracle(1, {2})->digest);
+  EXPECT_EQ(first->context->description->digest, scene::Worker(opened).describe_oracle(8, {2})->digest);
   EXPECT_EQ(first->context->producers.view->mesh(0).entry, other->context->producers.view->mesh(0).entry);
 
   source.reset();
@@ -131,7 +131,7 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
     for (std::uint32_t k = 0; k < n; ++k, ++at) {
       EXPECT_EQ(frames.frames(0, at), 1u);
       EXPECT_EQ(run->frameKey, frames.describe(0, at)->frameKey) << "frame " << at;
-      EXPECT_EQ(run->context->description->digest, scene::Worker(opened).describe_oracle(at, 2)->digest) << "frame " << at;
+      EXPECT_EQ(run->context->description->digest, scene::Worker(opened).describe_oracle(at, {2})->digest) << "frame " << at;
     }
   }
   EXPECT_EQ(at, end);
@@ -220,6 +220,42 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
   EXPECT_GE(lengths.back(), 3u);
 }
 
+TEST_F(PackageTest, AnotherAngleIsAnotherPictureOnlyWhereSomethingMoves) {
+  {  // moves over frames 0 to 3, then holds to frame 9
+    using eval::test::constant;
+    eval::test::Package p;
+    const auto span = p.frames(4);
+    p.t().root = p.seq({span, p.frames(6)});
+    p.camera();
+    p.tween(p.mesh(0), schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(opened) << eval::test::messages(diag);
+    workers = std::make_shared<SceneWorkers>(opened);
+  }
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<PreloadedStore>(*device);
+  std::vector<std::int64_t> all(10);
+  std::iota(all.begin(), all.end(), 0);
+  const auto at = [&](std::uint32_t angle) {
+    auto input = graph::builtin_preset("preview", *registry).value();
+    input.settings->shutter_steps = 4;
+    input.settings->shutter_angle = angle;
+    auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
+    return PackageSource(workers, all, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store);
+  };
+  PackageSource whole = at(360), quarter = at(90);
+  ASSERT_EQ(whole.positions(), 5u);
+  ASSERT_EQ(quarter.positions(), 5u);
+  for (std::uint32_t p = 0; p < 5; ++p) {
+    const auto digest = quarter.describe(0, p)->context->description->digest;
+    EXPECT_EQ(digest, scene::Worker(opened).describe_oracle(p, {4, 90})->digest) << p;
+    EXPECT_EQ(digest == whole.describe(0, p)->context->description->digest, p == 4) << p;
+  }
+}
+
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
   std::weak_ptr<const scene::OpenedScene> lifetime = opened;
   auto device = gpu::trace::TraceDevice::running(cls);
@@ -237,9 +273,9 @@ TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) 
     ASSERT_TRUE(between->refusal.empty()) << between->refusal;
     ASSERT_TRUE(after->refusal.empty()) << after->refusal;
     scene::Worker oracle(opened);
-    EXPECT_EQ(before->context->description->digest, oracle.describe_oracle(7, 2)->digest);
-    EXPECT_EQ(between->context->description->digest, oracle.describe_oracle(2, 2)->digest);
-    EXPECT_EQ(after->context->description->digest, oracle.describe_oracle(9, 2)->digest);
+    EXPECT_EQ(before->context->description->digest, oracle.describe_oracle(7, {2})->digest);
+    EXPECT_EQ(between->context->description->digest, oracle.describe_oracle(2, {2})->digest);
+    EXPECT_EQ(after->context->description->digest, oracle.describe_oracle(9, {2})->digest);
   }
   opened.reset();
   workers.reset();

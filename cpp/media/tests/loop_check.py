@@ -1,11 +1,13 @@
-"""C12's `loop-check`: `palladion master` drawn by the frame loop (PALLADION_FRAME_PATH=loop), on a package of shapes, one
-of meshes, one of both, and two with a surface given as a formula, which the `master` presets draw with code of each
-package's own.
+"""C12's `loop-check`: `palladion master` and the picture commands drawn by the frame loop (PALLADION_FRAME_PATH=loop), on a
+package of shapes, one of meshes, one of both, and two with a surface given as a formula, which the `master` presets draw with
+code of each package's own.
 
 - the lossless video's frames are the bytes the loop's own program draws (pld-source-runs); a second request in a row,
   its chunks thrown away, gives them again from the same daemon;
 - a row of frames of one key is drawn once, over a cut between two chunks too where one stream holds both (hardware), also
   in a scene that reads the clock, where only the keys can tell;
+- `render`, `frame` and `sheet` show the video's frames, at any size, each row drawn once and an equal frame anywhere in
+  `render` a name of its first file; `keys` gives the keys the video's listing has;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
 - the same packages with N5's 2D function (PALLADION_2D=coverage2d), from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
@@ -13,6 +15,8 @@ package's own.
 - the next daemon finds the last one's pipelines in the cache directory, and a file of them cut short costs it a compile;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
+- motion blur: the frames of the loop's own program at the steps and the angle that are drawn, other chunks for another
+  shutter and the same for the same one however it was asked for, and the picture of no blur wherever nothing moves;
 - beside it a daemon of the present renderer, from the same binaries and in the same directory: its own process, and
   its frames differ from the loop's by little (`--alone` leaves that out, on a host where it has no device).
 
@@ -144,10 +148,16 @@ def main() -> int:
             p.kill()
             return "still there after 15 s"
 
-    def pixels(video: Path) -> np.ndarray:
+    def pixels(video: Path, width: int = width, height: int = height) -> np.ndarray:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba",
                        "-"]).stdout
         return np.frombuffer(data, np.uint8).reshape(-1, height, width, 4)
+
+    def picture(file: Path) -> np.ndarray:
+        size = out_of([tool("ffprobe"), "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", file]).stdout
+        w, h = map(int, size.split(b","))
+        data = out_of([tool("ffmpeg"), "-v", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgba", "-"]).stdout
+        return np.frombuffer(data, np.uint8).reshape(h, w, 4)
 
     def rows(listing: dict, chunks: list[dict]) -> int:
         """Rows of frames of one key, a new one at the start of each of `chunks`."""
@@ -227,11 +237,15 @@ def main() -> int:
             rms, own = float(np.sqrt(np.mean(by.astype(np.float32) ** 2))), {f["render_key"] for f in listing["frames"]}
             hold(rms < 1 and (name == "curved" or 0 < by.max() < 32), f"{name}: the 2D function coverage2d's frames are "
                  f"{rms:.3f} rms away, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
+            its = pixels(video)[60]
             again, back, _ = b.master(packages[name], video, "--sink", "readback")
             hold(result["encode"]["kept"] == 0 and not any(c["made"] for c in back["chunks"]) and pid(env) == before and
                  listing["render_epoch"] != ours["render_epoch"] == back["render_epoch"] and
                  not own & {f["render_key"] for f in ours["frames"]} and np.array_equal(pixels(video), drawn[name]),
                  f"{name}: one daemon and one store, and each function's chunks and keys its own")
+            png = scratch / f"{name}-n5.png"
+            p = run("frame", packages[name], "--preset", "preview", "--size", a.size, "--frame", 60, "--png", png, env=n5)
+            hold(p.returncode == 0 and np.array_equal(picture(png), its), f"{name}: `frame` draws with it too {p.stderr.strip()[-200:]}")
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
                                   (n5, "shared", "preset shared"),  # which the loop has no 3D view for either
                                   ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function")):
@@ -239,9 +253,83 @@ def main() -> int:
                     scratch / "no.mkv", env=its)
             hold(p.returncode == 1 and says in p.stderr and not (scratch / "no.mkv").exists(),
                  f"a 2D function that would not draw: refused, {p.stderr.strip().splitlines()[-1][:200]}")
-        p = run("render", packages["shapes"], "--size", a.size, "--out", scratch / "raw")
-        hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr,
-             "`palladion render` on this daemon: refused by name")
+        for name, package in packages.items():
+            count, raw, listing = lengths[name], scratch / f"{name}-raw", json.loads((scratch / f"{name}.mkv.json").read_text())
+            keys = [f["render_key"] for f in listing["frames"]]
+            p = run("render", package, "--preset", "preview", "--size", a.size, "--out", raw)
+            if p.returncode:
+                hold(False, f"{name}: render: {p.stderr.strip()[-300:]}")
+                continue
+            frames = json.loads((raw / "frames.json").read_text())["frames"]
+            hold(f"rendered {len(set(keys))} of {count} " in p.stdout and [f["render_key"] for f in frames] == keys and
+                 all((raw / f["file"]).read_bytes() == drawn[name][k].tobytes() for k, f in enumerate(frames)),
+                 f"{name}: `render` writes the video's {count} frames, {len(set(keys))} of them drawn, under its keys")
+            at = [count - 1, count // 2, 0, count // 2]
+            (scratch / "frames.json").write_text(json.dumps([{"v": 1, "frame": k} for k in at]))
+            p = run("keys", package, "--preset", "preview", "--size", a.size, "--frames", scratch / "frames.json")
+            hold(p.returncode == 0 and [f["render_key"] for f in json.loads(p.stdout)["frames"]] == [keys[k] for k in at],
+                 f"{name}: `keys` gives them too {p.stderr.strip()[-200:]}")
+            png = scratch / f"{name}.png"
+            p = run("frame", package, "--preset", "preview", "--size", a.size, "--frame", at[1], "--png", png)
+            shown = p.returncode == 0 and pixels(png)
+            hold(shown is not False and np.array_equal(shown[0], drawn[name][at[1]]),
+                 f"{name}: `frame` is the video's frame {at[1]} {p.stderr.strip()[-200:]}")
+            sheets = []
+            for kind, path in (("loop", env), *((("present", present),) if not a.alone else ())):
+                sheet = scratch / f"{name}-{kind}-sheet.png"
+                p = run("sheet", package, "--preset", "preview", "--size", a.size, "--out", sheet, "--no-cache", env=path)
+                sheets.append(picture(sheet) if p.returncode == 0 else p.stderr)
+            hold(isinstance(sheets[0], np.ndarray) and len(np.unique(sheets[0].reshape(-1, 4), axis=0)) > 8 and
+                 (a.alone or sheets[0].shape == sheets[1].shape and
+                  float(np.abs(sheets[0].astype(int) - sheets[1]).mean()) < 0.5),
+                 f"{name}: `sheet`{'' if a.alone else ', and the present renderer draws one like it'}")
+        odd = scratch / "odd.png"
+        p = run("frame", packages["both"], "--preset", "preview", "--size", "854x480", "--frame", 60, "--png", odd)
+        hold(p.returncode == 0 and picture(odd).shape == (480, 854, 4),
+             f"a picture of a size no video has {p.stderr.strip()[-200:]}")
+        for command in (("render", packages["shapes"], "--entity", "--out", scratch / "ids"),
+                        ("pick", packages["shapes"], "--frame", 0, "--at", "5,5")):
+            p = run(*command)
+            hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr and not (scratch / "ids").exists(),
+                 f"`{command[0]}{' --entity' * (command[0] == 'render')}` on this daemon: refused by name")
+        # 90 frames of motion, then 60 that hold. One daemon plans them all, so the frame keys it remembers are asked for too.
+        small, small_at = "320x180", (320, 180)
+
+        def blurred(*flags) -> tuple[dict, list[str], np.ndarray, str]:
+            video = scratch / "blurred.mkv"
+            result, listing, said = b.master(packages["both"], video, "--sink", "readback", *flags, size=small)
+            return result["encode"], [c["key"] for c in listing["chunks"]], pixels(video, *small_at), said
+
+        def programs(shutter: str) -> bytes:
+            oracle = scratch / "blurred.rgba"
+            out_of([ROOT / "build/release/bin/pld-source-runs", packages["both"], *small_at, shutter, 0, 150, oracle],
+                   env={**env, "PALLADION_GPU_ADAPTER": measured["both"]["device"].split(" ", 1)[1]})
+            return oracle.read_bytes()
+
+        _, sharp_keys, sharp, _ = blurred()
+        shots = {f: blurred(*f.split()) for f in ("--shutter-steps 4", "--shutter-angle 90", "--shutter-angle 360")}
+        every = [set(sharp_keys), *(set(keys) for _, keys, _, _ in shots.values())]
+        hold(sum(map(len, every)) == len(set().union(*every)), "another shutter: other chunk keys")
+        for flags, drawn_as in (("--shutter-steps 4", "4/180"), ("--shutter-angle 90", "8/90")):
+            encode, _, shown, _ = shots[flags]
+            moving = np.any(shown != sharp, axis=(1, 2, 3))
+            hold(encode["kept"] == 0 and shown.tobytes() == programs(drawn_as) and moving[1:89].all() and not moving[90:].any(),
+                 f"{flags}: drawn as {drawn_as}, and the picture of no blur where nothing moves")
+        for flags, keys in (("--shutter-angle 90 --shutter-steps 8", shots["--shutter-angle 90"][1]),
+                            ("--shutter-steps 4 --shutter-angle 180", shots["--shutter-steps 4"][1]),
+                            ("--shutter-steps 1", sharp_keys), ("--shutter-angle 90 --shutter-steps 1", sharp_keys)):
+            encode, theirs, _, _ = blurred(*flags.split())
+            hold(theirs == keys and encode["rendered"] == 0, f"{flags}: the chunks there are already")
+        png = scratch / "blurred.png"
+        p = run("frame", packages["both"], "--preset", "preview", "--size", small, "--shutter-angle", 90, "--frame", 30, "--png", png)
+        hold(p.returncode == 0 and np.array_equal(picture(png), shots["--shutter-angle 90"][2][30]),
+             f"`frame` with a shutter is that video's frame {p.stderr.strip()[-200:]}")
+        worker = scratch / "worker"
+        p = run("chunks", packages["both"], "--size", small, "--sink", "readback", "--shutter-angle", 90, "--out", worker)
+        mine, _, _, _ = blurred("--shutter-angle", "90", "--no-cache", "--chunks", str(worker))
+        other, _, _, said = blurred("--no-cache", "--chunks", str(worker))
+        hold(p.returncode == 0 and mine["rendered"] == 0 and mine["chunks_taken"] and not other["chunks_taken"] and
+             f"{worker} holds none of this video's chunks" in said, "a worker's chunks of another shutter: said, and not taken")
         p = run("daemon", "status", env={**env, "PALLADION_FRAME_PATH": "fast"})
         hold(p.returncode != 0 and "PALLADION_FRAME_PATH=fast" in p.stderr, "another value of the variable: refused by name")
 
@@ -258,6 +346,13 @@ def main() -> int:
                 hold(len(theirs) == lengths[name] and rms < 1, f"{name}: the present renderer's frames are {rms:.3f} rms away, "
                      f"{int(by.max())} at most, {100 * float(np.mean(by.any(axis=3))):.2f}% of the pixels")
                 measured[f"{name} against the present renderer"] = {"rms": rms, "most": int(by.max())}
+            for flags, (_, _, shown, _) in shots.items():
+                video = scratch / "blurred-present.mkv"
+                b.master(packages["both"], video, "--sink", "readback", *flags.split(), size=small, env=present)
+                by = np.abs(pixels(video, *small_at).astype(np.int16) - shown)
+                rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
+                hold(rms < 1, f"{flags}: the present renderer's frames are {rms:.3f} rms away, {int(by.max())} at most")
+                measured[f"{flags} against the present renderer"] = {"rms": rms, "most": int(by.max())}
             hold(pid(present) != loops and pid(env) == loops and len(epochs) == 2 and made,
                  "one build, two daemons side by side, and neither takes a chunk of the other's")
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.

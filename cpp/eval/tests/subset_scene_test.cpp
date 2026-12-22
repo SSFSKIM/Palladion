@@ -73,9 +73,9 @@ void expect_subset_as_full(const std::string& name, const SceneEvaluator& e) {
   const SceneEvaluator::Impl& impl = impl_of(e);
   const std::int64_t last = std::max<std::int64_t>(e.duration() - 1, 0);
   for (const std::int64_t from : {std::int64_t(0), last}) {
-    const EvaluatedScene base = impl.evaluate(e.step_times(from, 1)[0]);
+    const EvaluatedScene base = impl.evaluate(e.step_times(from, {1})[0]);
     for (std::int64_t f = 0; f < e.duration() + 2; ++f)
-      for (const std::int64_t t : e.step_times(f, 2))
+      for (const std::int64_t t : e.step_times(f, {2}))
         EXPECT_EQ(subset_difference(e, base, t), "") << name << ": base at frame " << from << ", frame " << f;
   }
 }
@@ -102,7 +102,7 @@ TEST(SubsetScene, ASceneOwningNothingReadsItsBase) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const SceneEvaluator::Impl& impl = impl_of(*e);
-  const EvaluatedScene base = impl.evaluate(e->step_times(3, 1)[0]);
+  const EvaluatedScene base = impl.evaluate(e->step_times(3, {1})[0]);
   EvaluatedScene owned;
   const std::vector<std::int32_t> place(base.nodes.size(), -1);
   const StepScene scene(owned, base.nodes, place);
@@ -118,7 +118,7 @@ TEST(SubsetSceneDeathTest, AWriteOutsideTheSubsetAbortsInEveryBuild) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const SceneEvaluator::Impl& impl = impl_of(*e);
-  const std::int64_t t = e->step_times(3, 1)[0];
+  const std::int64_t t = e->step_times(3, {1})[0];
   const EvaluatedScene base = impl.evaluate(t);
   // Owns the first step's node only: every other step's node is outside.
   EvaluatedScene owned;

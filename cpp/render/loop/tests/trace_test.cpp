@@ -1806,9 +1806,15 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   const char* const kName = "LoadGuardPausesMaster";
   constexpr std::uint32_t kWindow = 2;
   Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
-  r.reopen([](EngineOptions& o) {
+  std::mutex m;
+  std::vector<std::pair<bool, double>> told;
+  r.reopen([&](EngineOptions& o) {
     o.core.loadCeiling = 3000;
     o.loadSampleMs = 0;  // samples are the test's
+    o.onLoadGuard = [&](bool held, double load) {
+      std::lock_guard l(m);
+      told.emplace_back(held, load);
+    };
   });
   auto master = std::make_shared<TestSink>(0, Consumer::Eager);
   auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -1842,6 +1848,10 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   EXPECT_EQ(r.engine->failure(40), Failure::None) << r.engine->failureText(40);
   EXPECT_EQ(master->committed().size(), 24u);
   EXPECT_EQ(edit->committed().size(), 3u);
+  {
+    std::lock_guard l(m);
+    EXPECT_EQ(told, (std::vector<std::pair<bool, double>>{{true, 45.0}, {false, 10.0}}));
+  }
   r.engine->read([&](const Core& c) {
     const Core::Counters& k = counters(c);
     std::printf("[trace] %-34s pauses %llu, master submits at pause %llu of %llu\n", kName,
