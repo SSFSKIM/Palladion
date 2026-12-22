@@ -1,63 +1,4 @@
 {
-  "dot/set_stroke/none/tracker/channels": {
-    "regression": [
-      "cut1/get_stroke_width()"
-    ],
-    "refused": [
-      "last/get_stroke_width()",
-      "last/copy"
-    ],
-    "mismatch": [
-      "last/get_fill_opacity()",
-      "last/get_stroke_opacity()"
-    ]
-  },
-  "expr_line/ScaleInPlace/none/tracker/single": {
-    "mismatch": [
-      "last/copy"
-    ]
-  },
-  "line/set_angle/none/constant/single": {
-    "regression": [
-      "last/get_center()",
-      "last/get_x()",
-      "last/get_y()",
-      "last/width",
-      "last/height",
-      "last/get_start()",
-      "last/get_end()",
-      "last/points",
-      "last/copy"
-    ]
-  },
-  "square/move_to/stroke/tracker/single": {
-    "regression": [
-      "last/get_center()",
-      "last/get_x()",
-      "last/get_y()",
-      "last/width",
-      "last/height",
-      "last/get_start()",
-      "last/get_end()",
-      "last/points"
-    ],
-    "refused": [
-      "last/copy"
-    ]
-  },
-  "line/put_start_and_end_on/none/constant/single": {
-    "regression": [
-      "last/get_center()",
-      "last/get_x()",
-      "last/get_y()",
-      "last/width",
-      "last/height",
-      "last/get_start()",
-      "last/get_end()",
-      "last/points",
-      "last/copy"
-    ]
-  },
   "dot/Transform/none/constant/single": {
     "refused": [
       "last/get_center()",
@@ -74,46 +15,6 @@
       "last/get_stroke_opacity()",
       "last/get_stroke_width()",
       "last/copy"
-    ]
-  },
-  "dot/set_fill/opacity/constant/same": {
-    "refused": [
-      "last/get_fill_color()",
-      "last/get_fill_opacity()",
-      "last/get_stroke_color()",
-      "last/get_stroke_opacity()",
-      "last/get_stroke_width()",
-      "last/copy"
-    ]
-  },
-  "expr_line/scale/points/constant/LaggedStart": {
-    "regression": [
-      "last/get_center()",
-      "last/get_x()",
-      "last/get_y()",
-      "last/width",
-      "last/height",
-      "last/get_start()",
-      "last/get_end()",
-      "last/points"
-    ],
-    "refused": [
-      "last/copy"
-    ]
-  },
-  "square/set_fill/none/tracker/repaint": {
-    "regression": [
-      "cut1/get_fill_color()",
-      "cut1/get_fill_opacity()"
-    ],
-    "refused": [
-      "last/get_fill_color()",
-      "last/get_fill_opacity()",
-      "last/copy"
-    ],
-    "mismatch": [
-      "last/get_stroke_color()",
-      "last/get_stroke_width()"
     ]
   }
 }
