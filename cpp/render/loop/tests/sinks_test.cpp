@@ -914,7 +914,7 @@ TEST(SinkLoop, ASinkGetsEachFrameOfARun) {
     for (std::uint32_t p = 0; p < lengths.size(); ++p)
       for (std::uint32_t k = 0; k < lengths[p]; ++k, ++frame) {
         EXPECT_EQ(c.positions[frame], frame) << "delivered out of order";
-        EXPECT_TRUE(c.frames[frame] == outputOf(p)) << "frame " << frame << " is not position " << p << "'s";
+        EXPECT_TRUE(c.frames[frame] == outputOf(p, c.frames[frame].size())) << "frame " << frame << " is not position " << p << "'s";
       }
   }
   expectDelivered(r, 4);  // a position each, whatever it stands for

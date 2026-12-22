@@ -142,7 +142,10 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     if (!measured) job.renderEpoch = ir::blake3(base.renderEpoch.bytes);
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), 0);
-    job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store);
+    // Every frame a position of its own: this row times drawing, beside a renderer that is asked for every frame too.
+    job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
+                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                         source::ViewBounds::Whole, source::Positions::Frames);
     std::shared_ptr<Counted> counted;
     if (verify) job.source = counted = std::make_shared<Counted>(job.source);
     media::LoopRawSinkOptions raw;
