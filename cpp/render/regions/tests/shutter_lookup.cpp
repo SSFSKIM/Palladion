@@ -228,7 +228,7 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
       each([&](u32 which) { p.which = which, e.dispatch(k["csLists"], &p, sizeof p, tiles, 2); });
     });
     stamp("lists");
-    pass({{list, R, C}, {kinds, RW, C}, {queue, RW, C}}, [&](PassEncoder& e, Push& p, u32) {
+    pass({{own, R, C}, {list, R, C}, {kinds, RW, C}, {queue, RW, C}}, [&](PassEncoder& e, Push& p, u32) {
       e.dispatch(k["csKinds"], &p, sizeof p, (tiles + 63) / 64);
     });
     stamp("kinds");

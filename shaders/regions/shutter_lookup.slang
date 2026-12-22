@@ -213,6 +213,30 @@ void csLists(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
 }
 
 // ---------------------------------------------------------------- the kinds of tile
+// Whether every surface that a tile's reads can meet has the one motion it lists. A tile that a moving object fills lists
+// that alone, since a neighbour that stands still never reaches it, and yet its reads run past the object.
+bool alike(uint view, uint layer, uint tile) {
+    const List near = g.lists[slotOf(view, layer, 0, tile)];
+    if (near.n != 1u) return false;
+    const float4 time = g.views[view].time;
+    const float2 v = unpacked(near.v[0]);
+    const uint2 tiles = g.p->tiles;
+    const float2 at = float2(tile % tiles.x, tile / tiles.x), d = -v / float(kTile);
+    const float f0 = (time.y - time.x) / (time.z - time.y), f1 = (time.z - time.x) / (time.z - time.y);
+    const int steps = 1 + int(min((f1 - f0) * max(abs(d.x), abs(d.y)), 500.0));
+    for (int i = 0; i <= steps; ++i) {
+        const float2 p = at + d * (f0 + (f1 - f0) * float(i) / float(steps));
+        const int2 lo = max(int2(floor(p + 0.01)), int2(0)), hi = min(int2(floor(p + 0.99)), int2(tiles) - 1);
+        for (int y = lo.y; y <= hi.y; ++y)
+            for (int x = lo.x; x <= hi.x; ++x) {
+                const uint from = (view * kLayers + layer) * tileCount() + uint(y) * tiles.x + uint(x);
+                const uint n = min(g.own[from].n & 0xffu, kMost);
+                for (uint m = 0; m < n; ++m)
+                    if (distance(unpacked(g.own[from].v[m]), v) > g.p->tolerance) return false;
+            }
+    }
+    return true;
+}
 static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u;
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -229,7 +253,10 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         List* a = g.lists + slotOf(k, 0, 0, tile);
         float longest = a->longest;
         if (see) longest = max(longest, g.lists[slotOf(k, 1, 0, tile)].longest);
-        if (a->n != 1u) plain = false;
+        const bool one = alike(k, 0, tile);
+        if (one) code |= 1u << (16u + 2u * k);
+        else plain = false;
+        if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
         const float reach = longest * 0.5 + 1.0;
         if (any(lo < reach) || any(hi + reach > float2(g.p->size))) plain = false;
         if (longest < 1.0) continue;
@@ -318,7 +345,7 @@ Hit place<let layer : uint>(uint k, uint tile, float2 at, float t, uint n, inout
     const ViewRef r = g.views[k];
     const float f = past(r, t);
     Hit hit = {at - f * here, hereNear};
-    if (n == 1u) {
+    if ((g.kinds[tile] >> (16u + 2u * k + layer) & 1u) != 0u) {
         if (inside(hit.at)) return hit;
     } else if (look<layer>(r, at, f, slotOf(k, layer, 0, tile), n, own, hit)) return hit;
     if (g.p->views > 1u) {
@@ -417,7 +444,9 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
         ow += share / float(n) * a;
         s += share / float(n) * b;
     }
-    // Over the shutter's mean: an edge's samples are not kept apart, since a blurred view has none.
+    // Over the shutter's mean: an edge's samples are not kept apart, since a blurred view has none. Where nothing moves
+    // it has them, and there a graph's form should add the views by `contribution`: that takes the edge pixels which are
+    // off by more than 8 codes from 2.5% to 0.4% (motion_blur.cpp's still_overlay).
     g.picture[xy] = float4(closeRun(ow, float4(s, 1), ov), 1);
 }
 [shader("compute")]
