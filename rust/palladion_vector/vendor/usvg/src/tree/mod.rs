@@ -1724,6 +1724,7 @@ pub struct Tree {
     pub(crate) definitions: Vec<Definition>,
     pub(crate) notes: Vec<Note>,
     pub(crate) source: Option<String>,
+    pub(crate) size_is_guessed: bool,
 }
 
 impl Tree {
@@ -1740,6 +1741,11 @@ impl Tree {
     /// The text of the file, for a picture embedded in another.
     pub fn source(&self) -> Option<&str> {
         self.source.as_deref()
+    }
+
+    /// The file gives no size, so it is that of what it draws, without strokes.
+    pub fn size_is_guessed(&self) -> bool {
+        self.size_is_guessed
     }
 
     /// Image size.

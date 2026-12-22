@@ -249,7 +249,7 @@ impl Builder<'_> {
                 && b.right() <= size.width() + slack
                 && b.bottom() <= size.height() + slack
         });
-        if !inside {
+        if !inside && !tree.size_is_guessed() {
             let edge = Rect::new(0.0, 0.0, wide(size.width()), wide(size.height()));
             let fill = Fill { paint: Paint::Color(Color { r: 0, g: 0, b: 0 }), opacity: 1.0, even_odd: false };
             let edge = self.add(Node::new(Kind::Path(Path {

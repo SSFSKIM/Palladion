@@ -274,7 +274,7 @@ fn text_is_its_outlines_and_says_what_its_font_lacks() {
 fn conditions_decide_what_is_drawn_and_say_so() {
     let i = read(
         r##"
-<switch><title>t</title><foreignObject width="9" height="9"/><g id="taken"><rect width="9" height="9" wibble="1"/></g><blink/></switch>
+<switch><title>t</title><foreignObject width="9" height="9"/><g requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"/><g id="taken"><rect width="9" height="9" wibble="1"/></g><blink/></switch>
 <g id="korean" systemLanguage="ko"><blink/></g>
 <rect id="own" width="9" height="9" requiredFeatures="http://example.org/mine"/>
 <switch><g systemLanguage="ko"><blink/></g><g id="english" systemLanguage="ko, en-GB"/></switch>"##,
@@ -285,6 +285,7 @@ fn conditions_decide_what_is_drawn_and_say_so() {
         "SVG_NOT_DRAWN g: not drawn: it asks for a language, a feature or an extension that isn't there [4]",
         "SVG_NOT_DRAWN rect: not drawn: it asks for a language, a feature or an extension that isn't there [5]",
         "SVG_UNSUPPORTED foreignObject: an element; its switch draws another branch [3]",
+        "SVG_UNSUPPORTED g: an element; its switch draws another branch [3]",
         "SVG_UNSUPPORTED wibble: 1 [3]",
     ];
     assert_eq!(reports(&i), expected);

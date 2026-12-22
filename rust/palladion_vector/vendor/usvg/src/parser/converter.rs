@@ -350,6 +350,7 @@ pub(crate) fn convert_doc(
         definitions: Vec::new(),
         notes: Vec::new(),
         source: None,
+        size_is_guessed: false,
     };
 
     if !svg.is_visible_element(opt) {
@@ -422,6 +423,7 @@ pub(crate) fn convert_doc(
         tree.fonts = cache.fonts.into_used_fonts();
     }
 
+    tree.size_is_guessed = restore_viewbox;
     if restore_viewbox {
         calculate_svg_bbox(&mut tree);
     }

@@ -417,7 +417,12 @@ impl<'a, 'input> Account<'a, 'input> {
                 for child in node.children().filter(is_svg) {
                     let known = ELEMENTS.contains(&child.tag_name().name());
                     let passes = open && usvg::passes_conditions(child, &self.options);
-                    if passes && !known && !SILENT_ELEMENTS.contains(&child.tag_name().name()) {
+                    // Browsers no longer read `requiredFeatures`, so they draw this branch.
+                    let featured = child.has_attribute("requiredFeatures")
+                        && !child.has_attribute("requiredExtensions")
+                        && !child.has_attribute("systemLanguage");
+                    let missed = open && if passes { !known } else { featured };
+                    if missed && !SILENT_ELEMENTS.contains(&child.tag_name().name()) {
                         let (name, line) = (child.tag_name().name(), self.line(child));
                         self.reports.add("SVG_UNSUPPORTED", name, "an element; its switch draws another branch", line);
                     }
