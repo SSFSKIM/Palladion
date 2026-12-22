@@ -101,13 +101,47 @@ At x = .5 the marker is halfway from (0, 0) to (1, 1): **y = .5**.
 Omit `samples=3` and the formula gives **y = .25**. Use `ax.i2gc(x.value, g)`
 for the data coordinates, `ax.i2gp(x.value, g)` for a point on the plot’s axes.
 These read the captured graph; rebinding a name in the original Python function
-does not change the curve. A transform applied to the graph alone is not part
-of this coordinate conversion.
+does not change the curve. A plain input query uses the axes at the script
+line. A transform applied to the graph alone is not part of that conversion.
+
+For a marker that moves with the whole plot, use the live view:
+
+```python
+plot = P.VGroup(ax, g)
+dot = P.Dot(ax.live.i2gp(x.value, g.live))
+scene.add(x, plot, dot)
+scene.play(plot.animate.shift(P.UP))
+```
+
+Live plot attachments carry the original axes through the graph's world
+transform. Move the axes and graph together. A `Transform(g, h)` morphs
+drawings, not data: after it, query `h`. For continuous changes to a formula,
+animate a tracker inside one plot instead. In an animation target,
+`at_start(ax).i2gp(x, at_start(g))` captures the graph's frame and tracker
+reads together; a separately supplied input `x` keeps its own binding.
+Absolute scene time cannot be captured this way. Drive the plot with a
+tracker instead.
+
+Secant labels stay upright. Fixed labels shrink to fit the actual leg
+lengths, even on turned axes. Live labels keep the size you give them
+and follow their legs, so a shrinking interval doesn't shrink the text.
+
+For parametric and polar plots, the input is the parameter or angle.
+With `samples=`, `i2gp` follows the straight chords, as do dashes and
+`point_from_proportion` (which measures distance, not parameter).
+A polar `i2gc` returns the signed radius interpolated between samples;
+the chord between two rays need not lie on the ray at the given angle.
+A fill under a path takes parameter bounds and projects each endpoint
+to the axis at its actual x. Strips and fills between graphs instead
+need a shared x: use `ax.plot` unless the parameter is itself x.
 
 Use `count` for a fixed number of strips whose shared edges move. Use `dx`
 for a fixed step over a fixed range. Its final strip can be shorter, and
 `width_scale_factor=1` removes the small paint overlap without changing any
-sample. [The right-sum example](../examples/foundation_seams/strips.py)
+sample. A fixed cell crossing a declared gap is refused. A moving cell's
+paint is clipped to the continuous piece containing its sample on each
+edge graph; if the sample lands in the gap, the cell disappears.
+[The right-sum example](../examples/foundation_seams/strips.py)
 moves the interval and compares 4, 8 and 100 strips. Its `--late` edit
 moves the guide reveal without retiming the sums.
 

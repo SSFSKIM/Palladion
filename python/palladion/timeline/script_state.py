@@ -329,6 +329,7 @@ class ScriptState:
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
+        self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.plays = 0  # the plays applied
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
@@ -479,6 +480,17 @@ class ScriptState:
         self._slots(item, leaves)
         why = None
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
+        # Record the actual source family before a parallel play can
+        # conservatively mark *everyone's* endpoint pose unknown.
+        from palladion.mobject.membership import reachable
+        from palladion.morph.transform import ReplacementTransform, Transform
+
+        for leaf in acting:
+            if isinstance(leaf.item, (Transform, ReplacementTransform)):
+                mark = _Unknown(leaf.item, "changes the source drawing without defining a dataset for the result")
+                for h in reachable([leaf.item.mobject]):
+                    self.replaced.setdefault(id(h), mark)
+                    self.pinned.append(h)
         if len(acting) > 1:
             why = self._apart(acting)
             if why is not None and not self._common_start(item, acting):
@@ -1011,6 +1023,10 @@ class ScriptState:
         took is refused before it starts, so such a handle's state is its base."""
         if not self.plays or self._scene() is None:
             return None
+        if name == "_plot_data":
+            if id(h) in self.replaced:
+                _refuse_unknown(h, name, h, self.replaced[id(h)])
+            return None  # the captured dataset itself, never a pose shadow
         if self._occupants is not None and h.node is None:
             view = self._occupants.view(h)
             if view is not h:
@@ -1220,6 +1236,10 @@ def _where(site) -> str:
 def _read(name: str) -> str:
     from palladion.mobject.plain_reads import PROPERTIES, PROPERTY_READS
 
+    if name == "_plot_data":
+        return "plot data"
+    if name == "_plot_pose":
+        return "points"
     return name if name in PROPERTIES or name in PROPERTY_READS else f"{name}(...)"
 
 
@@ -1233,6 +1253,9 @@ LIVE_READS = ("get_center", "get_critical_point", "get_edge_center", "get_corner
 
 
 def _remedy(h, name: str) -> str:
+    if name == "_plot_data":
+        return ("Read the target graph for its data after a Transform; a morph has no input function. "
+                "For a changing formula, animate a tracker in one plot instead")
     place = (f"To place another object where {h!r} stands at this line, write that placement as an animation here, "
              f"whose reads are the engine's state when it starts (`s.play(other.animate(run_time=0).next_to({h!r}, "
              f"UP))`)")
