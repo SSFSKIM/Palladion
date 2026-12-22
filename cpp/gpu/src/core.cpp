@@ -2774,12 +2774,24 @@ public:
     bool idleLocked() const { return framesInFlight_ == 0 && subs_.empty(); }
     // Of an idle device: when its idle memory is due to be trimmed, and what each trim leaves, by the system's level.
     std::chrono::steady_clock::time_point trimDueLocked() const {
+        const SystemMemory level = systemLevelLocked();
         uint32_t ms = *opts_.reclaimIdleMs;
-        if (systemMemory_ == SystemMemory::Warning) ms = std::min(ms, opts_.reclaimWarnedIdleMs);
-        if (systemMemory_ == SystemMemory::Critical) ms = std::min(ms, kCriticalIdleMs);
+        if (level == SystemMemory::Warning) ms = std::min(ms, opts_.reclaimWarnedIdleMs);
+        if (level == SystemMemory::Critical) ms = std::min(ms, kCriticalIdleMs);
         return idleSince_ + std::chrono::milliseconds(ms);
     }
-    uint64_t trimFloorLocked() const { return systemMemory_ == SystemMemory::Critical ? 0 : framepool::kFloorBytes; }
+    // The more severe of what the backend heard and what the system's budget says: little of it left is a warning.
+    SystemMemory systemLevelLocked() const {
+        return std::max(systemMemory_.value_or(SystemMemory::Normal),
+                        budgetLow_ && !budgetStale_ ? SystemMemory::Warning : SystemMemory::Normal);
+    }
+    // Of an idle device with memory a trim would take: when a step is due only to read what the system's budget leaves.
+    std::chrono::steady_clock::time_point headroomDueLocked() const {
+        const std::chrono::milliseconds warned{opts_.reclaimWarnedIdleMs};
+        const auto first = idleSince_ + warned;
+        return budgetReadAt_ < first ? first : budgetReadAt_ + std::max(warned, kBudgetReadEvery);
+    }
+    uint64_t trimFloorLocked() const { return systemLevelLocked() == SystemMemory::Critical ? 0 : framepool::kFloorBytes; }
     static constexpr uint32_t kCriticalIdleMs = 250;
     void systemMemory(SystemMemory level) override {
         DeviceLock l(m_);
@@ -2926,6 +2938,8 @@ public:
     std::chrono::steady_clock::time_point budgetReadDue_;
     static constexpr std::chrono::milliseconds kBudgetReadEvery{1000}, kStaleReadAgain{10};
     bool budgetStale_ = false;  // the last reading was not acted on: another step was freeing beside it
+    std::chrono::steady_clock::time_point budgetReadAt_;  // the last reading acted on
+    bool budgetLow_ = false;  // it left less than DeviceOptions::lowHeadroomBytes
     uint64_t freesBegun_ = 0;   // reclaim steps that freed something
     BackendImpl::MemoryBudget systemRead_;  // as the last step read it
     bool criticalDue_ = false;  // the critical level arrived and still lasts, and no step has freed for it yet
@@ -6017,7 +6031,7 @@ Reclaimed DeviceImpl::reclaimStep() {
     enum class From : uint8_t { Retired, Kept };
     std::vector<From> from;
     bool pressureStep = false, trim = false, forSystem = false;
-    SystemMemory level = SystemMemory::Normal;
+    SystemMemory level = SystemMemory::Normal, heard = level;  // the system's, and of it what the backend heard
     uint64_t idleFreed = 0;  // idle memory this step sent to its free
     Deferred d;
     // The system's budget, asked with no lock held. A reading beside another step's frees is stale: what they gave back
@@ -6035,18 +6049,22 @@ Reclaimed DeviceImpl::reclaimStep() {
         budgetStale_ = system && (beside || frees != freesBegun_);
         const bool over = system && !budgetStale_ && followSystemBudget(*system, budgetSaid);
         const auto counted = [&](MemKind k) { return over && system->kinds >> int(k) & 1; };
-        if (!budgetStale_) systemRead_ = system.value_or(BackendImpl::MemoryBudget{});
-        budgetReadDue_ = std::chrono::steady_clock::now() + (budgetStale_ ? kStaleReadAgain : kBudgetReadEvery);
+        const auto now = std::chrono::steady_clock::now();
+        if (!budgetStale_) {
+            systemRead_ = system.value_or(BackendImpl::MemoryBudget{}), budgetReadAt_ = now;
+            const uint64_t left = systemRead_.budget - std::min(systemRead_.budget, systemRead_.used);
+            budgetLow_ = system && left < opts_.lowHeadroomBytes.value_or(systemRead_.heap / 16);
+        }
+        budgetReadDue_ = now + (budgetStale_ ? kStaleReadAgain : kBudgetReadEvery);
         // The device's refusal, or the system's critical level as it arrives: every pool's, spent by this step.
         const bool critical = std::exchange(criticalDue_, false);
         const bool pressure = std::exchange(pressure_, false) || critical;
-        const auto now = std::chrono::steady_clock::now();
         trim = idleLocked() && now >= trimDueLocked();
         poolRetired_ = false;
         const uint64_t floor = trimFloorLocked();
         // Given back for the system's sake, not for a need of the device's or its own idle time: said in the log. A trim
         // is, at the critical level (it leaves no floor), and at the warning before the idle time itself has passed.
-        level = systemMemory_.value_or(SystemMemory::Normal);
+        level = systemLevelLocked(), heard = systemMemory_.value_or(SystemMemory::Normal);
         forSystem = critical ||
                     (trim && (level == SystemMemory::Critical ||
                               (level == SystemMemory::Warning &&
@@ -6163,7 +6181,13 @@ Reclaimed DeviceImpl::reclaimStep() {
     runAll(d);
     // So that a slow first frame after a pause can be explained: its memory is made again. The bytes are those this step
     // sent to their free; the backend may hold some until the work in flight ends.
-    if (forSystem && idleFreed)
+    if (forSystem && idleFreed && level != heard)
+        std::fprintf(stderr,
+                     "palladion gpu: the system leaves this process %.1f MiB of device memory beyond the %.1f MiB it holds: "
+                     "giving back %.1f MiB of idle memory\n",
+                     double(system->budget - std::min(system->budget, system->used)) / double(1u << 20),
+                     double(system->used) / double(1u << 20), double(idleFreed) / double(1u << 20));
+    else if (forSystem && idleFreed)
         std::fprintf(stderr,
                      "palladion gpu: the system's memory is at its %s level: giving back %.1f MiB of idle memory\n",
                      level == SystemMemory::Critical ? "critical" : "warning", double(idleFreed) / double(1u << 20));
@@ -6180,9 +6204,11 @@ void DeviceImpl::reclaimLoop() {
         // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread). None of these
         // is a reason to trim: the step judges the idle time itself.
         const bool trimmable = idleLocked() && (!idleStepDone_ || reclaimWorkLocked());
-        // The next step due by the clock, if any: the idle time's, or a lowered bound's to follow the system's budget.
+        // The next step due by the clock, if any: the idle time's, one to read what the system's budget leaves an idle
+        // device, or a lowered bound's to follow that budget.
         std::optional<std::chrono::steady_clock::time_point> next;
         if (trimmable) next = trimDueLocked();
+        if (trimmable && backend_->tellsMemoryBudget() && reclaimWorkLocked()) next = std::min(*next, headroomDueLocked());
         if (budgetStale_ || frame_->systemBound != BudgetImpl::kNotLowered)
             next = next ? std::min(*next, budgetReadDue_) : budgetReadDue_;
         if (pressure_ || criticalDue_ || dueHeldLocked() || poolRetired_ ||
@@ -6222,7 +6248,7 @@ ReclaimStats DeviceImpl::reclaimStats() const {
     st.stagingBytes = stagingHeld_, st.stagingIdleBytes = stagingIdle_;
     st.stagingMade = stagingMade_, st.stagingReused = stagingReused_;
     st.framesInFlight = framesInFlight_;
-    st.systemBudget = systemRead_.budget, st.systemUsed = systemRead_.used;
+    st.systemBudget = systemRead_.budget, st.systemUsed = systemRead_.used, st.systemHeap = systemRead_.heap;
     return st;
 }
 

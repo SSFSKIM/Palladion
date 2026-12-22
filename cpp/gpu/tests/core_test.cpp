@@ -12367,6 +12367,149 @@ TEST(FramePool, IdleMemoryIsTrimmedSoonerWhileTheSystemWarns) {
     EXPECT_EQ(saidAt(said, "warning"), 1u) << "in the log: " << said;
 }
 
+// What a device says on stderr, kept out of the test's output for as long as this lives.
+struct Unsaid {
+    Unsaid() { ::testing::internal::CaptureStderr(); }
+    ~Unsaid() { (void)::testing::internal::GetCapturedStderr(); }
+};
+
+// How often the log said that idle memory went because the system's budget left little.
+size_t saidOfHeadroom(const std::string& log) {
+    const std::string line = "the system leaves this process ";
+    size_t n = 0;
+    for (size_t at = log.find(line); at != std::string::npos; at = log.find(line, at + 1)) ++n;
+    return n;
+}
+
+// A budget that leaves little beyond what the process holds is the system's warning: an idle device's memory goes after
+// the shorter time, by a step the reclaim thread takes to read it, down to the floor, and the log says why. With more
+// left, idle memory waits its own time; the thread reads the budget again each shorter time, so little left later in
+// the pause is met too.
+TEST(FramePool, IdleMemoryIsTrimmedSoonerWhileTheSystemsBudgetLeavesLittle) {
+    using namespace std::chrono_literals;
+    for (bool later : {false, true}) {
+        SCOPED_TRACE(later ? "little left after the first reading of the pause" : "little left as the pause begins");
+        DeviceOptions o;
+        o.budgets.frame = 64 * MiB;
+        o.reclaimWarnedIdleMs = 1500;
+        o.lowHeadroomBytes = 8 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+        const auto runs = [&] { return detail::coreOf(f.d()).reclaimStats().runs; };
+        const auto left = [&](uint64_t bytes) { f.t->memoryBudget(f.t->budgetedBytes() + bytes); };
+        ::testing::internal::CaptureStderr();
+        for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+        left(later ? 8 * MiB : 8 * MiB - 1);
+        const auto idleFrom = std::chrono::steady_clock::now();
+        f.t->completeAll();
+        if (later) {
+            std::this_thread::sleep_for(500ms);  // past the steps for what the frames let go
+            const uint64_t before = runs();
+            EXPECT_TRUE(within10s([&] { return runs() > before; })) << "the idle device never read the budget";
+            EXPECT_GE(std::chrono::steady_clock::now() - idleFrom, 1500ms) << "read before its time";
+            EXPECT_EQ(f.t->framePool().idleBytes, 24 * MiB) << "enough was left, and idle memory did not keep its own time";
+            left(8 * MiB - 1);
+        }
+        EXPECT_TRUE(within10s([&] { return f.t->framePool().freed != 0; })) << "the warned time passed and nothing went";
+        EXPECT_GE(std::chrono::steady_clock::now() - idleFrom, later ? 3000ms : 1500ms) << "trimmed before its time";
+        EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 16 * MiB; }));
+        EXPECT_EQ(f.t->framePool().bound, 64 * MiB) << "new frames were held to a budget the process is not over";
+        std::this_thread::sleep_for(300ms);  // its line comes after the step
+        const uint64_t done = runs();
+        std::this_thread::sleep_for(1700ms);
+        EXPECT_EQ(runs(), done) << "read again with nothing left to trim";
+        EXPECT_EQ(f.t->framePool().idleBytes, 16 * MiB);
+        const std::string said = ::testing::internal::GetCapturedStderr();
+        EXPECT_NE(said.find("the system leaves this process 8.0 MiB of device memory beyond the 24.0 MiB it holds: giving back 8.0 MiB"),
+                  std::string::npos) << "in the log: " << said;
+        EXPECT_EQ(saidOfHeadroom(said), 1u) << "in the log: " << said;
+        EXPECT_EQ(saidAt(said, "warning"), 0u) << "in the log: " << said;
+    }
+}
+
+// A device at work keeps what is idle however little the budget leaves, and takes no step to read it; a reading of
+// little left that has passed by the time the device is idle shortens nothing.
+TEST(FramePool, LittleLeftOfTheSystemsBudgetTakesNothingFromARunningLoop) {
+    using namespace std::chrono_literals;
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimWarnedIdleMs = 200;
+    o.lowHeadroomBytes = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto stats = [&] { return detail::coreOf(f.d()).reclaimStats(); };
+    const Unsaid unsaid;
+    auto open = f.admit(4 * MiB);
+    ASSERT_TRUE(open);
+    for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    f.t->memoryBudget(f.t->budgetedBytes() + 1 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    std::this_thread::sleep_for(300ms);  // past the steps for what the frames let go
+    const uint64_t before = stats().runs;
+    std::this_thread::sleep_for(700ms);
+    EXPECT_EQ(stats().runs, before) << "a device at work was stepped to read the budget";
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->framePool().idleBytes, 24 * MiB) << "a running loop lost memory";
+    const uint64_t recovered = f.t->budgetedBytes() + 64 * MiB;
+    f.t->memoryBudget(recovered);
+    open->release();
+    open.reset();
+    EXPECT_TRUE(within10s([&] { return stats().systemBudget == recovered; })) << "the idle device never read the budget";
+    std::this_thread::sleep_for(500ms);
+    EXPECT_EQ(f.t->framePool().idleBytes, 28 * MiB) << "trimmed for a budget that had recovered";
+}
+
+// With no more idle than a trim leaves, there is nothing to read the budget for: the thread sleeps through the time.
+TEST(FramePool, LittleLeftIsNotReadForWhereATrimWouldTakeNothing) {
+    using namespace std::chrono_literals;
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimWarnedIdleMs = 1000;
+    o.lowHeadroomBytes = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto runs = [&] { return detail::coreOf(f.d()).reclaimStats().runs; };
+    for (int i = 0; i < 4; ++i) frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    f.t->memoryBudget(f.t->budgetedBytes() + 1 * MiB);
+    std::this_thread::sleep_for(500ms);  // past the steps for what the frames let go
+    ASSERT_EQ(f.t->framePool().idleBytes, 16 * MiB);
+    const uint64_t before = runs();
+    std::this_thread::sleep_for(1500ms);
+    EXPECT_EQ(runs(), before) << "read with nothing a trim would take";
+}
+
+// What counts as little is a sixteenth of the heap where the owner says nothing, and the level the backend hears stands
+// where it is the more severe.
+TEST(FramePool, LittleLeftIsASixteenthOfTheHeapAndNoLessThanWhatTheSystemSays) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimWarnedIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o);
+    const auto idle = [&] { return f.t->framePool().idleBytes; };
+    const auto left = [&](uint64_t bytes) { f.t->memoryBudget(f.t->budgetedBytes() + bytes, 128 * MiB); };
+    for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    ::testing::internal::CaptureStderr();
+    left(8 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(idle(), 24 * MiB);
+    left(8 * MiB - 1);
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(idle(), 16 * MiB);
+    // Both speak: the critical level's trim leaves no floor, long after its arrival's sweep.
+    f.t->systemMemory(detail::SystemMemory::Critical);
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(idle(), 0u);
+    frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    left(1 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(idle(), 0u) << "little left of the budget hid the critical level";
+    const std::string said = ::testing::internal::GetCapturedStderr();
+    EXPECT_EQ(saidOfHeadroom(said), 1u) << "in the log: " << said;
+    EXPECT_EQ(saidAt(said, "critical"), 2u) << "in the log: " << said;
+}
+
 // The system's budget (VK_EXT_memory_budget) as each reclaim step reads it. Once it is less than the process holds,
 // everything idle goes and new frames are held to what is left; more of it back, and the frame that waits is called;
 // enough for the limit, and the limit holds again. No frame in flight loses memory.
@@ -12434,12 +12577,6 @@ TEST(FramePool, ItsBoundFollowsWhatTheSystemLetsTheProcessHold) {
     EXPECT_NE(said.find("the system has device memory again"), std::string::npos) << said;
     EXPECT_EQ(std::count(said.begin(), said.end(), '\n'), 2) << said;
 }
-
-// What a device says on stderr, kept out of the test's output for as long as this lives.
-struct Unsaid {
-    Unsaid() { ::testing::internal::CaptureStderr(); }
-    ~Unsaid() { (void)::testing::internal::GetCapturedStderr(); }
-};
 
 // The lowered bound is no limit: a larger frame waits until it is the only one with memory and gets in alone, a frame
 // in flight grows past the bound, and neither moves it for the requests after them, of whatever size.

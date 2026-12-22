@@ -430,6 +430,7 @@ public:
     DeviceFacts facts() const override { return facts_; }
     // Of the heap scratch memory comes from. The kinds beside it on the heap are those whose first choice of memory type
     // is there: on a discrete GPU not the staging and readback memory, which is the host's.
+    bool tellsMemoryBudget() const override { return tellsBudget; }
     std::optional<MemoryBudget> memoryBudget() override {
         if (!tellsBudget) return std::nullopt;
         const auto heapOf = [&](MemKind k) {
@@ -442,7 +443,7 @@ public:
         VkPhysicalDeviceMemoryProperties2 mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
         mp.pNext = &bp;
         vkGetPhysicalDeviceMemoryProperties2(phys, &mp);
-        MemoryBudget b{bp.heapBudget[heap], bp.heapUsage[heap], 0};
+        MemoryBudget b{bp.heapBudget[heap], bp.heapUsage[heap], 0, memProps.memoryHeaps[heap].size};
         for (size_t k = 0; k < kMemKinds; ++k) b.kinds |= heapOf(MemKind(k)) == heap ? 1u << k : 0;
         return b;
     }

@@ -606,6 +606,12 @@ TEST(Budget, AReclaimStepReadsWhatTheSystemLetsTheProcessHold) {
     std::printf("[ budget   ] %s: %.1f of %.1f MiB held, then with 64 MiB made %.1f of %.1f MiB\n",
                 d->facts().adapter.c_str(), double(used) / double(kMiB), double(budget) / double(kMiB),
                 double(more) / double(kMiB), double(later) / double(kMiB));
+    // What a warning is read from: how much the budget leaves, beside the default's sixteenth of the heap.
+    const uint64_t heap = detail::coreOf(*d).reclaimStats().systemHeap;
+    std::printf("[ budget   ] %.1f MiB left of a heap of %.1f MiB; under %.1f MiB is a warning\n",
+                double(later - std::min(later, more)) / double(kMiB), double(heap) / double(kMiB),
+                double(heap / 16) / double(kMiB));
+    EXPECT_GE(heap, later) << "a budget larger than its heap";
     EXPECT_GT(later, 0u);
     // lavapipe reports the whole machine's memory in use, and memory no page of which is touched is not in use yet: an
     // allocation need not show there, and others' do.
