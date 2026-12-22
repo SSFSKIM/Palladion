@@ -9,6 +9,7 @@
 // process starts; tests/run_encode_check.sh sets them), with zero backend errors. Results, one JSON object a line, go
 // to DIR/<backend>/encode-check.jsonl; encoded files go to DIR/<backend>/. Without a device the tests skip, unless
 // PALLADION_REQUIRE_GPU=1; without a hardware encoder they fail when PALLADION_REQUIRE_HARDWARE_ENCODER=1.
+#include "palladion/media/loop_encoder_testing.h"
 #include "palladion/media/process.h"
 #ifdef PLD_LOOP_ENCODER
 #include "loop_feed.h"
@@ -27,18 +28,24 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <fstream>
 #include <map>
 #include <mutex>
 #include <numeric>
 #include <set>
+#include <span>
 #include <sstream>
+#include <thread>
+#include <utility>
 
 namespace {
 
@@ -625,15 +632,31 @@ std::vector<uint8_t> readFile(const std::string& path) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-// The frame loop's encoder sink (loop_encoder.h). It is given the frames today's sink encodes, so its file must be
-// today's, byte for byte; and that file decodes to its sources, by the tests above and once more here.
+// The first frames of a file's key pictures.
+std::vector<uint32_t> keyFrames(const std::string& file) {
+    const RunResult r = run(pinnedTool("ffprobe"), {"-v", "error", "-select_streams", "v:0", "-show_entries", "packet=flags",
+                                                    "-of", "csv=p=0", file});
+    EXPECT_EQ(r.status, 0) << r.err;
+    std::istringstream lines(r.out);
+    std::vector<uint32_t> keys;
+    uint32_t n = 0;
+    for (std::string line; std::getline(lines, line); ++n)
+        if (line.find('K') != std::string::npos) keys.push_back(n);
+    return keys;
+}
+
+// The frame loop's encoder sink (loop_encoder.h). It is given the frames today's sink encodes. Through NVENC its file is
+// today's, byte for byte. Through VideoToolbox it is not: today's holds a number of its session's, and the encoder codes
+// 38 of the 60 pictures a little otherwise, as well; there the file is the same at every ring and every time. And it
+// decodes to its sources, by the tests above and once more here.
 TEST_F(Encode, TheLoopsSinkWritesTodaysFile) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
     const Judged today = hardwareRun("today", SinkFault::None, 3, 0);
     ASSERT_TRUE(today.pass) << today.summary();
-    const auto expected = readFile(g.out + "/today.mp4");
+    auto expected = readFile(g.out + "/today.mp4");
     ASSERT_FALSE(expected.empty());
+    if (g.backend == rhi::Backend::Metal) expected.clear();
     for (uint32_t ring : {1u, 4u, 20u}) {
         loopfeed::Feeder feeder(kHardware, ring, g.validation);
         ASSERT_EQ(feeder.why(), "");
@@ -644,7 +667,9 @@ TEST_F(Encode, TheLoopsSinkWritesTodaysFile) {
             EXPECT_EQ(feeder.run(nv12, file, loopfeed::Fault::None, &failure), kFrames);
             EXPECT_EQ(failure, "");
             EXPECT_EQ(feeder.wokenEarly(), 0u) << "a surface was handed back before it was free";
-            EXPECT_TRUE(readFile(file) == expected) << file << " is not today's file";
+            if (expected.empty()) expected = readFile(file);  // the first of its own
+            EXPECT_TRUE(readFile(file) == expected) << file << " is another file";
+            EXPECT_EQ(keyFrames(file), (std::vector<uint32_t>{0, 2 * kHardware.rate.num / kHardware.rate.den}));
             const Judged j = judge(sources(), decode(file), "decode");
             EXPECT_TRUE(j.pass) << file << ":\n" << j.summary();
             expectStream(file, kHardware, "hevc");
@@ -1163,7 +1188,11 @@ TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
     EXPECT_EQ(streamSettings(a), streamSettings(b));
     b.keyframeInterval = 2 * kHardware.rate.num / kHardware.rate.den;
     EXPECT_EQ(streamSettings(a), streamSettings(b)) << "the default, said";
-    b.qp = 21;
+    b.qp = 21, b.quality = 0.8;  // one of them each encoder's
+    EXPECT_NE(streamSettings(a), streamSettings(b));
+    b = a, b.repeats = false;
+    EXPECT_NE(streamSettings(a), streamSettings(b));
+    b = a, b.keyframeInterval = 7;
     EXPECT_NE(streamSettings(a), streamSettings(b));
 }
 
@@ -1181,11 +1210,69 @@ TEST_F(Encode, TheLoopsSinkWithoutAPictureLeavesTheSessionUsable) {
     EXPECT_TRUE(judge(sources(), decode(g.out + "/loop-after-none.mp4"), "decode").pass);
 }
 
+#ifdef __APPLE__
+// Runs `what`, and ends the process by name where it does not return: a commit or a finish left waiting has no other end.
+void bounded(const char* name, const std::function<void()>& what) {
+    std::mutex m;
+    std::condition_variable over;
+    bool done = false;
+    std::thread watch([&] {
+        std::unique_lock l(m);
+        if (over.wait_for(l, std::chrono::seconds(30), [&] { return done; })) return;
+        std::fprintf(stderr, "%s did not return within 30 s\n", name);
+        std::_Exit(1);
+    });
+    what();
+    {
+        std::lock_guard l(m);
+        done = true;
+    }
+    over.notify_one();
+    watch.join();
+}
+#endif
+
 // What the encoder refuses while it opens beside the frames fails the stream by name, and the surface committed comes back.
 TEST_F(Encode, TheLoopsSinkFailsByNameWhenTheEncoderDoesNotOpen) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+#ifdef __APPLE__
+    // No size is known that Apple's encoder refuses: an M2 Pro's opens at 16x16 and at 16384x16, as wide as Metal's
+    // textures go. So each opening beside the frames is made to fail.
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    for (const auto opening : {media::testing::LoopOpening::FirstPicture, media::testing::LoopOpening::Stream}) {
+        const bool first = opening == media::testing::LoopOpening::FirstPicture;
+        SCOPED_TRACE(first ? "the first picture" : "a stream's session");
+        media::testing::failNextLoopOpening(opening);
+        loopfeed::Feeder feeder(kHardware, 2, g.validation);
+        ASSERT_EQ(feeder.why(), "") << "the ring itself is fine";
+        const std::string file = g.out + "/loop-not-open.mp4";
+        std::string failure;
+        const auto run = [&] {
+            uint32_t written = 0;
+            bounded("a stream whose encoder does not open", [&] {
+                written = feeder.run(nv12, file, loopfeed::Fault::None, &failure);
+            });
+            return written;
+        };
+        EXPECT_EQ(run(), 0u);
+        const std::string named = std::string("the encoder did not open: a test made its ") + (first ? "first picture" : "session") + " fail";
+        EXPECT_NE(failure.find(named), std::string::npos) << failure;
+        EXPECT_GT(feeder.stats().openWaitNs, 1'000'000u) << "the first commit did not wait, so the case shows less than it says";
+        EXPECT_EQ(feeder.released(), 1u) << "the first commit's surface, and no second commit";
+        EXPECT_EQ(feeder.encoder()->opened().empty(), !first);
+        // An encoder that did not open serves no stream; one whose stream's session failed opens another for the next.
+        EXPECT_EQ(run(), first ? 0u : kFrames);
+        if (first) {
+            EXPECT_NE(failure.find(named), std::string::npos) << failure;
+        } else {
+            EXPECT_EQ(failure, "");
+            EXPECT_TRUE(judge(sources(), decode(file), "decode").pass);
+        }
+        EXPECT_EQ(feeder.errors(), 0u);
+    }
+#else
     VideoFormat tiny = kHardware;
-    tiny.width = tiny.height = 16;  // under the hardware's smallest picture
+    tiny.width = tiny.height = 16;  // under NVENC's smallest picture
     loopfeed::Feeder feeder(tiny, 1, g.validation);
     ASSERT_EQ(feeder.why(), "") << "the ring itself is fine";
     const std::vector<uint8_t> nv12(3 * 16 * 16 * 3 / 2, 128);
@@ -1197,6 +1284,7 @@ TEST_F(Encode, TheLoopsSinkFailsByNameWhenTheEncoderDoesNotOpen) {
     EXPECT_EQ(feeder.run(nv12, g.out + "/loop-not-open.mp4", loopfeed::Fault::None, &failure), 0u);
     EXPECT_NE(failure.find("an earlier stream of this encoder failed"), std::string::npos) << failure;
     EXPECT_EQ(feeder.errors(), 0u);
+#endif
 }
 
 // One host serves encoders side by side, and says how many are worth having.
@@ -1222,6 +1310,29 @@ TEST_F(Encode, TheLoopsEncodersShareAHost) {
     EXPECT_GE(engines, 1u);
     EXPECT_EQ(o.host->sessions(uhd), (engines + 1) / 2) << "one session splits its pictures over two engines";
     record("{\"case\": \"loop-host\", \"sessions\": " + std::to_string(engines) + "}");
+    // What a video's thread spends on opening: each call as it returns, and the session's end wherever it is made.
+    one.reset(), two.reset();
+    VideoFormat hd = kHardware;
+    hd.width = 1920, hd.height = 1080;
+    for (const VideoFormat& format : {hd, uhd}) {
+        o.format = format;
+        o.ring = LoopEncoderOptions{}.ring;
+        auto ms = [t = std::chrono::steady_clock::now()]() mutable {
+            const auto from = std::exchange(t, std::chrono::steady_clock::now());
+            return std::to_string(std::chrono::duration<double, std::milli>(t - from).count());
+        };
+        const auto encoder = createLoopEncoder(*device, o, &why);
+        const std::string made = ms();
+        ASSERT_TRUE(encoder) << why;
+        EXPECT_EQ(encoder->opened(), "");
+        const std::string opened = ms();
+        LoopEncoderSinkOptions s;
+        s.bytes = [](uint32_t, std::span<const uint8_t>) {};
+        const auto sink = createLoopEncoderSink(encoder, s, &why);
+        EXPECT_TRUE(sink) << why;
+        record("{\"case\": \"loop-open\", \"width\": " + std::to_string(format.width) + ", \"create_encoder_ms\": " + made +
+               ", \"then_opened_ms\": " + opened + ", \"create_sink_ms\": " + ms() + "}");
+    }
 }
 
 TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {
