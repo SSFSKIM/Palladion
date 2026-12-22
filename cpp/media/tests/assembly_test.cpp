@@ -287,38 +287,59 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
         std::ofstream(at("calls"), std::ios::trunc);
         std::string error;
         ASSERT_TRUE(encodeSound(m, at("s.m4a"), &error, at("ffmpeg"))) << error;
-        EXPECT_EQ(fs::file_size(at("calls")), 4u) << "three pieces and their joining";
+        EXPECT_EQ(fs::file_size(at("calls")), 14u) << "thirteen pieces and their joining";
         const RunResult p = run(pinnedTool("ffprobe"), {"-v", "error", "-show_entries", "stream=start_time,duration_ts", "-of",
                                                         "csv=p=0", at("s.m4a")});
         EXPECT_EQ(p.out, "0.000000," + std::to_string(n) + "\n") << p.err;
         const std::vector<float> s = sound(at("s.m4a"));
         ASSERT_GE(s.size(), n);
-        // The error against the mix, a sixteenth of a second at a time: near a join (every 20 s) as elsewhere.
+        // The error against the mix, a sixteenth of a second at a time: near a join (every 234 packets) as elsewhere.
         double join = 0, elsewhere = 0;
         for (size_t b = 0; b < n / 3000; ++b) {
             double e = 0;
             for (size_t i = b * 3000; i < (b + 1) * 3000; ++i) e += std::pow(double(s[i]) - m.samples[i * channels], 2);
-            const double t = (double(b) + 0.5) / 16, off = std::fabs(t - 20 * std::round(t / 20));
-            double& worst = off < 1 && t > 10 && t < 50 ? join : elsewhere;
+            const double t = (double(b) + 0.5) / 16, off = std::fabs(t - 4.992 * std::round(t / 4.992));
+            double& worst = off < 1 && t > 2.5 && t < 62.4 ? join : elsewhere;
             worst = std::max(worst, std::sqrt(e / 3000));
         }
         EXPECT_LT(elsewhere, 0.02);
         EXPECT_LT(join, 1.1 * elsewhere);
         for (size_t i = 12000; i < n; i += 24000) EXPECT_EQ(loudest(s, i - 200, i + 200), i);
     }
+    // Two neighbours that never choose the same windows, here since only the left has clicks about their cut, are one piece.
+    {
+        Mix m;
+        m.channels = 2;
+        const size_t n = 25 * 48000, cut = 2 * 234 * 1024;
+        m.samples.resize(n * 2);
+        for (size_t i = 0; i < n; ++i) {
+            const bool click = i > cut - 48000 && i < cut + 48000 && i % 1100 < 4;
+            m.samples[i * 2] = click ? 0.7f : 0;
+            m.samples[i * 2 + 1] = float(0.2 * std::sin(2 * M_PI * 330 * double(i) / 48000));
+        }
+        std::ofstream(at("calls"), std::ios::trunc);
+        std::string error;
+        ASSERT_TRUE(encodeSound(m, at("one.m4a"), &error, at("ffmpeg"))) << error;
+        EXPECT_EQ(fs::file_size(at("calls")), 7u) << "five pieces, two of them again as one, and their joining";
+        const std::vector<float> s = sound(at("one.m4a"));
+        ASSERT_GE(s.size(), n);
+        double e = 0;
+        for (size_t i = cut - 48000; i < cut + 48000; ++i) e += std::pow(double(s[i]) - m.samples[i * 2], 2);
+        EXPECT_LT(std::sqrt(e / 96000), 0.02);
+    }
     // An encoder that ends early, on a packet's end, is not joined as if it had not.
     {
         std::ofstream f(at("short"));
         f << "#!/bin/sh\nlast=\nfor a in \"$@\"; do last=$a; done\n'" << pinnedTool("ffmpeg") << "' \"$@\" || exit 1\n"
           << "f=${last#file:}\ncase $f in *.aac) '" << pinnedTool("ffmpeg")
-          << "' -v error -y -i \"$f\" -c copy -frames:a 900 -f adts \"$f.x\" && mv \"$f.x\" \"$f\";; esac\n";
+          << "' -v error -y -i \"$f\" -c copy -frames:a 200 -f adts \"$f.x\" && mv \"$f.x\" \"$f\";; esac\n";
     }
     fs::permissions(at("short"), fs::perms::owner_all);
     Mix m;
     m.samples.resize(65 * 48000);
     std::string error;
     EXPECT_FALSE(encodeSound(m, at("t.m4a"), &error, at("short")));
-    EXPECT_NE(error.find("900 packets of a piece of the sound in place of "), std::string::npos) << error;
+    EXPECT_NE(error.find("200 packets of a piece of the sound in place of "), std::string::npos) << error;
     EXPECT_FALSE(fs::exists(at("t.m4a")));
     EXPECT_EQ(filesLeft(), 0u);
 }

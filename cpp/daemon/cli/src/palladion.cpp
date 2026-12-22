@@ -98,6 +98,7 @@
 #include "master.h"
 #include "preview.h"
 #include "palladion/daemon/cli/client.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/media/store.h"
@@ -331,7 +332,7 @@ std::string write_json(const cli::json::Value& v) {
 }
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
-  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height);
+  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str());
 }
 
 fs::path project_of(const fs::path& p) {

@@ -730,7 +730,10 @@ class Source final : public JobSource {
   Source(std::shared_ptr<const graph::Graph> g, std::shared_ptr<const graph::Canonical> c,
          std::shared_ptr<const graph::Plan> p)
       : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)) {}
+  // Positions from `from` on are described only once `open` is set.
+  void gate(U from, std::shared_ptr<const std::atomic<bool>> open) { from_ = from, open_ = std::move(open); }
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
+    while (open_ && pos >= from_ && !*open_) std::this_thread::sleep_for(50us);
     auto d = std::make_shared<Described>();
     d->context = test::frame_context(pos);
     d->graph = g_;
@@ -744,6 +747,8 @@ class Source final : public JobSource {
   std::shared_ptr<const graph::Graph> g_;
   std::shared_ptr<const graph::Canonical> c_;
   std::shared_ptr<const graph::Plan> p_;
+  U from_ = 0;
+  std::shared_ptr<const std::atomic<bool>> open_;
 };
 
 // The test plays the GPU: every submission completes cleanly, in order.
@@ -796,7 +801,11 @@ EngineRun run_engine(const World& w, const std::set<OutputKind>& kinds, U ring, 
     job.spec.cls = of;
     job.spec.streams.resize(1);
     job.spec.streams[0].positions = positions;
-    job.source = std::make_shared<Source>(pl.graph, std::make_shared<const graph::Canonical>(std::move(pl.canonical)), pl.plan);
+    auto source = std::make_shared<Source>(pl.graph, std::make_shared<const graph::Canonical>(std::move(pl.canonical)), pl.plan);
+    // On a busy machine this thread may not run again before the last frame: the job's second half waits for the cancel.
+    const auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    if (cancel_after) source->gate(positions / 2, cancelled);
+    job.source = std::move(source);
     job.registry = w.snapshot;
     job.preset = std::make_shared<const graph::ResolvedPreset>(*p);
     job.pipelines = w.pipelines;
@@ -806,6 +815,7 @@ EngineRun run_engine(const World& w, const std::set<OutputKind>& kinds, U ring, 
     if (cancel_after) {
       while (sink->committed().size() < cancel_after) std::this_thread::sleep_for(20us);
       engine.cancel(1);
+      *cancelled = true;
     }
     EXPECT_TRUE(engine.wait(1, 20s));
     out.failure = engine.failure(1);

@@ -10,7 +10,10 @@
 // absorbs a non-monotone last bit.
 #include "palladion/eval/expr_ops.h"
 
+#include "expr_line.h"
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <initializer_list>
 #include <utility>
@@ -53,10 +56,14 @@ Dual chain(const Dual& x, double v, double factor) {
 }
 
 double down(double v, int ulps = 2) {
+  if (std::fabs(v) > 0x1p-1000 && std::fabs(v) < 0x1p1000)  // here the neighbours are the next bit patterns
+    return std::bit_cast<double>(std::bit_cast<std::int64_t>(v) + (v > 0 ? -ulps : ulps));
   for (int i = 0; i < ulps && std::isfinite(v); ++i) v = std::nextafter(v, -kInf);
   return v;
 }
 double up(double v, int ulps = 2) {
+  if (std::fabs(v) > 0x1p-1000 && std::fabs(v) < 0x1p1000)
+    return std::bit_cast<double>(std::bit_cast<std::int64_t>(v) + (v > 0 ? ulps : -ulps));
   for (int i = 0; i < ulps && std::isfinite(v); ++i) v = std::nextafter(v, kInf);
   return v;
 }
@@ -1561,6 +1568,45 @@ constexpr bool in_id_order() {
 static_assert(in_id_order(), "the operation table is in op-id order with no gap");
 
 }  // namespace
+
+void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out, std::size_t n) {
+  // The value's rule is trig(a, is_sin) and the slope's factor trig(a, !is_sin), negated for cos.
+  // The ends' sines and cosines are kept from box to box: a box starts where the last one ended.
+  double from = Interval::kNaN, from_s = 0, from_c = 0;
+  auto end = [&](double x, double& s, double& c) {
+    if (x == from) {  // of either zero: their sines are zeros, which no rule tells apart
+      s = from_s, c = from_c;
+    } else {
+      s = lsin(x), c = lcos(x);
+      from = x, from_s = s, from_c = c;
+    }
+  };
+  for (std::size_t i = 0; i < n; ++i) {
+    const double lo = a.lo[i], hi = a.hi[i];
+    Interval s, c;
+    if (lo < hi && hi - lo < 2 * kPi && std::max(std::fabs(lo), std::fabs(hi)) < 0x1p40) {
+      double s0, c0, s1, c1;
+      end(lo, s0, c0);
+      end(hi, s1, c1);
+      auto ends = [](double p, double q) {
+        return Interval::of(std::max(down(std::min(p, q)), -1.0), std::min(up(std::max(p, q)), 1.0));
+      };
+      s = ends(s0, s1), c = ends(c0, c1);
+      if (hits(lo, hi, kPi / 2, 2 * kPi)) s.hi = 1;
+      if (hits(lo, hi, -kPi / 2, 2 * kPi)) s.lo = -1;
+      if (hits(lo, hi, 0.0, 2 * kPi)) c.hi = 1;
+      if (hits(lo, hi, kPi, 2 * kPi)) c.lo = -1;
+    } else {
+      s = trig(Interval::of(lo, hi), true), c = trig(Interval::of(lo, hi), false);
+    }
+    const Interval& v = is_sin ? s : c;
+    const Interval k = is_sin ? c : Interval::of(-s.hi, -s.lo);
+    const double dlo = a.dlo[i], dhi = a.dhi[i];
+    out.lo[i] = v.lo, out.hi[i] = v.hi;
+    out.dlo[i] = std::min(std::min(k.lo * dlo, k.lo * dhi), std::min(k.hi * dlo, k.hi * dhi));
+    out.dhi[i] = std::max(std::max(k.lo * dlo, k.lo * dhi), std::max(k.hi * dlo, k.hi * dhi));
+  }
+}
 
 std::span<const OpRow> op_table() { return kTable; }
 

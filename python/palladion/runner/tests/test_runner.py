@@ -9,6 +9,7 @@ import shutil
 from fractions import Fraction
 from pathlib import Path
 
+import flatbuffers
 import pytest
 
 from palladion import runner
@@ -23,6 +24,15 @@ def test_generated_module_matches_the_schema():
         pytest.skip("flatc is not on PATH (run inside tools/env)")
     assert regen.generate(flatc) == regen.TARGET.read_text(), \
         "python/palladion/runner/jobs_fb.py is stale: run python3 python/palladion/runner/regen.py"
+
+
+def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
+    for value in ("", "coverage2d"):
+        monkeypatch.setenv("PALLADION_2D", value)
+        b = flatbuffers.Builder(64)
+        b.Finish(runner.Runner._settings(None, b, "preview", (64, 36)))
+        settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
+        assert (settings.Overlay().decode(), settings.Preset(), settings.Height()) == (value, b"preview", 36)
 
 
 def test_flags():

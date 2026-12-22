@@ -34,10 +34,11 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
-- **`runs-POOLxWINDOW`** is the new core as it runs by default: frames that the scene proves
-  equal to the one before are drawn, composited and written out once, and delivered as many
-  times as there are frames (`--runs`). Compare it with `reuse`. `drawn` may be a little more
-  than `reuse` draws, because that one compares the frames' keys.
+- **`runs-POOLxWINDOW`** is the new core as the daemon runs it: a frame with the key of the
+  one before it is not drawn, composited or written out, and the earlier picture is delivered
+  again (`--runs`). Compare it with `reuse`: both draw the same number of frames. The program
+  makes the keys before any clock starts, as the daemon has them from its chunk plan. Results from
+  before 2026-12-23 joined only what the scene can prove: linearity then drew 1,446 frames, not 1,266.
 - **`coverage-POOLxWINDOW`** and **`coverage-runs-POOLxWINDOW`** are `core` and `runs` with
   N5's 2D function in place of today's: the overlay node's group `coverage2d`, which
   draws the coverage of a frame with many path points on the GPU and of the others on the CPU
