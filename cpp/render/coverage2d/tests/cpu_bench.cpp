@@ -209,6 +209,9 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
           prototype.emit(kept);
           auto ns = timed ? elapsed(start) : 0;
           require(digest(kept) == expected, "prototype hash mismatch");
+          // Its team spins for 2 ms; don't charge that contention to P
+          // on AB laps where checking a sparse picture took less time.
+          if (timed && threads > 1) std::this_thread::sleep_until(start + nanoseconds(ns) + milliseconds(3));
           return ns;
         };
         auto current = [&](CpuProfile* profile, bool check_pixels) {
@@ -257,12 +260,17 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
           };
           run();
           if (timed) {
+            Guard control;
+            control.begin();
             label();
             out << " untouched_b083dec1b_ns=" << run() << '\n';
+            control.check();
           }
         }
         if (!timed) continue;
 
+        Guard block;
+        block.begin();  // don't dilute a competing build across scales or workers
         std::vector<uint64_t> sizes;
         for (int lap = 0; lap < 4; ++lap) {
           uint64_t a, b;
@@ -277,6 +285,7 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
         std::sort(sizes.begin(), sizes.end());
         CpuProfile p;
         current(&p, false);
+        block.check();
         label();
         out << " sizes_max_ns=" << sizes.back() << " sizes_median_ns=" << (sizes[1] + sizes[2])/2;
         profile_row(p, out);

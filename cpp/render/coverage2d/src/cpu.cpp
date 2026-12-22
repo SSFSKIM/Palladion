@@ -18,6 +18,7 @@
 #include "cpu_flat.h"
 #include "cpu_lanes.h"
 #include "palladion/curve/stroke.h"
+#include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/key.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/render/tier0/thread_pool.h"
@@ -144,8 +145,27 @@ inline uint32_t cov_of(int64_t a, int rule) {
   return uint32_t(std::min<int64_t>(a, 65536));
 }
 
-// Generated Path32 fills are borrowed, not decoded per draw. PathData
-// resources are decoded once per distinct hash, before parallel work.
+void check_verbs(const scene::Path32& path) {
+  size_t count = 0;
+  for (auto v : path.verbs) count += curve::verb_points(curve::Verb(v));  // throws on an unknown verb
+  if (count != path.points.size() || (!path.verbs.empty() && path.verbs.front() != uint8_t(curve::Verb::Move)))
+    throw std::invalid_argument("coverage2d: invalid path");
+}
+
+// The rules of curve::Path::from, on the borrowed arrays.
+void check_path(const scene::Path32& path) {
+  check_verbs(path);
+  constexpr uint32_t kExponent = 0x7f800000;
+  uint32_t bad = 0;  // no early exit, so the loop vectorizes
+  for (const auto& p : path.points)
+    bad |= uint32_t((std::bit_cast<uint32_t>(p[0]) & kExponent) == kExponent) |
+           uint32_t((std::bit_cast<uint32_t>(p[1]) & kExponent) == kExponent);
+  if (bad) throw std::invalid_argument("coverage2d: invalid point");
+}
+
+// Generated Path32 fills are borrowed, not decoded per draw, and checked by
+// the worker that builds them. PathData resources are decoded and checked
+// once per distinct hash, before parallel work.
 scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash) {
   const auto bytes = resources ? resources(hash) : std::span<const uint8_t>{};
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
@@ -163,10 +183,7 @@ scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash)
       result.points.push_back({x, y});
     }
   }
-  size_t count = 0;
-  for (auto v : result.verbs) count += curve::verb_points(curve::Verb(v));
-  if (count != result.points.size() || (!result.verbs.empty() && result.verbs.front() != uint8_t(curve::Verb::Move)))
-    throw std::invalid_argument("coverage2d: invalid path");
+  check_verbs(result);
   return result;
 }
 
@@ -350,19 +367,20 @@ struct CpuExecutor::Impl {
     for (uint32_t si = 0; si < s.segs.size(); ++si) {
       const Edge e = edge_of(s.segs[si]);
       const int64_t ymin = e.yt, ymax = e.yt + e.dy;
-      int r0 = int(std::max<int64_t>(fdiv(ymin, kTileGrid), w.ty0)), r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
+      int r0 = int(std::max<int64_t>(first_closed_tile(ymin), w.ty0));
+      int r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
       for (int r = r0; r <= r1; ++r) {
         XRange xr;
         if (!x_in_band(e, int64_t(r) * kTileGrid, int64_t(r + 1) * kTileGrid, xr)) continue;
-        if (bw == 1) {  // one column: c0 <= c1 exactly when floor(lo / (den T)) <= tx0 <= floor(hi / (den T)), by products
-          if (xr.lo < X1 * xr.den && xr.hi >= X0 * xr.den) {
+        if (bw == 1) {  // one column: closed intersection, no divisions
+          if (xr.lo <= X1 * xr.den && xr.hi >= X0 * xr.den) {
             const uint32_t pt = uint32_t(r - w.ty0);
             s.cnt[pt] += 1;
             s.pairs.push_back({pt, si});
           }
           continue;
         }
-        int c0 = int(std::max<int64_t>(fdiv(xr.lo, xr.den * kTileGrid), w.tx0));
+        int c0 = int(std::max<int64_t>(first_closed_tile(xr.lo, xr.den), w.tx0));
         int c1 = int(std::min<int64_t>(fdiv(xr.hi, xr.den * kTileGrid), w.tx1));
         for (int c = c0; c <= c1; ++c) {
           uint32_t pt = uint32_t((r - w.ty0) * bw + (c - w.tx0));
@@ -643,6 +661,17 @@ struct CpuExecutor::Impl {
     return analytic;
   }
 
+  void append_mask(std::vector<uint32_t>& rec, bool cx, uint64_t M) const {
+    if (cx) {
+      rec.push_back(uint32_t(M));
+      rec.push_back(uint32_t(M >> 32));
+    } else {
+      unsigned bits = 0;
+      for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
+      rec.push_back((uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17));
+    }
+  }
+
   // The records of one edged entry's touched pixels in one pixel row, in column order.
   // The winding at a sample is K, the corr vertices at or above its row, the edges wholly left of its pixel over its
   // row (column > chi), and the side tests of the edges meeting its pixel (clo <= column <= chi); an edge right of
@@ -776,14 +805,7 @@ struct CpuExecutor::Impl {
       };
       for (const RE* p : act) test(*p);
       const uint64_t M = lk->mask(basep, le, nle, ee.rule);
-      if (cx) {
-        rec.push_back(uint32_t(M));
-        rec.push_back(uint32_t(M >> 32));
-      } else {
-        unsigned bits = 0;
-        for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
-        rec.push_back((uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17));
-      }
+      append_mask(rec, cx, M);
     }
   }
 
@@ -851,15 +873,15 @@ struct CpuExecutor::Impl {
         init_acc(acc, ee, Yp0, s);
         have_acc = true;
       }
-    // the edges wholly left of this pixel (c >= clo, c > chi) into acc, each once along the row
-        for (int i = 0; i < int(rend - rb); ++i) {
-          const RE& p = rb[i];
-          if (((left_in >> i) & 1) || c < p.clo || c <= p.chi) continue;
-          const Edge& e = s.edges[p.e];
-          if (e.dir == 0 || p.ka > p.kb) continue;
-          lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
-          left_in |= uint16_t(1u << i);
-        }
+      // Add each wholly-left edge once as the sweep passes it.
+      for (int i = 0; i < int(rend - rb); ++i) {
+        const RE& p = rb[i];
+        if (((left_in >> i) & 1) || c < p.clo || c <= p.chi) continue;
+        const Edge& e = s.edges[p.e];
+        if (e.dir == 0 || p.ka > p.kb) continue;
+        lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
+        left_in |= uint16_t(1u << i);
+      }
       LaneEdge le[12];
       int nle = 0;
       alignas(64) int32_t wl[64];
@@ -868,9 +890,7 @@ struct CpuExecutor::Impl {
       for (const RE* p = rb; p < rend; ++p) {
         const Edge& e = s.edges[p->e];
         if (e.dir == 0 || p->ka > p->kb || c < p->clo) continue;
-        if (c > p->chi) {
-          continue;
-        }
+        if (c > p->chi) continue;
         const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
         const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
         if (small && F <= -kLaneDecide) continue;
@@ -884,14 +904,7 @@ struct CpuExecutor::Impl {
         le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p->ka, p->kb, all ? 1 : 0};
       }
       const uint64_t M = lk->mask(basep, le, nle, ee.rule);
-      if (cx) {
-        rec.push_back(uint32_t(M));
-        rec.push_back(uint32_t(M >> 32));
-      } else {
-        unsigned bits = 0;
-        for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
-        rec.push_back((uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17));
-      }
+      append_mask(rec, cx, M);
     }
   }
 
@@ -929,8 +942,7 @@ struct CpuExecutor::Impl {
       throw std::invalid_argument("coverage2d: invalid frame extent, draw index or tolerance");
     const int TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
     const int WA = (W + 63) / 64 * 64, HA = (H + 3) / 4 * 4;
-    const float b = std::min(1024.f, float(kGridLimit - 1 - std::max(WA, HA)));
-    if (!(b >= 4.f)) throw std::invalid_argument("coverage2d: frame too large for grid");
+    const float b = guard_band(WA, HA);
     const Grid grid{{-b, -b, float(WA) + b, float(HA) + b}, {-1, -1, float(WA + 1), float(HA + 1)}};
     const float scale = float(W) / fw;
     const curve::Affine view{scale, 0, 0, -scale, float(W)*.5f, float(H)*.5f};
@@ -964,7 +976,12 @@ struct CpuExecutor::Impl {
         const auto& d = *inputs[i].draw;
         const auto& p = *inputs[i].path;
         const auto& c = d.color;
+        for (float v : {c[0], c[1], c[2], c[3], d.opacity})  // false for NaN; replay's to_fixed needs the range
+          if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
+        // Path::from checks a stroke's path in outline().
         const float a = c[3] * d.opacity;
+        if ((!d.stroke || a == 0 || p.verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated)
+          check_path(p);
         out.paints_[i] = {{c[0]*a, c[1]*a, c[2]*a, a}, d.entity};
         w.visible = false;
         if (a == 0 || p.verbs.empty()) continue;
@@ -1021,7 +1038,8 @@ struct CpuExecutor::Impl {
     tile_cost.assign(NT, 0);
     band_total.assign(size_t(TY), 0);
     if (band_ents.size() < size_t(TY)) band_ents.resize(size_t(TY));
-    if (band_busy.size() < size_t(TY)) band_busy.resize(size_t(TY)), band_at.resize(size_t(TY));
+    if (band_busy.size() < size_t(TY)) band_busy.resize(size_t(TY));
+    if (band_at.size() < size_t(TY)) band_at.resize(size_t(TY));
     band_hist.resize(size_t(TY) * 34);
     pool.parallel_for(TY, [&](int r, int) {
       uint32_t* first = tile_first.data() + size_t(r) * size_t(TX);
@@ -1156,7 +1174,7 @@ CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, 
 
 CpuFrame::~CpuFrame() = default;
 
-const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* profile) const {
+const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* profile) const & {
   auto& f = *impl_;
   const auto& overlay = f.frame->overlay.at(step);
   if (!overlay) throw std::invalid_argument("coverage2d: missing overlay step");

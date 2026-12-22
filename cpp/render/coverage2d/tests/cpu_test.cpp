@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <future>
 
@@ -114,6 +115,67 @@ TEST(CoverageCpu, DenseMaskRowsWideSideTestsAndTinyLoop) {
   auto f = db.finish();
   CpuExecutor ex(3);
   CpuFrame frame(f, 18, 16);
+  compare(frame.sizes(0, ex), *f, 0);
+}
+
+TEST(CoverageCpu, RejectInvalidPremultiplicationAndMalformedInlinePaths) {
+  CpuExecutor worker(2);
+  auto reject = [&](Draw2 d) {
+    DescriptionBuilder db;
+    View view;
+    view.frame_size = {32, 32};
+    db.view(view);
+    db.overlay_step({d, shape()});
+    CpuFrame frame(db.finish(), 32, 32);
+    EXPECT_THROW(frame.sizes(0, worker), std::invalid_argument);
+  };
+  auto d = shape();
+  d.color[0] = -.5f;
+  reject(d);
+  d = shape();
+  d.opacity = 1.001f;
+  reject(d);
+  d = shape();
+  d.geometry = GeometryRef::generated(make_path32({1,1}, {{1,0}, {3,4}}));
+  reject(d);
+  d.geometry = GeometryRef::generated(make_path32({0,1}, {{1,0}, {INFINITY,4}}));
+  reject(d);
+  d.geometry = GeometryRef::generated(make_path32({0,1}, {{500,500}}));
+  reject(d);
+}
+
+TEST(CoverageCpu, ClosedTileBoundsOnBothAxesAndLastColumn) {
+  // The shape begins at (16,16). All four closed tiles see a segment;
+  // a single visible column must not skip its right-hand boundary either.
+  for (int width : {16, 32}) {
+    auto d = shape();
+    d.geometry = GeometryRef::generated(make_path32({0,1,1,1,4}, {{0,0}, {8,0}, {8,-8}, {0,-8}}));
+    d.transform[4] = 16 - width * .5f;
+    DescriptionBuilder db;
+    View view;
+    view.frame_size = {float(width), 32};
+    db.view(view);
+    db.overlay_step({d});
+    auto f = db.finish();
+    CpuFrame frame(f, width, 32);
+    CpuExecutor ex(2);
+    const auto& step = frame.sizes(0, ex);
+    for (const auto& ix : step.view().index) EXPECT_GT(ix.length, 0u);
+    compare(step, *f, 0);
+  }
+}
+
+TEST(CoverageCpu, MaximumAlignedWidthFitsTheGrid) {
+  auto d = shape();
+  d.transform[4] = 8190;
+  DescriptionBuilder db;
+  View view;
+  view.frame_size = {16384, 1};
+  db.view(view);
+  db.overlay_step({d});
+  auto f = db.finish();
+  CpuFrame frame(f, 16384, 1);
+  CpuExecutor ex;
   compare(frame.sizes(0, ex), *f, 0);
 }
 

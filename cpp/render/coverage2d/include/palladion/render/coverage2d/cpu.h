@@ -63,7 +63,8 @@ class CpuFrame {
            float tolerance = .05f);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
-  const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const;
+  const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;
+  const CpuStep& sizes(size_t, CpuExecutor&, CpuProfile* = nullptr) const && = delete;
   size_t retained_bytes() const;
 
  private:
