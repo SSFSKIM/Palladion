@@ -2,6 +2,8 @@
 // This target owns no threads. Each hook runs on the worker's stack.
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -168,8 +170,14 @@ struct EngineTestPeer {
       ASSERT_TRUE(hooks.resident);
       if (!inbox.expired()) std::printf("[mutant] strong-product-callback -> inbox alive past teardown\n");
       EXPECT_EQ(inbox.expired(), mutation != Mutation::StrongProductCallback);
-      hooks.resident->retire();  // invokes the late callback after shutdown
+      hooks.resident->retire();
       hooks.resident.reset();
+      // The range's memory let go, after shutdown. A drop frees nothing on its thread (gpu.h, "Release"): the reclaim
+      // step does, and the memory's return invokes the late callback. Where the device has no reclaim thread this
+      // call stands in for it; where it has one, whichever of the two frees first, the callback has run once the
+      // weak handle reads expired.
+      dev.reclaim();
+      for (int i = 0; i < 5000 && !inbox.expired(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
       EXPECT_TRUE(inbox.expired());
     }
     EXPECT_EQ(dev.errorCount(), 0u);
@@ -324,6 +332,10 @@ struct EngineTestPeer {
       throw std::runtime_error("unexpected obstacle");
     };
     hooks.before = [&](Key k) {
+      // This device has no reclaim thread: a drop frees nothing on its thread (gpu.h, "Release"), and the engine
+      // asks for a reclaim only after an event. This call stands in for the reclaim thread, which frees what the
+      // walk has dropped so far before the next creation is judged, as a drop's own free used to.
+      dev.reclaim();
       if (!first) first = k;
       making = k;
       const bool refuse = int(index(k)) == s.refuse;

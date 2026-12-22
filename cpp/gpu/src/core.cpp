@@ -2164,7 +2164,7 @@ public:
     // nothing"). Every device allocation is made by the caller (outside the lock where it can wait); a refusal is not
     // retried here: it marks pressure, the reclaim step frees idle memory, and the caller waits for room. Every free goes
     // through `retire`, which frees nothing: to the retire list, which only the reclaim step frees (a plain resident
-    // range to the kept ranges instead). Under the lock.
+    // range let go with a frame in flight to the kept ranges instead). Under the lock.
     struct Retired {
         Allocation alloc;                    // its memory (id 0: none)
         uint64_t placed = 0;                 // a placed texture object (a kept image)
@@ -2205,8 +2205,9 @@ public:
         retire({a});
         return a.bytes;
     }
-    // To the retire list, for the reclaim step to free (never on the caller's thread). A resident byte range is kept
-    // for the next allocation of its size (the steady loop that replaces a range each frame).
+    // To the retire list, for the reclaim step to free (never on the caller's thread). A resident byte range retired
+    // on a frame's path or with a frame in flight is kept for the next allocation of its size (the steady loop that
+    // replaces a range each frame).
     void retire(Retired r);
     struct CreationGuard;  // a creation's exceptional exit (allocate, allocateTexture, stage, product, makeSurface)
     void keepHeld(const Retired& r);
@@ -5766,9 +5767,12 @@ void DeviceImpl::retire(Retired r) {
     // wake below reaches the reclaim thread, whose step takes what is takeable; a device without one frees it at its
     // owner's next Device::reclaim.
     // A speculative range (made by a refused call) goes to its free: kept, it would never come back as the return its
-    // pending count waits for (needplan::Pressure::pendingSpec).
+    // pending count waits for (needplan::Pressure::pendingSpec). So does a range an owner lets go at an idle point
+    // (no frame in flight, off a frame's path), as it always did: its memory returns to the device, which a wait on
+    // the device may be waiting for. Only its free moved, from the owner's thread to the reclaim step.
+    const bool idleOwner = role() == Role::Other && framesInFlight_ == 0;
     if (r.alloc.id && !r.alloc.texture && residentKind(r.alloc.kind) && r.entry == kNoTableIndex &&
-        !r.alloc.speculative) {
+        !r.alloc.speculative && !idleOwner) {
         spare_.emplace(std::make_pair(int(r.alloc.kind), r.alloc.bytes), r.alloc);  // reused by its own kind only
     } else {
         retired_.push_back(r);
@@ -5790,25 +5794,21 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         }
     for (Retired& r : left)
         if (r.entry != kNoTableIndex) backend_->releaseTableEntry(r.entry), r.entry = kNoTableIndex;
-    // A first ask before any ask again: a new free reaches the backend while the record of an earlier held one is still
-    // there to be told apart from (a backend that knows a held free by anything a later allocation can share answers
-    // the new one as the old), and no new free waits behind an acknowledgement.
-    for (const bool again : {false, true})
-        for (size_t i = 0; i < left.size(); ++i) {
-            Retired& r = left[i];
-            if (!r.alloc.id || (rs[i].after != 0) != again) continue;
-            const MemKind kind = r.alloc.kind;
-            const uint64_t before = backend_->releasedHereSoFar();
-            const Serial s = backend_->free(r.alloc);
-            r.after = std::max(r.after, s);
-            if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
-            // A first ask answered 0 is released in this step on this thread (at once, or, on Metal, at the step's
-            // residency commit below); one asked again only if the backend released it in this call.
-            if (!s) {
-                countBackendFree(kind);  // the answer that ends it: once for an allocation, however often it was asked
-                r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
-            }
+    for (size_t i = 0; i < left.size(); ++i) {
+        Retired& r = left[i];
+        if (!r.alloc.id) continue;
+        const MemKind kind = r.alloc.kind;
+        const uint64_t before = backend_->releasedHereSoFar();
+        const Serial s = backend_->free(r.alloc);
+        r.after = std::max(r.after, s);
+        if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
+        // A first ask answered 0 is released in this step on this thread (at once, or, on Metal, at the step's
+        // residency commit below); one asked again only if the backend released it in this call.
+        if (!s) {
+            countBackendFree(kind);  // the answer that ends it: once for an allocation, however often it was asked
+            r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
         }
+    }
     backend_->reclaim();
     return left;
 }

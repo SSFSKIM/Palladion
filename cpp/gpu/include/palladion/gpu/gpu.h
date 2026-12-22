@@ -798,19 +798,28 @@ struct SurfaceAnswer {
 // memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in
 // flight or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain
-// resident range is the exception to the list, not to the rule: it is kept for the next allocation of its size and
-// kind (reused, never freed on the thread either), and counts among the kept ranges the trim below reaches. Only the
-// reclaim step frees, and it has two deadlines. What is retired is freed at the reclaim thread's next step, with
-// frames in flight or not (nothing reuses it, so waiting gains nothing), unless a submission still uses it: then
-// once that submission is delivered. The pools and the kept ranges are trimmed only at an idle point, once no frame
-// has been in flight for DeviceOptions::reclaimIdleMs (judged by time, never by a count of submissions), to a floor
-// of 16 MiB of idle memory each (the most recently used stays), so a burst's surplus is not released into the frames
-// that follow it; a waiter's need runs the step sooner (Room).
+// resident range let go with a frame in flight is the exception to the list, not to the rule: it is kept for the
+// next allocation of its size and kind (reused, never freed on the thread either), and counts among the kept ranges
+// the trim below reaches. Only the
+// reclaim step frees, and what it frees depends on what it is. What is retired is asked of the backend at the
+// reclaim thread's next step, with frames in flight or not (nothing reuses it, so waiting gains nothing). The backend
+// frees it then unless a submission still uses it; then it answers with that submission's serial, the entry is asked
+// again once that serial is delivered, and the backend may answer with a later serial still: a delivery makes an
+// entry due to be asked, it does not promise the release. The pools and the kept ranges are another matter. The
+// reclaim thread's own, unasked trim of them waits for an idle point, no frame in flight for
+// DeviceOptions::reclaimIdleMs (judged by time, never by a count of submissions), and leaves a floor of 16 MiB of
+// idle memory each (the most recently used stays), so a burst's surplus is not released into the frames that follow
+// it. That time governs only this background trim: an explicit Device::reclaim trims to the floors whenever no frame
+// is in flight at its call, and a step under pressure (a waiter's need, a device's refusal: Room) frees idle memory
+// whatever the time and the floor.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
 // free counted, and the room it makes wakes the waiters. A device with no reclaim thread makes progress by
 // Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight, and
-// regularly besides: there nothing let go is freed until that call (or the device's close), so without it the
-// device's memory only grows.
+// after its own drops while a room ticket is out: there nothing let go is freed until that call (or the device's
+// close), so without it the device's memory only grows, and a waiter whose room is the memory of something dropped
+// (a Device ticket's, on any root) is never served. A drop's credit calls the tickets of its own root as before;
+// the memory's return, which is what a wait on the device needs, comes only with the free. With a reclaim thread a
+// drop under such a wait is freed at once, with no idle wait.
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, or a placement's one chunk),
 // under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit:
@@ -1913,8 +1922,9 @@ public:
     // pools' floors is freed when no frame is in flight; what a batch or a lowered limit sent to its free (Release,
     // "Room"), whatever the floor; and on a device's refusal every pool's idle chunks, and staging memory too. For an owner whose device has no reclaim thread
     // (DeviceOptions::reclaimThread false): it must call this, when an admission says "wait" and none of its frames
-    // is in flight, and whenever it has let memory go that it wants returned to the device (nothing else frees it
-    // before the device closes). Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
+    // is in flight, and after it has let memory go while a room ticket is out or it wants the memory returned to the
+    // device (nothing else frees it before the device closes, and a wait on the device is served by the free, not
+    // by the drop). Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
     // refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the

@@ -3087,7 +3087,7 @@ TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack)
 // What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
 // is queued, and the reclaim step frees it with no lock of the layer's held (a freeing driver call is made outside the
 // device's lock). On a device with no reclaim thread nothing frees it but Device::reclaim: a product's memory, a
-// texture's, a surface's planes; a plain range is kept for the next allocation of its size.
+// range's, a texture's, a surface's planes.
 TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
     Fixture f;  // no reclaim thread
     const uint64_t before = f.t->liveAllocations();
@@ -3102,24 +3102,24 @@ TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
         ASSERT_TRUE(s[0]);
     }
     const uint64_t made = f.t->liveAllocations() - before;
-    ASSERT_GE(made, 4u);
+    ASSERT_GE(made, 4u) << "nothing was freed on the dropping thread, so all of it is still there";
     detail::Instruments in = detail::instruments();
     uint64_t frees = 0;
     for (uint64_t v : in.backendFrees) frees += v;
     EXPECT_EQ(frees, 0u) << "an idle owner's drop made a backend free on the dropping thread";
-    EXPECT_EQ(f.d().outstanding().pendingFrees, made - 1) << "the dropped objects are not queued for the step";
-    EXPECT_EQ(f.d().outstanding().spareRanges, 1u) << "the plain range was not kept";
+    EXPECT_EQ(f.d().outstanding().pendingFrees, made) << "the dropped objects are not queued for the step";
+    EXPECT_EQ(f.d().outstanding().spareRanges, 0u) << "a range let go at an idle point was kept, not returned";
     // The owner's call frees them: counted by kind, and as frees made off a reclaim thread.
     ASSERT_TRUE(f.d().reclaim().allowed);
     in = detail::instruments();
     EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Product)], 1u);
-    EXPECT_GE(in.backendFrees[size_t(detail::MemKind::Resident)], 1u) << "the texture's memory";
+    EXPECT_GE(in.backendFrees[size_t(detail::MemKind::Resident)], 2u) << "the range's memory and the texture's";
     EXPECT_GE(in.backendFrees[size_t(detail::MemKind::Surface)], 1u);
     frees = 0;
     for (uint64_t v : in.backendFrees) frees += v;
-    EXPECT_EQ(frees, made - 1);
+    EXPECT_EQ(frees, made);
     EXPECT_EQ(in.backendFreesOffReclaimThread, frees);
-    EXPECT_EQ(f.t->liveAllocations(), before + 1) << "all but the kept range";
+    EXPECT_EQ(f.t->liveAllocations(), before);
     EXPECT_EQ(f.d().outstanding().pendingFrees, 0u);
     // A refused product or surface gives back what it had made (its first component's memory, its first plane's), to
     // the same queue: nothing freed on the refused thread.
@@ -3139,8 +3139,7 @@ TEST(Device, AnOwnersDropAtAnIdlePointFreesNothingOnItsThread) {
     for (uint64_t v : in.backendFrees) frees += v;
     EXPECT_EQ(frees, queuedFrees) << "a refusal's free was made on the refused thread";
     ASSERT_TRUE(f.d().reclaim().allowed);
-    EXPECT_EQ(f.t->liveAllocations(), before) << "a refusal's made parts were not freed by the step, or the kept range "
-                                                  "was not given up under the device's refusal";
+    EXPECT_EQ(f.t->liveAllocations(), before) << "a refusal's made parts were not freed by the step";
     EXPECT_EQ(f.t->freesUnderLock(), 0u) << "a free made under a layer lock";
 }
 
@@ -3175,6 +3174,51 @@ TEST(Device, TheReclaimThreadFreesWhatAnIdleOwnerDrops) {
     EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Resident)], 1u);
     EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "a free was made off the reclaim thread";
     EXPECT_EQ(f.t->freesUnderLock(), 0u);
+}
+
+// The mode a daemon runs in. A wait on the device (a Device ticket, registered, nothing in flight, the refusal's own
+// pressure step spent) is served by a drop on another root without the idle wait: the drop frees nothing on its thread,
+// but the device's decision finds memory that can come back under a waiter that stays, presses, and the reclaim thread
+// frees it at once. reclaimIdleMs is a minute here, so a free that waited for the idle time fails the case.
+TEST(Device, ADropUnderADeviceWaitIsFreedAtOnceByTheReclaimThread) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 60000;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const auto wait = [](auto pred) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!pred() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return pred();
+    };
+    const uint64_t before = f.t->liveAllocations();
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 8 * KiB, {}, "a"}}, "p");
+    ASSERT_NE(p->state(), ProductState::Refused) << p->refusal();
+    f.t->capMemory(f.t->liveBytes());
+    auto r = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+    ASSERT_TRUE(r->refused().waits()) << r->refusal();
+    ASSERT_EQ(r->refused().ticket().obstacle(), RoomObstacle::Device);
+    // The refusal's pressure step runs and finds nothing: no pressure is pending when the product is dropped.
+    const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
+    ASSERT_TRUE(wait([&] { return detail::coreOf(f.d()).reclaimStats().runs > runs || runs > 0; }));
+    std::atomic<int> calls{0};
+    f.d().residentBudget().whenRoom(r->refused().ticket(), [&] { ++calls; });
+    ASSERT_EQ(f.t->liveAllocations(), before + 1);
+    detail::resetInstruments();
+    const auto t0 = std::chrono::steady_clock::now();
+    p.reset();
+    ASSERT_TRUE(wait([&] { return f.t->liveAllocations() == before; })) << "the drop under a device wait was not freed";
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
+    EXPECT_TRUE(wait([&] { return calls.load() >= 1; })) << "the waiter was not called";
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Product)], 1u);
+    EXPECT_EQ(in.backendFreesOffReclaimThread, 0u) << "freed off the reclaim thread";
+    // Its retry fits (asked until the acknowledgement of the free has been published: the call above may be the
+    // credit's, ahead of the free).
+    std::shared_ptr<ResidentRange> retry;
+    EXPECT_TRUE(wait([&] {
+        if (!retry || retry->state() != RangeState::Allocated) retry = f.d().allocate(f.d().residentBudget(), 8 * KiB, "r");
+        return retry->state() == RangeState::Allocated;
+    })) << retry->refusal();
 }
 
 // The backend's allocations are counted by what they are for: a product's component, a resident range and a resident
@@ -6764,13 +6808,7 @@ TEST(Room, EachNeverTextSaysWhyTheAnswerIsFinal) {
     // answers Never); the retry presenting that refusal's lineage, nothing moved, meets nothing that can come back.
     published.reset(), large.reset(), foreign.reset();
     st.reset();
-    // What was let go is kept for reuse or queued: a device refusal gives the kept ranges up (they are memory that can
-    // come back, which this case must not have), and the owner's call frees them all.
-    f.t->capMemory(0);
-    ASSERT_TRUE(f.d().allocate(rb, 2 * KiB, "pressure")->refused().waits());
     f.d().reclaim();
-    ASSERT_EQ(f.d().outstanding().spareRanges, 0u);
-    ASSERT_EQ(f.d().outstanding().pendingFrees, 0u);
     f.t->capMemory(f.t->liveBytes());
     auto first = f.d().allocate(rb, 4 * KiB, "first");
     ASSERT_TRUE(first->refused().waits()) << first->refusal();
