@@ -87,6 +87,17 @@ def check_core(refs, package):
             raise ValueError("the new core left out frames")
 
 
+def nodes(row, kind):
+    """GPU ms of each node of the new core, for a new and for a held frame, and over all delivered frames."""
+    result = {}
+    for name, spent in row["node_ns"].items():
+        result[name] = {"every frame": sum(spent) / len(spent) / 1e6}
+        for which in KINDS:
+            ours = [ns for ns, k in zip(spent, kind, strict=True) if k == which]
+            result[name][which] = median(ours) / 1e6 if ours else None
+    return result
+
+
 def quarters(at):
     """CPU ms per delivered frame over each quarter of the video: a cost that grows with the job's length shows here."""
     ends = [round(i * (len(at) - 1) / 4) for i in range(5)]
@@ -180,6 +191,9 @@ def main():
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS]",
                         default=[rate.FIRST_RUN, *rate.default_settings(1, 1080)],
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
+    parser.add_argument("--copy", action="store_true",
+                        help="copy every frame into the program's memory; else read samples where the frame lies, and "
+                             "copy only the last 16")
     parser.add_argument("--cpu", action="store_true",
                         help="only the new core, on lavapipe: a check of the program and its stability, never a rate")
     args = parser.parse_args()
@@ -208,7 +222,7 @@ def main():
                    *map(str, (0, count, width, height, 1)), mode, row]
         if pipe is not None:
             cmd.append(f"{'compare' if row in core else 'write'}:{pipe}")
-        env = rate.environment(mode == "verify", out)
+        env = dict(rate.environment(mode == "verify", out), PLD_CONSUME="copy" if args.copy else "in-place")
         if args.cpu:
             env.update(rate.lavapipe())
         with path.with_suffix(".log").open("x") as log:
@@ -220,7 +234,7 @@ def main():
             raise RuntimeError(f"{path.stem} failed: {path.with_suffix('.log').read_text()[-2000:]}")
         got = json.loads(path.read_text())
         if (got["row"], got["mode"], got["count"], got["width"], got["height"]) != (
-                "core" if row in core else row, mode, len(packages[shot]["keys"]), width, height):
+                "core" if row in core else row, "profile" if mode == "passes" else mode, len(packages[shot]["keys"]), width, height):
             raise ValueError(f"{path.name}: wrong sample identity")
         return dict(got, row=row)
 
@@ -259,7 +273,7 @@ def main():
 
     report = dict(shots={k: dict(fps=p["fps"], package=p["hash"], frames=len(p["keys"]), runs=runs(p["keys"]),
                                  distinct=len(set(p["keys"]))) for k, p in packages.items()},
-                  whole=args.frames is None, shutter_steps=1, cpus=os.cpu_count(),
+                  whole=args.frames is None, shutter_steps=1, copied=args.copy, cpus=os.cpu_count(),
                   executor="cpu" if args.cpu else "hardware", sizes={})
 
     def save():  # after every size
@@ -292,6 +306,14 @@ def main():
 
         # Profiles first: one that cannot be read should fail before the timed blocks are spent.
         profiles = {shot: {row: sample(shot, row, "profile", 0) for row in rows} for shot in packages}
+        if core:  # which node a frame's GPU time goes to does not depend on the row
+            data["nodes"] = {}
+            for shot in packages:
+                got = launch(shot, next(iter(core)), "passes", width, height)
+                match(refs[shot][next(iter(core))], got)
+                data["nodes"][shot] = by_node = nodes(got, kinds(packages[shot]["keys"]))
+                print(f"{height} {shot}, GPU ms by node\n"
+                      + rate.table([{"node": name, **ms} for name, ms in by_node.items()]), flush=True)
         samples = {shot: {row: [] for row in rows} for shot in packages}
         for i, block in enumerate(schedule(list(packages), rows, args.blocks)):
             for shot, row in block:

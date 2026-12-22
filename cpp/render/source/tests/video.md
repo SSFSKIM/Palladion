@@ -35,7 +35,10 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
 
-All deliver every frame, and all copy it once into the program's memory. `drawn` and
+All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
+each there and copies only the last 16, because copying them all takes one thread 1.6 ms a
+frame at 1080p on the L4, which no renderer could pass at 600 frames a second. `--copy` does
+copy them all, as a consumer that keeps the frames must. `drawn` and
 `delivered` are always reported apart, because a video of long holds otherwise measures the
 rule and not the renderer.
 
@@ -82,6 +85,10 @@ must match each other's bytes, whatever their settings.
   split like `by_kind`. The frames in flight blur each change of kind by a window, so read it
   from a small window or a video of long holds. `loop_cpu_by_quarter` is the same over each
   quarter of the video, where a cost that grows with the job's length shows.
+- `nodes` is one more run of the new core's first row, with the graph's own timestamps around
+  each node: GPU ms for a new, a held and a repeated frame (medians) and over every delivered
+  frame (mean). It runs in program order, so its nodes add up to more than a production frame.
+  A node that publishes its product, the overlay here, is `published product`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
 
