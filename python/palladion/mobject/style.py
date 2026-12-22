@@ -92,6 +92,7 @@ def _one_value(v, name: str):
 def _or_none(color: Color, opacity):
     """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
     transparent reads as no colour."""
+    opacity = plain_reads.for_decision(opacity)
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
     if any(is_expr(c) for c in color):
@@ -101,6 +102,13 @@ def _or_none(color: Color, opacity):
 
 def _pending(what: str, who: str):
     raise NotImplementedError(f"{what} is not in the package yet ({who})")
+
+
+def undrawn_field(handle, prop):
+    """Storage for a script-visible paint which has no clip."""
+    if prop.startswith("background_stroke_"):
+        return handle._background, prop.removeprefix("background_stroke_")
+    return handle._style, prop
 
 
 class StyleMixin:
@@ -219,13 +227,12 @@ class StyleMixin:
             for s in self._submobjects:
                 s.set_stroke(color, width, opacity, background, family)
         if background:
-            record = self._background_record()
             if color is not None:
-                record["color"] = _paint_color(color)
+                self._set_background("color", _paint_color(color))
             if width is not None:
-                record["width"] = float(width)
+                self._set_background("width", float(width))
             if opacity is not None:
-                record["opacity"] = _one_value(opacity, "background stroke opacity")
+                self._set_background("opacity", _one_value(opacity, "background stroke opacity"))
             return self
         if color is not None:
             self._set_paint("stroke_color", color)
@@ -234,6 +241,9 @@ class StyleMixin:
         if opacity is not None:
             self._set_paint("stroke_opacity", opacity)
         return self
+
+    def _set_background(self, key, value):
+        self._background_record()[key] = value
 
     def set_background_stroke(self, **kwargs):
         kwargs["background"] = True
@@ -454,13 +464,14 @@ class StyleMixin:
         return self.get_stroke_colors() if self._has_stroke() else self.get_fill_colors()
 
     def _has_fill(self) -> bool:
-        return any(self.get_fill_opacities())
+        return any(plain_reads.for_decision(self.get_fill_opacities()))
 
     def _has_stroke(self) -> bool:
-        return bool(self.get_stroke_width()) and any(self.get_stroke_opacities())
+        return (bool(plain_reads.for_decision(self.get_stroke_width())) and
+                any(plain_reads.for_decision(self.get_stroke_opacities())))
 
     def get_color(self) -> Color:
-        if np.all(np.array([float(self.get_fill_opacity())]) == 0):
+        if float(plain_reads.for_decision(self.get_fill_opacity())) == 0:
             return self.get_stroke_color()
         return self.get_fill_color()
 

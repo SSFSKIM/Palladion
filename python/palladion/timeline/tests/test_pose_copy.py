@@ -194,3 +194,74 @@ def test_a_second_play_on_a_late_selection_moves_the_equations_own_glyph(structu
     copied, part = copy.deepcopy([eq, selection])
     assert part[0] is copied.declare_glyphs()[1]
     np.testing.assert_allclose(part.get_center(), center + UP)
+
+
+@pytest.mark.parametrize("order", ["group", "member-first"])
+def test_a_copied_path_and_paint_take_their_reads_from_the_copy(pld_ir, order):
+    from palladion import Add, Line
+    from palladion.animation.tests.golden import Evaluated
+
+    a = Dot(fill_opacity=.25)
+    f = Line(UP, a.live.get_center(), expression_points=True).set_stroke(opacity=a.live.get_fill_opacity())
+    g = VGroup(f, a)
+    s = Scene(fps=10)
+    s.add(g)
+    s.play(a.animate.shift(RIGHT))
+    if order == "group":
+        other, leader = g.copy()
+    else:
+        other, leader = copy.deepcopy([f, a])
+    other.node.key = "line"
+    s.play(Add(other, leader))
+    s.play(a.animate.shift(RIGHT).set_fill(opacity=.75))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(ev.points("line", -1)[-1], RIGHT, atol=1e-12)
+    assert ev.prop("line", "stroke_opacity", -1) == [.25]
+
+
+@pytest.mark.parametrize("played", ["none", "member", "group", "selection"])
+def test_an_independent_copy_follows_its_own_leader(pld_ir, played):
+    import palladion as P
+    from palladion.animation.tests.golden import Evaluated
+
+    def center(ev, key, frame):
+        pts = ev.points(key, frame)
+        return (pts.min(0) + pts.max(0)) / 2
+
+    s = P.Scene(fps=10)
+    a = P.Dot()
+    role = P.Group(a) if played == "selection" else a
+    g = P.VGroup(a, P.Dot().move_to(role.live.get_center()))
+    s.add(g)
+    if played != "none":
+        s.play((g if played == "group" else a).animate.shift(P.UP))
+    saved = g.copy()
+    saved[0].node.key, saved[1].node.key = "leader", "copy"
+    s.play(P.Add(saved))
+    s.play(P.Transform(a, P.Square().shift(P.RIGHT)))
+    s.play(saved[0].animate.shift(P.LEFT))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame in (-16, -11, -6, -1):
+        np.testing.assert_allclose(center(ev, "copy", frame), center(ev, "leader", frame), atol=1e-12)
+
+
+def test_copying_a_live_typeset_preserves_its_automatic_centering_in_a_flex(structures):
+    from palladion import Flex
+    from palladion.ir.schema_fb import PropertyId
+
+    from .wiremodel import Model
+
+    leader = Dot()
+    label = MathTex("abc").move_to(leader.live.get_center())
+    dot, other = VGroup(leader, label).copy()
+    other.node.key = "text"
+    s = Scene(fps=10)
+    s.add(dot, Flex(other))
+    s.wait(.1)
+    model = Model(s.to_wire())
+    # A slot positions text by its ink. For the dot at the origin,
+    # the copied text's offset from its slot should be exactly zero.
+    offset = model.value(model.node("text"), PropertyId.Translation, 0, {}, reads=lambda *a, **k: 0.)
+    np.testing.assert_allclose(offset, 0., atol=1e-10)

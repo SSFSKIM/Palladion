@@ -75,9 +75,8 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
 /// live reads took, in the step's order; the instant if its expressions read time themselves;
 /// a glyph's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
-/// a curve's tolerance exponent. The runtime inputs are the opened scene's and fixed for the
-/// memo's life. A warp, a box read in a frame and every other source are run as they are (D3;
-/// open.cpp sets which nodes come here).
+/// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
+/// they are (D3; open.cpp sets which nodes come here).
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step,
                       std::int64_t t) {
   const std::uint32_t i = step.node;

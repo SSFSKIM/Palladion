@@ -321,7 +321,7 @@ class _At(X._Eval):
 
         if e.op == Op.Param:
             return np.float64(self.t)
-        if e.op in (Op.Read, Op.RuntimeInput, Op.Time):
+        if e.op in (Op.Read, Op.Time):
             return np.float64(self.v)
         return super().value(e, frame)
 
