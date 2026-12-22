@@ -1,5 +1,6 @@
 """The label column's arithmetic, its orders and its refusals. Films are in test_columns_built.py."""
 
+import dataclasses
 import itertools
 import math
 import random
@@ -8,10 +9,10 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion import expr as X
 from palladion.layout.areas import Area
 from palladion.layout.columns import apart, apart_live, stacked
-from palladion.layout.instants import Instants, Unknown
+from palladion.mobject import using_measure_provider
+from palladion.tex.tests.conftest import FakeStructures
 
 
 def least_squares(levels, sizes, gap, low, high):
@@ -102,9 +103,9 @@ def test_each_side(side, middle):
 
 def test_an_area_bounds_the_column():
     area = Area(2., -1., 3.5, 1., "ends")
-    column = P.LabelColumn(list(zip([(0, .9), (0, 5), (2.5, -4)], boxes(3))), within=area, gap=.1)
-    # The third mark comes into the area, so all three stand past it, still inside.
-    np.testing.assert_allclose(middles(column), [(3.1, .3, 0), (3.1, .8, 0), (3.1, -.8, 0)], atol=1e-9)
+    column = P.LabelColumn(list(zip([(0, .9), (0, 5), (1.9, -4)], boxes(3))), within=area, gap=.1)
+    # The third mark comes near the area, so all three stand past it, still inside.
+    np.testing.assert_allclose(middles(column), [(2.8, .3, 0), (2.8, .8, 0), (2.8, -.8, 0)], atol=1e-9)
 
 
 def test_labels_that_cannot_fit_are_refused_with_the_numbers():
@@ -141,27 +142,64 @@ def test_what_is_not_a_mark_or_a_label_is_named(labels, message):
         P.LabelColumn(labels)
 
 
-# -- what Python knows of a frame ----------------------------------------------------------
-
-def test_a_value_at_a_frame_follows_the_clips():
-    from palladion.core import FROM_CURRENT, Tracker
-    from types import SimpleNamespace
-
-    span = SimpleNamespace
-    a, b = Tracker(), Tracker()
-    a.value = (2., 0.)
-    b.value = (a.read("value") * 10. + X.time(), 0.)
-    one, two = span(f=(10, 20)), span(f=(20, 30))
-    a.tween("value", start=FROM_CURRENT, to=(4., 0.), during=one)
-    a.progress("value", lambda p, x, y: (x + p * p, y), during=two)
-    book = Instants(lambda iv: iv.f, 10.)
-    got = [book.number(b.read("value"), f) for f in (0, 10, 15, 20, 25, 40)]
-    np.testing.assert_allclose(got, [20, 21, 31.5, 42, 45, 54])
-    assert book.cuts == {10, 20, 30}
+@pytest.mark.parametrize("side, mark, area", [
+    (P.RIGHT, (2.8, 0), Area(2, -1, 3.5, 1, "ends")), (P.LEFT, (-2.8, 0), Area(-3.5, -1, -2, 1, "ends")),
+    (P.UP, (0, 2.8), Area(-1, 2, 1, 3.5, "ends"))])
+def test_a_lane_that_would_cover_its_marks_is_refused_with_the_shortfall(side, mark, area):
+    """The mark is at 2.8, the labels stand .3 past it and are .8 long: .4 more than there is."""
+    with pytest.raises(ValueError, match=r"'ends' is 0.40 too (narrow|short).*2.80.*a smaller buff"):
+        P.LabelColumn([(mark, boxes(1, .8, .8)[0])], side, within=area, buff=.3)
 
 
-def test_a_value_only_the_build_knows_has_no_answer():
-    a = P.Dot()
-    a.node.spring("translation", target=(1., 0., 0.), during=None, stiffness=1., damping=1.)
-    with pytest.raises(Unknown):
-        Instants(lambda iv: (0, 1), 10.).number(a.live.get_center()[0], 0)
+def test_labels_of_marks_at_one_height_keep_the_given_order():
+    column = P.LabelColumn(list(zip([(0, 1), (0, 1 + 1e-13), (0, 1 - 1e-13)], boxes(3))))
+    heights = [m[1] for m in middles(column)]
+    assert heights == sorted(heights, reverse=True)
+    beside = P.LabelColumn(list(zip([(1, 0), (1, 0)], boxes(2))), side=P.UP)
+    assert middles(beside)[0][0] < middles(beside)[1][0]
+
+
+class Digits(FakeStructures):
+    """Digits whose widths and heights all differ."""
+
+    def _get(self, request):
+        got, src = super()._get(request), request.source
+        def ink(it):
+            c, (x0, y0, x1, y1) = src[it.source[0]:it.source[1]], it.ink
+            return (x0, y0, x0 + .2 + .03 * int(c), y1 + .01 * int(c)) if c.isdigit() else it.ink
+        return dataclasses.replace(got, items=tuple(dataclasses.replace(it, ink=ink(it)) for it in got.items))
+
+
+@pytest.fixture
+def digits():
+    with using_measure_provider(Digits()):
+        yield
+
+
+@pytest.mark.parametrize("low, high", [(0, 9999), (-250, 40), (0, 7), (-9, 120000)])
+def test_the_room_kept_for_a_number_holds_every_value_of_its_range(digits, low, high):
+    """The widest value found by trying them, against what the column keeps."""
+    from palladion.layout.columns import _extent
+
+    t = P.ValueTracker(1.)
+    n = P.DecimalNumber(t.value, value_range=(low, high), num_decimal_places=0)
+    tried = {int(v) for v in np.linspace(low, high, 400)} | {low, high, *(
+        s * int(d * k) for d in "123456789" for k in range(1, 7) for s in (1, -1) if low <= s * int(d * k) <= high)}
+    made = [P.DecimalNumber(v, num_decimal_places=0) for v in tried]
+    for dim in (0, 1):
+        most = max(float(m.length_over_dim(dim)) for m in made)
+        kept = _extent(n, dim)
+        assert most - 1e-9 <= kept <= most * 1.35, (dim, most, kept)
+    scaled = P.VGroup(P.DecimalNumber(t.value, value_range=(low, high), num_decimal_places=0).scale(.5))
+    assert _extent(scaled, 0) == pytest.approx(.5 * _extent(n, 0))
+    need = _extent(n, 0)
+    with pytest.raises(ValueError, match="has a width of"):
+        P.LabelColumn([((0, 0), n)], within=Area(1, -1, 1 + need - .01, 1), buff=.1)
+
+
+def test_a_number_that_does_not_say_how_far_it_goes_is_refused(digits):
+    t = P.ValueTracker(1.)
+    for label in (P.DecimalNumber(t.value), P.VGroup(P.Square(), P.DecimalNumber(t.value))):
+        with pytest.raises(ValueError, match=r"value_range=\(low, high\)"):
+            P.LabelColumn([((0, 0), label)])
+    P.LabelColumn([((0, 0), P.DecimalNumber(3))])

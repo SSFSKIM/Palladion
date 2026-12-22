@@ -300,7 +300,7 @@ def test_the_lines_of_a_fitted_plane_stand_at_its_ticks(terms, wanted, ratio) ->
 
 
 def test_a_fitted_complex_plane_numbers_its_second_axis_in_i() -> None:
-    plane = P.ComplexPlane((-2, 2), (-2, 2), within=AREA, numbers=True)
+    plane = P.ComplexPlane((-2, 2, 1), (-2, 2, 1), within=AREA, numbers=True)
     assert written(plane.x_axis) == ["-2", "-1", "0", "1", "2"] and written(plane.y_axis) == ["-2i", "-1i", "1i", "2i"]
     corner = P.ComplexPlane((0, 2, 1), (0, 2, 1), within=AREA, numbers=True)
     assert written(corner.y_axis) == ["1i", "2i"]
