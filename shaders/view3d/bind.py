@@ -116,6 +116,7 @@ import palladion.gpu.bump;
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
+    emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
