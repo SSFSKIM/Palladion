@@ -22,7 +22,8 @@
 //     records, so a node under a hit is never sized, its capacities are never looked up unless its `outputs` reads
 //     them, and one that cannot be sized fails the frame only where it is produced.
 // L3. A product the resolver says to read is bound read-only; one it says to publish is produced in a unit of its own
-//     and bound read-only where it is read; one it says to keep is a frame-local slot of the host's recording, written
+//     and bound read-only where it is read, or, hosted (Resolution::own_unit), in the frame's unit, which writes it in
+//     the store and reads it there; one it says to keep is a frame-local slot of the host's recording, written
 //     in the same form and read as a published one is, or elided where a match the instance takes covers it (plan.h,
 //     Fusion). `no_reuse` asks the resolver for a fresh product every time, and the answer is to produce and keep it.
 //     Ids: a node's ids are made in the frame's own unit, into a frame-local slot, never read from the store. The
@@ -32,12 +33,13 @@
 //     only other such productions read (a shadow production), and the inputs it needs that this unit does not hold are
 //     made by shadow productions too. So an ids demand never changes how the main products are lowered, but for a
 //     fused form that says it is without ids (FusedForm::without_ids), which such a frame does not take; the chain
-//     gives the same bytes.
-// L4. Units and their order. Each product this instance produces and publishes has a recording of its own (a Producer
-//     unit) on a frame of its own, holding the publishing node and every ancestor whose product is neither published
-//     nor read; it comes before every unit that reads the product (units are listed in admission order, producers
-//     first). The frame's own work is the last unit. Inside a unit the passes take a deterministic topological order
-//     of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
+//     gives the same bytes. A hosted product is one the unit writes, so its production writes its ids too.
+// L4. Units and their order. Each product this instance produces and publishes, but one the frame's unit hosts
+//     (Resolution::own_unit), has a recording of its own (a Producer unit) on a frame of its own, holding the
+//     publishing node and every ancestor whose product is neither published nor read; it comes before every unit that
+//     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit.
+//     Inside a unit the passes take a deterministic topological order of their slots' dependencies: work that no judged
+//     point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
@@ -56,7 +58,8 @@
 //     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
 //     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent,
 //     no later than a Producer unit's product's last write and each Readback root's last write, so each of those
-//     lies in its unit's last segment; lists follow `lists_per_frame` inside segments. On apple_tile no list starts
+//     lies in its unit's last segment; a frame's unit that hosts products is one segment, so one verdict carries every
+//     demand; lists follow `lists_per_frame` inside segments. On apple_tile no list starts
 //     inside a run of consecutive render passes on the same colour and depth targets: a list start inside one moves to
 //     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
 //     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
@@ -140,7 +143,8 @@ namespace palladion::graph {
 
 enum class Answer : std::uint8_t {
   Read,     // the store holds it (complete, or being produced): bind it read-only
-  Publish,  // produce it here, in a unit of its own, into this product, which the store then serves
+  Publish,  // produce it here into this product, which the store then serves: in a unit of its own, or hosted by the
+            // frame's (Resolution::own_unit)
   Keep,     // produce it here, in the host's recording, unpublished: a frame-local slot, never a hit for another frame
 };
 const char* name(Answer);
@@ -170,6 +174,15 @@ struct Resolution {
   /// Read: the split the stored product was published with (its publisher's ProductRequest::split), which the store
   /// keeps beside it; the reader binds the product's components at that split. Empty: the request's.
   std::vector<std::uint32_t> split;
+  /// Publish: whether the product needs a unit of its own, which is done before the frame is. False permits the
+  /// instance to host it: the frame's unit writes it into the store and reads it there, so the frame's works share
+  /// scratch with its producer's. Another frame that reads it then waits for the whole of this one. Whatever it is, the
+  /// product is a published one to everything but its unit: no match elides it, it is neither recycled nor granted a
+  /// region, and no run of regional nodes goes through it. An instance refuses, by name, one it cannot host: a product a
+  /// producer unit of its own reads (that unit comes before the frame's); any in a retry whose frame unit completed; and
+  /// any of a frame whose judged works, kept ones included, can report more capacities than one verdict holds
+  /// (kMaxCapacitiesPerSegment), since a unit that hosts is one judged segment.
+  bool own_unit = true;
 };
 
 /// Read it, produce it here and publish it, or produce it here and keep it; with single flight, the store's budget and
@@ -239,6 +252,8 @@ class LocalResolver final : public Resolver {
   LocalResolver(gpu::Device& device, gpu::Budget& budget) : device_(&device), budget_(&budget) {}
   Resolution resolve(const ProductRequest& request) override;
   std::function<Answer(const ProductRequest&)> policy;
+  /// Resolution::own_unit of what it publishes; empty: every product has a unit of its own.
+  std::function<bool(const ProductRequest&)> own_unit;
   std::shared_ptr<gpu::Product> find(const ir::Hash& key) const;
   /// Every key asked, in order (a test's record of what was asked again).
   const std::vector<ir::Hash>& asked() const { return asked_; }
@@ -610,7 +625,7 @@ struct NeededInput {
     IdsDemanded,   // its producer writes its ids too
     NotRecycled,   // declared recyclable, and its group was declined: `why` is recycling's own reason
     NotRecyclable, // no member of its producer's group declares it recyclable (Fragment::recyclable), wherever it is made
-    ProducedElsewhere,  // declared, and no work of this unit produces it: read, published by another unit, or carried
+    ProducedElsewhere,  // declared, and not memory of this unit's: read, published, here or by another unit, or carried
   };
   Verdict verdict = Verdict::AnsweredWhole;
   std::uint32_t reader = 0;             // the reading work (Instance::works)
@@ -625,7 +640,13 @@ const char* name(NeededInput::Verdict);
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
-  std::optional<std::uint32_t> product;    // Producer: the plan's product it publishes
+  /// Producer: the plan's product it is made for, which names it (its retry, its print). None for the frame's unit,
+  /// whatever that publishes: what a unit writes into the store is `products`.
+  std::optional<std::uint32_t> product;
+  /// Every plan product it publishes, ascending: a producer's one, `product`; the frame's unit's, those it hosts
+  /// (Resolution::own_unit). Each last write lies in the unit's last segment, so a verdict that retries any segment
+  /// rejects them all (Verdict::reject), and a retry makes them again. Their handles are the answers' (Instance::answers).
+  std::vector<std::uint32_t> products;
   std::optional<std::uint32_t> continues;  // a retry: the previous instance's unit whose frame it records on
   /// A retry's: the stream regions, by key, the units it continues left written on the frame (L5.stream).
   std::map<std::uint32_t, StreamWrite> written;
@@ -673,7 +694,8 @@ struct ProductAnswer {
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
   std::shared_ptr<gpu::Product> product;
-  std::optional<std::uint32_t> unit;  // Publish: its producer unit
+  std::optional<std::uint32_t> unit;  // Publish: the unit that writes it, its own or, hosted, the frame's
+  bool hosted = false;                // Publish: the frame's unit writes it (Resolution::own_unit)
 };
 
 struct Instance {
@@ -725,7 +747,8 @@ struct Instantiated {
   /// The refusal's type, by which the loop routes it; none on success, and on a refusal of none of the kinds (the
   /// caller's own wiring: a context lacking a field or mismatched with its plan, pipelines not warmed for it, the
   /// resolver's or chooser's answer out of contract (a Read whose split does not describe its product, a product to
-  /// publish into other than the request's), a root with no surface bound; a frame past the slot key's room).
+  /// publish into other than the request's, one published with no unit of its own that the frame's cannot host), a root
+  /// with no surface bound; a frame past the slot key's room).
   std::optional<Refusal> refusal;
 };
 
@@ -790,15 +813,20 @@ bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& record
 // ---- The verdict ------------------------------------------------------------------------------------------------
 
 /// The distinct capacities one judged segment's judges can report (a Verdict's entries; the judge's limits, exec.h).
-/// Above a fragment's limit, since a producer unit's last segment may judge several works.
+/// Above a fragment's limit, since a producer unit's last segment may judge several works, and the one segment of a
+/// frame's unit that hosts products judges all of them.
 inline constexpr std::size_t kMaxCapacitiesPerSegment = 16;
 
 struct Verdict {
   static constexpr std::size_t kMax = kMaxCapacitiesPerSegment;
   bool retry = false;   // judged to have overflowed: the frame is instantiated again (retry)
-  bool reject = false;  // retry, and the recording publishes a product whose last write lies in this segment or later
+  bool reject = false;  // retry, and the unit publishes a product (Unit::products), all of which it would leave bad
   std::uint8_t count = 0;
   std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+  /// What a frame that is not retried needed of its capacities, where a judge told (Judgement::needed): for the loop's
+  /// table, whose sizes would otherwise only grow. Empty with `retry`.
+  std::uint8_t needed = 0;
+  std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> needs{};
   /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
   /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
   /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.

@@ -29,13 +29,13 @@
 //                                       A Sampled node's table is a package resource, which a
 //                                       bare graph lacks: give resource i as a SampledFunction
 //                                       buffer with --resource i=<file>.
-//   pld-ir keys <file.pldn> [--steps n] [--frames a:b] [--reverse]
+//   pld-ir keys <file.pldn> [--steps n] [--shutter-angle a] [--frames a:b] [--reverse]
 //                                       evaluates frames a..b-1 (default: the scene) under n
 //                                       shutter steps (default 1), in reverse order if asked;
 //                                       prints one JSON line per frame in
 //                                       ascending order: {"frame", "frame_key", "view", "tier1",
 //                                       "overlay", "snapshot"}, the last the BLAKE3 of its bytes
-//   pld-ir snapshot <file.pldn> --frame f [--steps n] [-o <out>]
+//   pld-ir snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]
 //                                       one frame's FrameSnapshot: its bytes to <out>, else
 //                                       its JSON (floats as exact bits) to stdout
 //   pld-ir evaluate <file.pldn> [--frames a:b]
@@ -92,8 +92,8 @@ namespace {
 int usage() {
   std::fputs(
       "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
-      " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--frames a:b] [--reverse]"
-      " | snapshot <file.pldn> --frame f [--steps n] [-o <out>]"
+      " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--shutter-angle a] [--frames a:b] [--reverse]"
+      " | snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]"
       " | evaluate <file.pldn> [--frames a:b]\n",
       stderr);
   return 2;
@@ -260,7 +260,7 @@ int solve(const char* path) {
 
 /// keys and snapshot: a built package evaluated frame by frame.
 int frames(std::string_view cmd, int argc, char** argv) {
-  std::uint32_t steps = 1;
+  ev::Shutter shutter;
   std::optional<std::int64_t> first, last, frame;
   bool reverse = false;
   const char* out = nullptr;
@@ -270,7 +270,11 @@ int frames(std::string_view cmd, int argc, char** argv) {
     if (a == "--steps" && more) {
       const auto n = integer<std::uint32_t>(argv[++k]);
       if (!n) return usage();
-      steps = *n;
+      shutter.steps = *n;
+    } else if (a == "--shutter-angle" && more) {
+      const auto n = integer<std::uint32_t>(argv[++k]);
+      if (!n) return usage();
+      shutter.angle = *n;
     } else if (a == "--frame" && more) {
       if (!(frame = integer<std::int64_t>(argv[++k]))) return usage();
     } else if (a == "--frames" && more) {
@@ -298,7 +302,7 @@ int frames(std::string_view cmd, int argc, char** argv) {
   if (!evaluator) return report(diagnostics) | 1;
 
   if (cmd == "snapshot") {
-    auto snapshot = evaluator->snapshot(*frame, steps, diagnostics);
+    auto snapshot = evaluator->snapshot(*frame, shutter, diagnostics);
     if (!snapshot) return report(diagnostics) | 1;
     if (out) {
       std::string error;
@@ -320,7 +324,7 @@ int frames(std::string_view cmd, int argc, char** argv) {
   if (reverse) std::reverse(order.begin(), order.end());
   std::vector<std::string> lines(order.size());
   for (std::int64_t f : order) {
-    auto snapshot = evaluator->snapshot(f, steps, diagnostics);
+    auto snapshot = evaluator->snapshot(f, shutter, diagnostics);
     if (!snapshot) return report(diagnostics) | 1;
     const auto& root = *flatbuffers::GetRoot<palladion::schema::FrameSnapshot>(snapshot->data());
     const ir::SectionHashes s = ir::section_hashes(root);

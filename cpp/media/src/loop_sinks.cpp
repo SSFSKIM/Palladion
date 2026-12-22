@@ -116,7 +116,9 @@ private:
 }  // namespace
 
 std::shared_ptr<render::loop::Sink> createLoopRawSink(const LoopRawSinkOptions& o, std::string* error) {
-    std::string why = validate(o.format);
+    // RGBA8 is any size's; what a video's rows need is NV12's and an encoder's.
+    std::string why = o.layout == BytesLayout::Nv12 ? validate(o.format) : std::string();
+    if (why.empty() && (!o.format.width || !o.format.height)) why = "a frame has a width and a height";
     if (why.empty() && !o.deliver) why = "a raw sink needs a deliver callback";
     if (!why.empty()) {
         if (error) *error = why;

@@ -44,13 +44,19 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
+// What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
+// renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
+struct LoopRefusal : JobError {
+  using JobError::JobError;
+};
+
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
-/// whose device is chunks_loop.cpp's.
+/// whose device is loop_request.cpp's.
 Gpu& gpu();
 /// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it. False where it
 /// keeps none.
 bool drop_present_renderers();
-/// The other way round (chunks_loop.cpp): before the present renderer draws.
+/// The other way round (loop_request.cpp): before the present renderer draws.
 void drop_loop_memory();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
@@ -60,8 +66,11 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
-std::string look_name(const W::RenderSettings* s);     // the same
 void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
+/// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of the look, where the request names one.
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
@@ -91,6 +100,17 @@ JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> ro
 }
 
 double seconds_since(std::chrono::steady_clock::time_point t0);
+/// Where a job's time went, part after part, for the daemon's log.
+class Laps {
+ public:
+  /// Ends a part: what passed since the one before it, or since this was made.
+  void operator()(const char* part);
+  const std::string& text() const { return text_; }  // "package 1.2, picture 3.4"; in ms
+
+ private:
+  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+  std::string text_;
+};
 ir::Hash build_id(const JobRequest& q);
 
 bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d);

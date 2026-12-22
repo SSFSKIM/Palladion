@@ -44,8 +44,8 @@ Keyed keyed(const Built& b, const KeyFn& key, std::uint32_t steps, bool every_st
   Worker w(o);
   for (std::int64_t f = 0; f < o->duration(); ++f) {
     ir::Diagnostics x, y;
-    const auto desc = w.describe(f, steps, x);
-    const auto snap = o->evaluator().snapshot(f, steps, y);
+    const auto desc = w.describe(f, {steps}, x);
+    const auto snap = o->evaluator().snapshot(f, {steps}, y);
     out.key.push_back(desc ? std::optional(key(*desc)) : std::nullopt);
     out.prod.push_back(snap ? ir::frame_key(std::span<const std::uint8_t>(*snap)) : std::nullopt);
   }

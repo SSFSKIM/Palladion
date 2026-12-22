@@ -9,6 +9,7 @@ import re
 import shutil
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import flatbuffers
 import pytest
@@ -31,9 +32,9 @@ def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
     for value in ("", "coverage2d"):
         monkeypatch.setenv("PALLADION_2D", value)
         b = flatbuffers.Builder(64)
-        b.Finish(runner.Runner(Path(), "", Path())._settings(b, "preview", (64, 36)))
+        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look=""), b, "preview", (64, 36)))
         settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
-        assert (settings.Overlay().decode(), settings.Preset(), settings.Height()) == (value, b"preview", 36)
+        assert (settings.Overlay().decode(), settings.Preset(), settings.Height(), settings.ShutterAngle()) == (value, b"preview", 36, 90)
 
 
 def test_the_look_asked_for_is_in_the_request():
@@ -67,6 +68,21 @@ def test_a_time_that_is_none_is_a_usage_error(at, capsys):
     with pytest.raises(SystemExit) as e:
         runner.main_flags([f"--at={at}"])
     assert e.value.code == runner.EXIT_USAGE and "--at" in capsys.readouterr().err
+
+
+def test_the_shutter_is_carried_as_it_was_given():
+    for argv, given in (([], (0, 0)), (["--shutter-angle", "180"], (180, 0)), (["--shutter-steps", "1"], (0, 1)),
+                        (["--shutter-angle", "360", "--shutter-steps", "8"], (360, 8))):
+        f = runner.main_flags(argv)
+        assert (f.shutter_angle, f.shutter_steps) == given
+
+
+@pytest.mark.parametrize("flag, value", [("--shutter-angle", "0"), ("--shutter-angle", "361"), ("--shutter-angle", "90.5"),
+                                         ("--shutter-steps", "0"), ("--shutter-steps", "9"), ("--shutter-steps", "")])
+def test_a_shutter_that_cannot_be_drawn_is_a_usage_error(flag, value, capsys):
+    with pytest.raises(SystemExit) as e:
+        runner.main_flags([flag, value])
+    assert e.value.code == runner.EXIT_USAGE and flag in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("size", ["0x360", "640x0", "4294967296x360", f"{1 << 20}x360", "640x+360", "640",

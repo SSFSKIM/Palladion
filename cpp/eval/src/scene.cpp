@@ -2328,12 +2328,29 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
 
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e) { return *e.impl_; }
 
-std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, std::uint32_t shutter_steps) const {
-  const std::int64_t start = impl_->grid.frame_start(frame);
-  const std::int64_t length = impl_->grid.frame_start(frame + 1) - start;
+Shutter Shutter::of(const S::PresetSettingsT& settings) { return {settings.shutter_steps, settings.shutter_angle}; }
+
+std::string Shutter::fault() const {
+  if (steps == 0) return "shutter_steps: 0; a preset has at least one shutter step";
+  if (angle == 0 || angle > 360)
+    return "shutter_angle: " + std::to_string(angle) + "; a shutter is open for 1 to 360 degrees of its frame";
+  return {};
+}
+
+void choose_shutter(S::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle) {
+  if (steps == 0 && angle == 0) return;
+  settings.shutter_steps = steps ? steps : 8;  // how the engine draws an angle today
+  settings.shutter_angle = settings.shutter_steps == 1 ? 360 : angle ? angle : 180;
+}
+
+std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step) {
+  const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
+  return start + std::int64_t(__int128(step) * shutter.angle * length / (__int128(360) * shutter.steps));
+}
+
+std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, const Shutter& shutter) const {
   std::vector<std::int64_t> out;
-  for (std::uint32_t s = 0; s < shutter_steps; ++s)
-    out.push_back(start + std::int64_t(__int128(s) * length / shutter_steps));
+  for (std::uint32_t s = 0; s < shutter.steps; ++s) out.push_back(step_time(impl_->grid, frame, shutter, s));
   return out;
 }
 

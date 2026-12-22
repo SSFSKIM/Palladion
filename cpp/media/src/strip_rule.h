@@ -71,6 +71,8 @@ public:
         held_.clear();
     }
     size_t held() const { return held_.size(); }
+    // The newest picture while it is held: equal ones after it can join it. Null: it is decided.
+    T* newest() { return held_.empty() ? nullptr : &held_.back().picture; }
 
 private:
     struct Strip {

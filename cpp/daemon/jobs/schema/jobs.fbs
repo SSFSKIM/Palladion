@@ -26,7 +26,8 @@
 namespace palladion.daemon.jobs.wire;
 
 // What renders: a built-in preset (K2.c) resolved for the daemon's device, its output size
-// replaced when width and height are both given.
+// replaced when width and height are both given. The shutter is what the caller gave, and 0 what
+// it did not: the daemon chooses what is drawn for it (eval::choose_shutter).
 table RenderSettings {
   preset: string;     // "preview" when empty
   width: uint;
@@ -34,6 +35,8 @@ table RenderSettings {
   // Which 2D function draws ($PALLADION_2D). "coverage2d", N5's, is the frame loop's alone and what it draws with when
   // this is empty; "tier0", today's, is the present renderer's only one.
   overlay: string;
+  shutter_angle: uint;  // motion blur of this shutter length, 1 to 360 degrees; 360 is the whole frame
+  shutter_steps: uint;  // plain steps, 1 to 8
   // The look of scene light (palladion/ir/look.h: "film", "vivid", "soft"), in place of the preset's; its own when empty.
   look: string;
 }
@@ -426,6 +429,9 @@ table ChunkPlanRequest {
   // choice (ipc/frame_path.h), which takes the present one where the loop refuses, or for cache_write.
   renderer: string;
   cache_write: bool = false;  // the encode request's
+  // The frames planned, [first, end), as a video of their own: a shot of a film may be cut. 0 and 0: all.
+  first: long;
+  end: long;
 }
 table ChunkPlanReply {
   outcome: Outcome;
@@ -436,8 +442,8 @@ table ChunkPlanReply {
   rate_num: uint;
   rate_den: uint;
   device: string;
-  frame_keys: [ubyte];   // 32 bytes for each frame, in order: its description's digest (cpp/scene)
-  chunks: [ChunkSpec];   // in order, covering every frame once
+  frame_keys: [ubyte];   // 32 bytes for each frame planned, in order: its description's digest (cpp/scene)
+  chunks: [ChunkSpec];   // in order, covering every frame planned once; `first` counts from the package's own frame 0
   job_seconds: double;
   // What a chunk made here records of its maker (media/store.h's facts): a chunk made elsewhere
   // joins with these only when the same (D8).
@@ -476,7 +482,7 @@ table ChunkDone {
 }
 table ChunkEncodeReply {
   outcome: Outcome;
-  done: [ChunkDone];     // in the request's order, a prefix of its chunks
+  done: [ChunkDone];     // in the request's order; those it made room before are missing
   frames: ulong;         // of the chunks made
   rendered: ulong;
   reused: ulong;

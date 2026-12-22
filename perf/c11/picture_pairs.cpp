@@ -54,8 +54,8 @@ static void compare_edits(Scene& before, Scene& after, ir::Diagnostics& diagnost
   t0::StripBuffer strips;
   t0::Overlay left, right;
   for (std::int64_t i = 0; i < before.duration(); ++i) {
-    auto a = before.snapshot(i, 1, diagnostics);
-    auto b = after.snapshot(i, 1, diagnostics);
+    auto a = before.snapshot(i, {1}, diagnostics);
+    auto b = after.snapshot(i, {1}, diagnostics);
     if (!a || !b) throw std::runtime_error("snapshot failed at " + std::to_string(i));
     const auto& original = *flatbuffers::GetRoot<S::FrameSnapshot>(a->data());
     const auto& edit = *flatbuffers::GetRoot<S::FrameSnapshot>(b->data());
@@ -123,7 +123,7 @@ int main(int argc, char** argv) try {
   std::vector<float> previous;
   std::vector<std::uint8_t> plane(kWidth*kHeight*(rgb ? 3 : luma ? 1 : 0));
   for (std::int64_t i = 0; i < scene->duration(); ++i) {
-    auto snapshot = scene->snapshot(i, 1, diagnostics);
+    auto snapshot = scene->snapshot(i, {1}, diagnostics);
     if (!snapshot) throw std::runtime_error("snapshot failed at " + std::to_string(i));
     const auto& frame = *flatbuffers::GetRoot<S::FrameSnapshot>(snapshot->data());
     const auto emit = [&](const char* status) {

@@ -6,6 +6,9 @@
 //      |                   \--announced(false)--> dropped    --handed_off()--> (next admit)
 //      \--withdraw()--> withdrawn (never runs)
 //
+//   A job may leave work for after its reply (JobReply::after): the worker does it while the
+//   loop hands the reply off, and admits the next job when both are done.
+//
 //   running (a Calls::Yes job) --first call--> parked --finish--> (its Result; no gate)
 //
 // Admission and withdrawal take the same lock, so a request is either withdrawn or
@@ -184,6 +187,7 @@ class JobQueue {
  private:
   enum class State { Idle, Announcing, Running, HandingOff, Stopped };
   JobEvent run_job(QueuedJob& job);
+  static void run_after(const std::string& job, const std::function<void()>& after);
   // The running job will not return in time (JobRequest::hung): answered for it, once, and the
   // queue stops. Its own result, should it return after all, is dropped.
   void hung(std::uint64_t conn, std::uint64_t request, std::string message);
@@ -199,6 +203,7 @@ class JobQueue {
   State state_ = State::Idle;
   bool stop_ = false;
   bool hung_ = false;
+  bool finishing_ = false;  // the worker does what its last job left for after its reply
   // Session jobs: their threads, whether each has returned, and how many are parked.
   struct SessionThread {
     std::thread thread;
