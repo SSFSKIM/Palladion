@@ -11,6 +11,7 @@ report's `first_frame` says why."""
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import json
 import os
@@ -24,36 +25,53 @@ import warnings
 
 class FirstFrame:
     def __init__(self, runner, scene, at, clients, draw):
-        """Starts the copy, for the frame at `at` seconds. `clients` are the runners whose connections it may not share, and
-        `draw(package)` draws the frame of a package the copy has built."""
+        """Starts the copy, for the frame at `at` seconds. `clients` are the runners whose connections
+        it may not share, and `draw(package)` draws the frame of a package the copy has built."""
         self.report, self._pid = {"jobs": []}, 0
         if threading.active_count() > 1:  # a copy has none of them, and the locks they held
             self.report["none"] = "the script has threads"
             return
         sys.stdout.flush()
         sys.stderr.flush()
-        self._read, write = os.pipe()
-        self._since = time.monotonic()
+        self._since, fds = time.monotonic(), []
         try:
+            fds += os.pipe()  # the copy's report
+            fds += os.pipe()  # held open by this process alone, for the copy to see it go
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")  # of a fork with threads: the libraries', which provide for it
                 self._pid = os.fork()
         except OSError as e:
-            os.close(self._read)
-            os.close(write)
+            for fd in fds:
+                os.close(fd)
             self.report["none"] = str(e)
             return
+        self._read, write, alive, self._alive = fds
         if self._pid:
             os.close(write)
+            os.close(alive)
+            self._package = self._path(runner, self._pid)
             return
         try:
-            self._copy(runner, scene, at, clients, draw)
+            os.close(self._read)
+            os.close(self._alive)
+            self._copy(runner, scene, at, clients, draw, alive)
             with os.fdopen(write, "w") as f:
                 json.dump(self.report, f)
         finally:
             os._exit(0)  # none of the script's exit handlers, nor what it had yet to print
 
-    def _copy(self, runner, scene, at, clients, draw) -> None:
+    @staticmethod
+    def _path(runner, pid: int):
+        return runner.out / f".{runner.stem}.{pid}.frame.pldn"
+
+    def _copy(self, runner, scene, at, clients, draw, alive: int) -> None:
+        package = self._path(runner, os.getpid())
+
+        def leave_with_the_other() -> None:
+            os.read(alive, 1)  # nothing is written: it returns when the other process is gone
+            package.unlink(missing_ok=True)
+            os._exit(1)
+
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, signal.SIG_DFL)
         gc.disable()  # it ends soon, and a collection would write to every page it shares
@@ -61,12 +79,12 @@ class FirstFrame:
         os.dup2(null, 1)
         os.dup2(null, 2)  # the whole build says all there is to say but where the picture is
         sys.stdout = sys.stderr = open(os.devnull, "w")
+        threading.Thread(target=leave_with_the_other, daemon=True).start()
         self._shared = [r.client for r in clients]  # kept, not closed: they are the other process's
         for r in clients:
             r.client = None
         runner.report = self.report
         self.report["client"] = []
-        package = runner.out / f".{runner.stem}.{os.getpid()}.frame.pldn"
         warnings.simplefilter("ignore")
         t0 = time.perf_counter()
         try:
@@ -79,28 +97,34 @@ class FirstFrame:
                 self.report["none"] = "the build refused its package"
         except Exception as e:  # noqa: BLE001 - the whole build meets it too, or it is this one's alone
             self.report["none"] = f"{type(e).__name__}: {e}"
-        finally:
-            package.unlink(missing_ok=True)
 
     def result(self) -> dict:
         """The copy's report, once it is over. It has less to do than this process, so one that
         takes as long again as this one took is stopped."""
         if not self._pid:
             return self.report
-        got, end = b"", time.monotonic() + max(1., time.monotonic() - self._since)
-        while (left := end - time.monotonic()) > 0 and select.select([self._read], [], [], left)[0]:
+        got, end, stopped, status = b"", time.monotonic() + max(1., time.monotonic() - self._since), False, None
+        poll = select.poll()
+        poll.register(self._read, select.POLLIN | select.POLLHUP)
+        while True:
+            if not poll.poll(max(0., 1e3 * (end - time.monotonic()))):
+                stopped = True
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(self._pid, signal.SIGKILL)
+                break
             part = os.read(self._read, 1 << 16)
             if not part:
                 break
             got += part
-        else:
-            os.kill(self._pid, signal.SIGKILL)
-        os.close(self._read)
-        _, status = os.waitpid(self._pid, 0)
+        with contextlib.suppress(ChildProcessError):  # where the script ignores SIGCHLD, the system takes it
+            _, status = os.waitpid(self._pid, 0)
         self._pid = 0
+        os.close(self._read)
+        os.close(self._alive)
+        self._package.unlink(missing_ok=True)
         try:
             self.report = json.loads(got)
         except ValueError:
-            self.report["none"] = "it was stopped, having taken too long" if status == signal.SIGKILL else \
+            self.report["none"] = "it was stopped, having taken too long" if stopped else \
                 f"its process ended with wait status {status}"
         return self.report

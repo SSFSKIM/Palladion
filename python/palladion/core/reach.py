@@ -11,6 +11,7 @@ written as its end (`DeferredClip.ended`)."""
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Callable
 
 from palladion.expr import Expr, Op
@@ -73,10 +74,12 @@ class Reached:
         self.clips: dict[int, list] = {}  # id(clip) -> [the clip, whether it is needed whole]
         self.targets: list = []  # the reads met
         self._as_end: dict[int, N.Clip] = {}  # id(clip) -> the clip as its end
+        self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
         self._held: list = []  # expressions asked, kept alive for their ids
         self._todo: list = []
+        self._starts: list = []  # clips that start from what their property was, still to follow
         self._poses: dict[int, list] = {}
         for p in core._layout_poses:
             for n in (p.container, *(s[0] for s in p.sets)):
@@ -104,7 +107,12 @@ class Reached:
         self._todo.append((n, t, inside))
 
     def run(self) -> None:
-        while self._todo:
+        while self._todo or self._starts:
+            if self._starts:
+                n, clips, x = self._starts.pop()
+                self._ended(n, clips, x[0], x)
+                self._read(_exprs(n._props.get(x[2].prop.pid)), x[0], x[0])  # the base, where nothing ended
+                continue
             n, t, inside = self._todo.pop()
             key = id(n), t, inside
             if key in self._done:
@@ -146,11 +154,12 @@ class Reached:
             shows = tracks.get(N.Node.visible.pid)
             if shows and t != self.at:  # a node read at another instant still shows, or not, at the frame
                 self._holding(n, shows, self.at)
-        for clips in tracks.values():
+        for prop, clips in tracks.items():
             if t == ALL or any(c.kind in ("step", "spring") for *_, c in clips):
                 for start, _, c in clips:
                     if t == ALL or start <= max(t, self.at):
                         self._clip(c, True, ALL, ALL)
+                self._read(_exprs(n._props.get(prop)), ALL, ALL)  # what the first of them starts from
             else:
                 self._holding(n, clips, t)
 
@@ -210,37 +219,44 @@ class Reached:
                 got.setdefault(c.prop.pid, []).append((*self.frames[id(c.interval)], c))
         return got
 
-    def _holding(self, n: N.Node, clips: list, t: int, but: tuple | None = None) -> None:
+    def _holding(self, n: N.Node, clips: list, t: int) -> None:
         """The clips of one property of `n` that can give its value at instant `t`: those that run
-        there, and unless one ran before it, the last to have ended, by (end, start) (`ClipIndex`),
-        with those that start there and without them (the evaluator's three states of an instant).
-        Or what a clip, `but`, starts from."""
-        ended: list = [((-1, -1), []), ((-1, -1), [])]
+        there, and unless one ran before it, the last to have ended."""
         runs = False
         for x in clips:
             start, end, c = x
-            if start > t or x is but:
-                continue
-            if t < end or (c.additive and not c.release):
+            if start <= t and (t < end or (c.additive and not c.release)):
                 self._use(n, clips, x, t)
                 runs = runs or (start < t and not c.additive)
-            elif not c.release:
-                for k in range(2 if start < t else 1):
-                    if (end, start) > ended[k][0]:
-                        ended[k] = (end, start), [x]
-                    elif (end, start) == ended[k][0]:  # equal steps: one write
-                        ended[k][1].append(x)
-        for _, held in () if runs and but is None else ended:
-            for x in held:
-                self._use(n, clips, x, t)
+        if not runs:
+            self._ended(n, clips, t)
+
+    def _ended(self, n: N.Node, clips: list, t: int, but: tuple | None = None) -> None:
+        """The last clips to have ended at instant `t`, by (end, start) (`ClipIndex`), with those that
+        start there and without them (the evaluator's states of an instant); none of them is `but`."""
+        got = self._by_end.get(id(clips))
+        if got is None:
+            held = sorted((x for x in clips if not x[2].release and not x[2].additive), key=lambda x: (x[1], x[0]))
+            got = self._by_end[id(clips)] = held, [(x[1], x[0]) for x in held]
+        held, keys = got
+        last = before = None  # the keys of the two
+        for k in range(bisect_right(keys, (t, t)) - 1, -1, -1):
+            if held[k] is but:
+                continue
+            last = keys[k] if last is None else last
+            if before is None and keys[k][1] < t:
+                before = keys[k]
+            if keys[k] in (last, before):  # equal steps are one write
+                self._use(n, clips, held[k], t)
+            elif before is not None:
+                break
 
     def _use(self, n: N.Node, clips: list, x: tuple, t: int) -> None:
         start, end, c = x
         whole = t < end or self._end(c) is c
         if self._clip(c, whole, t if t < end else end, start) and not c.additive:
             if c.kind != "tween" or isinstance(c.start, N.FromCurrent):
-                self._holding(n, clips, start, x)
-                self._read(_exprs(n._props.get(c.prop.pid)), start, start)  # the base, where nothing holds
+                self._starts.append((n, clips, x))
         if c.kind == "warp" or (isinstance(n, N.Morph) and start < t):
             self.need(n, start)  # its outline and place then; a morph's base paint is its progress's
 

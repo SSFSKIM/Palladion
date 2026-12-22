@@ -61,6 +61,26 @@ def test_a_change_starts_from_a_base_that_reads_another() -> None:
     assert _kept(_reached(s, 29), faded, half, again) == [True, True, True]
 
 
+def test_a_step_starts_from_a_base_that_reads_another() -> None:
+    a, b = _box(), _box()
+    s, (first, second, third) = _scene(3, a, b)
+    b.opacity = a.read("opacity")
+    faded = a.tween("opacity", start=1., to=.5, during=first)
+    stepped = b.step("opacity", lambda x: (x.value[0] * .9,), during=second)
+    again = a.tween("opacity", start=1., to=1., during=third)
+    assert _kept(_reached(s, 25), faded, stepped, again) == [True, True, True]
+
+
+def test_a_long_chain_of_changes_that_start_from_one_another() -> None:
+    a = _box()
+    s = Scene(fps=10)
+    beats = [s.beat(.1) for _ in range(3000)]
+    s.timeline = s.seq(*beats)
+    s.add(a)
+    clips = [a.progress("opacity", lambda p, o: (o * (1 - p / 9),), during=b) for b in beats]
+    assert all(_kept(_reached(s, 2999), *clips))
+
+
 def test_a_spring_that_starts_later_is_kept_for_a_read_of_later_still() -> None:
     a, b, dot = _box(), _box(), _box()
     s, (first, second) = _scene(2, dot)

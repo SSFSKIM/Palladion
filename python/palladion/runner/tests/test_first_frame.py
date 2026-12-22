@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,7 @@ def run(monkeypatch, tmp_path):
         assert not list(out.glob(".*.pldn"))
         drawn, package = out / "drawn.txt", out / "scene.pldn"
         said = "".join(x for x in p.stderr.splitlines(True) if "palladiond pid" not in x and str(out) not in x)
-        return (p.returncode, json.loads((out / "report.json").read_text()),
+        return (p.returncode, json.loads((out / "report.json").read_text()) if (out / "report.json").exists() else {},
                 [x.split() for x in drawn.read_text().splitlines()] if drawn.exists() else [], said, p.stdout,
                 package.read_bytes() if package.exists() else b"")
 
@@ -119,6 +120,35 @@ threading.Thread(target=threading.Event().wait, daemon=True).start()
 """, *AT)
     assert status == 0 and [who for who, _ in drawn] == ["True"]
     assert report["first_frame"] == {"jobs": [], "none": "the script has threads"}
+
+
+def test_a_script_that_ignores_its_children(run) -> None:
+    status, report, drawn, said, *_ = run("import signal\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\n", *AT)
+    assert status == 0 and [who for who, _ in drawn] == ["False"], (said, report["first_frame"])
+    assert report["first_frame"]["same"] is True
+
+
+def test_a_script_with_many_files_open(run) -> None:
+    """Whichever of the two draws it: the client itself does not take a socket above 1024."""
+    status, _, drawn, said, *_ = run("""import resource
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096) if hard > 0 else 4096, hard))
+held = [open("/dev/null") for _ in range(1100)]
+""", *AT)
+    assert status == 0 and len(drawn) == 1, said
+
+
+def test_a_run_that_is_killed_takes_its_copy_with_it(run) -> None:
+    t0 = time.monotonic()
+    status, report, drawn, *_ = run("""import os, signal, time
+real = Scene.to_wire
+def to_wire(self, *, at=None, **k):
+    if at is not None:
+        time.sleep(60)
+    os.kill(os.getpid(), signal.SIGKILL)
+Scene.to_wire = to_wire
+""", *AT)
+    assert status == -9 and not drawn and time.monotonic() - t0 < 30  # the pipe of its stderr closed: it is gone
 
 
 def test_an_error_elsewhere_is_said_as_without_at(run) -> None:
