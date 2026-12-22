@@ -455,6 +455,11 @@ Written on 2026-12-22 from the overlay node (#535), `cpp/graph` and
 - **No preset names the group.** A kind has one line per class, and #535
   writes it as `{tier0}`. Only test registries register `tier0` without a
   line and prefer `coverage2d`. S changes the real line.
+  The name is light-transport's constant `coverage2d::kGroup` in
+  `frame_data.h` (branch `c12/n5-g1-source`). The package source makes the
+  frame data when the preset resolves to it, so the node only calls
+  `producers.coverage->build(step, context)`. Our registration adds no
+  `prefer` line: a second one for the kind is refused.
 - **Two members in G.1:** `coverage2d.records` (the GPU composites P's
   records) and `coverage2d.cpu` (P finishes the frame, the GPU stores it).
   G.2 adds the third in front. Until N3's request C exists the graph takes
