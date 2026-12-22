@@ -217,7 +217,7 @@ void planesFlat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D
 
 // A 16-bit sample as its normalized format holds it, to a rounding or two of binary32: 1/200 of a step of the format's
 // 65535 at most, so the store's own rounding gives the sample back.
-float unorm16Value(uint sample) { return float(sample) * (1.0 / 65535.0); }
+float unorm16Value(uint stored) { return float(stored) * (1.0 / 65535.0); }
 float2 unorm16Pair(uint cc) { return float2(unorm16Value(cc & 0xffffu), unorm16Value(cc >> 16)); }
 
 // planesBlock for 10-bit samples: planes of 16-bit texels, summed row by row too.
