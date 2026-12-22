@@ -232,7 +232,7 @@ def main() -> int:
             far = float(np.sqrt(np.mean((pixels(deep).astype(np.float32) - drawn[name].astype(np.float32)) ** 2)))
             back = json.loads(run("master", package, "--size", a.size, "--out", finished, "--json").stdout)["encode"]
             hold(kind == "Main 10,yuv420p10le" and ten["bits"] == 10 and ten["kept"] == 0 and not theirs & keys and far < 6 and
-                 back["kept"] == len(theirs), f"{name}: with --bits 10 a {kind} video, {far:.2f} rms from the frames, beside the "
+                 back["kept"] == count, f"{name}: with --bits 10 a {kind} video, {far:.2f} rms from the frames, beside the "
                  "other's chunks in one store")
 
         p = run("master", packages["shapes"], "--size", "320x180", "--sink", "readback", "--cache-write", "--out",
