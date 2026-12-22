@@ -52,6 +52,7 @@ from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
 from . import solve
+from . import trails
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
 
@@ -174,6 +175,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
             emit(scene, compiler)
             if "lens" in compiler.__dict__ and not compiler._manim_clock():
                 compiler.lens.bind_live_boxes()
+            if compiler.traces():  # after the camera and the lens have settled every read's node and frame
+                trails.bind_boxes(core.root)
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
@@ -711,6 +714,8 @@ class Compiler(PresenceMixin):
         if self.frame_clock == "manim":
             self._guard()  # once the declarations and `stepped` are closed (G2)
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
+        if self.traces():
+            trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
         self.never_on_screen()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         self.trackers()
@@ -718,6 +723,10 @@ class Compiler(PresenceMixin):
             self.lens.check_live()
         if self._group_conflict is not None:
             raise self._group_conflict
+
+    def traces(self) -> bool:
+        """Whether the scene reaches a `TracedPath` (`trails.py`)."""
+        return any(isinstance(h.node, trails.TraceNode) for h in self.__dict__.get("_reached", ()))
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -3325,7 +3334,7 @@ class Compiler(PresenceMixin):
         def geometry(n) -> bool:
             for k in ("points", "components"):
                 push(getattr(n, k, ()))
-            return isinstance(n, N.StepTrail)
+            return isinstance(n, (N.StepTrail, trails.TraceNode))
 
         def placed(n) -> bool:  # the evaluator's own rule: a flow's lengths and poses move its items
             if n.avoid is not None:
@@ -4279,6 +4288,8 @@ def _draws_nothing(node: Node) -> bool:
     its base (a named difference: Manim's colour of it changes, which draws nothing)."""
     from palladion.core.nodes import ExprPath, Path
 
+    if isinstance(node, trails.TraceNode):  # its line is drawn under it, at the compile
+        return False
     return isinstance(node, (Path, ExprPath)) and len(node.points) == 0 and not node.children
 
 

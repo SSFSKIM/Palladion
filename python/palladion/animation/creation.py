@@ -678,7 +678,7 @@ def _center_of_mass(shape):
     total, count = [0.0, 0.0, 0.0], 0
     for m in shape.family_members_with_points():  # what it holds now: no glyph is declared for it
         pts = getattr(m, "_pts", None)
-        if pts is None or pts.dtype == object:
+        if pts is None or pts.dtype == object or not len(pts):
             raise NotImplementedError(f"SpiralIn turns each shape about its centre of mass, the mean of its control "
                                       f"points, and Python does not hold the points of {m!r}: spiral in paths")
         s, k = pts.sum(axis=0), len(pts)

@@ -1188,6 +1188,11 @@ class ScriptState:
             event = _carries_updater(x)
             if event is not None:
                 _refuse_updated(h, name, x, event)
+            grows = getattr(x, "_grows_within", None)  # a trail: its line is in the box of a group that holds it
+            if grows is not None and x is not h and any(x is y for y in family):
+                partly = True  # the paint and a plot's points are answered
+                if name != "copy" and not self._is_shadow(h):
+                    grows(h, name)
             if not _avoids(x):
                 continue
             partly = True  # what a read answers depends on its name: not kept for another read

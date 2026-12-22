@@ -495,6 +495,15 @@ class _Event:
     recursive: bool = True  # a `resume_updating` call's `recursive`
 
 
+def _refuse_on_a_trail(handles, name: str, kind: str) -> None:
+    """Taking updaters off, or holding them, on a trail (`plot/trail.py`): the way Manim ends
+    a `TracedPath`, which has no updater here."""
+    for h in handles if kind != "add" else ():
+        refuse = getattr(h, "_refuse_updater_verb", None)
+        if refuse is not None:
+            refuse(name)
+
+
 def _record(handle, event: _Event) -> None:
     own = event.fn.__self__ if isinstance(event.fn, types.MethodType) and event.fn.__self__ is handle else None
     handle.__dict__.setdefault(_LOG, []).append((event, own))
@@ -710,6 +719,7 @@ def remove_updater(handle, update_function):
     `update_function` made on the handle before it in the script (one made during the
     scene, `AddUpdater`, is ended by `RemoveUpdater`). Returns `handle`."""
     _refuse_in_step(handle, "remove_updater")
+    _refuse_on_a_trail([handle], "remove_updater", "remove")
     _record(handle, _Event("remove", update_function, None, call_site(), n=next(_CALLS)))
     return handle
 
@@ -720,6 +730,7 @@ def clear_updaters(handle, recursive=True):
     taken off. Returns `handle`."""
     _refuse_in_step(handle, "clear_updaters")
     site, n = call_site(), next(_CALLS)
+    _refuse_on_a_trail(_family(handle, recursive), "clear_updaters", "clear")
     for h in _family(handle, recursive):
         _record(h, _Event("clear", None, None, site, n=n))
     return handle
@@ -731,6 +742,7 @@ def suspend_updating(handle, recursive=True):
     `resume_updating` follows it in the script. Returns `handle`."""
     _refuse_in_step(handle, "suspend_updating")
     site, n = call_site(), next(_CALLS)
+    _refuse_on_a_trail(_family(handle, recursive), "suspend_updating", "suspend")
     for h in _family(handle, recursive):
         _record(h, _Event("suspend", None, None, site, n=n))
     return handle
@@ -746,6 +758,7 @@ def resume_updating(handle, recursive=True):
     _refuse_in_step(handle, "resume_updating")
     site, n = call_site(), next(_CALLS)
     family = _family(handle, recursive)
+    _refuse_on_a_trail(family, "resume_updating", "resume")
     for h in family:
         _record(h, _Event("resume", None, None, site, n=n, top=handle, recursive=bool(recursive)))
     left = None
@@ -838,6 +851,7 @@ class _UpdaterItem(ManimAnimation):
     def __init__(self, mobject, update_function=None, index=None, recursive=True):
         super().__init__(mobject, run_time=0.0, suspend_mobject_updating=False)
         self.update_function, self.index, self.recursive = update_function, index, recursive
+        _refuse_on_a_trail(_family(mobject, recursive), type(self).__name__, self.kind)
 
     def changes(self) -> list:
         return []
@@ -1148,6 +1162,32 @@ def trace(fns, handle, *, dt: float, split: bool = False) -> Trace:
         raise RuntimeError(f"internal: {_updater_name(kept[0][4])} keeps {kept[0][1]} in Python, traced with the "
                            "updaters of its handle, after the admission took each of them alone")
     return _reached(_traced(*run), run)
+
+
+def traced_point(fn):
+    """What `fn`, a function of nothing, returns when it runs once on live views of what it
+    captures, as an updater's trace runs: a point read from an object is that object's at
+    each frame. Random draws and Python state are refused as an updater's are."""
+    family = _new_family()
+    family.capture = capture = _Capture(family)
+    family.current = capture.current = fn
+    outer = _STEPPING.traces
+    _STEPPING.traces = (*outer, capture)
+    try:
+        call = _bound(fn, capture, family, False)
+        with _refusing_draws(fn):
+            out = call()
+    except Exception as e:
+        _as_written(e, [fn], (family,))
+        raise
+    finally:
+        _STEPPING.traces = outer
+        if capture.score_edit is not None:
+            raise capture.score_edit
+    kept = capture.kept()
+    if kept:
+        raise _inadmissible(3, _updater_name(fn), f"it changes {kept[0][1]} from call to call, state kept in Python")
+    return out
 
 
 def _reached(t: Trace, run) -> Trace:

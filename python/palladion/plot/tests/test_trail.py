@@ -1,5 +1,6 @@
-"""The native trail (C3 V7; plot/trail.py over core.StepTrail): the dissipation rule against the
-pinned release's counts, the SDK's refusals, and a built trail through pld-ir."""
+"""What a trail is made of (C3 V7): the dissipation rule (plot/trail.py) against the pinned
+release's counts, the refusals of core.StepTrail, and a built one through pld-ir. The author's
+`TracedPath` is in test_traced_path.py."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from fractions import Fraction
 import pytest
 
 from palladion.core import Group, Scene, StepTrail, Tracker, Updater
-from palladion.plot.trail import dissipation_keep, trail
+from palladion.plot.trail import dissipation_keep
 
 # -- the dissipation rule ---------------------------------------------------------------------------
 
@@ -67,12 +68,6 @@ def test_a_trail_is_refused_where_it_cannot_be_written() -> None:
             StepTrail(t, keep=keep)
     with pytest.raises(TypeError, match="resolver"):
         StepTrail(t, resolver=3)
-    with pytest.raises(TypeError, match="not both"):
-        trail(t, during=None, keep=3, dissipating_time=0.5)
-    with pytest.raises(TypeError, match="a node or a function"):
-        trail(3, during=None)
-    with pytest.raises(ValueError, match="at least one interval"):
-        trail(t, during=[])
 
 
 def _scene(fps: int = 30):
@@ -126,7 +121,10 @@ def test_a_built_trail_draws_its_points_samples_up_to_each_frame(pld_ir_build, t
     other.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=a, updater=Updater())
     dot = Group(key="dot")
     dot.tween("translation", to=(2.0, 1.0, 0.0), during=whole)
-    tr = trail(dot, during=[a, c], dissipating_time=0.25, key="trail")
+    point, one = Tracker(type_name="TracedPoint"), Updater()
+    for span in (a, c):
+        point.step("value", lambda st: (dot.read_world(12), dot.read_world(13)), during=span, updater=one)
+    tr = StepTrail(point, point, resolver=lambda fps: dissipation_keep(0.25, fps), key="trail")
     s.add(other, dot, tr)
 
     built = pld_ir_build(s)
