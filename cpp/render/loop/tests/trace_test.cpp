@@ -910,7 +910,8 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
 // The device refuses a frame's admission (its chunks are made there) while something no return of a frame can free is
 // held: the loop's own published range, or a range a store outside the loop made. The layer answers Wait for ever, since
 // a budget is in use, so the owner's judgement ends the job by name. Every count of allocations let through before the
-// device is full, for a frame of no products and for today's 3D frame.
+// device is full, up to the one that is enough for the job, for a frame of no products and for today's 3D frame (whose
+// first ones are its products').
 struct RefusedAdmission {
   bool ended = false;
   Failure failure = Failure::None;
@@ -926,7 +927,7 @@ RefusedAdmission refusedAdmission(bool products, bool outside, std::uint64_t all
   r.w.td->refuseAllocationsAfter(allowed);
   r.start(1, 1);
   RefusedAdmission out;
-  out.ended = r.engine->wait(kJob, 1500ms);
+  out.ended = r.engine->wait(kJob, m == Mutation::None ? 10s : 1500ms);
   r.engine->read([&](const Core& c) { out.refusals = counters(c).deviceAdmitWaits; });
   if (out.ended) {
     out.failure = r.engine->failure(kJob);
@@ -940,17 +941,20 @@ TEST(TraceLoop, RefusedAdmissionEndsByName) {
   for (const bool products : {false, true})
     for (const bool outside : {false, true}) {
       std::uint64_t refused = 0;
-      for (std::uint64_t allowed = 0; allowed < 8; ++allowed) {
+      bool enough = false;
+      for (std::uint64_t allowed = 0; allowed < 64 && !enough; ++allowed) {
         const RefusedAdmission a = refusedAdmission(products, outside, allowed);
         const std::string at = std::string(products ? "today's frame" : "no products") + (outside ? ", outside store" : ", own range") +
                                ", allowed " + std::to_string(allowed) + ": ";
         std::printf("[trace] refused admission: %s%s %s\n", at.c_str(), a.ended ? name(a.failure) : "WAITING", a.text.substr(0, 200).c_str());
         EXPECT_TRUE(a.ended) << at << "still waiting";
+        enough = a.ended && a.failure == Failure::None;
         if (!a.ended || !a.refusals || a.text.find("an admission of ") == std::string::npos) continue;
         ++refused;
         EXPECT_EQ(a.failure, Failure::Impossible) << at << a.text;
         EXPECT_EQ(a.text.find("resident bytes that are not the loop's") != std::string::npos, outside) << at << a.text;
       }
+      EXPECT_TRUE(enough);
       EXPECT_GT(refused, 0u) << (products ? "today's frame" : "no products") << (outside ? ", outside store" : ", own range");
     }
 }

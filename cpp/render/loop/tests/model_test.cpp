@@ -184,6 +184,7 @@ void coverageBudget(WorldConfig& w) {
       {"edit-reserve/standing/2", {0, 3'000}},
       {"empty-after-refusal", {360'000, 0}},
       {"joint/hold-ends/displaced", {0, 3'000}},  // kind 263, past 100 thousand transitions depth first
+      {"joint/three-jobs", {200'000, 0}},  // kinds 257 and 263; 100 thousand miss them, and 4,000 walks miss 257
       {"lead/edit-in-placement-turn", {200'000, 0}},  // kind 263
       {"lent-master-over-backlog", {300'000, 0}},
       {"pack-quarantine-retry", {300'000, 0}},
