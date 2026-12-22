@@ -11,18 +11,19 @@ That last point is affordable for a measured reason. On the four reference films
 ## Progress
 
 - [x] (2026-12-22) Draft read by `C12` (contracts) and by `C2-shapes-svg` (importer and schema, with the count below); both folded in.
-- [ ] Read by `N5` (the walk, the coarse grid) and by the 3D view (paints on cards).
+- [x] (2026-12-22) Read by `N5` against its code: a set of fragments a level, a kernel for tiles with groups, windows for the coarse pictures; folded in.
+- [ ] Read by the 3D view (paints on cards).
 - [ ] The owner's answers: the scope of the inside-pixel rule (section "Contracts this touches"), the default interpolation of a gradient, the default light in which a glow spreads.
 - [ ] Architectural review.
 - [ ] `N5` on `main` (46th landing), which this waits for.
 
 ## Acceptance
 
-1. **The target pictures are drawn.** Three frames (`~/.local/share/palladion-illustration-target/`, committed as scenes under `examples/` when they render) come out of `palladion master` as authored, in motion, and the owner accepts them beside the target pictures. A fourth is an imported illustration with several hundred narrow blurs.
+1. **The target pictures are drawn.** Three frames (`~/.local/share/palladion-illustration-target/`, committed as scenes under `examples/` when they render) come out of `palladion master` as authored, in motion, and the owner accepts them beside the target pictures. Two imported Commons files join them, read from `S2`'s manifest and not committed: `Anime_Girl.svg`, a finished character with 347 blurs from very narrow to wide, and `Saltwater_Limpet_Diagram-en.svg`, the worst count, with 600 narrow blurs of which 467 sit under a clip. They wait for the importer.
 2. **Against a reference.** Every feature agrees with an independent renderer on small fixtures within a tolerance registered before the first comparison, and `C2`'s in-scope `resvg` categories (`paint-servers`, `masking`, and `structure`'s groups) pass at the rate that plan states.
 3. **No seams.** Shapes that share an edge show no background between them inside a faded group, under a clip whose edge runs along theirs, and across the edge of an unfiltered group. The fixture on which one colour per pixel gets 94,644 pixels wrong gets none wrong here.
 4. **A glow holds still.** A glow or shadow that moves, turns or grows with its object, or under a camera push, is not blurred again and does not shimmer: along a slow pan its picture, shifted back, differs by at most one code of 255 from the first frame's.
-5. **Speed in finished files.** The four films are no slower. Each target scene, moving, reaches the encoder's own limit on the L4 at 1080p and at 4K (GPU time a frame under about 0.5 and 2 ms). Host time a frame grows by less than 0.2 ms on them. On the M2 Pro, where authors preview and the GPU is what a frame waits for, a row gives each target scene's time at 1080p and names the dearest effect. A row that misses is explained, not gated (`P1-D8`).
+5. **Speed in finished files.** The four films are no slower. A sky over the whole frame and the target scenes have rows of their own. Each target scene, moving, reaches the encoder's own limit on the L4 at 1080p and at 4K (GPU time a frame under about 0.5 and 2 ms). Host time a frame grows by less than 0.2 ms on them. On the M2 Pro, where authors preview and the GPU is what a frame waits for, a row gives each target scene's time at 1080p and names the dearest effect. A row that misses is explained, not gated (`P1-D8`).
 6. **Same results.** A frame is the same bytes on one host whatever draws beside it, in whatever order and on however many workers, kept or drawn afresh. The CPU and GPU executors agree on every paint, group, clip and blend. Where a kept picture lies in memory, and whether it was kept at all, never reaches the bytes. A blurred image may differ between the two GPUs by one code.
 7. **By name.** Content outside the first version (listed below) is refused at build by name, never drawn otherwise.
 
@@ -50,19 +51,24 @@ That last point is affordable for a measured reason. On the four reference films
 
 ### 1. Groups, clips, masks and blends are evaluated where the pixels are **[binding — it decides the tile record, the memory and what a layer costs]**
 
-An unfiltered group gets no picture of its own. Its begin and its end become entries of the tile's list, and the per-pixel walk keeps a small stack: at a begin it sets the current colour aside and starts from transparent; at an end it applies the group's clip or mask, opacity and blend mode, and puts the result over what it set aside. At a pixel where edges meet, every fragment keeps its own stack, so an edge inside a group and an edge outside it stay exact against each other. That is `N5`'s chosen first form ("fragments at every complex pixel"), without the second picture that form was priced with.
+An unfiltered group gets no picture of its own. Its begin and its end become entries of the tile's list, and the per-pixel walk keeps a small stack. At a pixel where edges meet, `N5` holds a set of fragments: groups of samples that share a colour. **Each level has a set of its own.** A begin puts the current set aside and starts with one transparent fragment. An end applies the group's fragments, one after another, to the set below, each on its own samples, with the clip or mask, the opacity and the blend mode. Edges stay exact by sample across the group's border, and every level follows today's rules for joining fragments unchanged.
+
+*Why not a stack inside each fragment:* two fragments could then join only where their colours agree at every level below, so they would run out sooner, and "the nearest colour", the rule when all six are taken, would have no meaning.
 
 *Why not a picture for each group, as `S1` and browsers do:* it costs memory and time by the layer's bounds, not by what a tile shows, and it brings seams back or needs the fragments stored. *What it gives up:* the picture of an unchanged group cannot be kept apart from its surroundings. Its coverage still is, by tile, which is the expensive part.
 
 - **Most tiles must not pay.** A tile folds what it can prove, by rules that are part of the function, so every executor folds alike: a group with full opacity, normal blending and no clip is not there at all; a clip that covers the whole tile is dropped, and one that misses it drops its content; a group with one entry left in the tile folds its opacity into that draw. The cut behind an opaque draw reaches out of a group exactly when the group is folded away.
 - **A clip is a filled path with nothing painted,** combined sample by sample with its content. A clip inside a clip is one more level. A clip made of several shapes is united on import where it does not change with time, and refused by name where it does; none of the counted files has one. A clip of a blurred picture is applied per pixel. A clip that is an axis-aligned rectangle on whole pixels only trims.
 - **A mask is an isolated group read as one number,** its alpha or its luminance in a named space.
-- **Depth.** The walk holds four levels in registers. A tile that needs more after folding goes to the member that keeps its stack in memory, chosen before recording by the same per-frame choice `N5` already uses.
+- **Tiles that still hold a group after folding have a list and a kernel of their own.** State carried through the plain kernels costs every tile: on the L4, state carried across batches cost a third of their speed. In the groups' kernel three levels set aside fit in 14 KB of group memory. A deeper tile goes on to the next list, whose kernel keeps its stack in a buffer. That is `N5`'s existing way for a tile a kernel cannot take, and it cannot be decided before recording, because only the GPU knows what folding leaves. So the GPU executor draws every group itself, and one deep tile never sends a frame to the CPU.
+- **Begin and end entries** pass through the walk's batches of 32, and both shortcuts behind an opaque draw, the tile's and the pixel's, stop at a begin.
 - **Alpha at the 3D sample positions** follows the same stack: a group of opacity `o` lets through `1 − o(1 − Π)` at each position.
 
 ### 2. A soft effect's picture belongs to the object, at the blur's own resolution **[binding — it decides the cost of every soft effect, and what is kept]**
 
 A blur of width σ holds no detail finer than about σ. So its input is not drawn at the output's resolution and then reduced: the 2D function draws the group's shapes **directly** on a coarse grid laid in the group's own space, with cells of σ/3. The function's exact area in a cell is the average a reduction would have computed. Two short passes of a Gaussian run on that grid, and the result is a small picture.
+
+*What the 2D function needs for it:* today its front passes assume one picture a step, with its origin at the frame's corner. A draw gets a window of tiles and an offset by whole tiles of its own, so that all missing pictures go through one dispatch. The offset is added after the points are snapped to the grid, never to the map before it, and a picture kept in blocks is snapped in the whole picture's coordinates; so no byte depends on where a picture lies, and no seam shows between blocks. Strokes get outlines of their own for the coarse grid.
 
 **The blurred picture is a paint.** Drawing it is a draw whose paint reads that picture through the draw's own map. It needs no second compositor, and it can be clipped, faded, tinted and blended like any other draw.
 
@@ -78,7 +84,7 @@ A picture that reaches far beyond the frame, such as a blurred background under 
 
 **Reading it.** The shader addresses cells by the picture's own whole numbers and interpolates by itself, with a quadratic B-spline over 3 × 3 cells; a hardware sampler rounds by where the picture lies in a shared texture. The spline and the cell widen the blur by a known amount, which the kernel's σ gives back. On a computed edge, bar and thin line at full contrast the result is within 0.9 of a code of 255 of the ideal Gaussian; bilinear reading of the same picture is within 1.9.
 
-**Narrow blurs.** Cells of σ/3 are finer than a pixel once σ is under 3 pixels, and most blurs in the rich files are. Cells are therefore doubled until one covers at least half an output pixel, so a narrow blur costs up to four times its area once, and then follows the camera until the scale has changed by two. A blur under about 0.4 of a pixel wide is narrower than its own reading and is not applied. *Provisional:* half a pixel, against one pixel or the output's own grid, is chosen on the imported target.
+**Narrow blurs.** Cells of σ/3 are finer than a pixel once σ is under 3 pixels, and most blurs in the rich files are. Cells are therefore doubled until one covers at least half an output pixel, so a narrow blur costs up to four times its area once, and then follows the camera until the scale has changed by two. A blur under about 0.4 of a pixel wide is narrower than its own reading and is not applied. *Provisional:* half a pixel, against one pixel or the output's own grid, is chosen on the imported targets.
 
 **Only the channels it needs.** Content of one colour keeps its alpha alone, and the colour is the paint's. That is most shadows and most of the counted groups, at a quarter of the memory, and a change of colour then blurs nothing.
 
@@ -110,6 +116,7 @@ A paint maps a pixel's centre to a coordinate, and the coordinate to a colour.
 - **Every choice about colour ends before the GPU.** Interpolating in encoded sRGB, linear light or OKLab, premultiplied or not, is resolved into one list of places and premultiplied encoded colours, straight between them, with as many as keep it within a quarter of a 10-bit code of the chosen curve. Two entries at one place are a hard stop, which a table of even steps would smear. The step is an edge and is averaged over the pixel like one. The kernel has one way to read the list. A new interpolation space is then a change on the CPU alone.
 - **A gradient's coordinate is computed in the function's pinned integer arithmetic,** the square root and the angle included, so the CPU and GPU executors agree and may take turns within a video.
 - **Opaque** means that every colour of the list is opaque, and is the one fact about paint the tile record keeps, as today.
+- **A tile wholly inside a gradient** is no longer one value. Such tiles have a list of their own: every pixel stored, no coverage read. A sky over a whole 4K frame should cost at most 0.45 ms on the L4.
 - **A gradient on a stroke** is the same paint on the stroke's outline.
 - **Grain is a function of the place in the object's space and a seed,** and by default not of time. Grain that changes every frame makes every row of every frame different, so nothing can be held, repeated or encoded in strips. It stays available, by name.
 
@@ -125,7 +132,9 @@ Values are kept at more than 8 bits up to the output, so whether a dark gradient
 
 ### 5. What changed, and where it can reach
 
-One function answers both "which part of the frame can this effect touch" and "which rows changed". The reach of a blur is its kernel's real support: the taps on the grid and the cells the interpolation reads, carried through the map to the output. A bound of 3σ alone can miss a row by a pixel, which is an error in the file and not a cost. The first answer is the region the node states; the second goes into the list of changed rows that lets the encoder skip the rest of the picture. A paint's values enter a row's hash in full. A row is never left out of the list wrongly; one named without need costs bytes only.
+A blurred picture is shown by a draw with a shape, so its tiles name the rows it changes as any draw's do, and `N5`'s list of changed rows needs no second function. A tile's name takes in each draw's paint: a gradient by its list, a blurred picture by its content's name, and a group's begin and end by their values.
+
+The shape must be large enough. It is the content's bounds widened by the kernel's real support: the taps on the grid and the cells the interpolation reads. A bound of 3σ alone can miss a row by a pixel, which is an error in the file and not a cost.
 
 ## Contracts this touches
 
@@ -152,7 +161,7 @@ The count puts gradients first and soft effects second, and the soft effects nee
 
 - **P: paints.** Gradients on fills and strokes, grain, the tables, the schema's paint part, the same on cards. *Closes when* the paint fixtures pass on both executors and both GPUs, a frame where only paint changes draws no coverage, and the four films are no slower.
 - **B: blurred pictures.** The coarse drawing, the Gaussian, the store, the picture paint, `plus`, the recipes' rows and regions. *Blocked by* P's paint record; it does not need G. *Closes when* acceptance 4 holds and the target scenes' speed is reported.
-- **G: groups.** The stack, clips, masks, opacity, blend modes, the folds. *Blocked by* nothing in P but shares the compose shader with it, so one accountable owner takes both or they agree on the entry layout first. *Closes when* acceptance 3 and 6 hold, with nesting past the register depth in the fixtures.
+- **G: groups.** The stack, clips, masks, opacity, blend modes, the folds. *Blocked by* nothing in P but shares the compose shader with it, so one accountable owner takes both or they agree on the entry layout first. *Closes when* acceptance 3 and 6 hold, with nesting past three levels in the fixtures.
 - **I: raster images as paint,** colour-managed from their tags. *Blocked by* B's picture paint.
 - **Whole:** the target scenes in `examples/`, speed rows on the L4 and the mini, the owner's look at them.
 
@@ -160,8 +169,7 @@ The count puts gradients first and soft effects second, and the soft effects nee
 
 ## Risks
 
-- **The walk gets slower for everyone.** Paint kinds and the stack sit in the hottest loop. The plain walk stays a permutation of its own, chosen by tile list, and the four films are the check.
-- **Register pressure:** six fragments by four levels is 24 colours. If that spills on either GPU, complex pixels inside deep groups take a pass of their own; they are a small share.
+- **The walk gets slower for everyone.** Groups have their own kernel, and gradients their own lists, so what is left is the choice of the list. The four films are the check.
 - **A small group with a wide blur far outside the frame** still colours the frame's edge. Bounds are cut after widening, never before.
 - **Content that changes every frame inside a wide glow** is drawn and blurred every frame. The coarse grid bounds it; the target scenes show the cost.
-- **Many narrow blurs appear at once,** at a cut or when a push-in has doubled the scale. The imported target measures that frame.
+- **Many narrow blurs appear at once,** at a cut or when a push-in has doubled the scale. The imported targets measure that frame.
