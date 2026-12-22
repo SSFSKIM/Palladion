@@ -2376,7 +2376,9 @@ public:
         return (idleLocked() ? idleSince_ : std::chrono::steady_clock::now()) - paused_;
     }
     void leavingIdle() {  // before the first frame or submission of a device that has none
-        if (idleLocked()) paused_ += std::chrono::steady_clock::now() - idleSince_;
+        if (!idleLocked()) return;
+        paused_ += std::chrono::steady_clock::now() - idleSince_;
+        if (!kept_.empty()) reclaimCv_.notify_all();  // it ages again: the thread has a time to wait for
     }
     std::chrono::milliseconds keptFor() const { return std::chrono::milliseconds(opts_.reclaimKeptMs); }
     // When the longest kept is due to go for its age; none while the device is idle, unless it is already.
@@ -2849,7 +2851,7 @@ public:
     std::string deviceRefused() const {
         return sweepable(true) || freesInProgress_
                    ? "the device is full until the reclaim step frees the memory the layer keeps"
-                   : deviceRefused();
+                   : "refused by the device";
     }
     // Under the lock: whether a wait on the device stands, a registered ticket's that does not wake or a frame's
     // refusal not yet answered (what decide() presses for).

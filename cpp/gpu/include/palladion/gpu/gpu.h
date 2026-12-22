@@ -826,13 +826,14 @@ struct SurfaceAnswer {
 // flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
 // kept for the next allocation of its size class and kind (Device::allocate; reused, never freed on the thread either),
 // and counts among the kept ranges the reasons below reach; a device's refusal gives them all up at the next step
-// (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is retired is
-// asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing reuses it, so waiting
-// gains nothing). The backend frees it then unless a submission still uses it; then it answers with that submission's
-// serial, the entry is asked again once that serial is delivered, and the backend may answer with a later serial still:
-// a delivery makes an entry due to be asked, it does not promise the release. Idle memory (every pool's idle chunks,
-// the idle staging and the kept ranges) is another matter: work that pauses and resumes finds it again, so a step frees
-// it for these reasons only, whether the reclaim thread runs the step or an owner's Device::reclaim does:
+// (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what
+// it is. What is retired is asked of the backend at the reclaim thread's next step, with frames in flight or not
+// (nothing reuses it, so waiting gains nothing). The backend frees it then unless a submission still uses it; then
+// it answers with that submission's serial, the entry is asked again once that serial is delivered, and the backend
+// may answer with a later serial still: a delivery makes an entry due to be asked, it does not promise the release.
+// Idle memory (every pool's idle chunks, the idle staging and the kept ranges) is another matter: work that pauses
+// and resumes finds it again, so a step frees it for these reasons only, whether the reclaim thread runs the step or
+// an owner's Device::reclaim does:
 //  - a need under its own root: the chunks a refused request's batch, or a lowered limit, sent to their free (Room),
 //    exactly those. A wait that idle memory cannot serve (a budget's credit, another root's bound) frees none.
 //  - the device: the next step after it refuses memory, and every step while a wait on the device stands, frees every
