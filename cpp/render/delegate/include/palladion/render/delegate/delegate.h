@@ -188,9 +188,11 @@ class FrameResult {
   const frame::FrameOutput* output = nullptr;
   /// The frame's pixels (and entity ids with RenderOptions::entity). A frame on the GPU is read
   /// back on the first call, which blocks; a frame from the cache is already on the CPU.
-  const frame::CpuFrame& pixels() const { return fetch_(); }
+  const frame::CpuFrame& pixels() const { return *fetch_(); }
+  /// The same, to keep past the callback.
+  std::shared_ptr<const frame::CpuFrame> shared_pixels() const { return fetch_(); }
 
-  std::function<const frame::CpuFrame&()> fetch_;
+  std::function<const std::shared_ptr<frame::CpuFrame>&()> fetch_;
 };
 
 struct RenderStats {

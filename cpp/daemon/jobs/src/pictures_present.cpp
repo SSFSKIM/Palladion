@@ -1,7 +1,10 @@
 // Pictures drawn by the present renderer (picture_path.h): dl::render_frames.
 #include <algorithm>
+#include <cstdio>
+#include <filesystem>
 
 #include "palladion/ir/keys.h"
+#include "palladion/render/delegate/frame_bound.h"
 #include "picture_path.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -44,6 +47,9 @@ class PresentPictures final : public PicturePath {
     o.entity = a_.entity;
     o.reuse = order.reuse;
     o.repeat = order.repeat;
+    const bool later = order.later && cache && !a_.entity;
+    if (later) o.cache_write = false;
+    std::vector<Kept> kept;
     dl::RenderStats stats;
     try {
       stats = dl::render_frames(*delegate_, a_.package, frames, [&](const dl::FrameResult& f) {
@@ -52,6 +58,7 @@ class PresentPictures final : public PicturePath {
                    const render::frame::CpuFrame& px = f.pixels();
                    return Pixels{px.width, px.height, px.rgba8, px.entity};
                  }});
+        if (later && f.source == dl::FrameSource::Rendered) kept.push_back({f.frame, f.render_key, f.shared_pixels()});
       }, o);
     } catch (const render::frame::Refused& e) {
       drop_renderers_on_backend_errors(g_, errors_);
@@ -62,10 +69,32 @@ class PresentPictures final : public PicturePath {
     }
     refuse_on_backend_errors(g_, errors_, a_.job);
     report_store_errors(stats, d);
+    if (!kept.empty()) *order.later = [cache = *cache, kept = std::move(kept)] { store(cache, kept); };
     return stats;
   }
 
  private:
+  struct Kept {
+    std::int64_t frame;
+    ir::Hash render_key;
+    std::shared_ptr<const render::frame::CpuFrame> pixels;
+  };
+
+  // The entries of frames known good: the job's last look at the backend's errors came before.
+  static void store(const dl::FrameCache& cache, const std::vector<Kept>& kept) {
+    for (const Kept& k : kept) {
+      std::string why;
+      if (!cache.store(k.render_key, k.pixels->width, k.pixels->height, k.pixels->rgba8, &why)) {
+        std::fprintf(stderr, "palladiond: frame %lld's cache entry %s could not be written (only a later miss): %s\n",
+                     static_cast<long long>(k.frame), k.render_key.hex().c_str(), why.c_str());
+        continue;
+      }
+      std::error_code gone;
+      const std::uint64_t bytes = std::filesystem::file_size(cache.path_of(k.render_key), gone);
+      dl::frame_cache_grew(cache.dir().parent_path(), gone ? 0 : bytes);
+    }
+  }
+
   const PictureAsk a_;
   Gpu& g_;
   const std::uint32_t errors_;
