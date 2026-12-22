@@ -558,8 +558,8 @@ TEST(LayoutAvoid, AFillWhoseStrokeCannotDrawNeedsNoInheritedScale) {
 }
 
 // An obstacle that blocks every candidate, whose footprint is answered and whose points box is not:
-// a trim a slider sets (its footprint takes its untrimmed points; its points box, the trimmed ones,
-// has no slider's value at build) and a function curve (realized at a tolerance its transform sets).
+// a trim that varies (its footprint takes its untrimmed points; its points box, the trimmed ones, is
+// not enclosed) and a function curve (realized at a tolerance its transform sets).
 // The refusal's point check takes no motion from that box, so it witnesses nothing there and says it
 // could not separate them; the build refuses as AVOID_NO_CLEAR_CANDIDATE, never with the box's
 // refusal.
@@ -572,9 +572,8 @@ TEST(LayoutAvoid, AnObstacleWithNoPointsBoxIsRefusedAsBlocked) {
       const ev::E t = p.b.param(0);
       o = p.curve(0, 2.0 * ev::cos(t), 2.0 * ev::sin(t), 0, 2 * std::numbers::pi);
     } else {
-      const ev::E slider = p.slider("k");
       o = square(p, 2);
-      p.base(o, P::TrimEnd, et::expr({slider.id}));
+      p.base(o, P::TrimEnd, et::expr({(p.b.time() + 0.5).id}));
     }
     filled(p, o);
     const std::uint32_t label = square(p, 0.2);
@@ -1382,7 +1381,7 @@ TEST(LayoutAvoid, DISABLED_Figures) {
 // The 2D camera's content hangs from its view group (package.fbs Composition.view_group), whose
 // transform is the camera's. Avoidance measures below it (layout_avoid.h, The frame): the choice
 // and every baked row are the same bytes under any value of the camera, constant, animated or
-// driven by a runtime input, as with no view group at all.
+// following time, as with no view group at all.
 
 // The group's StrokeScale as the SDK's camera writes it: abs() of a live read of its own Scale's x.
 void sdk_stroke(et::Package& p, std::uint32_t g) {
@@ -1427,10 +1426,9 @@ std::vector<ViewCamera> view_cameras() {
          p.tween(g, P::Translation, slide, et::constant({0, 0, 0}), et::constant({-5, 3, 0}));
          sdk_stroke(p, g);
        }},
-      {"a zoom and pan a runtime input drives", true,
+      {"a zoom and pan that follow time", true,
        [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
-         const ev::E z = p.slider("zoom"), pan = p.slider("pan");
-         const ev::E k = z * 3.0 + 0.25, zero = p.b.constant(0.0), one = p.b.constant(1.0);
+         const ev::E pan = p.b.time(), k = pan * 3.0 + 0.25, zero = p.b.constant(0.0), one = p.b.constant(1.0);
          p.base(g, P::Scale, et::expr({k.id, k.id, one.id}));
          p.base(g, P::Translation, et::expr({pan.id, zero.id, zero.id}));
          sdk_stroke(p, g);
@@ -2327,10 +2325,9 @@ TEST(ViewGroupLayout, AContainerWhoseGapReadsTheCameraIsRefused) {
 
 // Beside the stage's camera rule, what validation already says of the same container with no view
 // group (validate.cpp's baked sink): a gap that reads another node is refused before layout
-// (SCHEMA_MEMBER_UNIMPLEMENTED, until a bake evaluates reads, C3 V1 M4); one that reads a runtime
-// input is refused there too (RUNTIME_INPUT_IN_BAKED_SINK: LayoutStage.RuntimeInputGapIsRefusedBeforeLayout);
-// one that reads only time is laid out (LayoutStage.TimeVaryingGapGivesAPosePerChange).
-TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeOrAnInputIsRefusedByValidation) {
+// (SCHEMA_MEMBER_UNIMPLEMENTED, until a bake evaluates reads, C3 V1 M4); one that
+// reads only time is laid out (LayoutStage.TimeVaryingGapGivesAPosePerChange).
+TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeIsRefusedByValidation) {
   et::Package p;
   p.t().root = p.frames(10);
   const std::uint32_t other = square(p, 0.3, {3, 0}, 0);
@@ -2346,16 +2343,6 @@ TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeOrAnInputIsRefusedByVal
   EXPECT_EQ(said[0], "FlexContainer.gap is baked at build, and its value (composition.nodes[2].kind<FlexContainer>.gap"
                      "<ExprRef>) reads another node, which a bake does not evaluate yet (C3 V1, M4)");
   EXPECT_TRUE(messages_of(d, "LAYOUT_UNSUPPORTED").empty()) << et::messages(d);
-  // The same row's gap driven by a runtime input instead.
-  p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::expr({p.slider("spread").id});
-  ir::Diagnostics r;
-  EXPECT_FALSE(run(p, r));
-  print(r);
-  const auto input = messages_of(r, "RUNTIME_INPUT_IN_BAKED_SINK");
-  ASSERT_EQ(input.size(), 1u) << et::messages(r);
-  EXPECT_TRUE(has(input[0], "FlexContainer.gap is baked at build, but its value (composition.nodes[2].kind<FlexContainer>"
-                            ".gap<ExprRef>) depends on runtime input 'spread'"))
-      << input[0];
 }
 
 // A plain item's own layout lengths are in its closure: a path in a row under the group whose

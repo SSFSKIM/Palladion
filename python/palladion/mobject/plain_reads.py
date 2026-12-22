@@ -87,7 +87,8 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_anchors_and_handles", "get_points_defining_boundary", "get_last_point", "get_num_curves",
                 "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
-                "get_direction", "proportion_from_point", "get_subcurve")
+                "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
+                "_plot_pose", "_plot_data")
 PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
@@ -134,10 +135,12 @@ def _holds_expr(value) -> bool:
     from palladion.expr import Expr
 
     def varies(v) -> bool:
-        return isinstance(v, Expr) and bool(v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+        return isinstance(v, Expr) and bool(v.has_time or v.has_param or v.has_loop)
 
     if isinstance(value, Expr):
         return varies(value)
+    if isinstance(value, dict):
+        return any(_holds_expr(v) for v in value.values())
     if isinstance(value, (tuple, list)):
         return any(_holds_expr(v) for v in value)
     if isinstance(value, np.ndarray) and value.dtype == object:
@@ -212,18 +215,69 @@ def _there(handle, name: str, depth: int, *, copy_memo=None):
 
 def deepcopy_at_line(handle, memo):
     """All handle copies read the whole pose and share one alias map per operation."""
-    from .copying import copy_placed
+    from .copying import copy_placed, rebind_reads
 
+    if _OFF or _IN_CALL or "_real" in handle.__dict__:
+        return copy_placed(handle, memo)
     there = _there(handle, "copy", 2, copy_memo=memo)
-    return copy_placed(handle, memo) if there is None else there
+    result = copy_placed(handle, memo) if there is None else there
+    rebind_reads(memo)
+    return result
+
+
+def _at_line(state, value):
+    """Return the held numbers, not aliases to the trackers that supplied
+    them. The drawing itself (including an independent copy) keeps its
+    authored relationships. Unproved bindings retain their I1 guards."""
+    from palladion import expr as X
+    from palladion.expr.containers import expressions, mapped
+
+    from .values import fold, pack
+
+    roots = expressions(value, [])
+    held = state.resolve_controls(roots)
+    numbers = {id(e): fold(new) for e, new in zip(roots, held, strict=True)}
+    if any(isinstance(v, X.Expr) for v in numbers.values()):
+        return value  # no hybrid of a literal prefix and a live dependency
+
+    def concrete(v):
+        # Repack numeric arrays inside composite getters too: they must
+        # support the same NumPy operations as a top-level point.
+        if type(v) in (tuple, list):
+            return type(v)(concrete(x) for x in v)
+        if type(v) is dict:
+            return {key: concrete(x) for key, x in v.items()}
+        out = mapped(v, numbers)
+        return pack(out) if isinstance(out, np.ndarray) else out
+
+    return concrete(value)
+
+
+def for_decision(value):
+    """A nested read consumed by Python before the enclosing getter can
+    return. Prove just that choice; values returned in a composite stay
+    symbolic until _at_line can prove the whole result."""
+    state = HOOK[0]
+    if state is None or not state.reading or _OFF or _IN_CALL or not _holds_expr(value):
+        return value
+    return _at_line(state, value)
 
 
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
-        there = _there(self, name, 2)
+        background = name.startswith("get_stroke_") and (args[0] if args else kwargs.get("background", False))
+        there = _there(self, name.replace("get_", "get_background_") if background else name, 2)
         if there is not None:
-            return fn(there, *args, **kwargs)
+            state = HOOK[0]
+            if state.reading:
+                return fn(there, *args, **kwargs)
+            state.reading = True  # resolve the complete result, apart from Python decisions
+            try:
+                out = fn(there, *args, **kwargs)
+                return _at_line(state, out) if _holds_expr(out) else out
+            finally:
+                state.reading = False
         out = fn(self, *args, **kwargs)
         if record:
             note(self, name, args, kwargs, out, 2)
@@ -236,6 +290,8 @@ def _recorded(name: str, fn, *, record: bool = True):
 def install(cls) -> None:
     """Records the reads `cls` itself defines (`Placement`, and each subclass overriding one),
     and has the play form's script state answer them and `SCRIPT_READS` (`_there`)."""
+    from .constant_points import pin_reads
+
     for names, record in ((READS, True), (SCRIPT_READS, False)):
         for name in names:
             fn = cls.__dict__.get(name)
@@ -246,6 +302,7 @@ def install(cls) -> None:
             p = cls.__dict__.get(name)
             if isinstance(p, property) and p.fget is not None and not getattr(p.fget, "plain_read", False):
                 setattr(cls, name, property(_recorded(name, p.fget, record=record), p.fset, p.fdel, p.__doc__))
+    pin_reads(cls)
 
 
 class Base:
@@ -329,7 +386,7 @@ def _elements(v) -> list:
         raise _NotNumbers from None
 
 
-def _base_box(h, channel: str, component: int) -> float:
+def _box_component(h, channel: str, component: int):
     """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
     at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
     engine's box read of its node, captured where a clip starts from the base, answers."""
@@ -340,7 +397,11 @@ def _base_box(h, channel: str, component: int) -> float:
     if not groups:
         raise _NotNumbers
     d, low = component % 3, component < 3
-    v = lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
+    return lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
+
+
+def _base_box(h, channel: str, component: int) -> float:
+    v = _box_component(h, channel, component)
     if isinstance(v, (int, float, np.floating, np.integer)):
         return float(v)
     raise _NotNumbers

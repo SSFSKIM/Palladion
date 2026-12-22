@@ -1,7 +1,7 @@
 """Each shape built from an expression gives Manim's points at each value the expression
 takes (C3 V4, AD4 items 4 and 5): every template of `v4_expression.json` is built once
-with a runtime input in the place of its sampled parameter (or of its target's size or
-position), and its record, read with the input bound to each sampled value, equals the
+with an expression in the place of its sampled parameter (or of its target's size or
+position), and its record, read with the expression bound to each sampled value, equals the
 golden's for that value within 1e-9."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from palladion.theme.colors import Color
 from .golden import PROGRAMS, RECORD, Namespace, check, dashed, golden, is_group, is_label
 
 SCENE = TL.Scene()
-V = SCENE.core.runtime_input("v4_sampled", 1.0, min=-10.0, max=10.0)
+V = X.time()
 # Values at which the expression path is a named difference, checked apart (below).
 APART = {("ArcBetweenPoints angle", 0.0)}
 
@@ -30,7 +30,7 @@ class _At(X._Eval):
         self.v = value
 
     def value(self, e, frame):
-        if e.op in (Op.Read, Op.RuntimeInput, Op.Time):
+        if e.op in (Op.Read, Op.Time):
             return np.float64(self.v)
         return super().value(e, frame)
 

@@ -48,11 +48,11 @@ std::vector<std::vector<double>> points_in(std::span<const Interval> box, std::m
 int check_box(const Program& p, std::span<const Interval> params, double time, std::mt19937_64& rng,
               const std::string& what) {
   std::vector<Interval> iv(p.output_count());
-  p.evaluate(Box{Interval::point(time), {}, params}, iv);
+  p.evaluate(Box{Interval::point(time), params}, iv);
   std::vector<double> v(p.output_count());
   int failures = 0;
   for (const auto& pt : points_in(params, rng, 64)) {
-    p.evaluate(Point{time, {}, pt}, v);
+    p.evaluate(Point{time, pt}, v);
     for (std::size_t k = 0; k < v.size(); ++k) {
       if (iv[k].contains(v[k])) continue;
       if (++failures <= 3)
@@ -98,7 +98,7 @@ TEST(Intervals, EachOperationContainsItsSampledValues) {
     }
     std::string error;
     const std::uint32_t outputs[1] = {out.id};
-    auto p = Program::compile(b.graph, outputs, 3, 0, error);
+    auto p = Program::compile(b.graph, outputs, 3, error);
     ASSERT_TRUE(p) << row.name << ": " << error;
     int failures = 0;
     for (int trial = 0; trial < 3000; ++trial) {
@@ -117,7 +117,7 @@ TEST(Intervals, S5ExpressionsContainTheirSampledValues) {
   std::mt19937_64 rng(5);
   for (const ReferenceExpr& e : testing::reference_expressions()) {
     std::string error;
-    auto p = Program::compile(e.graph, e.outputs, e.params, 0, error);
+    auto p = Program::compile(e.graph, e.outputs, e.params, error);
     ASSERT_TRUE(p) << e.id << ": " << error;
     int failures = 0;
     for (int trial = 0; trial < 400; ++trial) {
@@ -241,15 +241,15 @@ TEST(Intervals, ComposedExpressionsContainTheirSampledValues) {
     std::vector<std::uint32_t> outputs;
     for (std::uint32_t i = 0; i < b.graph.nodes.size(); ++i) outputs.push_back(i);
     std::string error;
-    auto p = Program::compile(b.graph, outputs, 2, 0, error);
+    auto p = Program::compile(b.graph, outputs, 2, error);
     ASSERT_TRUE(p) << error;
     for (int box_trial = 0; box_trial < 4; ++box_trial) {
       const std::vector<Interval> box{composed_box(rng), composed_box(rng)};
       std::vector<Interval> iv(outputs.size());
-      p->evaluate(Box{Interval::point(0), {}, box}, iv);
+      p->evaluate(Box{Interval::point(0), box}, iv);
       std::vector<double> v(outputs.size());
       for (const auto& pt : points_in(box, rng, 24)) {
-        p->evaluate(Point{0, {}, pt}, v);
+        p->evaluate(Point{0, pt}, v);
         for (std::size_t k = 0; k < v.size(); ++k) {
           ++checked;
           if (iv[k].contains(v[k])) continue;
@@ -287,19 +287,19 @@ TEST(Intervals, DerivativeEnclosuresHoldDerivativesAndDifferenceQuotients) {
     std::vector<std::uint32_t> outputs;
     for (std::uint32_t i = 0; i < b.graph.nodes.size(); ++i) outputs.push_back(i);
     std::string error;
-    auto p = Program::compile(b.graph, outputs, 2, 0, error);
+    auto p = Program::compile(b.graph, outputs, 2, error);
     ASSERT_TRUE(p) << error;
     for (int box_trial = 0; box_trial < 4; ++box_trial) {
       Interval y = composed_box(rng);
       y = Interval::point(std::isfinite(y.lo) ? y.lo : y.hi);
       const std::vector<Interval> box{composed_box(rng), y};
       std::vector<IntervalDual> iv(outputs.size());
-      p->evaluate(Box{Interval::point(0), {}, box}, iv);
+      p->evaluate(Box{Interval::point(0), box}, iv);
       std::vector<Dual> dv(outputs.size());
       std::vector<std::pair<double, std::vector<double>>> values;
       for (auto pt : points_in(box, rng, 24)) {
         pt[1] = y.lo;  // held, its zero's sign included
-        p->evaluate(Point{0, {}, pt}, dv);
+        p->evaluate(Point{0, pt}, dv);
         std::vector<double> v(outputs.size());
         for (std::size_t k = 0; k < v.size(); ++k) {
           v[k] = dv[k].v;
@@ -377,11 +377,11 @@ TEST(Intervals, SignedZerosAndNumbersFromNaN) {
 Interval over(E y, double lo, double hi) {
   std::string error;
   const std::uint32_t out[1] = {y.id};
-  auto p = Program::compile(y.b->graph, out, 1, 0, error);
+  auto p = Program::compile(y.b->graph, out, 1, error);
   EXPECT_TRUE(p) << error;
   std::vector<Interval> iv(1);
   const Interval box[1] = {Interval::of(lo, hi)};
-  p->evaluate(Box{Interval::point(0), {}, box}, iv);
+  p->evaluate(Box{Interval::point(0), box}, iv);
   return iv[0];
 }
 
@@ -402,10 +402,10 @@ TEST(Intervals, AConstantNonIntegerPowerOfNegativeBasesIsUndefined) {
   // A plot of t ** 0.5 over [-1, 1] draws its defined half, as sqrt(t) does.
   const auto out = std::array<std::uint32_t, 2>{x.id, pow(x, b.constant(0.5)).id};
   std::string error;
-  auto prog = Program::compile(b.graph, out, 1, 0, error);
+  auto prog = Program::compile(b.graph, out, 1, error);
   ASSERT_TRUE(prog) << error;
   const Interval none[1] = {};
-  const PlotBreaks breaks = plot_breaks(*prog, -1, 1, Box{Interval::point(0), {}, none});
+  const PlotBreaks breaks = plot_breaks(*prog, -1, 1, Box{Interval::point(0), none});
   EXPECT_FALSE(breaks.truncated);
   ASSERT_EQ(breaks.pieces.size(), 1u);
   EXPECT_LE(breaks.pieces[0].t0, 1e-6);
@@ -479,27 +479,27 @@ TEST(Intervals, ModIsExactBetweenMultiples) {
   std::string error;
   const E y = mod(b.constant(3), x), z = mod(3.0 * x, b.constant(0.7));
   const std::uint32_t out[2] = {y.id, z.id};
-  auto p = Program::compile(b.graph, out, 1, 0, error);
+  auto p = Program::compile(b.graph, out, 1, error);
   ASSERT_TRUE(p) << error;
   std::vector<IntervalDual> iv(2);
   const Interval box[1] = {Interval::of(1.55, 1.6)};  // 3x in [4.65, 4.8], between 6 and 7 periods
-  p->evaluate(Box{Interval::point(0), {}, box}, iv);
+  p->evaluate(Box{Interval::point(0), box}, iv);
   EXPECT_EQ(iv[0].d.lo, -1);
   EXPECT_EQ(iv[0].d.hi, -1);
   EXPECT_EQ(iv[1].d.lo, 3);
   EXPECT_EQ(iv[1].d.hi, 3);
 }
 
-TEST(Intervals, TimeAndRuntimeInputsAreRanges) {
+TEST(Intervals, TimeAndReadsAreRanges) {
   Builder b;
-  const E y = b.time() * b.runtime_input(0) + b.param(0);
+  const E y = b.time() * b.read(0) + b.param(0);
   std::string error;
   const std::uint32_t out[1] = {y.id};
-  auto p = Program::compile(b.graph, out, 1, 1, error);
+  auto p = Program::compile(b.graph, out, 1, error);
   ASSERT_TRUE(p) << error;
-  const Interval inputs[1] = {Interval::of(0, 2)}, params[1] = {Interval::of(-1, 1)};
+  const Interval reads[1] = {Interval::of(0, 2)}, params[1] = {Interval::of(-1, 1)};
   std::vector<Interval> iv(1);
-  p->evaluate(Box{Interval::of(1, 3), inputs, params}, iv);
+  p->evaluate(Box{Interval::of(1, 3), params, reads}, iv);
   EXPECT_EQ(iv[0].lo, -1);
   EXPECT_EQ(iv[0].hi, 7);
 }

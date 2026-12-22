@@ -18,7 +18,7 @@ std::uint64_t bits(double v) { return std::bit_cast<std::uint64_t>(v); }
 
 Program compile(const Graph& g, std::span<const std::uint32_t> outputs, std::uint32_t params) {
   std::string error;
-  auto p = Program::compile(g, outputs, params, 0, error);
+  auto p = Program::compile(g, outputs, params, error);
   EXPECT_TRUE(p) << error;
   return std::move(*p);
 }
@@ -31,7 +31,7 @@ void expect_identical(const ReferenceExpr& loop, const ReferenceExpr& unrolled) 
   std::vector<Err> ea(3), eb(3);
   std::vector<Interval> ia(3), ib(3);
   for (const auto& s : testing::sample_points(loop)) {
-    const Point pt{loop.time, {}, std::span<const double>(s.data(), loop.params)};
+    const Point pt{loop.time, std::span<const double>(s.data(), loop.params)};
     a.bound(pt, da, ea);
     b.bound(pt, db, eb);
     for (int k = 0; k < 3; ++k) {
@@ -43,8 +43,8 @@ void expect_identical(const ReferenceExpr& loop, const ReferenceExpr& unrolled) 
       // checks the loop's own bound).
     }
     const Interval box[1] = {Interval::of(s[0], s[0] + 0.01)};
-    a.evaluate(Box{Interval::point(loop.time), {}, box}, ia);
-    b.evaluate(Box{Interval::point(loop.time), {}, box}, ib);
+    a.evaluate(Box{Interval::point(loop.time), box}, ia);
+    b.evaluate(Box{Interval::point(loop.time), box}, ib);
     for (int k = 0; k < 3; ++k) {
       EXPECT_EQ(bits(ia[k].lo), bits(ib[k].lo)) << loop.id;
       EXPECT_EQ(bits(ia[k].hi), bits(ib[k].hi)) << loop.id;
@@ -98,12 +98,12 @@ TEST(Loops, NestedLoopsAndStatesOfBothTypes) {
     }
     std::vector<double> v(2);
     const double at[1] = {xv};
-    p.evaluate(Point{0, {}, at}, v);
+    p.evaluate(Point{0, at}, v);
     EXPECT_EQ(bits(v[0]), bits(want)) << xv;
     EXPECT_EQ(v[1], passed ? 1.0 : 0.0) << xv;
     // d/dx = sum_i (i + 1) sum_j j x^(j-1)
     std::vector<Dual> d(2);
-    p.evaluate(Point{0, {}, at}, d);
+    p.evaluate(Point{0, at}, d);
     double dwant = 0;
     for (int i = 0; i < 4; ++i)
       for (int j = 1; j < 5; ++j) dwant += (i + 1.0) * j * std::pow(xv, j - 1);
@@ -119,7 +119,7 @@ TEST(Loops, ZeroIterationsYieldTheInitialValues) {
   const Program p = compile(b.graph, outputs, 1);
   std::vector<double> v(1);
   const double at[1] = {3.0};
-  p.evaluate(Point{0, {}, at}, v);
+  p.evaluate(Point{0, at}, v);
   EXPECT_EQ(v[0], 6.0);
 }
 
@@ -131,7 +131,7 @@ TEST(Loops, IntervalsIterateTheStates) {
   const Program p = compile(b.graph, outputs, 1);
   std::vector<Interval> iv(1);
   const Interval box[1] = {Interval::of(0, 1)};
-  p.evaluate(Box{Interval::point(0), {}, box}, iv);
+  p.evaluate(Box{Interval::point(0), box}, iv);
   auto run = [](double x) {
     for (int k = 0; k < 4; ++k) x = x / 2 + k;
     return x;
@@ -144,7 +144,7 @@ TEST(Loops, IntervalsIterateTheStates) {
 std::string compile_error(const Graph& g, std::uint32_t output, std::uint32_t params = 1) {
   std::string error;
   const std::uint32_t outputs[1] = {output};
-  auto p = Program::compile(g, outputs, params, 0, error);
+  auto p = Program::compile(g, outputs, params, error);
   return p ? "" : error;
 }
 
@@ -203,9 +203,9 @@ TEST(GraphShape, MalformedNodesAreRefusedBeforeCompileFollowsThem) {
   auto refused = [](Graph g, std::uint32_t output, std::string_view says) {
     std::string error;
     const std::uint32_t out[1] = {output};
-    EXPECT_FALSE(Program::compile(g, out, 1, 0, error)) << says;
+    EXPECT_FALSE(Program::compile(g, out, 1, error)) << says;
     EXPECT_NE(error.find(says), std::string::npos) << error;
-    EXPECT_TRUE(validate(g, 0, error).empty()) << says;
+    EXPECT_TRUE(validate(g, error).empty()) << says;
   };
   Graph base;
   base.nodes.push_back({.op = ExprOp::Param});                                   // 0

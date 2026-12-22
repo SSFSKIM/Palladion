@@ -315,7 +315,9 @@ struct Own {
     uint8_t gated = 0, cohort = 0, e2 = 0, e3 = 0;  // its entry; E2 and E3 since its commit
     uint8_t atLive = 0, later = 0;                  // today: its samples
     uint8_t grown = 0, growth = 0, charged = 0;     // Plc: its frame grown; a growth waiting; extra and growth charged
-    uint8_t noLoan = 0, gaveBack = 0;               // Plc: readmitted without loans; its unused loan given back
+    // Plc: readmitted holding no loan (1: on a plain chunk; 2: its caller asked, Reservation::noLoan, after LoansEnd:
+    // no chunk is lent to it for a placement either); its unused loan given back
+    uint8_t noLoan = 0, gaveBack = 0;
     uint8_t recHeld = 0;                            // Plc: its record-time memory held
     uint8_t mayRedo = 0;                            // Ended: a surviving waiter has been served (or none is left)
     uint8_t re = 0;     // Fresh: readmitted after a stall's end (its arrival is in the cycle check); Ended: by a stall
@@ -1331,7 +1333,7 @@ Asked ask(State& s, const World& w, int i) {
             unclaim();
             dropFrame(s, w, i);
             o = Own{};
-            o.ph = Ended, o.noLoan = 1;
+            o.ph = Ended, o.noLoan = 2;
             a.r = RTold;
             return a;
         }
@@ -1350,7 +1352,7 @@ Asked ask(State& s, const World& w, int i) {
         }
         dropFrame(s, w, i);
         o = Own{};
-        o.ph = Ended, o.noLoan = 1;
+        o.ph = Ended, o.noLoan = 2;
         a.r = RTold;
         return a;
     };
@@ -1418,7 +1420,9 @@ Asked ask(State& s, const World& w, int i) {
     uint64_t parts[4] = {};
     parts[sp.pk] = sp.sz[0];
     const std::vector<np::Idle> il = idleList(s);
-    const np::Plan pl = np::decide(parts, np::IdleView{il}, s.held, s.retiring, s.L[kF], true);
+    // A frame its caller readmitted without loans is lent no chunk here either (gpu.h, Reservation::noLoan: the rule
+    // holds for the frame's life): its decision is the batch, or the wait.
+    const np::Plan pl = np::decide(parts, np::IdleView{il}, s.held, s.retiring, s.L[kF], o.noLoan != 2);
     if (pl.outcome == np::Outcome::Batch) {
         for (size_t v : np::victims(pl, il)) retire(s, sizeOf(s.idle[v]), specOf(s.idle[v]), true), s.idle[v] = 0xff;
         for (int j = s.nIdle; j-- > 0;)
@@ -1873,7 +1877,7 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     removeIdle(x, plain), y.noLoan = 1;
                 } else if (x.held + sp.frame <= x.L[kF] && x.phys + sp.frame <= w.cap) {
                     x.held = uint8_t(x.held + sp.frame), x.phys = uint8_t(x.phys + sp.frame);
-                    y.noLoan = 1;  // (no live count: today's sample, which the fourth form does not keep)
+                    y.noLoan = y.noLoan ? y.noLoan : 1;  // (no live count: today's sample, which the fourth form does not keep)
                 } else {
                     if (!x.nIdle) break;
                     while (x.nIdle) retire(x, sizeOf(x.idle[0]), specOf(x.idle[0]), true), removeIdle(x, 0);

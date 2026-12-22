@@ -224,7 +224,7 @@ def _feedback(mark, links):
                 continue
             n = r.node
             if r.channel == "property":
-                stack.append((n, (n._prop_names()[r.property],)))
+                stack.append((n, (n.property_names()[r.property],)))
                 continue
             while n is not None and n is not r.frame:
                 stack.append((n, _PLACEMENT))
