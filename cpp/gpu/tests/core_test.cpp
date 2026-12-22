@@ -14440,8 +14440,14 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         ASSERT_NE(s, 0u);
         frame->release();
         f.t->holdFrees(s);
+        detail::resetInstruments();
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), s);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), s);
+        {
+            uint64_t frees = 0;
+            for (uint64_t v : detail::instruments().backendFrees) frees += v;
+            EXPECT_EQ(frees, 0u) << "a held free counted as done";
+        }
         // What the core keeps to ask again is what is asked again below: the bit must survive in it.
         EXPECT_TRUE(late.speculative) << "the core's held record lost the bit";
         EXPECT_FALSE(plain.speculative);
@@ -14454,8 +14460,18 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         ASSERT_TRUE(f.t->complete(s));
         (void)b.takeReleasedHere();  // the delivery's own releases (the frame's chunk on a reclaim), not the case's
         const ReleaseCounts c3 = releaseCounts(b);
+        const uint64_t deliveryFrees = [] {
+            uint64_t n = 0;
+            for (uint64_t v : detail::instruments().backendFrees) n += v;
+            return n;
+        }();
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), 0u);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), 0u);
+        {
+            uint64_t frees = 0;
+            for (uint64_t v : detail::instruments().backendFrees) frees += v;
+            EXPECT_EQ(frees - deliveryFrees, 2u) << "a free asked twice was not counted once";
+        }
         EXPECT_EQ(late.id, 0u) << "freed, and still kept to ask again";
         const ReleaseCounts c4 = releaseCounts(b);
         EXPECT_EQ(c4.bytes - c3.bytes, 17 * KiB);

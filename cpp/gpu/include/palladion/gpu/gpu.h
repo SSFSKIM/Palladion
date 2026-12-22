@@ -157,10 +157,11 @@ struct DeviceOptions {
     // from the environment when the process starts (MTL_DEBUG_LAYER, MTL_SHADER_VALIDATION); asked for here, a device
     // opens only with both on.
     bool validation = false;
-    // The reclaim step (Budget, "Release"): the one place that frees device memory or destroys a driver object while
-    // the device has frames. With reclaimThread, it runs on a thread of the device's own: once no frame has been in
-    // flight (nor any submission outstanding) for reclaimIdleMs, and at once when an admission or an allocation waits
-    // for memory it could free. Without, only when the owner calls Device::reclaim(): what the owner lets go of is
+    // The reclaim step (Budget, "Release"): the one place that frees device memory or destroys a driver object, on no
+    // thread that let the memory go. With reclaimThread, it runs on a thread of the device's own: at once for what was
+    // let go (its free only; frames may be in flight), to trim the pools once no frame has been in flight (nor any
+    // submission outstanding) for reclaimIdleMs, and at once when an admission or an allocation waits for memory it
+    // could free. Without, only when the owner calls Device::reclaim(): what the owner lets go of is
     // queued and freed by no other call (the device's close apart), so an owner that never calls it grows without
     // bound.
     bool reclaimThread = true;
@@ -796,11 +797,15 @@ struct SurfaceAnswer {
 // A steady frame frees nothing and creates nothing: no thread that records, commits, submits or delivers frees device
 // memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in
-// flight or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. Only the
-// reclaim step frees: on the device's reclaim thread, once no frame has been in flight for
-// DeviceOptions::reclaimIdleMs (an idle point, judged by time, never by a count of submissions), it frees what is
-// retired and trims the pools to a floor of 16 MiB of idle memory each (the most recently used stays), so a burst's
-// surplus is not released into the frames that follow it; a waiter's need runs it sooner (Room).
+// flight or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain
+// resident range is the exception to the list, not to the rule: it is kept for the next allocation of its size and
+// kind (reused, never freed on the thread either), and counts among the kept ranges the trim below reaches. Only the
+// reclaim step frees, and it has two deadlines. What is retired is freed at the reclaim thread's next step, with
+// frames in flight or not (nothing reuses it, so waiting gains nothing), unless a submission still uses it: then
+// once that submission is delivered. The pools and the kept ranges are trimmed only at an idle point, once no frame
+// has been in flight for DeviceOptions::reclaimIdleMs (judged by time, never by a count of submissions), to a floor
+// of 16 MiB of idle memory each (the most recently used stays), so a burst's surplus is not released into the frames
+// that follow it; a waiter's need runs the step sooner (Room).
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
 // free counted, and the room it makes wakes the waiters. A device with no reclaim thread makes progress by
 // Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight, and

@@ -192,9 +192,10 @@ struct Instruments {
     uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock, waited for
     uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock (timed arm)
     bool holdsTimed = false;                             // whether holds are being timed now (timeLockHolds)
-    // The backend's memory calls that succeeded, by MemKind: allocations made (bytes and textures), and frees asked
-    // (each allocation's first ask). Of the frees, those made on a thread other than a device's own reclaim thread:
-    // an explicit Device::reclaim, or a device closing.
+    // The device's own memory calls to its backend, by MemKind: allocations made (bytes and textures), and frees the
+    // backend answered as done (once for an allocation: a free a submission holds counts when it is asked again and
+    // answered 0). Of the frees, those made on a thread other than a device's own reclaim thread: an explicit
+    // Device::reclaim, or a device closing. A test's direct call to the backend is not counted.
     uint64_t backendAllocs[kMemKinds] = {}, backendFrees[kMemKinds] = {};
     uint64_t backendFreesOffReclaimThread = 0;
 };

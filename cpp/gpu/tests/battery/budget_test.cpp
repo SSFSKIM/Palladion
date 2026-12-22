@@ -427,10 +427,13 @@ TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled)
 
 // A held texture's free is known by its allocation, not by the C++ wrapper its first free destroys (D7): a texture made
 // after that free may get the same wrapper address, and its own free must remove it, not be taken for the first one's
-// answer. Each round: texture A dropped under work in flight (held), that work ended, then texture B of another size
-// made and dropped at the idle point before the step that asks A again. B's free must release B there and then (its
-// driver release counted), and once A is asked again nothing stays held. Red only in a round where the allocator gives
-// B A's old wrapper address, which reuse of a just-freed block of the same size makes likely within the rounds.
+// answer. Each round: texture A dropped under work in flight (held), that work ended (A's objects are released as its
+// serial ends, and the backend keeps its held record until A is asked again), then texture B of another size made and
+// dropped at the idle point. A drop frees nothing on its thread, so one step meets both, and it makes B's first ask
+// before it asks A again (DeviceImpl::freeNow): the backend still has A's held record when B's free reaches it. That
+// step must release B (its driver release counted: a B answered as A is removed from nothing and never released),
+// and with A asked again nothing stays held. Red only in a round where the allocator gives B A's old wrapper
+// address, which reuse of a just-freed block of the same size makes likely within the rounds.
 TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress) {
     DeviceOptions o = testkit::options();
     o.reclaimThread = false;  // the case's reclaim calls are the steps
@@ -486,13 +489,16 @@ TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress
         testkit::resetDriverCounts();
         auto b = d->allocateTexture(d->residentBudget(), tb, "B");
         ASSERT_EQ(b->state(), RangeState::Allocated) << b->refusal();
-        b.reset();  // at an idle point: freed at once
-        const testkit::DriverCounts c = testkit::driverCounts();
-        uint64_t releasedTextures = 0;
-        for (size_t r = 0; r < testkit::kRoles; ++r)
-            releasedTextures += c.releasedOf[size_t(testkit::DriverClass::Texture)][r];
-        EXPECT_GE(releasedTextures, 1u) << "round " << round << ": B's free was answered as A's, and B not released";
-        ASSERT_TRUE(d->reclaim());  // A asked again
+        const auto releasedTextures = [] {
+            const testkit::DriverCounts c = testkit::driverCounts();
+            uint64_t n = 0;
+            for (size_t r = 0; r < testkit::kRoles; ++r) n += c.releasedOf[size_t(testkit::DriverClass::Texture)][r];
+            return n;
+        };
+        b.reset();  // queued: a drop frees nothing on its thread, at an idle point or not
+        EXPECT_EQ(releasedTextures(), 0u) << "round " << round << ": B's drop released on the dropping thread";
+        ASSERT_TRUE(d->reclaim());  // B's first ask, then A asked again
+        EXPECT_GE(releasedTextures(), 1u) << "round " << round << ": B's free was answered as A's, and B not released";
         EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "round " << round;
         if (::testing::Test::HasFailure()) break;
     }
