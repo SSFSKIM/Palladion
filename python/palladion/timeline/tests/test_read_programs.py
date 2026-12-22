@@ -102,6 +102,28 @@ def test_two_edits_that_may_share_a_frame_leave_the_reader_unknown():
     assert "P.Wait of a frame between" in _refused(a.get_center)
 
 
+def test_half_a_frame_is_no_frame(pld_ir):
+    s = P.Scene(fps=10)
+    a, b = P.Square(1, key="a").shift(P.RIGHT), P.Dot(key="b")
+    s.add(a, b)
+    s.play(P.Sequential(a.animate(run_time=.05).scale(2), b.animate(run_time=.05).move_to(a),
+                        a.animate(run_time=0).shift(P.UP)))
+    got = {"a": a.get_center(), "b": b.get_center()}
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for key, center in got.items():
+        np.testing.assert_allclose(_middle(ev, key), center, atol=1e-9, err_msg=key)
+
+
+def test_steps_beside_a_later_move_that_can_share_their_frame():
+    s = P.Scene(fps=10)
+    a, b = P.Dot(), P.Dot(P.RIGHT)
+    s.add(a, b)
+    s.play(P.Sequential(b.animate(run_time=0).move_to(a), a.animate(run_time=0).set_fill(P.RED)),
+           a.animate(run_time=.04).shift(P.UP))
+    _refused(b.get_center)
+
+
 def test_an_instant_scale_of_a_new_shape_keeps_its_place(pld_ir):
     s = P.Scene(fps=10)
     a, new = P.Dot(key="a"), P.Square(1, key="new").shift(P.RIGHT)
@@ -146,6 +168,27 @@ def test_a_step_that_a_cue_leaves_no_frame_turns_in_place(pld_ir):
     np.testing.assert_allclose(got, (1, 0, 0), atol=1e-9)
     s.wait(1 / 24)
     np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "b"), got, atol=1e-9)
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_a_group_edited_where_its_member_is_replaced_is_not_known(more):
+    s = P.Scene(fps=10)
+    a, b, new = P.Dot(), P.Dot(P.RIGHT), P.Square().shift(P.UP)
+    group = P.VGroup(a, b)
+    s.add(group)
+    paint = [group.animate(run_time=.4).set_fill(P.RED)] if more else []
+    s.play(group.animate(run_time=.2).move_to(P.DOWN), P.ReplacementTransform(a, new, run_time=0), *paint)
+    assert "which of the two shapes" in _refused(b.get_center)
+
+
+def test_steps_of_a_succession_on_one_frame_do_not_lose_a_live_move():
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(1)
+    a = P.Dot((t.value, 0, 0))
+    s.add(a, t)
+    s.play(P.Succession(*(a.animate(run_time=0).shift(P.UP) for _ in range(2))))
+    with pytest.raises(NotImplementedError, match="Write them in a Sequential"):
+        s.to_wire()
 
 
 @pytest.mark.parametrize("more", [False, True])

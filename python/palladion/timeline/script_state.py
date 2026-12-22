@@ -137,6 +137,7 @@ class _Chains:
     def __init__(self, uses, before):
         self.before = before
         self.across: dict[tuple, list] = {}
+        self.turns: dict[tuple, list] = {}
         self.of: dict[int, tuple] = {}  # an object's id -> (its chains, {leaf: (chain, place in it)})
         writers: dict[int, list] = {}
         for i, u in enumerate(uses):
@@ -183,6 +184,17 @@ class _Chains:
                 lo, hi = bisect.bisect_right(first_after, n), bisect.bisect_right(last_before, n)
             yield (chain[lo - 1] if lo else None, () if at == c else chain[lo:hi],
                    chain[hi] if hi < len(chain) else None)
+
+    def past(self, k, i, in_turn):
+        """The first writer in `i`'s chain of `k` that is not a step in turn with it, or None."""
+        chains, places = self.of[k]
+        c, n = places[i]
+        if (at := self.turns.get((id(chains), c))) is None:
+            chain = chains[c]
+            at = self.turns[id(chains), c] = [len(chain)] * len(chain)
+            for m in range(len(chain) - 2, -1, -1):
+                at[m] = at[m + 1] if in_turn(chain[m], chain[m + 1]) else m + 1
+        return chains[c][at[n]] if at[n] < len(chains[c]) else None
 
 
 def _in_turn(after: list[set], together: list) -> list[list]:
@@ -361,6 +373,8 @@ _EARLIER = ("This is a read of state an earlier play left unknown: make that pla
 _COPIED_POINTS = ("This is a read of a TransformFromCopy's points: its box and paint answer as Manim's (get_center, width, "
                   "get_color), so read those instead; a read of its points or a copy (whose points Manim aligns to the "
                   "source's) is served when the boundary-execution design lands. ")
+_WHICH_SHAPE = ("a member is replaced on the frame where the other one starts, and nothing says which of the two "
+                "shapes that one finds")
 _ONE_FRAME = "Or give the first a run_time of a frame, or put a P.Wait of a frame between the two. "
 _SPLIT = ("To read it here, say which comes first: put them in one `P.Sequential(...)` inside the play, in their order "
           "(`.at(...)` still works in it), or start the later one `.at(first.end)`; or play them in separate s.play "
@@ -800,7 +814,7 @@ class ScriptState:
         if leaf.clip is not leaf.place:  # a member of a sequence inside a lagged group, or an instant one
             return True if not flicks else False if flicks >= 2 * order.core.frame else None
         if not flicks or not isinstance(order.places.get(id(leaf.clip), (None,))[0], AnimationGroup):
-            return order.core.frame_offset(flicks) == 0
+            return T.rounds_away(flicks, order.core.frame)
         return False if order.lasts(leaf.clip) else None
 
     def _filled(self) -> int:
@@ -866,7 +880,7 @@ class ScriptState:
                 h = stack.pop()
                 if id(h) not in out:
                     out[id(h)] = h
-                    stack.extend(reachable(given.get(id(h), ())))
+                    stack.extend(reachable((*given.get(id(h), ()), *self._replacements.get(id(h), ()))))
             return out
 
         if self._occupants is not None:
@@ -919,8 +933,8 @@ class ScriptState:
         def on_one_frame(i, j, *, step=True):
             """Whether `i`, before `j`, can be a step at the frame where `j` starts, or is one (`step`)."""
             a, b = leaves[i].place, leaves[j].place
-            if step and order.listed(a, b) and self._brief(leaves[i], order) and self._brief(leaves[j], order):
-                return False  # steps in a chain: each finds what the one before it left
+            if step and in_turn(i, j):
+                return False
             if lasts(leaves[i]) or (step and lasts(leaves[j])):
                 return False
             edge = "start" if leaves[i].clip is a else "end"  # a step inside a group can be at its end
@@ -930,6 +944,11 @@ class ScriptState:
                 self.word_order[id(a), id(b)] = a, b, edge
                 return False
             return True
+
+        def in_turn(i, j):
+            """Whether the two are steps in a chain: each finds what the one before it left."""
+            return bool(order.listed(leaves[i].place, leaves[j].place)
+                        and self._brief(leaves[i], order) and self._brief(leaves[j], order))
 
         def lasts(leaf):
             if leaf.clip is leaf.place:
@@ -956,15 +975,20 @@ class ScriptState:
                         after[i].add(earlier)
                     if later is not None:
                         after[later].add(i)
-                        if (k not in ux.writes or ux.own) and on_one_frame(i, later):
-                            reads_late = later
+                        if k not in ux.writes or ux.own:
+                            if in_turn(i, later):  # what comes after the last such step can share its frame
+                                later = chains.past(k, later, in_turn)
+                            if later is not None and on_one_frame(i, later):
+                                reads_late = later
                 for j in swaps.get(k, ()):
-                    if (j != i and not order.listed(leaves[j].place, x.place) and before(j, i)
-                            and on_one_frame(j, i, step=False)):
+                    if j == i or order.listed(leaves[j].place, x.place) is not None:
+                        continue
+                    if before(j, i) and on_one_frame(j, i, step=False):
                         swapped = j
-            if swapped is not None and not beside:
-                x.tangle = (leaves[swapped], "a member is replaced on the frame where this one starts, and nothing says "
-                                             "which of the two shapes it finds", "")
+                    elif before(i, j) and on_one_frame(i, j):  # an edit of the group may reach either shape
+                        leaves[j].tangle = x, _WHICH_SHAPE, ""
+            if swapped is not None:
+                x.tangle = leaves[swapped], _WHICH_SHAPE, ""
             elif beside or reads_late is not None:
                 sharing[i] = beside
                 j = min(beside) if beside else reads_late

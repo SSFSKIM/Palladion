@@ -97,7 +97,7 @@ def program(seed: int) -> dict:
         quick = r.random() < .2  # edits that meet on one frame
         for node in _items(play):
             if quick and node.get("time"):
-                node["time"] = r.choice([0, 0, .01, .04])
+                node["time"] = r.choice([0, 0, .01, .04, .5 / doc["fps"]])
     return doc
 
 
