@@ -199,7 +199,8 @@ code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
   purpose. The arms with everything on must first repeat 3.16 / 6.10 ms for
   `W-illus-flat`'s P6 within 5%, or the run is void.
 - **Clocks:** the arms differ in load, so a card that lowers its clocks on the
-  light ones would fake a phase's cost. Run it with clocks held at maximum.
+  light ones would fake a phase's cost. Run it with clocks held at maximum:
+  the advisor does that for a given pin and resets them afterwards.
   The script samples them every 100 ms into `OUT.jsonl.clocks`. If the memory
   clock, or the core clock beyond a few percent, differs between arms, the
   run is void.
@@ -520,32 +521,43 @@ between 1080p and 4K. So a wholly empty
 
 **Those times leave out the bus.** The spike wrote device-local memory; a
 Readback slot on the L4 prefers cached host memory
-(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`). **What a store there
-costs is not known.** gpu-driven-rendering's two runs (`1516a36c0`,
-`68436b0c2`, job `n4-loop-output-pair`) submit one dispatch and then check it
-on the CPU, and the card seems to have changed clocks in between. In the
-second run the same arm at the same size moves in steps of about two: direct
-RGBA8, sparse 1080p, took 0.64, 1.63, 3.29, 6.57 and 13.1 ms in different
-laps. Nothing here rests on either run. The advisor repeats it with clocks
-held.
+(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`). gpu-driven-rendering's
+sweep (`68436b0c2`), repeated by the advisor with clocks held at maximum,
+gives the cost of stores there. Whole output pass from a stored dense
+picture, medians of 14, 1080p / 4K in ms:
 
-One regularity to check there: where reading the picture is not the limit,
-direct stores cost about 6.3–6.5 ns per contiguous run at most sizes, for
-runs of 16 bytes (NV12) and 32 (NV12 and RGBA8) alike, or exact doublings of
-that. Runs of 128 bytes and more reach 12.8–13.1 GB/s. If that holds at
-fixed clocks, a tile's 16-byte NV12 rows cost up to 1.2 / 4.9 ms a frame.
+| Output | Contiguous run | Stored straight to host | Device-local, then one copy |
+|---|---|---|---|
+| NV12 from 4×8 groups, **the shape of a fused tile** | 16 B | 1.24 / 4.95 | **0.51 / 2.02** |
+| NV12 from 8×8 | 32 B | 0.63 / 2.46 | 0.51 / 2.02 |
+| NV12 from 64×1 | 256 B | 0.28 / 1.09 | not measured |
+| RGBA8 from 8×8 | 32 B | 1.62 / 6.48 | 0.91 / 3.61 |
+| RGBA8 from 64×1 | 256 B | 0.63 / 2.52 | not measured |
 
-**G's first arm on the L4 still writes the fused output to device memory and
-copies it once,** for RGBA8 and NV12 alike, now as a choice and not a finding:
-a tile's NV12 rows are only 16 bytes long, and the copy leaves the shader
-free. Direct stores from tiles are the second arm. An output the GPU encodes
-itself never crosses the bus.
+- **A direct store costs about 6.3 ns per contiguous run** for runs of 16 and
+  32 bytes, at every size. Long runs reach the bus's 13 GB/s.
+- **RGBA8 from 8×8 still jumps with clocks held,** to 13.1 ms at 960×2160,
+  against 1.6 at the same pixel count in other shapes. The cause is not
+  known, so short direct stores are also unpredictable.
 
-Prices until then: no destination charge for device memory, and the copy is
-not a compute cost. For stores into host memory charge 0.2 ns a byte for
-RGBA8 and 0.4 for NV12 in E, S, C32 and P6. These are allowances.
+**So G's fused output goes to device memory and is copied once, on the L4,
+for both formats.** For NV12 this is measured: 2.02 against 4.95 ms at 4K in
+the tile's own shape. For RGBA8 it is inferred: a tile's rows are 64 bytes,
+which was not measured, and at 6.3 ns a run would take 3.3 ms at 4K against
+2.5 for the bytes alone. The copy costs about 1 ms (NV12) or 2.5 ms (RGBA8)
+a 4K frame at the bus's rate, and leaves the shader free. An output the GPU
+encodes itself never crosses the bus.
 
-**Light frames in the spike may have the same fault.** It submits each frame
+Prices: no destination charge for device memory, and the copy is not a
+compute cost. For stores into host memory charge 0.2 ns a byte for RGBA8 and
+0.4 for NV12 in E, S, C32 and P6. That is 6.3 ns a run, rounded up; it does
+not cover the jumps.
+
+**With natural clocks the same sweep was wrong by up to ten times.** The card
+dropped its core clock to 210 of 2,040 MHz between isolated passes. Any
+timing here made of separate submissions needs held clocks.
+
+**Light frames in the spike may have this fault.** It submits each frame
 20 times back to back and drops the first ten. That is about 39 ms of work
 before the illustration samples, but only about 3 ms for `W-math` at 1080p,
 and less for an empty frame. Repeat the empty-tile and `W-math` rows with
