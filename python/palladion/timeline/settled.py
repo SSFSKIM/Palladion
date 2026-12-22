@@ -115,7 +115,7 @@ class Cut:
                     v, = self.state.resolve_controls((v,), self.writing)
             except _UNKNOWN:
                 return None
-            if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+            if v.has_time or v.has_param or v.has_loop:
                 return None
         return float(v)
 
