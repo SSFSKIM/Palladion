@@ -341,8 +341,8 @@ struct Engine::StreamRt {
   std::uint32_t index = 0, local = 0;
   std::shared_ptr<Sink> sink;
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
-  // Under eM_: the ring's surfaces an attempt of this stream gave to the consumer, until the next attempt takes them.
-  // What comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
+  // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
+  // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
   std::set<std::uint32_t> gave;
   std::mutex m;
   std::condition_variable cv;
@@ -2142,7 +2142,6 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   {
     std::lock_guard l(eM_);
     auto it = atts_.find(e.att);
-    if (surface >= 0 && e.stream < streams_.size()) streams_[e.stream]->gave.erase(std::uint32_t(surface));
     if (!retry && it == atts_.end()) {
       JobRt& j = *jobs_.at(e.job);
       // The description may be gone (the reclaim drops a committed position's); only a dead attempt can be asking then,
@@ -2882,7 +2881,12 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
   // attempt can go.
   KeptSet kept;
-  if (c.commit == CommitResult::Done) kept = takeHolds(e.att);
+  if (c.commit == CommitResult::Done) {
+    kept = takeHolds(e.att);
+    // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
+    std::lock_guard l(eM_);
+    s.gave.erase(std::uint32_t(e.value));
+  }
   const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
