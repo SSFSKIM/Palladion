@@ -189,6 +189,9 @@ struct WorldConfig {
   // default). Raised per world, never the assertion dropped.
   std::uint64_t coverageStates = 0;
   std::uint32_t coverageWalks = 0;
+  // ... and the walks in which one actor is kept waiting for long (model.cpp, walks): what a budget reaches only past
+  // its early branchings, they reach at the cost of a few thousand walks. None unless the world asks.
+  std::uint32_t starvedWalks = 0;
 };
 
 struct Action {

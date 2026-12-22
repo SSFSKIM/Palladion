@@ -159,48 +159,51 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 }
 
 // The coverage run's raised budgets (the coordinator's ruling: a world that cannot meet its coverage assertion inside
-// the default budget gets its budget raised, never the assertion dropped). Each is the smallest tried (30 thousand,
-// 100 thousand, 300 thousand, a million transitions; 300 or 3,000 walks) under which the world takes every transition
-// kind its release run takes; the kinds these worlds miss below it come late in a run (room, reclaim, a dropped or
-// discarded hold), which the depth-first budget reaches only past its early branchings and the walks rarely.
-// edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there;
-// so is empty-after-refusal's (354 thousand), and edit-reserve/none/2's is its release run's bound (a million): below
-// those, walks included, they miss a dropped schedule (empty-after-refusal) or a discarded hold (edit-reserve/none/2).
-// edit-reserve/standing/2's dropped recording and winner-on-two-neighbours' reclaim are past 300 thousand (since the rank
-// form's digest: 5e41aa909's run takes them). cover-same-stream has no line: its late kinds need three million from the
-// start, so its coverage run also starts from walks to them (coverLate).
+// the default budget gets its budget raised, never the assertion dropped). The kinds these worlds miss below it come late
+// in a run and need somebody to be late for long (room, reclaim, a dropped schedule or recording, a discarded hold): the
+// depth-first budget reaches them only past its early branchings, up to a million transitions and more in, and even
+// walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000. Two worlds
+// keep a depth-first budget, because even 6,000 of those walks miss the recording dropped after its attempt's end.
+// cover-same-stream has no line: its late kinds need three million from the start, so its coverage run also starts from
+// walks to them (coverLate).
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
-  static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
-      {"bind-block-ends-with-the-edit", {100'000, 0}},
-      {"carried-arena-order/4", {100'000, 0}},
-      {"cross-instance-reader/before-bind", {300'000, 0}},
+  struct Budget {
+    std::uint64_t states = 0;
+    std::uint32_t starved = 0;
+  };
+  static const std::map<std::string, Budget> budgets = {
+      {"bind-block-ends-with-the-edit", {0, 1'000}},
+      {"carried-arena-order/4", {0, 3'000}},
+      {"cross-instance-reader/before-bind", {0, 1'000}},
       {"cross-instance-reader/after-bind", {300'000, 0}},
-      {"cross-instance-reader/after-submit", {300'000, 0}},
-      {"device/covered-neighbour", {100'000, 0}},  // admission beside the standing Device wait
-      {"edit-parks-behind-master", {3'400'000, 0}},
-      {"edit-reserve/none/2", {1'000'000, 0}},
-      {"edit-reserve/standing/2", {0, 3'000}},
-      {"empty-after-refusal", {360'000, 0}},
-      {"joint/hold-ends/displaced", {0, 3'000}},  // kind 263, past 100 thousand transitions depth first
-      {"joint/three-jobs", {200'000, 0}},  // kinds 257 and 263; 100 thousand miss them, and 4,000 walks miss 257
-      {"lead/edit-in-placement-turn", {200'000, 0}},  // kind 263
-      {"lent-master-over-backlog", {300'000, 0}},
+      {"cross-instance-reader/after-submit", {0, 1'000}},
+      {"device/covered-neighbour", {0, 1'000}},
+      {"edit-parks-behind-master", {0, 3'000}},
+      {"edit-reserve/none/2", {0, 1'000}},
+      {"edit-reserve/standing/2", {0, 1'000}},
+      {"empty-after-refusal", {0, 1'000}},
+      {"joint/hold-ends/displaced", {0, 1'000}},
+      {"joint/three-jobs", {0, 1'000}},
+      {"joint/ticket-in-turn", {0, 1'000}},
+      {"lead/edit-in-placement-turn", {0, 1'000}},
+      {"lent-master-over-backlog", {0, 1'000}},
+      {"non-winner-own-reclaim", {0, 1'000}},
       {"pack-quarantine-retry", {300'000, 0}},
-      {"parked-holder/pooled", {100'000, 0}},
-      {"pool-lends-larger-chunk", {300'000, 0}},
-      {"pool-lends-larger-chunk/reclaim-thread", {300'000, 0}},
-      {"producer-parks-under-waiting-winner", {300'000, 0}},
-      {"queued-x-stage-y/early-room-retired", {1'000'000, 0}},
-      {"shared-claim-two-classes/takeover", {0, 3'000}},
-      {"winner-on-producer-waiting-on-claim", {400'000, 0}},  // kind 263 first reached at transition 333,516
-      {"winner-on-two-neighbours", {1'000'000, 0}},
-      {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {100'000, 0}},
+      {"parked-holder/pooled", {0, 1'000}},
+      {"pool-lends-larger-chunk", {0, 1'000}},
+      {"pool-lends-larger-chunk/reclaim-thread", {0, 1'000}},
+      {"producer-parks-under-waiting-winner", {0, 1'000}},
+      {"queued-x-stage-y/early-room-retired", {0, 3'000}},
+      {"shared-claim-two-classes/takeover", {0, 1'000}},
+      {"winner-on-producer-waiting-on-claim", {0, 3'000}},
+      {"winner-on-two-neighbours", {0, 3'000}},
+      {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {0, 1'000}},
   };
   const auto it = budgets.find(w.name.substr(0, w.name.find(" (")));
   if (it == budgets.end()) return;
-  if (!w.coverageStates) w.coverageStates = it->second.first;
-  if (!w.coverageWalks) w.coverageWalks = it->second.second;
+  if (!w.coverageStates) w.coverageStates = it->second.states;
+  if (!w.starvedWalks) w.starvedWalks = it->second.starved;
 }
 
 // Runs a world (from the end of a walk, when given one) and reports it: its states, depth, whether the space closed,

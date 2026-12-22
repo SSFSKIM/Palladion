@@ -4539,8 +4539,11 @@ std::string endOf(const WorldConfig& config, const Core& core) {
 // no action is left or (at a final state, by the sequence) it stops; every step is checked as the exploration checks.
 // `late`: more walks, in which each late event (a job's arrival, a size learned) comes at a step drawn below it. An even
 // pick takes one, always enabled, within a few steps, so what one does deep in a run goes unseen.
+// `starved`: each step takes the action that an order drawn from the seed puts first, so whoever is last in it stands
+// still until the order is drawn again, after 24, 96 or 384 steps on the mean. An even pick gives everybody a turn within
+// a few steps, so what needs one attempt, one effect or one completion to be late for long goes unseen by it.
 void walks(const WorldConfig& config, const std::vector<Action>& prefix, const Core& root, const World& rootWorld,
-           std::uint32_t count, Result& res, std::uint64_t late = 0) {
+           std::uint32_t count, Result& res, std::uint64_t late = 0, bool starved = false) {
   const auto arrival = [](const Action& a) { return a.kind == Action::Kind::AddJob || a.kind == Action::Kind::Learn; };
   for (std::uint32_t seed = 1; seed <= count; ++seed) {
     Core core = root;
@@ -4552,6 +4555,17 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
       z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
       return z ^ (z >> 31);
+    };
+    std::uint64_t order = starved ? next() : 0;
+    // Three ways to tell the actors apart, by the seed: an effect's kind and its place in the queue, its kind and its
+    // attempt, or its attempt alone.
+    const auto rank = [&](const Action& a) {
+      std::uint64_t who = a.index;
+      if (seed % 3 && a.kind == Action::Kind::Pool) who = world.pool[a.index].att;
+      if (seed % 3 && a.kind == Action::Kind::PoolEnd) who = world.preparing[a.index].att;
+      const std::uint64_t what = seed % 3 < 2 ? transitionKind(world, a) : std::uint32_t(a.kind);
+      std::uint64_t z = (order ^ (what << 32 | who)) * 0xbf58476d1ce4e5b9ull;
+      return (z ^ (z >> 31)) * 0x94d049bb133111ebull;
     };
     std::uint64_t at = late ? next() % late : 0;  // the next late event's step
     for (std::uint32_t depth = 0;; ++depth) {
@@ -4585,7 +4599,10 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
       for (std::size_t i = 0; i < acts.size(); ++i)
         if (!res.kinds.count(transitionKind(world, acts[i]))) fresh.push_back(i);
       const std::uint64_t r = next();
-      const Action a = !fresh.empty() && (r & 1) ? acts[fresh[(r >> 1) % fresh.size()]] : acts[(r >> 1) % acts.size()];
+      if (starved && (r >> 8) % (std::uint64_t(24) << seed / 3 % 3 * 2) == 0) order = r;
+      const Action a = starved                          ? *std::ranges::max_element(acts, {}, rank)
+                       : !fresh.empty() && (r & 1) ? acts[fresh[(r >> 1) % fresh.size()]]
+                                                   : acts[(r >> 1) % acts.size()];
       res.kinds.insert(transitionKind(world, a));
       world.apply(core, a);
       trace.push_back(a);
@@ -4766,6 +4783,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     const std::uint32_t count = config.coverageWalks ? config.coverageWalks : coverageWalks();
     const std::uint64_t explored = res.states;
     walks(config, prefix, *rootCore, *rootWorld, count, res);
+    if (res.ok && config.starvedWalks) walks(config, prefix, *rootCore, *rootWorld, config.starvedWalks, res, 0, true);
     if (res.ok && count && (!config.learnedSizes.empty() || std::ranges::any_of(config.jobs, &JobPlan::late)))
       walks(config, prefix, *rootCore, *rootWorld, coverageWalks(), res, (res.states - explored) / count + 1);  // a walk's length
   }
