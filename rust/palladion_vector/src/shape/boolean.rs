@@ -63,24 +63,26 @@ pub fn combine(op: Op, operands: &[Region]) -> Result<Shape, ShapeError> {
     }
     // Far from the origin float64 itself is coarser than SWEEP.
     let far = reach * scale * f64::EPSILON * 64.0;
-    let sweep = |tolerance: f64| guarded(|| {
-        let tagged = paths.iter().enumerate().map(|(i, p)| (p, i as u32));
-        let topology = Topology::<Windings>::from_paths(tagged, tolerance.max(far)).map_err(|e| format!("{e:?}"))?;
-        let inside = |w: &Windings| {
-            let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(w.of(i)));
-            match op {
-                Op::Union => within.any(|x| x),
-                Op::Intersect => within.all(|x| x),
-                Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
-                Op::Xor => within.filter(|&x| x).count() % 2 == 1,
-            }
-        };
-        let contours = topology.contours(inside);
-        let swept = contours.contours().map(|c| (c.path.clone(), c.parent.map(|p| p.0))).collect();
-        let mut shape = clean(swept, WIDTH.max(far * 16.0), EDGE.max(far * 16.0));
-        order(&mut shape, &paths);
-        Ok(shape)
-    });
+    let sweep = |tolerance: f64| {
+        guarded(|| {
+            let tagged = paths.iter().enumerate().map(|(i, p)| (p, i as u32));
+            let topology = Topology::<Windings>::from_paths(tagged, tolerance.max(far)).map_err(|e| format!("{e:?}"))?;
+            let inside = |w: &Windings| {
+                let mut within = operands.iter().enumerate().map(|(i, r)| r.rule.inside(w.of(i)));
+                match op {
+                    Op::Union => within.any(|x| x),
+                    Op::Intersect => within.all(|x| x),
+                    Op::Subtract => within.next() == Some(true) && !within.any(|x| x),
+                    Op::Xor => within.filter(|&x| x).count() % 2 == 1,
+                }
+            };
+            let contours = topology.contours(inside);
+            let swept = contours.contours().map(|c| (c.path.clone(), c.parent.map(|p| p.0))).collect();
+            let mut shape = clean(swept, WIDTH.max(far * 16.0), EDGE.max(far * 16.0));
+            order(&mut shape, &paths);
+            Ok(shape)
+        })
+    };
     // On shapes full of cusps and doubled-back curves the sweep can lose its order and stop, about one
     // in a thousand of those; at another tolerance it seldom does.
     let mut shape = sweep(SWEEP).or_else(|_| sweep(SWEEP * 10.0)).or_else(|_| sweep(SWEEP * 100.0))?;

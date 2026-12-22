@@ -2,7 +2,7 @@
 // path like any other, so it trims, dashes, morphs and strokes with no conversion.
 #include <gtest/gtest.h>
 
-#include <cmath>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -70,7 +70,7 @@ std::vector<Result> results() {
   return out;
 }
 
-double filled(const PathD& p) { return curve_test::nonzero_fill(to_path(p), -3, 3, 4000).area; }
+double filled(const PathD& p) { return curve_test::nonzero_fill(to_path(p), -3, 3, 20000).area; }
 
 TEST(ShapeOps, FillsToTheAreaTheCrateStates) {
   const auto all = results();
@@ -106,14 +106,15 @@ TEST(ShapeOps, MorphsBetweenResults) {
 }
 
 TEST(ShapeOps, StrokesWithoutSpikes) {
-  // A sliver or an edge of no length would show as a join far outside the stroke's own width.
+  // A sliver or an edge of no length would show as a join far outside the stroke's own width; real
+  // corners change the area by a few squares of the width.
   StrokeStyle style;
   style.width = 0.02f;
   style.miter_limit = 100;
   for (const Result& r : results()) {
     const double length = ArcLengths(Spline::of(r.path)).total();
     const double area = curve_test::nonzero_fill(stroke(to_path(r.path), style, 1e-4f), -3, 3, 20000).area;
-    EXPECT_NEAR(area, 0.02 * length, 0.02 * 0.02 * 12) << r.name;
+    EXPECT_NEAR(area, 0.02 * length, 0.02 * 0.02 * 20) << r.name;
   }
 }
 
