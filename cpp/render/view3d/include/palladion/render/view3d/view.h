@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
@@ -32,6 +33,20 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
+// How a list of 9 to 32 links is ordered: its four samples one after another,
+// or all four at once. The bytes are the same. The list member that carries the
+// group's own name uses the device's sort.
+enum class TailSort { Serial, Parallel };
+// Timed on the L4: all four at once takes 22 to 31% off whole 4K frames of
+// W-3d (#641). Not yet timed on Apple.
+inline TailSort device_tail_sort(gpu::DeviceClass cls) {
+  return cls == gpu::DeviceClass::VulkanCore ? TailSort::Parallel : TailSort::Serial;
+}
+inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, TailSort sort) {
+  std::string id = view_implementation(cls, counts);
+  if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel32" : ".serial32";
+  return id;
+}
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
@@ -40,9 +55,10 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted);
 
-// After register_view3d with the same count policy. Adds .parallel32 to each
-// list identity group. The first list member stays serial; select via graph::Chooser.
-// Without this call the alternate pipeline is not warmed.
-void register_parallel_tail32(graph::Registry&, CountLinks counts = CountLinks::Granted);
+// After register_view3d with the same count policy: adds the sort that is not
+// the device's own as a second list member of each identity group, for a
+// graph::Chooser to select by its tail_implementation name. Without this call
+// its pipelines are not warmed.
+void register_other_tail32(graph::Registry&, CountLinks counts = CountLinks::Granted);
 
 }  // namespace palladion::render::view3d

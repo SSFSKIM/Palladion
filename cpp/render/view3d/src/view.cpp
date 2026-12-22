@@ -614,6 +614,11 @@ void record(RecordContext& c, bool requested, bool lists) {
 
 }  // namespace
 
+static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort) {
+  if (sort == TailSort::Parallel) return {shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
+  return {shaders::view_tail_32(), "csTail", "view3d.tail0"};
+}
+
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts) {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
@@ -631,10 +636,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }},
   };
   i.forms = {graph::kY10, graph::kIds, {}};
+  const auto tail32 = tail32_pipeline(device_tail_sort(cls));
   auto& x = i.exec;
   x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
                metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), shaders::view_shallow(),
-               shaders::tail_args(), shaders::view_tail_32(), shaders::view_tail_128(),
+               shaders::tail_args(), tail32.module, shaders::view_tail_128(),
                shaders::view_tail_512(), shaders::view_tail_4096()};
   const bool requested = counts == CountLinks::Requested;
   if (requested) {
@@ -664,7 +670,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csResolve", "view3d.resolve"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
-  for (U k = 0; k < 4; ++k)
+  x.pipelines.push_back(tail32);
+  for (U k = 1; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", "view3d.resolve.limited"});
   std::string error;
@@ -709,19 +716,20 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts)
   register_variant(r, gpu::DeviceClass::AppleTile, storage, counts);
 }
 
-void register_parallel_tail32(graph::Registry& r, CountLinks counts) {
+void register_other_tail32(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
-    const auto* base = r.implementation("engine.view3d", view_implementation(cls, counts));
-    if (!base) throw std::logic_error("parallel32 needs the matching view3d lists");
-    auto member = *base;
-    member.group = base->group_id();
-    member.id += ".parallel32";
+    const auto* own = r.implementation("engine.view3d", view_implementation(cls, counts));
+    if (!own) throw std::logic_error("the other tail sort needs the matching view3d lists");
+    auto member = *own;
+    const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
+    member.group = own->group_id();
+    member.id = tail_implementation(cls, counts, sort);
     auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(FirstTail));
     auto& modules = member.exec.modules;
     const auto it = std::ranges::find(modules, pipeline.module);
     if (it == modules.end()) throw std::logic_error("missing view3d tail module");
-    pipeline.module = *it = shaders::view_tail_parallel32();
-    pipeline.label = "view3d.tail.parallel32";
+    pipeline = tail32_pipeline(sort);
+    *it = pipeline.module;
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }
