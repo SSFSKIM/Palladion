@@ -6,12 +6,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <optional>
 #include <random>
 #include <sstream>
 
@@ -558,6 +561,59 @@ TEST(HevcRepeats, SpacedPartsNeedEvenDistancesUnderTemporalMotionPrediction) {
     EXPECT_EQ(refusal(3, {-2}, 0, true), HevcRefusal::None) << "nothing is spaced";
     EXPECT_EQ(refusal(3, {-2}, 300, false), HevcRefusal::None);
     EXPECT_EQ(refusal(2, {-2}, 300, true), HevcRefusal::None) << "a key frame has no motion to take";
+}
+
+TEST(HevcRepeats, ParameterSetsAreCheckedByThemselves) {
+    const auto check = [](auto change, const HevcRepeatPart& part = {}) {
+        Stream s;
+        change(s);
+        Bytes sets = s.sps();
+        const Bytes p = s.pps();
+        sets.insert(sets.end(), p.begin(), p.end());
+        std::string why;
+        const HevcRefusal alone = HevcRepeats::check(sets, part, &why);
+        EXPECT_EQ(why.empty(), alone == HevcRefusal::None);
+        EXPECT_EQ(HevcRepeats::check(s.key(), part), alone) << "in the first access unit";
+        return alone;
+    };
+    EXPECT_EQ(check([](Stream&) {}), HevcRefusal::None);
+    EXPECT_EQ(check([](Stream& s) { s.vui = s.timing = s.hrd = true; }), HevcRefusal::HrdParameters);
+    EXPECT_EQ(check([](Stream& s) { s.tiles = true; }), HevcRefusal::Tiles);
+    EXPECT_EQ(check([](Stream& s) { s.pictureBuffer = 1; }), HevcRefusal::PictureBuffer);
+    EXPECT_EQ(check([](Stream& s) { s.longTerm = true, s.longTermSets = 1; }, {{}, 16}),
+              HevcRefusal::LongTermReferences);
+    EXPECT_EQ(HevcRepeats::check(Stream{}.sps()), HevcRefusal::MissingParameterSet);
+    EXPECT_EQ(HevcRepeats::check(Stream{}.pps()), HevcRefusal::MissingParameterSet);
+    EXPECT_EQ(HevcRepeats::check({}), HevcRefusal::AccessUnit);
+    for (const std::string stream : kStreams)
+        EXPECT_EQ(HevcRepeats::check(framesOf(stream)[0], partFor(stream)), HevcRefusal::None) << stream;
+}
+
+// A clean random access picture starts at any number, so a spaced one behind it can equal the encoder's: here
+// 8190 * 9 + 2 * 9 is 8192 in 16 bits. The reference set must still be spaced.
+TEST(HevcRepeats, ASpacedNumberThatMeetsTheEncodersIsStillRewritten) {
+    Stream s;
+    s.orderBits = 16;
+    s.nalType = kCra, s.sliceType = 2, s.order = 8190, s.before = {};
+    Bytes key = s.sps();
+    for (const Bytes& b : {s.pps(), s.picture()}) key.insert(key.end(), b.begin(), b.end());
+    s.nalType = kTrailR, s.sliceType = 1, s.order = 8192, s.before = {-2};
+    const Bytes second = s.picture();
+    Collected out;
+    ASSERT_TRUE(rewrite(out, {8, 0}, {key, second}, {0, 0})) << out.writer.error();
+    Failure failure;
+    Sps sps;
+    Pps pps;
+    ASSERT_TRUE(parse(std::span<const uint8_t>(s.sps()).subspan(4), sps, failure));
+    ASSERT_TRUE(parse(std::span<const uint8_t>(s.pps()).subspan(4), pps, failure));
+    std::array<const Sps*, 16> spss{&sps};
+    std::array<const Pps*, 64> ppss{&pps};
+    SliceHeader h;
+    ASSERT_TRUE(parse(std::span<const uint8_t>(out.units[1].bytes).subspan(4), {spss, ppss}, h, failure))
+        << failure.what;
+    EXPECT_EQ(h.orderLsb, 8192u);
+    ASSERT_EQ(h.refs.nBefore, 1u);
+    EXPECT_EQ(h.refs.before[0].delta, -18);
 }
 
 TEST(HevcRepeats, TimingInTheVideoParameterSetIsRefused) {

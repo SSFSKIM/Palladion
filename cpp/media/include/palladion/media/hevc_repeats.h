@@ -94,6 +94,12 @@ public:
     HevcRepeats(const HevcRepeats&) = delete;
     HevcRepeats& operator=(const HevcRepeats&) = delete;
 
+    // Whether an encoder's parameter sets allow repeats, asked before a run is given to a writer: None, or what a
+    // writer would refuse in them, with the reason in `why`. `annexB` holds the parameter sets, alone or in the first access
+    // unit. Slices are not read, so what only they show (B slices, several references, temporal motion prediction in
+    // use) is still refused by frame().
+    static HevcRefusal check(std::span<const uint8_t> annexB, const HevcRepeatPart& = {}, std::string* why = nullptr);
+
     bool beginPart(const HevcRepeatPart& = {});
     // One encoded frame in Annex B, and how many frames repeat it. The encoder's picture is written before this
     // returns; its repeats are written by the next frame() or endPart(), because a repeat must keep the pictures the

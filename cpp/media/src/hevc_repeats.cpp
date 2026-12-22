@@ -226,8 +226,8 @@ struct HevcRepeats::Impl {
         return true;
     }
 
-    // Splits one access unit and reads its parameter sets and slice headers: `units`, `slices`.
-    bool read(Bytes in, bool& delimiter) {
+    // Splits one access unit and reads its parameter sets and, unless `setsOnly`, its slice headers: `units`, `slices`.
+    bool read(Bytes in, bool& delimiter, bool setsOnly = false) {
         units.clear();
         slices.clear();
         size_t at = nextUnit(in, 0);
@@ -245,6 +245,7 @@ struct HevcRepeats::Impl {
             if (nal[0] & 1 || nal[1] >> 3) return fail(HevcRefusal::Layers, "a NAL unit of another layer");
             Unit u{at, end, nalType(nal[0]), 0};
             if (isSlice(u.type)) {
+                if (setsOnly) return true;
                 u.slice = slices.size();
                 if (!readSlice(nal, u.type)) return false;
             } else if (!readOther(nal, u.type)) {
@@ -254,7 +255,7 @@ struct HevcRepeats::Impl {
             units.push_back(u);
             at = next;
         }
-        return !slices.empty() || fail(HevcRefusal::AccessUnit, "an access unit without a picture");
+        return setsOnly || !slices.empty() || fail(HevcRefusal::AccessUnit, "an access unit without a picture");
     }
 
     bool readOther(Bytes nal, uint8_t type) {
@@ -488,7 +489,9 @@ struct HevcRepeats::Impl {
         if (repeats && !(configuration = configurationOf(p))) return false;
         // Its repeats refer to it, so it must be a reference picture.
         const bool reference = repeats && isSubLayerNonReference(h.type);
-        const bool renumber = order.ours != order.encoder || orderBits != encoderBits;
+        // Behind a key frame that does not start at 0 a spaced number can equal the encoder's; the distances never do.
+        const bool renumber =
+            order.ours != order.encoder || orderBits != encoderBits || (spacing > 1 && order.encoder != 0);
         made.clear();
         pieces.clear();
         size_t from = 0;
@@ -553,6 +556,22 @@ struct HevcRepeats::Impl {
         return true;
     }
 
+    bool check(Bytes in, const HevcRepeatPart& p) {
+        bool delimiter = false;
+        if (!beginPart(p) || !read(in, delimiter, true)) return false;
+        bool any = false;
+        for (const Pps* sent : pps) {
+            if (!sent) continue;
+            const Sps* s = sps[sent->spsId];
+            if (!s) return fail(HevcRefusal::MissingParameterSet, "a picture parameter set names one that is not here");
+            if (s->pictureBuffer < 2)
+                return fail(HevcRefusal::PictureBuffer, "the decoded picture buffer holds one picture, and a repeat "
+                                                        "needs two");
+            any = true;
+        }
+        return any || fail(HevcRefusal::MissingParameterSet, "no picture parameter set");
+    }
+
     bool endPart() {
         if (!open) return fail(HevcRefusal::CallOrder, "a part closed before it was opened");
         open = false;
@@ -569,6 +588,13 @@ struct HevcRepeats::Impl {
         return false;
     }
 };
+
+HevcRefusal HevcRepeats::check(std::span<const uint8_t> annexB, const HevcRepeatPart& part, std::string* why) {
+    Impl impl({});
+    impl.guarded([&] { return impl.check(annexB, part); });
+    if (why) *why = impl.error;
+    return impl.failure.code;
+}
 
 HevcRepeats::HevcRepeats(Write write) : impl_(std::make_unique<Impl>(std::move(write))) {}
 HevcRepeats::~HevcRepeats() = default;
