@@ -9,4 +9,4 @@
 # 37: NarrationClip holds the spoken text, its words with their times, and whether those
 #     are cue-grade (SpokenWord).
 version = 37
-fingerprint = "d167012e04bdc35c43b7cdeab11d0893df88c7f6ab82649efa74fec1ca1106a0"
+fingerprint = "532f0a3665a6a5b95ea12eb3c6e92f05e6433e43844792092b20ee7826ec10ad"
