@@ -16,6 +16,8 @@ TUNED = ("linearity", "recap", "projectile", "illustration")
 # on vertex_form and checked on circle_area.
 EXAMPLES = ("vertex_form", "circle_area", "camera_pixels")
 GROUPS = ("tuned", "untouched", "3D and mixed", "examples", "held out")
+# Untouched too, but made afterwards to test what `illustration` showed, and longer than the other fourteen together: a row of its own.
+RAINDROP = "one raindrop"
 RENDERERS = dict(today="the renderer before", default="the new one")
 TURNS = ("again", "first")  # a video from a daemon that has made one, and its first
 
@@ -46,8 +48,8 @@ def pack(reports):
 def score(shots, turn):
     """{group: how many shots, seconds of each renderer, its lead by total and by median shot, where it is slower}."""
     out = {}
-    for g in GROUPS:
-        mine = {n: s["seconds"] for n, s in shots.items() if group(n) == g}
+    for g in (*GROUPS, RAINDROP):
+        mine = {n: s["seconds"] for n, s in shots.items() if (RAINDROP if n == "raindrop" else group(n)) == g}
         if mine:
             total = {p: sum(mean(s[p][turn]) for s in mine.values()) for p in RENDERERS}
             out[g] = dict(shots=len(mine), seconds=total, lead={p: total["today"]/total[p] for p in RENDERERS},

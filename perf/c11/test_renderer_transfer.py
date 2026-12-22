@@ -15,7 +15,7 @@ def row(name, path, turn, block, wall):
 
 
 def test_the_groups_are_the_ones_fixed_beforehand():
-    names = {g: {n for n in RECORD["master-1080p"] if study.group(n) == g} for g in study.GROUPS}
+    names = {g: {n for n in RECORD["master-1080p"] if study.group(n) == g and n != "raindrop"} for g in study.GROUPS}
     assert {g: len(n) for g, n in names.items()} == {"tuned": 4, "untouched": 14, "3D and mixed": 5, "examples": 16, "held out": 4}
     assert names["tuned"] == set(study.TUNED) and names["held out"] == {"unit_circle", "experiment", "formula", "discs"}
 
@@ -35,7 +35,7 @@ def test_a_lead_needs_every_pair_of_blocks_to_be_called_slower():
 def test_the_page_says_what_the_record_holds(turn, heading):
     section = PAGE.split(heading)[1].split("\n## ")[0].replace("*", "").lower()
     sizes = [study.score(RECORD[p], turn) for p in ("master-1080p", "master-4k")]
-    for name in study.GROUPS:
+    for name in (*study.GROUPS, study.RAINDROP):
         cells = [str(sizes[0][name]["shots"])]
         for s in (s[name] for s in sizes):
             cells += [f"{s['seconds'][p]:.1f}" for p in study.RENDERERS] + [f"{s[k]['default']:.1f}×" for k in ("lead", "median")]
