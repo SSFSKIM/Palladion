@@ -1,5 +1,4 @@
-// A PNG writer with no dependency (stored deflate blocks): review artifacts only, whose pixels
-// matter and whose size does not yet.
+// A PNG writer with no dependency, made to be quick: the pictures an author waits for after an edit.
 #pragma once
 #include <cstdint>
 #include <span>
@@ -7,7 +6,8 @@
 
 namespace palladion::daemon::jobs {
 
-/// An 8-bit RGB (channels 3) or RGBA (channels 4) PNG of `width` x `height`, rows from the top.
+/// An 8-bit RGB (channels 3) or RGBA (channels 4) PNG of `width` x `height`, rows from the top. Lossless; compressed by
+/// what costs almost nothing (rows and pixels that repeat), so a noisy picture is not made small.
 std::vector<std::uint8_t> encode_png(std::span<const std::uint8_t> pixels, std::uint32_t width, std::uint32_t height,
                                      std::uint32_t channels);
 

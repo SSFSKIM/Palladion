@@ -33,6 +33,7 @@
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
+#include "png_stored.h"
 
 namespace palladion::daemon::jobs {
 
@@ -61,6 +62,14 @@ struct Gpu {
   static constexpr std::size_t kDelegates = 2;
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
+
+bool env_on(const char* name);
+// PRIVATE PROBE: PALLADION_OLD_PNG=1 in the daemon's environment keeps the writer before #654.
+template <class... A>
+std::vector<std::uint8_t> probe_png(A&&... a) {
+  static const bool old = env_on("PALLADION_OLD_PNG");
+  return old ? stored::encode_png(a...) : encode_png(a...);
+}
 
 bool env_on(const char* name) {
   const char* v = std::getenv(name);
@@ -716,7 +725,7 @@ JobReply sheet_job(const JobRequest& q) {
   }
   {
     edit_trace::Span t("d.sheet.png");
-    const auto bytes = encode_png(sheet, sw, sh, 3);
+    const auto bytes = probe_png(sheet, sw, sh, 3);
     t.end();
     edit_trace::Span w("d.sheet.write");
     write(out, bytes);
@@ -1041,7 +1050,7 @@ JobReply frame_job(const JobRequest& q) {
       const render::frame::CpuFrame& px = f.pixels();
       width = px.width;
       height = px.height;
-      { edit_trace::Span t("d.frame.png", f.frame); png = encode_png(px.rgba8, px.width, px.height, 4); }
+      { edit_trace::Span t("d.frame.png", f.frame); png = probe_png(px.rgba8, px.width, px.height, 4); }
       frame_key = f.frame_key;
       render_key = f.render_key;
       source = source_name(f);
