@@ -7,7 +7,8 @@
 //   warnings, since each can be meant: TEXT_OVERLAP, TEXT_STRUCK and TEXT_PAST_FRAME, contacts
 //   that last a second in all, looked for every tenth of a second; OFF_FRAME and NEVER_SHOWN,
 //   what no frame shows. What is never reported, because it is meant: a strike-out, a line behind
-//   an opaque backing, an axis with its numerals, a plane's grid, a helper with no paint.
+//   an opaque backing, an axis with its numerals, a plane's grid, a helper with no paint; nor a
+//   contact nobody sees, out of the frame or under a later opaque fill.
 // - the layout dump `palladion.layout/0`: per timestamp, per node, its entity (the one a frame's
 //   entity buffer holds for it, SceneEvaluator::entity), NodeId, file:line, world bounds, declared visibility, paint order (z_index, then paint_rank, then node order)
 //   and opacity, as JSON; and `layout`, every layout box the build baked (node, pose frame,

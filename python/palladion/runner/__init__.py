@@ -755,17 +755,18 @@ def _other_store(flags: argparse.Namespace, scene) -> str | None:
 
 @contextlib.contextmanager
 def _builder_diagnostics(runner: Runner):
-    """The SDK's `GenerationWarning`s raised inside (each under a registered code), as the
-    report's `builder_diagnostics`: the daemon's diagnostic shape (`code`, `severity`,
-    `message`, `file`, `line`, `fix`), printed as the daemon's are, except one the SDK gives
-    again (`reissued`), already shown at its declaration. A code no registry file defines is
-    recorded as an error naming the missing registration; nothing here raises, so the run's own
-    status stands. Every other warning is held until the block ends, then shown through
-    warnings.showwarning."""
+    """The SDK's warnings under a registered code, raised inside or before (`diagnostics.warn_at`),
+    as the report's `builder_diagnostics`: the daemon's diagnostic shape (`code`, `severity`,
+    `message`, `file`, `line`, `fix`). A `GenerationWarning` is printed as the daemon's are,
+    except one the SDK gives again (`reissued`), already shown at its declaration; one whose code
+    no registry file defines is recorded as an error naming the missing registration; nothing here
+    raises, so the run's own status stands. Every other warning is held until the block ends, then
+    shown through warnings.showwarning."""
     import warnings
 
+    from palladion.core.invocation import scene_script
     from palladion.generation.generation import GenerationWarning
-    from palladion.ir.diagnostics import registry
+    from palladion.ir.diagnostics import given, registry
 
     caught: list = []
     try:
@@ -779,32 +780,54 @@ def _builder_diagnostics(runner: Runner):
                 raise
             except BaseException:  # noqa: BLE001 - a hook's SystemExit is not the run's exit
                 pass
+        # Shown where it was given, if not above. In a process that is no scene script's (a test's)
+        # they may be another scene's.
+        for warning, file, line in given if scene_script() is not None else ():
+            if entry := _entry(warning, registry):
+                _record_builder(runner, warning, entry, getattr(warning, "text", str(warning)), file, line)
+        given.clear()
 
 
-def _builder_diagnostic(runner: Runner, w, GenerationWarning, registry) -> None:
-    """One caught warning: a `GenerationWarning` recorded (once: the same entry from two joined
-    scenes, as their requests are joined) and printed unless re-issued; any other replayed."""
-    import warnings
-
-    if not isinstance(w.message, GenerationWarning):
-        warnings.showwarning(w.message, w.category, w.filename, w.lineno, w.file, w.line)
-        return
-    m = w.message
+def _entry(warning, registry):
+    """What the registry says of a warning's code; None for one with no code or an unregistered one."""
+    code = getattr(warning, "code", None)
     try:
-        entry = registry().get(m.code)
+        return registry().get(code) if isinstance(code, str) else None
     except Exception:  # a registry that does not load: recorded as unregistered, never raised here
-        entry = None
-    said = f"{getattr(m, 'asset_id', '?')}: {getattr(m, 'text', str(m))}"
-    d = {"code": m.code, "severity": entry.severity if entry else "error",
-         "message": said if entry else f"{said} (the SDK issued it under {m.code!r}, which no diagnostics "
-         "registry file defines: register it in cpp/ir/diagnostics/)", "file": w.filename, "line": w.lineno}
+        return None
+
+
+def _record_builder(runner: Runner, warning, entry, message: str, file: str, line: int) -> dict | None:
+    """One entry of `builder_diagnostics`; None for one already there (two joined scenes give the
+    same, as their requests are joined)."""
+    d = {"code": warning.code, "severity": entry.severity if entry else "error", "message": message,
+         "file": file, "line": line}
     if entry and entry.fix:
         d["fix"] = entry.fix
     recorded = runner.report.setdefault("builder_diagnostics", [])
     if d in recorded:
-        return
+        return None
     recorded.append(d)
-    if not getattr(m, "reissued", False):
+    return d
+
+
+def _builder_diagnostic(runner: Runner, w, GenerationWarning, registry) -> None:
+    """One caught warning: recorded where its code is registered or it is a `GenerationWarning`.
+    That one is printed as a diagnostic the first time, unless re-issued; any other is replayed."""
+    import warnings
+
+    m, entry = w.message, _entry(w.message, registry)
+    if not isinstance(m, GenerationWarning):
+        if entry:
+            _record_builder(runner, m, entry, getattr(m, "text", str(m)), w.filename, w.lineno)
+        warnings.showwarning(m, w.category, w.filename, w.lineno, w.file, w.line)
+        return
+    said = f"{getattr(m, 'asset_id', '?')}: {getattr(m, 'text', str(m))}"
+    if not entry:
+        said += (f" (the SDK issued it under {m.code!r}, which no diagnostics registry file defines: register it in "
+                 "cpp/ir/diagnostics/)")
+    d = _record_builder(runner, m, entry, said, w.filename, w.lineno)
+    if d and not getattr(m, "reissued", False):
         print(_diagnostic_line(d), file=sys.stderr)
 
 

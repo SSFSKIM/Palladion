@@ -1,5 +1,6 @@
 #include "ink.h"
 
+#include <algorithm>
 #include <cmath>
 #include <span>
 
@@ -76,13 +77,14 @@ bool crosses(const std::vector<Point>& a, const std::vector<Point>& b, const Box
   return false;
 }
 
-bool inside_one(const std::vector<Point>& ring, const Point& p) {
-  bool in = false;
+// How often the ring turns about `p`.
+int turns(const std::vector<Point>& ring, const Point& p) {
+  int n = 0;
   for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++)
     if ((ring[i][1] > p[1]) != (ring[j][1] > p[1]) &&
         p[0] < (ring[j][0] - ring[i][0]) * (p[1] - ring[i][1]) / (ring[j][1] - ring[i][1]) + ring[i][0])
-      in = !in;
-  return in;
+      n += ring[i][1] > ring[j][1] ? 1 : -1;
+  return n;
 }
 
 // The part of segment pq inside `b`, or nothing.
@@ -104,10 +106,23 @@ std::optional<std::array<Point, 2>> clip(const Point& p, const Point& q, const B
   return std::array{at(t0), at(t1)};
 }
 
+double distance(const Point& p, const Point& a, const Point& b) {
+  const double dx = b[0] - a[0], dy = b[1] - a[1], length = dx * dx + dy * dy;
+  const double t = length > 0 ? std::clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length, 0.0, 1.0) : 0;
+  return std::hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
 }  // namespace
 
-Outline Ink::outline(const eval::EvaluatedNode& node) {
+Outline outline_of(const Box& b) {
+  Outline out;
+  out.push_back({{{b.x0, b.y0}, {b.x1, b.y0}, {b.x1, b.y1}, {b.x0, b.y1}, {b.x0, b.y0}}, b});
+  return out;
+}
+
+Outline Ink::outline(const eval::EvaluatedScene& s, std::uint32_t i) {
   using K = eval::NodeGeometry::Kind;
+  const eval::EvaluatedNode& node = s.nodes[i];
   Outline out;
   if (node.geometry.kind == K::Path && node.geometry.path) {
     out = flatten(node.geometry.path->verbs, node.geometry.path->points);
@@ -120,7 +135,16 @@ Outline Ink::outline(const eval::EvaluatedNode& node) {
           it->second = flatten({data->verbs()->data(), data->verbs()->size()}, {data->points()->data(), data->points()->size()});
       }
     out = it->second;
+  } else if (const eval::NodeGeometry& g = node.geometry; g.kind == K::Trail && g.last > 0) {
+    if (const auto bytes = evaluator_.resource(g.resource)) {  // segments first..last, then the head
+      const auto& xy = *flatbuffers::GetRoot<S::PathData>(bytes->data())->points();
+      Contour& c = out.emplace_back();
+      for (std::uint64_t k = g.first - 1; k <= g.last && 2 * k + 1 < xy.size(); ++k)
+        c.points.push_back({xy[std::uint32_t(2 * k)], xy[std::uint32_t(2 * k + 1)]});
+      if (g.head) c.points.push_back(g.head_point);
+    }
   }
+  if (const auto* path = nodes_[i]->kind_as_Path2D()) out.even_odd = path->fill_rule() == S::FillRule::EvenOdd;
   const eval::Mat4& m = node.world;
   std::erase_if(out, [&](Contour& c) {
     for (Point& p : c.points) {
@@ -133,32 +157,100 @@ Outline Ink::outline(const eval::EvaluatedNode& node) {
   return out;
 }
 
+Box Ink::box(const eval::EvaluatedScene& s, std::uint32_t i) {
+  const eval::EvaluatedNode& n = s.nodes[i];
+  Box b;
+  if (n.geometry.kind == eval::NodeGeometry::Kind::Trail) {
+    for (const Contour& c : outline(s, i)) b.add(c.box);
+  } else if (!n.bounds.empty()) {
+    b.add(n.bounds.min[0], n.bounds.min[1]);
+    b.add(n.bounds.max[0], n.bounds.max[1]);
+  }
+  return b;
+}
+
 bool inside(const Outline& shape, const Point& p) {
-  bool in = false;
-  for (const Contour& c : shape) in ^= inside_one(c.points, p);
-  return in;
+  int n = 0;
+  for (const Contour& c : shape)
+    if (p[0] >= c.box.x0 && p[0] <= c.box.x1 && p[1] >= c.box.y0 && p[1] <= c.box.y1) n += turns(c.points, p);
+  return shape.even_odd ? n % 2 != 0 : n != 0;
 }
 
-bool ink_meets(const Contour& a, const Contour& b) {
-  return a.box.meets(b.box) && (crosses(a.points, b.points, b.box) || inside_one(b.points, a.points[0]) ||
-                                inside_one(a.points, b.points[0]));
+bool hides(const Outline& cover, const Outline& under) {
+  if (under.empty()) return false;
+  Box all;
+  for (const Contour& c : under) all.add(c.box);
+  const Point mid{(all.x0 + all.x1) / 2, (all.y0 + all.y1) / 2};
+  Outline ink = under;
+  for (Contour& c : ink) {
+    c.box = {};
+    for (Point& p : c.points) {
+      for (int d = 0; d < 2; ++d) p[d] += (mid[d] - p[d]) / 100;
+      c.box.add(p[0], p[1]);
+    }
+    if (!inside(cover, c.points[0])) return false;
+  }
+  for (const Contour& edge : cover) {
+    std::vector<Point> ring = edge.points;
+    ring.push_back(ring.front());  // a fill closes what is open
+    if (inside(ink, ring[0])) return false;
+    for (const Contour& c : ink)
+      if (crosses(ring, c.points, c.box)) return false;
+  }
+  return true;
 }
 
-bool strikes(const Contour& path, const Contour& glyph) {
-  Box middle = glyph.box;
+std::vector<Point> ink_points(const Contour& letter, const Outline& text) {
+  constexpr int kAcross = 8;
+  std::vector<Point> out;
+  for (int k = 0; k < kAcross * kAcross; ++k) {
+    const Point p{letter.box.x0 + letter.box.width() * (k % kAcross + 0.5) / kAcross,
+                  letter.box.y0 + letter.box.height() * (k / kAcross + 0.5) / kAcross};
+    if (inside(text, p)) out.push_back(p);
+  }
+  return out;
+}
+
+bool ink_meets(const Contour& a, const Outline& A, const Contour& b, const Outline& B) {
+  return a.box.meets(b.box) &&
+         (crosses(a.points, b.points, b.box) || inside(B, a.points[0]) || inside(A, b.points[0]));
+}
+
+bool strikes(const Contour& path, double half, const Contour& letter, const Outline& text) {
+  Box middle = letter.box;
   const double ix = middle.width() / 5, iy = middle.height() / 5;
   middle.x0 += ix, middle.x1 -= ix, middle.y0 += iy, middle.y1 -= iy;
+  const Box reach = middle.grown(half);
   // Not Box::meets, which wants an area: a level or upright line's box has none.
-  if (path.box.x1 < middle.x0 || path.box.x0 > middle.x1 || path.box.y1 < middle.y0 || path.box.y0 > middle.y1)
+  if (path.box.x1 < reach.x0 || path.box.x0 > reach.x1 || path.box.y1 < reach.y0 || path.box.y0 > reach.y1)
     return false;
-  for (std::size_t i = 0; i + 1 < path.points.size(); ++i)
-    if (const auto part = clip(path.points[i], path.points[i + 1], middle)) {
-      const Point& p = (*part)[0];
-      const Point& q = (*part)[1];
-      if (inside_one(glyph.points, p) || inside_one(glyph.points, q)) return true;
-      for (std::size_t j = 0; j + 1 < glyph.points.size(); ++j)
-        if (segments_cross(p, q, glyph.points[j], glyph.points[j + 1])) return true;
-    }
+  // Whether the part of a segment in `b` touches the ink, the line taken as having no width.
+  auto touches = [&](const Point& a, const Point& b, const Box& in) {
+    const auto part = clip(a, b, in);
+    if (!part) return false;
+    const auto& [p, q] = *part;
+    if (inside(text, p) || inside(text, q)) return true;
+    for (std::size_t j = 0; j + 1 < letter.points.size(); ++j)
+      if (segments_cross(p, q, letter.points[j], letter.points[j + 1])) return true;
+    return false;
+  };
+  bool near = false, enclosed = false;
+  for (std::size_t i = 0; i + 1 < path.points.size(); ++i) {
+    const Point &a = path.points[i], &b = path.points[i + 1];
+    if (touches(a, b, middle)) return true;
+    near = near || clip(a, b, reach);
+    if (const auto part = clip(a, b, middle)) enclosed = enclosed || turns(letter.points, (*part)[0]);
+  }
+  // In a counter, which may be all of the middle: struck where it leaves over the ink around it.
+  if (enclosed)
+    for (std::size_t i = 0; i + 1 < path.points.size(); ++i)
+      if (touches(path.points[i], path.points[i + 1], letter.box.grown(1e-6))) return true;  // its own edge included
+  if (!near) return false;
+  // Beside the ink, and wide enough to cover some.
+  for (const Point& p : ink_points(letter, text))
+    if (enclosed || (p[0] >= middle.x0 && p[0] <= middle.x1 && p[1] >= middle.y0 && p[1] <= middle.y1))
+      for (std::size_t i = 0; i + 1 < path.points.size(); ++i)
+        if (distance(p, path.points[i], path.points[i + 1]) <= half) return true;
   return false;
 }
 

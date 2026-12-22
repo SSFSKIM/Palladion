@@ -12,7 +12,7 @@ why = "seeded: C1's fixture parks one label off the frame for this"
 scene = "perf/c11/library/area_scale"
 code = "TEXT_STRUCK"
 says = 'area } 1'
-why = "the plane's axis runs through the unit square's caption"
+why = "the plane's upright axis runs between the a and the r of the unit square's caption"
 
 [[finding]]
 scene = "perf/c11/library/flask"
@@ -24,4 +24,4 @@ why = "the gauge's needle comes to rest on its numeral 1 and stays 17 s"
 scene = "perf/c11/library/projectile"
 code = "TEXT_STRUCK"
 says = '37^\circ'
-why = "the launch arrow is drawn through its angle's label"
+why = "the horizontal velocity's arrow hides the top of the launch angle"

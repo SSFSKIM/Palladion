@@ -15,12 +15,25 @@
 
 namespace palladion::daemon::lint {
 
-/// Seconds between the instants looked at.
-inline constexpr double kSample = 0.1;
+/// The instants looked at: the frame shown at each tenth of a second, or every frame where frames
+/// are no closer than that. Never a rounded number of frames apart, so a second holds ten of them
+/// wherever it starts, at 25 fps too.
+struct Instants {
+  std::int64_t frames;           // the scene's length
+  std::int64_t num = 1, den = 1;  // frames between two instants
+  double seconds;                // the same in seconds
 
-inline std::int64_t sample_step(const eval::FrameGrid& grid) {
-  return std::max<std::int64_t>(1, std::llround(kSample * double(grid.num()) / double(grid.den())));
-}
+  Instants(const eval::FrameGrid& grid, std::int64_t length) : frames(length) {
+    if (grid.num() > 10 * grid.den()) num = grid.num(), den = 10 * grid.den();
+    seconds = double(num) / double(den) * double(grid.den()) / double(grid.num());
+  }
+  std::size_t count() const { return std::size_t((frames * den + num - 1) / num); }
+  std::int64_t frame(std::size_t k) const { return std::int64_t(k) * num / den; }
+  /// Whether some instant looks at `frame`.
+  bool look_at(std::int64_t f) const { return frame(std::size_t((f * den + num - 1) / num)) == f; }
+  /// How many instants in a row make `length` seconds.
+  std::size_t in(double length) const { return std::max<std::size_t>(1, std::size_t(std::ceil(length / seconds - 1e-6))); }
+};
 
 /// Runs `work(k, own)` once for each k in [0, count), on at most eight threads and half the
 /// machine's, `own` made by `make()` once per thread. The first exception is rethrown here.

@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <list>
 #include <map>
 #include <mutex>
-#include <set>
+#include <optional>
 #include <string_view>
 #include <tuple>
 
@@ -27,6 +29,7 @@ constexpr double kReadable = 0.5;   // below this opacity a text or a line is ar
 constexpr double kOpaque = 0.8;     // a fill at least this opaque hides what is under it
 constexpr double kMargin = 0.01;    // frame units, a pixel at 1080p: ink that close is cut by the last row
 constexpr double kOverlap = 0.15;   // of the smaller letter's box, on both axes: letters that touch are not this
+constexpr double kHidden = 0.25;    // of a letter's ink: with less gone it still reads
 
 // ---------------------------------------------------------------- one instant
 
@@ -36,10 +39,35 @@ struct Hit {
   enum Kind : std::uint8_t { Overlap, Struck, Covered, Edge } kind;
 };
 
+// A contact over the instants that show it, each added as one of its own.
+struct Lasting {
+  std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;  // frames
+  std::size_t samples = 0;
+  Hit hit{0, 0, -1e9, Hit::Edge};  // who met whom at the first, how much and how at the worst
+
+  void add(const Lasting& o) {
+    if (o.first < first) first = o.first, hit.text = o.hit.text, hit.other = o.hit.other;
+    if (o.hit.measured > hit.measured) hit.measured = o.hit.measured, hit.kind = o.hit.kind;
+    last = std::max(last, o.last), samples += o.samples;
+  }
+};
+// One for a finding's code and the two nodes, whichever is on top.
+using Contacts = std::map<std::tuple<std::string_view, std::uint32_t, std::uint32_t>, Lasting>;
+
+const char* code_of(Hit::Kind k) {
+  return k == Hit::Overlap ? "TEXT_OVERLAP" : k == Hit::Edge ? "TEXT_PAST_FRAME" : "TEXT_STRUCK";
+}
+
 struct Seen {
   std::vector<char> painted;  // has geometry and a paint of its own, shown or not
   std::vector<char> drawn;    // painted this frame, at any opacity
   std::vector<char> reached;  // and with some of it inside the frame
+
+  explicit Seen(std::size_t nodes) : painted(nodes), drawn(nodes), reached(nodes) {}
+  void add(const Seen& o) {
+    for (std::size_t i = 0; i < painted.size(); ++i)
+      painted[i] |= o.painted[i], drawn[i] |= o.drawn[i], reached[i] |= o.reached[i];
+  }
 };
 
 double alpha_of(const eval::EvaluatedNode& n, bool stroke) {
@@ -49,27 +77,26 @@ double alpha_of(const eval::EvaluatedNode& n, bool stroke) {
   return eval::stroke_width(n) > 0 ? o * std::clamp(n[P::StrokeOpacity][0], 0.0, 1.0) : 0;
 }
 
-// Whether some of the node may be painted inside the frame: its box, grown by its stroke's half width.
-bool in_frame(const eval::EvaluatedNode& n, const Box& frame) {
-  const double r = std::max(0.0, eval::stroke_width(n)) / 2;
-  const eval::Bounds& b = n.bounds;
-  return b.max[0] + r >= frame.x0 && b.min[0] - r <= frame.x1 && b.max[1] + r >= frame.y0 && b.min[1] - r <= frame.y1;
+// Whether some of `b` may lie in the frame, its edge included.
+bool touches(const Box& b, const Box& frame) {
+  return b.x1 >= frame.x0 && b.x0 <= frame.x1 && b.y1 >= frame.y0 && b.y0 <= frame.y1;
 }
 
-void look(const eval::EvaluatedScene& s, const Box& frame, Seen& seen) {
+void look(const eval::EvaluatedScene& s, const Box& frame, Ink& ink, Seen& seen) {
   using K = eval::NodeGeometry::Kind;
   for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = s.nodes[i];
     if (n.geometry.kind == K::None || n.bounds.empty()) continue;
+    if (n.geometry.kind == K::Trail && !n.geometry.last) continue;  // nothing traced yet
     const bool on_screen = flat(n);
-    if (on_screen && !eval::fill_shows(n[P::FillOpacity][0]) &&
-        !eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0]))
-      continue;
+    const double half = half_stroke(n);
+    if (on_screen && !half && !eval::fill_shows(n[P::FillOpacity][0])) continue;
     seen.painted[i] = 1;
     if (!n.visible || !eval::opacity_shows(n.opacity)) continue;
     seen.drawn[i] = 1;
+    if (seen.reached[i]) continue;
     // A box of NaNs or without end is not one to call outside.
-    if (!on_screen || in_frame(n, frame) || std::isnan(n.bounds.max[0])) seen.reached[i] = 1;
+    if (!on_screen || std::isnan(n.bounds.max[0]) || touches(ink.box(s, i).grown(half), frame)) seen.reached[i] = 1;
   }
 }
 
@@ -93,7 +120,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
 
   struct Text {
     Outline letters;
-    Box box;
+    Box box, drawn;      // of the letters, and with their strokes
     std::size_t at = 0;  // its place in paint order (its last letter's)
   };
   struct Shape {
@@ -101,40 +128,52 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
     std::size_t at;
     bool line, fill;
     double width;  // the stroke's
-    Box box;  // from the node's bounds; the outline is made when a text is near
+    Box box;       // the outline is made when something is near
+    std::optional<Outline> made = {};
   };
   std::map<std::uint32_t, Text> texts;
   std::vector<Shape> shapes;
   for (std::size_t at = 0; at < order.size(); ++at) {
     const std::uint32_t i = order[at];
     const eval::EvaluatedNode& n = s.nodes[i];
-    if (!flat(n) || n.bounds.empty()) continue;
+    if (!flat(n)) continue;
     const double fill = alpha_of(n, false), stroke = alpha_of(n, true);
     if (std::max(fill, stroke) < kReadable) continue;
     if (e.into_text[i] && n[P::MorphProgress][0] < 1) continue;  // on its way: letters of nothing yet
     if (e.text[i] >= 0) {
       Text& t = texts[std::uint32_t(e.text[i])];
-      for (Contour& c : ink.outline(n)) {
+      const double half = half_stroke(n);
+      for (Contour& c : ink.outline(s, i)) {
         t.box.add(c.box);
+        t.drawn.add(c.box.grown(half));
         t.letters.push_back(std::move(c));
       }
       t.at = at;
     } else if (!e.grid[i]) {
-      Box b;
-      b.add(n.bounds.min[0], n.bounds.min[1]);
-      b.add(n.bounds.max[0], n.bounds.max[1]);
-      shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
+      const Box b = ink.box(s, i);
+      if (!b.empty()) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
+
+  auto outline = [&](Shape& g) -> const Outline& {
+    if (!g.made) g.made = ink.outline(s, g.node);
+    return *g.made;
+  };
+  // Whether nobody sees what two things do in `region`: it is out of the frame, or an opaque fill
+  // painted after place `at` in the order hides it.
+  auto unseen = [&](const Box& region, std::size_t at, const Shape* of) {
+    return !region.meets(frame) || std::any_of(shapes.begin(), shapes.end(), [&](Shape& p) {
+      return p.fill && p.at > at && &p != of && p.box.holds(region, 1e-6) && hides(outline(p), outline_of(region));
+    });
+  };
 
   std::vector<Hit> hits;
   for (auto a = texts.begin(); a != texts.end(); ++a) {
     const Text& t = a->second;
     if (e.axes[a->first] < 0) {  // an axis's own numerals run off with it
-      const double past = std::max({frame.x0 - t.box.x0, t.box.x1 - frame.x1, frame.y0 - t.box.y0, t.box.y1 - frame.y1});
-      const bool partly = t.box.x1 > frame.x0 && t.box.x0 < frame.x1 && t.box.y1 > frame.y0 && t.box.y0 < frame.y1;
-      if (partly && past > -kMargin) hits.push_back({a->first, a->first, past, Hit::Edge});
+      const double past = std::max({frame.x0 - t.drawn.x0, t.drawn.x1 - frame.x1, frame.y0 - t.drawn.y0, t.drawn.y1 - frame.y1});
+      if (t.drawn.meets(frame) && past > -kMargin) hits.push_back({a->first, a->first, past, Hit::Edge});
     }
     for (auto b = std::next(a); b != texts.end(); ++b) {
       const Text& u = b->second;
@@ -149,39 +188,49 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
           if (!p.box.meets(q.box)) continue;
           const double w = (std::min(p.box.x1, q.box.x1) - std::max(p.box.x0, q.box.x0)) / std::min(p.box.width(), q.box.width());
           const double h = (std::min(p.box.y1, q.box.y1) - std::max(p.box.y0, q.box.y0)) / std::min(p.box.height(), q.box.height());
-          if (std::min(w, h) > std::max(kOverlap, deepest) && ink_meets(p, q)) deepest = std::min(w, h);
+          if (std::min(w, h) > std::max(kOverlap, deepest) && ink_meets(p, t.letters, q, u.letters) &&
+              !unseen(p.box.common(q.box), std::min(t.at, u.at), nullptr))
+            deepest = std::min(w, h);
         }
       // Told of the one painted later: it came onto a place already taken.
       if (deepest > 0)
         t.at > u.at ? hits.push_back({a->first, b->first, deepest, Hit::Overlap})
                     : hits.push_back({b->first, a->first, deepest, Hit::Overlap});
     }
-    for (const Shape& g : shapes) {
-      const Box& b = g.box;
+    for (Shape& g : shapes) {
+      const double half = g.line ? g.width / 2 : 0;
+      const Box b = g.box.grown(half);
       if (b.x1 < t.box.x0 || b.x0 > t.box.x1 || b.y1 < t.box.y0 || b.y0 > t.box.y1) continue;
       if (e.axes[a->first] >= 0 && e.axes[a->first] == e.axes[g.node]) continue;  // an axis and its numerals
       const bool above = g.at > t.at;
-      const bool backed = !above && std::any_of(shapes.begin(), shapes.end(), [&](const Shape& p) {
-        return p.fill && p.at > g.at && p.at < t.at && p.box.holds(t.box);
-      });
-      if (backed || (!g.line && !(above && g.fill))) continue;
-      const Outline shape = ink.outline(s.nodes[g.node]);
-      if (above && struck_out(g.width, g.fill, b, shape, t.box)) continue;
+      if (!g.line && !(above && g.fill)) continue;
+      const Outline& shape = outline(g);
+      if (above && struck_out(g.width, g.fill, g.box, shape, t.box)) continue;
       if (g.line) {
         std::size_t struck = 0;
         for (const Contour& letter : t.letters)
-          struck += std::any_of(shape.begin(), shape.end(), [&](const Contour& c) { return strikes(c, letter); });
+          struck += std::any_of(shape.begin(), shape.end(), [&](const Contour& c) { return strikes(c, half, letter, t.letters); }) &&
+                    !unseen(letter.box.common(b), std::min(t.at, g.at), &g);
         if (struck) {
           hits.push_back({a->first, g.node, double(struck), Hit::Struck});
           continue;
         }
       }
-      if (above && g.fill) {
-        std::size_t hidden = 0;
-        for (const Contour& l : t.letters) hidden += inside(shape, {(l.box.x0 + l.box.x1) / 2, (l.box.y0 + l.box.y1) / 2});
-        // All of it hidden is a cover drawn on purpose, or a matter for the eye.
-        if (hidden && hidden < t.letters.size()) hits.push_back({a->first, g.node, double(hidden), Hit::Covered});
+      // All of it hidden is a cover drawn on purpose, or a matter for the eye.
+      if (!above || !g.fill || hides(shape, t.letters)) continue;
+      std::size_t hidden = 0;
+      bool all = true;
+      for (const Contour& letter : t.letters) {
+        if (!letter.box.meets(g.box)) {
+          all = false;
+          continue;
+        }
+        const std::vector<Point> spots = ink_points(letter, t.letters);
+        const auto under = std::size_t(std::count_if(spots.begin(), spots.end(), [&](const Point& p) { return inside(shape, p); }));
+        all = all && under == spots.size();
+        hidden += under && double(under) >= kHidden * double(spots.size()) && !unseen(letter.box.common(g.box), g.at, &g);
       }
+      if (hidden && !all) hits.push_back({a->first, g.node, double(hidden), Hit::Covered});
     }
   }
   return hits;
@@ -189,10 +238,11 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
 
 // ---------------------------------------------------------------- the sweep
 
-struct Lasting {
-  std::int64_t first = -1, last = 0;  // frames
-  std::size_t samples = 0;
-  double measured = -1e9;
+// One thread's share of the sweep, so what is kept grows with the pairs that meet and not with time.
+struct Worker {
+  Ink ink;
+  Seen seen;
+  Contacts lasting;
 };
 
 std::string seconds(double v) {
@@ -209,7 +259,6 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   const Elements e(*c);
   const eval::FrameGrid& grid = evaluator.grid();
   const std::int64_t frames = evaluator.duration();
-  const double fps = double(grid.num()) / double(grid.den());
   Box frame;
   frame.add(-c->frame_size()->x() / 2, -c->frame_size()->y() / 2);
   frame.add(c->frame_size()->x() / 2, c->frame_size()->y() / 2);
@@ -228,59 +277,47 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   };
 
   // -- contacts, at instants a tenth of a second apart ---------------------------------------
-  const std::int64_t step = sample_step(grid);
-  const std::size_t samples = std::size_t((frames + step - 1) / step);
-  std::vector<std::vector<Hit>> hits(samples);
-  const std::vector<char> none(e.nodes.size());
-  Seen seen{none, none, none};
+  const Instants instants(grid, frames);
+  std::list<Worker> workers;
   std::mutex mutex;
-  in_parallel(samples, [&] { return Ink(evaluator); }, [&](std::size_t k, Ink& ink) {
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(std::int64_t(k) * step));
-    hits[k] = contacts(e, s, frame, ink);
+  auto worker = [&] {
     const std::lock_guard lock(mutex);
-    look(s, frame, seen);
+    return &workers.emplace_back(Ink(evaluator, *c), Seen(e.nodes.size()), Contacts());
+  };
+  in_parallel(instants.count(), worker, [&](std::size_t k, Worker* w) {
+    const std::int64_t first = instants.frame(k), last = std::min(frames, instants.frame(k + 1)) - 1;
+    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(first));
+    for (const Hit& h : contacts(e, s, frame, w->ink))
+      w->lasting[{code_of(h.kind), std::min(h.text, h.other), std::max(h.text, h.other)}].add({first, last, 1, h});
+    look(s, frame, w->ink, w->seen);
   });
-
-  std::map<std::tuple<Hit::Kind, std::uint32_t, std::uint32_t>, Lasting> lasting;
-  for (std::size_t k = 0; k < samples; ++k)
-    for (const Hit& h : hits[k]) {
-      Lasting& l = lasting[{h.kind, h.text, h.other}];
-      if (l.first < 0) l.first = std::int64_t(k) * step;
-      l.last = std::min(frames, std::int64_t(k + 1) * step) - 1;
-      ++l.samples;
-      l.measured = std::max(l.measured, h.measured);
-    }
-  std::erase_if(lasting, [&](const auto& l) { return double(l.second.samples) * double(step) / fps < kLasts - 1e-9; });
-
-  // One finding for a text and a source line it meets, the longest contact with anything made there.
-  std::map<std::tuple<Hit::Kind, std::uint32_t, std::string>, std::pair<std::uint32_t, Lasting>> found;
-  for (const auto& [key, l] : lasting) {
-    const auto [kind, text, other] = key;
-    const std::string line = kind == Hit::Overlap ? "#" + std::to_string(other) : e.where(other);
-    const auto [it, fresh] = found.try_emplace({kind, text, line}, other, l);
-    if (!fresh && l.samples > it->second.second.samples) it->second = {other, l};
+  Contacts lasting;
+  Seen seen(e.nodes.size());
+  for (const Worker& w : workers) {
+    for (const auto& [key, l] : w.lasting) lasting[key].add(l);
+    seen.add(w.seen);
   }
-  for (const auto& [key, worst] : found) {
-    const auto kind = std::get<0>(key);
-    const std::uint32_t text = std::get<1>(key);
-    const auto& [other, l] = worst;
-    const double held = double(l.samples) * double(step) / fps;
+
+  for (const auto& [key, l] : lasting) {
+    if (l.samples < instants.in(kLasts)) continue;
+    const auto& [text, other, measured, kind] = l.hit;
+    const double held = double(l.samples) * instants.seconds;
     const std::string when = " for " + seconds(held) + " (frames " + std::to_string(l.first) + " to " + std::to_string(l.last) + ")";
     const std::string what = e.name(other) + (e.where(other).empty() ? "" : " (" + e.where(other) + ")");
     char b[96];
     if (kind == Hit::Edge) {
-      std::snprintf(b, sizeof b, l.measured > 0 ? " runs %.2f units past the frame's edge" : " comes within %.2f units of the frame's edge",
-                    std::abs(l.measured));
-      ir::Diagnostic& d = report("TEXT_PAST_FRAME", text, e.name(text) + b + when, l.first, l.last);
-      d.measured = l.measured;
+      std::snprintf(b, sizeof b, measured > 0 ? " runs %.2f units past the frame's edge" : " comes within %.2f units of the frame's edge",
+                    std::abs(measured));
+      ir::Diagnostic& d = report(code_of(kind), text, e.name(text) + b + when, l.first, l.last);
+      d.measured = measured;
       d.threshold = -kMargin;
     } else if (kind == Hit::Overlap) {
-      ir::Diagnostic& d = report("TEXT_OVERLAP", text, e.name(text) + " is printed over " + what + when, l.first, l.last);
-      d.measured = l.measured;
+      ir::Diagnostic& d = report(code_of(kind), text, e.name(text) + " is printed over " + what + when, l.first, l.last);
+      d.measured = measured;
       d.threshold = kOverlap;
     } else {
-      report("TEXT_STRUCK", text,
-             what + (kind == Hit::Struck ? " runs through " : " is painted over ") + std::to_string(int(l.measured)) +
+      report(code_of(kind), text,
+             what + (kind == Hit::Struck ? " runs through " : " is painted over ") + std::to_string(int(measured)) +
                  " letter outline(s) of " + e.name(text) + when,
              l.first, l.last);
     }
@@ -311,22 +348,21 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       l.painted |= seen.painted[i] != 0;
       l.drawn |= seen.drawn[i] != 0;
       l.reached |= seen.reached[i] != 0;
-      l.helper |= e.helper[i] != 0;
+      l.helper |= e.helper[i] || e.helper[owner];  // a number is read by its group
     }
     std::erase_if(lines, [](const auto& l) { return !l.second.painted || l.second.reached || (l.second.helper && !l.second.drawn); });
     return lines;
   };
   auto unseen = by_line();
   if (unseen.empty()) return;
-  if (step > 1) {  // the instants between: something may show for less than a tenth of a second
-    in_parallel(std::size_t(frames), [] { return 0; }, [&](std::size_t f, int) {
-      if (std::int64_t(f) % step == 0) return;
-      const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(std::int64_t(f)));
-      const std::lock_guard lock(mutex);
-      look(s, frame, seen);
-    });
-    unseen = by_line();
-  }
+  // The frames between: something may show for less than a tenth of a second. Paint that exists only
+  // there, on an element that never reaches the frame, is not looked for: no instant had it painted.
+  workers.clear();
+  in_parallel(std::size_t(frames), worker, [&](std::size_t f, Worker* w) {
+    if (!instants.look_at(std::int64_t(f))) look(evaluator.evaluate(grid.frame_start(std::int64_t(f))), frame, w->ink, w->seen);
+  });
+  for (const Worker& w : workers) seen.add(w.seen);
+  unseen = by_line();
   for (const auto& [key, l] : unseen) {
     const std::string many = l.count > 1 && std::get<2>(key) < 0 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
     report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", l.first,

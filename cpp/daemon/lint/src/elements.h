@@ -29,6 +29,7 @@ struct Elements {
   std::vector<char> grid;          // a line of a plane's grid
   std::vector<char> into_text;     // a morph that ends as part of a text
   std::vector<char> helper;        // may be there only to be read, morphed or avoided: hidden, it is not missed (off the frame, it is)
+                                   // (2 where that goes for what is in it as well)
 
   explicit Elements(const S::Composition& c) : nodes(*c.nodes()) {
     const std::uint32_t n = nodes.size();
@@ -55,13 +56,15 @@ struct Elements {
         if (const auto* lattice = path->source_as_LatticeLines()) grid[i] = lattice->part() == S::LatticePart::Grid;
       if (up >= 0 && !line && one_of(type_of(up), {"NumberPlane", "ComplexPlane", "PolarPlane"})) grid[i] = 1;
     }
-    auto help = [&](std::uint32_t i) {
-      if (i < n) helper[i] = 1;
+    auto help = [&](std::uint32_t i, char how = 2) {
+      if (i < n) helper[i] = std::max(helper[i], how);
     };
-    // A read of the camera's view group says nothing of what is in it.
+    // A box is made of all the subtree, a value or a place is the node's alone. A read of the
+    // camera's view group says nothing of what is in it.
     if (const auto* reads = c.reads())
       for (const S::Read* r : *reads)
-        if (r->node() != c.view_group()) help(r->node());
+        if (r->node() != c.view_group())
+          help(r->node(), r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox ? 2 : 1);
     for (std::uint32_t i = 0; i < n; ++i) {
       if (const auto* path = nodes[i]->kind_as_Path2D())
         if (const auto* m = path->source_as_Morph()) {
@@ -73,7 +76,7 @@ struct Elements {
         for (std::uint32_t o : *a->obstacles()) help(o);
     }
     for (std::uint32_t i = 0; i < n; ++i)  // parents come first
-      if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())]) helper[i] = 1;
+      if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())] == 2) helper[i] = 2;
   }
 
   std::string_view type_of(std::int32_t i) const {
