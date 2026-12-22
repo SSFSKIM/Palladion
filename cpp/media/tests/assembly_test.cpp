@@ -306,5 +306,19 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
         EXPECT_LT(join, 1.1 * elsewhere);
         for (size_t i = 12000; i < n; i += 24000) EXPECT_EQ(loudest(s, i - 200, i + 200), i);
     }
+    // An encoder that ends early, on a packet's end, is not joined as if it had not.
+    {
+        std::ofstream f(at("short"));
+        f << "#!/bin/sh\nlast=\nfor a in \"$@\"; do last=$a; done\n'" << pinnedTool("ffmpeg") << "' \"$@\" || exit 1\n"
+          << "f=${last#file:}\ncase $f in *.aac) '" << pinnedTool("ffmpeg")
+          << "' -v error -y -i \"$f\" -c copy -frames:a 900 -f adts \"$f.x\" && mv \"$f.x\" \"$f\";; esac\n";
+    }
+    fs::permissions(at("short"), fs::perms::owner_all);
+    Mix m;
+    m.samples.resize(65 * 48000);
+    std::string error;
+    EXPECT_FALSE(encodeSound(m, at("t.m4a"), &error, at("short")));
+    EXPECT_NE(error.find("900 packets of a piece of the sound in place of "), std::string::npos) << error;
+    EXPECT_FALSE(fs::exists(at("t.m4a")));
     EXPECT_EQ(filesLeft(), 0u);
 }

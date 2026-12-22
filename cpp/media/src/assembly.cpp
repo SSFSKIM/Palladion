@@ -350,7 +350,11 @@ bool encodePieces(const Mix& m, const std::string& output, std::string* error, c
                                m.channels, {"-c:a", "aac", "-b:a", "192k", "-f", "adts"}, file.path.string(), &errors[i],
                                ffmpeg))
                 continue;
-            if (!aac[i].read(file.path.string())) errors[i] = "ffmpeg wrote a sound this reader does not know";
+            // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
+            const int64_t packets = (std::min(b, n) - a + kPacket - 1) / kPacket + 1;
+            if (!aac[i].read(file.path.string()) || int64_t(aac[i].frames()) != packets)
+                errors[i] = "ffmpeg wrote " + std::to_string(aac[i].at.empty() ? 0 : aac[i].frames()) +
+                            " packets of a piece of the sound in place of " + std::to_string(packets);
         }
     };
     std::vector<std::thread> threads;
@@ -384,9 +388,6 @@ bool encodePieces(const Mix& m, const std::string& output, std::string* error, c
         for (int64_t k = begin; k < end; ++k) joined += a.frame(size_t(k - from(i)));
         begin = end;
     }
-    if (begin != (n + kPacket - 1) / kPacket + 1)
-        return fail(error, "encoding the sound gave " + std::to_string(begin) + " packets for " + std::to_string(n) +
-                               " samples");
     // The first packet's first half is before the track, and the last ends with it: what one encode's file states.
     const auto clock = [](const std::string& samples) { return "round((" + samples + ")/48000/TB)"; };
     const std::string at = clock("N*1024-1024"), rest = std::to_string(n + kPacket - (begin - 1) * kPacket);
