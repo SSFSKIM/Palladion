@@ -149,9 +149,12 @@ struct Motion {  // the surface at each pixel: px over the view's interval, and 
 };
 struct View {
   Image all, solid, glass;       // everything; without the transparent surfaces; those alone
+  Image samples;                 // everything, each 3D sample apart: only where asked for
   std::vector<Motion> front;     // the nearest solid surface
   std::vector<Motion> glassy;    // the nearest transparent one, kFar where there is none
   bool has_glass = false;
+  float at = 0, from = 0, to = 1;  // of the shutter: the view's instant, and the interval of its motion, which it stands for
+  float past(float t) const { return (t - at) / (to - from); }  // in intervals, from the view's instant
 };
 
 // ------------------------------------------------------------------ the scene
@@ -241,7 +244,7 @@ class Renderer {
   explicit Renderer(const World& w) : W(w) {}
 
   // The view at instant `i`, its motion that of the interval [a, b].
-  void draw(int i, int a, int b, View& out) const {
+  void draw(int i, int a, int b, View& out, bool samples = false) const {
     const auto& cam = W.camera(i);
     const Lens lens(cam, W.w, W.h);
     const M4 view = of(cam.view_from_world), world = inverse(view);
@@ -265,6 +268,7 @@ class Renderer {
         tris.push_back(t);
       }
     out.all.reset(W.w, W.h, 7), out.solid.reset(W.w, W.h, 7), out.glass.reset(W.w, W.h, 4);
+    if (samples) out.samples.reset(W.w, W.h, 28);
     out.front.assign(size_t(W.w) * W.h, {}), out.glassy.assign(size_t(W.w) * W.h, {});
     const auto& bg = W.f->view->background;
     const float ground[3] = {float(decode(bg[0])), float(decode(bg[1])), float(decode(bg[2]))};
@@ -332,6 +336,7 @@ class Renderer {
             if (near) out.glassy[at] = motion(tris[near->tri], x, y, near_z, lens, ends, to_ends);
           }
           mean(sample, out.all.at(x, y));
+          if (samples) std::copy_n(&sample[0][0], 28, out.samples.at(x, y));
         }
     });
   }
@@ -475,8 +480,15 @@ class Renderer {
   const World& W;
 };
 
-// ------------------------------------------------------------------ the two ways to blur a view along its motion
+// ------------------------------------------------------------------ two ways to blur a view along its motion
 float g_soft = .02f;  // two surfaces nearer to each other than this part of their distance count as one
+void sample(const Image& c, float x, float y, float* out, float w = 1) {  // bilinear; x, y with pixel centres at .5
+  x = std::clamp(x - .5f, 0.f, float(c.w - 1)), y = std::clamp(y - .5f, 0.f, float(c.h - 1));
+  const int x0 = int(x), y0 = int(y), x1 = std::min(x0 + 1, c.w - 1), y1 = std::min(y0 + 1, c.h - 1);
+  const float fx = x - x0, fy = y - y0;
+  const float *a = c.at(x0, y0), *b = c.at(x1, y0), *d = c.at(x0, y1), *e = c.at(x1, y1);
+  for (int k = 0; k < c.n; ++k) out[k] += w * ((a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (d[k] * (1 - fx) + e[k] * fx) * fy);
+}
 struct Blur {
   const Image& c;
   const std::vector<Motion>& m;
@@ -508,13 +520,6 @@ struct Blur {
   }
   const Motion& motion(float x, float y) const {
     return m[size_t(std::clamp(int(std::floor(y)), 0, c.h - 1)) * c.w + size_t(std::clamp(int(std::floor(x)), 0, c.w - 1))];
-  }
-  void colour(float x, float y, float w, float* out) const {  // bilinear; x, y with pixel centres at .5
-    x = std::clamp(x - .5f, 0.f, float(c.w - 1)), y = std::clamp(y - .5f, 0.f, float(c.h - 1));
-    const int x0 = int(x), y0 = int(y), x1 = std::min(x0 + 1, c.w - 1), y1 = std::min(y0 + 1, c.h - 1);
-    const float fx = x - x0, fy = y - y0;
-    const float *a = c.at(x0, y0), *b = c.at(x1, y0), *d = c.at(x0, y1), *e = c.at(x1, y1);
-    for (int k = 0; k < c.n; ++k) out[k] += w * ((a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (d[k] * (1 - fx) + e[k] * fx) * fy);
   }
   // How far `far` lies behind `near`, 0 to 1 over g_soft of the distance.
   static float behind(float far, float near) {
@@ -557,29 +562,136 @@ struct Blur {
           float w = front * cone(T, vs) * wb + rear * cone(T, vc) * wa + cylinder(T, std::min(vs, vc)) * std::max(wa, wb) * 2;
           if (w <= 0) continue;
           total += w;
-          colour(std::floor(sx) + .5f, std::floor(sy) + .5f, w, sum.data());
+          sample(c, std::floor(sx) + .5f, std::floor(sy) + .5f, sum.data(), w);
         }
         for (int k = 0; k < c.n; ++k) o[k] += sum[size_t(k)] / total;
       }
     });
   }
+};
 
-  // The surface that is at (x, y) when the interval has gone `f` (-1/2 to 1/2) past the view's instant: the nearest
-  // one found by following the motion back from a few first guesses. False: the view hides it.
-  bool look(float x, float y, float f, float nx, float ny, float& fx, float& fy, float& near) const {
-    const Motion& own = motion(x, y);
-    const float guess[3][2] = {{own.vx, own.vy}, {nx, ny}, {0, 0}};
+// The lookup. A pixel's light at a sub-instant of the shutter is that of the surface which is there then: the pixel `q`
+// of a view with q + f * v(q) = x, the nearest such surface first. The motions worth trying are listed per tile.
+constexpr int kTile = 16;
+struct Knobs {
+  float apart = 2.5f;     // px of the longest motion between two sub-instants
+  int most = 4;           // motions a tile lists
+  float tolerance = 1;    // px: motions nearer than this to one another are one
+  float jitter = 0;       // of a sub-instant, from pixel to pixel: 0 to 1 of the distance between two
+  int least = 4;          // sub-instants, where a motion is as many px long
+  int ends = 1;           // views at the shutter's ends and evenly between, or 0: in the middle of equal parts
+} g_knobs;
+std::vector<int> g_arms{1, 2, 4, 8, 16, 32};
+struct List {
+  int n = 0;
+  float v[8][2]{};
+  float longest = 0;
+};
+struct Reads {
+  uint32_t motion = 0, colour = 0;
+};
+struct Field {
+  const Image* c = nullptr;
+  std::vector<Motion> m;
+  int tw = 0, th = 0;
+  std::vector<List> near, far;  // the motions that reach a tile within the view's own interval, and within the shutter
+  std::vector<uint8_t> reached;  // by a surface of this layer, within the shutter
+
+  // `m`: the layer's surfaces, and `behind` where it has none.
+  Field(const View& view, const Image& c, const std::vector<Motion>& layer, const std::vector<Motion>* behind) : c(&c), m(layer), tw((c.w + kTile - 1) / kTile), th((c.h + kTile - 1) / kTile) {
+    const size_t tiles = size_t(tw) * th;
+    std::vector<std::vector<std::array<float, 2>>> own(tiles), glass(tiles);
+    parallel(int(tiles), [&](int t) {
+      const int x0 = t % tw * kTile, y0 = t / tw * kTile;
+      std::vector<std::array<float, 2>> all, here;
+      for (int y = y0; y < std::min(y0 + kTile, c.h); ++y)
+        for (int x = x0; x < std::min(x0 + kTile, c.w); ++x) {
+          Motion& q = m[size_t(y) * c.w + x];
+          if (q.near != kFar) here.push_back({q.vx, q.vy});
+          else if (behind) q = (*behind)[size_t(y) * c.w + x];
+          all.push_back({q.vx, q.vy});
+        }
+      own[size_t(t)] = distinct(all), glass[size_t(t)] = distinct(here);
+    });
+    near.resize(tiles), far.resize(tiles), reached.assign(tiles, 0);
+    for (const bool whole : {false, true}) {
+      const float f0 = view.past(whole ? 0 : view.from), f1 = view.past(whole ? 1 : view.to);
+      std::vector<std::vector<std::array<float, 2>>> in(tiles);
+      for (int t = 0; t < int(tiles); ++t) {
+        for (const auto& v : own[size_t(t)]) sweep(t, v, f0, f1, [&](int u) { in[size_t(u)].push_back(v); });
+        if (whole) for (const auto& v : glass[size_t(t)]) sweep(t, v, f0, f1, [&](int u) { reached[size_t(u)] = 1; });
+      }
+      parallel(int(tiles), [&](int t) {
+        List& l = (whole ? far : near)[size_t(t)];
+        for (const auto& v : distinct(in[size_t(t)])) l.v[l.n][0] = v[0], l.v[l.n][1] = v[1], ++l.n;
+        for (const auto& v : in[size_t(t)]) l.longest = std::max(l.longest, std::hypot(v[0], v[1]));
+      });
+    }
+  }
+  size_t tile(int x, int y) const { return size_t(y / kTile) * tw + x / kTile; }
+
+  // The longest, then each time the one farthest from those taken.
+  static std::vector<std::array<float, 2>> distinct(const std::vector<std::array<float, 2>>& in) {
+    std::vector<std::array<float, 2>> out;
+    if (in.empty()) return out;
+    std::vector<float> d(in.size(), 1e30f);
+    size_t best = 0;
+    for (size_t i = 0; i < in.size(); ++i) if (std::hypot(in[i][0], in[i][1]) > std::hypot(in[best][0], in[best][1])) best = i;
+    while (int(out.size()) < g_knobs.most) {
+      out.push_back(in[best]);
+      size_t next = 0;
+      for (size_t i = 0; i < in.size(); ++i) {
+        d[i] = std::min(d[i], std::hypot(in[i][0] - in[best][0], in[i][1] - in[best][1]));
+        if (d[i] > d[next]) next = i;
+      }
+      if (d[next] <= g_knobs.tolerance) break;
+      best = next;
+    }
+    return out;
+  }
+  template <class Take>
+  void sweep(int t, std::array<float, 2> v, float f0, float f1, Take&& take) const {  // the tiles that tile t meets, moving from f0 * v to f1 * v
+    const float x = float(t % tw), y = float(t / tw), dx = v[0] / kTile, dy = v[1] / kTile;
+    const int steps = 1 + int((f1 - f0) * std::max(std::fabs(dx), std::fabs(dy)));
+    int last = -1;
+    for (int i = 0; i <= steps; ++i) {
+      const float f = f0 + (f1 - f0) * i / steps, px = x + dx * f, py = y + dy * f;
+      for (int v0 = int(std::floor(py + .01f)); v0 <= int(std::floor(py + .99f)); ++v0)
+        for (int u0 = int(std::floor(px + .01f)); u0 <= int(std::floor(px + .99f)); ++u0) {
+          const int u = v0 * tw + u0;
+          if (u0 >= 0 && v0 >= 0 && u0 < tw && v0 < th && u != last) take(u), last = u;
+        }
+    }
+  }
+  const Motion& motion(float x, float y) const {
+    return m[size_t(std::clamp(int(std::floor(y)), 0, c->h - 1)) * c->w + size_t(std::clamp(int(std::floor(x)), 0, c->w - 1))];
+  }
+
+  struct Hit {
+    float x, y, near;
+  };
+  // What is at (x, y) when `f` intervals have gone since the view's instant. `v` holds
+  // the motions to start from, and is left with those found. False: the view hides it, or has it outside the picture.
+  bool look(float x, float y, float f, const List& listed, List& v, Hit& hit, Reads& reads) const {
     bool found = false;
-    near = kFar;
-    fx = x, fy = y;
-    for (const auto& g : guess) {
-      float qx = x - f * g[0], qy = y - f * g[1];
-      for (int i = 0; i < 3; ++i) {
+    float seen[8][2];
+    int n = 0;
+    for (int g = 0; g < v.n; ++g) {
+      float qx = x - f * v.v[g][0], qy = y - f * v.v[g][1];
+      for (int i = 0; i < 4; ++i) {
+        bool known = false;
+        for (int j = 0; j < n; ++j) known |= std::max(std::fabs(seen[j][0] - qx), std::fabs(seen[j][1] - qy)) < .75f;
+        if (known) break;
         const Motion& q = motion(qx, qy);
+        ++reads.motion;
         const float rx = x - f * q.vx, ry = y - f * q.vy;
-        const float e = std::max(std::fabs(rx - qx), std::fabs(ry - qy));
-        if (e < .75f) {
-          if (rx >= 0 && ry >= 0 && rx < c.w && ry < c.h && (!found || q.near > near)) found = true, near = q.near, fx = rx, fy = ry;
+        if (std::max(std::fabs(rx - qx), std::fabs(ry - qy)) < .75f) {
+          seen[n][0] = rx, seen[n][1] = ry, ++n;
+          int nearest = g;  // of those listed, to the motion found: another one's surface is no start for this one
+          const auto off = [&](int j) { return std::hypot(q.vx - listed.v[j][0], q.vy - listed.v[j][1]); };
+          for (int j = 0; j < listed.n; ++j) if (off(j) < off(nearest)) nearest = j;
+          v.v[nearest][0] = q.vx, v.v[nearest][1] = q.vy;
+          if (rx >= 0 && ry >= 0 && rx < c->w && ry < c->h && (!found || q.near > hit.near)) found = true, hit = {rx, ry, q.near};
           break;
         }
         qx = rx, qy = ry;
@@ -589,38 +701,102 @@ struct Blur {
   }
 };
 
-// Each sub-instant's picture looked up in the view, in the middle of whose interval it falls, or in a neighbour where
-// that one hides it.
-void trace(const std::vector<View>& views, bool glass, bool all, int taps, int longest, Image& out, bool neighbours) {
-  std::vector<Blur> b;
-  for (const auto& v : views) b.emplace_back(glass ? v.glass : all ? v.all : v.solid, glass ? v.glassy : v.front, longest);
-  const int w = out.w, h = out.h, n = out.n;
-  parallel(h, [&](int y) {
-    for (int x = 0; x < w; ++x)
-      for (size_t k = 0; k < b.size(); ++k) {
-        const auto [nx, ny] = b[k].most[size_t(y / b[k].tile) * b[k].tw + x / b[k].tile];
-        float* o = out.at(x, y);
-        if (nx * nx + ny * ny < .25f) { for (int q = 0; q < n; ++q) o[q] += b[k].c.at(x, y)[q]; continue; }
-        const float jitter = Blur::noise(x, y, int(k));
-        for (int i = 0; i < taps; ++i) {
-          const float f = (i + jitter) / taps - .5f, X = x + .5f, Y = y + .5f;
-          float fx, fy, near;
-          size_t from = k;
-          if (!b[k].look(X, Y, f, nx, ny, fx, fy, near)) {
-            bool seen = false;
-            if (neighbours)
-              for (int d : {f < 0 ? -1 : 1, f < 0 ? 1 : -1}) {
-                const size_t j = k + size_t(d);
-                if (j >= b.size()) continue;
-                const auto [jx, jy] = b[j].most[size_t(y / b[j].tile) * b[j].tw + x / b[j].tile];
-                if (b[j].look(X, Y, f - d, jx, jy, fx, fy, near)) { from = j, seen = true; break; }
-              }
-            if (!seen) fx = X - f * nx, fy = Y - f * ny;  // beside what hides it
+struct Cost {  // of a tile, both kinds of read, per pixel
+  std::vector<float> motion, colour;
+};
+// Gives `sink(x, y, view, t, share, light)` each pixel's light at each of its sub-instants, in time's order. `overlay`: how
+// far, in px over the shutter, an overlay moves in a tile, which then needs its sub-instants as well.
+template <class Sink>
+void trace(const std::vector<View>& views, Cost& cost, bool neighbours, const std::vector<float>& overlay, Sink&& sink) {
+  std::vector<Field> solid, glass;
+  bool any = false;
+  for (const auto& v : views) any |= v.has_glass;
+  for (const auto& v : views) {
+    solid.emplace_back(v, v.solid, v.front, nullptr);
+    if (any) glass.emplace_back(v, v.glass, v.glassy, &v.front);
+  }
+  const int w = views[0].solid.w, h = views[0].solid.h, tw = solid[0].tw, th = solid[0].th;
+  std::vector<std::vector<size_t>> by_time(views.size());  // the other views, the nearest in time first
+  for (size_t k = 0; k < views.size(); ++k) {
+    for (size_t j = 0; j < views.size(); ++j) if (j != k) by_time[k].push_back(j);
+    std::ranges::sort(by_time[k], [&](size_t i, size_t j) { return std::fabs(views[i].at - views[k].at) < std::fabs(views[j].at - views[k].at); });
+  }
+  std::vector<Reads> spent(size_t(tw) * th);
+  parallel(th, [&](int row) {
+    for (int y = row * kTile; y < std::min((row + 1) * kTile, h); ++y)
+      for (int x = 0; x < w; ++x) {
+        const size_t t = solid[0].tile(x, y);
+        Reads& reads = spent[t];
+        const float X = x + .5f, Y = y + .5f;
+        // The layer's place at t of the shutter, in view k: where it is seen, else beside what hides it.
+        const auto place = [&](const std::vector<Field>& a, size_t k, float t01, List& own, const Motion& here, size_t& from) {
+          const float f = views[k].past(t01);
+          Field::Hit hit{X, Y, kFar};
+          from = k;
+          if (own.n == 1 && a[k].near[t].n == 1) {  // everything near moves alike
+            hit.x = X - f * here.vx, hit.y = Y - f * here.vy, hit.near = here.near;
+            if (hit.x >= 0 && hit.y >= 0 && hit.x < w && hit.y < h) return hit;
+          } else if (a[k].look(X, Y, f, a[k].near[t], own, hit, reads)) return hit;
+          if (neighbours)
+            for (size_t j : by_time[k]) {
+              List l = a[j].far[t];
+              if (a[j].look(X, Y, views[j].past(t01), a[j].far[t], l, hit, reads)) { from = j; return hit; }
+            }
+          return Field::Hit{X - f * here.vx, Y - f * here.vy, here.near};
+        };
+        for (size_t k = 0; k < views.size(); ++k) {
+          const bool see = any && [&] { for (const auto& g : glass) if (g.reached[t]) return true; return false; }();
+          const float share = views[k].to - views[k].from;
+          const float longest = std::max({solid[k].near[t].longest, see ? glass[k].near[t].longest : 0, overlay.empty() ? 0 : overlay[t] * share});
+          if (longest < 1) {
+            sink(x, y, k, (views[k].from + views[k].to) / 2, share, views[k].all.at(x, y));
+            reads.colour += 1 + see;
+            continue;
           }
-          b[from].colour(fx, fy, 1.f / taps, o);
+          const int n = std::max(int(std::ceil(longest / g_knobs.apart)), std::min(int(std::ceil(longest)), g_knobs.least));
+          const float jitter = .5f + g_knobs.jitter * (Blur::noise(x, y, int(k)) - .5f);
+          List ls = solid[k].near[t], lg = see ? glass[k].near[t] : List{};
+          const Motion &hs = solid[k].motion(X, Y), &hg = see ? glass[k].motion(X, Y) : hs;
+          reads.motion += 1 + see;
+          for (int i = 0; i < n; ++i) {
+            const float f = views[k].from + share * (i + jitter) / n;
+            size_t from;
+            const auto at = place(solid, k, f, ls, hs, from);
+            float c[7]{}, g[4]{};
+            sample(*solid[from].c, at.x, at.y, c), ++reads.colour;
+            if (see) {
+              const auto on = place(glass, k, f, lg, hg, from);
+              if (on.near >= at.near) sample(*glass[from].c, on.x, on.y, g), ++reads.colour;
+            }
+            for (int q = 0; q < 7; ++q) c[q] = c[q] * (1 - g[3]) + (q > 3 ? g[q - 4] : q == 3 ? g[3] : 0);
+            sink(x, y, k, f, share / n, c);
+          }
         }
       }
   });
+  cost = {};
+  for (int t = 0; t < tw * th; ++t) {
+    const int px = (std::min((t % tw + 1) * kTile, w) - t % tw * kTile) * (std::min((t / tw + 1) * kTile, h) - t / tw * kTile);
+    cost.motion.push_back(float(spent[size_t(t)].motion) / px), cost.colour.push_back(float(spent[size_t(t)].colour) / px);
+  }
+}
+Image trace(const std::vector<View>& views, Cost& cost, bool neighbours) {
+  Image out;
+  out.reset(views[0].solid.w, views[0].solid.h, 7);
+  trace(views, cost, neighbours, {}, [&](int x, int y, size_t, float, float share, const float* c) {
+    float* o = out.at(x, y);
+    for (int q = 0; q < 7; ++q) o[q] += c[q] * share;
+  });
+  return out;
+}
+void report(const std::string& name, const Cost& c, const std::string& row) {
+  std::vector<float> all;
+  double motion = 0, colour = 0;
+  for (size_t i = 0; i < c.motion.size(); ++i) all.push_back(c.motion[i] + c.colour[i]), motion += c.motion[i], colour += c.colour[i];
+  std::ranges::sort(all);
+  const auto at = [&](double q) { return all[size_t(q * double(all.size() - 1))]; };
+  std::cout << row << ",\"cost\":\"" << name << "\",\"motion\":" << motion / double(all.size()) << ",\"colour\":" << colour / double(all.size()) << ",\"tiles\":["
+            << at(.1) << ',' << at(.25) << ',' << at(.5) << ',' << at(.75) << ',' << at(.9) << ',' << at(.99) << ',' << at(1) << "]}" << std::endl;
 }
 
 // ------------------------------------------------------------------ from scene light to codes
@@ -641,6 +817,71 @@ Codes finish(const Image& sum, float n) {
   });
   return out;
 }
+// ------------------------------------------------------------------ a label that travels with an object
+struct State {  // of the overlay at a pixel: encoded premultiplied colour, alpha, and alpha at each 3D sample
+  float o[3]{}, a = 0, b[4]{};
+  bool operator==(const State&) const = default;
+};
+struct Label {  // flat boxes about a point: the upper part ends at that point, the lower one goes on past it
+  std::vector<std::array<float, 2>> at;  // per instant, px
+  struct Box { float x0, y0, x1, y1, tone; };
+  static constexpr Box kBoxes[] = {{-70, -24, 0, 0, .95f}, {-70, 0, 40, 24, .95f}, {-62, -16, -12, -10, .1f}, {-62, -4, -20, 2, .1f}, {-62, 9, 30, 15, .1f}};
+  State state(int x, int y, float t) const {
+    const float i = std::clamp(t, 0.f, 1.f) * float(at.size() - 1), u = i - std::floor(i);
+    const auto &p = at[size_t(i)], &q = at[std::min(size_t(i) + 1, at.size() - 1)];
+    const float X = x - (p[0] + (q[0] - p[0]) * u), Y = y - (p[1] + (q[1] - p[1]) * u);
+    State s;
+    const auto span = [](float lo, float hi, float at) { return std::max(0.f, std::min(hi, at + 1) - std::max(lo, at)); };
+    for (const Box& b : kBoxes) {
+      const float c = span(b.x0, b.x1, X) * span(b.y0, b.y1, Y);
+      if (b.tone > .5f) {
+        s.a += c;
+        for (float& o : s.o) o += b.tone * c;
+        for (int k = 0; k < 4; ++k) if (const double u0 = X + kAt[k][0], v0 = Y + kAt[k][1]; u0 >= b.x0 && u0 < b.x1 && v0 >= b.y0 && v0 < b.y1) s.b[k] = 1;
+      } else {
+        for (float& o : s.o) o += (b.tone - .95f) * c;
+      }
+    }
+    return s;
+  }
+};
+// The engine's resolve: light adds up while the overlay's state holds, and is tone-mapped and composited when it changes.
+struct Composer {
+  int w, h;
+  struct Pixel { float light[7]{}, weight = 0, out[3]{}; State s; };
+  std::vector<Pixel> px;
+  Composer(int w, int h) : w(w), h(h), px(size_t(w) * h) {}
+  static void flush(Pixel& p) {
+    if (p.weight <= 0) return;
+    V3 b{p.light[0] / p.weight, p.light[1] / p.weight, p.light[2] / p.weight};
+    if (p.light[3] > 1e-6f) b = b + agx({p.light[4] / p.light[3], p.light[5] / p.light[3], p.light[6] / p.light[3]}) * (p.light[3] / p.weight);
+    const double in[3] = {b.x, b.y, b.z};
+    for (int k = 0; k < 3; ++k) p.out[k] += p.weight * float(p.s.a <= 0 ? in[k] : decode(p.s.o[k] + (1 - p.s.a) * encode(std::clamp(in[k], 0., 1.))));
+    p.weight = 0, std::fill_n(p.light, 7, 0.f);
+  }
+  // `samples`: the pixel's four, for the overlay's link to each of them; else `light`, their mean.
+  void add(int x, int y, const State& s, float weight, const float* light, const float* samples = nullptr) {
+    Pixel& p = px[size_t(y) * w + x];
+    if (!(s == p.s)) flush(p), p.s = s;
+    float own[7]{};
+    if (const float open = 4 - s.b[0] - s.b[1] - s.b[2] - s.b[3]; samples && s.a > 0 && open > 0 && open < 4) {
+      for (int k = 0; k < 4; ++k) for (int q = 0; q < 7; ++q) own[q] += samples[k * 7 + q] * (1 - s.b[k]) / open;
+      light = own;
+    }
+    for (int q = 0; q < 7; ++q) p.light[q] += light[q] * weight;
+    p.weight += weight;
+  }
+  Codes finish() {
+    Codes c{w, h, std::vector<float>(px.size() * 3)};
+    parallel(h, [&](int y) {
+      for (size_t i = size_t(y) * w; i < (size_t(y) + 1) * w; ++i) {
+        flush(px[i]);
+        for (size_t k = 0; k < 3; ++k) c.v[i * 3 + k] = float(255 * encode(std::clamp(double(px[i].out[k]), 0., 1.)));
+      }
+    });
+    return c;
+  }
+};
 void write(const Codes& c, const std::string& path) {
   std::vector<uint8_t> b(c.v.size());
   for (size_t i = 0; i < b.size(); ++i) b[i] = uint8_t(std::floor(c.v[i] + .5f));
@@ -685,18 +926,81 @@ void score(const std::string& name, const Codes& c, const Codes& truth, const st
             << ",\"fine\":" << std::sqrt(fine / (3. * double(std::max<size_t>(n, 1)))) << ",\"p99\":" << p99 << ",\"over8\":" << 100. * double(over8) / double(std::max<size_t>(n, 1))
             << ",\"over24\":" << 100. * double(over24) / double(std::max<size_t>(n, 1)) << "}" << std::endl;
 }
+// A label pinned to the right edge of draw `draw`: what the lookup and the plain steps make of it.
+void labels(const World& world, const Renderer& renderer, size_t draw, int span, const std::string& path, const std::string& row) {
+  const int w = world.w, h = world.h;
+  Label label;
+  float travel = 0;
+  for (int i = 0; i <= span; ++i) {
+    const auto& cam = world.camera(std::min(i, kSteps - 1));
+    const Lens lens(cam, w, h);
+    const M4 m = of(cam.view_from_world) * world.model(draw, std::min(i, kSteps - 1));
+    float right = -1e9f;
+    for (const V3& p : world.of_draw[draw]->points) right = std::max(right, float(lens.px(m.point(p)).x));
+    label.at.push_back({right, float(lens.px(m.point({0, 0, 0})).y)});
+  }
+  for (const auto& p : label.at) travel = std::max(travel, std::hypot(p[0] - label.at[0][0], p[1] - label.at[0][1]));
+  const auto rows = [&](const auto& f) { parallel(h, [&](int y) { for (int x = 0; x < w; ++x) f(x, y); }); };
+  View v;
+  std::vector<uint8_t> under(size_t(w) * h);
+  const auto plain = [&](int n, bool samples) {
+    Composer c(w, h);
+    for (int j = 0; j < n; ++j) {
+      const float t = (j + .5f) / n;
+      renderer.draw((2 * j + 1) * span / (2 * n), 0, 0, v, samples);
+      rows([&](int x, int y) {
+        const State s = label.state(x, y, t);
+        if (n > 64 && s.a > 0) under[size_t(y) * w + x] = 1;
+        c.add(x, y, s, 1.f / n, v.all.at(x, y), samples ? v.samples.at(x, y) : nullptr);
+      });
+    }
+    return c.finish();
+  };
+  const Codes truth = plain(128, true);
+  write(truth, path + "label-truth.ppm");
+  const auto arm = [&](const std::string& name, const Codes& c) { score("label-" + name, c, truth, under, row), write(c, path + "label-" + name + ".ppm"); };
+  arm("truth-by-pixel", plain(128, false));
+  for (int n : {8, 32}) arm("steps" + std::to_string(n), plain(n, true));
+  const int K = 2;
+  std::vector<View> views(K);
+  for (int k = 0; k < K; ++k) {
+    auto& q = views[size_t(k)];
+    renderer.draw((2 * k + 1) * span / (2 * K), k * span / K, std::min((k + 1) * span / K, kSteps - 1), q);
+    q.at = (k + .5f) / K, q.from = float(k) / K, q.to = float(k + 1) / K;
+  }
+  std::vector<float> moves(size_t((w + kTile - 1) / kTile) * ((h + kTile - 1) / kTile), 0);
+  for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) if (under[size_t(y) * w + x]) moves[size_t(y / kTile) * ((w + kTile - 1) / kTile) + x / kTile] = travel;
+  Cost cost;
+  const auto traced = [&](const auto& when) {
+    Composer c(w, h);
+    trace(views, cost, true, moves, [&](int x, int y, size_t k, float t, float share, const float* light) { c.add(x, y, label.state(x, y, when(k, t)), share, light); });
+    return c.finish();
+  };
+  arm("trace2", traced([](size_t, float t) { return t; }));  // the label as it is at each sub-instant
+  arm("trace2-8-states", traced([](size_t, float t) { return (std::floor(t * 8) + .5f) / 8; }));  // as it is at 8 steps
+  arm("trace2-2-states", traced([&](size_t k, float) { return views[k].at; }));  // as it is in the views
+  // The usual order: each view blurred first, then 32 states of the label over the two blurred pictures.
+  std::vector<Image> blurred(K);
+  for (auto& b : blurred) b.reset(w, h, 7);
+  trace(views, cost, true, moves, [&](int x, int y, size_t k, float, float share, const float* light) { for (int q = 0; q < 7; ++q) blurred[k].at(x, y)[q] += light[q] * share * K; });
+  Composer c(w, h);
+  for (int j = 0; j < 32; ++j) rows([&](int x, int y) { c.add(x, y, label.state(x, y, (j + .5f) / 32), 1.f / 32, blurred[size_t(j * K / 32)].at(x, y)); });
+  arm("blurred2-32-states", c.finish());
+}
 void add(Image& sum, const Image& v) { for (size_t i = 0; i < sum.v.size(); ++i) sum.v[i] += v.v[i]; }
 }  // namespace
 
 int main(int argc, char** argv) try {
-  if (argc < 9) throw std::invalid_argument("usage: PACKAGE WIDTH HEIGHT THREADS TAPS SHUTTER(0.5|1) OUT_PREFIX FRAME...");
+  if (argc < 9) throw std::invalid_argument("usage: PACKAGE WIDTH HEIGHT THREADS APART,MOST,TOLERANCE,JITTER,LEAST,ENDS SHUTTER(0.5|1) OUT_PREFIX FRAME...");
   load_agx();
   World world;
   ir::Diagnostics diag;
   world.opened = scene::OpenedScene::open_file(argv[1], diag);
   if (!world.opened) throw std::runtime_error("cannot open the package");
   world.w = std::atoi(argv[2]), world.h = std::atoi(argv[3]), g_threads = std::atoi(argv[4]);
-  const int taps = std::atoi(argv[5]), span = std::atof(argv[6]) == 1 ? kSteps : kSteps / 2;
+  if (std::sscanf(argv[5], "%f,%d,%f,%f,%d,%d", &g_knobs.apart, &g_knobs.most, &g_knobs.tolerance, &g_knobs.jitter, &g_knobs.least, &g_knobs.ends) != 6 || g_knobs.most > 8) throw std::invalid_argument("APART,MOST,TOLERANCE,JITTER,LEAST,ENDS");
+  if (std::getenv("QUICK")) g_arms = {8};
+  const int span = std::atof(argv[6]) == 1 ? kSteps : kSteps / 2;
   const std::string prefix = argv[7];
   const Renderer renderer(world);
   for (int arg = 8; arg < argc; ++arg) {
@@ -705,6 +1009,10 @@ int main(int argc, char** argv) try {
     world.frame(frame);
     const std::string path = prefix + std::to_string(frame) + "-", row = "{\"frame\":" + std::to_string(frame);
     const auto end = [&](int i) { return std::min(i, kSteps - 1); };
+    if (const char* draw = std::getenv("LABEL")) {
+      labels(world, renderer, size_t(std::atoi(draw)), span, path, row);
+      continue;
+    }
     View v;
     const auto plain = [&](int n, bool centred) {
       Image sum;
@@ -722,55 +1030,34 @@ int main(int argc, char** argv) try {
     for (size_t p = 0; p < moving.size(); ++p)
       for (size_t k = 0; k < 3; ++k) moving[p] |= std::fabs(truth.v[p * 3 + k] - still.v[p * 3 + k]) > 1;
     const auto arm = [&](const std::string& name, const Codes& c) { score(name, c, truth, moving, row), write(c, path + name + ".ppm"); };
-    for (int n : {4, 8, 16, 32}) arm("steps" + std::to_string(n), plain(n, true));
-    for (int K : {1, 2, 4}) {
+    for (int n : g_arms) arm("steps" + std::to_string(n), plain(n, true));
+    for (int K : {1, 2, 3, 4}) {
       std::vector<View> views(static_cast<size_t>(K));
       float longest = 0;
-      bool glass = false;
       for (int k = 0; k < K; ++k) {
         auto& q = views[size_t(k)];
-        renderer.draw((2 * k + 1) * span / (2 * K), k * span / K, end((k + 1) * span / K), q);
-        glass |= q.has_glass;
+        const int parts = g_knobs.ends && K > 1 ? 2 * K - 2 : 2 * K, i = g_knobs.ends && K > 1 ? 2 * k : 2 * k + 1;  // in `parts` of the shutter
+        const int lo = std::max(i - 1, 0), hi = std::min(i + 1, parts);
+        renderer.draw(end(i * span / parts), lo * span / parts, end(hi * span / parts), q);
+        q.at = float(i) / parts, q.from = float(lo) / parts, q.to = float(hi) / parts;
         for (const auto* m : {&q.front, &q.glassy}) for (const auto& s : *m) longest = std::max(longest, std::sqrt(s.vx * s.vx + s.vy * s.vy));
       }
       const int reach = int(std::ceil(longest * .5f));
       std::cout << row << ",\"views\":" << K << ",\"longest_px\":" << longest << "}" << std::endl;
       const std::string tag = std::to_string(K);
-      const auto join = [&](Image& solid, const Image& layer) {  // the transparent layer over what lies behind it
-        for (size_t p = 0; p < size_t(world.w) * world.h; ++p) {
-          const float* g = &layer.v[p * 4];
-          float* s = &solid.v[p * 7];
-          for (int q = 0; q < 7; ++q) s[q] *= 1 - g[3] / float(K);
-          for (int q = 0; q < 3; ++q) s[4 + q] += g[q];
-          s[3] += g[3];
+      if (K == 2 && g_arms.size() > 2 && !g_knobs.ends) {  // the game filter, everything as one picture that moves as the nearest surface does
+        Image a;
+        a.reset(world.w, world.h, 7);
+        for (int k = 0; k < K; ++k) {
+          auto nearest = views[size_t(k)].front;
+          for (size_t p = 0; p < nearest.size(); ++p) if (views[size_t(k)].glassy[p].near != kFar) nearest[p] = views[size_t(k)].glassy[p];
+          Blur(views[size_t(k)].all, nearest, reach).gather(24, k, a);
         }
-      };
-      Image a;
-      const auto fresh = [&](int n) { a.reset(world.w, world.h, n); };
-      // Everything as one picture, moving as the solid surface does; with glass also as the glass does.
-      fresh(7);
-      for (int k = 0; k < K; ++k) Blur(views[size_t(k)].all, views[size_t(k)].front, reach).gather(taps, k, a);
-      arm("gather" + tag, finish(a, float(K)));
-      fresh(7), trace(views, false, true, taps, reach, a, true);
-      arm("trace" + tag, finish(a, float(K)));
-      if (!glass) continue;
-      std::vector<std::vector<Motion>> nearest(static_cast<size_t>(K));
-      for (int k = 0; k < K; ++k) {
-        nearest[size_t(k)] = views[size_t(k)].front;
-        for (size_t p = 0; p < nearest[size_t(k)].size(); ++p)
-          if (views[size_t(k)].glassy[p].near != kFar) nearest[size_t(k)][p] = views[size_t(k)].glassy[p];
+        arm("gather" + tag, finish(a, float(K)));
       }
-      fresh(7);
-      for (int k = 0; k < K; ++k) Blur(views[size_t(k)].all, nearest[size_t(k)], reach).gather(taps, k, a);
-      arm("gather" + tag + "-near", finish(a, float(K)));
-      Image layer;
-      fresh(7), layer.reset(world.w, world.h, 4);
-      for (int k = 0; k < K; ++k)
-        Blur(views[size_t(k)].solid, views[size_t(k)].front, reach).gather(taps, k, a), Blur(views[size_t(k)].glass, views[size_t(k)].glassy, reach).gather(taps, k, layer);
-      join(a, layer), arm("gather" + tag + "-two", finish(a, float(K)));
-      fresh(7), layer.reset(world.w, world.h, 4);
-      trace(views, false, false, taps, reach, a, true), trace(views, true, false, taps, reach, layer, true);
-      join(a, layer), arm("trace" + tag + "-two", finish(a, float(K)));
+      Cost cost;
+      arm("trace" + tag, finish(trace(views, cost, true), 1));
+      report("trace" + tag, cost, row);
     }
     std::cerr << "frame " << frame << ": " << std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() << " s\n";
   }
