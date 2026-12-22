@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "frame_admit.h"
 #include "arms.h"
 #include "../../gpu/src/core.h"
 #include "palladion/graph/check/keep_awake.h"
@@ -436,6 +437,40 @@ TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
   const std::string vacuous = ::testing::internal::GetCapturedStdout();
   EXPECT_NE(vacuous.find("vacuous: the device reports no timestamps"), std::string::npos) << vacuous;
   x.reset();
+}
+// Frames that waited for room fail a timed execution by name where the device runs without validation, and fail nothing
+// where it validates, since no time is judged there (harness.h, timed_waits): the oracle and a chain's executions, each
+// first run against a frame pool full of idle chunks of another kind.
+TEST_P(Trace, AWaitForRoomFailsATimedExecutionOnlyWithoutValidation) {
+  constexpr std::uint64_t kPool = 32 * 1024 * 1024;
+  const RunChain& ch = run_chains()[0];
+  for (const bool validates : {false, true})
+    for (const bool oracle : {false, true}) {
+      SCOPED_TRACE(std::string(oracle ? "the oracle" : "a chain") + (validates ? ", validated" : ", unvalidated"));
+      gpu::DeviceOptions o;
+      o.budgets.frame = kPool;
+      o.reclaimIdleMs = 600'000;
+      auto td = gpu::trace::TraceDevice::create(GetParam(), o);
+      if (validates) td->setValidationState({true, true, "the trace device, told so"});
+      gpu::Device& d = td->device();
+      std::string e;
+      const auto x = make_exec(d, false, [t = td.get()] { t->completeAll(); }, &e);
+      ASSERT_TRUE(x) << e;
+      const Exec ex = oracle ? runs_exec(*x, &e, 500, RunCosts::Reference) : runs_exec(*x, &e);
+      ASSERT_TRUE(ex.pipelines) << e;
+      gpu::Reservation full;
+      full.readback = kPool;
+      Admitted first = admitWaiting(d, d.frameBudget(), full, "the frame before");
+      ASSERT_TRUE(first.frame) << first.error;
+      first.frame->release();
+      first.frame.reset();
+      (void)takeRoomWaits(d);
+      const std::string error = oracle ? reference_run(ex, ch, 200, 150, "waited").error
+                                       : judge_chain(ex, ch, "waited", 200, 150, {}).error;
+      EXPECT_GE(takeRoomWaits(d).waits, 1u) << "nothing waited, so this tests nothing";
+      if (validates) EXPECT_EQ(error, "");
+      else EXPECT_NE(error.find(" for room, and a sample that waited is no measurement"), std::string::npos) << error;
+    }
 }
 // Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
 // a list) fail the arm; here the trace device refuses every stamp. Each chain's (b) take fails inside itself by the

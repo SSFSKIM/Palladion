@@ -48,7 +48,7 @@ The compared errors are the same files, lines and messages at base 8c9fcaa5c and
 
 ## No retakes (closes the open item)
 
-`take()` runs a sample once. A sample whose frames waited for room fails its arm by name. Before, it was voided and taken again, at most three times, and a check that failed in the voided attempt could be hidden behind a clean retake (logged on #2: https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7897240994).
+`take()` runs a sample once. A sample whose frames waited for room fails its arm by name, but only on a device that runs without validation (`harness.h`, `timed_waits`): under validation no time is judged and a wait changes no result, so the run passes and the room-waits line tells of the wait. Before, it was voided and taken again, at most three times, and a check that failed in the voided attempt could be hidden behind a clean retake (logged on #2: https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7897240994).
 
 The rule was to decide on data: how often a take voids, from the room-wait diagnostics.
 

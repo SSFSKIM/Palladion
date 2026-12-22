@@ -187,6 +187,12 @@ struct Outcome {
   std::size_t count(const std::string& pass_part) const;  // frame-unit passes whose label contains it
   bool uses(const std::string& implementation) const;
 };
+/// The rounds of `waits` that a take counts against its sample on `d` (take.h): all of them where the device runs without
+/// validation. Where it validates, no time is judged and a wait changes no result, so a wait fails nothing; the
+/// room-waits line still tells of it (graph_open.h).
+inline std::uint64_t timed_waits(const gpu::Device& d, std::uint64_t waits) {
+  return d.validationState().on() ? 0 : waits;
+}
 
 Outcome execute(const Exec& exec, const Run& run);
 

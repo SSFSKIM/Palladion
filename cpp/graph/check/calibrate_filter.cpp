@@ -164,7 +164,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           take<SubmissionArm>("calibrate-filter submission-pair", [&](std::uint64_t& waits) {
             std::string e;
             SubmissionArm a = awake->submission_arm(separate, e);
-            waits = a.waits;
+            waits = timed_waits(dev, a.waits);
             if (!e.empty()) return Measured<SubmissionArm>::failed(e);
             return Measured<SubmissionArm>::ok(a);
           });
@@ -228,7 +228,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         }
       };
       const Outcome o = execute(k->exec, r);
-      waits = o.room_waits;
+      waits = timed_waits(dev, o.room_waits);
       if (!o.error.empty()) x.error = o.error;
       else if (const std::string s = chunk_structure(o, c); !s.empty()) x.error = s;
       if (!x.error.empty()) return Measured<Execution>::failed(x.error);
@@ -385,6 +385,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           take<std::uint64_t>("calibrate-filter preflight filler wall", [&](std::uint64_t& waits) {
             std::string e;
             const std::uint64_t ns = awake->filler_wall_ns(e, &waits);
+            waits = timed_waits(dev, waits);
             if (!e.empty()) return Measured<std::uint64_t>::failed(e);
             if (!ns) return Measured<std::uint64_t>::failed("calibrate-filter preflight filler wall: no wall time");
             return Measured<std::uint64_t>::ok(ns);

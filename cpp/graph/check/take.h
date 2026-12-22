@@ -6,7 +6,7 @@
 // measurement's validity made inside it (timestamps answered and increasing, a positive interval, the bytes it wrote,
 // the hand-over its brackets gave), so nothing that is no measurement leaves it. It also says how many rounds its
 // frames waited for room (frame_admit.h): a measurement that spans a wait is no measurement of the work, and is a
-// named error too. The function's own error comes first.
+// named error too. (On a device that validates, where no time is judged, a caller says none: harness.h, timed_waits.) The function's own error comes first.
 // No sentinel (a -1, a 0) stands for a failure: a Taken holds a value exactly when it holds no error, and a caller
 // appends to a vector, commits a hand-over or prints a figure only from that value.
 #pragma once

@@ -330,7 +330,7 @@ Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t w
   Run r = run_of(ch, name, width, height, {{"band_bytes", 0}});
   r.time_each_dispatch = true;
   // The oracle's execution is one take (take.h): its brackets read through the shared validator inside it, and a
-  // failed one, or one whose frames waited for room, is the outcome's error by name.
+  // failed one, or one whose frames waited for room (harness.h, timed_waits), is the outcome's error by name.
   struct Timed {
     Outcome o;
     std::vector<DispatchTime> times;
@@ -348,7 +348,7 @@ Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t w
       x.times.insert(x.times.end(), t.dispatches.begin(), t.dispatches.end());
     };
     x.o = execute(reference, r);
-    waits = x.o.room_waits;
+    waits = timed_waits(*reference.device, x.o.room_waits);
     if (!x.o.error.empty()) error = x.o.error;
     if (!error.empty()) return Measured<Timed>::failed(error);
     return Measured<Timed>::ok(std::move(x));
@@ -502,7 +502,7 @@ RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, s
         x.runs.insert(x.runs.end(), rt.runs.begin(), rt.runs.end());
       };
       const Outcome o = execute(ex, r);
-      waits = o.room_waits;
+      waits = timed_waits(*ex.device, o.room_waits);
       if (!o.error.empty()) error = o.error;
       if (!error.empty()) return Measured<Execution>::failed(error);
       return Measured<Execution>::ok(std::move(x));
@@ -564,7 +564,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
                   x.insert(x.end(), dt.dispatches.begin(), dt.dispatches.end());
                 };
                 const Outcome o = execute(ex, r);
-                waits = o.room_waits;
+                waits = timed_waits(*ex.device, o.room_waits);
                 if (!o.error.empty()) error = r.name + ": " + o.error;
                 if (!error.empty()) return Measured<std::vector<DispatchTime>>::failed(error);
                 return Measured<std::vector<DispatchTime>>::ok(std::move(x));

@@ -127,7 +127,7 @@ struct Arm {
         }
       };
       const Outcome o = execute(hooked(k.exec, commit_times, &subs), r);
-      waits = o.room_waits;
+      waits = timed_waits(*k.exec.device, o.room_waits);
       if (!o.error.empty()) error = o.error;
       else if (const std::string st = chunk_structure(o, c); !st.empty() && error.empty()) error = st;
       else if (stamps.size() != 1 && error.empty())
@@ -173,7 +173,7 @@ struct Arm {
     h.exec = hooked(k.exec, commit_times, &subs);
     const Taken<ChunkTiming> taken = take<ChunkTiming>(head, [&](std::uint64_t& waits) {
       ChunkTiming t = time_chunks(h, c, "stampgaps." + chain);
-      waits = t.outcome.room_waits;
+      waits = timed_waits(*k.exec.device, t.outcome.room_waits);
       if (!t.error.empty()) return Measured<ChunkTiming>::failed(head + ": " + t.error);
       return Measured<ChunkTiming>::ok(std::move(t));
     });
