@@ -40,6 +40,8 @@ def build(name, how, out):
     (out / "rt").mkdir(mode=0o700, exist_ok=True)
     run = subprocess.run([sys.executable, ROOT / "examples" / source / "scene.py", "--build", "--no-cache", "--out", root],
                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+    # The daemon this build started, in a runtime directory of its own.
+    subprocess.run([video.BUILD / "bin/palladion", "daemon", "stop", "--wait", "30"], cwd=ROOT, env=env, capture_output=True, timeout=60)
     if run.returncode:
         raise ValueError(f"build exit {run.returncode}: {(run.stderr or run.stdout)[-300:]}")
     package = out / f"{name}.pldn"
