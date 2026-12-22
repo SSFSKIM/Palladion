@@ -4,6 +4,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "palladion/graph/today.h"
+
 namespace palladion::render::exprnodes {
 
 using namespace graph;
@@ -52,20 +54,6 @@ void register_kind(Registry& r) {
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("exprnodes: " + error);
 }
 
-void ensure_streams_form(Registry& r) {
-  Component c;
-  c.name = "streams";
-  c.kind = gpu::SlotKind::Bytes;
-  c.record_bytes = 4;
-  const Form f{kForm, {c}, ""};
-  if (const Form* have = r.form(kForm)) {
-    if (!(*have == f)) throw std::logic_error("exprnodes: the registry's expr.streams.v1 is another form");
-    return;
-  }
-  std::string error;
-  if (!r.add_form(f, &error)) throw std::logic_error("exprnodes: " + error);
-}
-
 ir::Hash outputs_hash(std::span<const std::uint32_t> outputs) { return hash_le(outputs); }
 ir::Hash leaves_hash(std::span<const float> leaves) { return hash_le(leaves); }
 
@@ -85,16 +73,8 @@ Values values_of(std::span<const Value> p) {
 
 Described describe(const scene::Kernel& k) {
   Described d;
-  const std::uint32_t steps = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
   d.leaves = std::span<const float>(k.params);
-  d.params = {Value::of(k.kernel),
-              Value::of(outputs_hash(k.outputs)),
-              Value::u32(k.u_samples),
-              Value::u32(k.v_samples),
-              Value::f32s(k.domain),
-              Value::u32(k.leaf_count),
-              Value::u32(steps),
-              Value::of(leaves_hash(d.leaves))};
+  d.params = graph::expr_surface_params(k);
   return d;
 }
 

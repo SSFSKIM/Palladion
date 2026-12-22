@@ -252,7 +252,7 @@ Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
   const std::array<float, 2> size{64, 64};
   std::vector<Input> views, overlays;
   for (std::uint32_t k = 0; k < steps; ++k) {
-    views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)})));
+    views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)}, {{}})));
     overlays.push_back(Input::of(
         b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
   }

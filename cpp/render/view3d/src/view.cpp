@@ -11,6 +11,7 @@
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
@@ -41,7 +42,9 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         return prepare_view(*source, s, resources);
       }()) {
   meshes_.reserve(view3d.meshes.size());
-  for (const auto& hash : view3d.meshes) meshes_.push_back(acquire_mesh(store, hash, resources));
+  const auto& draws = source->scene3->draws;
+  for (std::size_t i = 0; i < draws.size(); ++i)
+    meshes_.push_back(draws[i].kind == scene::Draw3::Kind::Mesh ? acquire_mesh(store, view3d.meshes[i], resources) : ResidentMesh{});
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -86,6 +89,8 @@ regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
     const auto& view = data->view3d;
     const std::size_t meshes = view.meshes.size();
     if (draw >= view.draw_count) return false;
+    // Where a formula puts its surface is known on the GPU alone.
+    if (draw < meshes && !data->mesh(draw).entry) return false;
     const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
     if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
     std::array<scene::Mat4, 16> clips;
@@ -172,6 +177,9 @@ enum Slot : U {
 enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools };
 constexpr std::array opaque_passes{Opaque, InitCounters, Resolve, ReportPools};
 
+// The surfaces' products follow an opaque or a build pass's own uses, each product once.
+constexpr U kSurfacePort = 0, kOpaqueUses = 5, kBuildUses = 11;
+
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
@@ -218,6 +226,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       {own(Counters, Read, cs), own(Indirect, Write, cs)}, {}, {}},
     {"tail", Compute, 0, Axis::Band, {}, {}, {}},
     {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
+  const auto& surfaces = nodes.front().inputs.at(kSurfacePort);
+  for (const auto pass : {Opaque, Build})
+    for (U e = 0; e < surfaces.size(); ++e)
+      if (surfaces[e].first_same == e)
+        f.passes[pass].uses.push_back({SlotRef::input(kSurfacePort, std::int32_t(e)), Read, gpu::kStageVertex});
   if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
@@ -293,7 +306,7 @@ U group_limit(const Sizes& s) { return U(s.counts.back().total); }
 
 Bytes triangles(const FrameData& f, std::span<const U> draws) {
   Bytes n = 0;
-  for (auto draw : draws) n += f.mesh(draw).index_count / 3;
+  for (auto draw : draws) n += f.index_count(draw) / 3;
   return n;
 }
 
@@ -344,6 +357,10 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, TileResolve choice) {
       p[1].hash != f.source->scene3->hash || p[2].u >= v.steps3d ||
       f.width != c.width || f.height != c.height) {
     s.error = "view does not match the prepared description, step or preset";
+    return s;
+  }
+  if (c.nodes.front()->inputs.at(kSurfacePort).size() != v.surfaces.size()) {
+    s.error = "the view's list of surfaces does not match the prepared description";
     return s;
   }
   const Bytes pixels = Bytes(c.width) * c.height;
@@ -630,15 +647,31 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
       counts->view_triangles += vertices / 3;
     }
   };
+  // Each surface's use: the plan declared one per distinct product, in the list's order.
+  const auto& list = c.nodes.front()->inputs.at(kSurfacePort);
+  std::vector<U> use(list.size());
+  for (U i = 0, next = build ? kBuildUses : kOpaqueUses; i < list.size(); ++i) {
+    U same = 0;
+    while (list[same].node != list[i].node) ++same;
+    use[i] = same == i ? next++ : use[same];
+  }
+  const U k = c.nodes.front()->params[2].u;
   for (U draw : build ? v.translucent : v.opaque) {
-    const auto& mesh = f.mesh(draw);
-    const auto pin = mesh.entry->pin(c);
-    if (!pin.ok()) return;
-    push.vertices = pin.address;
-    push.indices = pin.address + mesh.index_offset;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
-    emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);
+    if (const auto* s = v.surface(draw)) {
+      const auto streams = addr(use[std::size_t(s - v.surfaces.data())]);
+      const U step = std::min(k, s->layout.steps - 1);
+      push.vertices = streams + s->layout.draw_offset(step);
+      push.indices = streams + s->layout.index_offset(step);
+    } else {
+      const auto& mesh = f.mesh(draw);
+      const auto pin = mesh.entry->pin(c);
+      if (!pin.ok()) return;
+      push.vertices = pin.address;
+      push.indices = pin.address + mesh.index_offset;
+    }
+    emit(build ? BuildMesh : OpaqueMesh, f.index_count(draw));
   }
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
@@ -676,7 +709,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
       {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }},
   };
-  i.forms = {graph::kY10, graph::kIds, {}};
+  exprnodes::ensure_streams_form(r);
+  i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
   const auto tail32 = tail32_pipeline(device_tail_sort(cls));
   auto& x = i.exec;
   x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),

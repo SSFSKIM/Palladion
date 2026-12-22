@@ -1,12 +1,12 @@
 """C12's `loop-check`: `palladion master` drawn by the frame loop (PALLADION_FRAME_PATH=loop), on a package of shapes, one
-of meshes, and one of both.
+of meshes, one of both, and one with a surface given as a formula, which the `master` presets draw with other code.
 
 - the lossless video's frames are the bytes the loop's own program draws (pld-source-runs); a second request in a row,
   its chunks thrown away, gives them again from the same daemon;
 - a row of frames of one key is drawn once, over a cut between two chunks too where one stream holds both (hardware), also
   in a scene that reads the clock, where only the keys can tell;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
-- a scene the loop cannot draw, a job it does not have yet, and a renderer nobody knows: refused by name, no file left;
+- a job the loop does not have yet, and a renderer nobody knows: refused by name;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
 - beside it a daemon of the present renderer, from the same binaries and in the same directory: its own process, and
@@ -73,6 +73,12 @@ CLOCK = '''
 s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))
       .shift([X.where(X.time() >= 4.5, 1.0, -1.0), 0, 0]))
 s.timeline = P.Sequential(P.Wait(3.0), P.Wait(3.0))
+'''
+CURVED = '''
+def ripple(u, v):
+    return u, v, 0.4 * X.cos(3 * u - 2 * X.time()) + 0.3 * v * X.cos(v)
+
+s.add(P.ParametricSurface(ripple, u_range=(-3, 3), v_range=(-2, 2), resolution=(48, 32), color=P.BLUE, key="wave"))
 '''
 RUN = '''
 if __name__ == "__main__":
@@ -147,8 +153,9 @@ def main() -> int:
 
     try:
         packages = {"shapes": b.beats("shapes", [(1, 200), (2, 180), (3, 60)]), "meshes": scene("meshes", SOLID + RUN),
-                    "both": scene("both", SOLID + BOTH + RUN), "clock": scene("clock", SOLID + CLOCK + RUN)}
-        lengths = {"shapes": 440, "meshes": 150, "both": 150, "clock": 360}
+                    "both": scene("both", SOLID + BOTH + RUN), "clock": scene("clock", SOLID + CLOCK + RUN),
+                    "curved": scene("curved", SOLID + CURVED + RUN)}
+        lengths = {"shapes": 440, "meshes": 150, "both": 150, "clock": 360, "curved": 150}
         drawn: dict[str, np.ndarray] = {}
         encoder = None
         for name, package in packages.items():
@@ -195,12 +202,13 @@ def main() -> int:
         p = run("master", packages["shapes"], "--size", "320x180", "--sink", "readback", "--cache-write", "--out",
                 scratch / "cached.mkv", "--json")
         hold(p.returncode == 0 and "FRAME_CACHE_UNUSED" in p.stdout, "--cache-write says that nothing is stored")
-        curved = scratch / "curved.mkv"
-        out = scratch / "curved"
-        out_of([sys.executable, ROOT / "examples/expr_surface/scene.py", "--build", "--out", out], env=env)
-        p = run("master", out / "scene.pldn", "--size", a.size, "--sink", "readback", "--out", curved)
-        hold(p.returncode == 1 and "KernelGeometry" in p.stderr and '"ripple"' in p.stderr and not curved.exists(),
-             f"a surface the loop does not draw: refused, {p.stderr.strip().splitlines()[-1][:200]}")
+        for name in ("curved", "meshes"):  # one evaluator's vertices or the other's: a difference no eye finds
+            master = scratch / f"{name}-master.mkv"
+            result, _, _ = Bench(scratch, env, "master-1080p", a.size).master(packages[name], master, "--sink", "readback")
+            by = np.abs(pixels(master).astype(np.int16) - drawn[name])
+            rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
+            hold(rms < 0.1 and (name == "curved" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
+                 f"preview's, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
         p = run("render", packages["shapes"], "--size", a.size, "--out", scratch / "raw")
         hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr,
              "`palladion render` on this daemon: refused by name")

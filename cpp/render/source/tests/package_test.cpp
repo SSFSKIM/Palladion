@@ -7,8 +7,11 @@
 #include <gtest/gtest.h>
 
 #include "palladion/gpu/trace.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/source/meshes.h"
@@ -43,7 +46,6 @@ class PackageTest : public ::testing::Test {
     ASSERT_TRUE(resolved);
     preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
   }
-
 
   static constexpr auto cls = gpu::DeviceClass::VulkanCore;
   std::shared_ptr<const scene::OpenedScene> opened;
@@ -251,6 +253,106 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
   EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// Surfaces given as a formula: one node per distinct evaluation, however many draws and shutter steps read it, and the
+// scene's formulas lowered once. The trace device runs no shader, but the loop records every pass of the job.
+TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
+  using eval::test::constant;
+  eval::test::Package p;
+  const auto span = p.frames(10);
+  p.t().root = span;
+  p.camera();
+  const auto u = p.b.param(0), v = p.b.param(1), t = p.b.time();
+  const auto moving = p.surface(0, u, v, u * v);
+  p.surface(0, u, v, u * v);       // the same evaluation at another place
+  p.surface(0, u, v, u * v * t);  // changes inside the shutter
+  p.tween(moving, schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  auto scene = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  EXPECT_EQ(scene->formulas().size(), 2u);
+  EXPECT_TRUE(scene->meshes().empty());
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<PreloadedStore>(*device);
+  store->seal();
+  const auto shared = std::make_shared<SceneWorkers>(scene);
+  ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
+  for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
+  // Eight steps, one view a fold: the views still take turns with one view's storage, as without surfaces.
+  Parts parts;
+  parts.reads = regions::ViewReads::ActiveTiles;
+  parts.folds = [](graph::Registry& r) { regions::register_composite(r); };
+  const auto registry = make_registry(cls, parts);
+  auto input = graph::builtin_preset("preview", *registry).value();
+  input.settings->shutter_steps = 8;
+  auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
+  ASSERT_TRUE(resolved);
+  const auto preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  PackageSource source(shared, {2, 3}, registry, preset, store);
+  const auto frame = source.describe(0, 0);
+  ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
+  std::size_t evaluated = 0, views = 0;
+  for (const auto& node : frame->graph->nodes()) {
+    evaluated += node.kind->id == exprnodes::kKind;
+    if (node.kind->id != "engine.view3d") continue;
+    ++views;
+    ASSERT_EQ(node.inputs.at(0).size(), 3u);
+    EXPECT_EQ(node.inputs[0][0].node, node.inputs[0][1].node);
+    EXPECT_NE(node.inputs[0][0].node, node.inputs[0][2].node);
+  }
+  EXPECT_EQ(evaluated, 2u);
+  EXPECT_EQ(views, 8u);
+  ASSERT_TRUE(frame->context->producers.expressions);
+  EXPECT_EQ(frame->context->producers.expressions->nodes().size(), 2u);
+  EXPECT_EQ(frame->context->producers.view->view3d.surfaces.size(), 3u);
+
+  graph::InstanceContext ctx;
+  ctx.device = device.get();
+  ctx.graph = &*frame->graph;
+  ctx.canonical = frame->canonical.get();
+  ctx.plan = frame->plan.get();
+  ctx.registry = registry;
+  ctx.preset = preset.get();
+  ctx.frame = frame->context->context();
+  ctx.frame_at = [&](std::int32_t) { return ctx.frame; };
+  std::string why;
+  ctx.pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
+  ASSERT_TRUE(ctx.pipelines) << why;
+  graph::LocalResolver resolver(*device, device->derivedBudget());
+  resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+  ctx.resolver = &resolver;
+  const auto made = graph::instantiate(ctx);
+  ASSERT_TRUE(made.instance) << made.error;
+  std::uint32_t recycled = 0;
+  std::string declined;
+  for (const auto& unit : made.instance->units) recycled += unit.recycling.views, declined += "[" + unit.recycling.declined + "]";
+  EXPECT_EQ(recycled, 8u) << declined;
+}
+
+// A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
+// the other pipelines are shared.
+TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  p.camera();
+  p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0) * p.b.param(1));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const SceneWorkers curved(scene::OpenedScene::open(std::move(package->file), diag));
+  const auto plain = add_kernels(*registry, workers->formulas), own = add_kernels(*registry, curved.formulas);
+  EXPECT_THROW(make_preset("master-1080p", *registry, *device), std::runtime_error);
+  const auto one = make_preset("master-1080p", *plain, *device), other = make_preset("master-1080p", *own, *device);
+  EXPECT_EQ(one->key, other->key);
+  EXPECT_EQ(other->group(graph::kExprSurface), exprnodes::kKernelGroup);
+  EXPECT_EQ(plain->content_hash(), add_kernels(*registry, std::make_shared<const exprnodes::Package>())->content_hash());
+  const auto shared = warm_pipelines(*plain, *device), more = warm_pipelines(*own, *device, shared.get());
+  EXPECT_GT(more->created(), 0u);
+  EXPECT_EQ(more->size(), shared->size() - shared->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->created());
 }
 
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.

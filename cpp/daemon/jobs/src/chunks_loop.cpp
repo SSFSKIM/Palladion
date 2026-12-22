@@ -40,8 +40,9 @@ constexpr auto kSettles = 60s;
 
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
-  std::shared_ptr<const graph::RegistrySnapshot> registry;
-  std::shared_ptr<const graph::Pipelines> pipelines;  // from the first chunk on
+  std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
+  std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
+  std::shared_ptr<const graph::Pipelines> pipelines;        // the plain one's, from the first chunk on
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
   std::shared_ptr<media::LoopEncoder> encoder;
@@ -75,6 +76,7 @@ LoopGpu& loop_gpu() {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.registry = source::make_registry(device->deviceClass());
+  g.plain = source::add_kernels(*g.registry, std::make_shared<const render::exprnodes::Package>());
   g.device = std::move(device);
   return g;
 }
@@ -88,22 +90,6 @@ LoopGpu& loop_gpu() {
 
 // The end of a refusal of what the present renderer does draw.
 constexpr const char* kElsewhere = "; without PALLADION_FRAME_PATH=loop the present renderer draws it";
-
-// Until engine.view3d draws them (C12's P5): a surface given as a formula, by its node's name, before a frame is drawn.
-// view3d refuses one too, at the first frame that shows it, which can be minutes into a master.
-void refuse_expression_surfaces(const schema::ScenePackage& package) {
-  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
-  std::string names;
-  std::uint32_t found = 0;
-  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
-    const schema::Node& n = *nodes->Get(i);
-    const schema::Surface* s = n.kind_as_Surface();
-    if (!s || !s->source_as_ParametricSurface() || ++found > 5) continue;
-    names += (found > 1 ? ", " : "") + (n.key() ? "\"" + n.key()->str() + "\"" : "node " + std::to_string(i));
-  }
-  if (found > 5) names += " and " + std::to_string(found - 5) + " more";
-  if (found) throw JobError("the frame loop does not draw a surface given as a formula yet (KernelGeometry): " + names + kElsewhere);
-}
 
 // The request's engine. However the request ends, its jobs end and settle first: no callback of the device's may reach an
 // engine that is gone.
@@ -177,15 +163,7 @@ class PartFiles {
 class LoopChunks final : public ChunkPath {
  public:
   explicit LoopChunks(const ChunkAsk& a) : a_(a), g_(loop_gpu()), errors_(g_.device->errorCount()) {
-    const std::uint32_t w = a.settings ? a.settings->width() : 0, h = a.settings ? a.settings->height() : 0;
-    const std::string name = preset_name(a.settings);
-    try {
-      preset_ = source::make_preset(name, *g_.registry, *g_.device, [&](schema::PresetT& p) {
-        if (w && h) p.settings->output_width = w, p.settings->output_height = h;
-      });
-    } catch (const std::runtime_error& e) {
-      throw JobError("preset " + name + ": " + e.what());
-    }
+    preset_ = preset_on(*g_.plain);
     m_.format = video_format(a.package, *preset_->table.settings, a.job);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     const ir::Hash build = build_id(a.q);
@@ -218,6 +196,18 @@ class LoopChunks final : public ChunkPath {
   }
 
  private:
+  std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot& registry) const {
+    const std::uint32_t w = a_.settings ? a_.settings->width() : 0, h = a_.settings ? a_.settings->height() : 0;
+    const std::string name = preset_name(a_.settings);
+    try {
+      return source::make_preset(name, registry, *g_.device, [&](schema::PresetT& p) {
+        if (w && h) p.settings->output_width = w, p.settings->output_height = h;
+      });
+    } catch (const std::runtime_error& e) {
+      throw JobError("preset " + name + ": " + e.what());
+    }
+  }
+
   std::string hardware_stream() {
 #ifdef PLD_LOOP_ENCODER
     std::string why;
@@ -265,6 +255,9 @@ class LoopChunks final : public ChunkPath {
   struct Making {
     std::shared_ptr<source::SceneWorkers> workers;
     std::shared_ptr<source::PreloadedStore> store;
+    std::shared_ptr<const graph::RegistrySnapshot> registry;
+    std::shared_ptr<const graph::ResolvedPreset> preset;
+    std::shared_ptr<const graph::Pipelines> pipelines;
     std::uint32_t window = 0;
     loop::EngineOptions engine;
   };
@@ -274,10 +267,9 @@ class LoopChunks final : public ChunkPath {
     std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open_file(a_.package_file, said);
     if (!scene || scene->package_hash() != a_.package.container().package_hash)
       throw JobError("the package at " + a_.package_file.string() + " changed while it was read");
-    refuse_expression_surfaces(*a_.package.container().package());
     if (!g_.pipelines) {
       const auto start = std::chrono::steady_clock::now();
-      g_.pipelines = source::warm_pipelines(*g_.registry, *g_.device);
+      g_.pipelines = source::warm_pipelines(*g_.plain, *g_.device);
       std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", g_.pipelines->size(),
                    seconds_since(start));
     }
@@ -290,6 +282,12 @@ class LoopChunks final : public ChunkPath {
       throw JobError(std::string(e.what()) + kElsewhere);
     }
     out.workers = std::make_shared<source::SceneWorkers>(std::move(scene));
+    out.registry = g_.plain, out.preset = preset_, out.pipelines = g_.pipelines;
+    if (preset_->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !out.workers->formulas->surfaces().empty()) {
+      out.registry = source::add_kernels(*g_.registry, out.workers->formulas);
+      out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
+      out.pipelines = source::warm_pipelines(*out.registry, *g_.device, g_.pipelines.get());
+    }
     out.engine.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
     out.window = loop::defaultWindow(out.engine.poolThreads, 1);
     return out;
@@ -302,7 +300,7 @@ class LoopChunks final : public ChunkPath {
       for (std::int64_t k = 0; k < f.count; ++k) frames.push_back(f.first + k);
       keys.insert(keys.end(), f.keys.begin(), f.keys.end());
     }
-    auto s = std::make_shared<source::PackageSource>(by.workers, std::move(frames), g_.registry, preset_, by.store,
+    auto s = std::make_shared<source::PackageSource>(by.workers, std::move(frames), by.registry, by.preset, by.store,
                                                      graph::TodayRoots{{kind}, false, false}, source::ViewBounds::Whole,
                                                      source::Positions::Runs, keys);
     tell_sources(*s, files);
@@ -311,9 +309,9 @@ class LoopChunks final : public ChunkPath {
 
   loop::EngineJob job_of(const Making& by, const std::shared_ptr<source::PackageSource>& s, std::shared_ptr<loop::Sink> sink) {
     loop::EngineJob job;
-    job.registry = g_.registry;
-    job.preset = preset_;
-    job.pipelines = g_.pipelines;
+    job.registry = by.registry;
+    job.preset = by.preset;
+    job.pipelines = by.pipelines;
     job.renderEpoch = m_.render_epoch;
     job.spec.window = by.window;
     job.spec.streams.push_back({s->positions(), 0});

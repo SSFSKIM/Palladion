@@ -7,14 +7,28 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/preset.h"
+#include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened) : scene(std::move(opened)) {
-  if (!scene) throw std::invalid_argument("scene workers require an opened scene");
+static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
+  return [scene = std::move(scene)](const ir::Hash& id) {
+    return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{});
+  };
 }
+
+static std::shared_ptr<const exprnodes::Package> lower_formulas(const std::shared_ptr<const scene::OpenedScene>& scene) {
+  if (!scene) throw std::invalid_argument("scene workers require an opened scene");
+  std::vector<exprnodes::SurfaceKey> keys;
+  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
+  return exprnodes::Package::open(resources_of(scene), std::move(keys));
+}
+
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened)
+    : scene(std::move(opened)), formulas(lower_formulas(scene)) {}
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, std::uint32_t steps,
                                                                      ir::Diagnostics& diagnostics) {
@@ -101,14 +115,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   auto shaped = plans_.get(*built.graph, *preset_, *registry_);
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
-  regions::ResourceFn resources = [scene = workers_->scene](const ir::Hash& id) {
-    return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{});
-  };
+  regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
   try {
     for (const auto& node : built.graph->nodes()) {
       // Empty until the node's own preparation: a section already published is never built.
       if (node.kind->id == "engine.overlay2d" && !data.overlay) data.overlay = overlay2d::FrameData::make(*description);
+      if (node.kind->id == graph::kExprSurface && !data.expressions)
+        data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }

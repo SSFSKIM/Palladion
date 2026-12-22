@@ -10,6 +10,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
+#include "palladion/render/exprnodes/package.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
 
@@ -23,18 +24,27 @@ struct Parts {
   std::function<void(graph::Registry&)> folds, outputs;
 };
 
-// Every node, form and output a package's frames use on a device class, frozen.
+// Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only
+// the interpreter of the `preview` presets.
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, const Parts& = {});
+
+// The registry with the generated kernels of one scene's formulas (SceneWorkers::formulas), which the `master` presets
+// draw. A scene with none needs it too: such a preset names the kernels' group. The same registry comes of every such scene.
+std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
+                                                           std::shared_ptr<const exprnodes::Package> formulas);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,
                                                          gpu::Device&,
                                                          const std::function<void(schema::PresetT&)>& change = {});
-// Every pipeline of the registry, compiled: the slow part, and the same for every preset.
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&);
+// Every pipeline of the registry, compiled: the slow part, and the same for every preset. `base`: those of the registry
+// it was made from, taken as they are.
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&,
+                                                       const graph::Pipelines* base = nullptr);
 
-// Whose frames these are. The registry's content is the shader pack. The colour code has no hash of its own yet, so the
+// Whose frames these are. The registry's content is the shader pack, without a scene's kernels (make_registry's): a
+// surface's node holds its formula, and the engine's build the generator. The colour code has no hash of its own yet, so the
 // engine's build stands for it: two builds never share an epoch or a colour configuration.
 ir::Hash render_epoch(const ir::Hash& engine_build, const graph::RegistrySnapshot&, gpu::Device&);
 

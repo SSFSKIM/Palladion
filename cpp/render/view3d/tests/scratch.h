@@ -10,6 +10,7 @@
 #include <set>
 
 #include "palladion/graph/instance.h"
+#include "palladion/render/exprnodes/form.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::testing {
@@ -39,6 +40,7 @@ inline gpu::Admission serial_admit(gpu::Device& d, const gpu::Reservation& r) {
 // Same binary, same allocator, same passes. Remove only the view's
 // lifetime declarations in a fresh registry for the trace control.
 inline void register_undeclared(graph::Registry& r) {
+  exprnodes::ensure_streams_form(r);
   graph::Registry source = r;
   register_view3d(source);
   for (const auto& item : source.implementations()) {
