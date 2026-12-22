@@ -54,20 +54,6 @@ void register_kind(Registry& r) {
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("exprnodes: " + error);
 }
 
-void ensure_streams_form(Registry& r) {
-  Component c;
-  c.name = "streams";
-  c.kind = gpu::SlotKind::Bytes;
-  c.record_bytes = 4;
-  const Form f{kForm, {c}, ""};
-  if (const Form* have = r.form(kForm)) {
-    if (!(*have == f)) throw std::logic_error("exprnodes: the registry's expr.streams.v1 is another form");
-    return;
-  }
-  std::string error;
-  if (!r.add_form(f, &error)) throw std::logic_error("exprnodes: " + error);
-}
-
 ir::Hash outputs_hash(std::span<const std::uint32_t> outputs) { return hash_le(outputs); }
 ir::Hash leaves_hash(std::span<const float> leaves) { return hash_le(leaves); }
 

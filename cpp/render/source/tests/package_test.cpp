@@ -266,8 +266,24 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   const auto shared = std::make_shared<SceneWorkers>(scene);
   ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
   for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
-  const auto source = std::make_shared<PackageSource>(shared, std::vector<std::int64_t>{2, 3}, registry, preset, store);
-  const auto frame = source->describe(0, 0);
+  // Eight steps, one view a fold: as private as without surfaces, the views still share one view's storage.
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  exprnodes::register_kind(r);
+  exprnodes::register_tape(r);
+  graph::register_engine_forms(r);
+  graph::register_graph_tuning(r);
+  view3d::register_view3d(r, view3d::ViewStorage::Recyclable);
+  regions::register_composite(r);
+  loop::register_output_kinds(r);
+  const auto registry = r.freeze();
+  auto input = graph::builtin_preset("preview", *registry).value();
+  input.settings->shutter_steps = 8;
+  auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
+  ASSERT_TRUE(resolved);
+  const auto preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
+  PackageSource source(shared, {2, 3}, registry, preset, store);
+  const auto frame = source.describe(0, 0);
   ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
   std::size_t evaluated = 0, views = 0;
   for (const auto& node : frame->graph->nodes()) {
@@ -279,7 +295,7 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
     EXPECT_NE(node.inputs[0][0].node, node.inputs[0][2].node);
   }
   EXPECT_EQ(evaluated, 2u);
-  EXPECT_EQ(views, 2u);
+  EXPECT_EQ(views, 8u);
   ASSERT_TRUE(frame->context->producers.expressions);
   EXPECT_EQ(frame->context->producers.expressions->nodes().size(), 2u);
   EXPECT_EQ(frame->context->producers.view->view3d.surfaces.size(), 3u);
@@ -297,7 +313,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   ctx.pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
   const auto made = graph::instantiate(ctx);
-  EXPECT_TRUE(made.instance) << made.error;
+  ASSERT_TRUE(made.instance) << made.error;
+  EXPECT_EQ(made.instance->units.front().recycling.views, 8u) << made.instance->units.front().recycling.declined;
 }
 
 // A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is

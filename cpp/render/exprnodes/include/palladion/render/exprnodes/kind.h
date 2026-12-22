@@ -34,21 +34,18 @@
 
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
+#include "palladion/render/exprnodes/form.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::exprnodes {
 
 inline constexpr char kKind[] = "engine.expr_surface";
-inline constexpr char kForm[] = "expr.streams.v1";
 
 /// The parameters' indices, in the declared order.
 enum Param : std::uint32_t { kKernel, kOutputs, kUSamples, kVSamples, kDomain, kLeafCount, kLeafSteps, kLeaves };
 
 /// Declares the kind. Throws std::logic_error when the registry refuses it.
 void register_kind(graph::Registry& r);
-
-/// Registers expr.streams.v1 when the registry has none; refuses, by a throw, another form under that id.
-void ensure_streams_form(graph::Registry& r);
 
 /// BLAKE3-256 of the ordered output indices, each a u32 little-endian.
 ir::Hash outputs_hash(std::span<const std::uint32_t> outputs);
