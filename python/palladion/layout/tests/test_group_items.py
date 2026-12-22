@@ -37,7 +37,8 @@ class Cast:
         r, self.n = self.rng, self.n + 1
         key, size = f"k{self.n}", r.uniform(.2, 1.2)
         made = [lambda: P.Square(size, key=key), lambda: P.Rectangle(width=size, height=.3, key=key),
-                lambda: P.Polygon((0, 0, 0), (size, .1, 0), (.2, .7, 0), key=key), lambda: P.Dot(radius=size / 4, key=key)]
+                lambda: P.Polygon((0, 0, 0), (size, .1, 0), (.2, .7, 0), key=key), lambda: P.Dot(radius=size / 4, key=key),
+                lambda: P.VectorizedPoint((size, -size, 0), key=key)]
         if not self.shapes:
             made += [lambda: P.Text(r.choice(["a", "two words", "Mg"]), font_size=r.choice([24, 40]), key=key),
                      lambda: P.MathTex(r"\frac{a}{b}", font_size=36, key=key)]
@@ -87,9 +88,9 @@ def leaves(h):
 
 
 def places(leaves_) -> np.ndarray:
-    """Where each stands from the first, and how wide each is."""
+    """Where each stands from the first, and how wide each is (a point reads as .01 at any scale)."""
     at = np.array([centre(m) for m in leaves_])
-    return np.column_stack([at[:, :2] - at[0, :2], [float(m.width) for m in leaves_]])
+    return np.column_stack([at[:, :2] - at[0, :2], [0 if isinstance(m, P.VectorizedPoint) else float(m.width) for m in leaves_]])
 
 
 @pytest.mark.parametrize("seed", range(40))
