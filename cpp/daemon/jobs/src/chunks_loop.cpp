@@ -69,7 +69,7 @@ LoopGpu& loop_gpu() {
   std::unique_ptr<gpu::Device> device = gpu::Device::create(o, &why);
   if (!device) throw JobError("the frame loop has no device on this host: " + why);
   const gpu::DeviceFacts& f = device->facts();
-  std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s (the frame loop's)\n",
+  std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
                gpu::backendName(f.backend), f.adapter.c_str(), f.driver.c_str(),
                device->validationState().on() ? "on" : "off");
   if (device->errorCount())
@@ -275,7 +275,12 @@ class LoopChunks final : public ChunkPath {
     if (!scene || scene->package_hash() != a_.package.container().package_hash)
       throw JobError("the package at " + a_.package_file.string() + " changed while it was read");
     refuse_expression_surfaces(*a_.package.container().package());
-    if (!g_.pipelines) g_.pipelines = source::warm_pipelines(*g_.registry, *g_.device);
+    if (!g_.pipelines) {
+      const auto start = std::chrono::steady_clock::now();
+      g_.pipelines = source::warm_pipelines(*g_.registry, *g_.device);
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", g_.pipelines->size(),
+                   seconds_since(start));
+    }
     Making out;
     out.store = std::make_shared<source::PreloadedStore>(*g_.device);
     try {

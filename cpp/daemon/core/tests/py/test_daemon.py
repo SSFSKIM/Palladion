@@ -2113,7 +2113,8 @@ def test_each_frame_path_has_a_daemon_of_its_own(rt, monkeypatch):
         c.connect()
         assert c.socket.name == f"palladiond-{'loop-' if path == 'loop' else ''}{c.build_id[:32]}.sock"
         log = c.socket.with_name(c.socket.name + ".log").read_text(errors="replace")
-        assert f"palladiond[{c.pid}]: serving build {c.build_id} at {c.socket}, frame path {path}, idle exit" in log, log
+        [line] = [x for x in log.splitlines() if f"palladiond[{c.pid}]: serving build {c.build_id} at {c.socket}, " in x]
+        assert line.endswith(f", frame path {path}"), line
     assert clients["present"].pid != clients["loop"].pid
     monkeypatch.setenv("PALLADION_FRAME_PATH", "fast")
     with pytest.raises(DaemonError, match="PALLADION_FRAME_PATH=fast names no renderer"):
