@@ -18,6 +18,7 @@
 #include "store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
+#include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/view.h"
@@ -403,6 +404,57 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
       d.wait(serial);
       a.frame->release();
       ASSERT_FALSE(retry);
+    }
+  }
+}
+
+TEST(View3dRecord, ChangingTheTailMemberPreservesPictureIdentityButNotThePlan) {
+  const auto shot = testing::pressure(320, 180, 17, 1);
+  for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
+    Registry r;
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    regions::register_composite(r);
+    Registry candidate = r;
+    register_view3d(r, ViewStorage::Stored, count);
+    const auto serial = r.freeze();
+    // Model the proposed per-class choice using the real members, without changing a default.
+    register_parallel_tail32(r, count);
+    std::string why;
+    for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+      const std::string group = view_implementation(cls, count);
+      const auto id = cls == gpu::DeviceClass::VulkanCore ? group + ".parallel32" : group;
+      const auto* member = r.implementation("engine.view3d", id);
+      ASSERT_TRUE(member);
+      ASSERT_TRUE(candidate.add_implementation(*member, &why)) << why;
+      ASSERT_TRUE(candidate.prefer(member->kind, cls, {member->group_id()}, &why)) << why;
+    }
+    const auto proposed = candidate.freeze();
+    const TodayRoots roots{{}, false, true};
+    const auto a = build_today(*shot.frame, *serial, roots);
+    const auto b = build_today(*shot.frame, *proposed, roots);
+    ASSERT_TRUE(a.graph && b.graph);
+    const auto frame_a = frame_key(*a.graph), frame_b = frame_key(*b.graph);
+    EXPECT_EQ(frame_a, frame_b);
+    for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+      const auto facts = gpu::trace::factsFor(cls);
+      const auto p = builtin_preset("preview", *serial);
+      const auto q = builtin_preset("preview", *proposed);
+      ASSERT_TRUE(p && q);
+      const auto before = resolve_preset(*p, *serial, cls, facts, &why);
+      const auto after = resolve_preset(*q, *proposed, cls, facts, &why);
+      ASSERT_TRUE(before && after) << why;
+      EXPECT_EQ(before->key, after->key);
+      const auto reloaded = resolve_preset(*p, *proposed, cls, facts, &why);
+      ASSERT_TRUE(reloaded) << why;
+      EXPECT_EQ(before->key, reloaded->key);
+      graph::RenderEpochInputs inputs{};
+      inputs.device_fingerprint = device_fingerprint_hash(facts);
+      const auto epoch = graph::render_epoch(inputs);
+      EXPECT_EQ(render_key(frame_a, before->key, epoch), render_key(frame_b, after->key, epoch));
+      EXPECT_NE(plan_key(canonical(*a.graph).shape, *before, *serial),
+                plan_key(canonical(*b.graph).shape, *after, *proposed));
     }
   }
 }
