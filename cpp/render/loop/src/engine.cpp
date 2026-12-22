@@ -769,7 +769,8 @@ Engine::~Engine() {
 }
 
 void Engine::add(EngineJob job) {
-  if (const std::string why = immediateTransferRefusal(dev_); !why.empty()) {
+  if (const std::string why = job.spec.streams.empty() ? "the job has no stream" : immediateTransferRefusal(dev_);
+      !why.empty()) {
     std::lock_guard l(eM_);
     refused_[job.spec.id] = why;  // never reaches the core: no effect of it runs
     return;
@@ -803,6 +804,10 @@ void Engine::add(EngineJob job) {
     e.spec = job.spec;
     rt->job = std::move(job);
     accepted_.push_back(e.spec.id);
+    if (e.spec.cls == Class::Edit) {
+      std::lock_guard pl(pM_);
+      ++edits_;
+    }
     jobs_[e.spec.id] = std::move(rt);
     post(e);  // under the lock: the core numbers streams as it hears of jobs, and must number them as streams_ does
   }
@@ -1345,11 +1350,18 @@ void Engine::schedulerLoop() {
     readCharge(e);
     learnTiming(e);
     std::vector<Effect> out;
+    bool editDone = false;
     {
       std::lock_guard l(coreM_);
       core_.step(e, out);
+      if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
+        std::lock_guard el(eM_);
+        const JobId job = streams_[e.stream]->job;
+        editDone = core_.jobDone(job) && jobs_.at(job)->job.spec.cls == Class::Edit;
+      }
     }
-    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s: a job is done by no other event
+    if (editDone) editEnded();
+    if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s
     for (Effect& f : out) dispatch(std::move(f));
     if (++steps_ % 64 == 0 || drained) reclaim();
     std::lock_guard l(in.m);
@@ -1394,20 +1406,40 @@ void Engine::dispatch(Effect e) {
   }
 }
 
+bool Engine::masterMayRun() const {
+  const bool keep = poolSize_ > 1 && (edits_ || std::chrono::steady_clock::now() < keptUntil_);
+  return masters_ + keep < poolSize_;
+}
+
+void Engine::editEnded() {
+  {
+    std::lock_guard l(pM_);
+    if (--edits_) return;
+    keptUntil_ = std::chrono::steady_clock::now() + std::chrono::nanoseconds(core_.config().reserveLingerNs);
+  }
+  pCv_.notify_all();  // a thread kept until now waits for the linger's end
+}
+
 void Engine::poolLoop() {
   for (;;) {
     Effect e;
     Over over;
+    bool master = false;
     {
       std::unique_lock l(pM_);
       requireNonWorker("pool queue");
-      pCv_.wait(l, [&] { return poolStop_ || !poolEmpty(); });
+      while (!poolStop_ && pq_[0].empty() && over_.empty() && (pq_[1].empty() || !masterMayRun())) {
+        if (pq_[1].empty() || edits_) pCv_.wait(l);
+        else pCv_.wait_until(l, keptUntil_);  // no event marks the linger's end
+      }
       if (poolStop_) return;
       if (over_.size() > (pq_[0].empty() ? 0 : poolSize_)) {
         over = std::move(over_.front());
         over_.pop_front();
       } else {
-        std::deque<Effect>& q = pq_[pq_[0].empty() ? 1 : 0];
+        master = pq_[0].empty();
+        masters_ += master;
+        std::deque<Effect>& q = pq_[master];
         std::size_t i = 0;
         if (options_.shuffleSeed) {
           rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
@@ -1426,6 +1458,7 @@ void Engine::poolLoop() {
     }
     std::lock_guard l(pM_);
     --poolBusy_;
+    masters_ -= master;
   }
 }
 

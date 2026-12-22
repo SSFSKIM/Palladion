@@ -2230,7 +2230,8 @@ struct ShotRig {
   std::mutex m;
   std::vector<Made> made;
   std::map<std::string, std::uint32_t> drawn;  // works recorded, by implementation
-  std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, before it asks for a product
+  std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, once it has asked for every product
+  std::function<void(const std::string& id)> onRecord;  // as an implementation's work is recorded
   Rig r;
 
   static constexpr std::uint32_t kPools = 3;
@@ -2257,8 +2258,11 @@ struct ShotRig {
         };
       x.record = [&w, id, inner = x.record](graph::RecordContext& c) {
         if (c.template_index == 0 && c.repetition == 0) {
-          std::lock_guard l(w.m);
-          ++w.drawn[id];
+          {
+            std::lock_guard l(w.m);
+            ++w.drawn[id];
+          }
+          if (w.onRecord) w.onRecord(id);
         }
         inner(c);
       };
@@ -3403,6 +3407,141 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
   std::lock_guard l(m);
   ASSERT_GT(began.size(), 2u);
   EXPECT_EQ(began[2], 2u) << "the edit was described after master tasks that had only waited longer";
+}
+
+// While an edit job is live, and for the reserve's linger after it, the pool keeps one thread from the masters' tasks:
+// whatever holds the others, an edit's whole job runs on it, and finished frames are destroyed on it. With no edit around the masters have every thread.
+struct KeptThread : ::testing::Test {
+  std::atomic<std::uint32_t> held{0};  // master descriptions begun, each of which holds its thread
+  std::atomic<bool> letMasters{false}, letEdit{false}, editAtSink{false};
+  std::atomic<bool> recording{false}, letRecord{false}, destroyed{false};
+  std::optional<ShotRig> w;  // the first to go: its threads use what is above
+  ~KeptThread() override { letMasters = letEdit = letRecord = true; }
+  void open(std::uint32_t threads, std::uint64_t lingerNs = 0, bool publishAll = false) {
+    w.emplace(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+      o.narrowStart = false, o.poolThreads = threads, o.core.reserveLingerNs = lingerNs, o.publishAll = publishAll;
+    });
+  }
+  // A master of `positions`, those from `from` on holding the thread that describes them.
+  std::shared_ptr<TestSink> master(std::uint32_t positions, std::uint32_t from) {
+    struct Holding final : JobSource {
+      std::shared_ptr<JobSource> rest;
+      KeptThread* t = nullptr;
+      std::uint32_t from = 0;
+      std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+        if (pos >= from) {
+          ++t->held;
+          within(20s, [&] { return t->letMasters.load(); });
+        }
+        return rest->describe(s, pos);
+      }
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w->r, 1, Class::Master, 64, positions, positions, sink);
+    auto h = std::make_shared<Holding>();
+    h->rest = std::make_shared<ShotSource>(w->r, *j.preset, 1, positions, kMoving, kMoving);
+    h->t = this, h->from = from;
+    j.source = h;
+    w->r.engine->add(std::move(j));
+    return sink;
+  }
+  // An edit job that stays live, and holds no thread of the pool: its sink keeps its one frame.
+  void liveEdit() {
+    w->add(2, Class::Edit, 1, 1, 1, named("live"), named("live"), 64, [&](const Output&) {
+      editAtSink = true;
+      within(20s, [&] { return letEdit.load(); });
+    });
+    ASSERT_TRUE(within(10s, [&] { return editAtSink.load(); }));
+  }
+  std::size_t waiting() { return EngineTestPeer::queued(*w->r.engine).second; }
+};
+
+TEST_F(KeptThread, MastersHaveEveryThreadWithNoEdit) {
+  open(3);
+  const auto sink = master(6, 0);
+  EXPECT_TRUE(within(10s, [&] { return held == 3; }));
+  letMasters = true;
+  w->delivered(1, *sink, 6);
+}
+
+TEST_F(KeptThread, AnEditRunsBesideMastersThatHoldTheOthers) {
+  constexpr std::uint64_t kLinger = 200'000'000;
+  open(3, kLinger);
+  liveEdit();
+  const auto sink = master(6, 0);
+  ASSERT_TRUE(within(10s, [&] { return held == 2 && waiting() == 4; }));
+  const auto edit = w->add(3, Class::Edit, 2, 3, 3, kMoving, kMoving);
+  ASSERT_TRUE(w->r.engine->wait(3, 10s)) << "the edit waited for a master's task to end";
+  EXPECT_EQ(edit->committed().size(), 3u);
+  EngineTestPeer::queueOver(*w->r.engine, [&] { destroyed = true; });
+  EXPECT_TRUE(within(10s, [&] { return destroyed.load(); })) << "what is over waited for a master's task to end";
+  EXPECT_EQ(held, 2u) << "a master's task took the thread kept for the edits";
+  // The last edit ends. Its thread goes to the masters once the linger is over, though nothing else happens.
+  const auto from = std::chrono::steady_clock::now();
+  letEdit = true;
+  EXPECT_TRUE(within(10s, [&] { return held == 3; })) << "the kept thread did not go back to the masters";
+  EXPECT_GE(std::chrono::steady_clock::now() - from, std::chrono::nanoseconds(kLinger));
+  letMasters = true;
+  w->delivered(1, *sink, 6);
+}
+
+// The kept thread also runs a master's submit: its order is settled, and an edit can be waiting for what it draws. Here
+// the edit is described while the submit of the view it reads is granted and still queued, and no other thread is free.
+TEST_F(KeptThread, AnEditReadsWhatAQueuedSubmitDraws) {
+  open(3, 0, /*publishAll=*/true);
+  w->onRecord = [&](const std::string& id) {
+    if (id != "standin.encode" || recording.exchange(true)) return;
+    within(20s, [&] { return letRecord.load(); });
+  };
+  // One thread records the last of the master's first frame, which one submit takes, and its second holds another.
+  const auto sink = master(2, 1);
+  ASSERT_TRUE(within(10s, [&] { return recording && held == 1; }));
+  // Describing the edit's frame, the kept thread waits until that frame is recorded and its submit is queued. The thread
+  // that recorded it goes to a backlog of what is over, and stays there.
+  const auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob j = jobAt(w->r, 2, Class::Edit, 64, 1, 1, edit);
+  j.source = std::make_shared<HookedSource>(
+      std::make_shared<ShotSource>(w->r, *j.preset, 1, 1, kMoving, named("the edit's")), 0, [&] {
+        for (int k = 0; k < 4; ++k)
+          EngineTestPeer::queueOver(*w->r.engine, [&] {
+            if (!destroyed.exchange(true)) within(20s, [&] { return letMasters.load(); });
+          });
+        letRecord = true;
+        EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(*w->r.engine).first == 1; }))
+            << "the submit is not queued";
+      });
+  w->r.engine->add(std::move(j));
+  EXPECT_TRUE(w->r.engine->wait(2, 10s)) << "the edit waited for a held thread";
+  EXPECT_EQ(edit->committed().size(), 1u);
+  EXPECT_EQ(w->draws("standin.abuf"), 1u) << "the edit drew the master's view again";
+  EXPECT_EQ(held, 1u);
+  letMasters = true;
+  w->delivered(1, *sink, 2);
+}
+
+// Such a job would never end, and its edit would hold the thread back for good.
+TEST_F(KeptThread, AJobWithNoStreamIsRefused) {
+  open(3);
+  EngineJob j = jobAt(w->r, 2, Class::Edit, 64, 1, 1, nullptr);
+  j.source = std::make_shared<ShotSource>(w->r, *j.preset, 1, 1, kMoving, kMoving);
+  j.spec.streams.clear(), j.sinks.clear();
+  w->r.engine->add(std::move(j));
+  ASSERT_TRUE(w->r.engine->wait(2, 10s));
+  EXPECT_EQ(w->r.engine->failureText(2), "the job has no stream");
+  const auto sink = master(3, 0);
+  EXPECT_TRUE(within(10s, [&] { return held == 3; }));
+  letMasters = true;
+  w->delivered(1, *sink, 3);
+}
+
+TEST_F(KeptThread, APoolOfOneKeepsNone) {
+  open(1);
+  liveEdit();
+  letMasters = true;
+  const auto sink = master(3, 0);
+  EXPECT_TRUE(within(10s, [&] { return sink->committed().size() == 3; })) << "no thread runs the master";
+  letEdit = true;
+  w->delivered(1, *sink, 3);
 }
 
 // S6's estimates (the table alone): a shape never seen is T_q; a completion past twice the estimate replaces it, any

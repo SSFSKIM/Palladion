@@ -421,6 +421,13 @@ class Engine {
   bool poolStop_ = false;
   std::uint32_t poolSize_ = 0;  // set before the threads start
   std::uint32_t poolBusy_ = 0;  // under pM_
+  // One thread kept for the edits (under pM_): while an edit job is live, and for the edit reserve's linger after the
+  // last one, one of them takes no master's task but a submit. A pool of one keeps none back.
+  std::uint32_t masters_ = 0;   // threads inside a master's task, a submit not counted
+  std::uint32_t edits_ = 0;     // live edit jobs
+  std::chrono::steady_clock::time_point keptUntil_{};
+  bool masterMayRun() const;
+  void editEnded();
   // Under pM_: after the edits' tasks and before the masters'. A backlog of more batches than threads goes first, so an
   // edit that keeps every thread busy holds what a window needs and not what the whole job has drawn.
   std::deque<Over> over_;
