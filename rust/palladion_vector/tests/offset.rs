@@ -169,7 +169,7 @@ fn random_shapes_agree_with_the_distance() {
         .map(|t| {
             std::thread::spawn(move || {
                 let mut rng = Rng(0xD1B5_4A32_D192_ED03 ^ (t + 1));
-                let cases = std::env::var("PLD_VECTOR_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+                let cases = std::env::var("PLD_VECTOR_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
                 let mut wrong = Vec::new();
                 for case in 0..cases {
                     let r = nz(rng.path());

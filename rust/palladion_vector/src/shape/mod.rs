@@ -8,7 +8,7 @@ pub use boolean::{Op, combine};
 pub use fillet::{Corner, corners, fillet};
 pub use offset::{Join, offset};
 
-use kurbo::{BezPath, PathEl, Shape as _};
+use kurbo::{BezPath, PathEl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillRule {
@@ -75,12 +75,9 @@ impl Shape {
         Region::new(self.path(), FillRule::NonZero)
     }
 
-    /// Drops the contours no larger than `size`, and with them what is inside.
+    /// Drops the contours with no more area than a square of side `size`, and with them what is inside.
     fn drop_small(&mut self, size: f64) {
-        let small = |c: &Contour| {
-            let b = c.path.bounding_box();
-            b.width().max(b.height()) <= size
-        };
+        let small = |c: &Contour| boolean::area(&c.path).abs() <= size * size;
         let mut places = 0..;
         let index: Vec<Option<usize>> = self.contours.iter().map(|c| if small(c) { None } else { places.next() }).collect();
         self.contours = std::mem::take(&mut self.contours)

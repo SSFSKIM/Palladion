@@ -16,7 +16,7 @@
 //! than zero times.
 use std::collections::HashMap;
 
-use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathSeg, Point, Shape as _, Vec2};
+use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathEl, PathSeg, Point, Shape as _, Vec2};
 
 use super::boolean::{Op, collapse, combine, positive};
 use super::{Region, Shape, ShapeError};
@@ -60,8 +60,8 @@ pub fn offset(region: &Region, distance: f64, join: Join) -> Result<Shape, Shape
     }
     side.far.extend(side.more);
     let mut shape = positive(&side.far)?;
-    // What is as small as the error is the error's: where a circle shrinks to its centre, say.
-    shape.drop_small(4.0 * error);
+    // Specks as small as the error are the error's: where a circle shrinks to its centre, say.
+    shape.drop_small(10.0 * error);
     Ok(shape)
 }
 
@@ -143,7 +143,12 @@ impl Side {
             let curve = CubicBez::new(l.p0, l.p0.lerp(l.p1, 1. / 3.), l.p0.lerp(l.p1, 2. / 3.), l.p1);
             return vec![Stretch { curve, line: true, folded: false, from: u, to: u }];
         }
-        let curve = seg.to_cubic();
+        let mut curve = seg.to_cubic();
+        // A handle of no size turns the curve where no one can see it, and there only rounding knows how.
+        let short = |a: Point, b: Point| (b - a).hypot2() <= 1e-12 * (curve.p3 - curve.p0).hypot2();
+        let (first, last) = (short(curve.p0, curve.p1), short(curve.p2, curve.p3));
+        if first { curve.p1 = curve.p0 }
+        if last { curve.p2 = curve.p3 }
         // Cut where the curve stops (a cusp, then a corner like any other) and where it passes from folded to
         // not. Curvature peaks where the curve is slowest, maybe over a stretch no even sampling would meet, so
         // the slowest points and then the peaks are sampled too.
@@ -205,6 +210,9 @@ impl Side {
 
     /// How far the band reaches on the normal at `t` of a folded stretch: to the centre of curvature.
     fn radius(&self, c: &CubicBez, t: f64) -> f64 {
+        // With a control point on the end the curve starts from rest there, bent without limit.
+        let rests = |a: Point, b: Point| (b - a).hypot2() <= 1e-20 * (c.p3 - c.p0).hypot2();
+        let t = if t == 0.0 && rests(c.p0, c.p1) { 1e-4 } else if t == 1.0 && rests(c.p2, c.p3) { 1.0 - 1e-4 } else { t };
         let (v, a) = (c.deriv().eval(t).to_vec2(), c.deriv().deriv().eval(t).to_vec2());
         let (bend, speed) = (self.hand * v.cross(a), v.hypot());
         if bend > 0.0 { (speed * speed * speed / bend).min(self.d) } else { self.d }
@@ -228,13 +236,49 @@ impl Side {
             return self.far.line_to(b);
         }
         let mut parallel = BezPath::new();
-        kurbo::offset::offset_cubic(c, self.hand * self.d, self.error, &mut parallel);
-        let mut segs: Vec<PathSeg> = parallel.segments().collect();
-        if let Some(PathSeg::Cubic(c)) = segs.first_mut() { c.p0 = a }
-        if let Some(PathSeg::Cubic(c)) = segs.last_mut() { c.p3 = b }
-        for seg in &segs {
-            self.far.push(seg.as_path_el());
+        parallel.move_to(a);
+        self.parallel(c, 0, &mut parallel);
+        if let Some(PathEl::CurveTo(_, _, end)) = parallel.elements_mut().last_mut() { *end = b }
+        self.far.extend(parallel.elements()[1..].iter().copied());
+    }
+
+    /// Adds the parallel of `c` as cubics: `c` moved over by its normal, itself taken as
+    /// the cubic of the arc its ends turn through. (kurbo's own needs fewer, but solves for them with cosines,
+    /// whose last bits differ between hosts.)
+    fn parallel(&self, c: CubicBez, depth: u32, out: &mut BezPath) {
+        let Some((from, to)) = ends(&c) else { return };
+        let (m, n) = (self.normal(from), self.normal(to));
+        let (sin, cos) = (m.cross(n), m.dot(n));
+        if [c.p1, c.p2, c.p3].iter().all(|p| p.distance(c.p0) <= 1e-3 * self.error) {
+            // Near a cusp the directions of ever smaller pieces are rounding's: it turns as a corner does.
+            return arc(out, c.p3, m * self.d, n * self.d, 1f64.copysign(sin), self.d, self.error);
         }
+        // 4/3 tan(x/4) for the turn x.
+        let half_cos = (0.5 * (1.0 + cos)).max(0.0).sqrt();
+        let k = 4.0 / 3.0 * (0.5 * (1.0 - cos)).max(0.0).sqrt().copysign(sin) / (1.0 + half_cos);
+        let aside = CubicBez::new(
+            m.to_point(),
+            (m + Vec2::new(-m.y, m.x) * k).to_point(),
+            (n - Vec2::new(-n.y, n.x) * k).to_point(),
+            n.to_point(),
+        );
+        let off = |t: f64| {
+            let (v, a) = (c.deriv().eval(t).to_vec2(), c.deriv().deriv().eval(t).to_vec2());
+            let (speed, w) = (v.hypot(), aside.eval(t).to_vec2() * self.d);
+            // Sliding along the parallel is no error but for its bend.
+            let slip = w.dot(v) / speed;
+            let bend = v.cross(a).abs() / self.unfolded(&c, t).abs();
+            (w.dot(self.normal(v)) / speed - self.d).abs() + 0.5 * slip * slip * bend
+        };
+        let close = steady(&c, from + to, 0.6) && [0.15, 0.3, 0.5, 0.7, 0.85].into_iter().all(|t| off(t) <= 0.7 * self.error);
+        if !close && depth < 40 {
+            let (a, b) = c.subdivide();
+            self.parallel(a, depth + 1, out);
+            self.parallel(b, depth + 1, out);
+            return;
+        }
+        let over = |p: Point, d: Point| p + d.to_vec2() * self.d;
+        out.curve_to(over(c.p1, aside.p1), over(c.p2, aside.p2), over(c.p3, aside.p3));
     }
 
     /// From a stretch to its centres of curvature. The normals of a short piece all touch the curve of
@@ -358,10 +402,12 @@ pub(super) fn unit(v: Vec2) -> Option<Vec2> {
     (l > 0.0).then(|| v / l)
 }
 
-/// Unit tangents where the curve starts and ends, from the first control point that differs.
+/// Unit tangents where the curve starts and ends, from the first control point that is away from there by
+/// more than rounding.
 pub(super) fn ends(c: &CubicBez) -> Option<(Vec2, Vec2)> {
-    let near = |v: &Vec2| v.dot(*v) > 0.0;
-    let from = [c.p1 - c.p0, c.p2 - c.p0, c.p3 - c.p0].into_iter().find(near)?;
-    let to = [c.p3 - c.p2, c.p3 - c.p1, c.p3 - c.p0].into_iter().find(near)?;
+    let size = [c.p1, c.p2, c.p3].iter().map(|&p| (p - c.p0).hypot2()).fold(0.0, f64::max);
+    let away = |v: &Vec2| v.hypot2() > 1e-20 * size;
+    let from = [c.p1 - c.p0, c.p2 - c.p0, c.p3 - c.p0].into_iter().find(away)?;
+    let to = [c.p3 - c.p2, c.p3 - c.p1, c.p3 - c.p0].into_iter().find(away)?;
     Some((unit(from)?, unit(to)?))
 }

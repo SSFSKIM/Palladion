@@ -95,9 +95,13 @@ fn arrange(mut paths: Vec<BezPath>, inside: impl Fn(&dyn Fn(usize) -> i32) -> bo
     for p in &mut paths {
         p.apply_affine(Affine::translate(-origin));
         p.apply_affine(Affine::scale(scale));
+        // Edges no longer than the sweep's tolerance, as an earlier operation's rounding leaves, only confuse it.
+        let loops = p.elements().split_inclusive(|e| matches!(e, PathEl::ClosePath));
+        *p = loops.flat_map(|l| collapse(&l.iter().copied().collect(), SWEEP)).collect();
     }
     // What the coordinates were rounded to before they came here.
     let far = reach * scale * f64::EPSILON * 64.0;
+    let noise = (far * 16.0).min(1e-3);
     let crossings: Vec<Crossings> = paths.iter().map(Crossings::of).collect();
     let attempt = |tolerance: f64, turned: bool| {
         guarded(|| {
@@ -116,7 +120,7 @@ fn arrange(mut paths: Vec<BezPath>, inside: impl Fn(&dyn Fn(usize) -> i32) -> bo
                 let path = if turned { TRANSPOSE * c.path.reverse_subpaths() } else { c.path.clone() };
                 Found { path, parent: c.parent.map(|p| p.0), outer: c.outer }
             });
-            let mut shape = clean(found.collect(), WIDTH.max(far * 16.0), EDGE.max(far * 16.0));
+            let mut shape = clean(found.collect(), WIDTH.max(noise), EDGE.max(noise));
             order(&mut shape, &paths);
             // Millions of extents from the origin the rounding is as wide as the points stand from an edge.
             if far < 1e-7 && !holds(&crossings, &paths, &shape.path(), |w| inside(&|i| w[i])) {
@@ -184,15 +188,18 @@ fn closed(path: &BezPath) -> BezPath {
 }
 
 /// Drops slivers and edges without length. A contour around one that stays is not a sliver, whatever its
-/// width: a hole must keep what it is a hole in.
+/// width: a hole must keep what it is a hole in. One whose edges are all without length goes, with what it
+/// holds.
 fn clean(swept: Vec<Found>, width: f64, edge: f64) -> Shape {
     let paths: Vec<BezPath> = swept.iter().map(|f| collapse(&f.path, edge)).collect();
     let mut keep: Vec<bool> = paths.iter().map(|p| !p.elements().is_empty() && !sliver(p, width)).collect();
     for i in 0..swept.len() {
-        let mut around = if keep[i] { swept[i].parent } else { None };
-        while let Some(p) = around {
-            keep[p] = !paths[p].elements().is_empty();
-            around = swept[p].parent;
+        if keep[i] {
+            let around: Vec<usize> = std::iter::successors(swept[i].parent, |&p| swept[p].parent).collect();
+            keep[i] = around.iter().all(|&p| !paths[p].elements().is_empty());
+            if keep[i] {
+                around.iter().for_each(|&p| keep[p] = true);
+            }
         }
     }
     let mut places = 0..;
@@ -219,7 +226,7 @@ fn sliver(path: &BezPath, width: f64) -> bool {
 }
 
 /// The signed area, summed from the path's own start: far from the origin the plain sum loses it.
-fn area(path: &BezPath) -> f64 {
+pub(super) fn area(path: &BezPath) -> f64 {
     let Some(PathEl::MoveTo(from)) = path.elements().first() else { return 0.0 };
     (Affine::translate(-from.to_vec2()) * path).area()
 }

@@ -1,6 +1,6 @@
 //! `combine` against closed forms, coincident boundaries, and point-by-point winding.
 use kurbo::{Affine, BezPath, Circle, ParamCurve, ParamCurveNearest, Point, Rect, Shape as _};
-use palladion_vector::shape::{FillRule, Op, Region, Shape, ShapeError, combine};
+use palladion_vector::shape::{FillRule, Join, Op, Region, Shape, ShapeError, combine, corners, fillet, offset};
 use std::f64::consts::PI;
 
 const OPS: [Op; 4] = [Op::Union, Op::Intersect, Op::Subtract, Op::Xor];
@@ -355,7 +355,13 @@ fn every_host_computes_the_same_bits() {
     let mut digest = 0xCBF2_9CE4_8422_2325u64;
     for case in 0..400 {
         let r = [nz(rng.path(false)), nz(rng.path(case % 4 == 0))];
-        for s in ops(&r) {
+        let mut shapes = ops(&r).to_vec();
+        if case % 8 == 1 {
+            let d = 0.3 * rng.next();
+            shapes.extend([d, -d].map(|d| offset(&r[0], d, Join::Round).unwrap()));
+            shapes.push(fillet(&shapes[0], &vec![d; corners(&shapes[0]).len()]).unwrap().0);
+        }
+        for s in shapes {
             for el in s.path().elements() {
                 let points: &[Point] = match el {
                     kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => &[*p],
@@ -369,7 +375,7 @@ fn every_host_computes_the_same_bits() {
             }
         }
     }
-    assert_eq!(format!("{digest:016x}"), "0bd45dacb85510b0");
+    assert_eq!(format!("{digest:016x}"), "d24cc51ac6fee2f4");
 }
 
 /// Winding from fine chords; kurbo's own miscounts points level with a vertex.

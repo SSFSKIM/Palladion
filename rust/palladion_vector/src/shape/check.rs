@@ -155,7 +155,7 @@ fn level(c: &CubicBez) -> Vec<f64> {
 fn beside<'a>(paths: impl Iterator<Item = &'a BezPath>) -> Vec<Point> {
     let edges: Vec<PathSeg> = paths.flat_map(|p| p.segments()).collect();
     let take = edges.len().min(POINTS / 2);
-    let each = (POINTS / 2).div_ceil(take.max(1));
+    let each = POINTS / 2 / take.max(1) | 1; // odd, so that the middle is one
     let mut out = Vec::with_capacity(2 * take * each);
     for i in 0..take {
         let c = edges[i * edges.len() / take].to_cubic();
@@ -204,6 +204,8 @@ mod tests {
         assert!(holds(&crossings, &paths, &common, both));
         assert!(!holds(&crossings, &paths, &BezPath::new(), both));
         assert!(!holds(&crossings, &paths, &square(0.0, 0.0), both));
+        let bars = [Rect::new(0.0, 0.45, 1.0, 0.55).to_path(1.0), Rect::new(0.45, 0.0, 0.55, 1.0).to_path(1.0)];
+        assert!(!holds(&bars.each_ref().map(Crossings::of), &bars, &BezPath::new(), both));
     }
 
     #[test]
