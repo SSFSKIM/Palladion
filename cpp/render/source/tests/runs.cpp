@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "keys.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
@@ -113,22 +114,6 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
   std::printf("%s: %u positions, %u frames, %.2f s\n", label, drawn, count, s);
   return out;
 }
-// What each frame shows, as the daemon keys frames.
-std::vector<ir::Hash> digests(const scene::OpenedScene& scene, source::SceneWorkers& workers, std::int64_t first, U count,
-                              const eval::Shutter& shutter) {
-  std::vector<ir::Hash> out(count);
-  for (U k = 0; k < count; ++k) {
-    if (k && scene.holds_between(first + k - 1, first + k, shutter)) {
-      out[k] = out[k - 1];
-      continue;
-    }
-    ir::Diagnostics diag;
-    const auto shown = workers.describe(first + k, shutter, diag);
-    require(shown != nullptr, "a frame has no description");
-    out[k] = scene::sections_digest(*shown);
-  }
-  return out;
-}
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -159,7 +144,7 @@ int main(int argc, char** argv) try {
   U drawn = 0, proved = 0, keyed = 0, bytes = 0, keys = 0, same = 0;
   const auto frames = draw(*device, base, workers, first, count, width, height, Frames, "frames", drawn, {}, rgba);
   require(!rgba || std::fclose(rgba) == 0, "cannot write the frames");
-  const auto digest = digests(*scene, *workers, first, count, shutter);
+  const auto digest = source::digests(*workers, first, count, shutter);
   for (const auto& runs : {draw(*device, base, workers, first, count, width, height, Runs, "runs", proved),
                            draw(*device, base, workers, first, count, width, height, Runs, "keyed", keyed, digest)})
     for (U k = 0; k < count; ++k) bytes += frames[k].bytes != runs[k].bytes, keys += frames[k].key != runs[k].key;

@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "job_io.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/media/store.h"
 
@@ -53,7 +54,8 @@ std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept
 }
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const PictureOptions& o) {
-  return W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, o.shutter_angle, o.shutter_steps);
+  return W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, ipc::overlay_from_env().c_str(),
+                                       o.shutter_angle, o.shutter_steps);
 }
 
 }  // namespace

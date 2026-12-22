@@ -544,11 +544,12 @@ class Runner:
         return bool(o and o.Ok())
 
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int]) -> int:
-        name = b.CreateString(preset)
+        name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
+        J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
         J.RenderSettingsAddShutterAngle(b, self.shutter[0])
         J.RenderSettingsAddShutterSteps(b, self.shutter[1])
         return J.RenderSettingsEnd(b)

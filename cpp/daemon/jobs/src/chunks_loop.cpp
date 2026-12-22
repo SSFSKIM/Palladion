@@ -71,7 +71,7 @@ class LoopChunks final : public ChunkPath {
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     m_.render_epoch = by_.render_epoch;
     m_.preset_key = by_.preset->key;
-    m_.shader_pack = g_.registry->content_hash();
+    m_.shader_pack = by_.drawing.registry->content_hash();
     m_.colour_config = build_id(a.q);  // source::render_epoch says why
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = by_.device;

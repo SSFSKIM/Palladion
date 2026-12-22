@@ -9,7 +9,9 @@ code of each package's own.
 - `render`, `frame` and `sheet` show the video's frames, at any size, each row drawn once and an equal frame anywhere in
   `render` a name of its first file; `keys` gives the keys the video's listing has;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
-- a job the loop does not have yet, and a renderer nobody knows: refused by name;
+- the same packages with N5's 2D function (PALLADION_2D=coverage2d), from the same daemon: nearly the same frames, under
+  keys of their own, and neither function takes a chunk of the other's;
+- a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
 - motion blur: the frames of the loop's own program at the steps and the angle that are drawn, other chunks for another
@@ -225,6 +227,31 @@ def main() -> int:
             rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
             hold(rms < 0.1 and (name != "meshes" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
                  f"preview's, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
+        n5 = {**env, "PALLADION_2D": "coverage2d"}
+        for name in ("shapes", "both", "curved"):
+            before, video = pid(env), scratch / f"{name}-n5.mkv"
+            _, ours, _ = b.master(packages[name], video, "--sink", "readback")  # its chunks are in the store from here on
+            result, listing, _ = Bench(scratch, n5, "preview", a.size).master(packages[name], video, "--sink", "readback")
+            by = np.abs(pixels(video).astype(np.int16) - drawn[name])
+            rms, own = float(np.sqrt(np.mean(by.astype(np.float32) ** 2))), {f["render_key"] for f in listing["frames"]}
+            hold(rms < 1 and (name == "curved" or 0 < by.max() < 32), f"{name}: the 2D function coverage2d's frames are "
+                 f"{rms:.3f} rms away, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
+            its = pixels(video)[60]
+            again, back, _ = b.master(packages[name], video, "--sink", "readback")
+            hold(result["encode"]["kept"] == 0 and not any(c["made"] for c in back["chunks"]) and pid(env) == before and
+                 listing["render_epoch"] != ours["render_epoch"] == back["render_epoch"] and
+                 not own & {f["render_key"] for f in ours["frames"]} and np.array_equal(pixels(video), drawn[name]),
+                 f"{name}: one daemon and one store, and each function's chunks and keys its own")
+            png = scratch / f"{name}-n5.png"
+            p = run("frame", packages[name], "--preset", "preview", "--size", a.size, "--frame", 60, "--png", png, env=n5)
+            hold(p.returncode == 0 and np.array_equal(picture(png), its), f"{name}: `frame` draws with it too {p.stderr.strip()[-200:]}")
+        for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
+                                  (n5, "shared", "preset shared"),  # which the loop has no 3D view for either
+                                  ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function")):
+            p = run("master", packages["shapes"], "--preset", preset, "--size", a.size, "--sink", "readback", "--out",
+                    scratch / "no.mkv", env=its)
+            hold(p.returncode == 1 and says in p.stderr and not (scratch / "no.mkv").exists(),
+                 f"a 2D function that would not draw: refused, {p.stderr.strip().splitlines()[-1][:200]}")
         for name, package in packages.items():
             count, raw, listing = lengths[name], scratch / f"{name}-raw", json.loads((scratch / f"{name}.mkv.json").read_text())
             keys = [f["render_key"] for f in listing["frames"]]

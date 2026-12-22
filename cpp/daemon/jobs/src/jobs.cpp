@@ -143,11 +143,16 @@ std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
 
-// #360: an output of another aspect than the package's frame is refused from the request alone,
+std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
+
+// A 2D function that this daemon's renderer does not have. And #360: an output of another aspect than the package's frame is refused from the request alone,
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
 // The delegate decides (output_matches_frame), and its render_frames holds callers that do not
 // come through here to the same check. An unknown preset is resolve_builtin's to refuse.
-void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg) {
+void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg) {
+  if (const std::string overlay = overlay_name(s); !overlay.empty() && ipc::frame_path_from_env() != ipc::FramePath::Loop)
+    throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay + ": the present renderer has one 2D function; another is " +
+                   "the frame loop's to draw with (" + ipc::kFramePathVar + "=loop)");
   const std::string name = preset_name(s);
   const std::optional<std::array<std::uint32_t, 2>> size =
       dl::builtin_output_size(name, s ? s->width() : 0, s ? s->height() : 0);
@@ -587,7 +592,7 @@ JobReply render_job(const JobRequest& q) {
   }
   require_frames(*pkg, "render");
   const fs::path out = resolve(q, r.out(), "output directory");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   const std::unique_ptr<PicturePath> path = pictures({q, "render", *pkg, r.settings(), r.entity()});
   const PictureMaker& maker = path->maker();
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
@@ -719,7 +724,7 @@ JobReply sheet_job(const JobRequest& q) {
                    " of " + std::to_string(r.cell_width()));
   const std::vector<std::int64_t> frames = named ? frames_of(r.frames(), *pkg) : spread(last - first + 1, cells, first);
 
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   const std::unique_ptr<PicturePath> path = pictures({q, "sheet", *pkg, r.settings()});
   const PictureMaker& maker = path->maker();
   // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
@@ -813,7 +818,7 @@ JobReply encode_job(const JobRequest& q) {
   const std::string sink_kind = r.sink() && r.sink()->size() ? r.sink()->str() : "hardware";
   if (sink_kind != "hardware" && sink_kind != "readback" && sink_kind != "nv12")
     throw JobError("encode: sink " + sink_kind + " is not \"hardware\", \"readback\" or \"nv12\"");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
@@ -989,7 +994,7 @@ JobReply frame_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const fs::path out = resolve(q, r.out(), "PNG");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   laps("package");
   const std::unique_ptr<PicturePath> path =
       pictures({.q = q, .job = "frame", .package = *pkg, .settings = r.settings(), .laps = &laps});
@@ -1061,7 +1066,7 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   // Keys draw nothing, so path->ready() is not asked.
   const std::unique_ptr<PicturePath> path = pictures({q, "keys", *pkg, r.settings()});
   const PictureMaker& maker = path->maker();
@@ -1194,7 +1199,7 @@ JobReply pick_job(const JobRequest& q) {
     throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
                    std::to_string(pkg->frame_count() - 1) + ")");
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);

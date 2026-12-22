@@ -25,14 +25,19 @@
 
 namespace palladion::daemon::jobs::detail {
 
-struct LoopGpu {
-  std::unique_ptr<gpu::Device> device;
+// What the frames of one 2D function are drawn with.
+struct Drawing {
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
   // The plain one's by the groups a preset chose, being made since the first request for one that will draw. The process's
   // end waits for no thread of it (palladiond.cpp).
   using Pipelines = std::shared_future<std::shared_ptr<const graph::Pipelines>>;
   std::map<std::string, Pipelines> pipelines;
+};
+
+struct LoopGpu {
+  std::unique_ptr<gpu::Device> device;
+  std::map<std::string, Drawing> drawings;  // by the function's name, each made when first asked for
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
   std::shared_ptr<media::LoopEncoder> encoder;
@@ -50,6 +55,7 @@ class LoopRequest {
   const JobRequest& q;
   const char* const job;
   LoopGpu& g;
+  Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter

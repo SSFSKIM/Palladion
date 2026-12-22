@@ -32,6 +32,8 @@ table RenderSettings {
   preset: string;     // "preview" when empty
   width: uint;
   height: uint;
+  // Which 2D function draws ($PALLADION_2D): today's when empty; "coverage2d", which only the frame loop has.
+  overlay: string;
   shutter_angle: uint;  // motion blur of this shutter length, 1 to 360 degrees; 360 is the whole frame
   shutter_steps: uint;  // plain steps, 1 to 8
 }

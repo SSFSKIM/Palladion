@@ -9,6 +9,8 @@
 #include <utility>
 
 #include "frame_keys.h"
+#include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/render/coverage2d/frame_data.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -46,10 +48,22 @@ LoopGpu& loop_gpu() {
                device->validationState().on() ? "on" : "off");
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
-  g.registry = source::make_registry(device->deviceClass());
-  g.plain = source::add_kernels(*g.registry, std::make_shared<const render::exprnodes::Package>());
   g.device = std::move(device);
   return g;
+}
+
+// A registry names the epoch, so the frames and chunks of two functions never share a key.
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
+  if (const auto it = g.drawings.find(overlay); it != g.drawings.end()) return it->second;
+  if (!overlay.empty() && overlay != render::coverage2d::kGroup)  // nor one of its members: the epoch does not tell them apart
+    throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + " names no 2D function: \"" +
+                   render::coverage2d::kGroup + "\" is N5's, and unset is today's");
+  source::Parts parts;
+  if (!overlay.empty()) parts.overlay = overlay;
+  Drawing d;
+  d.registry = source::make_registry(g.device->deviceClass(), parts);
+  d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
+  return g.drawings.emplace(overlay, std::move(d)).first->second;
 }
 
 // Into the log: what the backend reported since it had counted `before` errors.
@@ -61,28 +75,28 @@ void tell_errors(const gpu::Device& device, std::uint64_t before) {
 
 // A preset's pipelines: started, or started again where that failed. The driver's reason is in the log, since the request
 // that meets the failure may count its errors from after it.
-LoopGpu::Pipelines pipelines_for(LoopGpu& g, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
+Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
   std::string groups;
   for (const auto& i : preset->table.implementations) groups += i->node + "=" + i->group + ";";
   // Where they are there; null while they are made, or where that failed.
-  const auto made_by = [](const LoopGpu::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
+  const auto made_by = [](const Drawing::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
     if (p.wait_for(0s) == std::future_status::ready) try {
         return p.get();
       } catch (const std::exception&) {
       }
     return nullptr;
   };
-  if (const auto it = g.pipelines.find(groups);
-      it != g.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
+  if (const auto it = by.pipelines.find(groups);
+      it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
     return it->second;
   std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
-  for (const auto& [_, other] : g.pipelines)
+  for (const auto& [_, other] : by.pipelines)
     if (!base) base = made_by(other);
-  return g.pipelines[groups] = std::async(std::launch::async, [&g, preset, base] {
+  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
     const auto start = std::chrono::steady_clock::now();
     const std::uint64_t before = g.device->errorCount();
     try {
-      auto made = source::warm_pipelines(*g.plain, *preset, *g.device, base.get());
+      auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
       std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
                    seconds_since(start), made->created());
       tell_errors(*g.device, before);
@@ -109,10 +123,13 @@ void Running::settle() {
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
                          const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu()), package_(package), settings_(settings), laps_(laps),
+    : q(request), job(name), g(loop_gpu()), drawing(drawing_of(g, overlay_name(settings))), package_(package), settings_(settings), laps_(laps),
       errors_(g.device->errorCount()) {
-  preset = preset_on(*g.plain);
-  render_epoch = source::render_epoch(build_id(q), *g.registry, *g.device);
+  preset = preset_on(*drawing.plain);
+  if (const std::string overlay = overlay_name(settings); !overlay.empty() && preset->group("engine.overlay2d") != overlay)
+    throw JobError("preset " + preset_name(settings) + " keeps today's 2D function: " + ipc::kOverlayVar + "=" + overlay +
+                   " draws with the others");
+  render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
   shutter = eval::Shutter::of(*preset->table.settings);
   lap("preset");
@@ -135,7 +152,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   }
 }
 
-void LoopRequest::warm() { pipelines_for(g, preset); }
+void LoopRequest::warm() { pipelines_for(g, drawing, preset); }
 
 const std::shared_ptr<source::SceneWorkers>& LoopRequest::scene() {
   if (!scene_) scene_ = std::make_shared<source::SceneWorkers>(opened_scene(package_));
@@ -143,7 +160,7 @@ const std::shared_ptr<source::SceneWorkers>& LoopRequest::scene() {
 }
 
 LoopRequest::Making LoopRequest::make() {
-  const LoopGpu::Pipelines pipelines = pipelines_for(g, preset);
+  const Drawing::Pipelines pipelines = pipelines_for(g, drawing, preset);
   const source::SceneWorkers& from = *scene();
   lap("scene");
   Making out;
@@ -157,10 +174,10 @@ LoopRequest::Making LoopRequest::make() {
     throw JobError(std::string(e.what()) + kElsewhere);
   }
   lap("meshes");
-  out.registry = g.plain, out.preset = preset;
+  out.registry = drawing.plain, out.preset = preset;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !from.formulas->surfaces().empty()) {
     const auto start = std::chrono::steady_clock::now();
-    out.registry = source::add_kernels(*g.registry, from.formulas);
+    out.registry = source::add_kernels(*drawing.registry, from.formulas);
     out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
     out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
