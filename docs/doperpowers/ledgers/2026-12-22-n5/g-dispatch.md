@@ -498,7 +498,8 @@ operation, so lavapipe can run them.
   kernels loop over. So the check build writes what each tile's kernel found,
   one word a pass and tile, as a third slot of the set (an edged tile writes
   0 for a complex pass that will not come), and the test compares it with the
-  CPU's count. **G.2 does need the report in production,** since its promises
+  CPU's count. N5's gate jobs run that build on both backends, on the scenes with
+  the largest counts. **G.2 does need the report in production,** since its promises
   are bounds. There every pass that can be empty must have its counter written
   whole elsewhere, or N3 must allow the case.
 - **`coverage2d.cpu`** copies the finished `Y5` from a stream. The ids need a
@@ -512,8 +513,10 @@ operation, so lavapipe can run them.
   Without one, a fresh executor is made and counted, as #535 does.
 - `coverage2d`: F's one-value composite of a tile of solids, as a function.
 
-All three only add. The frame loop fills the two new fields when it first
-runs this group.
+All three only add, and no other node reads the two new fields. The frame loop
+fills them when it first runs this group; palladion-e4 passes that on. The loop's
+worker-pool change in the 44th landing also touches the workers: if the two meet
+in `WorkerScope`, G.1 is based on it.
 
 ### Order of work, each step with its test first
 
