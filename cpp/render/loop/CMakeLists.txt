@@ -44,15 +44,18 @@ set(_pld_loop_model_shards 17)
 # number, the longest started last: 552 s of ASan wall), in the order a hosted slice's seeded cost data gives every
 # other test (tools/lib/shard.py): ctest prefers a COST property to that file, so the two must agree. A test added
 # ahead of these deals them again: remeasure when the slowest shard moves off its floor (the cover check holds
-# whatever the deal; a stale COST costs only order). The caps leave about ten times the slowest release shard and three
-# times the slowest ASan one for gate load.
+# whatever the deal; a stale COST costs only order). The deal can put two long tests in one shard, so what bounds a shard
+# is each test's own length. With the readback-hold worlds the slowest is shard 3 in both builds: 79 s in release and
+# 116 s under ASan on palladion-eng1 (8 at a time), where a hosted runner takes two to four times as long.
 # Under the sanitizers the shards are the coverage run (PLD_LOOP_MODEL_COVERAGE=1, tests/model.h): each world to a
 # budget (depth first to its state budget, then seeded walks to the end, the seeds printed), reported bounded, asserting
 # coverage in place of closure: every transition kind its release run takes (tests/model_kinds.txt), every named
 # witness, every class of end. ASan is there for memory errors in the code a world executes, not for depth; the
 # exhaustive ASan run stays a hand run (the binary without PLD_LOOP_MODEL_COVERAGE). The coverage run's bar (the
 # coordinator's, 2026-12-16): the whole model under ASan at or below 850 core-seconds and no world past 200, judged on
-# palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. The costs below
+# palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. With the
+# readback-hold worlds it is 739 core-seconds, the longest test Credit.EditReserveForms at 99 (cover-same-stream had
+# grown to 252 before its coverage run started from walks to its late kinds: model_test.cpp, coverLate). The costs below
 # weights are the exhaustive run's until ci/shards.toml takes the coverage run's: a stale COST costs only order.
 # Every model test runs the model itself: no leftover bound or manifest write from a hand run, and in release no
 # coverage switch that would turn the exhaustive run into a budget.
@@ -92,9 +95,8 @@ endforeach()
 # The coverage run in release too (the coordinator's mechanical check of the kinds manifest): a second family of the
 # same shards with PLD_LOOP_MODEL_COVERAGE=1, so a regenerated manifest that some world's coverage budget cannot reach
 # fails in the release unit job of the head that regenerates it, not first under the sanitizers. Its cost, measured on
-# palladion-eng3 at 786b545e8 (8 at a time, unloaded): 43 s wall, 128 core-seconds summed, the largest world
-# cover-same-stream at 38 s. The sanitize build's own shards are this run already. The cover check proves this family
-# as it proves the first (COVERAGE).
+# palladion-eng1 with the readback-hold worlds (8 at a time): 75 core-seconds summed, the longest test 12 s. The
+# sanitize build's own shards are this run already. The cover check proves this family as it proves the first (COVERAGE).
 if(NOT PALLADION_SANITIZE)
   string(REPLACE ";PLD_LOOP_MODEL_COVERAGE=unset:" "" _pld_loop_cov_unset "${_pld_loop_unset}")
   foreach(i RANGE ${_pld_loop_last_shard})

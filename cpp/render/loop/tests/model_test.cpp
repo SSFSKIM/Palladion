@@ -165,15 +165,14 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there;
 // so is empty-after-refusal's (354 thousand), and edit-reserve/none/2's is its release run's bound (a million): below
 // those, walks included, they miss a dropped schedule (empty-after-refusal) or a discarded hold (edit-reserve/none/2).
-// cover-same-stream's reclaim (its Reclaim, the Reclaimed answer and the Room after it) lies past two million
-// transitions depth first and past 300,000 walks; three million reach it. edit-reserve/standing/2's dropped recording
-// and winner-on-two-neighbours' reclaim are past 300 thousand (since the rank form's digest: 5e41aa909's run takes them).
+// edit-reserve/standing/2's dropped recording and winner-on-two-neighbours' reclaim are past 300 thousand (since the rank
+// form's digest: 5e41aa909's run takes them). cover-same-stream has no line: its late kinds need three million from the
+// start, so its coverage run also starts from walks to them (coverLate).
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
   static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
       {"bind-block-ends-with-the-edit", {100'000, 0}},
       {"carried-arena-order/4", {100'000, 0}},
-      {"cover-same-stream", {3'000'000, 0}},
       {"cross-instance-reader/before-bind", {300'000, 0}},
       {"cross-instance-reader/after-bind", {300'000, 0}},
       {"cross-instance-reader/after-submit", {300'000, 0}},
@@ -201,11 +200,26 @@ void coverageBudget(WorldConfig& w) {
 }
 
 // Runs a world (from the end of a walk, when given one) and reports it: its states, depth, whether the space closed,
-// its end states. Every world goes through here: the coverage budget is looked up and the manifest checked.
-Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
+// its end states. Every world goes through here: the coverage budget is looked up and the manifest checked. `late`: walks
+// to where the world's late kinds lie, from which the coverage run explores too, each to the world's budget, in place of
+// one budget deep enough to reach them from the start; the manifest is checked against all of them together. The release
+// run does not take them: it explores from `prefix` alone.
+Result run(const WorldConfig& world, const std::vector<Action>& prefix = {},
+           const std::vector<std::vector<Action>>& late = {}) {
   WorldConfig w = world;
   coverageBudget(w);
   Result r = explore(w, prefix);
+  for (std::size_t i = 0; r.ok && coverageRun() && i < late.size(); ++i) {
+    const Result more = explore(w, late[i]);
+    r.ok = more.ok;
+    r.violation = more.violation;
+    r.kinds.insert(more.kinds.begin(), more.kinds.end());
+    r.witness.merge(more.witness);
+    r.states += more.states;
+    r.unique += more.unique;
+    r.finals += more.finals;
+    r.maxDepth = std::max(r.maxDepth, more.maxDepth);
+  }
   checkKinds(w, r);
   std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s", w.name.c_str(),
               static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
@@ -2182,7 +2196,7 @@ TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::Co
 // attempt's own frames as the winner's (lost-on-own-stream) takes it for one. Asserted on the losses a refused bind
 // marks, not on deferrals: deeper runs (reached within the bound once tokens are hashed by rank) revoke job 2's frame by
 // the pool fallback, a loss by revocation whose readmission the rule rightly defers. Bounded: the world does not close
-// in minutes; the revert's loss comes within a million transitions, so it runs at four.
+// in minutes, so it runs to four million transitions. The revert runs from the walk to the refusal (coverLate).
 // Not reached at the unit bound (reported by the long stage: cover re-asks): a lost waiter's ask answered Wait, then a
 // rise of the winner's forecast before the wake, which needs a third job's grant the layer has made and the core not.
 WorldConfig coverSameStream() {
@@ -2197,8 +2211,49 @@ WorldConfig coverSameStream() {
   w.jobs.push_back(job(2, 1, 1));
   return w;
 }
+// The walks to its late kinds. In both, position 1 claims K. Refused: job 2's frame is admitted beside position 1's, and
+// is done on the device but not yet released when position 1's frame is about to record, which is then refused; its
+// unwinding leaves only idle memory, so the core reclaims. Not refused: position 1 records first, and job 2's admission
+// waits for the room its release makes.
+std::optional<std::vector<Action>> coverLate(const WorldConfig& w, bool refused) {
+  const Pick pick = [refused](const World& world, const Core& core, const std::vector<Action>& acts) -> std::size_t {
+    const AttemptId p = core.current(1, 0, 1);
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Action& a = acts[i];
+      switch (a.kind) {
+        case Action::Kind::CoreStep:
+        case Action::Kind::Sched:
+        case Action::Kind::PoolEnd:
+        case Action::Kind::Deliver:
+        case Action::Kind::Finalize: return i;
+        case Action::Kind::Pool: {
+          const Effect& e = world.pool[a.index];
+          if (e.kind == Effect::Kind::Instantiate && e.job == 1 && e.pos == 0) {
+            const auto it = core.claims().find(kK);
+            if (it == core.claims().end() || it->second.state < ClaimState::Admitted) continue;
+          }
+          if (refused && e.kind == Effect::Kind::Record && e.att == p && e.unit == 1) continue;
+          if (!refused && e.kind == Effect::Kind::Instantiate && e.job == 2 && (!p || core.phase(p) < Phase::Recorded))
+            continue;
+          return i;
+        }
+        default: continue;
+      }
+    }
+    return acts.size();
+  };
+  const Goal goal = [refused](const World& world, const Core& core) {
+    const AttemptId b = core.current(2, 0, 0);
+    if (!b) return false;
+    if (refused) return core.phase(b) >= Phase::Final;
+    return core.phase(b) == Phase::Admitting && world.events.empty() && world.sched.empty();
+  };
+  return steer(w, pick, goal);
+}
 TEST(Review4, CoverSameStream) {
-  const Result r = run(coverSameStream());
+  const auto refused = coverLate(coverSameStream(), true), waits = coverLate(coverSameStream(), false);
+  ASSERT_TRUE(refused && waits) << "a walk to a late kind did not reach it";
+  const Result r = run(coverSameStream(), {}, {*refused, *waits});
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindRefusals, 0u);
@@ -2207,7 +2262,8 @@ TEST(Review4, CoverSameStream) {
   WorldConfig m = coverSameStream();
   m.core.mutation = Mutation::LostOnOwnStream;
   m.name += "/lost-on-own-stream";
-  const Result rm = explore(m);
+  m.maxStates = std::min<std::uint64_t>(m.maxStates, 100'000);  // the refusal is a step from the walk's end
+  const Result rm = explore(m, *refused);
   ASSERT_TRUE(rm.ok) << rm.violation;
   std::printf("[mutant] %-48s -> witness: losses at bind %llu\n", m.name.c_str(),
               (unsigned long long)rm.witness.lossesAtBind);
