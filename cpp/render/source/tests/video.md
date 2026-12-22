@@ -29,11 +29,16 @@ report `"whole": false`; use it to check the program, not to quote a rate.
 - **`reuse`** applies the renderer's own rule: a frame equal to the one before it is not
   drawn, and the earlier picture is copied out again.
 - **`core-POOLxWINDOW`** is the new core: its scene, loop and 2D nodes, with that many pool
-  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). It has no rule for
-  a held frame yet. Such a frame's overlay is still in the product store, so it is
+  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). Here it is asked
+  for every frame. A held frame's overlay is still in the product store, so it is
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
+- **`runs-POOLxWINDOW`** is the new core as it runs by default: a frame equal to the one before
+  is not drawn, composited or written out, and the earlier picture is delivered again
+  (`--runs`). Compare it with `reuse`, which draws as many or a few less: the
+  loop draws one position in 64 whatever it equals. The scene proves most
+  equal frames equal without describing them; the others are found as each is described.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a
@@ -87,7 +92,8 @@ must match each other's bytes, whatever their settings.
   quarter of the video, where a cost that grows with the job's length shows.
 - `nodes` is one more run of `draw` and of the new core's first row, with each renderer's own
   timestamps around its passes or nodes: GPU ms for a new, a held and a repeated frame (medians) and over every delivered
-  frame (mean). It runs in program order, so its nodes add up to more than a production frame.
+  frame (mean). `rules, new` is what the graph's rules estimate for the node in a new frame
+  ([rate.md](rate.md#which-node)). It runs in program order, so its nodes add up to more than a production frame.
   A node that publishes its product, the overlay here, is `published product`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.

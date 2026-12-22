@@ -65,13 +65,18 @@ class VideoTest(unittest.TestCase):
     def test_the_new_core_may_differ_from_today_but_not_from_itself(self):
         def core(**changes):
             return verified("core", arm="core", drawn=100, reused=0, hash="other", **changes)
-        refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8)}
-        video.check_core(refs, "p")
-        video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p")  # on lavapipe there is no other renderer
+        refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8),
+                "runs-16x8": dict(core(workers=16, slots=8), drawn=40, reused=60)}
+        video.check_core(refs, "p", 40)
+        video.check_core(refs, "p", 39)  # one still redrawn at the loop's 64th position
+        video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p", 40)  # on lavapipe there is no other renderer
         for change, why in ((dict(hash="late"), "settings"), (dict(count=99), "video"), (dict(package="old"), "video"),
-                            (dict(adapter="cpu"), "video"), (dict(drawn=99), "left out")):
+                            (dict(adapter="cpu"), "video"), (dict(drawn=99, reused=1), "left out"), (dict(drawn=99), "add up")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, why):
-                video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p")
+                video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p", 40)
+        for change, why in ((dict(hash="late"), "settings"), (dict(drawn=39, reused=61), "runs of equal frames")):
+            with self.subTest(runs=change), self.assertRaisesRegex(ValueError, why):
+                video.check_core(dict(refs, **{"runs-16x8": dict(refs["runs-16x8"], **change)}), "p", 40)
 
     def test_loop_cpu_is_split_by_kind_and_by_quarter(self):
         # The scheduler spends 1 ms on a new frame, .1 on a held one and .5 on a repeat.
@@ -91,6 +96,10 @@ class VideoTest(unittest.TestCase):
         self.assertAlmostEqual(result["published product"]["every frame"], .03)
         self.assertEqual((result["published product"]["new"], result["published product"]["held"]), (.3, 0))
         self.assertEqual(result["output"]["repeat"], 1.6)
+        self.assertNotIn("rules, new", result["output"])  # today's renderer has no estimates
+        row["node_estimate_ns"] = {"published product": [700_000] * 10 + [0] * 90, "output": [2_000_000] * 100}
+        result = video.nodes(row, KINDS)
+        self.assertEqual((result["published product"]["rules, new"], result["output"]["rules, new"]), (.7, 2))
 
     def test_a_timed_run_matches_its_own_validated_row(self):
         ref = verified("reuse")

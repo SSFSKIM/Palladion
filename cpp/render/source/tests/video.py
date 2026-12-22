@@ -73,9 +73,11 @@ def check_references(refs, package, distinct_runs):
         raise ValueError("reuse changed the video's pixels")
 
 
-def check_core(refs, package):
+def check_core(refs, package, distinct_runs):
     """The new core against today's renderer: the same video and device. Its pixels are its own, reported in
-    `difference` and never required to match; but its own rows must agree with each other."""
+    `difference` and never required to match; but its own rows must agree with each other. A `runs` row draws a held
+    frame once, or a little more often: the loop draws one position in 64 whatever it equals, and a camera that moves
+    by less than the keys can tell still changes the frame's description."""
     core = [row for row in refs.values() if row["arm"] == "core"]
     today, first = refs.get("draw", core[0]), core[0]
     for row in core:
@@ -83,25 +85,39 @@ def check_core(refs, package):
             raise ValueError("device or video differs between renderers")
         if row["hash"] != first["hash"]:
             raise ValueError("the new core's settings changed its pixels")
-        if row["drawn"] != row["count"]:
-            raise ValueError("the new core left out frames")
+        if row["drawn"] + row["reused"] != row["count"]:
+            raise ValueError("drawn and reused frames do not add up")
+    every = [row for name, row in refs.items() if row["arm"] == "core" and not name.startswith("runs")]
+    if any(row["drawn"] != row["count"] for row in every):
+        raise ValueError("the new core left out frames")
+    held = [row["drawn"] for name, row in refs.items() if name.startswith("runs")]
+    if any(drawn != held[0] or drawn < distinct_runs for drawn in held):
+        raise ValueError(f"the new core drew {held} runs of equal frames; the package has {distinct_runs}")
 
 
 def default_settings():
-    """The first run's, a window of 16, the loop's planned default (twice a pool that leaves three CPUs) and beyond."""
+    """The first run's, a window of 16, the loop's default (twice a pool that leaves three CPUs) and beyond."""
     cpus = os.cpu_count() or 4
-    planned = 2 * max(2, cpus - 3)
-    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS) for window in sorted({16, planned, 32}))]
+    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS, rate.AHEAD) for window in sorted({16, *default_window(), 32}))]
+
+
+def default_window():
+    return [2 * max(3, (os.cpu_count() or 4) - 3)]
 
 
 def nodes(row, kind):
-    """GPU ms of each node, for a new and for a held frame, and over all delivered frames."""
+    """GPU ms of each node, for a new and for a held frame, and over all delivered frames; and what the rules estimate
+    for it in a new frame, which only the new core's have."""
     result = {}
+    rules = rate.node_ns(row, "node_estimate_ns") if "node_estimate_ns" in row else {}
     for name, spent in rate.node_ns(row).items():
         result[name] = {"every frame": sum(spent) / len(spent) / 1e6}
         for which in KINDS:
             ours = [ns for ns, k in zip(spent, kind, strict=True) if k == which]
             result[name][which] = median(ours) / 1e6 if ours else None
+        if name in rules:
+            ours = [ns for ns, k in zip(rules[name], kind, strict=True) if k == "new"]
+            result[name]["rules, new"] = median(ours) / 1e6 if ours else None
     return result
 
 
@@ -130,7 +146,7 @@ def metrics(row, kind):
         result["loop_cpu_by_kind"] = {thread: {k: v["ms_per_frame"] for k, v in by_kind(ns, kind).items()}
                                       for thread, ns in at.items() if ns}
         result["loop_cpu_by_quarter"] = {thread: quarters(ns) for thread, ns in at.items() if ns}
-    result.update({k: row[k] for k in ("live_frames", "frame_bytes_at_submission", "store_bytes_at_submission", "queue_ms",
+    result.update({k: row[k] for k in ("live_frames", "frame_bytes_at_submission", "store_bytes_at_submission", "queue_ms", "ahead",
                                       "gpu_gap_ns", "frame_gpu_ns", "estimated_unit_ns", "frame_budget_bytes")
                    if k in row})
     if row["mode"] == "profile" and row["arm"] == "legacy":
@@ -195,9 +211,12 @@ def main():
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
-    parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS]",
+    parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
+    parser.add_argument("--runs", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
+                        help="the new core's rows that draw a run of equal frames once, as it does by default (one, "
+                             "with the loop's default window)")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
                              "copy only the last 16")
@@ -205,6 +224,11 @@ def main():
                         help="only the new core, on lavapipe: a check of the program and its stability, never a rate")
     args = parser.parse_args()
     core = rate.loop_arms("core", args.settings)
+    if args.runs and not core:
+        parser.error("a --runs row is checked against a --settings row")
+    if core:
+        default = [(os.cpu_count() or 4, window, rate.QUEUE_MS, rate.AHEAD) for window in default_window()]
+        core.update(rate.loop_arms("runs", default if args.runs is None else args.runs))
     rows = [*([] if args.cpu else TODAY), *core]
     if len(rows) < 2:
         parser.error("need two rows")
@@ -223,7 +247,8 @@ def main():
         path = out / f"{height}-{shot}-{row}-{mode}-{index}.json"
         if row in core:
             cmd = [BUILD / "bin/pld-source-2d", package["path"], path, *map(str, (count, width, height)), mode,
-                   "cpu" if args.cpu else "hardware", *map(str, core[row][1:])]
+                   "cpu" if args.cpu else "hardware", *map(str, core[row][1:]),
+                   "runs" if core[row][0] == "runs" else "frames"]
         else:
             cmd = [BUILD / "bin/pld-source-legacy", package["path"], path,
                    *map(str, (0, count, width, height, 1)), mode, row]
@@ -243,6 +268,11 @@ def main():
         if (got["row"], got["mode"], got["count"], got["width"], got["height"]) != (
                 "core" if row in core else row, "profile" if mode == "passes" else mode, len(packages[shot]["keys"]), width, height):
             raise ValueError(f"{path.name}: wrong sample identity")
+        if row in core:
+            kind, *settings = core[row]
+            ran = [got[k] for k in ("arm", "workers", "slots", "queue_ms", "ahead", "positions")]
+            if ran != ["core", *settings, "runs" if kind == "runs" else "frames"]:
+                raise ValueError(f"{path.name}: ran with other settings: {ran}")
         return dict(got, row=row)
 
     def launch(shot, row, mode, width, height, index=0):
@@ -294,7 +324,7 @@ def main():
             if not args.cpu:
                 check_references({row: refs[shot][row] for row in TODAY}, package["hash"], runs(package["keys"]))
             if core:
-                check_core(refs[shot], package["hash"])
+                check_core(refs[shot], package["hash"], runs(package["keys"]))
                 print(f"{height} {shot} core against today:",
                       json.dumps(refs[shot][next(iter(core))].get("difference")), flush=True)
             print(f"{height} {shot} verified, {time.monotonic() - began:.0f} s", flush=True)

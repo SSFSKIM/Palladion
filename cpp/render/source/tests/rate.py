@@ -29,21 +29,24 @@ def orders(arms, blocks=6):
 
 
 def setting(text):
-    """POOLxWINDOW or POOLxWINDOWxQUEUE: the loop's pool threads, the most frames of a job it works on at once, and the
-    ms of estimated GPU work a video may have on the queue. The loop keeps that to 4 so that an edit never waits long."""
+    """POOLxWINDOW[xQUEUE[xAHEAD]]: the loop's pool threads, the most frames of a job it works on at once, the ms of
+    estimated GPU work a video may have on the queue, and how many frames may wait behind the running one whatever
+    their estimates. The loop keeps these to 4 and 1, so that an edit never waits long."""
     values = tuple(map(int, text.split("x")))
-    if not 2 <= len(values) <= 3 or min(values) < 1:
+    if not 2 <= len(values) <= 4 or min(values[:3]) < 1 or min(values) < 0:
         raise ValueError(text)
-    return (*values, QUEUE_MS)[:3]
+    return (*values, *(QUEUE_MS, AHEAD)[len(values) - 2:])
 
 
 def loop_arms(kind, settings):
-    return {f"{kind}-{pool}x{window}" + (f"x{queue}" if queue != QUEUE_MS else ""): (kind, pool, window, queue)
-            for pool, window, queue in settings}
+    def name(pool, window, queue, ahead):
+        tail = f"x{queue}x{ahead}" if ahead != AHEAD else f"x{queue}" if queue != QUEUE_MS else ""
+        return f"{kind}-{pool}x{window}{tail}"
+    return {name(*s): (kind, *s) for s in settings}
 
 
-QUEUE_MS = 4
-FIRST_RUN = (3, 3, QUEUE_MS)  # what the first comparison ran with
+QUEUE_MS, AHEAD = 4, 1  # the loop's own
+FIRST_RUN = (3, 3, QUEUE_MS, 0)  # what the first comparison ran with
 
 
 def default_settings(steps, height):
@@ -51,8 +54,8 @@ def default_settings(steps, height):
     run's settings too. At 4K a 24 GB card holds seven frames at most: a wider window would only wait for memory."""
     cpus = os.cpu_count() or 3
     windows = (4, 7) if height > 1080 else (4, 16) if steps == 1 else (4, 8, 16)
-    return [*([] if steps == 1 else [FIRST_RUN]), *((cpus, window, QUEUE_MS) for window in windows),
-            (cpus, windows[-1], 10_000)]
+    return [*([] if steps == 1 else [FIRST_RUN]), *((cpus, window, QUEUE_MS, AHEAD) for window in windows),
+            (cpus, windows[-1], 10_000, AHEAD)]
 
 
 def check_references(refs):
@@ -66,12 +69,13 @@ def check_references(refs):
 
 
 def check_recycling(refs, views):
-    """The regions arm is only that arm if every frame reuses one view's storage for all of them.
-    With one view there is nothing to reuse."""
+    """The regions arm is only that arm if every frame reuses its views' storage, or adds them all up in one pass,
+    which needs them all at once. With one view there is nothing to reuse."""
     for arm, row in refs.items():
-        if not arm.startswith("regions") or views == 1 or row["recycled_views"] == [views, views]:
+        if not arm.startswith("regions") or views == 1 or row["stepwise_recycled"] in (None, views):
             continue
-        raise ValueError(f"{arm} recycled {row['recycled_views']} of {views} views a frame (fewest, most): "
+        raise ValueError(f"{arm} recycled {row['recycled_views']} of {views} views a frame (fewest, most) and "
+                         f"folded them in {row['fold_passes']} passes: "
                          f"{row['recycling_declined'] or 'no view is made in the unit that holds the output'}")
 
 
@@ -280,18 +284,19 @@ class Clocks:
                     memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)))
 
 
-def node_ns(row):
-    """Each frame's time in each kind of node: a node's number in the graph differs between frames."""
+def node_ns(row, key="node_ns"):
+    """Each frame's time in each kind of node: a node's number in the graph differs between frames. With
+    `node_estimate_ns`, what the rules estimate for it."""
     result = {}
-    for name, spent in row["node_ns"].items():
+    for name, spent in row[key].items():
         name = re.sub(r"#\d+", "", name)
         result[name] = [a + b for a, b in zip(result.get(name, [0] * len(spent)), spent, strict=True)]
     return result
 
 
-def nodes(row):
-    """Median GPU ms of each node over the measured frames."""
-    return {name: median(spent) / 1e6 for name, spent in node_ns(row).items()}
+def nodes(row, key="node_ns"):
+    """Median GPU ms of each node over the measured frames; its estimate with `node_estimate_ns`, where there is one."""
+    return {name: median(spent) / 1e6 for name, spent in node_ns(row, key).items()} if key in row else {}
 
 
 def table(rows):
@@ -381,7 +386,7 @@ def main():
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--sizes", type=int, nargs="+", choices=list(SIZES), default=list(SIZES), help="frame heights")
     parser.add_argument("--steps", type=int, nargs="+", choices=(1, 8), default=[1, 8], help="shutter steps")
-    parser.add_argument("--settings", type=setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS]",
+    parser.add_argument("--settings", type=setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         help="what the loop runs with, in place of default_settings()")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
@@ -410,7 +415,7 @@ def main():
             subprocess.run(cmd, env=environment(mode == "verify", out, args.copy), stdout=log, stderr=subprocess.STDOUT,
                            timeout=720, check=True)
         row = json.loads(path.read_text())
-        if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"]] != settings:
+        if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"], row["ahead"]] != settings:
             raise ValueError(f"{path.name}: ran with other settings")
         if (row["arm"], "passes" if "node_ns" in row else row["mode"], row["width"], row["height"], row["count"]) != (kind, mode, width, height, COUNT):
             raise ValueError(f"{path.name}: wrong sample identity")
@@ -452,7 +457,7 @@ def main():
                           driver_allocations_per_frame=row["driver_allocations"] / COUNT,
                           driver_frees_per_frame=row["driver_frees"] / COUNT, driver_bytes=row["driver_bytes"])
             result.update({k: row[k] for k in ("units", "live_frames", "frame_bytes_at_submission",
-                                              "store_bytes_at_submission", "queue_ms", "gpu_gap_ns", "frame_gpu_ns",
+                                              "store_bytes_at_submission", "queue_ms", "ahead", "gpu_gap_ns", "frame_gpu_ns",
                                               "estimated_unit_ns", "frame_budget_bytes") if k in row})
             print(json.dumps(result), flush=True)
             return result
@@ -470,16 +475,18 @@ def main():
         save()
         # Once more with the graph's timestamps around each node: in program order, which a recycled view refuses.
         # Today's renderer names its own passes; `step3d` there contains the ones after it.
-        data["nodes"], data["node_clocks"] = {}, {}
+        data["nodes"], data["node_estimates"], data["node_clocks"] = {}, {}, {}
         for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]:
             with Clocks() as clocks:
                 row = launch(arm, "passes", width, height, steps)
             # Plain is drawn here with the first run's settings, which need not be a timed arm's; the pixels are.
             match(dict(refs.get(arm, refs[arms[1]]), slots=row["slots"], workers=row["workers"]), row)
             by_node = data["nodes"][arm] = nodes(row)
+            rules = data["node_estimates"][arm] = nodes(row, "node_estimate_ns")
             data["node_clocks"][arm] = clock = clocks.over(row)
             print(f"{arm}, GPU ms by node (median frame), clocks {json.dumps(clock)}: " +
-                  ", ".join(f"{name} {ms:.3f}" for name, ms in by_node.items()), flush=True)
+                  ", ".join(f"{name} {ms:.3f}" + (f" (rules {rules[name]:.3f})" if name in rules else "")
+                            for name, ms in by_node.items()), flush=True)
         print(f"{height}p, {steps} step{'s' * (steps > 1)}\n{table(data['overview'])}", flush=True)
         save()
 

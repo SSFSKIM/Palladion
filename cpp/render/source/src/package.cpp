@@ -1,6 +1,7 @@
 #include "palladion/render/source/package.h"
 
-#include <optional>
+#include <algorithm>
+#include <exception>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -40,23 +41,92 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
-                             Positions positions)
+                             Positions positions, std::span<const ir::Hash> keys)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
-  if (positions == Positions::Frames)
+  if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
+  if (positions == Positions::Frames) {
     for (const std::int64_t f : frames) runs_.push_back({f, 1});
-  for (std::size_t at = positions == Positions::Frames ? frames.size() : 0; at < frames.size();) {
+    return;
+  }
+  // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
+  const auto follows = [&](std::int64_t a, std::int64_t b) { return a >= 0 && b < workers_->scene->duration() && b == a + 1; };
+  // Which entity a pixel shows is in no key: two like meshes may trade places. With ids, only what is proved joins.
+  if (!keys.empty() && !roots_.ids) {
+    for (std::size_t k = 0; k < frames.size(); ++k)
+      if (k && follows(frames[k - 1], frames[k]) && keys[k] == keys[k - 1])
+        ++runs_.back().length;
+      else
+        runs_.push_back({frames[k], 1});
+    return;
+  }
+  for (std::size_t at = 0; at < frames.size();) {
     std::size_t end = at + 1;
-    // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
-    while (end < frames.size() && frames[end] == frames[end - 1] + 1 && frames[end] != 0 &&
-           frames[end] != workers_->scene->duration())
-      ++end;
+    while (end < frames.size() && follows(frames[end - 1], frames[end])) ++end;
     const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
     runs_.insert(runs_.end(), runs.begin(), runs.end());
     at = end;
   }
+  if (roots_.ids) return;
+  // Every frame of a proved run has its first frame's description, so comparing the first frames of two neighbouring
+  // runs compares the two frames that meet.
+  evaluations_.resize(runs_.size());
+  for (std::size_t k = 1; k < runs_.size(); ++k)
+    evaluations_[k].compared =
+        k % loop::kDrawnEvery && follows(runs_[k - 1].first + runs_[k - 1].length - 1, runs_[k].first);
+}
+
+PackageSource::Described PackageSource::evaluate(std::uint32_t pos, bool own) {
+  const auto describe = [&] {
+    Described out;
+    out.description = workers_->describe(runs_[pos].first, preset_->table.settings->shutter_steps, out.diagnostics);
+    return out;
+  };
+  if (evaluations_.empty()) return describe();
+  Evaluation& e = evaluations_[pos];
+  std::unique_lock lock(mutex_);
+  evaluated_.wait(lock, [&] { return e.state != Evaluation::State::Running; });
+  if (e.state == Evaluation::State::Done) {
+    if (!own) return {};
+    if (e.kept) return *std::exchange(e.kept, std::nullopt);
+    lock.unlock();
+    return describe();  // asked for again
+  }
+  e.state = Evaluation::State::Running;
+  lock.unlock();
+  Described out;
+  std::exception_ptr failed;
+  try {
+    out = describe();
+  } catch (...) {
+    failed = std::current_exception();
+  }
+  lock.lock();
+  // One that throws is evaluated again, and reported, when the loop asks for that position itself.
+  e.state = failed ? Evaluation::State::None : Evaluation::State::Done;
+  if (out.description && !out.diagnostics.has_errors()) e.digest = out.description->digest;
+  if (!own && !failed) e.kept = std::move(out);
+  lock.unlock();
+  evaluated_.notify_all();
+  if (own && failed) std::rethrow_exception(failed);
+  return out;
+}
+
+bool PackageSource::repeats(std::uint32_t pos) {
+  if (evaluations_.empty() || !evaluations_[pos].compared) return false;
+  evaluate(pos - 1, false);
+  std::lock_guard lock(mutex_);
+  Evaluation& e = evaluations_[pos];
+  // The first answer stands: a later one could differ if evaluating the position before had failed.
+  if (!e.repeats) e.repeats = e.digest && e.digest == evaluations_[pos - 1].digest;
+  return *e.repeats;
+}
+
+std::uint32_t PackageSource::drawn() const {
+  std::lock_guard lock(mutex_);
+  return positions() - std::uint32_t(std::ranges::count(evaluations_, true, &Evaluation::repeats));
 }
 
 std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) const {
@@ -80,13 +150,15 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   if (settings.output_transform != "sRGB")
     return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + settings.output_transform +
                   "'; the output kinds encode sRGB only");
-  ir::Diagnostics diagnostics;
-  auto description = workers_->describe(frame, settings.shutter_steps, diagnostics);
+  auto [description, diagnostics] = evaluate(pos, true);
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  // Its own evaluation is done by now, so whoever needs it is not kept waiting while this waits for the one before.
+  result->repeats = repeats(pos);
+  if (result->repeats) return result;
   auto built = graph::build_today(*description, *registry_, roots_);
   if (!built.graph) {
     std::string why = "graph construction failed";

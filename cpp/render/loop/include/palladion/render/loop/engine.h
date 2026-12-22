@@ -88,6 +88,10 @@
 
 namespace palladion::render::loop {
 
+// A position whose number divides by this is never a repeat (Described::repeats). A picture is committed once the
+// position after its last repeat has been described, so this is the most descriptions a commit waits for.
+inline constexpr std::uint32_t kDrawnEvery = 64;
+
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
   std::shared_ptr<const regions::FrameContext> context;
@@ -100,6 +104,10 @@ struct Described {
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
   std::string refusal;
+  // The picture of the position before it in this stream, which the job also has: nothing else here is set. It is put
+  // out as one more of that picture, frames() times. Never where kDrawnEvery divides the position, 0 included. The same
+  // position always gets the same answer. (A source compares the two positions' keys, so each of a row of these repeats the one before it.)
+  bool repeats = false;
 };
 
 // A job's positions, described on a pool thread (the demand pass).
@@ -110,7 +118,8 @@ class JobSource {
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
   // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
   // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
-  // makes a run (scene::OpenedScene::runs), never equal keys at its ends.
+  // (scene::OpenedScene::runs) or every neighbour's key equal makes a run, never equal keys at its ends. A source that
+  // learns it only by describing a position says so there (Described::repeats).
   virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
     (void)stream, (void)pos;
     return 1;
