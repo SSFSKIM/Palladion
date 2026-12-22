@@ -130,7 +130,7 @@ public:
     uint64_t mostHeldBytes() const;
 
     // From any thread, one segment's calls in order: bytes of its stream, and its end with its failure, if any. The last
-    // end closes the file. False once the muxer reads no more, or for a segment that ended; one segment's failure stops no
+    // end closes the file. False once the muxer reads no more, or for a segment that is not claimed or has ended; one segment's failure stops no
     // other.
     bool write(uint32_t segment, std::vector<uint8_t> bytes);
     bool end(uint32_t segment, const std::string& failure);

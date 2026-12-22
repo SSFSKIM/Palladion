@@ -58,7 +58,8 @@ std::string LoopFile::claim(uint32_t segment, const VideoFormat& format) {
     std::lock_guard l(impl_->m);
     if (segment >= impl_->segments.size()) return "the file has no segment " + std::to_string(segment);
     const VideoFormat& f = impl_->format;
-    if (format.width != f.width || format.height != f.height || format.rate.num != f.rate.num || format.rate.den != f.rate.den)
+    if (format.width != f.width || format.height != f.height ||
+        uint64_t(format.rate.num) * f.rate.den != uint64_t(f.rate.num) * format.rate.den)
         return "the file's pictures have another size or rate";
     Impl::Segment& s = impl_->segments[segment];
     if (std::exchange(s.claimed, true) || s.ended) return "segment " + std::to_string(segment) + " has had its writer";
@@ -69,7 +70,7 @@ bool LoopFile::write(uint32_t segment, std::vector<uint8_t> bytes) {
     Impl& f = *impl_;
     {
         std::lock_guard l(f.m);
-        if (f.segments.at(segment).ended) return false;
+        if (!f.segments.at(segment).claimed || f.segments[segment].ended) return false;
         if (segment != f.turn) {
             f.mostHeld = std::max(f.mostHeld, f.heldBytes += bytes.size());
             auto& held = f.segments[segment].held;
@@ -86,7 +87,7 @@ bool LoopFile::end(uint32_t segment, const std::string& failure) {
     Impl& f = *impl_;
     std::lock_guard mux(f.muxM);
     std::unique_lock l(f.m);
-    if (f.segments.at(segment).ended) return !f.stopped;
+    if (!f.segments.at(segment).claimed || f.segments[segment].ended) return false;
     f.segments[segment].ended = true;
     ++f.ended;
     if (f.failure.empty() && !failure.empty()) f.failure = "segment " + std::to_string(segment) + ": " + failure;

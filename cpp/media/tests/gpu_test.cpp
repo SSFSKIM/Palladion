@@ -908,7 +908,12 @@ TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
             const std::string file = g.out + "/loop-parts.mp4";
             const auto joined = LoopFile::create(pinnedTool("ffmpeg"), kHardware, file, uint32_t(streams.size()), &why);
             if (!joined) return std::vector<ref::YuvFrame>{};
-            for (uint32_t i = 0; i < streams.size(); ++i) joined->write(i, streams[i]), joined->end(i, "");
+            for (uint32_t i = 0; i < streams.size(); ++i) {
+                EXPECT_FALSE(joined->write(i, streams[i])) << "not claimed: these bytes would be there twice";
+                EXPECT_EQ(joined->claim(i, kHardware), "");
+                EXPECT_TRUE(joined->write(i, streams[i]));
+                EXPECT_TRUE(joined->end(i, ""));
+            }
             EXPECT_TRUE(joined->finished()) << joined->failure();
             return decode(file);
         };
@@ -945,7 +950,7 @@ TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
             feeder.run(pictures.first((over ? 4 : 3) * size), "", loopfeed::Fault::None, &failure, fewer);
             if (over) EXPECT_NE(failure.find("runs past the last part's end, 64"), std::string::npos) << failure;
             else EXPECT_EQ(failure, "");
-            EXPECT_GE(written.size(), over ? 1u : 2u);
+            if (!over) EXPECT_EQ(written, (std::vector<uint32_t>{0, 1}));  // else as many as were out when it failed
             for (uint32_t i : written) EXPECT_TRUE(some[i] == got[i]) << "part " << i;
         }
     }
