@@ -149,7 +149,7 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
     // chunks have other keys.
     if (!any && std::ranges::none_of(keys, [&](const std::string& k) { return theirs.find(k).has_value(); }))
       std::fprintf(stderr, "palladion: %s holds none of this video's chunks: a worker needs the same package, --preset, "
-                   "--size, --shutter-angle, --shutter-steps and --sink\n", dir.c_str());
+                   "--size, --shutter-angle, --shutter-steps, --sink and --bits\n", dir.c_str());
   }
   settle();
   bool told = false;

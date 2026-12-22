@@ -14,6 +14,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/render/loop/outputs.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -160,6 +161,11 @@ class LoopChunks final : public ChunkPath {
     if (refused && !g_.host->opened().empty()) g_.host = media::createLoopEncoderHost(*g_.device, why);
     if (!g_.host) return false;
     const media::LoopEncoderOptions o = session();
+    // Room for two rings by name, for two encoders or for one that takes another's place: the default is a share of what
+    // other processes left of the device's memory when the daemon started.
+    const std::uint64_t surface = loop::linear_surface_bytes(o.format.width, o.format.height, o.format.bits) + (1u << 20);
+    gpu::Budget& surfaces = g_.device->surfaceBudget();
+    surfaces.setLimit(std::max(surfaces.limit(), 2 * o.ring * surface));
     for (auto& e : g_.encoders)
       if (e && !same(*e, o)) e.reset();
     if (!g_.encoders[0]) g_.encoders[0] = media::createLoopEncoder(*g_.device, o, why);
