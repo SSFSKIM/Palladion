@@ -30,16 +30,6 @@ namespace palladion::render::source::rate {
 inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
 
-// #636 makes register_composite take a second, defaulted ViewReads.
-// Refuse the opt-in arm on older builds instead of reporting a no-op.
-template<class... Args>
-void active_tiles(graph::Registry& r, void (*registration)(graph::Registry&, Args...)) {
-  if constexpr (sizeof...(Args) == 1)
-    registration(r, Args::ActiveTiles...);
-  else
-    throw std::runtime_error("regions requires the #636 composite and graph support");
-}
-
 // Every submission's GPU interval, by frame, for a profile. Read as the job goes: the layer keeps the last few thousand.
 class GpuTimes {
  public:

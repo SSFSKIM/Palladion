@@ -160,12 +160,13 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   graph::register_graph_tuning(registry);
   const bool restricted = arm == "regions";
   view3d::register_view3d(registry, restricted ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored);
-  if (restricted)
-    source::rate::active_tiles(registry, regions::register_composite);
-  else if (mode == "default-contraction" || mode == "both")
+  if (mode == "default-contraction" || mode == "both") {
     regions::testing::default_contraction(registry);
-  else
-    regions::register_composite(registry);
+  } else {
+    const auto reads = restricted ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole;
+    regions::register_composite(registry, reads);
+    regions::register_composite_views(registry, reads);
+  }
   if (mode == "old-encode" || mode == "both")
     register_old_encode(registry);
   else
