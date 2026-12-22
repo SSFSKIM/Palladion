@@ -572,7 +572,7 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
         break;
       }
     Key& key = out.index[ti].key;
-    key = tile_seed(seed, tx, ty);
+    key = tile_seed(seed, tx, ty, uint32_t(all.size() - cut));
     Masks* extra = !side.empty() && side[ti] >= 0 ? &out.masks[side[ti]] : nullptr;
     // per edged entry: its edges and the constant K (the winding at the tile's top-left corner less what the
     // in-list edges give there)
@@ -585,7 +585,7 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
       const Entry& en = all[i];
       const DrawWork& w = work[en.draw];
       uint32_t rank = uint32_t(i - cut);
-      key_entry(key, rank, w.paint.rule, w.backdrop[en.pt], en.edged, !en.edged && w.paint.opaque);
+      key_entry(key, rank, w.paint.rule, w.backdrop[en.pt], en.edged, !en.edged && w.paint.opaque, w.count[en.pt]);
       if (!en.edged) continue;
       Ed& ed = eds[i];
       int64_t K = w.backdrop[en.pt];

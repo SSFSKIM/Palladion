@@ -25,8 +25,9 @@ using Record = std::span<const uint32_t>;
 
 // A tile key is for one position. Cross-position reuse needs a different
 // key. Seed by version, grid, extent, position, tolerance and sample
-// pattern. Add one term per post-cut entry (rank, rule, corner backdrop,
-// edged and opaque-solid flags) and one per in-list segment (rank,
+// pattern, plus the post-cut entry count. Add one term per surviving entry
+// (rank, segment count, rule, corner backdrop, edged and opaque-solid flags)
+// and one per in-list segment (rank,
 // directed absolute snapped ends). Never use a draw index, paint, entity,
 // pointer, or the record itself: area and four bits don't imply a mask.
 struct Index {

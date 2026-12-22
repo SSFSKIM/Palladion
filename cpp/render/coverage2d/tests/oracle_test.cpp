@@ -190,6 +190,35 @@ TEST(Coverage2d, DeepZoomSharedEdge) {
   }
 }
 
+TEST(Coverage2d, Murmur3PublishedVerification) {
+  // aappleby/smhasher src/KeysetTest.cpp VerificationTest and src/main.cpp Murmur3C.
+  std::array<uint32_t,64> input{};
+  std::array<uint32_t,1024> digests{};
+  for (uint32_t i=0;i<256;++i) {
+    auto h = key_detail::murmur128(input, i, 256-i);
+    std::copy(h.begin(), h.end(), digests.begin()+4*i);
+    input[i/4] |= i << (8*(i%4));
+  }
+  EXPECT_EQ(key_detail::murmur128(digests,4096,0)[0], 0xb3ece62au);
+}
+
+TEST(Coverage2d, SegmentOrderIsFreeButMultiplicityAndCountsAreNot) {
+  Key k = tile_seed({},3,4,1), other = k;
+  EXPECT_NE(k, tile_seed({},3,4,2));
+  key_entry(k,0,false,-1,true,false,2);
+  key_entry(other,0,false,-1,true,false,4);
+  EXPECT_NE(k,other);
+  other = k;
+  key_segment(k,0,2,1,-5,8);
+  key_segment(k,0,1,2,8,-5);
+  key_segment(other,0,1,2,8,-5);
+  key_segment(other,0,2,1,-5,8);
+  EXPECT_EQ(k,other);
+  key_segment(other,0,2,1,-5,8);
+  key_segment(other,0,2,1,-5,8);
+  EXPECT_NE(k,other);
+}
+
 // Mixing the rank into the same word as x0 lets a pair of ranks cancel a pair of x0 values in every lane, and
 // the terms' sum is then blind to an exchange of the other ends.
 TEST(Coverage2d, ExchangedSegmentEndsChangeTheKey) {
@@ -206,8 +235,11 @@ TEST(Coverage2d, ExchangedSegmentEndsChangeTheKey) {
     Key k{};
     auto segment = [&](uint32_t rank, int32_t x0, int32_t x1) {
       for (uint32_t l=0;l<4;++l) {
-        uint32_t h = key_detail::lane(l, rank | 0x80000000u);
-        for (int32_t w : {x0,-1024,x1,17408}) h = key_detail::step(h, uint32_t(w));
+        uint32_t h = (0x9e3779b9u * (l+1)) ^ ((rank | 0x80000000u) * 0x85ebca6bu);
+        for (int32_t w : {x0,-1024,x1,17408}) {
+          h ^= std::rotl(uint32_t(w)*0xcc9e2d51u,15)*0x1b873593u;
+          h = std::rotl(h,13)*5 + 0xe6546b64u;
+        }
         k[l] += key_detail::finish(h);
       }
     };
@@ -225,6 +257,28 @@ TEST(Coverage2d, ExchangedSegmentEndsChangeTheKey) {
   EXPECT_NE(base.pixels.at(changed), now.pixels.at(changed));
   EXPECT_NE(base.index[0].key, now.index[0].key);
   EXPECT_FALSE(rebase(base.view(), now.view(), 0));
+}
+
+// Even with rank as a separate word, using the same word mix in every
+// lane let a single draw trade the ends of two contours undetected.
+TEST(Coverage2d, ExchangedEndsWithinOneDrawInvalidateCoverage) {
+  auto frame = [](float a, float b) {
+    curve::Path path;
+    auto contour = [&](int x, int y, float end) {
+      const float top = float(y) / kGrid;
+      path.move_to({-600,top}).line_to({float(x)/kGrid,top}).line_to({end,16}).line_to({-600,16}).close();
+    };
+    contour(-494862,-153624,a);
+    contour(1689391,-939553,b);
+    return render({1024,16,{draw(path)}});
+  };
+  auto before = frame(2,14), after = frame(14,2);
+  constexpr size_t pixel = 14*1024 + 12;
+  ASSERT_EQ(before.pixels.at(pixel)[1], 0x3c000000u);
+  ASSERT_EQ(after.pixels.at(pixel), Y5{});
+  ASSERT_NE(canonical(before.view().tile(0)), canonical(after.view().tile(0)));
+  EXPECT_NE(before.index[0].key, after.index[0].key);
+  EXPECT_FALSE(rebase(before.view(), after.view(), 0));
 }
 
 TEST(Coverage2d, EdgeOnTheTileBoundaryTouchesThePixelBefore) {
