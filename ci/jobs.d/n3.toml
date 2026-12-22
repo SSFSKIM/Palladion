@@ -55,7 +55,8 @@
 # graph-check.log carry each executor's name and validation mode, and no absolute path or NAME=value assignment.
 # On linux, lavapipe alone: on that role alone the script requires the lock's cpu-vulkan extra and runs lavapipe from the
 # manifest the install's environment gives as PALLADION_LAVAPIPE_ICD, failing by name where either is absent.
-# There it stays on demand (`tools/gate run graph-check --host linux`).
+# There it stays on demand (`tools/gate run graph-check --host linux`): on 16 shared vCPU, 1.4 to 3 minutes with
+# LP_NUM_THREADS=4 and 1.2 to 1.6 with 16.
 # Proposed for premerge once M3 has landed, after one untimed run on each host it names.
 name = "graph-check"
 hosts = ["mac", "l4", "linux"]
