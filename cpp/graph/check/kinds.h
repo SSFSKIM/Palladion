@@ -117,6 +117,14 @@ const std::vector<Chain>& chains();
 /// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
 void register_shutter(Registry& r);
 
+/// g.fit {seed, load}: g.field's group under a fit check (Executable::fits), an extension of the world like the
+/// shutter's. Member g.fit.gpu declares `load` units of work it does not do, at kFitLoadPs each beside the placeholder's
+/// fixed term, and says it fits where that is within the device's hard ceiling, or, on a device with none, within
+/// kFitOwnPs, a limit of its own; g.fit.cpu always fits. Equal bytes: g.field's.
+void register_fit(Registry& r);
+inline constexpr std::uint64_t kFitLoadPs = 1'000'000;
+inline constexpr std::uint64_t kFitOwnPs = 25'000'000'000;
+
 /// The per-lifetime fill's kinds (InstanceContext::lifetime_fill), an extension of the world like the shutter's:
 ///   g.lifetime        {in}: a picture through own scratch declared lifetime-local (SlotTemplate::lifetime_local),
 ///                     written whole ("stage", csToBytes), rewritten under a ReadWrite use ("touch") and read back
@@ -136,9 +144,10 @@ void register_lifetime(Registry& r);
 ///                         writes nothing outside what is needed of the view (RecordContext::needed).
 ///   g.rfold               {views: a list}: regional, a pass per step summing view k into an accumulator, in step order,
 ///                         the picture written at the last step
+///   g.rfold.4, g.rfold.8  the same with that many views a pass: a pass writes each view's term, the next sums them
 ///   g.rfold.acc           the same in one pass on the Step axis, accumulating into the picture
 ///   g.rsep, g.rpost       {gain}: input * gain + 1/8; g.rpost regional, g.rsep not
-/// `reads`: what the two folds read of each view, and state that they read (Executable::input_region).
+/// `reads`: what the folds read of each view, and state that they read (Executable::input_region).
 enum class RecycleReads : std::uint8_t {
   Whole,     // each view whole, and nothing stated
   Unstated,  // recycle_read's rectangle of each step, a pixel outside it adding nothing; and nothing stated

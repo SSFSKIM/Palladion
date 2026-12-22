@@ -107,6 +107,7 @@ TEST_P(Trace, OnePipelineIsDeclaredTwice) {
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
+TEST_P(Trace, FitCheck) { fit_arm(ex_); }
 TEST_P(Trace, Shutter) { shutter_arm(ex_); }
 
 // Each output does a compute write to its own target and a copy out of it. A second
