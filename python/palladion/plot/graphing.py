@@ -1222,6 +1222,9 @@ class GraphMethods:
         if (reader.path or reader.view is not None
                 or (isinstance(reader.graph, FunctionGraph) and self._fixed_unmoved(reader.graph))):
             return reader.projected
+        if getattr(self, "_cross", (None, None))[1] is not None:  # the x axis can lie elsewhere than at 0
+            y = self.y_axis
+            return lambda x: self.c2p(x, self._origin_shift([y.x_min, y.x_max]))
         return self.c2p
 
     def _moving_area(self, graph, a, b, color, opacity, bounded_graph, **kwargs) -> MovingRegion:

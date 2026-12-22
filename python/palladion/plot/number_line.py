@@ -336,7 +336,7 @@ class NumberLine(Line):
         """Adds the numbers a fit made and measured, as `self.numbers` (or `self.labels`)."""
         if plan.numbers is False:
             return
-        role = "label" if plan.named or self.scaling.custom_labels else "number"
+        role = "label" if plan.named or plan.write is not None or self.scaling.custom_labels else "number"
         for label in plan.labels:
             if label.mob.key is None:
                 label.mob.node.key = self._part_key(role)

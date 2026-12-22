@@ -28,7 +28,7 @@ import numpy as np
 from palladion.mobject import Mobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DL, UR
 
-from ._ranges import DataRange, multiple, round_step
+from ._ranges import BarRange, DataRange, multiple, round_step
 from .scale import LinearBase
 
 TOUCH = 0.08            # labels nearer than this read as one
@@ -111,11 +111,12 @@ def words(label, font_size: float, **style) -> Mobject:
 
 
 def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", ""),
-            equal: bool = False) -> AxesFit:
+            equal: bool = False, cross=(None, None), share=(None, None)) -> AxesFit:
     """The fit of `Axes(within=, names=, numbers=)`, each argument the x axis's and the y
     axis's. An axis's `include_numbers` and `numbers_to_include` ask for numbers as
     `numbers=` does, which is read first. `units` is written after each axis's numbers.
-    `equal` draws one unit of x as long as one of y."""
+    `equal` draws one unit of x as long as one of y. `cross` is the value of each axis that the
+    other crosses it at, and `share` the `Shared` place of each, from `aligned_axes`."""
     if equal and area is None:
         raise TypeError(f"{says}: equal_units= shares the room of an area between the axes: give within= too, or lengths "
                         "in the proportion of the ranges")
@@ -128,16 +129,27 @@ def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers,
             if abs(config.get("rotation", 0.0) - turn) > 1e-9:
                 raise ValueError(f"{says}: axes fitted to an area run across it and up it: leave out the rotation in "
                                  f"{axis}_axis_config, or give lengths and place the axes yourself")
-    plans = []
-    for i, (terms, config, wanted) in enumerate(zip(ranges, configs, _pair(numbers, "numbers", says))):
+    plans, numbers = [], _pair(numbers, "numbers", says)
+    unsaid = [n is None and "include_numbers" not in c and c.get("numbers_to_include") is None
+              for n, c in zip(numbers, configs)]
+    for i, (terms, config, wanted) in enumerate(zip(ranges, configs, numbers)):
         if wanted is None:
             listed = config.get("numbers_to_include")
             wanted = bool(config.get("include_numbers")) if listed is None else list(listed)
-        choose = chooses(terms) and (area is not None or wanted is not False)
+        choose = chooses(terms) and (area is not None or wanted is not False or isinstance(terms, BarRange))
         step = [terms[0], terms[1], 1.0 if len(terms) == 2 else terms[2]]
+        if isinstance(terms, BarRange):
+            step = terms
+            if terms.names is not None:  # a name for each bar, and no tick above it
+                wanted = terms.names if wanted is True or unsaid[i] else wanted
+                config.setdefault("include_ticks", False)
         length = None if area is not None else lengths[i] or (float(terms[1]) - float(terms[0])) * config.get("unit_size", 1)
         plans.append(Plan(says, f"{'xy'[i]}_range", i, step, config, wanted, exclude=excluded[i], choose=choose,
                           length=length, unit=units[i]))
+    for p, at, place in zip(plans, cross, share):
+        p.cross, p.shared = p.crossed(at), place
+        while place is not None and p.step < place.step * (1 - 1e-9) and p.coarser():
+            pass
     made = [None if n is None else words(n, config.get("font_size", 36))
             for n, config in zip(_pair(names, "names", says), configs)]
     if equal:
@@ -154,12 +166,22 @@ def _pair(given, what: str, says: str):
     if what == "numbers" and isinstance(given, bool):
         return given, given
     if isinstance(given, (tuple, list)) and len(given) == 2:
-        if what == "names" or all(isinstance(v, (bool, Mapping, tuple, list, range, np.ndarray)) for v in given):
+        if what == "names" or all(isinstance(v, (bool, Mapping, tuple, list, range, np.ndarray)) or callable(v) for v in given):
             return tuple(given)
     form = ('names=("year", "grams")' if what == "names" else
-            "numbers=True, or one for each axis: True, False, the values to number, or labels by value, as "
-            'numbers=({1: "1 year", 2: "2 years"}, True)')
+            "numbers=True, or one for each axis: True, False, the values to number, labels by value, or how to write a "
+            'value, as numbers=({1: "1 year", 2: "2 years"}, True) or numbers=(lambda v: f"{100 * v:g}%", True)')
     raise TypeError(f"{says}: {what}={given!r} is not {what} for the two axes: write {form}")
+
+
+@dataclass
+class Shared:
+    """The place an axis has in common with those of other plots: where its range starts and
+    ends in the scene, and the least step its ticks take (0: any)."""
+
+    start: float
+    end: float
+    step: float = 0.0
 
 
 def chooses(terms) -> bool:
@@ -171,13 +193,18 @@ def chooses(terms) -> bool:
 class Plan:
     """One axis, `dim` 0 across or 1 up: what was asked for, and what is decided.
 
-    `numbers` is False, True, the values to number, or labels by value. With `choose` the
+    `numbers` is False, True, the values to number, labels by value, or a function that writes
+    the label of a value (`write`), which leaves the values to the axis. With `choose` the
     step is the plan's to choose. `config` is the number line's keywords. An axis that is
     not fitted has its `length`, and its tip covers the end of its range, as Manim's does."""
 
     def __init__(self, says: str, name: str, dim: int, terms, config: dict, numbers=False, *, exclude=(),
                  choose: bool = False, length: float | None = None, smaller: str = SMALLER, unit: str = ""):
+        self.write, numbers = (numbers, True) if callable(numbers) else (None, numbers)
         self.says, self.name, self.dim, self.config, self.numbers = says, name, dim, config, numbers
+        self.bars = terms if isinstance(terms, BarRange) else None
+        self.cross: float | None = None  # the value the other axis crosses at; None: Manim's rule
+        self.shared: Shared | None = None
         self.smaller = smaller  # the keyword that makes the labels smaller, for messages
         self.unit = unit
         self.scaling = config.get("scaling") or LinearBase()
@@ -222,9 +249,28 @@ class Plan:
     def terms(self) -> list[float]:
         return [self.low, self.high, self.step]
 
+    def crossed(self, at) -> float | None:
+        """The value of this axis that `cross_at=` names: a number, "low" or "high"."""
+        if at is None:
+            return None
+        ends = {"low": self.low, "high": self.high}
+        v = ends.get(at) if isinstance(at, str) else at
+        if isinstance(v, (int, float, np.number)) and not isinstance(v, bool):
+            if isinstance(at, str):
+                return float(self.scaling.function(v))
+            if -1e-9 <= self.fraction(v) <= 1 + 1e-9:
+                return float(v)
+            raise ValueError(f"{self.says}: cross_at= puts the other axis at {_num(v)}, outside "
+                             f"{self.name}={_show(self.low, self.high)}: give a value in it, \"low\" or \"high\"")
+        raise TypeError(f"{self.says}: cross_at= is, for x and for y, the value where the other axis crosses, \"low\" or "
+                        f"\"high\" for an end of the range, or None: cross_at=(\"low\", 0), not {at!r}")
+
     # -- ticks ------------------------------------------------------------------------------
     def _round_steps(self) -> Iterator[tuple[float, list[float]]]:
         """Each round step and its ticks, finest first."""
+        if self.bars is not None:
+            yield from self.bars.steps()
+            return
         size, last = self.high - self.low, None
         for count in range(10, 0, -1):
             step = round_step(size / count)
@@ -282,8 +328,8 @@ class Plan:
             self._probe = NumberLine(include_ticks=False, _plan=bare, **config)
         line, (digits, power), text = self._probe, how, _num(v) + self.unit
         point = line.number_to_point(v)
-        if self.named:
-            given = next(m for k, m in self.numbers.items() if float(k) == v)
+        if self.named or self.write is not None:
+            given = self.write(v) if self.write is not None else next(m for k, m in self.numbers.items() if float(k) == v)
             color = (self.config.get("decimal_number_config") or {}).get("color")
             mob = words(given, line.font_size, **({} if color is None else {"color": color}))
             text = repr(given) if isinstance(given, str) else f"at {text}"
@@ -420,6 +466,13 @@ class _Fit:
     def _place(self, p: Plan, parts: list[_Part]) -> str | None:
         """Gives `p` the longest range its area holds; what to say where none fits."""
         d, area = p.dim, self.area
+        if p.shared is not None:
+            p.start, p.length = p.shared.start - (area.x0, area.y0)[d], p.shared.end - p.shared.start
+            over = max(max(q.before - q.at * p.length - p.start, p.start + q.at * p.length + q.after - self.room[d])
+                       for q in parts)
+            return None if over < 1e-6 else (
+                f"with the edges the plots share, what is drawn on {p.name} runs {over:.2f} out of the area"
+                f"{f' {area.name!r}' if area.name else ''}: make the labels smaller ({p.smaller})")
         need = _need(parts, LEAST)
         if need <= self.room[d] + 1e-9:
             p.start, p.length = _span(self.room[d], parts)
@@ -567,7 +620,12 @@ class AxesFit(_Fit):
 
     def _even_out(self, hung: list[list[_Part]]) -> str | None:
         """Shortens the axis whose unit is the longer; what to say where nothing is left of it."""
-        unit, scarce = min((p.length / (p.high - p.low), p.dim) for p in self.plans)
+        units = [(p.length / (p.high - p.low), p.dim) for p in self.plans]
+        held = [u for u, p in zip(units, self.plans) if p.shared is not None]  # these stay where they are
+        unit, scarce = min(held or units)
+        if unit > min(units)[0] * (1 + 1e-6) or len(held) == 2 and max(held)[0] > unit * (1 + 1e-6):
+            return ("equal_units= cannot hold with the edges this plot shares: leave it out, or align plots in one "
+                    "direction only")
         p, parts = self.plans[1 - scarce], hung[1 - scarce]
         length = unit * (p.high - p.low)
         if length < LEAST:
@@ -613,7 +671,9 @@ class AxesFit(_Fit):
 
 
 def _crossing(p: Plan) -> float:
-    """The number the other axis crosses at, by Manim's rule: zero, or the end of a range
-    without it."""
+    """The number the other axis crosses at: the one asked for, else by Manim's rule zero, or
+    the end of a range without it."""
+    if p.cross is not None:
+        return p.cross
     low, high = (float(p.scaling.function(v)) for v in (p.low, p.high))
     return low if low > 0 else high if high < 0 else 0.0

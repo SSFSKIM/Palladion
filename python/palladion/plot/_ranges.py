@@ -48,7 +48,36 @@ class DataRange(NamedTuple):
     step: float
 
 
-def data_range(values, zero: bool = False, *, over=None) -> DataRange:
+class BarRange(DataRange):
+    """The range of an axis that bars stand along (`bar_range`): half a bar of room at each end,
+    ticks at bars, and the names of the bars where they have names. The other axis stands at
+    its low end, clear of the first bar."""
+
+    first = 0.0                          # where the first bar stands (`step`: from each to the next)
+    names: dict[float, str] | None = None
+
+    def steps(self):
+        """Each step an axis can tick bars at, finest first, and its ticks."""
+        # From zero, as numbers are read (10, 20, 30), where bars stand on whole steps from it.
+        whole = abs(self.first / self.step - round(self.first / self.step)) < 1e-6
+        base = 0.0 if whole else self.first
+        a, b = ((v - base) / self.step for v in (self.low, self.high))
+        for power in range(18):
+            for digit in (1, 2, 5):
+                every = digit * 10**power
+                i, j = math.ceil(a / every - 1e-9), math.floor(b / every + 1e-9)
+                if j - i > 12:
+                    continue
+                if j < i or i == j and every > 1:
+                    return
+                yield every * self.step, [_tidy(base + k * every * self.step) for k in range(i, j + 1)]
+
+
+def _tidy(v: float) -> float:
+    return float(f"{v:.12g}") + 0.0
+
+
+def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -> DataRange:
     """Round `(low, high, step)` that contain the data, for an axis's range.
 
     `values` is a list of numbers, or several (lists of lists, a dict's values), or a
@@ -62,7 +91,15 @@ def data_range(values, zero: bool = False, *, over=None) -> DataRange:
     1/250 of the domain can be missed, so list its value beside the function,
     `data_range([f, 4], over=(0, 1))`.
 
-    `zero=True` takes 0 in. Equal data get room on both sides."""
+    `zero=True` takes 0 in. Equal data get room on both sides.
+
+    `headroom=.1` leaves at least a tenth of the data's extent free above the greatest value,
+    for a label over it, and with `zero=True` below the least too where that is negative:
+
+        P.data_range([3.92], zero=True)                 # (0.0, 4.0, 1.0)
+        P.data_range([3.92], zero=True, headroom=.1)    # (0.0, 5.0, 1.0)"""
+    if not (isinstance(headroom, (int, float)) and 0 <= headroom < math.inf):
+        raise ValueError(f"data_range(headroom={headroom!r}): the share of the data's extent to leave free, as .1")
     found, functions = [], []
     _collect(values, found, functions)
     if over is not None:
@@ -91,6 +128,8 @@ def data_range(values, zero: bool = False, *, over=None) -> DataRange:
             size = abs(low)
             pad = max(min(1., size), .05 * size) or 1.
             low, high = low - pad, high + pad
+    room = headroom * (high - low)
+    low, high = low - room if zero and low < 0 else low, high + room if high > 0 or not zero else high
     try:
         step = round_step((high - low) / STEPS)
         while True:

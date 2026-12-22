@@ -5,7 +5,7 @@ licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt
 MANIM-LICENSE.community.txt beside this file; NOTICE.md), operation for operation:
 `CoordinateSystem`'s conversions, labels and coordinates, `Axes` (each axis a
 `NumberLine` shifted so the other crosses it at zero, or at the end of a range without
-zero, then the whole centred on the middle of its ranges) and `PolarPlane` (axes for the
+zero, or where `cross_at=` says, then the whole centred on the middle of its ranges) and `PolarPlane` (axes for the
 radius, with circles and rays behind them and labels around them).
 
 **Structure.** The axes are a grouping owner (V3's `Owner` with `RIGID = False`): its
@@ -40,13 +40,15 @@ from palladion.mobject import Mobject, VGroup
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import Vector, as_point, fold
 from palladion.mobject.values import point as make_point
-from palladion.theme.colors import BLUE_D, PURE_YELLOW
+from palladion.theme.colors import BLUE, BLUE_D, PURE_YELLOW
 from palladion.theme.constants import (DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEGREES, DL, DOWN, LEFT, MED_SMALL_BUFF, RIGHT,
                                        SMALL_BUFF, TAU, UP, UR)
 from palladion.theme.default import current_theme
 
 from . import _fit
+from ._ranges import BarRange
 from ._values import contains_expr, difference, expr_batch, has_expr, merge_dicts_recursively, update_dict_recursively
+from .bars import Bars
 from .functions import ParametricFunction
 from .graphing import GraphMethods, plot_line_graph
 from .number_line import NumberLine
@@ -268,6 +270,18 @@ class Axes(Owner, CoordinateSystem):
       them: `font_size`, `label_direction`, `decimal_number_config={"color": ...}`. A label by
       value may also be an object, `{1: P.Text("1 year", color=P.BLUE)}`, drawn as it is.
 
+    - `numbers=(lambda v: f"{100 * v:g}%", True)` writes each number the axis shows; the axis
+      still chooses which.
+
+    Each axis crosses the other at 0, or at the end nearest 0 of a range without it.
+    `cross_at=(x, y)` says otherwise: the x where the vertical axis stands and the y where the
+    horizontal one lies, each a value, `"low"` or `"high"` for an end of the range, or None.
+    `cross_at=("low", None)` keeps the vertical axis at the left of a range that runs a little
+    below 0. Numbers, names and `c2p` follow, and areas and bars still start from 0. An axis
+    whose range is a `bar_range` is crossed at its low end, clear of the first bar.
+
+    `P.aligned_axes` makes several plots whose edges line up.
+
     With `within=` or `numbers=`, a range of two numbers, or `data_range`'s, has its step
     chosen: round, and with numbers that keep apart at the size they are drawn. A step given
     as a third number is kept, and refused where it makes numbers touch each other or a name.
@@ -286,7 +300,7 @@ class Axes(Owner, CoordinateSystem):
     def __init__(self, x_range=_X_RANGE, y_range=_Y_RANGE, *, x_length: float | None = _X_LENGTH,
                  y_length: float | None = _Y_LENGTH, tips: bool = True, axis_config: dict | None = None,
                  x_axis_config: dict | None = None, y_axis_config: dict | None = None, key: str | None = None,
-                 within=None, names=None, numbers=None, equal_units: bool = False):
+                 within=None, names=None, numbers=None, equal_units: bool = False, cross_at=None, _share=None):
         Owner.__init__(self, Group(key=key, type_name=type(self).__name__))
         fit = None
         CoordinateSystem.__init__(self, x_range, y_range, x_length, y_length)
@@ -302,9 +316,12 @@ class Axes(Owner, CoordinateSystem):
         for config in (self.x_axis_config, self.y_axis_config):
             config["exclude_origin_tick"] = (config.get("scaling") is None
                                              or isinstance(config.get("scaling"), LinearBase))
-        if within is not None or names is not None or numbers is not None or equal_units:
+        cross = self._settle_cross(cross_at, (x_range, y_range), (axis_config, x_axis_config, y_axis_config))
+        if within is not None or names is not None or numbers is not None or equal_units or cross != (None, None):
             fit = self._settle_fit(within, names, numbers, (x_range, y_range), (axis_config, x_axis_config, y_axis_config),
-                                   equal_units)
+                                   equal_units, cross, _share)
+            if _share is not None and _share.measuring:
+                return
         self.x_axis = self._create_axis(self.x_range, self.x_axis_config, self.x_length, "x_axis")
         self.y_axis = self._create_axis(self.y_range, self.y_axis_config, self.y_length, "y_axis")
         self.axes = VGroup(self.x_axis, self.y_axis)
@@ -314,7 +331,34 @@ class Axes(Owner, CoordinateSystem):
         if fit is not None:
             self._finish_fit(fit, within is not None)
 
-    def _settle_fit(self, within, names, numbers_, ranges, configs, equal: bool = False) -> _fit.AxesFit:
+    _cross = None, None  # the value of each axis the other crosses at, where it is not `_origin_shift`'s
+    _CROSSES = True  # takes `cross_at=`
+
+    def _settle_cross(self, cross_at, ranges, configs) -> tuple:
+        """`cross_at=` for each axis, with the low end where it is not given for a range of bars."""
+        name = type(self).__name__
+        if cross_at is not None and not self._CROSSES:
+            raise TypeError(f"{name}(cross_at=...): the lines of a plane cross at its origin; cross_at= is for Axes")
+        if cross_at is None:
+            cross_at = None, None
+        elif not isinstance(cross_at, (tuple, list)) or len(cross_at) != 2:
+            raise TypeError(f"{name}: cross_at={cross_at!r} is not (x, y), the x where the vertical axis stands and the y "
+                            'where the horizontal one lies: write cross_at=("low", None)')
+        cross = tuple("low" if at is None and self._CROSSES and isinstance(r, BarRange) else at
+                      for at, r in zip(cross_at, ranges))
+        # An axis at the far end has its labels outside the plot, unless told where to put them.
+        for at, config, own, outside in zip(cross[::-1], (self.x_axis_config, self.y_axis_config), configs[1:], (UP, RIGHT)):
+            if isinstance(at, str) and at == "high" and not any(c and "label_direction" in c for c in (own, configs[0])):
+                config["label_direction"] = outside
+        return cross
+
+    def _crosses_at(self, i: int, axis) -> float:
+        """The value of axis `i` that the other axis stands at."""
+        at = self._cross[i]
+        return self._origin_shift([axis.x_min, axis.x_max]) if at is None else at
+
+    def _settle_fit(self, within, names, numbers_, ranges, configs, equal: bool = False, cross=(None, None),
+                    share=None) -> _fit.AxesFit:
         """Has the fit (`_fit.py`) settle the ranges, lengths and labels, and gives them to
         the parts about to be made."""
         given = [r is not None and r is not default for r, default in zip(ranges, (_X_RANGE, _Y_RANGE))]
@@ -333,9 +377,12 @@ class Axes(Owner, CoordinateSystem):
                     for own in configs[1:]]
         fit = _fit.of_axes(f"{type(self).__name__}(within=...)" if within is not None else type(self).__name__,
                            ranges, lengths, (self.x_axis_config, self.y_axis_config), excluded, within, names, numbers_, self._UNITS,
-                           equal)
+                           equal, cross, (None, None) if share is None else share.places)
+        self._cross = tuple(p.cross for p in fit.plans)
+        if share is not None:
+            share.plans = fit.plans
         for plan, name in zip(fit.plans, "xy"):
-            if within is not None or plan.numbers is not False:
+            if within is not None or plan.numbers is not False or cross != (None, None):
                 setattr(self, f"{name}_range", plan.terms)
                 setattr(self, f"{name}_axis_config", {**getattr(self, f"{name}_axis_config"), "_plan": plan})
             if within is not None:
@@ -344,7 +391,7 @@ class Axes(Owner, CoordinateSystem):
 
     def _finish_fit(self, fit: _fit.AxesFit, within: bool) -> None:
         """Adds the names, and puts axes made for an area in their place there."""
-        crossing = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
+        crossing = self.x_axis.number_to_point(self._crosses_at(0, self.x_axis))
         for i, (axis, name) in enumerate(zip("xy", fit.names)):
             if name is not None:
                 if name.key is None:
@@ -372,7 +419,7 @@ class Axes(Owner, CoordinateSystem):
     def _create_axis(self, range_terms, axis_config: dict, length, role: str) -> NumberLine:
         axis_config["length"] = length
         axis = NumberLine(range_terms, **{"key": self._role_key(role), **axis_config})
-        axis.shift(-axis.number_to_point(self._origin_shift([axis.x_min, axis.x_max])))
+        axis.shift(-axis.number_to_point(self._crosses_at("xy".index(role[0]), axis)))
         return axis
 
     def coords_to_point(self, *coords, x=None, y=None, z=None):
@@ -385,7 +432,7 @@ class Axes(Owner, CoordinateSystem):
         if contains_expr(coords) or self._moved_by_expr():
             return self._coords_to_point_expr(coords)
         coords = np.asarray(coords)
-        origin = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
+        origin = self.x_axis.number_to_point(self._crosses_at(0, self.x_axis))
         are_coordinates_transposed = False
         if coords.ndim == 3:
             coords = coords[0]
@@ -419,7 +466,7 @@ class Axes(Owner, CoordinateSystem):
                 or self._moved_by_expr()):
             return None
         xa = self.x_axis
-        origin = xa.number_to_point(self._origin_shift([xa.x_min, xa.x_max]))
+        origin = xa.number_to_point(self._crosses_at(0, xa))
         lines = [(a.get_start(), a.get_end(), a.scaling, a.x_range[0], a.x_range[1] - a.x_range[0] + a._over)
                  for a in self.axes]
         if any(type(v) is not np.ndarray or v.dtype != np.float64 for v in (origin, *(e for s in lines for e in s[:2]))):
@@ -461,7 +508,7 @@ class Axes(Owner, CoordinateSystem):
         return out if transposed else out.T
 
     def _point_expr(self, coords):
-        origin = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
+        origin = self.x_axis.number_to_point(self._crosses_at(0, self.x_axis))
         points = self.x_axis.number_to_point(coords[0])
         for axis, nums in zip(self.axes.submobjects[1:], coords[1:], strict=False):
             points = points + difference(axis.number_to_point(nums), origin)
@@ -510,6 +557,29 @@ class Axes(Owner, CoordinateSystem):
                         vertex_dot_radius: float | None = None, vertex_dot_style: dict | None = None, **kwargs):
         return plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots, vertex_dot_radius,
                                vertex_dot_style, **kwargs)
+
+    def plot_bars(self, values, at=None, *, width: float = .85, color=BLUE, fill_opacity: float = 1.,
+                  stroke_width: float = 0., stroke_color=None, baseline: float | None = None,
+                  key: str | None = None) -> Bars:
+        """Bars on these axes, one for each value (a `Bars`: `bars[3]`, `bars.select(...)`).
+
+            chances = {k: math.comb(10, k) / 2**10 for k in range(11)}
+            ax = P.Axes(x_range=P.bar_range(chances), y_range=P.data_range(chances, zero=True),
+                        within=page.area("plot"), numbers=True)
+            bars = ax.plot_bars(chances)
+
+        - `values` is a dict, `{3: .2}` by place or `{"red": 5}` by name; a list, with the places
+          in `at` (0, 1, 2, ... without it); or a function with `at=range(11)`. A value may be an
+          expression of trackers, and its bar follows it.
+        - `width` is a bar's share of the distance between two (the least distance, where they are
+          uneven). Bins of a histogram: their centres, and `width=1`.
+        - `color` is one colour, a function of the key, a dict by key, or a list for a gradient.
+        - The bars stand on 0; `baseline=` says otherwise.
+
+        Give the axes `x_range=P.bar_range(values)`, which has room for the whole first and last
+        bar. Bars finer than their gaps can show are drawn as one outline."""
+        return Bars(self, values, at, width=width, color=color, fill_opacity=fill_opacity, stroke_width=stroke_width,
+                    stroke_color=stroke_color, baseline=baseline, key=key)
 
 
 class PolarPlane(Axes):

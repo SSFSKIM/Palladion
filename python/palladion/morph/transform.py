@@ -47,7 +47,16 @@ class ReplacementTransform(Morphing):
     makes the pair readable: an updater's read of the source that its write keeps, and
     any read after the play, are refused (`animation.updaters`). Opacity that changes during the morph (a fade of
     either end beside it) is not supported yet, nor two ends of different node opacity
-    whose fill and stroke opacities keep no one ratio (`morphing.py`)."""
+    whose fill and stroke opacities keep no one ratio (`morphing.py`).
+
+    Between two sets of bars (`ax.plot_bars`) that differ in number, the bars split and join
+    where they stand."""
+
+    def __new__(cls, mobject=None, target_mobject=None, **kwargs):
+        # Bars that do not match one for one change by where they stand (`plot/bars.py`).
+        change = getattr(mobject, "_change_to", None)
+        special = None if change is None or cls is not ReplacementTransform else change(target_mobject, kwargs)
+        return super().__new__(cls) if special is None else special
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
