@@ -2196,6 +2196,58 @@ TEST(RangeEvaluator, ASceneGivenANodesRowsIsAFreshOneOnThePackageThatHoldsThem) 
   EXPECT_EQ(p.r->work().scenes, 1u);
 }
 
+TEST(RangeEvaluator, APlacementReachesTheInstantAskedLast) {
+  // The one evaluated frame kept is the last asked: asked again there, after a is placed, for a trim
+  // that reads a's place, the answer is the placed package's.
+  Package plain, one;
+  const ForgetScene x = forget_scene(plain);
+  forget_scene(one);
+  Subject p(plain), fresh1(one, a_rows(x));
+  ASSERT_TRUE(p.ok() && fresh1.ok());
+  const std::uint32_t cut = x.b - 1;  // forget_scene's order
+  ir::Diagnostics d;
+  const auto ask = [&](const RangeEvaluator& r) { return r.box(cut, 0, plain.frame, d); };
+  const auto before = ask(*p.r);
+  ASSERT_TRUE(p.r->place(x.a, kAPoses, d, kATravel)) << messages(d);
+  const auto after = ask(*p.r), want = ask(*fresh1.r);
+  ASSERT_TRUE(before && after && want) << messages(d);
+  bool moved = false;
+  for (std::size_t k = 0; k < 6; ++k) {
+    EXPECT_EQ(after->components[k].lo, want->components[k].lo) << k;
+    EXPECT_EQ(after->components[k].hi, want->components[k].hi) << k;
+    moved = moved || before->components[k].lo != want->components[k].lo || before->components[k].hi != want->components[k].hi;
+  }
+  EXPECT_TRUE(moved) << "the placement changes the answer";
+}
+
+TEST(RangeEvaluator, APlacementMakesAgainWhatAnEndNeedsInItsOwnState) {
+  // p moves to a's place and q to p's over one interval, so q's end reads p's in the left limit of
+  // the instant where both are taken: one state holds both, and p's end is made before that state is
+  // held for q's. After a placement both are made again, in that order; asked for from inside the
+  // state, p's would wait for it for ever.
+  const auto scene = [](Package& s) {
+    const auto a = s.path(0, unit_square()), p = s.path(0, unit_square()), q = s.path(0, unit_square());
+    const auto span = s.frames(10);
+    s.t().root = s.seq({span, s.frames(5)});
+    for (const auto& [node, from] : {std::pair{p, a}, std::pair{q, p}})
+      s.tween(node, P::Translation, span, constant({0, 0, 0}),
+              expr({read(s, from, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+    return a;
+  };
+  Package plain, baked;
+  const auto a = scene(plain);
+  scene(baked);
+  Subject x(plain), want(baked, poses({{a, 0, 3, 0}}));
+  ASSERT_TRUE(x.ok() && want.ok());
+  same_scenes(*x.e, *x.e, 15, "nothing placed");
+  set_layout(*x.e, a, {{0, {3, 0}}}, {});
+  ir::Diagnostics d;
+  const auto end = x.e->clip_memo({Memo::Kind::End, 1, 0}, d);  // q's, before anything asks for p's
+  ASSERT_TRUE(end) << messages(d);
+  EXPECT_EQ(end->values, (std::vector<double>{3, 0, 0}));
+  same_scenes(*x.e, *want.e, 15, "a placed");
+}
+
 TEST(RangeEvaluator, TwoPlacementsBeforeAPointQueryKeepBothRows) {
   // a and b placed with no query between: the scene evaluator, made after them, holds both
   // batches, so the value `both` takes once from a's and b's world x is the baked package's.
