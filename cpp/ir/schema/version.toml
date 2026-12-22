@@ -6,5 +6,7 @@
 # schema flatc builds from the schema files.
 # 36: ExprOp.RuntimeInput, RuntimeInputSlot and ScenePackage.runtime_inputs are gone
 #     (the ids after each close up); StepClip.step is no baked_sink.
-version = 36
+# 37: NarrationClip holds the spoken text, its words with their times, and whether those
+#     are cue-grade (SpokenWord).
+version = 37
 fingerprint = "d167012e04bdc35c43b7cdeab11d0893df88c7f6ab82649efa74fec1ca1106a0"
