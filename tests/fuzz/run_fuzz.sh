@@ -32,10 +32,10 @@ if [ "$1" = --gate ]; then
   nice -n 10 "$root/tests/fuzz/run_fuzz.sh" --build
   for t in package typeset; do mkdir -p "$work/$t"; mv "$work/seeds/$t" "$work/$t/corpus"; done
   mkdir -p "$work/pldn"; cp -r "$work/package/corpus" "$work/pldn/corpus"
-  status=0
-  "$root/tests/fuzz/run_fuzz.sh" "$work" 600 8 package & a=$!
-  "$root/tests/fuzz/run_fuzz.sh" "$work" 600 4 typeset & b=$!
-  "$root/tests/fuzz/run_fuzz.sh" "$work" 600 1 pldn ipc & c=$!
+  status=0 each=${PALLADION_FUZZ_SECONDS:-600}  # less only to try this script
+  "$root/tests/fuzz/run_fuzz.sh" "$work" "$each" 8 package & a=$!
+  "$root/tests/fuzz/run_fuzz.sh" "$work" "$each" 4 typeset & b=$!
+  "$root/tests/fuzz/run_fuzz.sh" "$work" "$each" 1 pldn ipc & c=$!
   for p in $a $b $c; do wait $p || status=1; done
   for t in package typeset pldn ipc; do mkdir -p "$2/$t"; cp -r "$work/$t/found" "$work/$t/log/run.log" "$2/$t/"; done
   exit $status
