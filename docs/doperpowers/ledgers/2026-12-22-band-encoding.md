@@ -44,6 +44,8 @@ Fixed strips, and not one band that moves, because of references. A strip's enco
 
 So the join itself works: address rewritten, coded blocks untouched, decoded exactly by FFmpeg. And the danger at a strip's edge is real: x265 does look past it.
 
+**The first L4 run (1903ffb11) asked nothing.** Its constrained and plain streams are byte-identical. NVIDIA's header needs a switch for the session and another for each picture (`constrainedFrame`), and FFmpeg sets only the first. The L4 does report support, since FFmpeg refuses the option without it. `constrain.c`, a thin wrapper around NVIDIA's library, now sets both and turns off filtering across slices. The parameter sets and slice QPs of the two streams were equal, and the band's first slice was byte-identical, so its wrong pixels in frame 0 came from filtering at the edges.
+
 If question 1 passes and question 2 fails, each strip's session can carry a block row of its neighbours above and below, in slices of their own that are dropped when joining. That costs 64 rows a strip.
 
 ```sh

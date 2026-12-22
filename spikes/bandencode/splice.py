@@ -18,6 +18,7 @@ One pass of `constrained` is evidence for the settings and content it ran, not a
 import argparse
 from fractions import Fraction
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -65,6 +66,23 @@ def frames(which, still=False):
         yield y, chroma, y[1::2, 1::2] // 2 + 64
 
 
+def driver_library():
+    listing = subprocess.run(["/sbin/ldconfig", "-p"], capture_output=True, text=True, check=True).stdout
+    return next(line.split("=> ")[1] for line in listing.splitlines() if "libnvidia-encode.so.1 " in line and "x86-64" in line)
+
+
+def wrapper(out):
+    """constrain.c, built once per output folder."""
+    folder = out / "constrain"
+    if not folder.exists():
+        folder.mkdir()
+        root = Path(os.environ["PALLADION_DEPS"])
+        header = next(root.rglob("ffnvcodec/nvEncodeAPI.h"))
+        subprocess.run(["cc", "-O2", "-Wall", "-shared", "-fPIC", f"-I{header.parent.parent}", "-o", folder / "libnvidia-encode.so.1",
+                        Path(__file__).with_name("constrain.c"), "-ldl"], check=True)
+    return folder
+
+
 def encode(which, encoder, setting, path, ffmpeg):
     own = which == "own"
     height, count = (H // SLICES, 1) if own else (H, SLICES)
@@ -77,11 +95,15 @@ def encode(which, encoder, setting, path, ffmpeg):
 
     if encoder == "nvenc":
         # The picture a strip is joined into is constrained too: its own slices must not look into the strip.
-        options = [] if setting == "plain" or own and setting == "own-plain" else ["-constrained-encoding", "1"]
+        constrained = not (setting == "plain" or own and setting == "own-plain")
+        options, env = ["-constrained-encoding", "1"] if constrained else [], dict(os.environ)
+        if constrained:
+            env.update(BAND_REAL_NVENC=driver_library(), LD_LIBRARY_PATH=os.pathsep.join(
+                filter(None, [str(wrapper(path.parent)), env.get("LD_LIBRARY_PATH")])))
         cmd = [ffmpeg, "-v", "warning", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{height}", "-r", "30", "-i", "-",
                "-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc", "constqp", "-qp", "20", "-bf", "0", "-g", "600",
                "-slices", str(count), *options, "-f", "hevc", str(path)]
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, env=env)
         for planes in source():
             for plane in planes:
                 proc.stdin.write(plane.tobytes())
@@ -103,6 +125,15 @@ def encode(which, encoder, setting, path, ffmpeg):
         out.mux(stream.encode())
 
 
+class Reader(BitReader):
+    """Remembers where flags were read: the loop filter's is the last one in the headers accepted here."""
+    flags = []
+
+    def flag(self):
+        Reader.flags.append(self.pos)
+        return super().flag()
+
+
 def slices(data):
     """[(nal bytes, first row or None)], and each picture's list of slice positions in it."""
     nals, spss, ppss, facts = [], {}, {}, dict(spss={}, ppss={})
@@ -119,6 +150,15 @@ def slices(data):
             ppss[p.get("id", p.get("pps_id", 0))] = p
             facts.update({k: v for k, v in p.items() if "loop_filter" in k or "deblock" in k})
         elif kind < 32:
+            Reader.flags, plain_reader = [], hevc.BitReader
+            hevc.BitReader = Reader
+            try:
+                hevc.parse_slice_header(unescape(nal), spss, ppss)
+            finally:
+                hevc.BitReader = plain_reader
+            if facts.get("loop_filter_across_slices"):
+                flag = BitReader(unescape(nal[:64]), Reader.flags[-1]).flag()
+                facts["slices_filtered_across_edges"] = facts.get("slices_filtered_across_edges", 0) + flag
             r = BitReader(unescape(nal[:32]), 16)
             first = r.flag()
             if hevc.is_irap(kind):
@@ -157,15 +197,6 @@ def splice(x, y, top, bottom, start):
     for i, j in zip(a[skip:], b[skip:]):
         result[j] = x[i][0]
     return b"".join(b"\0\0\0\1" + n for n in result), len(a) - skip, same
-
-
-class Reader(BitReader):
-    """Remembers where flags were read: the loop filter's is the last one in the headers accepted here."""
-    flags = []
-
-    def flag(self):
-        Reader.flags.append(self.pos)
-        return super().flag()
 
 
 def readdress(nal, own, whole, row):
@@ -232,8 +263,13 @@ def differ(a, b, top, bottom, shift=0):
     report = {}
     for name, p, q in zip(("luma", "chroma"), rows_of(a, top, bottom), rows_of(b, top - shift, bottom - shift)):
         d = np.abs(p.astype(np.int16) - q)
-        report[name] = dict(largest=int(d.max()), values=int((d > 0).sum()),
-                            first_frame=int(np.argmax(d.reshape(len(d), -1).any(axis=1))) if d.any() else None)
+        report[name] = dict(largest=int(d.max()), values=int((d > 0).sum()))
+        if d.any():
+            # An error at an edge is a filter's. Motion's starts there and spreads in later frames.
+            frame = int(np.argmax(d.reshape(len(d), -1).any(axis=1)))
+            rows = np.flatnonzero(d[frame].reshape(-1, *d.shape[-2:]).any(axis=(0, 2)))
+            report[name].update(first_frame=frame, largest_in_it=int(d[frame].max()), rows_in_it=[int(rows[0]), int(rows[-1])],
+                                rows_wrong_in_it=len(rows), of_rows=d.shape[-2])
     return report
 
 
