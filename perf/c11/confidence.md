@@ -3,10 +3,10 @@
 **Use the benchmark to make decisions on the measured shot and
 device. Don't quote it as a studio rate.** Seven default timelines
 from six origin groups have paired file measurements.
-The [current library](library/README.md) has 26 development timelines
-from 19 groups, covering 1,126.1 seconds: 12 math, nine illustration, three
+The [current library](library/README.md) has 27 development timelines
+from 20 groups, covering 1,156.1 seconds: 12 math, ten illustration, three
 3D and two mixed. Four additional anchor excerpts do not count here.
-The seven timed timelines cover 172.2 seconds by identity (15.3%),
+The seven timed timelines cover 172.2 seconds by identity (14.9%),
 **not** at a single common build. The separately timed word-cue
 alternate is not the default title edit or a new project. Only two
 timelines have paired 4K results. A repeated take resolves local noise;
