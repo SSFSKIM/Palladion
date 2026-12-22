@@ -1290,7 +1290,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     }
     if (!lists && kIds && !metal) {
       const auto shade = shaders::view_shade(), draw = shaders::view_ids(), table = shaders::table();
-      exec.modules = {draw, shade, table};
+      exec.modules = {x.modules[0], draw, shade, table};
       auto p = raster_step::pipeline("view3d.ids");
       p.module = draw, p.vertex = "vsId", p.fragment = "fsId", p.colors = {{gpu::Format::R32Uint}};
       exec.pipelines = {p, gpu::ComputePipelineDesc{shade, "csPixels", "shade"}, gpu::ComputePipelineDesc{shade, "csPixelsLimited", "shade.limited"},
