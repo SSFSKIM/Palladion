@@ -599,6 +599,28 @@ TEST(Fusion, AStepsAboveOneOnASingleStepKindIsRefusedByName) {
                                                    {"engine.out.rgba8", "standin.encode", 0, 1}}, true, &e)) << e;
 }
 
+// A link names a kind and the group it replaces: another kind whose group has the same name, and the same kind resolved
+// to another group, are neither.
+TEST(Fusion, ALinkHoldsOnlyItsKindInItsGroup) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint" && kind != "t.rawtint") return std::nullopt;
+    return impl(kind, kind + ".one", "same", {"t.rgba16", "", {}}, generic);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  add(w.r, impl("t.tint", "t.tint.two", "other", {"t.rgba16", "", {}}, generic));
+  fused(w.r, "t.fuse.same", {{"t.tint", "same", 0}, {"t.offset", "t.offset", 0}});
+  fused(w.r, "t.fuse.other", {{"t.tint", "other", 0}, {"t.offset", "t.offset", 0}});
+  const auto ids = [&](const std::string& first) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{first, tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}),
+                              w.preset(), w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    return p.plan ? chain_ids(*p.plan) : std::vector<std::string>{"no plan"};
+  };
+  EXPECT_EQ(ids("t.tint"), std::vector<std::string>{"t.fuse.same"});
+  EXPECT_EQ(ids("t.rawtint"), std::vector<std::string>{});
+}
+
 // ---- A link's absent inputs (ChainLink::absent), and an input no form may ignore ---------------------------------
 
 /// Today's frame over the stand-ins with these views and overlays (by step selector; none: absent), an output root and
@@ -736,7 +758,7 @@ Graph temporals(const RegistrySnapshot& r, bool present) {
 // every producer (one that has the input keeps the whole match away) and of the consumer.
 TEST(AbsentInputs, AReductionMatchesOnlyWhereEveryLinksListHolds) {
   World w;
-  FusedForm f = reading("t.fold.temporal", {{"t.temporal", "t.temporal", 0, 0, {1, 2}}, {"t.stack", "t.stack", 0}},
+  FusedForm f = reading("t.fold.temporal", {{"t.temporal", "t.temporal", 0, 0, {2, 1}}, {"t.stack", "t.stack", 0}},
                         [](std::span<const NodeShape>) { return std::vector<SlotRef>{main_of(0, 0), main_of(1, 0)}; });
   f.reduction_steps = 2;
   put(w, std::move(f));
@@ -910,6 +932,12 @@ TEST(AbsentInputs, AReductionReadsEveryProducersInputs) {
   put(s, std::move(f));
   unread(plan_of(frame_of(*s.snapshot(), {0, 1}, {0, 0}), s.preset({}, 2), s.r), "t.fold.view", 2, "0", "overlay",
          "engine.composite");
+  // The consumer is the last link here, so a pass on the Step axis reads every step's overlay.
+  World steps(true);
+  put(steps, view_fold(2));
+  const Planned p = plan_of(frame_of(*steps.snapshot(), {0, 1}, {0, 1}), steps.preset({}, 2), steps.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(p.plan->chains.size(), 1u);
 }
 
 // The check without a graph (check_declared_costs) names such a form too, hands a form that lists the port a shape with
