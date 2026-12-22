@@ -730,6 +730,11 @@ uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const C
   return points;
 }
 
+}  // namespace
+#include <ctime>
+#include <cstdio>
+namespace palladion::render::coverage2d::bin {
+static double now_ms() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t); return t.tv_sec*1e3+t.tv_nsec/1e6; }
 Upload build(const scene::FrameDescription& frame, size_t step, int width, int height, OutlineStore& store,
              const CpuResources& resources, float tolerance, PathStore* kept, bool lanes) try {
   if (width<=0 || height<=0 || width>kGridLimit || height>kGridLimit ||
@@ -741,6 +746,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   if (tiles > 65535) throw Refused{"P6 groups"};  // indirect, one group per nonempty tile
   const auto& s = *frame.overlay.at(step);
   if (s.draws.size() > size_t(kIndexMask)+1) throw Refused{"P0 draw index"};
+  const double t0 = now_ms(); double t_outline = 0, t_decode = 0, t_pack = 0; int n_outline = 0, n_pack = 0; double top = 0; size_t outline_points = 0;
   Upload u;
   const float px = float(width)/frame.view->frame_size[0];
 
@@ -798,21 +804,31 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     shown.push_back({original,it->second,map,flags,{{color[0]*a,color[1]*a,color[2]*a,a},d->entity}});
   }
 
+  const double t1 = now_ms();
   if (kept) kept->find(paths);
+  const double tf = now_ms(); size_t made_points = 0;
   std::vector<PathStore::Item> made;
   std::optional<OutlineStore::Reader> reader;
   for (size_t i=0; i<paths.size(); ++i) {
     auto& p = paths[i];
     if (p.words) continue;
+    const double a0 = now_ms();
     const scene::Path32& src = sources[i] ? *sources[i] : *decode(p.key.hash);
+    t_decode += now_ms()-a0;
     if (p.key.outline) {
       if (!reader) reader = store.read();
-      p.words = pack(*reader->get(*p.key.outline,src).outline);
-    } else p.words = pack(src);
+      const double a = now_ms();
+      const auto got = reader->get(*p.key.outline,src);
+      const double b = now_ms(); t_outline += b-a; ++n_outline; top = std::max(top,b-a); outline_points += src.points.size();
+      p.words = pack(*got.outline); made_points += got.outline->points.size();
+      t_pack += now_ms()-b; ++n_pack;
+    } else { const double b = now_ms(); p.words = pack(src); t_pack += now_ms()-b; ++n_pack; }
     if (kept) made.push_back(p);
   }
+  const double tk = now_ms();
   if (kept) kept->keep(made);
 
+  const double t2 = now_ms();
   Summary summary(u,width,height,tolerance,lanes);
   constexpr U kNone = UINT32_MAX;
   std::vector<U> offsets(paths.size(),kNone);
@@ -839,6 +855,8 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     summary.draw(d,*p.words);
   }
   summary.finish();
+  std::fprintf(stderr,"BUILD %zu %zu %.3f %.3f %.3f %d %.3f %zu %zu %d %.3f %.3f %.3f %.3f\n",
+    s.draws.size(),paths.size(),t1-t0,tf-t1,t_decode,n_outline,t_outline,outline_points,made_points,n_pack,t_pack,t2-tk,now_ms()-t2,now_ms()-t0);
   return u;
 } catch (Refused failure) {
   Upload refused;
