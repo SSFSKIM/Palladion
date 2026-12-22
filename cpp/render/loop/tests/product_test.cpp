@@ -280,6 +280,7 @@ struct EngineTestPeer {
     td.refuseAllocationsAfter(~0ull);
     EngineOptions options;
     options.publishAll = true;  // the walks here are over published products
+    options.narrowStart = false;  // the second position's walk is asked for beside the first's
     options.core.mutation = mutation;
     Engine::ProductProbe hooks;
     Engine e(dev, options, &hooks);
