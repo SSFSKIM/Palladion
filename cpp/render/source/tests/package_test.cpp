@@ -195,81 +195,6 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
   EXPECT_GE(lengths.back(), 3u);
 }
 
-TEST_F(PackageTest, APositionLikeTheOneBeforeRepeatsItsPicture) {
-  using namespace schema;
-  {  // reads the clock, so the scene takes every frame as another; in truth it moves once, inside frame 6
-    using eval::test::constant;
-    eval::test::Package p;
-    p.t().root = p.frames(70);
-    p.camera();
-    const auto mesh = p.mesh(0), other = p.mesh(0);
-    p.base(other, PropertyId::Translation, constant({0, 2, 0}));
-    const auto at = p.b.constant(6.25 * double(p.frame) / double(eval::kFlicksPerSecond));
-    p.base(mesh, PropertyId::Translation,
-           eval::test::expr({eval::select(eval::lt(p.b.time(), at), p.b.constant(0), p.b.constant(1)).id, p.b.constant(0).id,
-                             p.b.constant(0).id}));
-    auto package = eval::test::build(p);
-    ASSERT_TRUE(package);
-    ir::Diagnostics diag;
-    opened = scene::OpenedScene::open(std::move(package->file), diag);
-    ASSERT_TRUE(opened) << eval::test::messages(diag);
-    workers = std::make_shared<SceneWorkers>(opened);
-  }
-  ASSERT_EQ(opened->duration(), 70);
-  auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
-  const auto lengths = [&](std::vector<std::int64_t> frames, std::span<const ir::Hash> keys = {}, bool ids = false) {
-    PackageSource source(workers, frames, registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
-                         ViewBounds::Whole, Positions::Runs, keys);
-    const auto count = source.positions();
-    std::vector<std::int64_t> first;  // of each position, its first frame
-    for (std::uint32_t p = 0, at = 0; p < count; at += source.frames(0, p++)) first.push_back(frames[at]);
-    std::vector<char> repeats(count), again(count);
-    const auto ask = [&](std::uint32_t p, std::vector<char>& into) {
-      const auto d = source.describe(0, p);
-      into[p] = d->repeats;
-      EXPECT_EQ(d->graph != nullptr, !d->repeats && d->refusal.empty()) << "position " << p;
-      if (d->graph) EXPECT_EQ(d->context->description->digest, scene::Worker(opened).describe_oracle(first[p], 2)->digest);
-    };
-    // From several threads at once, each starting from the end and leaving the others' positions out.
-    std::vector<std::future<void>> threads;
-    for (std::uint32_t t = 0; t < 3; ++t)
-      threads.push_back(std::async(std::launch::async, [&, t] {
-        for (std::uint32_t p = count; p-- > 0;)
-          if (p % 3 == t) ask(p, repeats);
-      }));
-    for (auto& t : threads) t.get();
-    for (std::uint32_t p = 0; p < count; ++p) ask(p, again);
-    EXPECT_EQ(repeats, again);
-    std::vector<std::uint32_t> out;
-    for (std::uint32_t p = 0; p < count; ++p)
-      if (repeats[p])
-        out.back() += source.frames(0, p);
-      else
-        out.push_back(source.frames(0, p));
-    EXPECT_EQ(source.drawn(), out.size());
-    return out;
-  };
-  using Lengths = std::vector<std::uint32_t>;
-  std::vector<std::int64_t> all(70);
-  std::iota(all.begin(), all.end(), 0);
-  EXPECT_EQ(opened->runs(0, 70, 2).size(), 70u);
-  EXPECT_EQ(lengths(all), (Lengths{6, 1, 57, 6})) << "its two shutter steps make frame 6 one of its own; 64 is always drawn";
-  // Only frames that follow one another meet: neither equal ones apart, nor one outside the scene.
-  EXPECT_EQ(lengths({3}), (Lengths{1}));
-  EXPECT_EQ(lengths({3, 1, 2, 2, 8, 68, 69, 70}), (Lengths{1, 2, 1, 1, 2, 1}));
-  // The caller's keys stand in for the scene's: here they say that only frames 2 and 3 are equal.
-  std::vector<ir::Hash> keys;
-  for (std::uint8_t k : {0, 1, 2, 2, 4, 5}) keys.push_back(ir::blake3({&k, 1}));
-  EXPECT_EQ(lengths({0, 1, 2, 3, 4, 5}, keys), (Lengths{1, 1, 2, 1, 1}));
-  keys.assign(4, keys[0]);
-  EXPECT_EQ(lengths({2, 3, 7, 8}, keys), (Lengths{2, 2}));
-  EXPECT_EQ(lengths({69, 70, 71, -1}, keys), (Lengths{1, 1, 1, 1})) << "each refused by its own name";
-  EXPECT_EQ(lengths({2, 3, 7, 8}, keys, true), (Lengths{1, 1, 1, 1})) << "keys say nothing of the entity ids";
-  EXPECT_EQ(lengths(all, {}, true).size(), 70u);
-  EXPECT_THROW(lengths({2, 3}, keys), std::invalid_argument);
-}
-
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
   std::weak_ptr<const scene::OpenedScene> lifetime = opened;
   auto device = gpu::trace::TraceDevice::running(cls);
@@ -309,6 +234,32 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
   EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
+TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  using Lengths = std::vector<std::uint32_t>;
+  const auto lengths = [&](std::vector<std::int64_t> frames, const std::vector<int>& keyed, bool ids = false,
+                           Positions positions = Positions::Runs) {
+    std::vector<ir::Hash> keys;
+    for (const int k : keyed) keys.push_back(ir::blake3({reinterpret_cast<const std::uint8_t*>(&k), sizeof k}));
+    PackageSource source(workers, std::move(frames), registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
+                         ViewBounds::Whole, positions, keys);
+    Lengths out;
+    for (std::uint32_t p = 0; p < source.positions(); ++p) out.push_back(source.frames(0, p));
+    return out;
+  };
+  const std::vector<std::int64_t> six{0, 1, 2, 3, 4, 5};
+  EXPECT_EQ(lengths(six, {}), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}), (Lengths{1, 1, 3, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, true), (Lengths{1, 1, 1, 1, 1, 1})) << "keys say nothing of the entity ids";
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, false, Positions::Frames), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths({2, 3, 7, 8}, {0, 0, 0, 0}), (Lengths{2, 2})) << "frames that do not follow one another";
+  const std::int64_t end = opened->duration();
+  EXPECT_EQ(lengths({end - 1, end, end + 1, -1, 0}, {0, 0, 0, 0, 0}), (Lengths{1, 1, 1, 1, 1})) << "each refused by its own name";
+  EXPECT_THROW(lengths({2, 3}, {0}), std::invalid_argument);
 }
 
 // A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is

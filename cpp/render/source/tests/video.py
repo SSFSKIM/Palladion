@@ -76,8 +76,7 @@ def check_references(refs, package, distinct_runs):
 def check_core(refs, package, distinct_runs):
     """The new core against today's renderer: the same video and device. Its pixels are its own, reported in
     `difference` and never required to match; but its own rows must agree with each other. A `runs` row draws a held
-    frame once, or a little more often: the loop draws one position in 64 whatever it equals, and a camera that moves
-    by less than the keys can tell still changes the frame's description."""
+    frame once. What the scene proves equal may be less than what the keys show, never more."""
     core = [row for row in refs.values() if row["arm"] == "core"]
     today, first = refs.get("draw", core[0]), core[0]
     for row in core:

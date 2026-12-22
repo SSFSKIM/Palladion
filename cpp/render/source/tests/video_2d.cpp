@@ -65,7 +65,7 @@ class Counted final : public loop::JobSource {
   }
   std::shared_ptr<const loop::Described> describe(U stream, U pos) override {
     auto frame = source_->describe(stream, pos);
-    if (frame && frame->refusal.empty() && !frame->repeats) {
+    if (frame && frame->refusal.empty()) {
       std::lock_guard l(m_);
       frames_[pos] = frame->context;
     }
@@ -153,7 +153,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
 
   rate::Used used;
   std::uint64_t builds = 0;
-  U drawn = 0;  // the measured job's pictures
+  U drawn = 0;  // the measured job's positions: each is drawn once
   auto submit = [&](U id, U n, rate::Capture& capture, bool measured) {
     loop::EngineJob job = base;
     job.spec.id = id;
@@ -168,6 +168,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
         measured ? positions : source::Positions::Frames);
     job.spec.streams.push_back({packaged->positions(), 0});
+    if (measured) drawn = packaged->positions();
     job.source = packaged;
     std::shared_ptr<Counted> counted;
     if (verify) job.source = counted = std::make_shared<Counted>(packaged, packaged->positions());
@@ -208,7 +209,6 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     require(engine.failure(id) == loop::Failure::None, engine.failureText(id));
     capture.check();
     require(!device.errorCount() && sink->finish() == n, "unclean raw delivery");
-    if (measured) drawn = packaged->drawn();
     if (counted && measured) builds = counted->builds();
   };
   auto counters = [&] {
