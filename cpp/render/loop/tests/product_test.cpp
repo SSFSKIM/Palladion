@@ -13,6 +13,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/render/loop/engine.h"
 #include "made_ranges.h"
+#include "no_load_guard.h"
 #include "product_cases.h"
 #include "residents.h"
 #include "support.h"

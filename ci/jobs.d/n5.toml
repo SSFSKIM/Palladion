@@ -89,3 +89,39 @@ python3 cpp/render/coverage2d/tests/packages.py "$P"
 build/release/bin/pld-n5-cpu-pairs check "$P"
 tools/measure build/release/bin/pld-n5-cpu-pairs cost "$P"'''
 timeout = 10
+
+# The node on the GPU, each member: every pixel and id against P's, one
+# tile a dispatch, retried frames, poison, the faults that must be seen, and
+# the kernels' loops against the counts they were priced by (the check
+# build), on the made frames, the captures and the videos' frames.
+[[job]]
+name = "n5-compose"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-cpu.json"
+run = '''ctest --preset release -R '^pld_coverage2d_node_test$' --output-on-failure &&
+cpp/render/coverage2d/check.sh "$PALLADION_ARTIFACTS" check "$PALLADION_GATE_BLOBS"/*.pdl'''
+timeout = 60
+
+# G.2's kernels by themselves against the oracle: the bins, tile by tile, then
+# every pixel, id and tile record, on made frames and all frames of the
+# captures at 1x and 2x, with the fallback kernel alone and as shipped.
+[[job]]
+name = "n5-front"
+hosts = ["l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-cpu.json"
+run = '''ctest --preset release -R '^pld_coverage2d_bin_test$' --output-on-failure &&
+cpp/render/coverage2d/tests/bin_corpus.sh "$PALLADION_GATE_BLOBS"'''
+timeout = 60
+
+# On demand in a booked window: its GPU time beside today's node's.
+[[job]]
+name = "n5-compose-times"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-cpu.json"
+timed = true
+run = '''cpp/render/coverage2d/check.sh "$PALLADION_ARTIFACTS" times \
+  "$PALLADION_GATE_BLOBS"/W-math.pdl "$PALLADION_GATE_BLOBS"/W-illus-flat.pdl "$PALLADION_GATE_BLOBS"/S-60k.pdl'''
+timeout = 15

@@ -5,9 +5,16 @@
 //   evict  the kept step is dropped before every fifth frame, which then
 //          copies nothing (certain only with one worker)
 //   check  every reused tile is drawn as well and compared
-// The last two also hold the node's streams of each frame to a plain walk of
+//   front  the front passes' input (bin.h) instead, laid out and copied out
+//          with paths kept across frames, against laying them out afresh;
+//          the time of the first
+//   choice what the group's choice between its members goes by (node.h): a
+//          line a frame, "frame points records_ns front_ns count_ns
+//          describe_ns", in order
+// The two before it also hold the node's streams of each frame to a plain walk of
 // its records.
 // The time is a thread's own CPU time, for direction and not as a result.
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
@@ -15,6 +22,7 @@
 #include <thread>
 
 #include "palladion/eval/scene.h"
+#include "palladion/render/coverage2d/bin.h"
 #include "palladion/render/coverage2d/cpu.h"
 #include "palladion/scene/frame_program.h"
 #include "streams_check.h"
@@ -34,7 +42,7 @@ uint64_t cpu_ns() {
 }
 
 struct Sum {
-  uint64_t with = 0, without = 0, bytes = 0, most = 0, tiles = 0, copied = 0, held = 0, lists = 0;
+  uint64_t refused = 0, with = 0, without = 0, bytes = 0, most = 0, tiles = 0, copied = 0, held = 0, lists = 0;
 };
 
 void measure(const std::string& file, const std::string& mode, int w, int h, int workers) {
@@ -46,7 +54,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
     scene::Worker worker(opened);
     ir::Hash last{};
     for (int64_t i = 0, end = std::max<int64_t>(opened->duration(), 1); i < end; ++i) {
-      const auto f = worker.describe(i, 1, diag);
+      const auto f = worker.describe(i, {1}, diag);
       require(f && !diag.has_errors(), "cannot describe a frame");
       if (!changed.empty() && last == f->overlay.at(0)->hash) continue;
       last = f->overlay[0]->hash;
@@ -55,8 +63,10 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   }
   const auto reuse = std::make_shared<CpuReuse>(mode == "check" ? CpuReuse::Mode::Check : CpuReuse::Mode::Copy);
   const auto kept = std::make_shared<OutlineStore>(), other = std::make_shared<OutlineStore>();
+  const auto paths = std::make_shared<bin::PathStore>();
   std::atomic<size_t> next{0};
   std::vector<Sum> sums(size_t(workers), Sum{});
+  std::vector<std::array<uint64_t, 5>> lines(mode == "choice" ? changed.size() : 0);
   std::vector<std::string> errors(sums.size());
   std::vector<std::thread> team;
   for (size_t id = 0; id < sums.size(); ++id)
@@ -67,9 +77,46 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
         const CpuResources resources = [&](const ir::Hash& hash) { return opened->evaluator().resource(hash).value(); };
         CpuExecutor a(1, kept), b(1, other);
         auto& sum = sums[id];
+        std::vector<uint32_t> words;
         for (size_t i; (i = next++) < changed.size();) {
-          const auto f = worker.describe(changed[i], 1, own);
+          const auto began_at = cpu_ns();
+          const auto f = worker.describe(changed[i], {1}, own);
+          const auto described = cpu_ns() - began_at;
           require(f && !own.has_errors(), "cannot describe a frame");
+          if (mode == "front") {
+            const auto start = cpu_ns();
+            const auto u = bin::build(*f, 0, w, h, *kept, resources, .05f, paths.get());
+            words.resize(size_t(u.path_words) + 1);
+            write_paths(u, std::as_writable_bytes(std::span(words)));
+            const auto took = cpu_ns() - start;
+            sum.with += took, sum.most = std::max(sum.most, took), sum.bytes += 4ull * u.path_words, sum.refused += !u, sum.held += 4ull * u.bounds.work_words;
+            if (i % 16) continue;
+            const auto v = bin::build(*f, 0, w, h, *other, resources, .05f, nullptr, false);
+            std::vector<uint32_t> fresh(size_t(v.path_words) + 1);
+            write_paths(v, std::as_writable_bytes(std::span(fresh)));
+            fresh.back() = words.back();
+            require(u.refusal == v.refusal && u.draws.size() == v.draws.size() && words == fresh,
+                    "a kept path changed the input");
+            continue;
+          }
+          if (mode == "choice") {
+            const auto time = [](auto&& work) {
+              const auto start = cpu_ns();
+              work();
+              return cpu_ns() - start;
+            };
+            uint64_t points = 0;
+            const auto counted = time([&] { points = bin::drawn_points(*f, 0, resources); });
+            const auto front = time([&] {
+              const auto u = bin::build(*f, 0, w, h, *kept, resources, .05f, paths.get());
+              words.resize(size_t(u.path_words) + 1);
+              write_paths(u, std::as_writable_bytes(std::span(words)));
+            });
+            CpuFrame records(f, w, h, resources, .05f, Keys::Write, reuse);
+            const auto drawn = time([&] { tile_lists(records.sizes(0, a)); });
+            lines[i] = {points, drawn, front, counted, described};
+            continue;
+          }
           const bool evict = mode == "evict" && i % 5 == 0;
           CpuFrame with(f, w, h, resources, .05f, Keys::Write, reuse);
           CpuFrame without(f, w, h, resources, .05f, mode == "copy" ? Keys::Skip : Keys::Write);
@@ -103,9 +150,21 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
     });
   for (auto& t : team) t.join();
   for (const auto& e : errors) require(e.empty(), e.c_str());
+  if (mode == "choice") {
+    std::cout << "scene=" << file << " mode=choice height=" << h << '\n';
+    for (size_t i = 0; i < lines.size(); ++i)
+      std::cout << changed[i] << ' ' << lines[i][0] << ' ' << lines[i][1] << ' ' << lines[i][2] << ' ' << lines[i][3] << ' ' << lines[i][4] << '\n';
+    return;
+  }
   Sum all;
   for (const auto& s : sums)
-    all.with += s.with, all.without += s.without, all.bytes += s.bytes, all.most = std::max(all.most, s.most), all.tiles += s.tiles, all.copied += s.copied, all.held += s.held, all.lists += s.lists;
+    all.with += s.with, all.without += s.without, all.bytes += s.bytes, all.most = std::max(all.most, s.most), all.tiles += s.tiles, all.copied += s.copied, all.held += s.held, all.lists += s.lists, all.refused += s.refused;
+  if (mode == "front") {
+    std::cout << "scene=" << file << " mode=front height=" << h << " workers=" << workers << " changed_frames=" << changed.size()
+              << " refused=" << all.refused << " build_ns=" << all.with / changed.size() << " most_ns=" << all.most
+              << " mean_work_bytes=" << all.held / changed.size() << " mean_path_bytes=" << all.bytes / changed.size() << " kept_bytes=" << paths->bytes() << std::endl;
+    return;
+  }
   require(changed.size() < 2 || all.copied > 0, "nothing was reused");
   std::cout << "scene=" << file << " mode=" << mode << " height=" << h << " workers=" << workers << " changed_frames=" << changed.size()
             << " tiles=" << all.tiles << " copied=" << all.copied << " held_draws=" << all.held << " kept_bytes=" << reuse->bytes() << " with_ns=" << all.with / changed.size()
@@ -115,10 +174,10 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc >= 5, "usage: copy|evict|check HEIGHT WORKERS PACKAGE...");
+  require(argc >= 5, "usage: copy|evict|check|front|choice HEIGHT WORKERS PACKAGE...");
   const std::string mode = argv[1];
   const int h = std::atoi(argv[2]), workers = std::atoi(argv[3]);
-  require((mode == "copy" || mode == "evict" || mode == "check") && h > 0 && workers > 0, "a mode, a positive height and worker count");
+  require((mode == "copy" || mode == "evict" || mode == "check" || mode == "front" || mode == "choice") && h > 0 && workers > 0, "a mode, a positive height and worker count");
   for (int i = 4; i < argc; ++i) measure(argv[i], mode, h * 16 / 9, h, workers);
 } catch (const std::exception& e) {
   std::cerr << "n5-reuse: " << e.what() << '\n';

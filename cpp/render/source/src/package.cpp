@@ -7,16 +7,31 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/preset.h"
+#include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened) : scene(std::move(opened)) {
-  if (!scene) throw std::invalid_argument("scene workers require an opened scene");
+static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
+  return [scene = std::move(scene)](const ir::Hash& id) {
+    return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{});
+  };
 }
 
-std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, std::uint32_t steps,
+static std::shared_ptr<const exprnodes::Package> lower_formulas(const std::shared_ptr<const scene::OpenedScene>& scene) {
+  if (!scene) throw std::invalid_argument("scene workers require an opened scene");
+  std::vector<exprnodes::SurfaceKey> keys;
+  for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
+  return exprnodes::Package::open(resources_of(scene), std::move(keys));
+}
+
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened)
+    : scene(std::move(opened)), formulas(lower_formulas(scene)) {}
+
+std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                                      ir::Diagnostics& diagnostics) {
   std::optional<scene::Worker> worker;
   {
@@ -28,7 +43,7 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   }
   if (!worker) worker.emplace(scene);
   // Don't return a worker that threw partway through advancing the scene.
-  auto description = worker->describe(frame, steps, diagnostics);
+  auto description = worker->describe(frame, shutter, diagnostics);
   {
     std::lock_guard lock(mutex_);
     idle_.push_back(std::move(*worker));
@@ -40,21 +55,31 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
-                             Positions positions)
+                             Positions positions, std::span<const ir::Hash> keys)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
-  if (positions == Positions::Frames)
-    for (const std::int64_t f : frames) runs_.push_back({f, 1});
-  for (std::size_t at = positions == Positions::Frames ? frames.size() : 0; at < frames.size();) {
+  if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
+    outlines_ = std::make_shared<coverage2d::OutlineStore>();
+    reuse_ = std::make_shared<coverage2d::CpuReuse>();
+    paths_ = std::make_shared<coverage2d::bin::PathStore>();
+  }
+  if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
+  // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
+  const auto follows = [&](std::int64_t a, std::int64_t b) { return a >= 0 && b == a + 1 && b < workers_->scene->duration(); };
+  for (std::size_t at = 0; at < frames.size();) {
     std::size_t end = at + 1;
-    // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
-    while (end < frames.size() && frames[end] == frames[end - 1] + 1 && frames[end] != 0 &&
-           frames[end] != workers_->scene->duration())
-      ++end;
-    const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
-    runs_.insert(runs_.end(), runs.begin(), runs.end());
+    if (positions == Positions::Frames) {
+      runs_.push_back({frames[at], 1});
+    } else if (!keys.empty() && !roots_.ids) {
+      while (end < frames.size() && follows(frames[end - 1], frames[end]) && keys[end] == keys[at]) ++end;
+      runs_.push_back({frames[at], std::int64_t(end - at)});
+    } else {
+      while (end < frames.size() && follows(frames[end - 1], frames[end])) ++end;
+      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, eval::Shutter::of(*preset_->table.settings));
+      runs_.insert(runs_.end(), runs.begin(), runs.end());
+    }
     at = end;
   }
 }
@@ -81,7 +106,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + settings.output_transform +
                   "'; the output kinds encode sRGB only");
   ir::Diagnostics diagnostics;
-  auto description = workers_->describe(frame, settings.shutter_steps, diagnostics);
+  auto description = workers_->describe(frame, eval::Shutter::of(settings), diagnostics);
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
@@ -96,14 +121,20 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   auto shaped = plans_.get(*built.graph, *preset_, *registry_);
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
-  regions::ResourceFn resources = [scene = workers_->scene](const ir::Hash& id) {
-    return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{});
-  };
+  regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
   try {
     for (const auto& node : built.graph->nodes()) {
-      // Empty until the node's own preparation: a section already published is never built.
-      if (node.kind->id == "engine.overlay2d" && !data.overlay) data.overlay = overlay2d::FrameData::make(*description);
+      // Empty until the node's own preparation: a section already published is never built
+      // (N5's may still have the input of its front passes laid out, which says which member would draw it).
+      if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
+        if (outlines_)
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_);
+        else
+          data.overlay = overlay2d::FrameData::make(*description);
+      }
+      if (node.kind->id == graph::kExprSurface && !data.expressions)
+        data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }

@@ -100,7 +100,7 @@ bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& cha
 
 // All per-step data is bound through the declared uses. A single view or overlay
 // can be broadcast for an n-step shutter; the arithmetic still has n contributions.
-enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
+enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };  // then a tiled overlay's tiles (overlay_uses)
 // Low byte shared with compose_step.slang and compose_common.slang. Keep the view index above it so the
 // rectangle and all six descriptor handles still fit the 128-byte push.
 enum Flag : U {
@@ -109,16 +109,17 @@ enum Flag : U {
 constexpr U kViewShift = 8, kStepShift = 16;
 constexpr U run_stride(bool single) { return single ? 32 : 64; }
 struct Push {
-  Address runs, tables, tiles, samples, overlay, ids;
-  U width, height, records, flags;
-  Rect rect;
+  Address runs, tables, tiles, samples, overlay, overlay_tiles, ids;
+  U extent, records, flags, lo, hi, pad;
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
 static_assert(sizeof(Push) == gpu::kPushBytes);
+constexpr U halves(U low, U high) { return low | high << 16; }
+constexpr U kMostHalf = 0xffff;
 
 // compose_views.slang's.
 struct StepRef {
-  Address samples, overlay;
+  Address samples, overlay, overlay_tiles, pad;
   U records, present;
   Address ow, s, edge;
 };
@@ -132,7 +133,7 @@ struct ViewsPush {
   Rect rect;
   Address view_ids, overlay_ids, picture;
 };
-static_assert(sizeof(StepRef) == 48 && sizeof(StepPush) == 64 && sizeof(ViewsPush) == 96);
+static_assert(sizeof(StepRef) == 64 && sizeof(StepPush) == 80 && sizeof(ViewsPush) == 96);
 
 constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
   const Address step_fs = c == gpu::DeviceClass::AppleTile ? 900'000 : 700'000;
@@ -141,6 +142,29 @@ constexpr Cost::Fs texel_price(gpu::DeviceClass c, U closes) {
 
 // The view's components that a step reads, in the order of InputUse.
 constexpr U kStepComponents[] = {0, 1, 2, 4};
+
+// A step's overlay, by component: a use of all of them would bind a tiled overlay's two slots as one split product.
+void overlay_uses(std::vector<UseTemplate>& to, const NodeShape& node, U element, U link = 0) {
+  to.push_back({SlotRef::input(1, element, OverlayPixels, Port::Main, link), gpu::Access::Read, gpu::kStageCompute});
+  const auto& port = node.inputs[1];
+  if (element < port.size() && port[element].form == kOverlayTiled)
+    to.push_back({SlotRef::input(1, element, OverlayTiles, Port::Main, link), gpu::Access::Read, gpu::kStageCompute});
+}
+bool reads_tiles(const UseTemplate& use) {
+  // Of any link: a form with links before the composite has none whose second port has such a component.
+  return use.slot.space == SlotRef::Space::Input && use.slot.index == 1 &&
+         use.slot.component == OverlayTiles && use.slot.product == Port::Main;
+}
+// Whether the pass's overlay whose pixels are use `pixels` is tiled. Its tiles are the next use.
+bool tiled(const RecordContext& c, U pixels) {
+  return pixels + 1 < c.tmpl.uses.size() && reads_tiles(c.tmpl.uses[pixels + 1]);
+}
+// An overlay's two addresses, from its pixels' use on.
+struct OverlayAddress { Address pixels = 0, tiles = 0; };
+OverlayAddress overlay_address(const RecordContext& c, const gpu::PassEncoder& e, U use) {
+  const auto at = [&](U u) { return c.uses[u].empty() ? 0 : e.address(c.uses[u][0]); };
+  return {at(use), tiled(c, use) ? at(use + 1) : 0};
+}
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
@@ -158,7 +182,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     add(SlotRef::own(0));
     add(SlotRef::own(1));
     for (U component : kStepComponents) add(SlotRef::input(0, node.inputs[0].size() == 1 ? 0 : k, component));
-    add(SlotRef::input(1, node.inputs[1].size() == 1 ? 0 : k));
+    overlay_uses(pass.uses, node, node.inputs[1].size() == 1 ? 0 : k);
     const bool last = k + 1 == pc.shutter_steps;
     if (pc.shutter_steps > 1) add(SlotRef::own(2), !k ? Write : last ? Read : ReadWrite);
     if (last) add(SlotRef::output(), Write);
@@ -198,6 +222,10 @@ Sizes sizes_for(U views, std::size_t passes, const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
+  if (std::max(c.width, c.height) > kMostHalf) {
+    s.error = "the composite takes a side of " + std::to_string(kMostHalf) + " pixels at most";
+    return s;
+  }
   // The passes alone do not tell seven steps from eight.
   for (const auto& port : c.nodes.front()->inputs)
     if (port.size() > 1 && port.size() != frame->steps()) {
@@ -223,8 +251,11 @@ Sizes sizes_for(U views, std::size_t passes, const SizeContext& c) {
       return std::ranges::find(pass.uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != pass.uses.end();
     });
     const Address pixels = Address(c.width) * c.height;
-    const auto input = view ? 64 : present(1) ? 16 : 0;
-    if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
+    const bool stored_tiles = std::ranges::any_of(c.fragment.passes, [](const PassTemplate& pass) {
+      return std::ranges::any_of(pass.uses, reads_tiles);
+    });
+    const Address ink = !present(1) ? 0 : stored_tiles ? overlay_pixel_bytes(c.width, c.height) : pixels * 16;
+    if (std::max({std::ranges::max(s.slots), view ? pixels * 64 : 0, ink, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
       s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
   }
   return s;
@@ -283,9 +314,9 @@ void record(RecordContext& c) {
   Push p{};
   p.tables = addr(Tables);
   p.tiles = addr(Tiles);
-  p.width = c.width;
-  p.height = c.height;
-  p.rect = rect;
+  p.extent = halves(c.width, c.height);
+  p.lo = halves(rect.x0, rect.y0);
+  p.hi = halves(rect.x1, rect.y1);
   p.flags = f.view() << kViewShift | f.steps() << kStepShift;
   if (!k) p.flags |= First;
   if (last) p.flags |= Last;
@@ -301,9 +332,11 @@ void record(RecordContext& c) {
   }
   if (!c.uses[Overlay].empty()) {
     p.flags |= HasOverlay;
-    p.overlay = addr(Overlay);
+    const auto ink = overlay_address(c, *e, Overlay);
+    p.overlay = ink.pixels;
+    p.overlay_tiles = ink.tiles;
   }
-  U next = Overlay + 1;
+  U next = Overlay + 1 + tiled(c, Overlay);
   if (f.steps() > 1) p.runs = addr(next++);
   if (last) p.picture = handle(next++);
   if (next < c.uses.size()) {
@@ -364,7 +397,7 @@ Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext
       const U held = U(node.inputs[0].size() == 1), still = U(node.inputs[1].size() == 1);
       for (U v = k; v < (held ? k + 1 : end); ++v)
         for (U component : kStepComponents) add(pass, SlotRef::input(0, element(node.inputs[0].size(), v), component));
-      for (U o = k; o < (still ? k + 1 : end); ++o) add(pass, SlotRef::input(1, element(node.inputs[1].size(), o)));
+      for (U o = k; o < (still ? k + 1 : end); ++o) overlay_uses(pass.uses, node, element(node.inputs[1].size(), o));
     };
     PassTemplate refs;
     refs.name = "steps." + std::to_string(k);
@@ -417,12 +450,18 @@ void views_record(U views, RecordContext& c) {
   auto handle = [&](U use) { return bound(use) ? e->handle(c.uses[use][0]) : 0; };
   const U held = U(node.inputs[0].size() == 1), still = U(node.inputs[1].size() == 1);
   if (refs) {
+    U o = 1 + (held ? 1 : end - k) * kViewComponents;
+    OverlayAddress ink = overlay_address(c, *e, o);
     for (U j = 0; j < end - k; ++j) {
       const U v = 1 + (held ? 0 : j) * kViewComponents;
-      const U o = 1 + (held ? 1 : end - k) * kViewComponents + (still ? 0 : j);
+      if (j && !still) {
+        o += 1 + tiled(c, o);
+        ink = overlay_address(c, *e, o);
+      }
       StepPush p{addr(0) + j * sizeof(StepRef), 0, {}};
-      if (bound(v)) p.step = {addr(v + 3), 0, store_records(c, v + 3), 1, handle(v), handle(v + 1), handle(v + 2)};
-      p.step.overlay = addr(o);
+      if (bound(v)) p.step = {addr(v + 3), 0, 0, 0, store_records(c, v + 3), 1, handle(v), handle(v + 1), handle(v + 2)};
+      p.step.overlay = ink.pixels;
+      p.step.overlay_tiles = ink.tiles;
       e->dispatch(c.pipelines[2], &p, sizeof p, 1);
     }
     e->end();
@@ -463,11 +502,18 @@ namespace composite_step {
 
 SlotTemplate tables() { return {"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream}; }
 
-std::vector<UseTemplate> uses(U slot) {
+std::vector<UseTemplate> uses(U slot, const NodeShape& composite) {
   std::vector<UseTemplate> out{{SlotRef::own(slot), gpu::Access::Read, gpu::kStageCompute}};
   for (U component : kStepComponents)
     out.push_back({SlotRef::input(0, 0, component), gpu::Access::Read, gpu::kStageCompute});
-  out.push_back({SlotRef::input(1, 0), gpu::Access::Read, gpu::kStageCompute});
+  overlay_uses(out, composite, 0);
+  return out;
+}
+
+std::vector<UseTemplate> raster_uses(U slot, SlotRef raster, const NodeShape& composite, U link) {
+  std::vector<UseTemplate> out{{SlotRef::own(slot), gpu::Access::Read, gpu::kStageCompute},
+                               {raster, gpu::Access::Read, gpu::kStageCompute}};
+  overlay_uses(out, composite, 0, link);
   return out;
 }
 
@@ -487,7 +533,6 @@ void upload(const CpuContext& c, U slot) {
 
 Inputs inputs(const RecordContext& c, const gpu::PassEncoder& e) {
   enum : U { Tables, Ow, S, Edge, Store, Overlay };
-  static_assert(Overlay + 1 == kUses);
   Inputs p;
   p.tables = e.address(c.uses[Tables][0]);
   p.flags = static_cast<const CompositeFrame*>(c.frame)->view() << kViewShift;
@@ -500,8 +545,25 @@ Inputs inputs(const RecordContext& c, const gpu::PassEncoder& e) {
     p.records = store_records(c, Store);
   }
   if (!c.uses[Overlay].empty()) {
+    const auto ink = overlay_address(c, e, Overlay);
     p.flags |= HasOverlay;
-    p.overlay = e.address(c.uses[Overlay][0]);
+    p.overlay = ink.pixels;
+    p.overlay_tiles = ink.tiles;
+  }
+  return p;
+}
+
+Inputs raster_inputs(const RecordContext& c, const gpu::PassEncoder& e) {
+  enum : U { Tables, Raster, Overlay };
+  Inputs p;
+  p.tables = e.address(c.uses[Tables][0]);
+  p.flags = static_cast<const CompositeFrame*>(c.frame)->view() << kViewShift | HasView;
+  p.ow = e.handle(c.uses[Raster][0]);
+  if (!c.uses[Overlay].empty()) {
+    const auto ink = overlay_address(c, e, Overlay);
+    p.flags |= HasOverlay;
+    p.overlay = ink.pixels;
+    p.overlay_tiles = ink.tiles;
   }
   return p;
 }
@@ -599,6 +661,17 @@ std::uint64_t CompositeFrame::run_bytes() const {
   return run_stride(single_run_) * pixels;
 }
 
+graph::Form overlay_tiled_form() {
+  Component pixels;
+  pixels.name = "pixels";
+  pixels.kind = gpu::SlotKind::Bytes;
+  pixels.record_bytes = 16;
+  Component tiles = pixels;
+  tiles.name = "tiles";
+  pixels.defined_by = tiles.name;
+  return {kOverlayTiled, {pixels, tiles}, "roundHalf"};
+}
+
 void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;
@@ -617,13 +690,14 @@ void register_composite(graph::Registry& r, ViewReads views) {
   ids.record_bytes = 4;
   ids.memory = gpu::Memory::Readback;
   require(r.add_form({kOverlay, {overlay}, "roundHalf"}, &error));
+  require(r.add_form(overlay_tiled_form(), &error));
   require(r.add_form({kPicture, {colour}, "exact"}, &error));
   require(r.add_form({kPicking, {ids}, "exact"}, &error));
   Implementation i;
   i.kind = "engine.composite";
   i.id = "motion.composite";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kPicture, kPicking, {{kY10}, {kOverlay}}};
+  i.forms = {kPicture, kPicking, {{kY10}, {kOverlay, kOverlayTiled}}};
   auto module = shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},

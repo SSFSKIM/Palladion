@@ -124,7 +124,7 @@ def evaluated(exe, s, tmp, typeset):
 
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        status = runner.run(s, ["--build", "--out", str(tmp)], script=tmp / "pose.py")
+        status = runner.run(s, ["--build", *(["--rehearse"] if s.rehearse else []), "--out", str(tmp)], script=tmp / "pose.py")
     if status != runner.EXIT_OK:
         raise ValueError(err.getvalue())
     ev = Evaluated.__new__(Evaluated)

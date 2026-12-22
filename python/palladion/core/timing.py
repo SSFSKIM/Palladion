@@ -54,7 +54,9 @@ def to_flicks(t) -> int:
         return int(t)
     if isinstance(t, bool) or not isinstance(t, (int, float, Fraction)):
         raise TypeError(f"a time is seconds or Flicks, not {type(t).__name__}")
-    return round(Fraction(t) * FLICKS_PER_SECOND)
+    n, d = t.as_integer_ratio()  # round(Fraction(t) * FLICKS_PER_SECOND), whose arithmetic is slower
+    whole, rest = divmod(n * FLICKS_PER_SECOND, d)
+    return whole + (2 * rest > d or 2 * rest == d and whole % 2)
 
 
 LEAF, SEQUENTIAL, PARALLEL = 0, 1, 2
@@ -137,6 +139,11 @@ def frame_flicks(rate: Fraction) -> int:
         raise ValueError(f"a frame at {rate} fps is not a whole number of Flicks (every standard "
                          "rate's is: 24, 25, 30, 48, 50, 60, 120, 240 and their /1.001 forms)")
     return int(f)
+
+
+def rounds_away(flicks: int, frame: int) -> bool:
+    """Whether a length nothing else sets is no frames: of two whole lengths as near, the solve takes the shorter."""
+    return 2 * flicks <= frame
 
 
 def make_interval(duration=None, *, min=None, max=None, weight=1.0, label="", group=LEAF, children=(),

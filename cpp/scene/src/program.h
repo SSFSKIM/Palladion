@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,16 @@ struct Span {
   /// The span between two instants, in either order (the question is symmetric: D5.4).
   static Span between(std::int64_t a, std::int64_t b) { return a < b ? Span{a, b} : Span{b, a}; }
 };
+
+// static_path.cpp's lists of what a transform, paint and geometry step reads of its node's
+// properties, restated (varies.cpp, presence.cpp).
+inline constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
+                                                    S::PropertyId::Angle, S::PropertyId::Scale, S::PropertyId::Choice};
+inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
+                                                S::PropertyId::StrokeScale};
+inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
+                                                   S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
+                                                   S::PropertyId::Geometry, S::PropertyId::Choice};
 
 /// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
 /// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:
@@ -81,9 +92,57 @@ class Varies {
   };
   Scratch scratch() const;
 
-  /// The steps (positions in Impl::order, ascending) that can vary over `span`.
+  /// The steps (positions in Impl::order, ascending) that can vary over `span`, whatever is present.
   void steps(Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   bool any(Span span, Scratch& scratch) const;
+
+  // -- Presence (N1's presence row) ------------------------------------------------------------
+  // A frame's description reads only what is present at it: the Screen 2D nodes it can draw and what
+  // they read, the 3D scene, the camera. A step of ever() is *needed* at frame f when something present
+  // at f reads it, directly or through what it feeds (a read, a parent's transform or paint, a node's
+  // own properties), whatever its node shows; what nothing present reads is not run, and its value in a
+  // worker's scene is stale until something needs it again. Known at open (index_presence) as epochs:
+  // runs of frames over which the needed steps are the same, each a list of stretches of ever()'s slots.
+  // A frame's set holds every step its instants need; it is closed under what a step reads, so a step
+  // needed at f finds everything it reads up to date at f. Where what a step needs cannot be known at
+  // open, presence is off: one epoch, every step of ever() needed at every frame.
+
+  /// Made once at open, from the resident scene (whose values are the constants of every step that
+  /// cannot vary). Called after the constructor; until then (and when off) one epoch needs everything.
+  void index_presence(const EvaluatedScene& resident);
+  bool presence() const { return presence_; }
+  const std::string& presence_off() const { return presence_off_; }
+  /// The epoch of a frame, and of the frame holding instant t.
+  std::uint32_t epoch(std::int64_t frame) const;
+  std::uint32_t epoch_at(std::int64_t t) const { return epoch(e_.grid.frame_at(t)); }
+  std::uint32_t epochs() const { return std::uint32_t(epoch_first_.size()); }
+  std::uint32_t ranges() const { return std::uint32_t(ranges_.size()); }
+  /// The steps moving a scene from instant `from`, where every step needed there is up to date, to
+  /// instant `to`: those needed at `to` that can vary between the two, and those needed at `to` that
+  /// were not at `from` (their values are older), ascending.
+  void steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  /// The steps needed at instant t, ascending: what a scene copied from the resident scene runs at t.
+  void needed(std::int64_t t, std::vector<std::uint32_t>& out) const;
+  /// Whether a step needed at `frame` can vary over `span`.
+  bool any(std::int64_t frame, Span span, Scratch& scratch) const;
+  /// Whether frames a and b need the same steps and none of them can vary over `span`.
+  bool holds(std::int64_t a, std::int64_t b, Span span, Scratch& scratch) const;
+  /// Whether step s of Impl::order is needed at `frame` (one of ever() that is; the self-check's
+  /// exemptions).
+  bool needed_at(std::uint32_t s, std::int64_t frame) const;
+  /// Per node, when it is present: the frames (half-open, merged; INT64_MIN and INT64_MAX unbounded)
+  /// at some instant of which its own Visible and every ancestor's can be nonzero. Empty when off.
+  using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;
+  const Frames& present(std::uint32_t node) const { return present_[node]; }
+  /// Whether `node` is present at `frame` (always when off): where it is not, it is hidden at every instant of the frame,
+  /// and nothing reads its visibility there (its paint step is not run for it).
+  bool present_at(std::uint32_t node, std::int64_t frame) const;
+  /// Per node with a paint step of ever(), the frames at which its opacity and stroke scale are needed (what it and
+  /// its subtree draw); at the other frames its paint step runs for its visibility alone, if at all. Empty when off.
+  const Frames& opacity_needed(std::uint32_t node) const { return opacity_[node]; }
+  /// OpenedScene::runs over [first, end) at `shutter`: neighbours (f - 1, f) are one run when
+  /// they need the same steps and none of those changes from f - 1's first instant to f's last.
+  void runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter, std::vector<OpenedScene::Run>& out) const;
 
   /// Everything that makes a step vary by itself, joined over the steps and disjoint, in order of time: a span
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
@@ -118,6 +177,7 @@ class Varies {
       std::int64_t start, first, last, reach;
     };
     std::vector<Stepped> stepped;
+    std::vector<char> constant;  // per clip of the evaluator's track: a ProgressClip constant over its run
   };
   struct ReadDeps {
     bool always = false;                 // a channel N1 has no rule for (D3)
@@ -132,12 +192,29 @@ class Varies {
   /// Step ever()[slot]: whether it varies over the span, its flags set in `scratch`. `C`: D19's
   /// analysis (a node under the group, carried_), chosen once a query, so a package with none takes
   /// none of its tests per step.
+  /// `forced`: it varies whatever its inputs (needed at the query's end and not at its start).
   template <bool C>
-  bool step_varies(std::uint32_t slot, Span span, Scratch& scratch) const;
+  bool step_varies(std::uint32_t slot, Span span, Scratch& scratch, bool forced = false) const;
   /// Whether step s of Impl::order was found varying in this query.
   bool reached(std::uint32_t s, const Scratch& scratch) const;
   template <bool C>
   void clear(Scratch& scratch) const;
+
+  /// A stretch [begin, end) of ever()'s slots.
+  struct Range {
+    std::uint32_t begin = 0, end = 0;
+  };
+  const Range* ranges_begin(std::uint32_t epoch) const { return ranges_.data() + epoch_at_[epoch]; }
+  const Range* ranges_end(std::uint32_t epoch) const { return ranges_.data() + epoch_at_[epoch + 1]; }
+  bool same_ranges(std::uint32_t a, std::uint32_t b) const;
+  template <bool C>
+  void steps_in(std::uint32_t to, std::uint32_t from, Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  template <bool C>
+  bool any_in(std::uint32_t epoch, Span span, Scratch& scratch) const;
+  template <bool C>
+  void clear_in(const Range* begin, const Range* end, Scratch& scratch) const;
+  /// One epoch needing every step of ever(): presence off.
+  void one_epoch();
 
   const EvalImpl& e_;
   std::int64_t frame_period_ = 0;  // F: the evaluator's sample period for a step clip (frame_start(1))
@@ -159,6 +236,26 @@ class Varies {
   std::vector<Change> changes_;
   bool always_ = false;
   void join_changes();
+  /// What makes step ever()[slot] vary by itself (join_changes' sources, step by step): its own
+  /// changes into `out`, and whether every span varies.
+  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen) const;
+
+  // Presence (index_presence): per epoch its first frame (epoch 0's INT64_MIN), its stretches of slots
+  // (ranges_[epoch_at_[e], epoch_at_[e + 1])), and whether a step it needs varies at every instant.
+  bool presence_ = false;
+  std::string presence_off_;
+  std::vector<std::int64_t> epoch_first_;
+  std::vector<std::uint32_t> epoch_at_;
+  std::vector<Range> ranges_;
+  std::vector<char> epoch_always_;
+  /// Each own change of a step that varies by itself over spans, with its slot, by `first` (runs).
+  struct Tagged {
+    std::int64_t first, last;
+    std::uint32_t slot;
+  };
+  std::vector<Tagged> tagged_;
+  std::vector<Frames> present_;  // per node (present())
+  std::vector<Frames> opacity_;  // per node (opacity_needed())
 };
 
 /// A resident node's overlay records, realized at first use (D8): its draws, whether they read a
@@ -381,6 +478,30 @@ struct OpenedScene::Impl {
     std::uint32_t index = 0, end = 0, at = 0;
   };
   std::vector<Walk> walk;
+  /// The presence row's walk: per epoch of the walk (its first frame; the first's INT64_MIN) the
+  /// stretches of `walk` a frame visits, ascending (walk_ranges[walk_epoch_at[e], walk_epoch_at[e + 1])):
+  /// every item but each outermost Check item (one inside no other's subtree) whose node is absent
+  /// over the epoch (Varies::present), with its subtree. One epoch visiting all of it when presence is
+  /// off. A frame reads no scene value of an item it does not visit.
+  struct WalkRange {
+    std::uint32_t begin = 0, end = 0;
+  };
+  std::vector<std::int64_t> walk_epoch_first;
+  std::vector<std::uint32_t> walk_epoch_at;
+  std::vector<WalkRange> walk_ranges;
+  /// Per walk epoch, the stretches of `movers` present over it: each other is hidden at its every instant, it or an
+  /// ancestor, so nothing of its segment draws, and a frame places none of them
+  /// (walk_movers[walk_mover_at[e], walk_mover_at[e + 1])).
+  std::vector<std::uint32_t> walk_mover_at;
+  std::vector<WalkRange> walk_movers;
+  /// The walk epoch of `frame`, and its stretches of items and of movers.
+  std::size_t walk_epoch(std::int64_t frame) const;
+  std::span<const WalkRange> walk_at(std::size_t e) const {
+    return {walk_ranges.data() + walk_epoch_at[e], walk_ranges.data() + walk_epoch_at[e + 1]};
+  }
+  std::span<const WalkRange> movers_at(std::size_t e) const {
+    return {walk_movers.data() + walk_mover_at[e], walk_movers.data() + walk_mover_at[e + 1]};
+  }
   std::vector<std::uint32_t> run_nodes;   // the runs' resident Screen 2D nodes, run after run
   std::vector<std::uint32_t> run_pos;     // each run node's skeleton position
   std::vector<std::uint32_t> run_starts;  // run r is run_nodes[run_starts[r], run_starts[r + 1])

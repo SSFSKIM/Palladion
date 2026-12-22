@@ -254,6 +254,11 @@ class Expr(_NODES.Node):
 
     # -- numpy protocols -------------------------------------------------------
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        # An array type with arithmetic of its own (the SDK's point of expressions) does it,
+        # so `x * v` is what `v * x` is.
+        if any(isinstance(x, np.ndarray) and type(x).__array_ufunc__ is not np.ndarray.__array_ufunc__
+               for x in inputs):
+            return NotImplemented
         fn = UFUNCS.get(ufunc)
         if fn is None or method != "__call__" or kwargs:
             raise TypeError(f"numpy.{ufunc.__name__} ({method}) has no ExprIR form; traced ufuncs: "
@@ -316,12 +321,21 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
     _ESCAPES[code] = (applies, str(reads), str(reactive))
 
 
-def leaves(e: Expr):
-    """The leaves `e` reads (nodes without arguments: time, params, reads,
+def nodes(roots) -> list[Expr]:
+    """Every distinct node the expressions `roots` are made of, in no order: the quick walk."""
+    seen, layer = {}, {id(e): e for e in roots}
+    while layer:
+        seen.update(layer)
+        layer = {id(a): a for e in layer.values() for a in e.args if id(a) not in seen}
+    return list(seen.values())
+
+
+def leaves(*roots: Expr):
+    """The leaves `roots` read (nodes without arguments: time, params, reads,
     loop variables, constants), each distinct leaf once, in order of first
     appearance. An expression is a shared graph: walking it as a tree is exponential
     on repeated subexpressions."""
-    seen, stack = set(), [lift(e)]
+    seen, stack = set(), [lift(e) for e in reversed(roots)]
     while stack:
         x = stack.pop()
         if id(x) in seen:
@@ -829,11 +843,12 @@ def substitute(roots, params) -> tuple[Expr, ...]:
     return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None)
 
 
-def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
+def trace(fn: Callable, arity: int = 1, *, first=None) -> tuple[Expr, ...]:
     """Calls `fn(param(0), ..., param(arity - 1))` and returns its outputs as Exprs
-    (one per component; a number becomes a constant). A function that cannot be
-    traced raises here; sample it at build time instead."""
-    out = fn(*(param(i) for i in range(arity)))
+    (one per component; a number becomes a constant); `first`, when given, is passed
+    in param(0)'s place. A function that cannot be traced raises here; sample it at
+    build time instead."""
+    out = fn(*(param(i) if i or first is None else first for i in range(arity)))
     if isinstance(out, (tuple, list, np.ndarray)):
         return tuple(lift(o) for o in out)
     return (lift(out),)

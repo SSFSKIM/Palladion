@@ -5,7 +5,12 @@
 //   engine.overlay2d  per distinct overlay step with draws: the step's section hash; the view's frame_size by value, so
 //                     that an overlay under a moving 3D camera keeps its hash.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
-//                     selector (0 when scene3_steps is 1, else the step's index).
+//                     selector (0 when scene3_steps is 1, else the step's index). Its one input is a list of the
+//                     surfaces given as a formula, one element per such draw with a grid, in the draws' order.
+//   engine.expr_surface
+//                     per distinct surface: what its evaluation reads, over all shutter steps (expr_surface_params), so
+//                     every step's view reads one node, and a surface that only moves keeps its product. The kind is
+//                     cpp/render/exprnodes'; a registry without it refuses a frame that has such a surface.
 //   engine.composite  always: the background and frame_size by value (two blank frames under a 2D zoom keep two
 //                     keys), and per shutter step the 3D view's node and the overlay's node, each optional; a list of
 //                     one holds for every step. The picture node. It reads the ids of each port's first element only:
@@ -44,6 +49,9 @@ struct TodayRoots {
   bool cache_write = false;
   bool ids = false;
 };
+
+/// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
+Params expr_surface_params(const scene::Kernel& k);
 
 /// Today's graph of a description, with the roots asked for.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});

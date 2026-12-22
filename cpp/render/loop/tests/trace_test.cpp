@@ -29,6 +29,7 @@
 
 #include "frame_context.h"
 #include "made_ranges.h"
+#include "no_load_guard.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/worker.h"
@@ -82,11 +83,17 @@ struct EngineTestPeer {
     {
       std::lock_guard cl(e.coreM_);
       std::lock_guard l(e.eM_);
-      o.products.emplace_back(static_cast<gpu::Product*>(nullptr), [first = std::move(first)](gpu::Product*) { first(); });
+      std::vector<std::shared_ptr<gpu::Product>> store;
       for (const auto& [which, p] : e.products_) {
-        o.products.push_back(p.product);
+        store.push_back(p.product);
         if (taken) e.core_.evictProduct(which.first, which.second);
       }
+      // One entry holds them all: the order in which a vector destroys its elements is the library's.
+      o.products.emplace_back(static_cast<gpu::Product*>(nullptr),
+                              [first = std::move(first), store = std::move(store)](gpu::Product*) mutable {
+                                first();
+                                store.clear();
+                              });
       if (taken) e.products_.clear();
       e.dropping_ += o.size();
       std::lock_guard pl(e.pM_);
@@ -256,6 +263,7 @@ class TestSink final : public Sink {
       for (std::uint32_t k = 0; k < o.count; ++k) {
         committed_.push_back(o.position + k);
         keys_.push_back(o.frameKey);
+        rows_.push_back(o.rows ? o.rows->at(0)[0] : 0);
       }
       if (o.surface >= 0) {
         if (consumer_ == Consumer::Eager) wake = wake_;
@@ -290,6 +298,10 @@ class TestSink final : public Sink {
     std::lock_guard l(m_);
     return committed_;
   }
+  std::vector<std::uint64_t> rows() const {  // the first band's hash; 0 where a commit had none
+    std::lock_guard l(m_);
+    return rows_;
+  }
   std::vector<std::uint64_t> keys() const {
     std::lock_guard l(m_);
     return keys_;
@@ -310,7 +322,7 @@ class TestSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::function<void(const Output&)> during_;
   std::vector<std::uint32_t> committed_, held_;
-  std::vector<std::uint64_t> keys_;
+  std::vector<std::uint64_t> keys_, rows_;
   std::uint32_t drains_ = 0;
   bool finished_ = false;
 };
@@ -1508,6 +1520,7 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
       auto d = std::make_shared<Described>(*rest->describe(s, pos));
       d->context = test::frame_context(s * kOther + pos);
       d->frameKey = s * kOther + pos;
+      if (pos % 3) d->rows = std::make_shared<const RowHashes>(RowHashes{{d->frameKey, 0}});  // each third is not known
       return d;
     }
   };
@@ -1533,6 +1546,11 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
     };
     EXPECT_EQ(first->keys(), from(0, kShort));
     EXPECT_EQ(second->keys(), from(kOther, kLong));
+    for (const auto& sink : {first, second}) {  // the rows are the position's own
+      const auto keys = sink->keys(), rows = sink->rows();
+      ASSERT_EQ(rows.size(), keys.size());
+      for (std::size_t i = 0; i < rows.size(); ++i) EXPECT_EQ(rows[i], i % 3 ? keys[i] : 0) << i;
+    }
     for (std::uint32_t k = 0; k < kLong; ++k) {
       if (k < kShort) {
         EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "stream 0, position " << k;
@@ -1813,9 +1831,15 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   const char* const kName = "LoadGuardPausesMaster";
   constexpr std::uint32_t kWindow = 2;
   Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
-  r.reopen([](EngineOptions& o) {
+  std::mutex m;
+  std::vector<std::pair<bool, double>> told;
+  r.reopen([&](EngineOptions& o) {
     o.core.loadCeiling = 3000;
     o.loadSampleMs = 0;  // samples are the test's
+    o.onLoadGuard = [&](bool held, double load) {
+      std::lock_guard l(m);
+      told.emplace_back(held, load);
+    };
   });
   auto master = std::make_shared<TestSink>(0, Consumer::Eager);
   auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -1849,6 +1873,10 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   EXPECT_EQ(r.engine->failure(40), Failure::None) << r.engine->failureText(40);
   EXPECT_EQ(master->committed().size(), 24u);
   EXPECT_EQ(edit->committed().size(), 3u);
+  {
+    std::lock_guard l(m);
+    EXPECT_EQ(told, (std::vector<std::pair<bool, double>>{{true, 45.0}, {false, 10.0}}));
+  }
   r.engine->read([&](const Core& c) {
     const Core::Counters& k = counters(c);
     std::printf("[trace] %-34s pauses %llu, master submits at pause %llu of %llu\n", kName,
@@ -2214,7 +2242,7 @@ class ShotSource final : public JobSource {
       std::vector<graph::Input> views, overlays;
       for (std::uint32_t k = 0; k < steps; ++k) {
         views.push_back(
-            graph::Input::of(b.add("engine.view3d", {hashOf(view(p, k)), hashOf("scene"), graph::Value::u32(k)})));
+            graph::Input::of(b.add("engine.view3d", {hashOf(view(p, k)), hashOf("scene"), graph::Value::u32(k)}, {{}})));
         overlays.push_back(graph::Input::of(ov));
       }
       const graph::NodeRef comp =
@@ -3431,7 +3459,9 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
 }
 
 // A window wider than the frame budget holds: every frame is delivered, nothing is drawn again for it, and what asks for
-// room in vain holds none.
+// room in vain holds none. One pool thread, so the walks end in the order of their frames. With more, those of later
+// frames can end first and take all the room; the first frame then takes it back from them (Core::winnerCover), and one
+// that was recorded is drawn again, as it must be.
 TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
   constexpr std::uint32_t kSteps = 4, kPositions = 80, kFit = 8;
   std::uint64_t one = 0;
@@ -3446,7 +3476,7 @@ TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
     SCOPED_TRACE(window);
     gpu::DeviceOptions device;
     device.budgets.frame = kFit * one;
-    ShotRig w(false, device);
+    ShotRig w(false, device, [](EngineOptions& o) { o.poolThreads = 1; });
     const auto sink = w.add(1, Class::Master, kSteps, kPositions, window, kMoving, kStill);
     w.delivered(1, *sink, kPositions);
     CoreCounters c;
@@ -3455,6 +3485,7 @@ TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
                 "revoked, %.2f views drawn a frame\n",
                 window, kFit, double(c.masterAdmits) / kPositions, (unsigned long long)c.retries, (unsigned long long)c.cold,
                 (unsigned long long)c.revocations, double(w.draws("standin.abuf")) / kPositions);
+    EXPECT_EQ(c.revocations, 0u);
     retries[window != 4] = c.retries;
     drawn[window != 4] = w.draws("standin.abuf");
   }

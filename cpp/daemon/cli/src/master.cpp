@@ -113,9 +113,13 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     }
   if (const auto* clips = comp->generated())
     for (const S::GeneratedClip* c : *clips) {
+      const std::string name = "generated clip \"" + (c->key() ? c->key()->str() : std::string()) + "\"";
+      // No renderer draws a clip yet (C7 M4): said, since the video is whole without it.
+      std::fprintf(stderr, "palladion: warning: the picture of %s is not in the video: the engine does not draw generated clips yet%s\n",
+                   name.c_str(), c->file() && c->file()->sound() ? "; its sound is" : "");
       if (!c->file() || !c->file()->sound()) continue;
       media::Stem s;
-      s.name = "generated clip \"" + (c->key() ? c->key()->str() : std::string()) + "\"";
+      s.name = name;
       s.start = solved->Get(c->interval())->start() * frame;
       // The track may run past the picture by an AAC packet or two: cut with it, over 5 ms so that it does not click.
       s.duration = c->duration();
@@ -216,7 +220,7 @@ struct Sound {
 
 // What the track is made of, and nothing of where it is used: an edit that moves no narration finds it again.
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
-  std::string s = "palladion.sound.v2 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
+  std::string s = "palladion.sound.v3 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut);
@@ -336,6 +340,7 @@ bool master(Client& client, const MasterOptions& o) {
   PictureOptions po;
   po.package = o.package, po.package_hash = plan->package_hash;
   po.preset = o.preset, po.sink = o.sink, po.width = o.width, po.height = o.height;
+  po.shutter_angle = o.shutter_angle, po.shutter_steps = o.shutter_steps;
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path();
   if (o.cache) po.store = chunks;

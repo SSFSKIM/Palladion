@@ -379,7 +379,7 @@ Graph frame(const RegistrySnapshot& r, const Shape& sh) {
   std::vector<Input> views, overlays;
   for (std::uint32_t k = 0; k < sh.steps; ++k) {
     views.push_back(Input::of(int(k) == sh.mute ? b.add("rv.mute", {Value::u32(k)})
-                                                : b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)})));
+                                                : b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}})));
     overlays.push_back(Input::absent());
   }
   const NodeRef fold = b.add("engine.composite", fold_params, {views, overlays});
@@ -404,7 +404,7 @@ Graph frame2(const RegistrySnapshot& r, bool one = false) {
   };
   GraphBuilder b(r);
   const auto view = [&](const std::string& scene, std::uint32_t k) {
-    return Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section(scene)), Value::u32(k)}));
+    return Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section(scene)), Value::u32(k)}, {{}}));
   };
   const std::array<float, 2> size{64, 64};
   const Input a0 = view("scene3", 0), a1 = view("scene3", 1), b0 = view("scene3b", 0);
@@ -2429,6 +2429,7 @@ std::string recorded(const Unit& u) {
 /// 25e7b850f, before the fill reached a texture or a granted view. The instance of "reverse" was pinned again when a
 /// group that is one batch came to be recycled for a grant (Recycling): its print says so and what is granted, and the
 /// granted views' passes are handed their rectangles; its order, slots and reservation did not move.
+// Re-pinned when engine.view3d gained its list of surfaces: the plans' hashes, not the instances', moved.
 TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
   struct Case {
     std::string name;
@@ -2459,22 +2460,22 @@ TEST(RecycleNeeded, WithTheFillOffInstancesWithAGrantArePinned) {
                     short_hash(m->in.instance->print()) + " " + short_hash(recorded(frame_unit(*m->in.instance))));
     }
   const std::vector<std::string> pinned{
-      "granted vulkan_core 813cb0270f873953 1979e3e30f91f704 064a35210ffced36",
-      "granted apple_tile 40c859bb8be1bdec 1979e3e30f91f704 064a35210ffced36",
-      "granted lists vulkan_core 12f2fa5c3e24e5ce d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "granted lists apple_tile 96201c4f97735e45 d1550f35a1dd8972 4c7d81cbd3b3185a",
-      "acc ids vulkan_core 8a0648a9526b56d3 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "acc ids apple_tile 7bea95c2b00bfe09 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
-      "judged ids vulkan_core 863f1b1c459f7de3 b713594fe74548bf 4558f9d0c308e1da",
-      "judged ids apple_tile a857c101a067c705 b713594fe74548bf 4558f9d0c308e1da",
-      "cut vulkan_core 7697ce928f3d1bfd 908fa813fdda4246 c4b57063eed7e9d7",
-      "cut apple_tile 4d409af036feef07 908fa813fdda4246 c4b57063eed7e9d7",
-      "undeclared vulkan_core 1c704c6fc5aa0683 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "undeclared apple_tile 4227b5f50eee3404 335fd0e8d8291fc5 653e1a160d35f1e3",
-      "reverse vulkan_core f3f83d2bbb291d2a 479402091606bdbf ddb871a9f916d164",
-      "reverse apple_tile 4f3ebb5fa39635bd 479402091606bdbf ddb871a9f916d164",
-      "nothing stated vulkan_core 813cb0270f873953 0b02309d4b04e59e 45df77e15194594f",
-      "nothing stated apple_tile 40c859bb8be1bdec 0b02309d4b04e59e 45df77e15194594f",
+      "granted vulkan_core ad7ceddc2663c366 1979e3e30f91f704 064a35210ffced36",
+      "granted apple_tile f091013229f7d479 1979e3e30f91f704 064a35210ffced36",
+      "granted lists vulkan_core 1892dbd84fa4e12f d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "granted lists apple_tile 833022d5fa9d9582 d1550f35a1dd8972 4c7d81cbd3b3185a",
+      "acc ids vulkan_core 0c26c1260e8119f6 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "acc ids apple_tile e53bbdc98e99978d 5dc0ff21d3d5861d 3a7e1597bf1d01b7",
+      "judged ids vulkan_core f1f6a338b182471a b713594fe74548bf 4558f9d0c308e1da",
+      "judged ids apple_tile d13c674a4507e4ca b713594fe74548bf 4558f9d0c308e1da",
+      "cut vulkan_core a740bef42083fb18 908fa813fdda4246 c4b57063eed7e9d7",
+      "cut apple_tile f7672d5033342469 908fa813fdda4246 c4b57063eed7e9d7",
+      "undeclared vulkan_core 57d5b59d2208cade 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "undeclared apple_tile 9e58c6bc9a0fec4b 335fd0e8d8291fc5 653e1a160d35f1e3",
+      "reverse vulkan_core 225ce388a916dac5 479402091606bdbf ddb871a9f916d164",
+      "reverse apple_tile 5785752642760028 479402091606bdbf ddb871a9f916d164",
+      "nothing stated vulkan_core ad7ceddc2663c366 0b02309d4b04e59e 45df77e15194594f",
+      "nothing stated apple_tile f091013229f7d479 0b02309d4b04e59e 45df77e15194594f",
   };
   EXPECT_EQ(got, pinned);
 }
@@ -2771,7 +2772,7 @@ Graph frame_cross(const RegistrySnapshot& r, const std::array<std::uint32_t, 3>&
   std::vector<std::vector<Input>> in(3);
   for (std::uint32_t p = 0; p < 3; ++p)
     for (std::uint32_t k = 0; k < n[p]; ++k)
-      in[p].push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene" + std::to_string(p))), Value::u32(k)})));
+      in[p].push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene" + std::to_string(p))), Value::u32(k)}, {{}})));
   const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64})}, in);
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
@@ -2978,6 +2979,7 @@ TEST(RecycleFused, AFormIsNotAskedForALaterLinksInputs) {
 /// The plan's and the instance print's hashes of graphs whose views are declared recyclable (or not) and whose reader
 /// states nothing of what it reads (Executable::input_region): recycled, declined, with ids, judged, cut and read from two
 /// ports, on both classes. Pinned at 679c4a19c, before a reader could state it.
+// Re-pinned when engine.view3d gained its list of surfaces: the plans' hashes, not the instances', moved.
 TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
   struct Case {
     std::string name;
@@ -3010,28 +3012,28 @@ TEST(RecycleUndeclared, PlansAndInstancesWithNoStatedReadsArePinned) {
                     short_hash(m->in.instance->print()));
     }
   const std::vector<std::string> pinned{
-    "recycled vulkan_core 813cb0270f873953 0b02309d4b04e59e",
-    "recycled apple_tile 40c859bb8be1bdec 0b02309d4b04e59e",
-    "recycled lists vulkan_core 12f2fa5c3e24e5ce a61e6cbb5a5d7b17",
-    "recycled lists apple_tile 96201c4f97735e45 a61e6cbb5a5d7b17",
-    "undeclared vulkan_core 1c704c6fc5aa0683 cc121efd78c3d9b3",
-    "undeclared apple_tile 4227b5f50eee3404 cc121efd78c3d9b3",
-    "acc ids vulkan_core 8a0648a9526b56d3 bb297a2f27264158",
-    "acc ids apple_tile 7bea95c2b00bfe09 bb297a2f27264158",
-    "judged ids vulkan_core 863f1b1c459f7de3 880ea2c50e58064b",
-    "judged ids apple_tile a857c101a067c705 880ea2c50e58064b",
-    "cut vulkan_core 7697ce928f3d1bfd af6f586a9e718735",
-    "cut apple_tile 4d409af036feef07 af6f586a9e718735",
-    "run vulkan_core 3946391cc46d85ba 3b5fa579728680b4",
-    "run apple_tile 6d39edd7a3f8894e 3b5fa579728680b4",
-    "extra reader vulkan_core 67af98a9fdcb9ac2 d0d05711aaeee0cc",
-    "extra reader apple_tile cbc0c71f82e307cc d0d05711aaeee0cc",
-    "reverse vulkan_core f3f83d2bbb291d2a 7db93f7a4af92c76",
-    "reverse apple_tile 4f3ebb5fa39635bd 7db93f7a4af92c76",
-    "unlike vulkan_core 813cb0270f873953 f40cb6444d990779",
-    "unlike apple_tile 40c859bb8be1bdec f40cb6444d990779",
-    "copy vulkan_core 83b62c53b2adfdec 41b62d379f8c7e7b",
-    "copy apple_tile 6f3ea1df77c6a74b 3da944668157c631",
+    "recycled vulkan_core ad7ceddc2663c366 0b02309d4b04e59e",
+    "recycled apple_tile f091013229f7d479 0b02309d4b04e59e",
+    "recycled lists vulkan_core 1892dbd84fa4e12f a61e6cbb5a5d7b17",
+    "recycled lists apple_tile 833022d5fa9d9582 a61e6cbb5a5d7b17",
+    "undeclared vulkan_core 57d5b59d2208cade cc121efd78c3d9b3",
+    "undeclared apple_tile 9e58c6bc9a0fec4b cc121efd78c3d9b3",
+    "acc ids vulkan_core 0c26c1260e8119f6 bb297a2f27264158",
+    "acc ids apple_tile e53bbdc98e99978d bb297a2f27264158",
+    "judged ids vulkan_core f1f6a338b182471a 880ea2c50e58064b",
+    "judged ids apple_tile d13c674a4507e4ca 880ea2c50e58064b",
+    "cut vulkan_core a740bef42083fb18 af6f586a9e718735",
+    "cut apple_tile f7672d5033342469 af6f586a9e718735",
+    "run vulkan_core 249d0bcea2f72a24 3b5fa579728680b4",
+    "run apple_tile 132a1a98a6f48389 3b5fa579728680b4",
+    "extra reader vulkan_core b358793fe70d2ac5 d0d05711aaeee0cc",
+    "extra reader apple_tile 4a3b84e2385d8c3b d0d05711aaeee0cc",
+    "reverse vulkan_core 225ce388a916dac5 7db93f7a4af92c76",
+    "reverse apple_tile 5785752642760028 7db93f7a4af92c76",
+    "unlike vulkan_core ad7ceddc2663c366 f40cb6444d990779",
+    "unlike apple_tile f091013229f7d479 f40cb6444d990779",
+    "copy vulkan_core a2d22392df3560a9 41b62d379f8c7e7b",
+    "copy apple_tile 4694db9e4fdc7df8 3da944668157c631",
   };
   EXPECT_EQ(got, pinned);
 }

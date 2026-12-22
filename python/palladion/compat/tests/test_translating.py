@@ -52,7 +52,6 @@ def test_the_cue_form_the_guide_names_builds(tmp_path):
     from palladion.timeline.tests.test_timeline import narrated
 
     s, n, _ = narrated(tmp_path)
-    s.play(n)
-    s.play(FadeIn(Square()).at(n.cue("curve")))
+    s.play(n, FadeIn(Square()).at(n.cue("curve")))
     s.to_wire()
     assert s.frame_clock == "exact"

@@ -101,6 +101,7 @@ class Program {
  private:
   template <class D>
   friend struct Run;
+  friend class LineProgram;  // cpp/eval/src/expr_line.h
 
   std::vector<Node> nodes_;                    // the live subgraph, topologically ordered
   std::vector<std::uint32_t> operands_;        // into nodes_

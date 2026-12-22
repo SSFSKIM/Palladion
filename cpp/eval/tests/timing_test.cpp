@@ -755,6 +755,7 @@ TEST(TimingOptimize, MatchesExhaustiveSearch) {
     for (int k = 0; k < extra; ++k) {
       const std::uint32_t a = std::uint32_t(rng() % p.variables), b = std::uint32_t(rng() % p.variables);
       p.bounds.push_back({a, b, std::int64_t(rng() % (2 * h + 1)) - h});
+      if (rng() % 2) p.bounds.push_back({b, a, -p.bounds.back().c});  // a fixed distance
     }
     const int terms = 1 + int(rng() % 4);
     for (int k = 0; k < terms; ++k) {

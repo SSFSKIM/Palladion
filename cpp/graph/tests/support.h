@@ -146,7 +146,7 @@ inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<b
   std::vector<Input> vs, os;
   std::vector<NodeRef> view;
   for (std::uint32_t k = 0; k < steps; ++k) {
-    view.push_back(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}));
+    view.push_back(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}}));
     vs.push_back(Input::of(view.back()));
     os.push_back(overlay_on.empty() || overlay_on[k] ? Input::of(ov) : Input::absent());
   }

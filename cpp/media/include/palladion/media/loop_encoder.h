@@ -6,7 +6,7 @@
 //                 A process that will encode makes one beside its device and keeps it; an encoder without one makes its own.
 //   LoopEncoder   a session and its ring of surfaces. It outlives jobs and serves one sink at a time. Only the ring is
 //                 there when createLoopEncoder returns: the session opens on a thread of its own, beside the job's first
-//                 frames, and the first commit waits for it.
+//                 frames, and the first commit waits for it. Another thread imports the surfaces into CUDA meanwhile.
 //   its sink      one job's stream into one file, made with createLoopEncoderSink.
 //
 // Who does what: the loop renders into a ring surface in the encoder's own form (engine.out.surface, on Vulkan
@@ -64,6 +64,11 @@ struct LoopEncoderOptions {
     uint32_t ring = 16;             // surfaces
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
+    // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
+    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 2,112 lines or more, from commits that say
+    // what is in their rows (Output::rows). A stream without them is the whole pictures' with one more picture parameter
+    // set. It wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
+    bool strips = false;
     std::shared_ptr<LoopEncoderHost> host;  // the device's; null: one of the encoder's own
 };
 
@@ -97,11 +102,16 @@ struct LoopEncoderStats {
     uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
-    uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder at its first picture
+    uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder and making bitstream buffers
     uint64_t waitNs = 0;          // the collecting thread, waiting for the encoder
     uint64_t writeNs = 0;         // the collecting thread, writing to the file (the muxer's back-pressure included)
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
     uint32_t mostQueued = 0;      // pictures the encoder held at once
+    uint64_t inStrips = 0;        // of `coded`, those made of strips
+    uint64_t strips = 0;          // the strips encoded for them
+    std::string stripsRefused;    // why the strips' sessions could not be had: the stream is one of whole pictures
+    uint64_t stripsOpenNs = 0;    // opening those sessions, on a thread of its own
+    uint64_t stripsWaitNs = 0;    // the commit that first needed them, waiting
 };
 
 class LoopEncoderSink : public render::loop::Sink {

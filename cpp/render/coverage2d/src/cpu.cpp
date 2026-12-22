@@ -16,6 +16,7 @@
 #include <stdexcept>
 
 #include "cpu_flat.h"
+#include "path_input.h"
 #include "cpu_lanes.h"
 #include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/key.h"
@@ -141,54 +142,6 @@ inline uint32_t cov_of(int64_t a, int rule) {
     return uint32_t(a > 65536 ? 2 * 65536 - a : a);
   }
   return uint32_t(std::min<int64_t>(a, 65536));
-}
-
-void check_verbs(const scene::Path32& path) {
-  static constexpr uint8_t points[] = {1, 1, 2, 3, 0};  // curve::verb_points, inline
-  size_t count = 0;
-  uint32_t unknown = 0;
-  for (uint32_t v : path.verbs) {
-    unknown |= uint32_t(v > 4);
-    count += points[v > 4 ? 4 : v];
-  }
-  if (unknown || count != path.points.size() || (!path.verbs.empty() && path.verbs.front() != uint8_t(curve::Verb::Move)))
-    throw std::invalid_argument("coverage2d: invalid path");
-}
-
-// The rules of curve::Path::from, on the borrowed arrays.
-void check_path(const scene::Path32& path) {
-  check_verbs(path);
-  constexpr uint32_t kExponent = 0x7f800000;
-  uint32_t bad = 0;  // no early exit, so the loop vectorizes
-  for (const auto& p : path.points)
-    bad |= uint32_t((std::bit_cast<uint32_t>(p[0]) & kExponent) == kExponent) |
-           uint32_t((std::bit_cast<uint32_t>(p[1]) & kExponent) == kExponent);
-  if (bad) throw std::invalid_argument("coverage2d: invalid point");
-}
-
-// Generated Path32 fills are borrowed, not decoded per draw, and checked by
-// the worker that builds them. PathData resources are decoded and checked
-// once per distinct hash, before parallel work. A clear draw's path is never
-// read: most of an animated scene can be objects not yet shown.
-scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash) {
-  const auto bytes = resources ? resources(hash) : std::span<const uint8_t>{};
-  flatbuffers::Verifier verifier(bytes.data(), bytes.size());
-  if (bytes.empty() || !verifier.VerifyBuffer<schema::PathData>(nullptr))
-    throw std::invalid_argument("coverage2d: missing or invalid PathData " + hash.hex());
-  const auto* p = flatbuffers::GetRoot<schema::PathData>(bytes.data());
-  scene::Path32 result;
-  if (auto* verbs = p->verbs()) result.verbs.assign(verbs->begin(), verbs->end());
-  if (auto* points = p->points()) {
-    if (points->size() % 2) throw std::invalid_argument("coverage2d: odd coordinate count");
-    result.points.reserve(points->size()/2);
-    for (uint32_t i = 0; i < points->size(); i += 2) {
-      float x = float(points->Get(i)), y = float(points->Get(i+1));
-      if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("coverage2d: invalid point");
-      result.points.push_back({x, y});
-    }
-  }
-  check_verbs(result);
-  return result;
 }
 
 

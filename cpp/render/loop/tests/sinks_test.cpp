@@ -35,6 +35,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "frame_context.h"
+#include "no_load_guard.h"
 #include "output_world.h"
 #include "support.h"
 
@@ -138,9 +139,15 @@ TEST(LoopSinks, RawSinkTakesPositionsInOrderAndFailsByName) {
   none->commit(Output{});  // no hold at all
   EXPECT_NE(none->failure().find("holds 0 bytes"), std::string::npos) << none->failure();
 
+  // A picture has any size; only a video's NV12 asks for more.
   o.format = {62, 64, {30, 1}};
+  EXPECT_TRUE(media::createLoopRawSink(o, &why)) << why;
+  o.layout = media::BytesLayout::Nv12;
   EXPECT_FALSE(media::createLoopRawSink(o, &why));
   EXPECT_NE(why, "");
+  o.layout = media::BytesLayout::Rgba8;
+  o.format.width = 0;
+  EXPECT_FALSE(media::createLoopRawSink(o, &why));
 }
 
 // A position is committed before its I/O (sink.h, 5 and 7): one whose I/O fails counts among finish()'s, undelivered.

@@ -63,7 +63,7 @@ TEST(SceneRedrawSlot, AnAnimatedChoiceEqualsProductionWithTheMemosOnAndOff) {
     ir::Diagnostics d;
     for (const bool memos : {true, false})
       for (const std::uint32_t steps : {1u, 8u}) {
-        VerifyMode m{"slot", steps, VerifyMode::Order::Shuffled};
+        VerifyMode m{"slot", {steps}, VerifyMode::Order::Shuffled};
         m.memos = memos;
         const auto r = verify(b->file, m, 0, 10, d);
         ASSERT_TRUE(r) << messages(d);

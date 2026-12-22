@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import math
 import weakref
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
@@ -336,6 +336,26 @@ def _reads_and_varies(v) -> tuple[bool, bool]:
     return reads, varies
 
 
+_BEFORE_PLAYS = "_before_plays"
+
+
+def keep_laid_out(node: Node, prop: str) -> None:
+    """Before the script's copy of `node` takes the end of a play in `prop`: the layout still
+    measures what the author gave it, since no play makes a container lay out its items again."""
+    vars(node).setdefault(_BEFORE_PLAYS, {}).setdefault(prop, node.base(prop))
+
+
+def laid_out_base(node: Node, prop: str):
+    """The base of `prop` the build's layout measures: the author's, under any play."""
+    kept = vars(node).get(_BEFORE_PLAYS)
+    return node.base(prop) if kept is None or prop not in kept else kept[prop]
+
+
+def forget_plays(node: Node) -> None:
+    """An author's copy is laid out as it stands."""
+    vars(node).pop(_BEFORE_PLAYS, None)
+
+
 def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple:
     """A property's constant base value (`Node.base`: authored, never evaluated); `unset`
     where it varies or is FROM_CURRENT: the stage measures only the constant part, and a
@@ -345,7 +365,7 @@ def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple
     cannot be evaluated before layout). The stage measures such a read as varying when a
     clip animates the node it reads; Python, asking before the timeline exists, cannot tell
     the two apart, so it refuses both."""
-    v = node.base(prop)
+    v = laid_out_base(node, prop)
     comps = v if isinstance(v, tuple) else (v,)
     if refuse:
         facts = [_reads_and_varies(c) for c in comps if isinstance(c, Expr)]
@@ -602,6 +622,81 @@ def placed_ink(text):
 def _solved(container, subject):
     root = chain(container)[-1]
     request, nodes = _describe(root)
+    provider, request = _prepared(request, nodes)
+    cached = _SOLVED.get(root)
+    if cached is not None and cached[0] is provider and cached[1] == request:
+        return nodes, cached[2]
+    result = _ask(provider, request, root, subject)
+    _SOLVED[root] = (provider, request, result)
+    return nodes, result
+
+
+def solve_areas(grid, names) -> dict[str, LayoutBox]:
+    """The box of each area of `grid` in its own coordinates, as the build's layout solves the
+    tree it is in, with one empty item stretched over each area in place of its own items
+    (which would be placed around those)."""
+    root = chain(grid)[-1]
+    request, nodes = _describe(root)
+    at = next(i for i, n in enumerate(nodes) if n is grid.node)
+    end = at + 1  # its items and theirs follow it, before anything beside it
+    while end < len(nodes) and request.nodes[end].parent >= at:
+        end += 1
+    gone = end - at - 1
+    kept = [n if n.parent is None or n.parent <= at else replace(n, parent=n.parent - gone)
+            for n in (*request.nodes[:at + 1], *request.nodes[end:])]
+    probes = [LayoutNode(at, container=FlexLayout(), item=ItemLayout(area=name, align_self="stretch",
+                                                                     justify_self="stretch")) for name in names]
+    provider, request = _prepared(LayoutRequest((*kept, *probes)),
+                                  [*nodes[:at + 1], *nodes[end:], *(Flex() for _ in names)])
+    boxes = _ask(provider, request, root, f"the areas of {label(grid.node)}").boxes
+    return dict(zip(names, boxes[len(kept):], strict=True))
+
+
+def content_heights(container, items, subject: str) -> dict[int, float]:
+    """How high each of the core nodes `items` of `container`'s tree is where nothing is said of
+    its height, by `id`, in the units of its slot."""
+    root = chain(container)[-1]
+    request, nodes = _describe(root)
+    wanted = {id(n) for n in items}
+    free = [replace(r, item=replace(r.item, height=None, basis=None, grow=0.0, shrink=0.0, align_self="start"))
+            if id(n) in wanted and r.item is not None else r for r, n in zip(request.nodes, nodes, strict=True)]
+    provider, request = _prepared(LayoutRequest(tuple(free)), nodes)
+    boxes = _ask(provider, request, root, subject).boxes
+    return {id(n): b.y1 - b.y0 for n, b in zip(nodes, boxes, strict=True) if id(n) in wanted}
+
+
+def fixed_cells(grid) -> dict[int, tuple[float | None, float | None]]:
+    """The width and the height of the cells each item of `grid` is in, by `id` of its core node, None
+    where a track of them is not of a stated size: such a track grows with what it holds."""
+    request, nodes = _describe(grid)
+    spec = request.nodes[0].container
+    tracks = spec.column_tracks or (), spec.row_tracks or ()
+    if not any(t.sizing == "fixed" for ts in tracks for t in ts):
+        return {}
+    items = [i for i, r in enumerate(request.nodes) if r.parent == 0]
+    # Which tracks an item is in is asked of the layout: one of the same grid with tracks of 1 and nothing in it.
+    ones = [tuple(GridTrack("fixed", 1.0) for _ in ts) or None for ts in tracks]
+    root = LayoutNode(None, container=replace(spec, column_gap=0.0, row_gap=0.0, padding=None, width=None, height=None,
+                                              column_tracks=ones[0], row_tracks=ones[1]))
+    probes = [LayoutNode(0, container=FlexLayout(), item=replace(
+        request.nodes[i].item or ItemLayout(), width=None, height=None, basis=None, align_self="stretch",
+        justify_self="stretch")) for i in items]
+    provider, asked = _prepared(LayoutRequest((root, *probes)), [grid.node, *(Flex() for _ in items)])
+    boxes = _ask(provider, asked, grid, f"the cells of {label(grid.node)}").boxes
+    out = {}
+    for i, b in zip(items, boxes[1:], strict=True):
+        sizes = []
+        for ts, gap, first, last in ((tracks[0], spec.column_gap, b.x0 - boxes[0].x0, b.x1 - boxes[0].x0),
+                                     (tracks[1], spec.row_gap, boxes[0].y1 - b.y1, boxes[0].y1 - b.y0)):
+            in_it = ts[round(first):round(last)]
+            stated = in_it and round(last) <= len(ts) and all(t.sizing == "fixed" for t in in_it)
+            sizes.append(sum(t.value for t in in_it) + gap * (len(in_it) - 1) if stated else None)
+        out[id(nodes[i])] = tuple(sizes)
+    return out
+
+
+def _prepared(request, nodes):
+    """The provider that answers `request`, and the request as that provider takes it."""
     try:
         provider = measure_provider()
     except MeasureProviderUnset:  # neither set nor registered: the refusal names the layout question
@@ -611,12 +706,7 @@ def _solved(container, subject):
     prepare = getattr(provider, "_prepare_layout", None)
     if prepare is not None:
         request = prepare(request, nodes)
-    cached = _SOLVED.get(root)
-    if cached is not None and cached[0] is provider and cached[1] == request:
-        return nodes, cached[2]
-    result = _ask(provider, request, root, subject)
-    _SOLVED[root] = (provider, request, result)
-    return nodes, result
+    return provider, request
 
 
 def _ask(provider, request, root, subject: str) -> LayoutResult:

@@ -66,6 +66,14 @@ requirements and never relaxes a plan.
     and where it came from. The variable reaches a daemon only through the environment of
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
+  - `PALLADION_FRAME_PATH=loop` draws through the frame loop (C12) instead of the present
+    renderer; unset or empty is the present one, and any other value is refused. A daemon has
+    one of the two devices for its life, and its socket's name carries which, so one build can
+    have a daemon of each in one runtime directory: `palladion daemon status` and `stop` reach
+    the one the variable names. `master` (and `scene.py --encode`), `render`, `sheet`, `frame`
+    and `keys` run on it; `pick`, `encode` and `render --entity` are refused there so far, and
+    it keeps no frames in the frame cache. `PALLADION_GPU_ADAPTER` picks its device by a part of the name; Mesa's CPU driver is
+    taken only so (`llvmpipe`, with `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -239,7 +247,8 @@ requirements and never relaxes a plan.
     on the console and recorded as `foreign_wait_s` in the node's `status.json`.
   - Nobody reserves time on the mini (the owner's ruling of 2026-12-22): a job is started when it is
     ready and waits in the machine's queue (`tools/lib/machine_queue.py`). A landing's jobs go
-    first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order.
+    first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order;
+    an untimed job with a limit of 2 minutes or less takes the next gap, one to a gap.
     `tools/gate queue mac` shows what runs, what waits and how long the jobs ahead may take by
     their declared limits, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
     between two of its jobs. Only a landing starts while another project's quiet line is in force,

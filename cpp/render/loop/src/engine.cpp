@@ -859,6 +859,7 @@ bool Engine::settle(std::chrono::milliseconds bound) {
     if (done) done = streamBusy_.load() == 0 && inbox_->callbacks.load() == 0 && inbox_->idle();
     quiet = done ? quiet + 1 : 0;
     if (quiet == 2) return true;
+    if (quiet) continue;
     if (std::chrono::steady_clock::now() >= until) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
@@ -1348,16 +1349,20 @@ void Engine::schedulerLoop() {
     readCharge(e);
     learnTiming(e);
     std::vector<Effect> out;
-    bool editDone = false;
+    bool editDone = false, guard = false, held = false;
     {
       std::lock_guard l(coreM_);
+      const bool was = core_.loadPaused();
       core_.step(e, out);
+      held = core_.loadPaused();
+      guard = held != was;
       if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
         std::lock_guard el(eM_);
         const JobId job = streams_[e.stream]->job;
         editDone = core_.jobDone(job) && jobs_.at(job)->job.spec.cls == Class::Edit;
       }
     }
+    if (guard && options_.onLoadGuard) options_.onLoadGuard(held, double(e.value) / 100);
     if (editDone) editEnded();
     if (e.kind == Event::Kind::Finished) coreCv_.notify_all();  // wait()'s
     for (Effect& f : out) dispatch(std::move(f));
@@ -3081,13 +3086,15 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
 void Engine::doCommit(StreamRt& s, const Effect& e) {
   JobRt* j = nullptr;
   std::uint64_t frameKey = 0;
+  std::shared_ptr<const RowHashes> rows;
   std::shared_ptr<JobSource> source;  // asked before the core hears of the commit, after which the job can go
   {
     std::lock_guard l(eM_);
     if (auto it = jobs_.find(e.job); it != jobs_.end()) {
       j = it->second.get();
       source = j->job.source;
-      if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second) frameKey = d->second->frameKey;
+      if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second)
+        frameKey = d->second->frameKey, rows = d->second->rows;
     }
   }
   Event c;
@@ -3160,6 +3167,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
+    o.rows = std::move(rows);
     if (output) {
       struct Held final : OutputHold {
         const gpu::ReadbackHold* h;

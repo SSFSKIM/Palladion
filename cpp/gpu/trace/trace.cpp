@@ -90,6 +90,27 @@ struct TraceList;
 
 struct TraceDevice::Backend final : detail::BackendImpl {
     DeviceFacts facts_;
+    // As on a discrete GPU: what the host writes or reads back through is the host's own memory.
+    static constexpr uint32_t kCounted = ((1u << detail::kMemKinds) - 1) & ~(1u << int(detail::MemKind::Staging) |
+        1u << int(detail::MemKind::Stream) | 1u << int(detail::MemKind::Readback));
+    uint64_t countedBytes() const {  // under m
+        uint64_t n = 0;
+        for (const auto& [id, a] : live) n += kCounted >> int(a.kind) & 1 ? a.size : 0;
+        return n;
+    }
+    bool tellsMemoryBudget() const override { return tellsBudget; }
+    std::optional<MemoryBudget> memoryBudget() override {
+        std::optional<MemoryBudget> b;
+        std::function<void()> then;
+        {
+            std::lock_guard<std::mutex> l(m);
+            if (!systemBudget) return b;
+            b = MemoryBudget{*systemBudget, countedBytes(), kCounted, systemHeap};
+            then.swap(budgetRead);
+        }
+        if (then) then();
+        return b;
+    }
     bool runsNoKernel() const override { return true; }
     bool suspendsRenderPasses() const override { return true; }  // modelled: the core's checks are what it shows
     mutable std::mutex m;
@@ -119,6 +140,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
+    std::optional<uint64_t> systemBudget;  // TraceDevice::memoryBudget
+    uint64_t systemHeap = 0;
+    std::atomic<bool> tellsBudget{false};  // of systemBudget: whether there is one
+    std::function<void()> budgetRead;      // TraceDevice::onMemoryBudgetRead
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
@@ -341,6 +366,16 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return true;
     }
 
+    std::string importPlane(void*, size_t, const TextureDesc&, detail::Allocation& out) override {
+        std::lock_guard<std::mutex> l(m);
+        if (!takesImports) return "the test refuses it";
+        out.id = out.buffer = out.texture = ++nextId;
+        imported.insert(out.id);
+        return {};
+    }
+    std::set<uint64_t> imported;  // the planes over another API's memory, by id: no memory of this device's
+    bool takesImports = true;
+
     // Under m: the serial a free answers while TraceDevice::holdFrees holds it (0: none).
     Serial held() {
         if (!holdUntil || ended.load() >= holdUntil) return 0;
@@ -365,6 +400,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         if (underLock) ++freedUnderLock;
         named(a.id, "freed allocation");
         if (a.texture) named(a.texture, "freed texture");
+        if (imported.erase(a.id)) return 0;
         release(a.id, a.bytes, a.speculative);
         return 0;
     }
@@ -723,6 +759,19 @@ detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::s
     return backend_->core->makeSurface(std::move(planes), std::move(label), retryOf);
 }
 
+detail::SurfaceAnswer TraceDevice::importSurface(uint64_t key, uint64_t bytes, std::vector<PlaneDesc> planes,
+                                                 std::string label) {
+    return backend_->core->importSurface({key, nullptr, bytes, std::move(planes), std::move(label)});
+}
+uint64_t TraceDevice::importedPlanes() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->imported.size();
+}
+void TraceDevice::takeImports(bool on) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->takesImports = on;
+}
+
 std::vector<Serial> TraceDevice::submitted() const {
     std::lock_guard<std::mutex> l(backend_->m);
     std::vector<Serial> out;
@@ -854,6 +903,22 @@ void TraceDevice::capMemory(uint64_t bytes) {
     backend_->cap = bytes;
 }
 
+void TraceDevice::memoryBudget(std::optional<uint64_t> bytes, uint64_t heap) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->systemBudget = bytes, backend_->systemHeap = heap;
+    backend_->tellsBudget = bytes.has_value();
+}
+
+uint64_t TraceDevice::budgetedBytes() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->countedBytes();
+}
+
+void TraceDevice::onMemoryBudgetRead(std::function<void()> then) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->budgetRead = std::move(then);
+}
+
 void TraceDevice::systemMemory(detail::SystemMemory level) { backend_->core->systemMemory(level); }
 
 void TraceDevice::throwOnAllocate(uint64_t allocations) {
@@ -868,7 +933,7 @@ uint64_t TraceDevice::liveBytes() const {
 
 TraceDevice::FramePool TraceDevice::framePool() const {
     const detail::FramePoolStats s = backend_->core->framePool();
-    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
+    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit, s.bound};
 }
 
 TraceDevice::Textures TraceDevice::textures() const {

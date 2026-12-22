@@ -26,11 +26,16 @@
 namespace palladion.daemon.jobs.wire;
 
 // What renders: a built-in preset (K2.c) resolved for the daemon's device, its output size
-// replaced when width and height are both given.
+// replaced when width and height are both given. The shutter is what the caller gave, and 0 what
+// it did not: the daemon chooses what is drawn for it (eval::choose_shutter).
 table RenderSettings {
   preset: string;     // "preview" when empty
   width: uint;
   height: uint;
+  // Which 2D function draws ($PALLADION_2D): today's when empty; "coverage2d", which only the frame loop has.
+  overlay: string;
+  shutter_angle: uint;  // motion blur of this shutter length, 1 to 360 degrees; 360 is the whole frame
+  shutter_steps: uint;  // plain steps, 1 to 8
 }
 
 // What every reply carries: whether the job did what it was asked, and the diagnostics (C1
@@ -303,9 +308,10 @@ table EncodeReply {
 }
 
 // frame: one frame, by its index on the package's frame grid (an anchor is resolved by keys,
-// never here), as a PNG (RGBA, sRGB-encoded) at `out`, by atomic rename: what C6 conditions a
-// provider call on. Replay::Yes. The reply's render key is the request's arithmetic (frame key,
-// preset, epoch), whether the frame was rendered or served from the cache.
+// never here), as a PNG (8-bit, sRGB-encoded; RGB when every pixel is opaque, else RGBA) at `out`,
+// by atomic rename: what C6 conditions a provider call on. Replay::Yes. The reply's render key is
+// the request's arithmetic (frame key, preset, epoch), whether the frame was rendered or served
+// from the cache.
 table FrameRequest {
   jobs_schema: string;
   package: string;

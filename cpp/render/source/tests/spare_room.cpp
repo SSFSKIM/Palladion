@@ -24,8 +24,6 @@
 #include <utility>
 #include <vector>
 
-#include "fixed_store.h"
-#include "folds.h"
 #include "palladion/eval/scene.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
@@ -36,10 +34,11 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
+#include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
-#include "palladion/scene/math_identity.h"
 
 namespace {
 using namespace palladion;
@@ -106,22 +105,19 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Ha
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry, view3d::ViewStorage::Recyclable, counts);
-  source::test::register_folds(registry, d.deviceClass(), regions::ViewReads::ActiveTiles);
+  regions::register_composite(registry, regions::ViewReads::ActiveTiles);
+  if (d.deviceClass() != gpu::DeviceClass::AppleTile)
+    regions::register_composite_views(registry, regions::ViewReads::ActiveTiles);
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
   job.registry = registry.freeze();
-  auto preset = graph::builtin_preset("preview", *job.registry).value();
-  preset.settings->output_width = width;
-  preset.settings->output_height = height;
-  preset.settings->shutter_steps = steps;
-  std::string why;
-  auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
-  require(resolved.has_value(), why);
-  job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
-  job.pipelines = graph::Pipelines::warm(*job.registry, d, nullptr, &why);
-  require(job.pipelines != nullptr, why);
-  job.renderEpoch = graph::render_epoch({build, job.registry->content_hash(), build,
-                                         graph::device_fingerprint_hash(d.facts()), scene::math_library_identity()});
+  job.preset = source::make_preset("preview", *job.registry, d, [&](schema::PresetT& preset) {
+    preset.settings->output_width = width;
+    preset.settings->output_height = height;
+    preset.settings->shutter_steps = steps;
+  });
+  job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d);
+  job.renderEpoch = source::render_epoch(build, *job.registry, d);
   return job;
 }
 
@@ -297,7 +293,7 @@ int main(int argc, char** argv) try {
   }
   std::printf("spare %s first=%u count=%u %ux%u steps=%u adapter=%s\n", what.c_str(), film.first, film.count, film.width,
               film.height, steps, device->facts().adapter.c_str());
-  auto store = std::make_shared<source::test::FixedStore>(*device);
+  auto store = std::make_shared<source::PreloadedStore>(*device);
   {
     const auto preload = film.source(film.arms[0].base, store);
     for (U i = 0; i < film.count; ++i)

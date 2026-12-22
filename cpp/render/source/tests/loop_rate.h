@@ -17,18 +17,51 @@
 #include <thread>
 #include <utility>
 
-#include "fixed_store.h"
 #include "loop_threads.h"
 #include "rate.h"
+#include "palladion/gpu/export.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 
 namespace palladion::render::source::rate {
 
 inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
+
+// An encoder's surfaces without the encoder: each is let go as its frame is committed.
+class DeviceSink final : public loop::Sink {
+ public:
+  DeviceSink(gpu::Device& d, const media::VideoFormat& f, std::uint32_t ring, Capture& capture) : capture_(capture) {
+    gpu::PlaneDesc plane;
+    plane.kind = gpu::SlotKind::Bytes;
+    plane.bytes = loop::linear_surface_bytes(f.width, f.height);
+    for (std::uint32_t i = 0; i < ring; ++i) {
+      auto x = gpu::exportableSurface(d, {plane}, "rate ring");
+      if (!x.surface) throw std::runtime_error("no surface: " + x.what);
+      surfaces_.push_back(std::move(x.surface));
+    }
+  }
+  std::uint32_t ring() const override { return std::uint32_t(surfaces_.size()); }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t i) override { return surfaces_.at(i); }
+  void onRelease(std::function<void(std::uint32_t)> wake) override { wake_ = std::move(wake); }
+  void commit(const loop::Output& o) override {
+    for (std::uint32_t k = 0; k < o.count; ++k) capture_.tick(o.position + k), ++done_;
+    surfaces_.at(std::uint32_t(o.surface))->released();
+    if (wake_) wake_(std::uint32_t(o.surface));
+  }
+  bool drain() override { return false; }
+  std::uint32_t finish() override { return done_; }
+
+ private:
+  Capture& capture_;
+  std::vector<std::shared_ptr<gpu::Surface>> surfaces_;
+  std::function<void(std::uint32_t)> wake_;
+  std::uint32_t done_ = 0;
+};
 
 // Every submission's GPU interval, by frame, for a profile. Read as the job goes: the layer keeps the last few thousand.
 class GpuTimes {
@@ -187,8 +220,9 @@ class PassTimes {
       device_.wait(w.serial);
       for (const auto& b : w.brackets) {
         const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        if (!from || !to || *to == gpu::kTimestampNotYet || *to < *from)
-          throw std::runtime_error("a node's timestamps are missing");
+        if (!from || !to || *from == gpu::kTimestampNotYet || *to == gpu::kTimestampNotYet || *to < *from)
+          throw std::runtime_error("position " + std::to_string(w.pos) + ", " + b.name + ": a node's timestamps are missing, or its "
+                                   "closing one is before its opening one");
         auto& spent = spent_[b.name][w.pos];
         spent.ns += *to - *from, spent.estimate_ps += b.estimate_ps;
       }
@@ -254,7 +288,7 @@ class Facts {
     submissions_ = liveSum_ = frame_ = derived_ = estimates_ = granted_ = 0;
   }
   std::uint64_t peakFrame() const { return frame_; }
-  std::string json(std::uint32_t count, std::uint64_t alone) const {
+  std::string json(std::uint32_t count, std::uint64_t alone, bool surface = false) const {
     std::size_t fewest = SIZE_MAX, most = 0;
     std::uint32_t leastViews = UINT32_MAX, mostViews = 0, leastFolds = UINT32_MAX, mostFolds = 0;
     std::uint32_t stepwise = UINT32_MAX;  // the fewest views recycled by a frame that folds in several passes
@@ -264,6 +298,7 @@ class Facts {
       const auto& [att, units] = *attempts.rbegin();  // the latest submitted attempt: the one that delivered
       fewest = std::min(fewest, units.size()), most = std::max(most, units.size());
       const auto output = outputs_.find(att);
+      if (output == outputs_.end() && surface) continue;  // no slot of the frame's
       if (output == outputs_.end()) throw std::runtime_error("a delivered frame's output unit was not observed");
       leastViews = std::min(leastViews, output->second.views), mostViews = std::max(mostViews, output->second.views);
       leastFolds = std::min(leastFolds, output->second.folds), mostFolds = std::max(mostFolds, output->second.folds);
@@ -363,13 +398,14 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   const std::uint32_t warm = std::max(6u, 2 * window);
   if (first < warm) throw std::invalid_argument("need " + std::to_string(warm) + " preceding warm frames");
   const auto count = base.spec.streams.at(0).positions;
-  auto store = std::make_shared<test::FixedStore>(device);
+  const bool surface = arm.starts_with("surface");
+  auto store = std::make_shared<PreloadedStore>(device);
   auto workers = std::make_shared<SceneWorkers>(scene);
   auto source = [&](std::uint32_t start, std::uint32_t n) {
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
-        graph::TodayRoots{{graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
         Positions::Frames);
   };
   {
@@ -425,7 +461,9 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
         return capture.deliver(pos, bytes);
       };
     std::string why;
-    auto sink = media::createLoopRawSink(raw, &why);
+    std::shared_ptr<loop::Sink> sink;
+    if (surface) sink = std::make_shared<DeviceSink>(device, format, inFlight + 4, capture);
+    else sink = media::createLoopRawSink(raw, &why);
     if (!sink) throw std::runtime_error(why);
     job.sinks.push_back(sink);
     if (id == 2) require_counting(), used.start();
@@ -470,7 +508,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   const auto after = counts();
   if (after.loadPauses) throw std::runtime_error("load guard interrupted measurement");
   std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead);
-  if (facts) extra += facts->json(count, alone);
+  if (facts) extra += facts->json(count, alone, surface);
   if (gpu) gpu->finish(), extra += gpu->json();
   if (nodes) extra += nodes->json(count);
   if (threads) {

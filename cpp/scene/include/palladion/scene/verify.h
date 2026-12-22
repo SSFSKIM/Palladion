@@ -18,7 +18,7 @@ namespace palladion::scene {
 
 struct VerifyMode {
   std::string name;
-  std::uint32_t steps = 1;  // shutter steps
+  eval::Shutter shutter;
   /// The frames asked: each once in order, each once shuffled, or as many drawn at random.
   enum class Order { InOrder, Shuffled, Random } order = Order::InOrder;
   bool every_step_varies = false;  // OpenOptions::every_step_varies
@@ -69,7 +69,10 @@ struct VerifyResult {
   MemoCounts geometry, narrow, cut, lattice;  // over every worker
   std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader
-  bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0 && runs_differing == 0; }
+  /// What fails the tool: a differing frame, a one-sided refusal, a merge or a run that disagrees. A split is a lost
+  /// reuse and never a wrong picture (two digests for one production key, as compose.h allows a composed product to
+  /// differ in its last place), so it is counted and printed and does not fail it; the corpus asserts it apart.
+  bool ok() const { return differing == 0 && refused_one_side == 0 && merged == 0 && runs_differing == 0; }
 };
 
 /// Runs `mode` over frames [first, last) of the package (`last` < 0: the scene's duration, at
@@ -107,10 +110,10 @@ struct SheetResult {
            realized_paths == referenced_paths && same_scene && opened_again == 0 && realized_again == 0;
   }
 };
-/// Nothing, with a SNAPSHOT_INVALID error, for 0 frames or 0 shutter steps; nothing, with the
+/// Nothing, with a SNAPSHOT_INVALID error, for 0 frames or a shutter at fault; nothing, with the
 /// opening's diagnostics, for a package that does not open.
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
-                                         std::uint32_t shutter_steps, ir::Diagnostics& diagnostics);
+                                         const eval::Shutter& shutter, ir::Diagnostics& diagnostics);
 
 /// D18's second figure, untimed (C-C): every draw written in view, at every shutter step of the
 /// frames asked, taken both ways: production's form, from the node's world, and the composed
@@ -131,7 +134,7 @@ struct ViewFormCounts {
   std::uint64_t not_finite = 0;  // values where either narrowing is not finite (not compared)
 };
 /// Nothing, with the package's diagnostics, when it does not open; zeros without a view group.
-std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, std::uint32_t shutter_steps,
+std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, const eval::Shutter& shutter,
                                                std::int64_t first, std::int64_t last, ir::Diagnostics& diagnostics);
 
 }  // namespace palladion::scene

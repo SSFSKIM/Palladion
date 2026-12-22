@@ -98,6 +98,9 @@ struct Described {
   // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
   std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  // For the sink, with the position's commit (Output::rows): only from a source that knows everything its rows' pixels
+  // depend on. Null, for a sink to take the whole picture as changed, is always right.
+  std::shared_ptr<const RowHashes> rows;
   // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
@@ -112,7 +115,7 @@ class JobSource {
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
   // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
   // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
-  // makes a run (scene::OpenedScene::runs), never equal keys at its ends.
+  // (scene::OpenedScene::runs), or an equal key at every one of them, makes a run, never equal keys at its ends alone.
   virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
     (void)stream, (void)pos;
     return 1;
@@ -169,6 +172,9 @@ struct EngineOptions {
   // process's environment (which only tools/env gives the daemon); while one is set, the load is sampled this often on
   // a thread of the engine's (0: never; a test injects samples with sampleLoad).
   std::uint32_t loadSampleMs = 1000;
+  // Told when the guard begins to hold the master jobs back, and when it lets them go on, with the load that decided it: on
+  // the scheduler's thread, so it returns at once.
+  std::function<void(bool held, double load)> onLoadGuard;
   // Every product is published, whatever else wants it.
   bool publishAll = false;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
