@@ -1,4 +1,5 @@
-"""Runs many scene scripts at once, each as `python3 <script> ...` would run it.
+"""Runs many scene scripts at once, each as `python3 <script> ...` would run it: a film's
+(palladion/film/run.py).
 
 Loading the SDK takes longer than most scripts do. So it is loaded once, by a process that holds no
 scene, and each script runs in a copy (`fork`) of it: the same as `palladion preview`'s ready
@@ -8,6 +9,9 @@ something that every run must show), the same process starts a Python for each s
 
 That process leads a process group of its own, and kills it when this one goes, however it goes. So
 nothing that a script started outlives the film's run, but a daemon, which has a session of its own.
+
+`import palladion` begins the load where Python was started on a film's script, so that it goes on
+beside that import, which takes as long. This module uses the standard library alone.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SPARE = Path(__file__).resolve().parents[1] / "runner" / "spare.py"
+SPARE = Path(__file__).resolve().parent / "runner" / "spare.py"
 
 
 @dataclass
@@ -45,11 +49,35 @@ def processors() -> int:
         return os.cpu_count() or 1
 
 
+_begun: Builder | None = None
+
+
+def begin() -> None:
+    """Starts the load of the film that this process is expected to run."""
+    global _begun
+    _begun = Builder()
+
+
+def builder() -> Builder:
+    """The one begun, unless the film's script has since changed what a load may read; else a new one."""
+    global _begun
+    found, _begun = _begun, None
+    if found is not None and found.origin == _origin():
+        return found
+    if found is not None:
+        found.close()
+    return Builder()
+
+
+def _origin() -> tuple:
+    return dict(os.environ), os.getcwd()
+
+
 class Builder:
     """The process that runs the scripts, from its start to `close`. It starts to load at once."""
 
     def __init__(self):
-        self.process = None
+        self.process, self.origin = None, _origin()
         # Under it a Python goes on after its script, which only one started on the script does rightly.
         self._start("started" if os.environ.get("PYTHONINSPECT") else "copied")
 

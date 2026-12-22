@@ -30,7 +30,7 @@ working directory; the descriptors' numbers; the signals the caller ignores, `;`
 blocks; the script as the caller wrote it; the number of arguments; the arguments; and the
 environment's `NAME=value` entries.
 
-A film's run (palladion/film/build.py) starts this file too, for all its scenes: its line also gives
+A film's run (palladion/copies.py) starts this file too, for all its scenes: its line also gives
 `CHANNEL`, the descriptor's number, and `EACH`, how each run it sends is run (`_serve`).
 """
 import fcntl

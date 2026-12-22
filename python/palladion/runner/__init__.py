@@ -1362,6 +1362,11 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         flags = main_flags(argv)
         if flags.scene is None:
             return run_film(scene, argv, script)
+        if argv is not None:  # this process goes on after it
+            try:
+                return run(pick(scene, flags, argv, script), argv, script=script)
+            finally:
+                invocation.scene_name = invocation.scene_lines = None
         scene = pick(scene, flags, argv, script)  # still the author's code: `in_control` comes after it
     global in_control
     in_control = True

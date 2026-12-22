@@ -1,7 +1,7 @@
 """The run of a film's script: `palladion.run(film)`.
 
 Each scene is `python3 <script> [--scene NAME] --out <film's out>/<name> ...` in a process of its own
-(build.py): its package, its diagnostics and its exit status are that command's, and what it prints
+(palladion/copies.py): its package, its diagnostics and its exit status are that command's, and what it prints
 comes under its name when it ends. This process makes no scene. It checks the cuts against the
 packages and writes `<stem>.film.json`, last, when every scene is built; a failed run leaves none.
 
@@ -25,16 +25,17 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from palladion import copies
 from palladion import runner as R
 from palladion.client import DaemonError, JobFailed
 from palladion.client.verify import VerifyError
+from palladion.copies import Builder, Run
 from palladion.core import invocation
 from palladion.core.timing import frame_flicks, to_flicks
 from palladion.film import Film, Shot
 from palladion.runner import EXIT_DAEMON, EXIT_ERROR, EXIT_OK, EXIT_UNBOUND, EXIT_USAGE, Runner
 
 from . import sheet
-from .build import Builder, Run
 
 FORMAT = "palladion.film/1"
 INSIDE = "PALLADION_FILM_SHOT"  # in the environment of a film's scenes: a film there is refused
@@ -249,7 +250,7 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
     runner = Runner(out=out, stem=stem, project=R._project_root(script_path.parent),
                     shutter=(flags.shutter_angle, flags.shutter_steps))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "shots": []})
-    with Builder() as builder:
+    with copies.builder() as builder:
         out.mkdir(parents=True, exist_ok=True)
         runs = _build(film, flags, script_path, out, builder)
     status = worst([r.status for r in runs.values()])

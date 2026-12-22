@@ -152,6 +152,32 @@ def test_a_copy_of_the_example_scene_is_taken_to_a_closed_package(world, fake):
     assert p.returncode == 0 and _steps(log) == ["build", "push", "done"] and len(fake.charged()) == 1
 
 
+def test_one_scene_of_a_films_script_has_a_lock_of_its_own(world, fake):
+    script = world.proj / "lesson.py"
+    script.write_text(HEAD + textwrap.dedent("""\
+        def intro():
+            scene = Scene(fps=30)
+            a = scene.narrate("narr/a", "A first sentence to say.", **V)
+            a.duration
+            scene.timeline = Parallel(a)
+            return scene
+
+
+        if __name__ == "__main__":
+            palladion.run(palladion.Film(intro, "other.py"))
+        """))
+    (world.proj / "other.py").write_text(HEAD + 'scene = Scene(fps=30)\nscene.timeline = Parallel(scene.narrate("narr/b", '
+                                                '"Of a script of its own.", **V))' + TAIL)
+    p, log = _run(world, script, "--scene", "intro")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert list(read_lock(world.proj / "lesson.intro.lock").assets) == ["narr/a"]
+    assert Path(log["package"]) == world.proj / "lesson.intro.out" / "lesson.intro.pldn"
+    p = subprocess.run([sys.executable, "-m", "palladion_materializer.cli", "run", str(script), "--scene", "other"],
+                       env=world.env(), capture_output=True, text=True, timeout=600)
+    assert p.returncode and "a script of its own" in p.stderr, p.stderr
+    assert not (world.proj / "lesson.other.lock").exists() and len(fake.charged()) == 1
+
+
 def test_lengths_read_at_module_level_at_two_places_take_three_builds(world, fake):
     script = _script(world.proj, """\
         scene = Scene(fps=30)

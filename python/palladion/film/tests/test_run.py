@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -56,12 +57,12 @@ class Formula(P.Scene):
         super().__init__(fps=30)
 
     def construct(self):
-        self.add(P.MathTex(r'\\\\frac{a}{b}', key='f'))
+        self.add(P.MathTex(r'\\frac{a}{b}', key='f'))
         self.wait(2)
 
 def bad():
     s = P.Scene(fps=30)
-    s.add(P.MathTex(r'\\\\frac{a', key='t'))
+    s.add(P.MathTex(r'\\frac{a', key='t'))
     s.wait(1)
     return s
 
@@ -73,7 +74,7 @@ def struck():
 
 if __name__ == '__main__':
     P.run(P.Film(LIST))
-""".replace("\\\\\\\\", "\\\\")
+"""
 
 
 @pytest.fixture(scope="module")
@@ -125,7 +126,7 @@ def test_the_film_file(bench):
     assert film == {"format": "palladion.film/1", "rate": [30, 1], "music": [], "shots": [
         {"name": place, "package": f"{n}/lesson.{n}.pldn", "package_hash": reports[n]["package_hash"], "first": first,
          "end": end} for place, n, first, end in (("question", "question", 0, 15), ("tall", "tall", 0, 37),
-                                                  ("Formula", "Formula", 8, 60), ("question-2", "question", 0, 30))]}
+                                                  ("Formula", "Formula", 7, 60), ("question-2", "question", 0, 30))]}
     assert reports["tall"]["frames"] == frame_of(1.234, Fraction(30)) == 37  # a cut and a wait of one length
     assert p.stderr.splitlines()[-1] == f"palladion: done: {out}"
     assert p.stdout.count("question: question") == 1  # built once
@@ -145,6 +146,23 @@ def test_scene_names_everything_after_itself(bench):
     # The comment that accepts its finding is another scene's to use, and none of question's business.
     p = bench.python(script, "--scene", "question", "--strict")
     assert p.returncode == 0, p.stderr
+
+
+def test_a_scene_run_in_a_process_that_goes_on(bench, monkeypatch):
+    from palladion.core import invocation
+
+    for k, v in bench.env.items():
+        monkeypatch.setenv(k, v)
+
+    def dot():
+        s = P.Scene(fps=30)
+        s.add(P.Dot(key="a"))
+        s.wait(1)
+        return s
+
+    out = bench.root / "inside"
+    assert P.run(P.Film(dot), ["--scene", "dot", "--out", str(out)], script=bench.root / "here.py") == 0
+    assert (out / "here.dot.pldn").exists() and invocation.scene_name is None
 
 
 def test_a_scene_of_a_script_has_its_own_speech(bench):
@@ -195,3 +213,29 @@ def test_the_pictures_that_are_asked_for(bench, monkeypatch, capsys):
     assert [(p[0].name, p[1], len(p[2]), p[3][0]) for p in parts] == [
         ("lesson.question.pldn", shots[0]["package_hash"], 6, "question 0.04 s"),
         ("lesson.tall.pldn", shots[1]["package_hash"], 6, "tall 0.10 s")]
+
+
+def test_a_film_in_the_spare_process_is_the_same(bench):
+    """`palladion preview film.py`: the process it keeps becomes the film's, or that of one scene."""
+    script = lesson(bench, "question, 'one.py'")
+    bench.write("one.py", LESSON.split("def question")[0] + "P.run(dot('one'))\n")
+    out, command = bench.root / "previewed", [str(default_daemon().with_name("palladion")), "preview", str(script), "--no-sheet"]
+    fresh = bench.python(script, "--out", out)
+    assert fresh.returncode == 0, fresh.stderr
+    film = film_of(out)
+
+    def spares() -> int:
+        return sum(p.read_text().count("run ") for p in Path(bench.env["PALLADION_RUNTIME_DIR"]).glob("spare-*.log"))
+
+    for more, name in (([], None), (["--scene", "question"], "lesson.question"), (["--scene", "one"], "one")):
+        for _ in range(40):
+            before = spares()
+            shutil.rmtree(out)
+            p = subprocess.run([*command, "--out", str(out), *more], env=bench.env, capture_output=True, text=True, timeout=60)
+            assert p.returncode == 0, p.stderr
+            assert (film_of(out) == film) if name is None else (out / f"{name}.pldn").exists()
+            time.sleep(.25)
+            if spares() > before:
+                break
+        else:
+            pytest.fail("it never ran in the spare process")

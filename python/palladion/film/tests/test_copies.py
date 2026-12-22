@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from palladion import copies
+
 from .bench import SDK, Bench
 
 FILM = "import palladion as P\nif __name__ == '__main__':\n    P.run(P.Film({}))\n"
@@ -147,3 +149,25 @@ def test_nothing_is_left_after_the_run(bench):
     while (alive(left) or alive(above)) and time.monotonic() < end:
         time.sleep(.02)
     assert not alive(left) and not alive(above)
+
+
+def test_a_load_begun_early_is_used_only_as_the_film_would_begin_it(monkeypatch):
+    monkeypatch.setattr(copies, "_begun", None)
+    copies.begin()
+    early = copies._begun
+    monkeypatch.setenv("SOMETHING", "a load may read")
+    with copies.builder() as later:
+        assert later is not early and early.process is None
+    copies.begin()
+    early = copies._begun
+    with copies.builder() as same:
+        assert same is early
+
+
+def test_a_script_that_ends_before_its_film_leaves_no_process(bench):
+    p = bench.python(bench.write("film.py", "import palladion as P\nfrom palladion import copies\n"
+                                            "print(copies._begun.process.pid)\nraise ValueError\nP.Film('argv.py')\n"))
+    end = time.monotonic() + 20
+    while alive(int(p.stdout)) and time.monotonic() < end:
+        time.sleep(.02)
+    assert p.returncode == 1 and not alive(int(p.stdout))
