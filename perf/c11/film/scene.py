@@ -69,6 +69,7 @@ def build():
         name, end = part["name"], start + part["frames"]
         made = shot(name, HERE/part["script"], start)
         held = list(made._handles)
+        made._edit([], "film", foreground=[])  # the film's scene holds them, so that they paint in one order
         off = list({id(m): m for m in [*held, *shown(made.timeline)]}.values())
         for node in {id(n): n for n in family_nodes(off, name)}.values():
             if node.key:  # two shots may give the same one

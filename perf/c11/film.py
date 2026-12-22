@@ -1,10 +1,13 @@
 """One long narrated video made of eleven of the library's shots, and what a frame costs to describe in it. See film.md."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 
 import numpy as np
 
@@ -90,8 +93,6 @@ class Built:
         return self.context.__exit__(*exc)
 
     def _build(self, name, script):
-        import sys
-        import time
         out = self.root/"out"/name
         start = time.monotonic()
         proc = subprocess.run([sys.executable, script, "--build", "--no-cache", "--out", out], env=self.env,
@@ -119,7 +120,7 @@ def picture(package, frame, env, size="960x540"):
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         pdl, port = Path(tmp)/"f.pdl", Path(tmp)/"port"
         subprocess.run([suite.BIN/"pld-overlay-pdl", package, "--frame", str(frame), "--size", size, "--out", pdl],
-                       env=env, check=True)
+                       env=env, check=True, capture_output=True)
         subprocess.run([suite.BIN/"pld-tier0", "render", pdl, "--mode", "hybrid64", "--out", port, "--frames", "0",
                         "--threads", "1"], env=env, check=True, stdout=subprocess.DEVNULL)
         rgba = np.fromfile(f"{port}_f0_s1.f32", dtype="<f4").reshape(h, w, 4)
@@ -132,15 +133,15 @@ def samples(frames):
     return sorted({0, 1, frames - 2, frames - 1, *(frames*i//7 for i in range(1, 7))})
 
 
-def check(built):
+def check(built, jobs=6):
     """Each shot's pictures in the film beside its own alone: (shot, frame, pixels that differ, largest difference)."""
-    out = []
-    for name, start, frames in built.spans():
-        for f in samples(frames):
-            a, b = (picture(p, i, built.env) for p, i in ((built.package(name), f), (built.film, start + f)))
-            gap = np.abs(a.astype(np.int16) - b).max(axis=2)
-            out.append((name, f, int(np.count_nonzero(gap)), int(gap.max())))
-    return out
+    def one(at):
+        name, start, f = at
+        a, b = (picture(p, i, built.env) for p, i in ((built.package(name), f), (built.film, start + f)))
+        gap = np.abs(a.astype(np.int16) - b).max(axis=2)
+        return name, f, int(np.count_nonzero(gap)), int(gap.max())
+    with ThreadPoolExecutor(jobs) as pool:
+        return list(pool.map(one, [(name, start, f) for name, start, frames in built.spans() for f in samples(frames)]))
 
 
 def describe(package, first, count):
