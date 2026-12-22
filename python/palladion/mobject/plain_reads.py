@@ -209,11 +209,7 @@ def _there(handle, name: str, depth: int, *, copy_memo=None):
         guard(handle, name, state, inside)
     if state is None:
         return None
-    there = state.answer(handle, name, inside_edit=inside, copy_memo=copy_memo)
-    if (there is None and copy_memo is None and state.controls and "_taken_by" in vars(handle)
-            and state._scene() is not None):
-        return handle  # the drawing didn't change, but one of its controls may have
-    return there
+    return state.answer(handle, name, inside_edit=inside, copy_memo=copy_memo)
 
 
 def deepcopy_at_line(handle, memo):
@@ -238,11 +234,10 @@ def _at_line(state, value):
     from .values import fold, pack
 
     roots = expressions(value, [])
-    held = X.replace_leaves(roots, state.held_control)
-    numbers = {id(e): v for e, new in zip(roots, held, strict=True)
-               if not isinstance(v := fold(new), X.Expr)}
-    if not numbers:
-        return value
+    held = state.resolve_controls(roots)
+    numbers = {id(e): fold(new) for e, new in zip(roots, held, strict=True)}
+    if any(isinstance(v, X.Expr) for v in numbers.values()):
+        return value  # no hybrid of a literal prefix and a live dependency
     out = mapped(value, numbers)
     return pack(out) if isinstance(out, np.ndarray) else out
 
@@ -250,11 +245,18 @@ def _at_line(state, value):
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
-        there = _there(self, name, 2)
+        background = name.startswith("get_stroke_") and (args[0] if args else kwargs.get("background", False))
+        there = _there(self, name.replace("get_", "get_background_") if background else name, 2)
         if there is not None:
             state = HOOK[0]
-            out = fn(there, *args, **kwargs)
-            return _at_line(state, out) if state.controls and _holds_expr(out) else out
+            if state.reading:
+                return fn(there, *args, **kwargs)
+            state.reading = True  # resolve one complete result, never its intermediate reads
+            try:
+                out = fn(there, *args, **kwargs)
+                return _at_line(state, out) if _holds_expr(out) else out
+            finally:
+                state.reading = False
         out = fn(self, *args, **kwargs)
         if record:
             note(self, name, args, kwargs, out, 2)
@@ -267,6 +269,8 @@ def _recorded(name: str, fn, *, record: bool = True):
 def install(cls) -> None:
     """Records the reads `cls` itself defines (`Placement`, and each subclass overriding one),
     and has the play form's script state answer them and `SCRIPT_READS` (`_there`)."""
+    from .constant_points import pin_reads
+
     for names, record in ((READS, True), (SCRIPT_READS, False)):
         for name in names:
             fn = cls.__dict__.get(name)
@@ -277,6 +281,7 @@ def install(cls) -> None:
             p = cls.__dict__.get(name)
             if isinstance(p, property) and p.fget is not None and not getattr(p.fget, "plain_read", False):
                 setattr(cls, name, property(_recorded(name, p.fget, record=record), p.fset, p.fdel, p.__doc__))
+    pin_reads(cls)
 
 
 class Base:

@@ -337,6 +337,27 @@ class _Projection:
     aliases: dict
 
 
+def _selection_shell(h, aliases):
+    """Rebind a collection and the selections kept beside its members
+    through one slot map. Allocate before descending so aliases (including
+    back references) designate the same collection. No parent is added."""
+    from palladion.expr.containers import mapped
+
+    from .script_state import _operands_of
+
+    result = object.__new__(type(h))
+    aliases[id(h)] = result
+    for companion in _operands_of(vars(h)):
+        if companion.node is None and id(companion) not in aliases:
+            _selection_shell(companion, aliases)
+    data = vars(result)
+    data.update(mapped(vars(h), {}, aliases.copy()))
+    data.pop("_members_view", None)
+    data.pop("_slot_owner", None)
+    data["_parents"] = {}
+    return result
+
+
 class SequentialSlots:
     """The compile's structural writes at cuts ordered by the script itself.
     No step through frames, no search through lists of Python parents."""
@@ -357,14 +378,17 @@ class SequentialSlots:
         self.held = self.owners.final()
 
     def view(self, h):
-        from palladion.expr.containers import mapped
-        from palladion.mobject.handle import MEMBERSHIP
+        from palladion.mobject.handle import MEMBERSHIP, is_taken
 
         if not self.held or h.node is not None:
             return h
         # An off-stage selection can itself be edited between plays.
         version = len(self.owners.edges), MEMBERSHIP[0]
         prior = self.views.get(id(h))
+        if prior is not None and not is_taken(prior.view):
+            # An unplayed selection can change its own style or named
+            # attributes without changing membership. Read it afresh.
+            prior = None
         if prior is not None and prior.version == version:
             return prior.view
         held = held_selection(h, lambda x: self.held.get(id(x)))
@@ -381,22 +405,20 @@ class SequentialSlots:
         for child in children:
             if id(child) in self.views:
                 aliases.update(self.views[id(child)].aliases)
+            elif child.node is None:
+                aliases[id(child)] = child
         if held is not None and held.owner is h:
             for (i, _), member in zip(held.slots, now, strict=True):
                 aliases[id(old[i])] = member
-        result = object.__new__(type(h))
+        result = _selection_shell(h, aliases)
         data = vars(result)
-        data.update(mapped(vars(h), {}, aliases.copy()))
-        data.pop("_members_view", None)
-        data.pop("_slot_owner", None)
-        data.update(_parents={}, _submobjects=list(now))
+        data["_submobjects"] = list(now)
         previous = h if prior is None else prior.view
         pose = self.state.state(previous)
         data.update(_style=dict(pose._style), _background=dict(pose._background))
         if id(previous) in self.state.unknown:
             self.state.unknown[id(result)] = self.state.unknown[id(previous)]
             self.state.pinned.append(result)
-        aliases[id(h)] = result
         self.views[id(h)] = _Projection(version, h, result, aliases)
         return result
 

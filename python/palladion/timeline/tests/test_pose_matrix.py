@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from .pose_cases import SMOKE
+from palladion.animation.tests.test_transform_typeset_build import daemon  # noqa: F401
+
+from .pose_cases import BOUNDARIES, SMOKE
 from .pose_matrix import reproducer, run
 
 EXPECTED = json.loads(Path(__file__).with_name("pose_expected.json").read_text())
@@ -33,3 +35,14 @@ def test_played_pose(case, pld_ir):
         details = {key: row["cells"].get(key) for key in sorted(changes)}
         pytest.fail(f"{case.name}: unexpected outcomes or stale exceptions: {details}\n"
                     + reproducer(row, sorted(changes)))
+
+
+@pytest.mark.parametrize("case", BOUNDARIES, ids=lambda c: c.name)
+def test_pose_boundary(case, pld_ir, request):
+    if case.carrier in ("flex", "grid"):
+        request.getfixturevalue("daemon")
+    row = run([case], pld_ir.exe, pld_ir.tmp)["scripts"][case.name]
+    for key, cell in row["cells"].items():
+        if case.verb == "join" and cell.get("code") == "PLAY_READ_UNKNOWN":
+            continue  # the layout pose is solved only at build
+        assert cell["status"] == "match", (key, cell, row["script"])

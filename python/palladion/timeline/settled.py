@@ -14,8 +14,9 @@ from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
-from palladion.mobject.lowering import _base_frame
-from palladion.mobject.membership import reachable
+from palladion.mobject.frame import add, linear_of, mul
+from palladion.mobject.membership import reachable, scene_affine, scene_linear
+from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
@@ -24,6 +25,26 @@ _UNKNOWN = plain_reads._NotNumbers
 
 def _components(value):
     return value if isinstance(value, tuple) else (value,)
+
+
+def _world(h, component):
+    """The same owner map as a placed read or a detached copy. Slot
+    origins aren't node properties; a linear read doesn't need them."""
+    col, row = divmod(component, 4)
+    if row == 3:
+        return float(col == 3)
+    if col < 3:
+        M, A = linear_of(h.node), scene_linear(h)
+        return (M if A is None else A @ M)[row, col]
+    t = h.node.base("translation")
+    above = scene_affine(h)
+    if above is None:
+        return t[row]
+    A, b = above
+    value = b[row]
+    for k in range(3):
+        value = add(value, mul(A[row, k], t[k]))
+    return value
 
 
 class Cut:
@@ -38,13 +59,6 @@ class Cut:
         with settling(), plain_reads.Off():
             self.writes = list(self._writes())
 
-    def _held(self, e):
-        if e.op != X.Op.Read:
-            return None
-        if id(e.owner.node) in self.writing:
-            raise _UNKNOWN
-        return self.state.held_control(e)
-
     def _capture(self, e):
         from .script_state import _contributors, _moves_whole, _placed, _placed_why
 
@@ -55,9 +69,10 @@ class Cut:
             mark = self.state.unknown.get(id(t.handle))
             if mark and t.name in mark.fields:
                 raise _UNKNOWN
-            return self.state.state(t.handle)._style[t.name]
+            record, key = undrawn_field(self.state.state(t.handle), t.name)
+            return record[key]
         if not t.captured:
-            return self._held(e)
+            return None  # resolve live controls together, including those in captured boxes
         h = self.handles.get(id(t.node))
         if t.frame is not None or h is None:
             raise _UNKNOWN
@@ -84,18 +99,7 @@ class Cut:
             self.reason = _placed_why(h, placed)
             raise _UNKNOWN
         if world:
-            W, b = _base_frame(start.node)
-            col, row = divmod(t.component, 4)
-            if row == 3:
-                value = float(col == 3)
-            elif linear and W is not None:
-                value = W[row, col]
-            elif not linear and b is not None:
-                value = b[row]
-            elif not linear and start.node.parent is None:
-                value = start.node.base("translation")[row]
-            else:
-                raise _UNKNOWN
+            value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
             value = plain_reads._box_component(start, t.channel, t.component)
         else:
@@ -108,7 +112,7 @@ class Cut:
             try:
                 v, = X.replace_leaves((v,), self._capture)
                 if v.has_time:  # a captured box or property may itself read a control
-                    v, = X.replace_leaves((v,), self._held)
+                    v, = self.state.resolve_controls((v,), self.writing)
             except _UNKNOWN:
                 return None
             if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
@@ -142,8 +146,6 @@ class Cut:
             # _decide proved the chain ends at full progress, including
             # when a wrapper changed its rate.
             vars(item)["rate_func"] = lambda p: 1.
-            if item._layout_calls:
-                raise _UNKNOWN("layout key poses are placed at build")
             chain = item
         else:
             item._prepare()
@@ -160,7 +162,8 @@ class Cut:
                 if h.node is not None:
                     self.handles[id(h.node)] = h
                 for prop in v.__dict__.get("_undrawn_paint", ()):
-                    yield h, prop, tuple(map(self._number, _components(v._style[prop]))), True
+                    record, key = undrawn_field(v, prop)
+                    yield h, prop, tuple(map(self._number, _components(record[key]))), True
         historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             if resumes_binding(change.node, change.prop, historical=historical):

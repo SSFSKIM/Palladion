@@ -54,7 +54,7 @@ _TRANSLATION_FREE = frozenset({
 
 
 def _category(name: str) -> str:
-    if name in _PAINT_READS:
+    if name in _PAINT_READS or name.startswith("get_background_stroke_"):
         return "paint"
     if name in _BOX_READS:
         return "box"
@@ -125,6 +125,11 @@ def _paints_only(item) -> bool:
 def _touched(item) -> list:
     """The objects a leaf writes: the one Manim animates where that is not its first
     argument (a TransformFromCopy's target, `_grouped_mobjects`), else its subjects."""
+    if getattr(item, "_layout_calls", None):
+        # The compile adopts these items at hand-over. They already
+        # participate in the pose even though they have no owner yet.
+        joins, leaves = item._presence()
+        return [*item.mobjects, *joins, *leaves]
     grouped = getattr(item, "_grouped_mobjects", None)
     return list(grouped()) if callable(grouped) else list(getattr(item, "mobjects", ()) or ())
 
@@ -226,7 +231,9 @@ def _uncovered(r, ends) -> _Decision:
 
 
 def _operands_of(values) -> list:
-    """The handles among a recorded edit's arguments, through lists, tuples and dicts."""
+    """Handles in the container forms that expr.containers.mapped rewrites."""
+    import numpy as np
+
     from palladion.mobject.handle import Mobject
 
     out: list = []
@@ -239,6 +246,9 @@ def _operands_of(values) -> list:
                 walk(x)
         elif isinstance(v, dict):
             for x in v.values():
+                walk(x)
+        elif isinstance(v, np.ndarray) and v.dtype == object:
+            for x in v.flat:
                 walk(x)
 
     walk(values)
@@ -288,9 +298,10 @@ class _Unknown:
             prop = prop.replace("opacities", "opacity").removesuffix("s")
             if prop in ("fill_opacity", "fill_color") and "opacity" in self.fields:
                 return True
-            if prop in ("fill_opacity", "stroke_opacity", "stroke_width"):
+            if prop in ("fill_opacity", "stroke_opacity", "stroke_width", "background_stroke_opacity",
+                        "background_stroke_width"):
                 return prop in self.fields
-            if prop in ("fill_color", "stroke_color"):
+            if prop in ("fill_color", "stroke_color", "background_stroke_color"):
                 return prop in self.fields or prop.replace("color", "opacity") in self.fields or (
                     prop == "fill_color" and "base_color" in self.fields)
         return kind == "whole" or kind in self.reads
@@ -317,13 +328,13 @@ class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
     def __init__(self, scene):
-        from palladion.mobject.membership import reachable
-        from palladion.mobject.tracker import ValueTracker
-
         self._occupants = None  # ownership graph, lazy until the first ordered replacement
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
-        self.controls = {id(h.node): h for h in reachable(scene._handles) if isinstance(h, ValueTracker)}
+        self.controls = {}
+        self._updater_seen = False
+        self.reading = False
+        self._include(scene._handles)
         self._scene = weakref.ref(scene)
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
@@ -373,18 +384,60 @@ class ScriptState:
         got = self.memo.get(id(h))
         return got if got is not None and _is_handle(got) else h
 
-    def held_control(self, e):
-        """Substitute only a proved literal. Never force a live expression."""
-        from palladion import expr as X
+    def _include(self, subjects):
+        """A later introduction can bring a control or a foreign updater."""
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.tracker import ValueTracker
 
-        if e.op != X.Op.Read:
-            return None
-        t = e.owner
-        h = self.controls.get(id(getattr(t, "node", None)))
-        if (h is None or t.channel != "property" or t.property != type(h.node).value.pid or
-                h.node.clips("value") or self._marked(h, whole=True, operand=True)):
-            return None
-        return self.state(h).node.base("value")[t.component]
+        for h in reachable(subjects):
+            if isinstance(h, ValueTracker):
+                self.controls[id(h.node)] = h
+            if _carries_updater(h) is not None:
+                self._updater_seen = True
+
+    def resolve_controls(self, roots, writing=()):
+        """Fold only tracker components proved constant at this cut. Like
+        the compiler, follow the read, even for an implicit tracker with
+        no explicit handle on stage. An updater can write a different
+        handle through a closure: before admission there is no write set."""
+        from palladion import expr as X
+        from palladion.core import Tracker
+        from palladion.mobject.handle import Mobject, take
+        from palladion.mobject.values import fold
+
+        if self._updater_seen or self.updated:
+            return roots
+        held = {}
+
+        def resolve(e):
+            if e.op != X.Op.Read:
+                return None
+            target = e.owner
+            node = getattr(target, "node", None)
+            if (not isinstance(node, Tracker) or target.channel != "property" or
+                    target.property != Tracker.value.pid or id(node) in writing or node.clips("value")):
+                return None
+            key = id(node), target.component
+            if key in held:
+                return held[key]
+            held[key] = None  # a cycle has no proved literal
+            h = self.controls.get(id(node))
+            if h is None:
+                # The compiler includes implicit trackers. Take the same
+                # base-edit guard here so later edits cannot rewrite the cut.
+                h = self.controls[id(node)] = Mobject(node)
+                take([h], self._play)
+            if self._marked(h, whole=True, operand=True):
+                return None
+            v = self.state(h).node.base("value")[target.component]
+            if isinstance(v, X.Expr):
+                v = fold(X.replace_leaves((v,), resolve)[0])
+                if isinstance(v, X.Expr):
+                    return None
+            held[key] = v
+            return v
+
+        return X.replace_leaves(roots, resolve)
 
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here
@@ -475,8 +528,13 @@ class ScriptState:
     def played(self, item) -> None:
         """Apply a proved leaf, or a set of proved leaves with disjoint dependencies."""
         self.plays += 1
+        self._play = item
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
+        for leaf in leaves:
+            # Follow the same handles the timeline takes. A replacement
+            # target can carry an updater even when only the source moves.
+            self._include(leaf.item._handles())
         self._slots(item, leaves)
         why = None
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
@@ -743,6 +801,8 @@ class ScriptState:
         # any rate. Cases "fade_transform", "fade_transform_there_and_back", "fade_transform_pieces".
         if kind in (FadeTransform, FadeTransformPieces):
             return _NOOP_DECISION
+        if kind is AnimationBuilder and item._layout_calls:
+            return _Decision.unknown("has layout key poses whose slots are placed at build")
         if kind in (AnimationBuilder, Rotate):
             r = _ends(item, 1.0, end)
             if r == 0.0:
@@ -963,9 +1023,11 @@ class ScriptState:
         shadow = self.touch(h)
         missing = {i for i, v in enumerate(result) if v is None}
         if style and not missing:
+            from palladion.mobject.style import undrawn_field
             from palladion.theme.colors import _computed
 
-            shadow._style[prop] = _computed(result) if prop.endswith("color") else result[0]
+            record, key = undrawn_field(shadow, prop)
+            record[key] = _computed(result) if prop.endswith("color") else result[0]
         elif not style and len(missing) < len(result):
             if missing:
                 old = shadow.node.base(prop)
@@ -1049,6 +1111,8 @@ class ScriptState:
         if kept is not None and kept[0]() is h and kept[1] == version:
             if kept[2] == "self":
                 return None
+            if kept[2] == "held":
+                return h
             if kept[2] == "shadow":
                 return self.memo[id(h)]
         try:
@@ -1058,10 +1122,11 @@ class ScriptState:
                 return None
             raise
         partly = False  # a mark that leaves this read answered: the answer is not kept for another read
-        placed = False
+        placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x in _contributors(family):
             placed = placed or self.shadowed(x)
+            taken = taken or "_taken_by" in vars(x)
             mark = self.unknown.get(id(x))
             if mark is not None:
                 if mark.refuses(name, h, x):
@@ -1098,9 +1163,10 @@ class ScriptState:
         if whole:  # from a copy read as a shadow, whose own reads (a length through its ends) are not checked again
             return self._temporary(h)
         if not placed:
+            # Even a fresh selection reads its taken members at this cut.
             if not partly:
-                self._keep(h, version, "self")
-            return None
+                self._keep(h, version, "held" if taken else "self")
+            return h if taken else None
         return self._made_for_read(h, _handles(h), {})
 
     def _is_shadow(self, h) -> bool:
@@ -1236,6 +1302,8 @@ def _where(site) -> str:
 def _read(name: str) -> str:
     from palladion.mobject.plain_reads import PROPERTIES, PROPERTY_READS
 
+    if name.startswith("get_background_stroke_"):
+        return name.replace("get_background_", "get_") + "(background=True)"
     if name == "_plot_data":
         return "plot data"
     if name == "_plot_pose":

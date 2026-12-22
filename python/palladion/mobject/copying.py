@@ -55,11 +55,18 @@ def _copy_value(v, memo: dict):
     if isinstance(v, Node):
         return copy_node(v, memo)
     if isinstance(v, np.ndarray):
-        return v.copy()
+        result = v.copy()
+        if v.dtype == object:
+            for i, x in enumerate(v.flat):
+                result.flat[i] = _copy_value(x, memo)
+        return result
     if isinstance(v, list):
         return [_copy_value(x, memo) for x in v]
-    if isinstance(v, tuple) and any(isinstance(x, (Mobject, Node)) for x in v):
-        return tuple(_copy_value(x, memo) for x in v)
+    if isinstance(v, tuple):
+        values = tuple(_copy_value(x, memo) for x in v)
+        if all(a is b for a, b in zip(values, v, strict=True)):
+            return v
+        return type(v)(*values) if hasattr(v, "_fields") else values
     if isinstance(v, dict):
         return {k: _copy_value(x, memo) for k, x in v.items()}
     return v
