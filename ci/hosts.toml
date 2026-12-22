@@ -39,6 +39,11 @@
 #   ci_pull_requests  with ci_advisory: the head branches, as one glob with one `*`, whose pull
 #                  requests run the lanes. On any other pull request they are skipped, which
 #                  takes no runner. Without it, every pull request runs them
+#   ci_advisory_lanes  with ci_advisory: its ci_lanes, under a name a gate from before advisory
+#                  roles passes over. That gate, which tools/land may run from an older checkout,
+#                  refuses `ci_lanes` on a role without `ci`
+#   ci_job_timeouts  with ci_advisory: jobs' limits in minutes in a run of this role alone, as its
+#                  hosted runner's are, in place of their `timeout`
 #   ci_test_timeouts  ctest tests' time bounds on the hosted runner only, in seconds, in place
 #                  of the build's (cmake/Palladion.cmake, $PALLADION_TEST_TIMEOUTS)
 #   ci_setup       a script (ci/<name>.sh) the hosted runner runs before the bootstrap, for
@@ -140,7 +145,9 @@ ci_setup = "ci/hosted-mac.sh"
 # to the sanitize build's 1800: 600 ends it sooner.
 ci_test_timeouts = { pld_scene_corpus_test = 1800, pld_gpu_core_test = 600 }
 ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_REQUIRE_TEX = "1" }
-ci_lanes = [
+# 50 minutes each there: the default 60 leaves no room for a test that hangs up to its bound
+ci_job_timeouts = { unit = 90, unit-sanitize = 90 }
+ci_advisory_lanes = [
   { name = "release" },
   { name = "sanitize", jobs = ["build-sanitize", "unit-sanitize"] },
 ]

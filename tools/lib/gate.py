@@ -91,7 +91,7 @@ ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", 
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
 HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
              "ci_env", "ci_lanes", "ci_advisory", "ci_setup", "ci_pull_requests",
-             "ci_test_timeouts"}
+             "ci_test_timeouts", "ci_advisory_lanes", "ci_job_timeouts"}
 LANE_KEYS = {"name", "jobs", "shards", "after"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
@@ -254,6 +254,18 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
     for h, spec in hosts.items():
         if spec.get("ci") and spec.get("ci_advisory"):
             raise GateError(f"ci/hosts.toml: {h}: ci is a required check and ci_advisory is not: name one")
+        if "ci_advisory_lanes" in spec:
+            if not spec.get("ci_advisory") or "ci_lanes" in spec:
+                raise GateError(f"ci/hosts.toml: {h}: ci_advisory_lanes are the lanes of a role with ci_advisory, "
+                                "in place of ci_lanes")
+            spec["ci_lanes"] = spec.pop("ci_advisory_lanes")
+        elif spec.get("ci_advisory") and "ci_lanes" in spec:  # an older tools/land would refuse the whole file
+            raise GateError(f"ci/hosts.toml: {h}: a role with ci_advisory names its lanes ci_advisory_lanes")
+        limits = spec.get("ci_job_timeouts", {})
+        if limits and not spec.get("ci_advisory") or not isinstance(limits, dict) or \
+                not all(type(v) is int and v > 0 for v in limits.values()):
+            raise GateError(f"ci/hosts.toml: {h}: ci_job_timeouts maps jobs to whole minutes, beside ci_advisory, "
+                            f"not {limits!r}")
         heads = spec.get("ci_pull_requests")
         if heads is not None and not (spec.get("ci_advisory") and re.fullmatch(r"[A-Za-z0-9_./-]*\*[A-Za-z0-9_./-]*", str(heads))):
             # a required check that a pull request skips would refuse its landing
@@ -326,6 +338,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         if g in cfg.jobs:
             raise GateError(f"{g!r} is both a group and a job")
     for h, spec in hosts.items():
+        for j in spec.get("ci_job_timeouts", {}):
+            if j not in cfg.jobs or h not in cfg.job_hosts(j):
+                raise GateError(f"ci/hosts.toml: {h}: ci_job_timeouts names {j!r}, no job of this role")
         for lane in spec.get("ci_lanes", []):
             for j in lane.get("jobs", []):
                 if j not in cfg.jobs:
@@ -3340,6 +3355,13 @@ def parse_overrides(cfg: Config, pairs: list[str]) -> dict[str, str]:
 HOSTED_MIN_FREE_GB = 10
 
 
+def role_timeouts(cfg: Config, host: str) -> None:
+    """The limits a run of one advisory role alone gives its jobs (`ci_job_timeouts`)."""
+    for j, minutes in cfg.hosts[host].get("ci_job_timeouts", {}).items():
+        for e in cfg.jobs[j]:
+            e.timeout = float(minutes)
+
+
 def cmd_run(a) -> int:
     cfg = load_config(ROOT)
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -3349,6 +3371,8 @@ def cmd_run(a) -> int:
         if h not in cfg.hosts:
             raise GateError(f"unknown host {h!r}; hosts: {', '.join(cfg.hosts)}")
     here = a.as_.split(",") if a.as_ else local_hosts(cfg)
+    if len(hosts) == 1:
+        role_timeouts(cfg, hosts[0])
     nodes = plan(cfg, a.names, hosts)
     dropped = left_out(cfg, a.names, hosts)
     left_says = "; ".join(f"{e.name} from {e.source} on {', '.join(e.hosts)}" for e in dropped)

@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import time
+import tomllib
 
 import pytest
 from conftest import REPO
@@ -358,6 +359,8 @@ def test_an_advisory_role_runs_on_the_pull_requests_of_its_head_branches_alone()
     ("linux", 'ci_pull_requests = "c1/*"', "ci_pull_requests"),  # a required check that a pull request skips
     ("linux", 'ci_advisory = "xcode-27"', "name one"),
     ("linux", 'ci_test_timeouts = { t = "600" }', "ci_test_timeouts"),
+    ("linux", "ci_job_timeouts = { unit = 90 }", "ci_job_timeouts"),
+    ("mac-hosted", 'ci_lanes = [{ name = "all" }]', "ci_advisory_lanes"),
 ])
 def test_a_malformed_advisory_key_is_refused(role, line, says):
     gate = gate_module()
@@ -421,3 +424,20 @@ def test_named_test_bounds_replace_the_builds_on_that_runner_and_name_real_tests
     assert configure("slow=1800").returncode == 0 and bounds() == {"other": None, "slow": 1800.0}
     assert "names gone, which is no test" in " ".join(configure("slow=9 gone=9").stderr.split())
     assert "is not <test>=<whole" in " ".join(configure("slow=0").stderr.split())
+
+
+def test_an_older_gate_reads_an_advisory_role_past_its_lanes():
+    """tools/land runs from any checkout and reads the candidate's ci/hosts.toml with its own gate: one from
+    before advisory roles refuses `ci_lanes` without `ci`, and would require whatever has `ci`."""
+    raw = tomllib.loads((REPO / "ci/hosts.toml").read_text())["host"]["mac-hosted"]
+    assert not {"ci", "ci_lanes", "status", "machine", "local_platform"} & set(raw)
+
+
+def test_a_role_s_job_limits_hold_in_its_own_run_alone():
+    gate = gate_module()
+    def limits(h):
+        cfg = gate.load_config(REPO)
+        gate.role_timeouts(cfg, h)
+        return {j: {e.timeout for e in gate.entries_for(cfg, j, h, None)} for j in ("unit", "unit-sanitize")}
+    assert limits("mac-hosted") == {"unit": {90}, "unit-sanitize": {90}}
+    assert limits("linux") == limits("mac") == {"unit": {60}, "unit-sanitize": {60}}
