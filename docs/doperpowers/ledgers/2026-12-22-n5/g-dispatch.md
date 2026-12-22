@@ -760,6 +760,12 @@ means a changed frame:
 | `palladion-cpu` | 1.53 ms | 0.78 ms |
 | a third NVIDIA L4 host, loaded by others | 7.9 ms | 4.6 ms |
 
+On the film (`palladion-l4`, 1080p, one encoder session kept open, `a18dd7c71`
+against `6490a2e64`) all threads together use 6.97 ms of CPU a frame, not
+9.41, and the speed hardly moves: 974 pictures a second (953–997) against 962
+(947–979). So the preparation is not what holds illustration back. What does
+is not known yet.
+
 GPU time of the node for direction only (a shared L4, medians, µs), 1080p /
 4K. The maths frames cost the GPU more with this member and the CPU less.
 
