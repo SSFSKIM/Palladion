@@ -30,6 +30,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
+from . import lighting
 from . import nodes as N
 from . import timing as T
 from .invocation import scene_script
@@ -99,7 +100,8 @@ class Scene:
     """A scene: a root group, its timing, cues and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
-                 aspect=Fraction(16, 9), key: str | None = None, _register: bool = True):
+                 aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
+                 _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -110,6 +112,7 @@ class Scene:
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
+        self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
         self.root = N.Group(key=key, type_name="Scene")
         self.timeline: T.Interval | None = None
         self._intervals: list[T.Interval] = []
@@ -1005,8 +1008,11 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                data = self._flat_resource(fb.MeshDataStart, [(fb.MeshDataAddPositions, n.mesh[0]),
-                                                              (fb.MeshDataAddIndices, n.mesh[1])], fb.MeshDataEnd)
+                positions, indices, normals = n.mesh
+                fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
+                if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
+                    fields.append((fb.MeshDataAddNormals, normals))
+                data = self._flat_resource(fb.MeshDataStart, fields, fb.MeshDataEnd)
                 r = self.resource(data)
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
@@ -1371,7 +1377,11 @@ class _Emitter:
             idx = len(order)
             order.append((n, parent))
             stack.extend((c, idx) for c in reversed(n.children))
-        self.nodes = [n for n, _ in order]
+        if s.default_lights:
+            for lamp in lighting.default_lamps(order):
+                self.node_index[id(lamp)] = len(order)
+                order.append((lamp, 0))
+        self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
