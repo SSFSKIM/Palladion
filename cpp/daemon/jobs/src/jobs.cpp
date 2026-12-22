@@ -38,6 +38,7 @@
 #include "png.h"
 #include "render_job.h"
 #include "hang_report.h"
+#include "opened_packages.h"
 #include "picture_path.h"
 
 namespace palladion::daemon::jobs {
@@ -536,22 +537,19 @@ JobReply build_job(const JobRequest& q) {
     b.add_typeset_calls(typeset_calls() - calls);
     return reply_of(fbb, b.Finish());
   }
+  const auto opened = detail::opened_packages().built(std::move(built->file));
   const auto write_start = std::chrono::steady_clock::now();
-  write(out, built->file);
+  write(out, opened->container().file);
   const double write_seconds = seconds_since(write_start);
   std::int64_t frames = 0, num = 0, den = 1;
-  {
-    ir::Diagnostics dd;
-    std::optional<ir::Container> c = ir::parse_container(built->file, ir::Verify::Structure, dd);
-    if (c && c->package()->frame_rate()) {
-      num = c->package()->frame_rate()->num();
-      den = c->package()->frame_rate()->den();
-    }
-    if (const auto* b = c ? c->package()->baked() : nullptr; b && b->solved() && c->package()->composition() &&
-                                                              c->package()->composition()->timing()) {
-      const std::uint32_t root = c->package()->composition()->timing()->root();
-      if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
-    }
+  const schema::ScenePackage& package = *opened->container().package();
+  if (package.frame_rate()) {
+    num = package.frame_rate()->num();
+    den = package.frame_rate()->den();
+  }
+  if (const auto* b = package.baked(); b && b->solved() && package.composition() && package.composition()->timing()) {
+    const std::uint32_t root = package.composition()->timing()->root();
+    if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
   }
   const auto oc = outcome(fbb, true, d);
   const auto path = fbb.CreateString(out.string());
