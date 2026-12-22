@@ -156,6 +156,8 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
   repeat pictures that the writer makes (`media/hevc_repeats.h`), so its file is smaller than today's and not
   equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
   today's file byte for byte wherever the two renderers' pixels agree.
+- `--functions tier0 coverage2d` draws the overlay with today's node (rows `core-...`), N5's
+  (`coverage-...`) or both. It is today's alone by default.
 - `fps` runs from the first frame asked for to the closed file. `fps_with_session` adds opening
   and closing the encoder. Today's sink opens and closes a session with every file, and part of
   its closing lies inside `fps`; the new core keeps one session open over many files. The second
