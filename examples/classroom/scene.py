@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "python"), str(ROOT / "examples")]
 
 import palladion  # noqa: E402
-from palladion import Scene, Wait  # noqa: E402
+from palladion import Mobject, Scene, Wait  # noqa: E402
 from palladion.core import Camera, Light, Surface  # noqa: E402
 from palladion.expr import cos, sin, time  # noqa: E402
 
@@ -37,7 +37,7 @@ for mesh in json.loads(gzip.decompress((ROOT / "perf/c11/library/classroom/geome
     s = Surface(positions=mesh["positions"], indices=mesh["indices"], double_sided=True, key=mesh["name"])
     s.base_color = mesh["color"]
     s.metalness, s.roughness = (0.8, 0.32) if mesh["material"] in METAL else (0.0, 0.68)
-    scene.add(s)
+    scene.add(Mobject(s))
 
 # ---------------------------------------------------------------- the camera: a third of the way to the blackboard, slowing to a stop
 p = time() / LENGTH
@@ -49,7 +49,7 @@ eye.translation = (-0.18 - 1.02 * v**5, -4.8 + 9.65 * u, 0.77 + 0.40 * u + 3 * u
 turn, tilt = math.radians(-5) / 2, (math.pi / 2 - math.radians(11) * u) / 2  # looks up the aisle, a little down
 eye.rotation = (math.cos(turn) * sin(tilt), math.sin(turn) * sin(tilt), math.sin(turn) * cos(tilt), math.cos(turn) * cos(tilt))
 
-scene.add(sun, ambient, eye)
+scene.add(Mobject(sun), Mobject(ambient), Mobject(eye))
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":
