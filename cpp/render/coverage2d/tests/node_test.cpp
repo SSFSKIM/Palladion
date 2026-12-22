@@ -261,6 +261,14 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
   ASSERT_TRUE(first.instance) << first.error;
   std::vector<const StepData*> built;
   for (const auto& s : d->overlay) built.push_back(f.data->find(s->hash));
+  regions::ProducerCounts sent, resent;
+  Recorded one, two;
+  {
+    regions::CounterScope scope(&sent);
+    one = record_unit(f, *first.instance, 0);
+  }
+  ASSERT_TRUE(one.error.empty()) << one.error;
+  EXPECT_GT(sent.overlay_stream_bytes, 0u);
   // Some neighbour of the node asks for the frame again.
   graph::UnitOutcome out(first.instance->units[0].graph.segments.size());
   out.at(0).verdict.retry = true;
@@ -268,9 +276,27 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
   ASSERT_TRUE(again.instance) << again.error;
   for (size_t k = 0; k < built.size(); ++k) EXPECT_EQ(f.data->find(d->overlay[k]->hash), built[k]);
   EXPECT_EQ(node_passes(again.instance->units[0]).size(), node_passes(first.instance->units[0]).size());
-  Recorded r = record_unit(f, *again.instance, 0);
-  EXPECT_TRUE(r.error.empty()) << r.error;
-  if (r.frame) r.frame->release();
+  {
+    regions::CounterScope scope(&resent);
+    two = record_unit(f, *again.instance, 0, one.frame);
+  }
+  EXPECT_TRUE(two.error.empty()) << two.error;
+  EXPECT_EQ(resent.overlay_stream_bytes, 0u);
+  one.frame->release();
+}
+
+TEST(CoverageNode, TheTimedArmsLowerOnBothClasses) {
+  const Frame d = frame({{square(9, {.8f, .6f, -.6f, .8f, 3.3f, 4.7f}, {0, 1, 0, .5f}, 3)}});
+  for (const auto c : kClasses)
+    for (const bool copied : {false, true}) {
+      auto dev = gpu::trace::TraceDevice::running(c);
+      Options o;
+      o.copied = copied, o.one_pass = !copied;
+      NodeFrame f(*dev, registry(o), d, nothing(), {160, 96});
+      std::string error;
+      run(f, error);
+      EXPECT_TRUE(error.empty() || error == "not captured") << error;
+    }
 }
 
 TEST(CoverageNode, RefusalsAreNamed) {

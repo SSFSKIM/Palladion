@@ -244,13 +244,15 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
     const auto first = graph::instantiate(f.ic);
     ASSERT_TRUE(first.instance) << first.error;
     std::string why;
-    run(f, *first.instance, why);
+    std::shared_ptr<gpu::Frame> held;
+    run(f, *first.instance, why, &held);
     ASSERT_TRUE(why.empty()) << why;
     graph::UnitOutcome out(first.instance->units[0].graph.segments.size());
     out.at(0).verdict.retry = true;
     const auto again = graph::retry(*first.instance, std::span(&out, 1), f.ic);
     ASSERT_TRUE(again.instance) << again.error;
-    const Pixels got = run(f, *again.instance, why);
+    const Pixels got = run(f, *again.instance, why, &held);
+    held->release();
     ASSERT_TRUE(why.empty()) << why;
     compare(in.name, got, finished(f), diff);
   }

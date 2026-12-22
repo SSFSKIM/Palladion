@@ -183,15 +183,29 @@ struct Recorded {
   std::shared_ptr<gpu::Recording> recording;
   std::string error;
 };
-inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u) {
+// `on`: the frame a retry's unit continues; without one it is admitted.
+inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u, std::shared_ptr<gpu::Frame> on = {}) {
   Recorded r;
   const graph::Unit& unit = in.units[u];
-  auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
-  if (!a.frame) {
-    r.error = "not admitted: " + a.what;
+  if (unit.continues.has_value() != bool(on)) {
+    r.error = on ? "a frame for a unit that continues none" : "no frame for a unit that continues one";
     return r;
   }
-  r.frame = a.frame;
+  if (on) {
+    r.frame = std::move(on);
+    if (const auto more = graph::growth(unit, *r.frame))
+      if (r.frame->grow(gpu::kWholeFrame, more, nullptr) != gpu::Grow::Granted) {
+        r.error = "not grown";
+        return r;
+      }
+  } else {
+    auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
+    if (!a.frame) {
+      r.error = "not admitted: " + a.what;
+      return r;
+    }
+    r.frame = a.frame;
+  }
   if (!graph::prepare(in, u, *a.frame, f.ic, &r.error)) return r;
   r.recording = f.device.record(a.frame, unit.graph, unit.bindings, unit.labels);
   if (r.recording->state() != gpu::RecordingState::Recording) r.error = "refused: " + r.recording->refusal();
@@ -199,8 +213,10 @@ inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u)
   return r;
 }
 
-// Runs an instance to the end and gives what the node wrote.
-inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error) {
+// Runs an instance to the end and gives what the node wrote. With `keep`,
+// it records on that frame if there is one, and leaves the frame there for
+// a retry instead of releasing it.
+inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, std::shared_ptr<gpu::Frame>* keep = nullptr) {
   Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, 0, {}};
   if (in.units.size() != 1) {
     error = "expected one unit, not " + std::to_string(in.units.size());
@@ -208,9 +224,10 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error) {
   }
   const graph::Unit& u = in.units[0];
   p.passes = uint32_t(node_passes(u).size());
-  Recorded r = record_unit(f, in, 0);
+  Recorded r = record_unit(f, in, 0, keep ? std::move(*keep) : nullptr);
   const auto release = [&] {
-    if (r.frame) r.frame->release();
+    if (keep) *keep = r.frame;
+    else if (r.frame) r.frame->release();
   };
   if (!r.error.empty()) {
     error = r.error;
