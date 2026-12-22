@@ -4,7 +4,8 @@
 template <int W>
 struct Vec {
   typedef double D __attribute__((ext_vector_type(W)));
-  typedef std::int64_t I __attribute__((ext_vector_type(W)));
+  typedef long I __attribute__((ext_vector_type(W)));  // what comparing D gives: a mask a lane
+  static_assert(sizeof(long) == sizeof(double));
 };
 
 template <int W>
@@ -63,7 +64,7 @@ struct K {
     }                                            \
     break;
       const D one = (D)1.0, zero = (D)0.0;
-      const I sign = (I)(std::int64_t(1) << 63);
+      const I sign = (I)std::numeric_limits<long>::min();
       switch (r->kernel) {
         PLD_BINARY(AddRR, x + y)
         PLD_BINARY(SubRR, x - y)

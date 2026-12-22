@@ -1,6 +1,7 @@
 #include "formula_lanes.h"
 
 #include <cstring>
+#include <limits>
 
 namespace palladion::eval::lanes {
 
