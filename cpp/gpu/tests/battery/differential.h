@@ -14,6 +14,10 @@ struct Op {
     bool loadColor = false, loadDepth = false, degenerate = false, noVertices = false, zero = false;
     bool vertexWrite = false, fragmentWrite = false, capture = false;
     uint32_t salt = 0, iters = 0;
+    // A direct draw made natively indexed (GenOptions::indexedPercent): its pass is flagged kPassIndexPinned and it draws
+    // three indices, {0, 1, 2}, from triple `indexTriple` of the pack's index range (GenIndex).
+    bool indexed = false;
+    uint32_t indexTriple = 0;
 };
 
 // A shared-derived product (the composite's 4.12) the generator's graphs read: components of n words or a width x width
@@ -40,7 +44,22 @@ struct GenOptions {
     // another graph produced). The rest of the graph, and so its captures, are the same either way.
     std::vector<GenProduct> products;
     bool produceHere = false;
+    // The share of direct draws made natively indexed, in percent (0: none, and every graph is as before the indexed
+    // draw existed). Drawn from a generator of its own, so a seed's graphs are the same graphs either way, less the
+    // flag on the indexed passes; an indexed draw draws what its plain draw would.
+    uint32_t indexedPercent = 0;
 };
+
+// The index range a pack's indexed draws read (ResidentUsage::Index), uploaded at the head of the pack's first
+// submission: kIndexTriples x kIndexSalts triples of uint32, where triple t holds {0, 1, 2} when t % kIndexSalts is the
+// pack's salt and three indices of no vertex otherwise (a degenerate triangle). An op's triple is
+// indexTriple * kIndexSalts + salt, so a read of memory another pack's range left there, or of new memory, draws nothing.
+constexpr uint32_t kIndexTriples = 64, kIndexSalts = 7;
+struct GenIndex {
+    Pin pin;
+    uint32_t salt = 0;
+};
+std::shared_ptr<ResidentRange> uploadIndexRange(Device&, uint32_t salt);
 
 // One of the successive graphs a generated graph is cut into (cutIntoGraphs), on one frame: its passes are the whole
 // graph's from firstPass on, its segments a run of the whole graph's. A frame-local slot used in an earlier part is
@@ -68,6 +87,7 @@ struct GenGraph {
 };
 
 GenGraph generate(uint32_t seed, const GenOptions&);
+bool hasIndexed(const GenGraph&);
 // The graph that produces `products` alone (a producer of its own: one compute pass per component, one segment).
 GenGraph generateProducer(const std::vector<GenProduct>& products, uint32_t width = 16);
 // Cuts G into two to four successive graphs at its segment boundaries, at random (a graph of one segment stays whole).
@@ -84,7 +104,10 @@ struct GenPipelines {
 
 bool recordOp(const GenGraph&, const GenPipelines&, List&, uint32_t pass);
 // The same for pass `pass` of a part of G (numbered in the part).
-bool recordOpIn(const GenGraph&, const GenPart*, const GenPipelines&, List&, uint32_t pass);
+// An indexed op draws from `index` (its pack's range, pinned by the recording); without one, it draws as it would
+// unindexed, which gives the same bytes.
+bool recordOpIn(const GenGraph&, const GenPart*, const GenPipelines&, List&, uint32_t pass,
+                const GenIndex* index = nullptr);
 // The CPU's indirect arguments for the graph's Stream slot, into its frame (before the graph is recorded).
 void writeStreamArgs(const GenGraph&, Frame&);
 

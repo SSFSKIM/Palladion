@@ -4705,6 +4705,11 @@ std::uint32_t Core::attemptLeases(AttemptId id) const {
   return a ? a->leases : 0;
 }
 
+std::int32_t Core::surfaceOf(AttemptId id) const {
+  const Attempt* a = attempt(id);
+  return a ? a->surface : -1;
+}
+
 JobId Core::jobOf(AttemptId id) const {
   if (const Attempt* a = attempt(id)) return a->job;
   auto it = attRecords_.find(id);

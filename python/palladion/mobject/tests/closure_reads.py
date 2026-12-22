@@ -5,7 +5,7 @@ answers it).
 Each case builds a shape; each of its paths is read by every read that once could lean on
 a Close: `is_closed`, `get_subpaths`, `close_path`, `make_smooth`'s output, an append of a
 line from the path's first point, and a dashed shape's dash count. Expressions are
-evaluated at `VALUES` (every time, runtime-input, read and loop leaf bound to the value);
+evaluated at `VALUES` (every time, read and parameter leaf bound to the value);
 point arrays are kept as the SHA-256 of their float64 values in hex. A read that raises is
 recorded by its exception type.
 
@@ -37,7 +37,6 @@ import numpy as np
 
 import palladion.geometry as G
 from palladion import expr as X
-from palladion import timeline as TL
 from palladion.core import Dash
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject import ValueTracker, VMobject, point
@@ -111,8 +110,7 @@ def recorder_id() -> str | None:
     return hashlib.sha256(f"palladion closure reads {raw}".encode()).hexdigest()[:16] if raw else None
 
 
-_SCENE = TL.Scene()
-R = _SCENE.core.runtime_input("closure_reads_r", 1.0, min=0.5, max=3.0)
+R = X.time()
 
 
 class _At(X._Eval):
@@ -121,7 +119,7 @@ class _At(X._Eval):
         self.v = v
 
     def value(self, e, frame):
-        if e.op in (Op.Read, Op.RuntimeInput, Op.Time, Op.Param):
+        if e.op in (Op.Read, Op.Time, Op.Param):
             return np.float64(self.v)
         return super().value(e, frame)
 
@@ -204,7 +202,7 @@ def _chord_counted(line):
 
 
 def _radii():
-    """Constant radii and the two that vary (a runtime input, a tracker's value)."""
+    """Constant radii and the two that vary (the time, a tracker's value)."""
     return [("1e-3", 1e-3), ("1", 1.0), ("1e3", 1e3), ("1e6", 1e6), ("R", R), ("tracker", None)]
 
 

@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "palladion/render/loop/outputs.h"
+
 namespace palladion::render::loop {
 
 namespace {
@@ -1447,6 +1449,27 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   if (productProbe_) productProbe_->posted(d);
 }
 
+namespace {
+// The surface form of the plan's one Output root whose product is in a surface form, or null when there are none or
+// more than one (N3 binds InstanceContext::surfaces in the roots' order).
+const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot& registry) {
+  if (!d.plan) return nullptr;
+  const graph::Form* found = nullptr;
+  std::size_t n = 0;
+  for (const graph::Root& r : d.plan->roots) {
+    if (r.kind != graph::RootKind::Output) continue;
+    const std::optional<std::uint32_t> q = d.plan->nodes[r.node].main;
+    if (!q) continue;
+    const graph::Form* f = registry.form(d.plan->products[*q].form);
+    if (f && f->surface) {
+      found = f;
+      ++n;
+    }
+  }
+  return n == 1 ? found : nullptr;
+}
+}  // namespace
+
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   if (dead(e.att)) {
     return {};
@@ -1461,6 +1484,13 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   graph::InstanceContext ctx;
   std::uint64_t estimate = 0;
   bool missing = false;  // its description is gone
+  // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
+  std::int32_t surface = -1;
+  std::string surfaceWhy;  // the ring surface does not fit the plan's surface root
+  if (!retry) {
+    std::lock_guard cl(coreM_);
+    surface = core_.surfaceOf(e.att);
+  }
   {
     std::lock_guard l(eM_);
     auto it = atts_.find(e.att);
@@ -1493,6 +1523,19 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
         c.pipelines = j.job.pipelines;
         c.device = &dev_;
+        // An output root into a surface form (engine.out.surface, S16) writes the surface of the sink's ring the attempt
+        // took. One stream has one ring, so a plan with more than one such root, or an attempt with no surface, is left
+        // short, and N3 refuses the instance by name ("has no surface to bind"). A surface that does not fit the form
+        // (its planes, formats, usage or extent) fails the attempt by name below, before N3 reads a plane of it.
+        Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
+        // A job without a registry is left to instantiate's own refusal of it.
+        const graph::Form* form = surface >= 0 && j.job.registry ? surfaceRoot(ds, *j.job.registry) : nullptr;
+        if (sink && form)
+          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface))) {
+            const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
+            surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
+            if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
+          }
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
     }
@@ -1526,6 +1569,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     }
   }
   retired.clear();  // release handles outside the runtime lock
+  if (!surfaceWhy.empty()) {
+    if (!dead(e.att)) d.text = surfaceWhy;
+    return {};
+  }
   if (missing) {
     if (!dead(e.att)) d.text = "the description of position " + std::to_string(e.pos) + " is gone";
     return {};

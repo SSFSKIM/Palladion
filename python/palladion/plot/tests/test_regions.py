@@ -398,12 +398,9 @@ def test_the_reviews_inputs_on_placement_relative_to_the_axes() -> None:
 
 
 def test_a_bounded_area_whose_end_python_cannot_evaluate_is_built() -> None:
-    from palladion.timeline import Scene
-
     ax = Axes()
-    for end in (ax.live.get_right()[0], Scene().core.runtime_input("end", 1.0, max=5)):
-        area = ax.get_area(ax.plot(np.sin), x_range=(0, end), bounded_graph=ax.plot(np.cos))
-        assert isinstance(area.node, ExprPath)
+    area = ax.get_area(ax.plot(np.sin), x_range=(0, ax.live.get_right()[0]), bounded_graph=ax.plot(np.cos))
+    assert isinstance(area.node, ExprPath)
 
 
 def _signed_area(v) -> float:

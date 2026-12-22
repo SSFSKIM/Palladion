@@ -3,6 +3,10 @@
 
 // One 32-thread group per ticket. firstRow is this page's capacity;
 // width is its ticket offset in words. The true width lives in step.
+#ifdef TAIL_PARALLEL32
+groupshared uint groupWords[4 * 32];
+groupshared uint tailKeys[8 * 32];
+#else
 groupshared uint groupWords[TAIL_LIMIT];
 #if TAIL_LIMIT <= 512
 // At most 12 KiB including the permutation.
@@ -12,6 +16,7 @@ groupshared uint tailKeys[5 * TAIL_LIMIT];
 // Reuse the now-dead head and count planes before the tickets. The
 // argument writer clamps active groups to the number of slices.
 #define tailKeys gRes.heads
+#endif
 #endif
 #include "tail_order.slang"
 #include "resolve_store.slang"
@@ -25,9 +30,11 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint head = gRes.heads[ticket + 1];
     uint width = gScene.step[0].size.x;
     int2 p = int2(pixel % width, pixel / width);
+#ifndef TAIL_PARALLEL32
     uint start = 0;
 #if TAIL_LIMIT > 512
     start = 5 * TAIL_LIMIT * gid.x;
+#endif
 #endif
     // Coordinate the whole workgroup even if it spans partial subgroups.
     // Borrow slot 0 for the count, then restore the head from the ticket.
@@ -42,14 +49,26 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (count == 0) return;
     if (lane == 0) groupWords[0] = head;
     uint extent = tailExtent(count);
+    Acc acc = emptyAcc();
+    uint layers = 0;
+#ifdef TAIL_PARALLEL32
+    if (lane < extent) tailPrepare32(lane, count);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint span = 2; span <= extent; span *= 2) {
+        for (uint step = span / 2; step != 0; step /= 2) {
+            tailStage32(lane, extent, span, step);
+            GroupMemoryBarrierWithGroupSync();
+        }
+    }
+    if (lane < 4) layers = tailFold(lane, extent, acc);
+    GroupMemoryBarrierWithGroupSync();
+#else
     for (uint i = lane; i < extent; i += 32) {
         if (i < count) tailDepths(i, start);
         else groupWords[i] = 0;
     }
     AllMemoryBarrierWithGroupSync();
 
-    Acc acc = emptyAcc();
-    uint layers = 0;
     for (uint sampleIndex = 0; sampleIndex < 4; ++sampleIndex) {
         for (uint span = 2; span <= extent; span *= 2) {
             for (uint step = span / 2; step != 0; step /= 2) {
@@ -61,6 +80,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (lane == sampleIndex) layers = tailFold(sampleIndex, extent, acc);
         GroupMemoryBarrierWithGroupSync();
     }
+#endif
 
     // The final sort barrier frees the index array. Reuse the first
     // 20 words for four samples and their layer counts (still 16 KiB

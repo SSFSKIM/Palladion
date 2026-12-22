@@ -14,6 +14,7 @@ from palladion.graph import graph_layout, layered_layout
 from palladion.mobject import VMobject
 from palladion.text import Text
 
+from . import links
 from .phase import PhasedChart, track
 
 
@@ -90,7 +91,7 @@ def _round(labels, edges, layout, scale, config, directed):
     for a, b in combinations(labels, 2):
         if np.linalg.norm(positions[b] - positions[a]) < radii[a] + radii[b] + .3:
             raise ValueError(f"vertices {a!r} and {b!r} overlap or leave too little room; increase layout_scale")
-    links = set(edges)
+    pairs = set(edges)
     routes = []
     for a, b in edges:
         if a == b:
@@ -99,7 +100,7 @@ def _round(labels, edges, layout, scale, config, directed):
         d = (v - u) / np.linalg.norm(v - u)
         # Give reciprocal edges distinct lanes, clipping each chord
         # back to the actual circle rather than its bounding square.
-        shift = .12 if directed and (b, a) in links else 0.
+        shift = links.LANE if directed and (b, a) in pairs else 0.
         normal = np.array([-d[1], d[0], 0.])
         start = u + d * math.sqrt(radii[a]**2 - shift**2) + normal * shift
         end = v - d * math.sqrt(radii[b]**2 - shift**2) + normal * shift
@@ -177,6 +178,7 @@ class Graph(PhasedChart):
         for k in names:
             shapes[k].node.key = self.child_key(f"body.{k}")
             show(k, stages, shapes[k].move_to(positions[k]), self.labels[k].move_to(positions[k]))
+        links.remember(self, positions, layout == "layered")
 
 
 class DiGraph(Graph):

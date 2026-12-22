@@ -14,10 +14,8 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject import Group, Vector, VGroup, VMobject, point
 from palladion.theme import DOWN, ORIGIN, RIGHT, UP
-from palladion.timeline import Scene
 
-S = Scene()
-R = S.core.runtime_input("slider", 0.0, min=-5, max=5)
+R = X.time()
 
 _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b,
         Op.Div: lambda a, b: a / b, Op.Neg: lambda a: -a, Op.Min: min, Op.Max: max, Op.Sin: math.sin,
@@ -25,12 +23,12 @@ _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a
 
 
 def ev(e, r: float) -> float:
-    """`e` at runtime input value `r` (the ops these reads build)."""
+    """`e` at time `r` (the ops these reads build)."""
     if not isinstance(e, X.Expr):
         return float(e)
     if e.op == Op.Const:
         return e.value
-    if e.op == Op.RuntimeInput:
+    if e.op == Op.Time:
         return r
     return _OPS[e.op](*(ev(a, r) for a in e.args))
 
@@ -53,7 +51,7 @@ def test_a_constant_point_is_a_numpy_array_and_an_expression_point_a_vector() ->
     assert w[1] == pytest.approx(math.sin(4.0))
     with pytest.raises(DiagnosticError) as e:
         float(v[0])
-    assert e.value.code == "RUNTIME_INPUT_READ"
+    assert e.value.code == "TIME_VARYING_READ"
 
 
 def test_a_shift_by_an_expression_moves_the_translation_and_reads_follow() -> None:

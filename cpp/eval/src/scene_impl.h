@@ -150,8 +150,8 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  /// The kernel's Time, RuntimeInput and Read leaves in node order: kTimeLeaf, a
-  /// slot, or kReadLeaf | the read's index (C3 AD6).
+  /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
+  /// read's index (C3 AD6).
   std::vector<std::uint32_t> leaves;
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
@@ -183,7 +183,7 @@ struct NodePrep {
     std::array<double, 2> from{}, to{};
     std::shared_ptr<const Program> rate;  // null: linear
     /// The origin at `t` (Flicks): from + (to - from) * rate(p), p from integer Flicks.
-    std::array<double, 2> at(std::int64_t t, std::span<const double> inputs) const;
+    std::array<double, 2> at(std::int64_t t) const;
   };
   std::vector<Travel> travels;
   /// The travel that places the node at frame `frame`, or null.
@@ -217,7 +217,7 @@ struct NodePrep {
   // One that varies by what it reads alone (no Time leaf of its own; time through a
   // read arrives as the read's value) keeps its latest sampling with the values it
   // was sampled from: the values of `curve_reads` (the Read leaves its expressions
-  // reach, those that make it vary), every runtime input and the tolerance exponent.
+  // reach, those that make it vary) and the tolerance exponent.
   // Those are all sample_curve reads: the world transform reaches it only through
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
@@ -233,7 +233,7 @@ struct NodePrep {
   struct LastSampling {
     std::mutex mutex;
     int exponent = 0;
-    std::vector<double> values;  // curve_reads' values, then the runtime inputs
+    std::vector<double> values;  // curve_reads' values
     Sampling sampling;           // no path until the first
   };
   std::shared_ptr<LastSampling> last;
@@ -519,7 +519,6 @@ struct SceneEvaluator::Impl {
   const S::ScenePackage* pkg = nullptr;
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
-  std::vector<double> inputs;
   Graph graph;
   std::vector<NodePrep> nodes;
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
@@ -695,6 +694,19 @@ struct SceneEvaluator::Impl {
   /// `fbb` cleared and kept for the next take_builder.
   void give_builder(std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb) const noexcept;
 
+  /// The tracks where two absolute clips that are not equal steps start and end alike, ascending: the
+  /// only ones a state can hold with a tie (ClipIndex::Selection::tie).
+  std::vector<std::uint32_t> may_tie;
+  /// evaluate_in's AMBIGUOUS_PREDECESSOR diagnostics.
+  void ties_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
+  /// The scene at `t` in `state` as evaluate_in gives it for the nodes in `whole` (their properties,
+  /// transforms, geometry and bounds) and for the transforms of those in `placed` and of every
+  /// ancestor of either; the rest of it is not evaluated. It costs the steps those wait for
+  /// (ReadGraph::waits), not the scene's. For a package with a Morph (`waits` is there for it); given
+  /// back to `scratch` with its last holder, which the evaluator outlives.
+  std::shared_ptr<const EvaluatedScene> nodes_at(std::int64_t t, InstantState state,
+                                                 std::span<const std::uint32_t> whole,
+                                                 std::span<const std::uint32_t> placed) const;
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
@@ -797,6 +809,20 @@ struct SceneEvaluator::Impl {
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
+  /// Drops every value computed since creation that a node's layout origin can change: what each
+  /// clip took once (ClipMemo), which walks have their needs made, and the instants' shared states;
+  /// it costs what was made since it last ran (`taken`), nothing the size of the scene.
+  /// What is kept does not depend on a placement: a curve's samplings and a slot's placed paths are
+  /// keyed by the values they were made from, and which memos a state needs is the clips' spans'.
+  /// A value kept between queries that a placement can change must be dropped here.
+  void forget_instants();
+  /// What forget_instants drops: each clip's memo made in part, and each walk marked ensured.
+  struct Taken {
+    std::mutex mutex;
+    std::vector<Memo> memos;
+    std::vector<std::shared_ptr<const ClipGraph::Walk>> walks;
+  };
+  mutable Taken taken;
   /// Whether some frame state can need `m` (SceneEvaluator::clip_memo), from the set
   /// found once, when first asked: what the states select, closed under ClipGraph::plan.
   bool needed(const Memo& m) const;
@@ -821,11 +847,10 @@ class CapturesIn {
 
 /// A clip's end value (bake.h's rule) from the value it starts from, with `reads`
 /// (its captures in place) at its end (scene.cpp).
-void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value, std::span<const double> inputs,
+void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value,
                   std::span<const double> reads, Vec4& out);
 /// A ValueSource at `t` (Flicks), with the scene's read values (scene.cpp).
-void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
-          std::uint32_t components, Vec4& out);
+void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, std::uint32_t components, Vec4& out);
 
 /// Whether SceneEvaluator::snapshot takes the static path (K1.e, on by default) or the
 /// reference path: every shutter step evaluated in full and the overlay's steps
@@ -993,6 +1018,19 @@ std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const StepSc
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
                                   const std::function<const Mat4&(std::uint32_t)>& in_frame);
 
+/// The memos and walks forget_instants has dropped on this thread, for tests that count its work.
+std::uint64_t instants_dropped();
+/// Places `node` by these rows from now on, in place of its Baked.layout and layout_travel rows (all
+/// of them: poses by frame, travels by start and disjoint, as creation leaves them): every answer is
+/// then a fresh evaluator's on the package with those rows baked, at the cost of the values already
+/// made at an instant and not of a creation. For the range evaluator, which places many nodes in turn
+/// (range.h place); not for an evaluator that realizes snapshots (the static path's plan is of the
+/// rows it was created with) nor the step stage's, and no other thread may be asking.
+void set_layout(SceneEvaluator& scene, std::uint32_t node,
+                std::vector<std::pair<std::int64_t, std::array<double, 2>>> poses,
+                std::vector<NodePrep::Travel> travels);
+/// The steps nodes_at has run on this thread, for tests that count a bake's work.
+std::uint64_t node_steps_run();
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
 /// For tests: K5.d's form for `e`'s snapshots, and its counts (Impl::rebase).

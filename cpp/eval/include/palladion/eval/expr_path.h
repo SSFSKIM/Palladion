@@ -1,13 +1,12 @@
 // Expression paths (C3 AD6; package.fbs ExprPath): a Path2D whose verbs are a
 // PathVerbs resource and whose control points are expression outputs, x and y per
 // point the verbs consume, in local units, with no parameter. Its expressions may
-// read time, runtime inputs and other nodes live (a captured read is refused by
-// validation: it is taken at a clip's start, and a path is no clip).
+// read time and other nodes live (a captured read is refused by validation: it is
+// taken at a clip's start, and a path is no clip).
 //
 // Evaluated on the CPU into the snapshot's inline path with its verbs kept. A path
 // whose points neither read time nor read another node is realized once, when the
-// evaluator is prepared, with the evaluator's runtime inputs, and every instant
-// shares that one realization (as a constant ParametricCurve's samplings are
+// evaluator is prepared, and every instant shares that one realization (as a constant ParametricCurve's samplings are
 // shared); any other is realized in its node's geometry step at each instant, after
 // the steps its live reads wait for (reads.h). Nothing of it is baked.
 //
@@ -64,10 +63,9 @@ std::string expr_path_refusal(const schema::ExprPath& path, std::uint32_t count,
 /// what it reads, so a path reading a node that does not move holds.
 bool expr_path_varies(std::span<const NodeFacts> facts, std::span<const std::uint32_t> points);
 
-/// The path at one instant: its points evaluated at `seconds` with the evaluator's
-/// runtime inputs and the scene's read values (those its live reads took).
+/// The path at one instant: its points evaluated at `seconds` with the scene's read
+/// values (those its live reads took).
 std::shared_ptr<const EvaluatedPath> realize_expr_path(const ExprPathPrep& prep, double seconds,
-                                                       std::span<const double> inputs,
                                                        std::span<const double> reads);
 
 }  // namespace palladion::eval

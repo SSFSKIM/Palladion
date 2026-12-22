@@ -269,6 +269,15 @@ class VMobject(VectorFamily, Mobject):
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.points(self)
         node = self.node
+        # Only a script shadow retains a mapped view. Its node must keep the
+        # original local path for live point reads; repeated ordinary reads at
+        # the same cut needn't multiply that path by the same matrix again.
+        if "_cut_view" in self.__dict__:
+            held = self._cut_view
+            key = (self._pts, node.stored("translation"), node.stored("angle"),
+                   node.stored("rotation"), node.stored("scale"))
+            if held is not None and all(x is y for x, y in zip(held[0], key)):
+                return held[1]
         T, c = [], np.zeros(3)
         for i, v in enumerate(node.base("translation")):
             e, c[i] = split_constant(v)
@@ -278,7 +287,10 @@ class VMobject(VectorFamily, Mobject):
             A = map_rows(A, linear_of(node))
         if c.any():
             A = map_rows(A, None, c)
-        return A, tuple(T)
+        result = A, tuple(T)
+        if "_cut_view" in self.__dict__:
+            self._cut_view = key, result
+        return result
 
     def _clear_transform(self) -> None:
         """Leaves the node only its translation's expression parts."""

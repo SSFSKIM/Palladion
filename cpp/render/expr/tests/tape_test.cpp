@@ -204,7 +204,7 @@ TEST(Tape, EveryReadFollowsAWrite) {
     for (const auto& i : code) w.insert(w.end(), i.begin(), i.end());
     return w;
   };
-  constexpr std::uint32_t kConst = 0, kParam = 3, kAdd = 4, kBegin = 37, kMov = 60, kEnd = 61, kOut = 62;
+  constexpr std::uint32_t kConst = 0, kParam = 2, kAdd = 3, kBegin = 36, kMov = 60, kEnd = 61, kOut = 62;
   EXPECT_EQ(tape_undefined_read(tape({{kParam | 0 << 8, 0, 0, 0}, {kAdd | 1 << 8, 0, 0, 0}, {kOut, 1, 0, 0}})), "");
   EXPECT_NE(tape_undefined_read(tape({{kParam | 0 << 8, 0, 0, 0}, {kAdd | 1 << 8, 0, 2, 0}})), "");
   // Written only inside a loop's body, read after it: undefined when the body runs no times.

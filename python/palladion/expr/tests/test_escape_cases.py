@@ -27,8 +27,8 @@ def test_a_conversion_refusal_ends_with_its_reactive_form() -> None:
     E.set_reactive_form("round()", "use DecimalNumber, which follows the value")
     E.set_reactive_form("format()", "use DecimalNumber to show it")
     with pytest.raises(DiagnosticError) as err:
-        round(E.runtime_input(0))
-    assert err.value.code == "RUNTIME_INPUT_READ" and ": use DecimalNumber, which follows the value." in str(err.value)
+        round(E.read(object()))
+    assert err.value.code == "TIME_VARYING_READ" and ": use DecimalNumber, which follows the value." in str(err.value)
     with pytest.raises(DiagnosticError) as err:
         f"{E.time():.1f}"
     assert "format() of a value that varies with time" in str(err.value)
@@ -59,21 +59,21 @@ def test_a_registered_case_gives_the_refusal_its_code_and_text() -> None:
 def test_cases_run_in_registration_order_and_a_code_registered_again_keeps_its_place() -> None:
     E.add_escape_case("EXPR_READ_CYCLE", lambda e: True, "a", "first")
     E.add_escape_case("TIME_VARYING_READ", lambda e: True, "b", "second")
-    E.add_escape_case("EXPR_READ_CYCLE", lambda e: e.has_runtime_input, "c", "first, replaced")
+    E.add_escape_case("EXPR_READ_CYCLE", lambda e: any(x.op == E.Op.Read for x in E.leaves(e)), "c", "first, replaced")
     with pytest.raises(DiagnosticError) as err:
         float(E.time())
     assert err.value.code == "TIME_VARYING_READ"
     with pytest.raises(DiagnosticError) as err:
-        float(E.runtime_input(0) + E.time())
+        float(E.read(object()) + E.time())
     assert err.value.code == "EXPR_READ_CYCLE" and "first, replaced" in str(err.value)
 
 
-def test_a_runtime_input_alone_reaches_a_later_case() -> None:
-    E.add_escape_case("EXPR_READ_CYCLE", lambda e: e.has_time, "a", "first")
-    E.add_escape_case("TIME_VARYING_READ", lambda e: True, "follows an input", "second")
+def test_a_case_that_does_not_apply_leaves_a_later_one() -> None:
+    E.add_escape_case("EXPR_READ_CYCLE", lambda e: any(x.op == E.Op.Time for x in E.leaves(e)), "a", "first")
+    E.add_escape_case("TIME_VARYING_READ", lambda e: True, "follows a read", "second")
     with pytest.raises(DiagnosticError) as err:
-        float(E.runtime_input(0) * 2)
-    assert err.value.code == "TIME_VARYING_READ" and "follows an input" in str(err.value) and "second." in str(err.value)
+        float(E.read(object()) * 2)
+    assert err.value.code == "TIME_VARYING_READ" and "follows a read" in str(err.value) and "second." in str(err.value)
 
 
 def test_a_constant_read_calls_no_case() -> None:

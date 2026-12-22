@@ -15,7 +15,7 @@ from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
-from .measure import FlexLayout, GridLayout, LayoutRequest, _base, label
+from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _planar_identity, label
 
 
 def _identify(out, source):
@@ -87,37 +87,50 @@ def _geometry(source, page=None):
         mode = "math" if source.mode == fb.EquationMode.Math else "paragraph"
         return core.Equation(source.source, style=source.style, mode=mode, environment=source.environment,
                              markers=source.markers), None
-    if isinstance(source, core.Glyph) and page is not None:
-        return page.path(source.parent, source), None
-    if source.KIND in (fb.NodeKind.Group, fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode, fb.NodeKind.Glyph):
+    if isinstance(source, core.Glyph):
+        if page is not None:
+            return page.path(source.parent, source), None
+        alts = [((a, b), i) for a, b, i in source.alternates]
+        return core.Glyph(source.source_range, source.ordinal, alternates=alts), None
+    if source.KIND in (fb.NodeKind.Group, fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
         return core.Group(), None  # only a transform on the way to geometry
     raise TypeError(f"{label(source)} is not layout geometry")
 
 
+def _placed(glyph):
+    # The stage reads Choice only for a line with a placed glyph. In particular
+    # an unplaced line may be animated by choices that read the scene.
+    a = _affine(glyph)
+    return not _planar_identity(a) or a[2][0] != 0 or a[2][1] != 0 or a[2][3] != 0
+
+
 def _leaf(source):
     out, page = _geometry(source)
-    if isinstance(out, core.Text):
-        # A direct Text item with Glyph children cannot be re-set at a width.
-        # Keep those declarations for the stage's diagnostic, not their paint.
-        for child in source.children:
-            if isinstance(child, core.Glyph):
-                alts = [((a, b), i) for a, b, i in child.alternates]
-                glyph = core.Glyph(child.source_range, child.ordinal, alternates=alts)
-                _identify(glyph, child)
-                out.children.append(glyph)
-    if isinstance(out, core.Group):
+    # A Group measures its whole subtree. A direct typeset item needs only
+    # its glyphs: both for their placement and for the re-wrapping check.
+    group = isinstance(out, core.Group)
+    if group or isinstance(out, (core.Text, core.Equation)):
         stack = [(source, out, page)]
         while stack:
             original, parent, page = stack.pop()
+            choices = []
             for child in original.children:
-                if not child.children and (child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode)
-                                           or (isinstance(child, core.Glyph) and page is None)):
+                if not group and not isinstance(child, core.Glyph):
+                    continue
+                if not child.children and child.KIND in (fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
                     continue
                 projected, subpage = _geometry(child, page)
                 _identify(projected, child)
                 _transform(projected, child, inside=True)
                 parent.children.append(projected)
-                stack.append((child, projected, subpage))
+                if isinstance(projected, core.Glyph) and child.stored("choice") is not None:
+                    choices.append((child, projected))
+                if group and child.children:
+                    stack.append((child, projected, subpage))
+            if choices and any(_placed(c) for c in parent.children if isinstance(c, core.Glyph)):
+                for child, glyph in choices:
+                    if choice := _base(child, "choice", (), refuse=True):
+                        glyph.choice = choice[0]
     return out
 
 

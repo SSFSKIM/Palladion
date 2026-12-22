@@ -47,46 +47,45 @@ class RadiometricDomain(object):
 class ExprOp(object):
     Const = 0
     Time = 1
-    RuntimeInput = 2
-    Param = 3
-    Add = 4
-    Sub = 5
-    Mul = 6
-    Div = 7
-    Neg = 8
-    Pow = 9
-    Sin = 10
-    Cos = 11
-    Tan = 12
-    Asin = 13
-    Acos = 14
-    Atan = 15
-    Atan2 = 16
-    Sinh = 17
-    Cosh = 18
-    Tanh = 19
-    Exp = 20
-    Log = 21
-    Sqrt = 22
-    Abs = 23
-    Floor = 24
-    Ceil = 25
-    Min = 26
-    Max = 27
-    Lt = 28
-    Le = 29
-    Eq = 30
-    Not = 31
-    And = 32
-    Or = 33
-    Select = 34
-    LoopIndex = 35
-    LoopState = 36
-    Loop = 37
-    LoopResult = 38
-    Read = 39
-    Mod = 40
-    Sampled = 41
+    Param = 2
+    Add = 3
+    Sub = 4
+    Mul = 5
+    Div = 6
+    Neg = 7
+    Pow = 8
+    Sin = 9
+    Cos = 10
+    Tan = 11
+    Asin = 12
+    Acos = 13
+    Atan = 14
+    Atan2 = 15
+    Sinh = 16
+    Cosh = 17
+    Tanh = 18
+    Exp = 19
+    Log = 20
+    Sqrt = 21
+    Abs = 22
+    Floor = 23
+    Ceil = 24
+    Min = 25
+    Max = 26
+    Lt = 27
+    Le = 28
+    Eq = 29
+    Not = 30
+    And = 31
+    Or = 32
+    Select = 33
+    LoopIndex = 34
+    LoopState = 35
+    Loop = 36
+    LoopResult = 37
+    Read = 38
+    Mod = 39
+    Sampled = 40
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -202,8 +201,8 @@ class TrimMode(object):
     # Where t_min == t_max every s is that one parameter. The interval is ordered in s, TrimStart <= s <=
     # TrimEnd, whichever way the range runs in t, and the visible part is the curve over the parameters from
     # t(TrimStart) to t(TrimEnd):
-    # - evaluated as the untrimmed curve is at that shutter step: the same time, runtime inputs and reads,
-    #   and the same tolerance (FD11). Nothing of another step or another frame enters it;
+    # - evaluated as the untrimmed curve is at that shutter step: the same time and reads, and
+    #   the same tolerance (FD11). Nothing of another step or another frame enters it;
     # - in the untrimmed curve's pieces: a break of the untrimmed curve inside the interval (a declared one,
     #   or where the curve is not finite) is a break of the visible part, and the trim adds none;
     # - within the tolerance of the curve: each end of the visible part lies within that tolerance of the
@@ -1673,8 +1672,8 @@ def SampledCurveEnd(builder):
 # A path whose control points are expressions (C3 AD6): `verbs` names a PathVerbs
 # resource, and `points` holds two outputs (x, y) per point the verbs consume, in
 # local units. Evaluated on the CPU per frame into the snapshot's inline path with
-# its verbs kept; realized once when no output varies with time. Runtime inputs are
-# allowed: nothing of it is baked.
+# its verbs kept; realized once when no output varies with time.
+# Nothing of it is baked.
 # A point that is not finite in float32 is no error (a pole is a legitimate frame):
 # each segment touching it is left out and drawing resumes at the next finite point.
 # A closed subpath that lost a segment is drawn open: its Close stays a line back to
@@ -1853,9 +1852,9 @@ def MorphEnd(builder):
 # finer level is drawn with the weight w = log(z L(m)) / log(r), r = ratios[m mod n]: 0 at the main level's
 # threshold, tending to 1 at the next. w = 0 when `ratios` is empty (one level),
 # when z L(m) < 1 (past the coarsest level) and when m is the finest existing
-# level. This rule is the evaluator's one implementation (cpp/eval
-# lattice_lines.h, lattice_level) and the web player's contract alike: a change to
-# it changes what an existing package draws, so it moves the version (FD4).
+# level. This rule has one implementation, the evaluator's (cpp/eval lattice_lines.h,
+# lattice_level): a change to it changes what an existing package draws, so it moves
+# the version (FD4).
 # `ratios` is the SDK's.
 #
 # Which lines exist. With `follows_view`, every line of a level, without end. If
@@ -3774,8 +3773,7 @@ def TrackerEnd(builder):
 # nodes, as a node's own key or as one alternate. A box read of the node is over the
 # chosen item at the instant read; at the empty choice the node contributes nothing
 # to a box. A Morph endpoint that is this node takes the item chosen at the
-# endpoint's instant (the Morph's start for `source`, its end for `target`); a Choice
-# that is a runtime input is then refused at build (RUNTIME_INPUT_IN_BAKED_SINK), and
+# endpoint's instant (the Morph's start for `source`, its end for `target`), and
 # an endpoint at the empty choice is an empty path at choice 0's placement, so the
 # Morph grows from or shrinks to that point. With no alternates the node draws its own
 # item.
@@ -4442,8 +4440,7 @@ def NodeEnd(builder):
 # reads a Spring not yet baked, say), the build is refused with the reason the
 # evaluation without the trial origin gives. The proof is conservative, so a clear
 # candidate may be passed over (a tighter proof later is a build change, not a format
-# change); a pose at which none is proven clear fails the build. A runtime input
-# reaching an obstacle or the node's placement is refused at validation.
+# change); a pose at which none is proven clear fails the build.
 class Avoid(object):
     __slots__ = ['_tab']
 
@@ -5283,7 +5280,7 @@ def ProgressClipEnd(builder):
 # apply_function carries it (a cubic's first handle with its start anchor, its second
 # with its end anchor: pulled to 0.01 of its distance from that anchor, mapped, and
 # pushed back by 100 from the mapped anchor). Subpaths and curve counts are kept.
-# Captured reads are taken at the start; Time, runtime inputs and live reads are the
+# Captured reads are taken at the start; Time and live reads are the
 # shutter step's. After the clip the geometry holds the map at progress 1, with Time
 # at the clip's end and its live reads taken in the left limit of that instant (C3
 # AD7), as a Tween's end value is. `smooth_handles` then recomputes handles by Manim's
@@ -5392,8 +5389,7 @@ def CreateExternalRead(builder, read, state):
 # when its sample_mode is Hold (SampleMode), and for any property when t is a frame's
 # start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
 # as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
-# property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
-# baked: no runtime input may reach it.
+# property holds it after. Absolute only; a zero-length StepClip is refused.
 #
 # The external form (C3 AD13 under Y; the stage plan's section 4): in a scene with an
 # external updater every updater is external, and every external StepClip (a piece) is
@@ -5704,8 +5700,8 @@ def TrackEnd(builder):
 # into ScenePackage.blobs, role "narration") plays from the solved start of `interval`, a
 # Leaf under Timing.root whose min, preferred and max are `duration` rounded up to the frame
 # grid. A pin at a word is a Constraint from that leaf's start, its offset rounded to the
-# nearest whole frame (ties to the later); words are not in the package. The muxer and the
-# web player read it; rendering does not. Two narrations may not overlap (mixing is undefined).
+# nearest whole frame (ties to the later); words are not in the package. The muxer
+# reads it; rendering does not. Two narrations may not overlap (mixing is undefined).
 class NarrationClip(object):
     __slots__ = ['_tab']
 
@@ -6016,7 +6012,7 @@ class LayoutPose(object):
         return 0
 
     # The span's rate function: an ExprGraph node of Param 0 = linear progress in
-    # [0, 1], as Tween.rate; `none` is linear. No runtime input: travels are baked.
+    # [0, 1], as Tween.rate; `none` is linear.
     # LayoutPose
     def Rate(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -6407,87 +6403,6 @@ def CompositionAddViewGroup(builder, viewGroup):
     builder.PrependUint32Slot(11, viewGroup, 4294967295)
 
 def CompositionEnd(builder):
-    return builder.EndObject()
-
-
-
-# A run-time input (root I2): a slider the player sets; never baked.
-class RuntimeInputSlot(object):
-    __slots__ = ['_tab']
-
-    @classmethod
-    def GetRootAs(cls, buf, offset=0):
-        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
-        x = RuntimeInputSlot()
-        x.Init(buf, n + offset)
-        return x
-
-    @classmethod
-    def GetRootAsRuntimeInputSlot(cls, buf, offset=0):
-        """This method is deprecated. Please switch to GetRootAs."""
-        return cls.GetRootAs(buf, offset)
-    @classmethod
-    def RuntimeInputSlotBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
-        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
-
-    # RuntimeInputSlot
-    def Init(self, buf, pos):
-        self._tab = flatbuffers.table.Table(buf, pos)
-
-    # RuntimeInputSlot
-    def Name(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-    # RuntimeInputSlot
-    def DefaultValue(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return 0.0
-
-    # RuntimeInputSlot
-    def Min(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return 0.0
-
-    # RuntimeInputSlot
-    def Max(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return 0.0
-
-    # RuntimeInputSlot
-    def Label(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
-        if o != 0:
-            return self._tab.String(o + self._tab.Pos)
-        return None
-
-def RuntimeInputSlotStart(builder):
-    builder.StartObject(5)
-
-def RuntimeInputSlotAddName(builder, name):
-    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
-
-def RuntimeInputSlotAddDefaultValue(builder, defaultValue):
-    builder.PrependFloat64Slot(1, defaultValue, 0.0)
-
-def RuntimeInputSlotAddMin(builder, min):
-    builder.PrependFloat64Slot(2, min, 0.0)
-
-def RuntimeInputSlotAddMax(builder, max):
-    builder.PrependFloat64Slot(3, max, 0.0)
-
-def RuntimeInputSlotAddLabel(builder, label):
-    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(label), 0)
-
-def RuntimeInputSlotEnd(builder):
     return builder.EndObject()
 
 
@@ -7795,32 +7710,8 @@ class ScenePackage(object):
         return None
 
     # ScenePackage
-    def RuntimeInputs(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            x = self._tab.Vector(o)
-            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
-            x = self._tab.Indirect(x)
-            obj = RuntimeInputSlot()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
-    # ScenePackage
-    def RuntimeInputsLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            return self._tab.VectorLen(o)
-        return 0
-
-    # ScenePackage
-    def RuntimeInputsIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        return o == 0
-
-    # ScenePackage
     def Resources(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         if o != 0:
             x = self._tab.Vector(o)
             x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
@@ -7832,19 +7723,19 @@ class ScenePackage(object):
 
     # ScenePackage
     def ResourcesLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
     # ScenePackage
     def ResourcesIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
     # ScenePackage
     def Blobs(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         if o != 0:
             x = self._tab.Vector(o)
             x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
@@ -7856,19 +7747,19 @@ class ScenePackage(object):
 
     # ScenePackage
     def BlobsLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
     # ScenePackage
     def BlobsIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         return o == 0
 
     # ScenePackage
     def Entities(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         if o != 0:
             x = self._tab.Vector(o)
             x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
@@ -7880,19 +7771,19 @@ class ScenePackage(object):
 
     # ScenePackage
     def EntitiesLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
     # ScenePackage
     def EntitiesIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
     # ScenePackage
     def Baked(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
             x = self._tab.Indirect(o + self._tab.Pos)
             obj = Baked()
@@ -7902,7 +7793,7 @@ class ScenePackage(object):
 
     # ScenePackage
     def BuildInfo(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         if o != 0:
             x = self._tab.Indirect(o + self._tab.Pos)
             obj = BuildInfo()
@@ -7911,7 +7802,7 @@ class ScenePackage(object):
         return None
 
 def ScenePackageStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(8)
 
 def ScenePackageAddSchemaVersion(builder, schemaVersion):
     builder.PrependUint32Slot(0, schemaVersion, 0)
@@ -7922,35 +7813,29 @@ def ScenePackageAddFrameRate(builder, frameRate):
 def ScenePackageAddComposition(builder, composition):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(composition), 0)
 
-def ScenePackageAddRuntimeInputs(builder, runtimeInputs):
-    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(runtimeInputs), 0)
-
-def ScenePackageStartRuntimeInputsVector(builder, numElems):
-    return builder.StartVector(4, numElems, 4)
-
 def ScenePackageAddResources(builder, resources):
-    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(resources), 0)
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(resources), 0)
 
 def ScenePackageStartResourcesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def ScenePackageAddBlobs(builder, blobs):
-    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(blobs), 0)
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(blobs), 0)
 
 def ScenePackageStartBlobsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def ScenePackageAddEntities(builder, entities):
-    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(entities), 0)
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(entities), 0)
 
 def ScenePackageStartEntitiesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def ScenePackageAddBaked(builder, baked):
-    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(baked), 0)
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(baked), 0)
 
 def ScenePackageAddBuildInfo(builder, buildInfo):
-    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(buildInfo), 0)
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(buildInfo), 0)
 
 def ScenePackageEnd(builder):
     return builder.EndObject()
@@ -9011,7 +8896,7 @@ def MeshGeometryEnd(builder):
 
 
 # An ExprIR surface evaluated on the GPU (FD11): an ExprGraph resource, its output
-# nodes (x, y, z), the values of its Time and RuntimeInput leaves, and the grid.
+# nodes (x, y, z), the values of its Time and Read leaves, and the grid.
 # u_samples and v_samples are each at least 2: K8's pre-pass evaluates the grid
 # including both ends of the domain and draws (u-1) x (v-1) cells, so a single
 # sample along an axis has no cell and divides by zero in the spacing.
@@ -9077,7 +8962,7 @@ class KernelGeometry(object):
         return o == 0
 
     # The leaf values per shutter step, step-major: step s's value of leaf i (the
-    # graph's Time, RuntimeInput and Read nodes in node order) at s * leaf_count + i. The
+    # graph's Time and Read nodes in node order) at s * leaf_count + i. The
     # steps collapse as every per-step vector does (header): leaf_count values when
     # every step's values are bit-identical, leaf_count * n otherwise, so an animated
     # surface moves within the shutter as Tier1Draw.model does. How K8's pre-pass
@@ -9133,7 +9018,7 @@ class KernelGeometry(object):
             return obj
         return None
 
-    # The number of leaves: Time and RuntimeInput nodes of `kernel`. A function of
+    # The number of leaves: Time and Read nodes of `kernel`. A function of
     # the kernel, stored so the steps in `params` read without the resource.
     # KernelGeometry
     def LeafCount(self):

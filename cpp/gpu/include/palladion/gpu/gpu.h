@@ -89,6 +89,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace palladion::gpu {
@@ -450,14 +451,14 @@ private:
 };
 
 // A request's lineage at the gate (Release, "Room"): what a refusal of an admission or a creation hands back
-// (Refusal::lineage) and its retry presents (Reservation::retryOf; the trailing `retryOf` of Device::allocate,
+// (Refusal::lineage) and its retry presents (Reservation::retryOf; `retryOf` of Device::allocate,
 // allocateTexture, stage, product and Product::resize), so that the layer can tell a retry of the same request from an
 // independent equal one, and keeps no record of either. It carries the marks the gate's decision read at the request's
 // last gated entry (the device's non-speculative return generation, and its root's credits: a credit anywhere on the
 // chain it is charged along), the device and the root, and the request's shape. A different operation or count is
 // always an arrival. The operation and its fixed fields compare exactly: an admission's four part sizes, surface
-// count and loan policy; a range's bytes or texture description; a staged copy's range bytes; a resize's product,
-// component and new bytes. Sizes are as asked, not as charged. For product components and surface planes the count
+// count and loan policy; a range's usage and bytes or texture description; a staged copy's range bytes; a resize's
+// product, component and new bytes. Sizes are as asked, not as charged. For product components and planes the count
 // compares exactly and the list contents (kinds and requested bytes or texture descriptions, in order) compare by
 // two separately computed 64-bit hashes: the lineage stays a fixed-size, trivially copyable value whatever the list length.
 // A double collision could wrongly answer Wait or even Never when nothing can come back. Its estimated chance
@@ -527,8 +528,9 @@ public:
         // receive it (Release, "Stalls").
         AHolderEnds,
         // A placement: this frame's own loans are the obstacle; a redo admitted without loans (Reservation::noLoan)
-        // does not meet it. Answered at the pool's bound and its chain's credit, and where the standing refusal would
-        // answer Never; while a loan holds no block, the layer gives it back under the same lock instead.
+        // does not meet it, since no chunk is lent to such a frame at its admission or for any placement after it.
+        // Answered at the pool's bound and its chain's credit, and where the standing refusal would answer Never;
+        // while a loan holds no block, the layer gives it back under the same lock instead.
         LoansEnd,
     };
     Refusal() = default;
@@ -600,6 +602,18 @@ enum class RangeState : uint8_t {
     Retired,    // its owner retired it; its memory goes when its last pin is released
 };
 
+// What a resident byte range may be read as, chosen at allocation (Device::allocate).
+//  - Bytes: memory reached by address. The default, and exactly what every range was before Index existed.
+//  - Index: as Bytes, and also an indexed draw's index source (PassEncoder::drawIndexed, IndexSource::Kind::Pinned).
+//    Such a range is a buffer of its own, of its own kind, so the backend's index usage never lands on memory another
+//    range shares: on Vulkan a VkBuffer with INDEX_BUFFER usage and its own device memory, on Metal its own MTLBuffer
+//    (no usage exists there); a retired one is kept for reuse only by another Index range of its size. Every resident
+//    range is already a buffer and an allocation of its own (at least 256 bytes, rounded as the driver asks), so Index
+//    costs no resident memory granularity beyond Bytes. Its staged copy's dependency also reaches the index fetch
+//    (kStageIndex): an indexed draw's read of it is ordered after its upload, on every route the upload takes. A Bytes
+//    range's upload dependency, buffer and memory are exactly as before. An Index range read by address alone is legal.
+enum class ResidentUsage : uint8_t { Bytes = 0, Index = 1 };
+
 // Resident memory: a byte range, or a table entry (a texture or a sampler). A refused range stays absent, never present
 // with old bytes, so the next frame that needs it asks again. An owner that marks a range uploaded before it is
 // published is the defect this state machine removes.
@@ -607,6 +621,8 @@ class ResidentRange {
 public:
     virtual ~ResidentRange() = default;
     virtual RangeState state() const = 0;
+    // What it was allocated as (Bytes for a texture or a table entry).
+    virtual ResidentUsage usage() const = 0;
     virtual const std::string& label() const = 0;
     virtual uint64_t bytes() const = 0;
     virtual std::string refusal() const = 0;  // Refused: why, for people (a Never's says why it is final)
@@ -788,8 +804,9 @@ struct SurfaceAnswer {
 // under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit:
 // each part takes an exact idle chunk of its shape when there is one, else fresh memory, else (Reservation::noLoan
-// clear) the smallest larger idle chunk of its kind, lent. Commit when some combination fits, held + fresh <= L (the
-// fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
+// clear: for an admission, its own; for a placement's chunk, its frame's admission's) the smallest larger idle chunk
+// of its kind, lent. Commit when some combination fits: it makes nothing new (fresh == 0: exact matches and loans
+// only, which a pool over a lowered limit still serves) or held + fresh <= L (the fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
 // idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the
 // shortfall to their free, the least recently used first, and returns holding nothing. Else Wait.
 // A commit is atomic: under the hold that decided it, the call takes its exact chunks and loans, counts all its fresh
@@ -866,7 +883,7 @@ struct SurfaceAnswer {
 // fresh part's kind and size); a different request is an arrival, and a call whose makes the device served (published,
 // or made for a retry that left them unclaimed) ends the record as it leaves, so the frame's next request is one too.
 // An admission or a creation has no object until it succeeds, so its caller carries it: a device refusal after a gated
-// entry hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing
+// entry hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf;
 // `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). A refusal before the call
 // attempts anything (held back at the gate, a room wait) hands back the lineage it presented; an attempt a lowered
 // limit undid hands back none, so its retry is an arrival. One whose device, root or shape does not match the call, or
@@ -956,7 +973,14 @@ struct Reservation {
     // An admission that takes an exact idle chunk or fresh memory for each part, never a larger idle chunk lent (its
     // batch's shortfall keeps the same rule: Release, "Room"). For a replay after an unwind a sibling's refusal caused:
     // a unit replayed first that borrowed the chunk its sibling's room needs would borrow it again. The pool keeps no
-    // state for it.
+    // state for it; the frame does. The rule holds for the frame's whole life: a chunk a later placement needs
+    // (record, Frame::stream) is exact or fresh too, so the frame never holds a chunk larger than its charge for it.
+    // It therefore never meets Refusal::Action::LoansEnd, and Recording::holdReadback is never refused for a chunk's
+    // uncharged rest (ReadsInHook). The cost: where a larger idle chunk would have been lent at the pool's bound, the
+    // placement's decision is the batch that retires idle chunks (the reclaim step frees them, with no holder to wait
+    // for) and a fresh make, or a wait on frees already started. With a limit lowered below the pool, where a loan
+    // would have made nothing new, it waits as any request with no chunk to borrow does, until the pool is back
+    // within its limit.
     bool noLoan = false;
     // A retry of a refused admission presents its refusal's lineage (Admission::refused.lineage()); empty: an arrival.
     Lineage retryOf = {};
@@ -1318,6 +1342,8 @@ struct BumpCounterWords {
 };
 static_assert(sizeof(BumpCounterWords) == 16);
 
+struct IndexSource;  // an indexed draw's indices (below, after Pin)
+
 // One open pass. Opening a pass records the dependency derived for it.
 class PassEncoder {
 public:
@@ -1340,6 +1366,22 @@ public:
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // `indices` uint32 indices of `source` (IndexSource), drawn as a triangle list, `instances` times: each vertex's id
+    // is its index (base vertex 0, first index 0, first instance 0, no primitive restart), so a shader that reads
+    // SV_VertexID sees the index value on every backend; the pushed block is given as `draw` gives it. Nothing else
+    // about the pipeline differs from `draw`. Refused (a counted error, and the recording Refused, naming the pass):
+    // a pass that is not a Render pass; a source of Kind::Slot (not built); a Render pass not flagged kPassIndexPinned;
+    // a Pin this recording did not take, or of a range not allocated ResidentUsage::Index; an offset that is not a
+    // multiple of 4 (the alignment of a uint32 index on both APIs); an offset past the range's bytes, or more indices
+    // than lie between it and the range's end. Zero indices or zero instances record nothing. Index values are the
+    // caller's (the layer cannot see them): each must name a vertex its shader can read, and a value above the device's
+    // DeviceFacts::limits.maxDrawIndexValue is the caller's breach, with no defined result; so a mesh drawn this way
+    // holds at most that value + 1 vertices, a bound its caller keeps.
+    virtual void drawIndexed(Pipeline*, const void* push, uint32_t pushBytes, const IndexSource& source,
+                             uint32_t indices, uint32_t instances) = 0;
+    void drawIndexed(Pipeline* pipe, const void* push, uint32_t pushBytes, const IndexSource& source, uint32_t indices) {
+        drawIndexed(pipe, push, pushBytes, source, indices, 1);
+    }
     // Declares a pool the pass's work bumps (the bump helper, above); a refusal refuses the recording, naming the pass
     // and the pool. Refused at once: a use that is not a ReadWrite of a Bytes slot holding the header, a zero largest
     // request, a pool declared again with another capacity or form (kernels sharing a pool may differ in BumpDemand);
@@ -1418,7 +1460,34 @@ struct Pin {
     uint64_t handle = 0;  // a table entry's DescriptorHandle value
     TableIndex index = kNoTableIndex;
     Location location;
+    // On a pin of a ResidentUsage::Index range, a value unique in the process to the recording that took it, which an
+    // indexed draw checks: a kept buffer can come back to another range, and another device can give a buffer the same
+    // handle, so the buffer alone does not say whose pin it is. 0 on every other pin.
+    uint64_t owner = 0;
     bool ok() const { return address != 0 || index != kNoTableIndex; }
+};
+
+// Where an indexed draw's indices come from (PassEncoder::drawIndexed): uint32 indices, read from `offset` bytes into
+// the source. One form with two kinds of source, each a declared use of the pass:
+//  - Pinned (built): `pin`, a pin this recording took (Recording::pin) of a range allocated ResidentUsage::Index, in a
+//    pass flagged kPassIndexPinned. The layer finds the range by the pin's location (its buffer) among the recording's
+//    pins, checks the pin is this recording's (Pin::owner), and takes the address and extent from the range
+//    itself, never from the Pin's other fields. The read is ordered
+//    after the range's upload, and the pin keeps the range until the recording's last submitted segment completes.
+//  - Slot (not built; refused by name): `use`, the pass's use of a byte slot at kStageIndex, which a kernel of the same
+//    frame wrote. It would be ordered after that writer as any read of a slot is (gpu.h, "Synchronisation").
+struct IndexSource {
+    enum class Kind : uint8_t { Pinned, Slot };
+    Kind kind = Kind::Pinned;
+    Pin pin;              // Pinned
+    uint32_t use = 0;     // Slot
+    uint64_t offset = 0;  // bytes into the range (or slot); a multiple of 4
+    static IndexSource pinned(const Pin& p, uint64_t offset = 0) {
+        IndexSource s;
+        s.pin = p;
+        s.offset = offset;
+        return s;
+    }
 };
 
 // The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,
@@ -1590,6 +1659,26 @@ public:
     virtual ~ReadbackHold() = default;
     virtual std::span<const std::byte> bytes() const = 0;
     virtual uint32_t slot() const = 0;
+    // What the layer keeps charged for the hold, for an owner that accounts its holds: the charge is the chunk's, not
+    // the hold's, so holds on slots of one chunk share it and an owner counts it once per chunk() among the holds it
+    // has (two outputs of a frame in one readback chunk are one charge). Both are fixed for the hold's life and read
+    // with no lock, from any thread.
+    //  - chunkCharge(): the whole chunk's bytes, which is what the chunk is charged while any hold on it lives. A
+    //    chunk lent beyond its frame's charge was charged the rest before this hold was granted (holdReadback), so the
+    //    figure never moves after the grant.
+    //  - It is charged in the budget its frame was admitted under and in every ancestor of that budget up to the
+    //    root (Budget::used() of each counts it).
+    //  - While the frame is not finished the charge is the frame's: it is part of Frame::reserved() and of nothing
+    //    else, and dropping the last hold credits nothing (the chunk is the frame's again). The frame's finish credits
+    //    its reservation less the charge of each chunk still held, so from then each of those budgets still counts
+    //    exactly the sum of chunkCharge() over the distinct chunk() of the holds that live; the last drop on a chunk
+    //    credits that chunk's whole charge, on the dropping thread, before the destructor returns.
+    //  - chunk(): an opaque id, never 0, equal for two holds exactly when they share a chunk's charge. It is unique in
+    //    the process and never reused: a chunk gets it as it is first held in a frame and keeps it while that frame
+    //    has it (a chunk whose holds were all dropped and which the same frame holds again keeps its id; the same
+    //    memory held later by another frame is another id).
+    virtual uint64_t chunkCharge() const = 0;
+    virtual uint64_t chunk() const = 0;
 };
 
 struct SegmentRef {
@@ -1784,7 +1873,12 @@ public:
     // Resident memory: a byte range (mapped where the device maps it) or a table entry. Always a range; Refused when
     // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
     // `retryOf`, on every creation: a retry presents its refusal's lineage (Refusal::lineage); empty, an arrival.
-    virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label, Lineage retryOf = {}) = 0;
+    // `usage` Index: a range an indexed draw may read its indices from (ResidentUsage); Bytes otherwise.
+    std::shared_ptr<ResidentRange> allocate(Budget& budget, uint64_t bytes, std::string label, Lineage retryOf = {}) {
+        return allocate(budget, bytes, std::move(label), retryOf, ResidentUsage::Bytes);
+    }
+    virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label, Lineage retryOf,
+                                                    ResidentUsage usage) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                            Lineage retryOf = {}) = 0;
     // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).

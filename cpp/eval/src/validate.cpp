@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -230,21 +231,6 @@ void locate(ir::Diagnostic& d, const schema::ScenePackage& pkg, const Context& c
     if (p->file()) d.file = p->file()->str();
     d.line = p->line();
   }
-}
-
-/// The first runtime-input slot an expression reads.
-std::optional<std::uint32_t> runtime_input_of(const Graph& g, std::uint32_t root) {
-  std::vector<std::uint32_t> stack{root};
-  std::vector<char> seen(g.nodes.size(), 0);
-  while (!stack.empty()) {
-    const std::uint32_t x = stack.back();
-    stack.pop_back();
-    if (seen[x]) continue;
-    seen[x] = 1;
-    if (g.nodes[x].op == ExprOp::RuntimeInput) return g.nodes[x].index;
-    for (std::uint32_t o : g.nodes[x].operands()) stack.push_back(o);
-  }
-  return std::nullopt;
 }
 
 // ------------------------------------------------------------------ C3's members
@@ -1425,8 +1411,8 @@ class Constants {
     }
     std::vector<std::uint32_t> outs;
     for (std::uint32_t o : outputs) outs.push_back(remap_[o]);
-    std::string error;  // a runtime input (no slot here) or an unbound table does not compile
-    auto program = Program::compile(sub, outs, 0, 0, error);
+    std::string error;  // an unbound table does not compile
+    auto program = Program::compile(sub, outs, 0, error);
     if (!program) return std::nullopt;
     std::vector<double> out(outputs.size());
     Point at;
@@ -1542,224 +1528,14 @@ class Constants {
 
 }  // namespace
 
-namespace {
-
-// ------------------------------------------------------------------ avoidance's binding times (C3 V8)
-
-/// RUNTIME_INPUT_IN_BAKED_SINK for each node that states avoid whose choice reads a value a runtime input
-/// reaches, directly or through what it reads (facts through reads): the build chooses its place, so what the
-/// choice reads is baked at build like a sink's value (package.fbs Avoid). What the layout stage's proof reads
-/// (range.h box, visible, footprint):
-/// - of the node: the transform and Visible of it and of its ancestors (where it is, whether it shows), and the
-///   points of its subtree, trimmed as a box read takes them, with their transforms (its extent);
-/// - of each obstacle: the Visible of it and of every node above it (whether it may show, asked first), and for
-///   each part of it that may draw: the part's untrimmed geometry, its fill opacity,
-///   stroke opacity and stroke width, and the transform, Visible and opacity of the part and of every node above
-///   it (whether and where it shows). A part that draws nothing (a group, a tracker) obstructs with nothing of
-///   its own, and a trim or a dash leaves a path inside the hull of its untrimmed segments.
-/// Under the view group (Composition.view_group), the proof composes below the group: for a node strictly under
-/// it, "above" stops below the group for transforms, so the camera's transform and its holders' are not read; the
-/// group's and its holders' Visible and Opacity still are. A curve is sampled there at a tolerance taken below the
-/// group, so its own expressions are what it reads.
-/// A re-choice pose's rate is a baked_sink of the schema, refused by the walk. One diagnostic per node, at the
-/// node, naming Node.avoid and the chain to the value, through the reads that carry it.
-bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std::span<const NodeFacts> facts,
-                        ir::Diagnostics& d) {
-  using P = schema::PropertyId;
-  const schema::Composition& comp = *pkg.composition();
-  const auto* nodes = comp.nodes();
-  if (!nodes || !pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0) return true;
-  std::vector<std::uint32_t> avoiders;
-  for (std::uint32_t i = 0; i < nodes->size(); ++i)
-    if (nodes->Get(i)->avoid()) avoiders.push_back(i);
-  if (avoiders.empty()) return true;
-  const std::uint32_t count = nodes->size();
-  const auto* reads = comp.reads();
-  std::vector<std::vector<std::uint32_t>> children(count);
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (const std::int32_t p = nodes->Get(i)->parent(); p >= 0 && std::uint32_t(p) < i)
-      children[std::size_t(p)].push_back(i);
-  const ValueRoots roots(comp);
-  constexpr P kTransform[] = {P::Translation, P::Rotation, P::Angle, P::Scale};
-  constexpr P kTrimmed[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::MorphProgress, P::Geometry};
-  constexpr P kUntrimmed[] = {P::MorphProgress, P::Geometry};
-  const auto subtree = [&](std::uint32_t root) {
-    std::vector<std::uint32_t> out, stack{root};
-    while (!stack.empty()) {
-      const std::uint32_t x = stack.back();
-      stack.pop_back();
-      out.push_back(x);
-      for (auto c = children[x].rbegin(); c != children[x].rend(); ++c) stack.push_back(*c);
-    }
-    return out;
+std::function<std::optional<std::vector<double>>(std::span<const std::uint32_t>)> constant_evaluator(
+    const schema::ScenePackage& package, const Graph& graph) {
+  return [constants = std::make_shared<Constants>(package, graph)](std::span<const std::uint32_t> outputs) {
+    return constants->value(outputs);
   };
-  // A node and its ancestors, the root last.
-  const auto chain_of = [&](std::uint32_t x) {
-    std::vector<std::uint32_t> out{x};
-    for (std::int64_t p = nodes->Get(x)->parent(); p >= 0 && p < std::int64_t(out.back());
-         p = nodes->Get(std::uint32_t(p))->parent())
-      out.push_back(std::uint32_t(p));
-    return out;
-  };
-  const auto transform_of = [&](std::uint32_t x) {
-    std::vector<P> out(std::begin(kTransform), std::end(kTransform));
-    if (nodes->Get(x)->kind_type() == schema::NodeKind::Glyph) out.push_back(P::Choice);
-    return out;
-  };
-  // The view group's frame: for a node strictly under the group, the layout stage composes the choice
-  // below the group (SinkReach's frame_of, range.cpp world(node, group)), so the group and each node
-  // that holds it enter the choice by their inherited Visible and Opacity alone, never by what places
-  // them; nothing else of them is read. Any other node's chain is walked to the root, as without a group.
-  std::vector<char> beneath(count, 0), framing(count, 0);  // strictly under the group; the group or holding it
-  if (const std::uint32_t g = comp.view_group(); g < count) {
-    for (std::int64_t a = g; a >= 0 && a < std::int64_t(count); a = nodes->Get(std::uint32_t(a))->parent())
-      framing[std::size_t(a)] = 1;
-    for (std::uint32_t i = 0; i < count; ++i)  // parents precede their children (facts_through_reads)
-      if (const std::int64_t p = nodes->Get(i)->parent(); p >= 0 && p < std::int64_t(i))
-        beneath[i] = std::uint32_t(p) == g || beneath[std::size_t(p)];
-  }
-  // What of ancestor `y` places a node of the chain from `start`: its transform, unless `start` is under the
-  // group and `y` is the group or holds it.
-  const auto placing = [&](std::uint32_t start, std::uint32_t y) {
-    return beneath[start] && framing[y] ? std::vector<P>{} : transform_of(y);
-  };
-
-  // What a runtime input reaches in `rs` (expressions), named through the reads that carry it: "runtime input
-  // 'k'", or "the <property> of <node>, which depends on ..." for one read followed to the value that holds it.
-  std::set<std::pair<std::uint32_t, std::uint32_t>> following;  // (node, property) on the current trace
-  std::function<std::optional<std::string>(std::span<const std::uint32_t>, int)> input_in;
-  // What a runtime input reaches of `x`'s `p` (its base value and clips), or of its geometry (p unset).
-  const auto through = [&](std::uint32_t x, std::optional<P> p, int depth) -> std::optional<std::string> {
-    const std::pair<std::uint32_t, std::uint32_t> key{x, p ? std::uint32_t(*p) : 0xFFFFu};
-    if (!following.insert(key).second) return std::nullopt;
-    auto in = input_in(p ? roots.property(x, *p) : roots.geometry(x), depth + 1);
-    following.erase(key);
-    if (!in) return std::nullopt;
-    return "the " + std::string(p ? property_info(*p)->name : "geometry") + " of " + node_named(comp, x) +
-           ", which depends on " + *in;
-  };
-  input_in = [&](std::span<const std::uint32_t> rs, int depth) -> std::optional<std::string> {
-    for (std::uint32_t o : rs) {
-      if (o >= facts.size() || !facts[o].has_runtime_input) continue;
-      if (const auto slot = runtime_input_of(graph, o); slot && *slot < pkg.runtime_inputs()->size()) {
-        const auto* name = pkg.runtime_inputs()->Get(*slot)->name();
-        return name ? "runtime input '" + name->str() + "'" : std::string("a runtime input");
-      }
-      // Through a read: follow one whose value carries the input to what it reads there.
-      if (depth < 32 && reads) {
-        std::vector<std::uint32_t> stack{o};
-        std::vector<char> seen(graph.nodes.size(), 0);
-        while (!stack.empty()) {
-          const std::uint32_t e = stack.back();
-          stack.pop_back();
-          if (e >= graph.nodes.size() || seen[e] || !facts[e].has_runtime_input) continue;
-          seen[e] = 1;
-          const ExprNode& n = graph.nodes[e];
-          for (std::uint32_t op : n.operands()) stack.push_back(op);
-          if (n.op != ExprOp::Read || n.index >= reads->size()) continue;
-          // What the read is computed from, as the binding times above carried it (its frame's
-          // boundary, a box's curve and warp terms, a morph's progress).
-          for (const ReadSource& src : read_sources(comp, n.index))
-            if (auto in = through(src.node, src.property, depth)) return in;
-        }
-      }
-      return std::string("a runtime input, through what it reads of another node");
-    }
-    return std::nullopt;
-  };
-
-  // The first value of node `x` among `props` (and its geometry's expressions, by `geometry`) that a runtime
-  // input reaches, as its name and the input.
-  struct Hit {
-    std::string what, input;
-  };
-  const auto first = [&](std::uint32_t x, bool geometry, std::span<const P> props) -> std::optional<Hit> {
-    for (P p : props)
-      if (auto in = input_in(roots.property(x, p), 0)) return Hit{std::string(property_info(p)->name), *in};
-    if (geometry)
-      if (auto in = input_in(roots.geometry(x), 0)) return Hit{"geometry", *in};
-    return std::nullopt;
-  };
-  const auto with = [](std::vector<P> a, std::span<const P> b) {
-    a.insert(a.end(), b.begin(), b.end());
-    return a;
-  };
-  // Whether a node may draw something of its own: every kind but those that draw nothing.
-  const auto draws = [&](std::uint32_t x) {
-    switch (nodes->Get(x)->kind_type()) {
-      case schema::NodeKind::Group:
-      case schema::NodeKind::Tracker:
-      case schema::NodeKind::FlexContainer:
-      case schema::NodeKind::GridContainer:
-      case schema::NodeKind::Camera:
-      case schema::NodeKind::Light:
-        return false;
-      default:
-        return true;
-    }
-  };
-
-  bool ok = true;
-  for (std::uint32_t a : avoiders) {
-    const schema::Avoid& av = *nodes->Get(a)->avoid();
-    std::optional<Hit> hit;
-    std::string where;  // the chain from the node to the value's node, "@" standing for the value
-    const auto look = [&](std::uint32_t x, bool geometry, const std::vector<P>& props, const std::string& chain) {
-      if (hit) return;
-      if ((hit = first(x, geometry, props))) where = chain;
-    };
-    // The node: where it is and whether it shows, with its ancestors; its trimmed extent, with what is under it.
-    const P visible[] = {P::Visible};
-    look(a, true, with(with(transform_of(a), visible), kTrimmed), "its own @,");
-    const auto above = chain_of(a);
-    for (std::size_t k = 1; k < above.size(); ++k)
-      look(above[k], false, with(placing(a, above[k]), visible),
-           "the @ of " + node_named(comp, above[k]) + ", an ancestor of the node,");
-    for (std::uint32_t x : subtree(a))
-      if (x != a) look(x, true, with(transform_of(x), kTrimmed), "the @ of " + node_named(comp, x) + ", under the node,");
-    // Each obstacle: each part that may draw, its untrimmed points and its paint, and the chain above it.
-    std::set<std::pair<std::uint32_t, bool>> chained;  // nodes looked at already, and whether with a transform
-    const P paint[] = {P::Visible, P::Opacity};
-    const P style[] = {P::FillOpacity, P::StrokeOpacity, P::StrokeWidth};
-    for (std::uint32_t k = 0; av.obstacles() && k < av.obstacles()->size() && !hit; ++k) {
-      const std::uint32_t o = av.obstacles()->Get(k);
-      if (o >= count) continue;  // check_layout's
-      const std::string obstacle = "its obstacle " + node_named(comp, o);
-      const auto name = [&](std::uint32_t y) {
-        if (y == o) return "the @ of " + obstacle + ",";
-        const auto up = chain_of(y);
-        const bool under = std::find(up.begin(), up.end(), o) != up.end();
-        return "the @ of " + node_named(comp, y) + (under ? ", under " : ", an ancestor of ") + obstacle + ",";
-      };
-      // The pass asks whether the obstacle may show before it asks for its footprint: the Visible of it and of
-      // every node above it, whether or not it draws.
-      const auto up = chain_of(o);
-      for (auto y = up.rbegin(); y != up.rend(); ++y) look(*y, false, {P::Visible}, name(*y));
-      for (std::uint32_t x : subtree(o)) {
-        if (!draws(x)) continue;
-        const auto up = chain_of(x);
-        for (auto y = up.rbegin(); y != up.rend(); ++y) {  // from the root down
-          std::vector<P> props = placing(x, *y);
-          if (chained.insert({*y, !props.empty()}).second) look(*y, false, with(std::move(props), paint), name(*y));
-        }
-        look(x, true, with(std::vector<P>(std::begin(style), std::end(style)), kUntrimmed), name(x));
-      }
-    }
-    if (!hit) continue;
-    std::string chain = where;
-    if (const auto at = chain.find('@'); at != std::string::npos) chain.replace(at, 1, hit->what);
-    ir::Diagnostic& x = d.add(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"),
-                              node_named(comp, a) + ": Node.avoid chooses the node's place at build, but it reads " +
-                                  chain + " which depends on " + hit->input +
-                                  ". Make what the choice reads independent of the runtime input, or drive a "
-                                  "property the choice does not read.");
-    Context ctx;
-    ctx.node = a;
-    locate(x, pkg, ctx);
-    ok = false;
-  }
-  return ok;
 }
+
+namespace {
 
 /// Refuses glyph `i`'s constant choice `v`, which names neither an item nor explicit empty (check_choices
 /// at validation; check_deferred_choices after the layout and the typesetting).
@@ -1812,14 +1588,13 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
     const schema::ExprRef* ref = base ? base->value_as_ExprRef() : nullptr;
     std::span<const std::uint32_t> outputs;
     if (ref && ref->outputs()) outputs = {ref->outputs()->data(), ref->outputs()->size()};
-    bool timed = tracked.count(i) > 0, inputs = false, valid = true;
+    bool timed = tracked.count(i) > 0, valid = true;
     for (std::uint32_t o : outputs) {
       if (o >= facts.size()) {
         valid = false;  // the walk names it
         continue;
       }
       timed = timed || facts[o].has_time;
-      inputs = inputs || facts[o].has_runtime_input;
     }
     Context ctx;
     ctx.node = i;
@@ -1831,7 +1606,7 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
     if (timed && warped.count(i))
       invalid("its choice varies with time and its Geometry track holds a WarpClip, whose geometry holds after the "
               "clip and is one item's; a choice that changes under a warp is not supported");
-    if (base == nullptr || timed || inputs || !valid) continue;
+    if (base == nullptr || timed || !valid) continue;
     // A constant: its one value, through what it reads where that is constant too.
     std::optional<double> v;
     if (const schema::Constant* c = base->value_as_Constant(); c && c->values() && c->values()->size() == 1) {
@@ -1936,9 +1711,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (!check_layout(pkg, diagnostics)) return false;
   if (!check_view_group(pkg, diagnostics)) return false;
   const Graph graph = from_schema(comp->expr());
-  const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;
-  const std::vector<NodeFacts> own = validate(graph, inputs, error);
+  const std::vector<NodeFacts> own = validate(graph, error);
   if (own.empty() && !graph.nodes.empty()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
@@ -1950,7 +1724,6 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const std::vector<NodeFacts>& facts = *through;
   if (through_out) *through_out = facts;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
-  ok = check_avoid_inputs(pkg, graph, facts, diagnostics) && ok;
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
   std::vector<char> holds_capture;
@@ -1992,32 +1765,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       if (f.params > ctx.params)
         return invalid("expression node " + std::to_string(o) + " reads Param " + std::to_string(f.params - 1) +
                        ", but this field defines " + std::to_string(ctx.params) + " parameter(s)");
-      if (!ctx.sink.empty() && f.has_runtime_input) {
-        const auto slot = runtime_input_of(graph, o);
-        std::string input = "a runtime input";
-        if (slot && pkg.runtime_inputs() && pkg.runtime_inputs()->Get(*slot)->name())
-          input = "runtime input '" + pkg.runtime_inputs()->Get(*slot)->name()->str() + "'";
-        else if (!slot && f.has_read)
-          input = "a runtime input, through what it reads of another node";
-        // A re-choice's rate (a pose of a node that states avoid; one with sets there is refused above).
-        std::string about;
-        if (const auto* nodes = comp->nodes(); ctx.sink == "LayoutPose.rate" && nodes && ctx.node >= 0 &&
-                                               ctx.node < std::int64_t(nodes->size()))
-          if (const schema::Node& n = *nodes->Get(std::uint32_t(ctx.node)); n.avoid() && !is_container(n))
-            about = node_named(*comp, std::uint32_t(ctx.node)) +
-                    ": Node.avoid chooses the node's place again at this re-choice pose at build, and ";
-        ir::Diagnostic& d = diagnostics.add(
-            ir::code("RUNTIME_INPUT_IN_BAKED_SINK"),
-            about + ctx.sink + " is baked at build, but its value (" + ctx.path.substr(1) + ") depends on " + input +
-                (f.has_time ? " and on time" : "") +
-                ". Make it independent of the runtime input, or drive a property evaluated at run time.");
-        locate(d, pkg, ctx);
-        ok = false;
-        return;
-      }
       // The bake that reads the scene: C3 V1, M4. A StepClip's step reads it by design
-      // (C3 AD13): the step stage evaluates its reads, so it is exempt by name (D4).
-      if (!ctx.sink.empty() && f.has_read && ctx.sink != "StepClip.step") {
+      // (C3 AD13): the step stage evaluates its reads, so it is no baked sink.
+      if (!ctx.sink.empty() && f.has_read) {
         ir::Diagnostic& d = diagnostics.add(
             ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
             ctx.sink + " is baked at build, and its value (" + ctx.path.substr(1) +
@@ -2032,21 +1782,6 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   return ok && refuse_spring_reads(pkg, diagnostics);
 }
 }  // namespace
-
-std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {
-  std::vector<BakedSink> out;
-  Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
-    if (ctx.sink.empty()) return;
-    const std::string prefix = ctx.path.substr(1);
-    if (!out.empty() && out.back().path == prefix) {
-      out.back().outputs.insert(out.back().outputs.end(), outputs.begin(), outputs.end());
-      return;
-    }
-    out.push_back({prefix, ctx.sink, {outputs.begin(), outputs.end()}});
-  }, baked_sink_attribute);
-  walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  return out;
-}
 
 std::vector<std::string> direct_expression_fields() {
   std::vector<std::string> out{"ExprRef.outputs"};

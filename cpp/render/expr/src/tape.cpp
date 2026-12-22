@@ -58,7 +58,6 @@ struct Compiler {
         case ExprOp::Const:
           break;  // rematerialized at each use
         case ExprOp::Time:
-        case ExprOp::RuntimeInput:
         case ExprOp::Read:
           vreg[s][x] = fresh();
           emit({TapeOp::Leaf, static_cast<std::uint32_t>(TapeOp::Leaf), vreg[s][x], L.leaf_slot[x]});
@@ -247,7 +246,8 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
         writes = false;
         break;
       default:
-        if ((op < 4 || op > 34) && op != static_cast<std::uint32_t>(ExprOp::Mod))
+        if ((op < static_cast<std::uint32_t>(ExprOp::Add) || op > static_cast<std::uint32_t>(ExprOp::Select)) &&
+            op != static_cast<std::uint32_t>(ExprOp::Mod))
           return "an unknown op " + std::to_string(op) + " at instruction " + std::to_string(pc);
         reads = eval::op_row(static_cast<eval::ExprOp>(op)).arity;
     }

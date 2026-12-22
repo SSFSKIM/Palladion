@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "memory_arms.h"
+#include "graph_open.h"
 #include "palladion/gpu/testkit.h"
 
 namespace palladion::graph::check {
@@ -24,7 +25,7 @@ namespace testkit = palladion::gpu::testkit;
 // returned, so no line's figures depend on the lines before it.
 void time_lines(const std::string& arm) {
   for (const memory::Line& l : memory::lines_of(arm)) {
-    PLD_GPU_OPEN(d, testkit::options());
+    PLD_GRAPH_OPEN(d, graphCheckOptions());
     ASSERT_TRUE(testkit::unvalidated(*d));
     if (!d->facts().timestamps) GTEST_SKIP() << "the device reports no timestamps";
     {
@@ -34,12 +35,20 @@ void time_lines(const std::string& arm) {
       std::vector<std::uint64_t> digests(l.forms.size(), 0);
       for (std::uint32_t round = 0; round < memory::kRounds; ++round)
         for (std::size_t i = 0; i < l.forms.size(); ++i) {
-          const memory::Ran r = memory::run(*d, k, l.forms[i]);
-          ASSERT_EQ(r.error, "");
-          EXPECT_GT(r.ns, 0) << l.forms[i].arm << " " << l.forms[i].form << ": no timestamps";
-          t[i].push_back(r.ns);
-          if (round == 0) digests[i] = r.digest;
-          EXPECT_EQ(r.digest, digests[i]) << l.forms[i].arm << " " << l.forms[i].form << ": a round wrote other bytes";
+          // One timed sample (take.h): judged inside the take (its error, its timestamps, its bytes against the first
+          // round's), so a failed one fails by name at once and enters no median; one whose frame waited for room is
+          // void and re-taken.
+          const std::string what = "graph-cost " + l.forms[i].arm + " " + l.forms[i].form;
+          const std::optional<std::uint64_t> first = round ? std::optional<std::uint64_t>(digests[i]) : std::nullopt;
+          const Taken<memory::Ran> r = take<memory::Ran>(what, [&](std::uint64_t& waits) {
+            memory::Ran x = memory::run(*d, k, l.forms[i]);
+            waits = x.waits;
+            return memory::judged(std::move(x), what, first);
+          });
+          if (r.voided) std::printf("%s: %u timed sample(s) voided (its frame waited for room), re-taken\n", what.c_str(), r.voided);
+          ASSERT_TRUE(r.value) << r.error;
+          t[i].push_back(r.value->ns);
+          if (round == 0) digests[i] = r.value->digest;
         }
       std::vector<double> ns;
       for (auto& v : t) {

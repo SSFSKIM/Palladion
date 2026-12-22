@@ -64,7 +64,6 @@ def build(scene: Scene, tmp: Path, name: str = "scene") -> tuple[Path, dict]:
 
 def awkward_scene() -> Scene:
     s = Scene(fps=(24000, 1001), background=(f64(AWKWARD[0]), 0.5, 1.0))
-    k = s.runtime_input("k", f64(AWKWARD[0]), min=f64(AWKWARD[5]), max=f64(AWKWARD[6]), label="a slider")
     root = Group(key="content")
     for i in range(3):
         verbs = [fb.PathVerb.MoveTo, fb.PathVerb.LineTo, fb.PathVerb.CubicTo, fb.PathVerb.Close]
@@ -74,7 +73,7 @@ def awkward_scene() -> Scene:
         p.stroke_width = f64(AWKWARD[3])
         root.add(p)
     wave = Group(type_name="Wave")
-    wave.opacity = E.sin(E.time() * f64(AWKWARD[1])) * k + f64(AWKWARD[4])
+    wave.opacity = E.sin(E.time() * f64(AWKWARD[1])) * f64(AWKWARD[6]) + E.time() * f64(AWKWARD[5]) + f64(AWKWARD[4])
     root.add(wave)
     s.add(root)
     b1 = s.beat(1.0, label="π intro")
@@ -127,12 +126,10 @@ def test_round_trip_is_bit_exact(tmp: Path) -> None:
         assert props[fb.PropertyId.FillColor] == [f"f64:{b:016x}" for b in AWKWARD[:3]]
         assert props[fb.PropertyId.StrokeWidth] == [f"f64:{AWKWARD[3]:016x}"]
     consts = {x["value"] for x in pkg_dump["composition"]["expr"]["nodes"] if x["op"] == fb.ExprOp.Const}
-    assert {f"f64:{AWKWARD[1]:016x}", f"f64:{AWKWARD[4]:016x}"} <= consts
+    assert {f"f64:{AWKWARD[i]:016x}" for i in (1, 4, 5, 6)} <= consts
     con = pkg_dump["composition"]["timing"]["constraints"][0]
     assert (con["lo"], con["hi"]) == (INT64_MIN, INT64_MAX)
     assert pkg_dump["composition"]["cues"][0]["time"] == INT64_MIN + 1
-    slot = pkg_dump["runtime_inputs"][0]
-    assert (slot["default_value"], slot["min"]) == (f"f64:{AWKWARD[0]:016x}", f"f64:{AWKWARD[5]:016x}")
     assert all(n["id"] != 0 for n in nodes)
 
     # Python reads the built package with the generated accessors, bit for bit.

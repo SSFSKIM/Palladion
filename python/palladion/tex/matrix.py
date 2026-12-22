@@ -250,9 +250,15 @@ class Matrix(KeyedGroup):
         add_as_drawn(self, l_bracket, r_bracket)
         return self
 
+    def _slot_selection(self, members) -> VGroup:
+        group = VGroup(*members)
+        group._slot_owner = self.elements
+        return group
+
     def get_columns(self) -> VGroup:
         """Each column as a collection of its entries, left to right."""
-        return VGroup(*(VGroup(*(row[i] for row in self.mob_matrix)) for i in range(len(self.mob_matrix[0]))))
+        return VGroup(*(self._slot_selection(row[i] for row in self.mob_matrix)
+                        for i in range(len(self.mob_matrix[0]))))
 
     def set_column_colors(self, *colors):
         for color, column in zip(colors, self.get_columns(), strict=False):
@@ -261,7 +267,7 @@ class Matrix(KeyedGroup):
 
     def get_rows(self) -> VGroup:
         """Each row as a collection of its entries, top to bottom."""
-        return VGroup(*(VGroup(*row) for row in self.mob_matrix))
+        return VGroup(*(self._slot_selection(row) for row in self.mob_matrix))
 
     def set_row_colors(self, *colors):
         for color, row in zip(colors, self.get_rows(), strict=False):

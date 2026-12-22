@@ -39,7 +39,8 @@ control points Manim's construction gives (the function at Manim's sample parame
 joined as corners and smoothed), computed in Python when first read and carried through
 the node's transform as edits move it (`mobject/frame.py`). A function that reads a
 tracker has no constant points: such a read raises, naming `axes.i2gp(x, graph)`, a
-point that follows the tracker.
+point that follows the tracker. For sampled curves, distance and dashes instead
+use the captured straight segments; the placement grid is not their path.
 """
 
 from __future__ import annotations
@@ -108,12 +109,12 @@ def _planar_rows(out, n: int, name: str):
 
 
 def _reads_varying(node) -> bool:
-    """Whether a traced curve reads a value that varies (a tracker, an input, time)."""
+    """Whether a traced curve reads a value that varies (a tracker, time)."""
     from palladion.ir.schema_fb import ExprOp as Op
 
     if not isinstance(node, CoreCurve):
         return False  # a sampled curve holds numbers
-    return any(isinstance(c, Expr) and any(leaf.op in (Op.Read, Op.RuntimeInput, Op.Time) for leaf in X.leaves(c))
+    return any(isinstance(c, Expr) and any(leaf.op in (Op.Read, Op.Time) for leaf in X.leaves(c))
                for c in node.components)
 
 
@@ -193,6 +194,40 @@ def _sample_share(pieces: list, t: float) -> float:
     raise ValueError(f"{t} lies in no piece of the plot")
 
 
+class _PathCapture:
+    """Trace or record data before axes map them, during the drawing's own
+    evaluation. In particular a signed polar radius cannot be recovered from
+    the scene point. Placement's later evaluations do not revise the data."""
+
+    def __init__(self, axes, function, polar):
+        self.axes, self.function, self.polar = axes, function, polar
+        self.rows = []
+
+    def __call__(self, t):
+        def data(x):
+            raw = self.function(x)
+            return (raw,) if self.polar else tuple(raw)
+
+        if self.rows is not None and isinstance(t, Expr) and t.has_param:
+            self.formula = tuple(map(X.lift, data(X.param())))
+            values = X.substitute(self.formula, {0: t})
+        else:
+            values = data(t)
+            if self.rows is not None:
+                if np.ndim(t):
+                    self.rows.extend(np.column_stack([np.broadcast_to(c, np.shape(t)) for c in values]))
+                else:
+                    self.rows.append(values)
+        if self.polar:
+            return self.axes.pr2pt(values[0], t)
+        return self.axes.coords_to_point(*values[:self.axes.dimension])
+
+    def finish(self, node):
+        data = self.formula if isinstance(node, CoreCurve) else np.asarray(self.rows, dtype=float)
+        self.rows = None
+        return data
+
+
 class ParametricFunction(Mobject):
     """A parametric curve `function(t) -> (x, y, z)` over `t_range` (Manim's)."""
 
@@ -233,6 +268,9 @@ class ParametricFunction(Mobject):
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
         node = self._curve_node(samples, key, None if use_vectorized else _held)
+        if isinstance(function, _PathCapture):
+            self._path_data = function.finish(node)
+            self._polar = function.polar
         self._reads_varying = self._ranged() or _reads_varying(node)
         # What placement reads, fixed now: a function that reads another handle (a plot's
         # axes, through c2p) gives the points it gives at construction, as in Manim. A
@@ -504,6 +542,10 @@ class ParametricFunction(Mobject):
         return self.function
 
     def get_point_from_function(self, t):
+        if hasattr(self, "_plotted_on") or isinstance(self, FunctionGraph):
+            from .graphing import _PlotReader
+
+            return _PlotReader(self).point(t)
         return self.function(t)
 
     # -- reads: Manim's control points -----------------------------------------------------
@@ -604,10 +646,63 @@ class ParametricFunction(Mobject):
         calc = VMobject()
         return [path for piece in self._piece_slices for path in calc.get_subpaths_from_points(points[piece])]
 
+    def _plot_data(self):
+        """A script-line dataset read: no placement needed, but no morph either."""
+        return self
+
+    def _plot_pose(self):
+        """The placed drawing at the script line (a points read in plain_reads).
+        A Transform can leave a known box but no equation or samples to read."""
+        return self
+
+    def _sample_runs(self):
+        """(start, end, row slice) per piece, in drawing order, excluding pen lifts."""
+        times = self._times
+        count = len(times) // 2
+        stride, remainder = divmod(len(self.node.values) + 1, count)
+        if remainder or stride < 3:
+            raise NotImplementedError("The sampled curve's rows no longer match its pieces: plot it again")
+        return [(a, b, slice(i * stride, (i+1) * stride - 1))
+                for i, (a, b) in enumerate(zip(times[::2], times[1::2], strict=True))]
+
+    def _sample_curves(self, rows):
+        pieces = [VMobject().set_points_as_corners(rows[span]).points for _, _, span in self._sample_runs()]
+        return np.concatenate(pieces), tuple(np.cumsum([len(piece) for piece in pieces[:-1]]))
+
+    def _drawn_path(self):
+        """The path for distance and dashes. Sampled ink consists of straight
+        segments, independent of the step and smoothing of the placement grid."""
+        if not isinstance(self.node, SampledCurve):
+            points = self.points
+            breaks = tuple(piece.start for piece in self._piece_slices[1:])
+        else:
+            from .graphing import _placed_points
+
+            if "_vs" in self.__dict__:
+                raise NotImplementedError("DashedVMobject: dash the sampled path before animating it, "
+                                          "not its live view")
+            points, breaks = self._sample_curves(_placed_points(self._plot_pose(), self.node.values))
+        return VMobject()._set_points(points, breaks=breaks)
+
     def point_from_proportion(self, alpha: float):
-        calc = VMobject()
-        calc._set_points(self.points)
-        return calc.point_from_proportion(alpha)
+        if isinstance(self.node, SampledCurve) and "_vs" in self.__dict__:
+            from palladion.mobject.proportion import point_at
+
+            from .graphing import _PlotReader
+
+            if (a := constant(alpha)) is not None and not 0 <= a <= 1:
+                raise ValueError(f"Alpha {alpha} not between 0 and 1.")
+            reader = _PlotReader(self)
+            curves, _ = self._sample_curves(np.column_stack((self.node.values, np.zeros(len(self.node.values)))))
+            # A stretch reweights the chords. Measure their world vectors,
+            # never the jumps from a pen lift to the next piece.
+            lengths = []
+            for delta in curves[3::4] - curves[::4]:
+                u, v, _ = reader.world(*delta[:2], direction=True)
+                lengths.append(X.sqrt(u*u + v*v))
+            x, y, _ = point_at(curves, alpha, lengths)
+            return reader.world(x, y)
+        return self._drawn_path().point_from_proportion(alpha)
 
 
 ParametricCurve = ParametricFunction
@@ -660,7 +755,7 @@ class FunctionGraph(ParametricFunction):
         return self.function
 
     def get_point_from_function(self, x):
-        return self.parametric_function(x)
+        return super().get_point_from_function(x)
 
 
 def _point(x, y):

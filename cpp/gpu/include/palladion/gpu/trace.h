@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -119,6 +120,19 @@ public:
     // delivered, with no delivery progress for the bound, aborts the process by name (gpu.h, "Nothing blocks without
     // bound"); and, where PALLADION_GPU_DELIVERY_LINES=1 asks, its periodic line every `every`. Once per device.
     void watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every = std::chrono::seconds(60));
+    // Every indexed draw a native list of this device was given (PassEncoder::drawIndexed), in the order recorded: the
+    // recording and pass, the index buffer (the trace's buffer is its allocation id), its address and extent as the core
+    // resolved them, the byte offset into it, the count and the instances.
+    struct IndexedDraw {
+        uint64_t recording = 0;
+        uint32_t pass = 0;
+        uint64_t buffer = 0, address = 0, bytes = 0, offset = 0;
+        uint32_t count = 0, instances = 0;
+    };
+    std::vector<IndexedDraw> indexedDraws() const;
+    // What the backend's allocation behind a live resident byte range was made as (ResidentUsage::Index: the kind the
+    // Vulkan backend gives index usage); none for a range with no live allocation (refused, or freed).
+    std::optional<ResidentUsage> usageOf(const ResidentRange&) const;
     // Testing: every texture's footprint as this device places it is `bytes` (0: its bytes), as a driver's may be.
     void scriptFootprint(uint64_t bytes);
     // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes

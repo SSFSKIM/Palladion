@@ -17,10 +17,8 @@ from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject import RecordedBoxes, Vector, point, using_measure_provider
 from palladion.plot import Axes, LogBase, NumberLine
 from palladion.theme.constants import RIGHT, UP
-from palladion.timeline import Scene
 
-S = Scene()
-R = S.core.runtime_input("slider", 0.0, min=-5, max=5)
+R = X.time()
 BOXES = RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))
 
 _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b,
@@ -29,12 +27,12 @@ _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a
 
 
 def ev(e, value: float):
-    """`e` with every leaf that varies (an input, a read, time) at `value`."""
+    """`e` with every leaf that varies (a read, time) at `value`."""
     if not isinstance(e, X.Expr):
         return float(e)
     if e.op == Op.Const:
         return e.value
-    if e.op in (Op.RuntimeInput, Op.Read, Op.Time):
+    if e.op in (Op.Read, Op.Time):
         return value
     return _OPS[e.op](*(ev(a, value) for a in e.args))
 
@@ -64,7 +62,7 @@ def test_a_varying_value_given_as_a_label_raises_its_diagnostic() -> None:
         assert e.value.code == "TIME_VARYING_READ"
         with pytest.raises(DiagnosticError) as e:
             a.x_axis.add_labels({1: R})
-        assert e.value.code == "RUNTIME_INPUT_READ"
+        assert e.value.code == "TIME_VARYING_READ"
         label = a.get_x_axis_label(X.const(2.5))  # a constant is its number
     assert label.node.source == "2.5"
 

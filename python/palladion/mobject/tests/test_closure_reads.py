@@ -92,22 +92,13 @@ def test_every_closure_read_answers_as_trunk(name) -> None:
 
 
 def _built(name):
-    """The case's paths in a scene that declares their runtime inputs."""
+    """The case's paths, and the wire of a scene of them."""
     shape = CASES[name]()
     paths = C._paths(shape) if not isinstance(shape, str) else []
-    from palladion.geometry.tests.test_expression_goldens import SCENE as V4
-
-    for scene in (C._SCENE, V4):
-        scene.clear()
-        scene.add(*paths)
-        scene.timeline = TL.Sequential(TL.Wait(0.1))
-        try:
-            return paths, scene.to_wire()
-        except ValueError as e:
-            if "runtime input" not in str(e):
-                raise
-            scene.clear()
-    raise AssertionError(f"{name}: no scene declares its runtime inputs")
+    scene = TL.Scene()
+    scene.add(*paths)
+    scene.timeline = TL.Sequential(TL.Wait(0.1))
+    return paths, scene.to_wire()
 
 
 @pytest.mark.parametrize("name", sorted(CASES))

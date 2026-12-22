@@ -20,8 +20,10 @@
 // reads an earlier one's results from `baked`, as a renderer reads them from the
 // package. build_package runs K1's stages in this order.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -78,6 +80,11 @@ class PackageBuild {
   /// that a stage wrote or changed after validation is checked as validation checks one
   /// (eval::check_redraw_slots).
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
+
+  /// Build-only metrics for layout, by typeset node and TypesetResult.items index.
+  /// The typesetter's tight ink boxes in frame units (x0, y0, x1, y1; all NaNs for
+  /// no ink). The closed package needs only the outlines and the solved layout.
+  std::map<std::uint32_t, std::vector<std::array<double, 4>>> glyph_ink;
 
   /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a
   /// box; C3 AD9): written by validate_stage, checked by bake_stage once the package is laid

@@ -38,4 +38,9 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted);
 
+// After register_view3d with the same count policy. Adds .parallel32 to each
+// list identity group. The first member stays serial; select via graph::Chooser.
+// Without this call the alternate pipeline is not warmed.
+void register_parallel_tail32(graph::Registry&, CountLinks counts = CountLinks::Granted);
+
 }  // namespace palladion::render::view3d

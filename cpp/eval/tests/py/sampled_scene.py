@@ -1,6 +1,6 @@
 """Writes the closed package of K1.d's from-the-package-alone test: a function the
 builder cannot trace, sampled in Python at build time into a SampledFunction
-resource; a traced curve; a slider; a tween. Run by ctest (fixture
+resource; a traced curve; a tween. Run by ctest (fixture
 `pld_eval_sampled_package`); the test itself (`pld_eval_sampled`) evaluates the
 package in a process with no Python. test_scene_python.py builds the same scene.
 
@@ -27,9 +27,8 @@ def bumpy(x: float) -> float:
     return math.floor(x) * 0.5 if x > 0 else -x * x
 
 
-def make_scene() -> Scene:
+def make_scene(amplitude: float = 0.5) -> Scene:
     scene = Scene(fps=30)
-    amplitude = scene.runtime_input("amplitude", 0.5, min=0.0, max=1.0)
     bumps = SampledCurve(bumpy, (-2.0, 2.0), 81, key="bumps")
     wave = ParametricCurve(lambda t: (t, amplitude * np.sin(t)), (0.0, 2 * math.pi), key="wave")
     scene.add(bumps, wave)

@@ -438,11 +438,29 @@ TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
   x.reset();
 }
 // Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
-// a list) fail the arm, naming how many; here the trace device refuses every stamp.
+// a list) fail the arm; here the trace device refuses every stamp. Each chain's (b) take fails inside itself by the
+// count rule, naming its run and how many (so no wait could void it into a clean retake); each chain's (a) runs fail by
+// the shared validator's name (run_times, take.h); nothing else fails.
 TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   td_->timestampChecks(false, true);
-  EXPECT_NONFATAL_FAILURE(timestamps_arm(ex_, {{200, 150}}), "brackets; lower the dispatch count");
+  ::testing::TestPartResultArray failures;
+  {
+    ::testing::ScopedFakeTestPartResultReporter reporter(
+        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+    timestamps_arm(ex_, {{200, 150}});
+  }
   td_->timestampChecks(false, false);
+  std::size_t counted = 0, named = 0;
+  for (int i = 0; i < failures.size(); ++i) {
+    const std::string m = failures.GetTestPartResult(i).message();
+    if (m.find("estimates.") != std::string::npos && m.find(": the device did not answer ") != std::string::npos &&
+        m.find(" brackets; lower the dispatch count") != std::string::npos)
+      ++counted;
+    else if (m.find("(empty bracket): a timestamp was not answered") != std::string::npos) ++named;
+    else ADD_FAILURE() << "another failure than the unanswered brackets': " << m;
+  }
+  EXPECT_EQ(counted, run_chains().size()) << "a (b) take that lost stamps was accepted";
+  EXPECT_EQ(named, run_chains().size());
 }
 // GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7
 // executions each with its empty bracket, its run of K chunks of one recorded dispatch each; both fits refuse the
@@ -564,27 +582,39 @@ TEST_P(Trace, CalibrateFilterQueuesBothBeforeWaitingAndReportsPreflight) {
   EXPECT_EQ(submitted(1)->segments.size(), 2u);
 }
 
-TEST_P(Trace, PreflightProbeReportsUnreadStampsAndStillRunsBothArms) {
+// A device that completes every submission cleanly but answers no timestamp: the preflight probe's first sample has a
+// hand-over bracket the shared validator refuses (take.h), so the probe fails once, by that name; no sample line holds
+// an "na" standing for it, nothing is fitted, and no submission pair runs to report an unanswered sum.
+TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
   if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
   CalibrateFilterConfig cfg;
   cfg.preflight_only = true;
   cfg.growing = {{64, 2}};
   cfg.growing_k = {1};
   cfg.split.clear();
-  // All submissions complete cleanly. Only the timestamps are unavailable.
   td_->timestampChecks(false, true);
-  ::testing::internal::CaptureStdout();
-  const auto r = calibrate_filter_arm(ex_, cfg);
-  const std::string log = ::testing::internal::GetCapturedStdout();
+  ::testing::TestPartResultArray failures;
+  std::string log;
+  const CalibrateFilterResult r = [&] {
+    ::testing::ScopedFakeTestPartResultReporter reporter(
+        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+    ::testing::internal::CaptureStdout();
+    CalibrateFilterResult out = calibrate_filter_arm(ex_, cfg);
+    log = ::testing::internal::GetCapturedStdout();
+    return out;
+  }();
+  td_->timestampChecks(false, false);
+  ASSERT_EQ(failures.size(), 1) << log;
+  const std::string failure = failures.GetTestPartResult(0).message();
+  EXPECT_NE(failure.find("preflight: calibrate-filter.preflight: the bracket of passes 0 to 1 (the hand-over): a "
+                         "timestamp was not answered"),
+            std::string::npos)
+      << failure;
   EXPECT_TRUE(r.points.empty());
   EXPECT_TRUE(r.fits.empty());
   EXPECT_NE(log.find("preflight verdict=sample-count"), std::string::npos);
-  EXPECT_NE(log.find("preflight sample=49 "), std::string::npos);
-  EXPECT_NE(log.find("submission-pair segments=2 submissions=2"), std::string::npos);
-  EXPECT_NE(log.find("submission-pair segments=2 submissions=1"), std::string::npos);
-  const auto serials = td_->submitted();
-  ASSERT_FALSE(serials.empty());
-  EXPECT_EQ(td_->submission(serials.back())->segments.size(), 2u);
+  EXPECT_EQ(log.find("preflight sample=0 "), std::string::npos) << "a sample line from an invalid bracket";
+  EXPECT_EQ(log.find("submission-pair segments=2"), std::string::npos) << "a submission pair ran after the failure";
 }
 
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
@@ -614,8 +644,10 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   ::testing::internal::CaptureStdout();
   calibrate_filter_arm(ex_, cfg);
   const std::string bounded = ::testing::internal::GetCapturedStdout();
-  EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended at "), std::string::npos) << bounded.substr(0, 2000);
-  EXPECT_NE(bounded.find(" ms, past the 0 ms bound) after 1 rounds"), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended with "), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find(" ms of the budget used, past the 0 ms bound) after 1 rounds, budget used "), std::string::npos)
+      << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find("including waits and retakes (not a timing;"), std::string::npos) << bounded.substr(0, 2000);
   ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
   for (const SweepPoint& p : r.points) {
     EXPECT_EQ(p.refusal, "") << p.shape;

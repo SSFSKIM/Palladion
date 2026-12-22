@@ -107,15 +107,18 @@ TEST(SceneOpening, ATwelveFrameSheetOfALongSceneRealizesLessThanItsWhole) {
   EXPECT_TRUE(r->ok());
 }
 
-TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
-  Package s;
-  const E lift = s.slider("lift");
-  const auto n = s.path(0, unit_square());
-  styled(s, n);
-  s.base(n, P::Translation, expr({(lift * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  s.t().root = s.frames(6);
-  auto b = build(s);
-  ASSERT_TRUE(b);
+/// The cache's key is the package's hash and whether every step is treated as varying: two opens of
+/// one package share one scene, its two modes are two scenes, and another package is a third.
+TEST(SceneOpening, TheCacheKeysByPackageAndModeAndOutlivesItsCallersBuffer) {
+  Package s, t;
+  for (Package* p : {&s, &t}) {
+    const auto n = p->path(0, unit_square());
+    styled(*p, n);
+    p->base(n, P::Translation, constant({p == &s ? 0.0 : 0.7, 0, 0}));
+    p->t().root = p->frames(6);
+  }
+  auto b = build(s), another = build(t);
+  ASSERT_TRUE(b && another);
   SceneCache cache(2);
   ir::Diagnostics d;
   std::shared_ptr<const OpenedScene> first;
@@ -131,14 +134,17 @@ TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
   EXPECT_EQ(cache.counts().hits, 1u);
   EXPECT_EQ(cache.counts().last_verify_ms, 0.0);
   OpenOptions other;
-  other.inputs = {0.35};
-  const auto moved = cache.open(b->file, d, other);
-  ASSERT_TRUE(moved) << messages(d);
-  EXPECT_NE(moved, first);
+  other.every_step_varies = true;
+  const auto every = cache.open(b->file, d, other);
+  ASSERT_TRUE(every) << messages(d);
+  EXPECT_NE(every, first);
+  EXPECT_EQ(cache.counts().opened, 2u);
+  EXPECT_EQ(cache.open(b->file, d, other), every);  // each mode is served its own scene from here on
+  EXPECT_EQ(cache.open(b->file, d), first);
   EXPECT_EQ(cache.counts().opened, 2u);
   // Described from the cached scenes, each against its own oracle.
-  for (const auto& [o, inputs] : {std::pair{first, std::vector<double>{}}, std::pair{moved, std::vector<double>{0.35}}}) {
-    const auto oracle = eval::SceneEvaluator::create(*b->container, d, inputs);
+  for (const auto& o : {first, every}) {
+    const auto oracle = eval::SceneEvaluator::create(*b->container, d);
     ASSERT_TRUE(oracle);
     Worker w(o);
     for (std::int64_t f = 0; f < o->duration(); ++f) {
@@ -149,9 +155,7 @@ TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
     }
   }
   // The bound: a third key evicts the least recently used; a held scene stays alive.
-  OpenOptions third;
-  third.inputs = {0.9};
-  ASSERT_TRUE(cache.open(b->file, d, third));
+  ASSERT_TRUE(cache.open(another->file, d));
   EXPECT_EQ(cache.counts().evicted, 1u);
   EXPECT_EQ(cache.counts().entries, 2u);
   cache.clear();
@@ -414,33 +418,6 @@ TEST(SceneOpening, AnOpenWithATestOnlySwitchIsNeverCachedNorServedFromTheCache) 
   const auto normal = fresh.open(b->file, d);
   ASSERT_TRUE(normal) << messages(d);
   EXPECT_EQ(normal->counts().carry, OpenCounts::Carry::On);
-}
-
-/// The cache's key resolves omitted runtime inputs from the package: the defaults given
-/// explicitly and left implicit are one scene, created once.
-TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {
-  Package s;
-  const E lift = s.slider("lift");
-  const auto n = s.path(0, unit_square());
-  styled(s, n);
-  s.base(n, P::Translation, expr({(lift * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  s.t().root = s.frames(6);
-  auto b = build(s);
-  ASSERT_TRUE(b);
-  const auto* slots = b->container->package()->runtime_inputs();
-  ASSERT_TRUE(slots && slots->size() == 1);
-  SceneCache cache;
-  ir::Diagnostics d;
-  const auto implicit = cache.open(b->file, d);
-  OpenOptions given;
-  given.inputs = {slots->Get(0)->default_value()};
-  const auto explicit_ = cache.open(b->file, d, given);
-  ASSERT_TRUE(implicit && explicit_) << messages(d);
-  EXPECT_EQ(implicit, explicit_);
-  EXPECT_EQ(cache.counts().opened, 1u);
-  const auto again = cache.open(*b->container, d, given);
-  EXPECT_EQ(again, implicit);
-  EXPECT_EQ(cache.counts().opened, 1u);
 }
 
 /// A draw's place in a description: (overlay step, card (1000 + c) or the 3D section (kScene3),

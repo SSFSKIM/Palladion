@@ -146,8 +146,7 @@ def test_a_rate_past_its_end_across_a_faded_copy_is_refused_and_one_within_build
 def _faded_copy_scene(rate, clock=None, run_time=1.0, members: int = 1):
     """A square at stroke 0.8 into two circles at stroke 0.5 over 30 frames (at 30 fps):
     the faded copy's morph opacity reads both ends' paint, under `rate`; with `members`=2,
-    two squares, ends of one opacity (no faded copy). `rate` may take the scene first
-    (`rate(scene)` gives the rate: one reading the scene's own input)."""
+    two squares, ends of one opacity (no faded copy)."""
     from palladion import Circle, ReplacementTransform, Square, VGroup
 
     s = [Square() for _ in range(members)]
@@ -155,8 +154,6 @@ def _faded_copy_scene(rate, clock=None, run_time=1.0, members: int = 1):
     b = VGroup(Circle().set_stroke(opacity=0.5), Circle().set_stroke(opacity=0.5))
     sc = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
     sc.add(a)
-    if getattr(rate, "of_scene", False):
-        rate = rate(sc)
     sc.timeline = Sequential(*(m.animate.set_stroke(opacity=0.8) for m in s),
                              ReplacementTransform(a, b, rate_func=rate, run_time=run_time))
     return sc
@@ -232,16 +229,11 @@ def test_a_lagged_faded_pair_refuses_a_rate_proved_within_2_30_and_builds_under_
         assert _lagged_scene(getattr(R, name)).to_wire(), name
 
 
-def _of_scene(make):
-    make.of_scene = True
-    return make
-
-
 def _refused_rates():
     """Rates that are not the library's proved ones, each refused by name across the faded
     copy: past 1 (`ease_out_back`), the review's two forms whose computed values stray from
     the real function by a cancellation (to -1.98 and -0.5), a rate within 0..1 an author
-    wrote, a squished library rate, a remainder, a time, a runtime input and a read of the
+    wrote, a squished library rate, a remainder, a time and a read of the
     scene (a tracker): none crashes."""
     from palladion import ValueTracker
     from palladion import expr as X
@@ -256,7 +248,6 @@ def _refused_rates():
         "a squished library rate": squish_rate_func(smooth, 0.2, 0.7),
         "a remainder": lambda p: X.mod(p, 1.0),
         "the time": lambda p: p + 0 * X.time(),
-        "a runtime input": _of_scene(lambda sc: (lambda p, k=sc.core.runtime_input("k", 1.0): p * k)),
         "a tracker": lambda p: p * tracker.live.get_value(),
     }
 

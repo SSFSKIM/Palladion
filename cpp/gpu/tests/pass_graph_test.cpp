@@ -194,6 +194,7 @@ TEST(Validate, Rule8StagesByKind) {
     expectRule(one(PassKind::Compute, W, kStageIndirect), 8);                // indirect arguments are read
     expectRule(one(PassKind::Render, RW, kStageColorTarget), 8);             // a target is a texture
     expectRule(one(PassKind::Compute, R, kStageCompute | (1u << 8)), 8);    // a stage Phase 1 does not have
+    expectRule(one(PassKind::Render, R, kStageIndex), 8);                   // the index stage's slot source: not built
     expectRule(one(PassKind::Compute, R, 0), 8);                            // a use names a stage
     {
         Builder b;  // a timestamp has no use
@@ -483,6 +484,25 @@ TEST(Shape, SizesExtentsAndKeysAreNotInIt) {
     // The transient bit is: a transient texture's memory is another shape's.
     h.slots[1].texture.usage |= kTexTransient;
     EXPECT_NE(shapeOf(g), shapeOf(h));
+}
+
+// The pinned kind of an indexed draw's declared index read (kPassIndexPinned): a flag a Render pass alone may carry
+// (rules 0 and 8), and a part of the shape, so a flagged graph is memoised apart from its unflagged twin, while the
+// twin's shape is what it was before the flag existed (an unset bit adds nothing to the words hashed).
+TEST(Validate, TheIndexPinnedFlagIsARenderPasssOnly) {
+    auto graph = [](PassKind k, uint32_t flags) {
+        Builder b;
+        const uint32_t t = b.texture(kTexColorTarget);
+        if (k == PassKind::Render) b.render({{t, W, kStageColorTarget}}, flags);
+        else b.pass(k, {{b.scratch(), W, kStageCompute}}, flags);
+        return b.build();
+    };
+    EXPECT_EQ(validate(graph(PassKind::Render, kPassIndexPinned)), "");
+    EXPECT_EQ(validate(graph(PassKind::Render, kPassIndexPinned | kPassNoAddress)), "");
+    expectRule(graph(PassKind::Compute, kPassIndexPinned), 8);
+    expectRule(graph(PassKind::Native, kPassIndexPinned), 8);
+    expectRule(graph(PassKind::Render, 1u << 2), 0);  // still an unknown flag
+    EXPECT_NE(shapeOf(graph(PassKind::Render, kPassIndexPinned)), shapeOf(graph(PassKind::Render, 0)));
 }
 
 }  // namespace

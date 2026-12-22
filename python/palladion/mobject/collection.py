@@ -88,6 +88,14 @@ class VGroup(VectorFamily, Group):
         self._set_members(members)
 
 
+def projection(original, children):
+    # A projection, not a newly authored group: do not register as a parent of
+    # an original, which would change membership.follow on the next export.
+    group = VGroup() if original._VECTOR else Group()
+    group._submobjects = list(children)
+    return group
+
+
 class VDict(VGroup):
     """A collection whose members are reached by key: `d["a"]`, `d["a"] = m`, `"a" in d`,
     `d.add({...})` and `d.remove("a")`, as Manim's."""

@@ -32,7 +32,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import _STAND_INS, Change, _handles_only
 
 from . import dashed_reveal
-from ._base import ManimAnimation
+from ._base import ManimAnimation, ScoreValue
 from ._direct import placed
 from .reveal import drawn_members, paint_nodes, refuse_typeset_items
 
@@ -378,6 +378,8 @@ class DrawBorderThenFill(_Prepared):
     `stroke_color` every member's outline colour is the stroke colour, at the start, of
     the outermost member with points that holds it (itself, for a member no other with
     points holds): a red square holding a blue circle outlines both in red."""
+
+    stroke_color = ScoreValue()
 
     def __init__(self, vmobject, run_time=2, rate_func=double_smooth, stroke_width: float = 2, stroke_color=None,
                  introducer: bool = True, *, lag_ratio: float = 0.0, reverse_rate_function: bool = False,

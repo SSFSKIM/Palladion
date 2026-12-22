@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from palladion import expr as X
 from palladion.animation import FadeIn
 from palladion.core import Node
 from palladion.geometry import Square
@@ -320,10 +321,10 @@ def test_under_a_scaled_lifted_owner_the_accessors_are_manims_in_the_plane_and_l
     np.testing.assert_allclose(added[:, 2], 2.0, rtol=0, atol=1e-9)
 
 
-def test_a_table_shifted_by_a_runtime_input_answers_get_cell() -> None:
+def test_a_table_shifted_by_an_expression_answers_get_cell() -> None:
     """Unowned, an accessor reads only the coordinates it uses: x and y stay numbers when
-    the table's z is a runtime input."""
-    z = Scene().core.runtime_input("z", 0.0, min=-1, max=1)
+    the table's z is an expression."""
+    z = X.time()
     ref, t = _squares(), _squares()
     t.shift([0, 0, z])
     for pos in ((1, 1), (2, 2)):
