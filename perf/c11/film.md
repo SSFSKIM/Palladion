@@ -1,10 +1,11 @@
 # One long video of real shots
 
-**Describing an eleven-minute video takes 10 to 15 times as long as
-describing its shots one by one.** The cost of a frame follows
-everything the scene holds, not what is on screen. No single shot
-shows it: they last 6 to 100 seconds, and C7's nine-minute test video
-repeats a few simple squares.
+**As one scene, an eleven-minute video takes 229 s to a finished 1080p
+file. Its eleven shots made one by one take 82 s. After an edit to one
+shot the video takes 49 s, and that shot alone 4.5 s.** Today's renderer
+plans, compiles and describes the whole scene for whatever it draws. No
+single shot shows it: they last 6 to 100 seconds, and C7's nine-minute
+test video repeats a few simple squares.
 
 [`film.py`](film.py) puts eleven of the library's 2D shots into one
 narrated scene, one after another: 20,271 frames at 30 fps, 11.3
@@ -20,6 +21,10 @@ time exactly, and counted from the shot's start that time rounds to
 either side. In 64 of them a mark is a frame early or late.
 
 ## What a frame takes to describe
+
+**Today's renderer needs 14 times as long for a frame in the film as in
+its shot. The new one needed 10 times as long, and 1.8 times since N1
+leaves out what isn't on screen.**
 
 Elapsed time on one thread of an x86-64 build host, one process at a
 time, the middle 200 frames of each shot scaled to the shot's length.
@@ -45,8 +50,11 @@ objects that aren't on screen out of a frame.
   steps a frame everywhere in the film, against 1 to 110 in eight of the
   shots alone. Three shots read the clock (`physics`, `impulse`,
   `squeeze`) and the other eight pay for them.
-- **The rest grows with the number of objects:** in the film of eight a
-  frame still takes 3.6 times its shot's.
+- **The rest grew with the number of objects:** in the film of eight a
+  frame still took 3.6 times its shot's.
+- **With *presence* about 0.09 ms a frame is left,** much the same in
+  every shot, so the cheapest show it most (`tangent_native`: 0.007 →
+  0.101 ms).
 - **The new renderer joins none of the film's repeats:** it draws 20,271
   frames where 12,861 would do. A clock reader anywhere counts the whole
   film as changing. (`pld-source-runs` at `f4602ae1d`, software Vulkan,
@@ -78,17 +86,53 @@ clock = P.ValueTracker(0)
 clock.animate(run_time=seconds, rate_func=P.linear).set_value(seconds)
 ```
 
-With such a clock in every shot (`--clock own`) the new renderer's
-description takes half as long (table above), the longer hold encodes
-152 frames in place of 1,186, and none are new. Comparing it with a
+With such a clock in every shot (`--clock own`) the longer hold encodes
+152 frames in place of 1,186, and none are new. Before *presence* it
+also halved the new renderer's description (table above). Comparing it with a
 frame's exact time still rounds: `physics` differs at 16 frames. Compare
 half a frame earlier.
 
 ## To a finished file, and again after an edit
 
-`sitting` runs `scene.py --encode`, as an author does: from nothing, again
-unchanged, after each shot's registered edit, and an edited film from
-nothing. The clock is the whole command's. Not measured yet.
+`sitting` runs `scene.py --encode`, as an author does, on today's
+renderer. `alone` does the same for each shot as a silent scene of its
+own. The clock is the whole command's, from start to exit.
+
+| | Film, 1080p | Shots alone, 1080p | Film, 4K | Shots alone, 4K |
+|---|---:|---:|---:|---:|
+| from nothing | 229 s | 82 s | 266 s | 111 s |
+| after one shot's edit, median | 48.9 s | 4.5 s | 50.0 s | 5.3 s |
+| the quickest edit | 43.6 s | 1.8 s | 43.7 s | 2.2 s |
+| the slowest edit | 68.3 s | 12.1 s | 71.6 s | 16.7 s |
+| nothing changed | 39.4 s | – | 40.1 s | – |
+
+*From nothing* adds up eleven commands on the shots' side, and doesn't
+join their files. [Record](film-files.json): one NVIDIA L4 host with 16
+CPUs, 2026-12-22, hardware HEVC, a warm daemon, one take of each. The
+film is timed at `28cb0639a`, the shots at `fd1774b39`, which differs
+only in Python under `perf/` and in documents. C7's branch, before #735
+(plan) and #693, #727 and #737 (compile).
+
+**An edit costs the film 11 times what it costs its shot**, though
+nearly the same frames are encoded again. At 1080p, median of the
+eleven edits:
+
+| Seconds | Film | Shot alone |
+|---|---:|---:|
+| chunk plan | 21.5 | 0.2 |
+| draw and encode | 9.4 | 2.4 |
+| the SDK's compile | 8.5 | 0.6 |
+| the scripts, Python's start and exit | 6.5 | 0.7 |
+| build job | 1.9 | 0.1 |
+| join | 1.2 | 0.1 |
+
+Each row is a median of its own, so they don't add up exactly. The
+sound is kept after an edit; the first time it takes 8.6 s, beside the
+pictures.
+
+**Nearly the same 12,946 frames take 187 s to draw in the film and
+60 s alone.** Today's renderer describes each frame from the whole film, and
+that sets the pace: 4K costs the film only 1.2 times 1080p.
 
 `encoded` runs C12's `encoded.py` on the film: today's renderer and the
 new one, first frame to closed file. It needs a checkout that holds
@@ -104,8 +148,10 @@ new one, first frame to closed file. It needs a checkout that holds
   bakes its motion outside its scene, and `circle_area` makes its scene
   on import. Nothing in the film is 3D.
 - The speech is two takes repeated, unrelated to the pictures.
-- C7 tunes its chunk plan on this film (from 2026-12-22), and C12 its
-  description of a frame. It isn't a held-out workload.
+- C7 tunes its chunk plan on this film (from 2026-12-22), C12 its
+  description of a frame, and the SDK its compile. It isn't a held-out
+  workload.
+- One take of each file on one shared-use host, booked for the run.
 
 ## Replay
 

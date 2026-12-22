@@ -1,4 +1,5 @@
 import json
+from statistics import median
 
 import pytest
 
@@ -45,6 +46,27 @@ def test_the_recorded_costs_are_the_pages():
             stated = [float(x) for x in cell.replace("→", " ").replace("s (", " ").replace("×)", " ").split()]
             assert stated[:2] == pytest.approx([alone, whole], rel=.005, abs=.006), (row, renderer)
             assert stated[2] == pytest.approx(whole/alone, abs=.06), (row, renderer)
+
+
+def test_the_recorded_files_are_the_pages():
+    record = json.loads((suite.ROOT/"perf/c11/film-files.json").read_text())
+    page = (suite.ROOT/"perf/c11/film.md").read_text()
+    sizes, kinds = ("1920x1080", "3840x2160"), ("film", "alone")
+    edits = {(size, kind): [record[kind][size]["rows"][f"edit-{s}"] for s in film.SHOTS] for size in sizes for kind in kinds}
+    def stated(row):
+        return [float(c.split()[0]) for c in next(l for l in page.splitlines() if l.startswith(f"| {row} |")).split("|")[2:-1] if c.strip() != "–"]
+    def first(size, kind):
+        rows = record[kind][size]["rows"]
+        return rows["first"]["wall_s"] if kind == "film" else sum(rows[f"first-{s}"]["wall_s"] for s in film.SHOTS)
+    assert stated("from nothing") == pytest.approx([first(*at) for at in edits], abs=.6)
+    for row, pick in (("after one shot's edit, median", median), ("the quickest edit", min), ("the slowest edit", max)):
+        assert stated(row) == pytest.approx([pick(r["wall_s"] for r in rows) for rows in edits.values()], abs=.051), row
+    assert stated("nothing changed") == pytest.approx([record["film"][s]["rows"]["again"]["wall_s"] for s in sizes], abs=.051)
+    parts = dict([("chunk plan", "plan_s"), ("draw and encode", "draw_s"), ("the SDK's compile", "script_s"), ("build job", "build_s"), ("join", "join_s")])
+    for row, field in parts.items():
+        assert stated(row) == pytest.approx([median(r[field] for r in edits["1920x1080", k]) for k in kinds], abs=.051), row
+    rest = [median(r["wall_s"] - sum(r[f] for f in parts.values()) for r in edits["1920x1080", k]) for k in kinds]
+    assert stated("the scripts, Python's start and exit") == pytest.approx(rest, abs=.051)
 
 
 @needs_tools
