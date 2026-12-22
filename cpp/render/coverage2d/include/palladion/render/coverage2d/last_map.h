@@ -37,14 +37,20 @@ inline LastMap last_map(const curve::Affine& plain, const std::array<double, 6>&
   constexpr float kPlain = 4096;  // px; to here the plain map's rounding is below the grid's
   if (std::fabs(plain.e) <= kPlain && std::fabs(plain.f) <= kPlain) return plain_map(plain);
   const auto& [a, b, c, d, e, f] = exact;
+  // How far the view reaches in the path's space. A map so nearly flat that
+  // its two terms cancel somewhere in view gains nothing here.
+  const double w = .5 * width, h = .5 * height, det = a * d - b * c;
+  const double rx = (std::fabs(d) * w + std::fabs(c) * h) / std::fabs(det);
+  const double ry = (std::fabs(b) * w + std::fabs(a) * h) / std::fabs(det);
+  if (!((std::fabs(a) + std::fabs(b)) * rx + (std::fabs(c) + std::fabs(d)) * ry <= 8 * (w + h))) return plain_map(plain);
   // The point that lands on the view's middle, as binary32 holds it. The
   // exact map gives its image, so that rounding costs nothing.
-  const double u = .5 * width - e, v = .5 * height - f, det = a * d - b * c;
-  const curve::Point about{float((d * u - c * v) / det), float((a * v - b * u) / det)};
-  // A map that is all but flat may have no such point near, only one whose
-  // terms cancel as badly as the plain map's.
-  const double x = about.x, y = about.y, reach = 4 * (std::fabs(u) + std::fabs(v));
-  if (!(std::fabs(a * x) + std::fabs(c * y) + std::fabs(b * x) + std::fabs(d * y) <= reach)) return plain_map(plain);
+  const curve::Point about{float((d * (w - e) - c * (h - f)) / det), float((a * (h - f) - b * (w - e)) / det)};
+  // Within these sizes no difference overflows, and one that a GPU flushes
+  // as denormal is far below the grid.
+  const double x = about.x, y = about.y;
+  if (!(std::fabs(a) + std::fabs(b) + std::fabs(c) + std::fabs(d) + std::fabs(x) + std::fabs(y) + rx + ry <= 0x1p60))
+    return plain_map(plain);
   return {plain.a, plain.b, plain.c, plain.d, about, {float(a * x + c * y + e), float(b * x + d * y + f)}};
 }
 
