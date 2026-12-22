@@ -1,6 +1,7 @@
 // engine.composite at one step and an output kind of whole words, in one pass (fused_picture.slang).
 //   csFusedRgba8   engine.out.rgba8's bytes.
-//   csFusedBlocks  NV12 in rows of whole words, `stride` words apart: engine.out.nv12 where the width is a multiple of 4.
+//   csFusedBlocks  NV12 in rows of whole words, `stride` words apart: engine.out.nv12 where the width is a multiple of 4,
+//                  and engine.out.surface's linear plane.
 //   csFusedWords   engine.out.nv12 at any other even width: every texel is composed twice or more.
 struct FusedBytesPush {
     uint* bytes;      // the product

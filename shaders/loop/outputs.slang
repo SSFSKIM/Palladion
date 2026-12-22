@@ -5,6 +5,7 @@
 //   csNv12, csPack32
 //              engine.out.nv12: NV12 of the even extent, luma rows `width` bytes apart, then interleaved CbCr rows, in
 //              whole words (a zero tail where the bytes are not a multiple of 4).
+//              csPack32 also writes engine.out.surface's linear form: the same bytes with rows `pitch` bytes apart.
 //   csPlanes   engine.out.surface: the same NV12 into an encoder surface's two planes (R8 luma, RG8 CbCr at half size).
 // The arithmetic is the present path's, with every rounding pinned so that each byte equals the CPU reference's on every
 // device (the coordinator's gate, 2026-12-22: exact equality, both GPUs): writeFinal's code (shaders/frame/
@@ -72,7 +73,7 @@ struct Nv12Push {
     VideoRows rows;
     uint pair0;      // the chunk: row pairs [pair0, pair0 + pairs)
     uint pairs;
-    uint pad0;
+    uint pitch;      // csPack32: the bytes from one row to the next, a multiple of 4 (csNv12's rows are `width` apart)
     uint pad1;
     DescriptorHandle<Texture2D<float4>> picture;
 };
@@ -92,11 +93,11 @@ void csNv12(uint3 t : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(32, 2, 1)]
 void csPack32(uint3 t : SV_DispatchThreadID) {
-    const uint w = gNv12.width;
-    if ((w & 3u) != 0u || t.y >= gNv12.pairs || t.x >= w / 4u) return;
+    if ((gNv12.pitch & 3u) != 0u || t.y >= gNv12.pairs || t.x >= (gNv12.width + 3u) / 4u) return;
+    const uint stride = gNv12.pitch / 4u;
     const Stored picture = { gNv12.picture };
-    nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, w / 4u,
-              gNv12.height * (w / 4u), gNv12.pair0 + t.y, t.x);
+    nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
+              gNv12.height * stride, gNv12.pair0 + t.y, t.x);
 }
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------

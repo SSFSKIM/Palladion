@@ -5353,7 +5353,13 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
     });
 }
 
-bool ListImpl::handOff(uint32_t pass) { return open(pass, PassKind::HandOff, "handOff"); }
+bool ListImpl::handOff(uint32_t pass) {
+    return open(pass, PassKind::HandOff, "handOff", {}, [&](PassOpen& po) {
+        const uint32_t n = rec->graph->passes[pass].useCount;
+        po.surfaces.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) po.surfaces.push_back(enc.view(i));
+    });
+}
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
 
 #if PALLADION_GPU_PIPELINE_GUARD
@@ -8247,6 +8253,17 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
     return std::make_unique<DeviceImpl>(std::move(backend), options, std::move(facts), *c);
 }
 
+Refusal neverRefusal() { return TA::never(); }
+ExportedPlane exportPlane(Surface& surface, size_t plane) {
+    // A surface's planes and memory are fixed from its make to its destruction, so they are read without the lock, and
+    // the driver's call is made with none held.
+    auto& sf = static_cast<SurfaceImpl&>(surface);
+    ExportedPlane out;
+    if (plane < sf.allocs.size() && sf.planes_[plane].kind == SlotKind::Bytes)
+        out = sf.dev_->backend_->exportMemory(sf.allocs[plane]);
+    if (out.fd < 0) out.what = "surface '" + sf.label_ + "' plane " + std::to_string(plane) + ": no memory was exported";
+    return out;
+}
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
 Serial freeAsReclaimed(Device& d, Allocation& a) {

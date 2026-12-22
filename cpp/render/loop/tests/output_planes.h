@@ -1,4 +1,4 @@
-// What the output kinds' GPU tests share: engine.out.surface's planes read back. The production executable writes them
+// What the output kinds' GPU tests share: engine.out.surface's bytes read back. For the two planes, the production executable writes them
 // into frame-local textures in place of a surface's (a two-plane surface on a real device is the hardware sinks'), and
 // a pass after it copies them into Readback memory, one word a byte.
 #pragma once
@@ -35,7 +35,9 @@ inline graph::Cost fixture_cost(const graph::PlanContext& pc) {
   return c;
 }
 
-inline void register_planes_form(graph::Registry& r) {
+inline constexpr char kLinearForm[] = "loop.check.linear";
+
+inline void register_readback_forms(graph::Registry& r) {
   graph::Component c;
   c.name = "planes";
   c.kind = gpu::SlotKind::Bytes;
@@ -43,6 +45,8 @@ inline void register_planes_form(graph::Registry& r) {
   c.memory = gpu::Memory::Readback;
   std::string error;
   if (!r.add_form({kPlanesForm, {c}, "", false}, &error)) throw std::logic_error(error);
+  c.name = "linear";
+  if (!r.add_form({kLinearForm, {c}, "", false}, &error)) throw std::logic_error(error);
 }
 
 /// `x`, one pass that writes the planes as link `link`'s main product, with that pass after it.
@@ -102,6 +106,17 @@ inline graph::Implementation planes_check() {
     const Extent e = even_extent(c.width, c.height);
     return {{std::uint64_t(e.width) * e.height * 3 / 2 * 4}, {}};
   };
+  return i;
+}
+
+/// engine.out.surface's linear implementation writing its padded buffer into Readback memory, on both classes: the
+/// kernel and its record are the production ones, only where the bytes live differs (a sink's surface on a real device
+/// is the encoder sink's test).
+inline graph::Implementation linear_check() {
+  graph::Implementation i = linear_surface_implementation();
+  i.id = "check.out.surface.linear";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms.main = kLinearForm;
   return i;
 }
 

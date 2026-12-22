@@ -1784,7 +1784,7 @@ class Build {
       } else {
         b.surface = ctx_.surfaces[surface_root];
         b.plane = pc.component;
-        d.texture = b.surface->plane(pc.component).texture;
+        if (d.kind == gpu::SlotKind::Texture) d.texture = b.surface->plane(pc.component).texture;
       }
     } else {
       d.own = gpu::Ownership::FrameLocal;

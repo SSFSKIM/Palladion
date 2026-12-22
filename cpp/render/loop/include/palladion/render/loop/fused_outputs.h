@@ -15,19 +15,24 @@
 
 namespace palladion::render::loop {
 
-/// "loop.fused.rgba8", "loop.fused.nv12", "loop.fused.surface".
-const char* fused_output(graph::OutputKind k);
+/// One for each output implementation: engine.out.rgba8's, engine.out.nv12's, and engine.out.surface's two planes and
+/// its one linear plane.
+enum class FusedOutput : std::uint8_t { Rgba8, Nv12, Planes, Linear };
+inline constexpr FusedOutput kFusedOutputs[] = {FusedOutput::Rgba8, FusedOutput::Nv12, FusedOutput::Planes, FusedOutput::Linear};
+/// "loop.fused.rgba8", "loop.fused.nv12", "loop.fused.planes", "loop.fused.linear".
+const char* name(FusedOutput o);
+graph::OutputKind kind_of(FusedOutput o);
 
-/// The form of one kind, on both classes.
-graph::FusedForm fused_output_of(graph::OutputKind k);
+/// The form, on the classes of the implementation it replaces.
+graph::FusedForm fused_output(FusedOutput o);
 
-/// The forms of every kind. After regions::register_composite, its other members (every member of a group that a form
-/// replaces is checked when the form is registered) and register_output_kinds.
+/// Every form. After regions::register_composite, its other members (every member of a group that a form replaces is
+/// checked when the form is registered) and register_output_kinds.
 void register_fused_outputs(graph::Registry& r);
 
 /// The work count of the texels one pass composes and codes, a texel counted as often as it is composed.
 inline constexpr char kComposedCount[] = "composed";
-graph::Cost fused_output_cost(graph::OutputKind k, gpu::DeviceClass c);
+graph::Cost fused_output_cost(FusedOutput o, gpu::DeviceClass c);
 
 namespace abi {
 /// Two 16-bit halves in a word: an extent, or a chunk's first unit and count.

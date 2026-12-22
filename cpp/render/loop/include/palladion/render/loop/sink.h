@@ -9,6 +9,8 @@
 //   2. It receives each committed position, in order, on its stream's thread (commit). The loop calls commit only after
 //      the position's commit check passed under the job's lock (S7): the position is committed from then, and commit's
 //      return is its I/O done (the position is delivered).
+//      On a surface sink the position's surface is the consumer's by then: its frame completed, the loop judged it and
+//      gave it (gpu.h, Surface::give). A surface given and never committed comes back by the loop's released().
 //   3. It proves a consumer's release before reporting it (the wake): on VideoToolbox, the session's pool handing that
 //      IOSurface out again; on NVENC, the encoder having returned that frame's bitstream and unmapped its input (N2-3:
 //      the layer never calls Surface::released(); the sink does, on the consumer's evidence).
