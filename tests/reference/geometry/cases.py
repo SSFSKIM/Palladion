@@ -260,12 +260,13 @@ def curve_stroke(r):
 
 
 def stroked_scribble(r):
-    """The engine's own outline of a tangled stroke: this judges how it is filled, not where it is."""
+    """The engine's own outline of a tangled stroke: this judges how it is filled, not where it is.
+    Short, because the exact reference's time grows with the square of the edges in a row."""
     c, size = centre(r, 40), log_uniform(r, 10, 250)
     if r.random() < 0.5:
-        path = contour([[c[0] + r.gauss(0, size), c[1] + r.gauss(0, size)] for _ in range(r.randint(3, 30))], r.random() < 0.5)
+        path = contour([[c[0] + r.gauss(0, size), c[1] + r.gauss(0, size)] for _ in range(r.randint(3, 16))], r.random() < 0.5)
     else:
-        path = blob(r, c, size, r.randint(2, 12), 1.5)
+        path = blob(r, c, size, r.randint(2, 6), 1.5)
         path['closed'] = r.random() < 0.5
     return [draw([path], stroke=style(r, log_uniform(r, 0.05, 40)))]
 

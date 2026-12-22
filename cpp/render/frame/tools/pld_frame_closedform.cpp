@@ -1,4 +1,4 @@
-// pld-frame-closedform: every closed-form fixture of K4.b's registry (S3's and K6's) through the frame
+// pld-frame-closedform: every closed-form fixture of K4.b's registry (S3's, K6's and C9's) through the frame
 // entry point on one backend, under its validation, judged in process within FD15; the frames are
 // written as PNG for the gate's cross-host comparison (ci/jobs.d/k6.toml).
 //

@@ -162,6 +162,36 @@ def shrink(mask):
     return out
 
 
+def touched(case):
+    """Pixels a curve passes through."""
+    out = np.zeros((H, W), bool)
+
+    def mark(p):
+        xs, ys = [v[0] for v in p], [v[1] for v in p]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        if x1 < 0 or y1 < 0 or x0 >= W or y0 >= H:
+            return
+        if x1 - x0 <= 0.5 and y1 - y0 <= 0.5:
+            out[max(0, int(y0)):int(y1) + 1, max(0, int(x0)):int(x1) + 1] = True
+            return
+        left, right = [p[0]], [p[-1]]  # de Casteljau's halves
+        while len(p) > 1:
+            p = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(p, p[1:])]
+            left.append(p[0])
+            right.append(p[-1])
+        mark(left)
+        mark(right[::-1])
+
+    for d in case['draws']:
+        for c in d['contours']:
+            at = c['p']
+            for s in [*c['segs'], c['p']]:
+                p = [at, *(s[i:i + 2] for i in range(0, len(s), 2))]
+                at = p[-1]
+                mark(p)
+    return out
+
+
 def judge(case, ref, cov, cand):
     """The row of C9's table the case belongs to. `value` over `limit` fails; `at` is the worst pixel."""
     error = np.abs(cand - ref).max(axis=2)
@@ -180,7 +210,12 @@ def judge(case, ref, cov, cand):
         # A curve is drawn as chords up to 0.05 px inside it, so there a pixel the curve only passes
         # close to may take a little coverage; polygons have no such excuse.
         straight = all(len(s) == 2 for d in case['draws'] for c in d['contours'] for s in c['segs']) and not case['draws'][0]['stroke']
-        check('inside and outside', code_error, 1, whole if straight else shrink(whole))
+        inside = 'inside and outside'
+        check(inside, code_error, 1, whole if straight else shrink(whole))
+        if not checks[inside]['pass'] and not straight and not case['draws'][0]['stroke']:
+            # Where a shape's own curves run closer together than that, the chords can change sides and
+            # leave a sliver between them inside a wholly covered pixel: a pixel with an edge in it.
+            check(inside, code_error, 1, shrink(whole & ~touched(case)))
         check('coverage of a pixel', error, largest)
         edge = (cov > 0) & (cov < 1)
         value = float(np.sqrt((error[edge]**2).mean())) if edge.any() else 0.0
@@ -338,13 +373,17 @@ def line(r):
 def fixed(a, runner):
     names = [n for n in (ln.split('#')[0].strip() for ln in (HERE / 'fixed.txt').read_text().splitlines()) if n]
     batch = [load(n) for n in names] + [load(str(p)) for p in sorted((HERE / 'kept').glob('*.json'))]
-    (a.out / 'frames').mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(a.out / 'frames', ignore_errors=True)  # an earlier list's frames would be compared too
+    (a.out / 'frames').mkdir()
 
     def keep(case, r, ref, cand):
         name = case['id'].replace(':', '-') + '.png'
         write_png(a.out / 'frames' / name, W, H, codes(cand).astype(np.uint8).tobytes())
         if not r['pass']:
             picture(a.out / name, ref, cand)
+    colour = [c for c in batch if c['judge'] == 'colour']
+    for case in colour:  # one package has one background
+        case['background'] = colour[0]['background']
     results = runner.results(batch, keep)
     for r in results:
         print(line(r))

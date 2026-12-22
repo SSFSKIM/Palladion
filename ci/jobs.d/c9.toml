@@ -1,0 +1,23 @@
+# C9's jobs (docs/doperpowers/plans/2026-12-05-p1-c9-reference-hardening.md). Its closed-form fixtures
+# (tests/reference/closedform/fixtures/c9.cpp) run in K6's `reference` and `frame-xbackend`.
+
+[[job]]
+# M3: 2D pictures nobody chose, against the exact-area reference. The fixed list (tests/reference/
+# geometry/fixed.txt and the reduced defects in kept/), 251 shapes at 640x360, is built into a
+# package per background, rendered by `palladion render` under the backend's validation, and judged by
+# C9's table of tolerances (check.py). The frames land in the artifacts for `c9-geometry-xbackend`; a
+# failed case leaves the reference, the frame and their difference side by side. In no group until its
+# time on both hosts is known.
+name = "c9-geometry"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond pld-ir pld-overlay-pdl pld-exact > /dev/null && python3 tests/reference/geometry/check.py fixed --renderer gpu --out "$PALLADION_ARTIFACTS/c9-geometry"'
+timeout = 10
+
+[[job]]
+# Its member of xbackend (FD15: Metal against Vulkan for 2D, every pixel within one code); a frame on
+# one host only fails.
+name = "c9-geometry-xbackend"
+hosts = ["cross"]
+consumes = [{ job = "c9-geometry", hosts = ["mac", "l4"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && build/release/bin/pld-compare dir "$PALLADION_GATE_INPUTS/c9-geometry/mac/c9-geometry/frames" "$PALLADION_GATE_INPUTS/c9-geometry/l4/c9-geometry/frames" --profile within-1 --json "$PALLADION_ARTIFACTS/c9-geometry-xbackend.json"'

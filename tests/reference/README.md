@@ -13,6 +13,23 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 | Comparison measures and `FD15`'s tolerances as profiles | `pld-compare`, `compare.h` |
 | OpenColorIO CPU comparison on the registered patch set | `pld-ocio-check`, `ocio_check.h` |
 | Closed-form fixture runner (root `I4` reference strategy 2): hand-built `FrameSnapshot`s, expectations from `FD10`'s resolve in `float64`, a registry other children add to, JSON results | `pld-closedform`, `closedform/` |
+| 2D pictures nobody chose: seeded cases built from the SDK, their reduction and a fixed list | `geometry/` (`check.py`, `cases.py`) |
+
+## Generated geometry (C9 M3)
+
+`python3 tests/reference/geometry/check.py search --seeds A-B` draws seeded cases (18 families: slivers,
+cusps, huge and tiny shapes, degenerate and repeated contours, strokes at every cap and join, shapes
+that share edges or overlap) and judges each against `pld-exact` by the tolerances `C9` registered; a
+failure is reduced and written with a picture. `--renderer mirror`, the default, needs no GPU:
+`pld-overlay-pdl` then `pld-tier0`. `--renderer gpu` goes through `palladion render`. `fixed` draws the
+list in `fixed.txt` (job `c9-geometry`). The families `stroke` and `curve-stroke` take their reference
+outline from its definition, not from the engine's stroker, which the exporter shares.
+
+About 2 cases in 100 of `huge` and `cusp` and 1 in 100 of `stroke` exceed the RMS tolerance (0.025, met by
+`S1`'s mixed fixture) without a defect. A shape made of a few curves lies along its whole edge up to
+0.05 px inside, the renderer's flattening tolerance; with a tenth of that they pass. A line thinner than
+about half a pixel at 45 degrees has the same estimate from 64 samples, and so the same error, in every
+pixel. Read `inside and outside`, `coverage of a pixel` and `bleed` first.
 
 ## Fixtures
 
@@ -42,7 +59,8 @@ fixture, how a renderer attaches, and the result's fields. A renderer's own test
 and calls `run()`; out of process, `pld-closedform export DIR` writes each
 fixture's snapshot, preset and resources and `pld-closedform check RENDERED_DIR` judges the
 frames a renderer wrote there. The first entries, `S3`'s `f12`, `tm-mean` and both swap pairs
-(with display-referred variants of the swap pairs), are in `closedform/fixtures/s3.cpp`.
+(with display-referred variants of the swap pairs), are in `closedform/fixtures/s3.cpp`; `C9`'s
+(`A3`'s 2D edges against bright 3D edges, a white furnace, a lit sphere) in `closedform/fixtures/c9.cpp`.
 
 ## Measures and profiles
 
