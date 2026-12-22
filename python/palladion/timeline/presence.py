@@ -663,6 +663,7 @@ class PresenceMixin:
             if nid in removed or p is None or p is self.core.root or id(p) in frame_only or nid in posed_tops \
                     or id(p) in self.present and id(n) not in self.present:
                 own[nid] = None
+        with_owner = {} if self._manim_clock() else self._shown_with_owner(own, nodes, events)
         # A node is drawn where it is present and its authored `visible` holds (AD3): read
         # the authored value before presence writes anything.
         authored = {nid: _authored_visible(nodes[nid]) for nid in own}
@@ -679,7 +680,7 @@ class PresenceMixin:
                         and id(top) not in own:
                     self.core.root.add(top)
                     top.visible = 0.0
-            targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
+            targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present or nid in with_owner)
         self._keep_copied_sources()
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
@@ -695,12 +696,37 @@ class PresenceMixin:
             departures = self.__dict__["_tree_departures"] = {}
             edges = self.__dict__["_presence_edges"] = {}  # node id -> its writes of presence (a trail's start)
             for nid in own:
-                kept = self.write_presence(targets[nid], events[nid].events, nid in removed)
+                evs = events[nid].events[with_owner.get(nid, 0):]
+                kept = self.write_presence(targets[nid], evs, nid in removed)
                 edges[nid] = [ev for ev, _ in kept]
                 if len(kept) == 1 and not kept[0][0].value:
                     departures[nid] = self.item_of.get(id(kept[0][0].interval))
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _shown_with_owner(self, own: dict, nodes: dict, events: dict) -> dict[int, int]:
+        """Node id -> how many of its first edges its owner's presence makes for it. A node whose
+        `visible` an animation writes (a reveal of a plane's lines, which changes its two forms over)
+        cannot take its introduction there as well: one absolute clip at a time. Where it comes on with
+        its owner, the owner's presence shows it, and only the edges of its own that follow are
+        written; one that has none is left out of `own`."""
+        def edge(ev: _Event) -> tuple:
+            return id(ev.item), id(ev.interval), ev.which, ev.value
+
+        out = {}
+        for nid in list(own):
+            n = nodes[nid]
+            if n.parent is None or id(n.parent) not in own or not n.clips("visible"):
+                continue
+            mine, owners = events[nid].events, events[id(n.parent)].events
+            k = 0
+            while k < min(len(mine), len(owners)) and edge(mine[k]) == edge(owners[k]):
+                k += 1
+            if k == len(mine) and k:
+                del own[nid]
+            elif k and mine[0].value:
+                out[nid] = k
+        return out
 
     def _warn_off_screen(self, events: dict, of) -> None:
         """Warns of an animation whose object is not on screen when it starts: one that a
