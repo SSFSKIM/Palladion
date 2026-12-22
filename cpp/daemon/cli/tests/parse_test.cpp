@@ -145,6 +145,10 @@ TEST(CliFilm, ReadsShotsWhereTheOnesBeforeEnd) {
   ASSERT_EQ(f->music.size(), 1u);
   EXPECT_EQ(f->music[0].offset_num, 7);
   EXPECT_EQ(f->music[0].gain_db, -18.5);
+  // 3.3 s as Python's Fraction(3.3) has it.
+  const auto exact = parse_film(film(shot("one", 0, 40), music("40", "[3715469692580659, 1125899906842624]")), "/films/x", e);
+  ASSERT_TRUE(exact) << e;
+  EXPECT_EQ(double(exact->music[0].offset_num) / double(exact->music[0].offset_den), 3.3);
   EXPECT_TRUE(looks_like_film(film("")));
   EXPECT_FALSE(looks_like_film("PLDN"));
 }
@@ -166,6 +170,7 @@ TEST(CliFilm, RefusesByName) {
       {film(one, music("41", "[0, 1]")), "music 1 \"theme\" plays from frame 5 up to 41"},
       {film(one, music("20", "[0, 0]")), "\"offset\""},
       {film(one, music("20", "[0.5, 1]")), "\"offset\""},
+      {film(one, music("20", "[9000000000000000000, 1]")), "past the end of any file"},
       {film(one, music("9", "[0, 1]")), "fades are longer"},
   };
   for (const auto& c : cases) {

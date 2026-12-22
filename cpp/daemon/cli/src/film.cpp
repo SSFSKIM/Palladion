@@ -1,6 +1,7 @@
 #include "palladion/daemon/cli/film.h"
 
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <set>
 #include <stdexcept>
@@ -18,7 +19,8 @@ using json::Value;
 namespace {
 
 constexpr const char* kFormat = "palladion.film/1";
-constexpr std::int64_t kMostFrames = std::int64_t(1) << 32;  // two years at 60 a second: in Flicks still an int64
+constexpr std::int64_t kMostSeconds = std::int64_t(1) << 32;  // in Flicks still an int64
+constexpr std::int64_t kMostFrames = kMostSeconds;  // two years at 60 a second
 
 struct Wrong : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -51,11 +53,11 @@ class Fields {
     return s;
   }
   // A whole number from `least` on.
-  std::int64_t whole(const char* name, std::int64_t least = 0) const { return whole(*v_.get(name), name, least); }
+  std::int64_t whole(const char* name, std::int64_t least = 0) const { return whole(*v_.get(name), name, least, kMostFrames); }
   std::pair<std::int64_t, std::int64_t> fraction(const char* name, std::int64_t least) const {
     const std::vector<Value>& x = list(name);
     if (x.size() != 2) throw Wrong(where_ + ": \"" + name + "\" is not a pair of whole numbers");
-    return {whole(x[0], name, least), whole(x[1], name, 1)};
+    return {whole(x[0], name, least, INT64_MAX), whole(x[1], name, 1, INT64_MAX)};
   }
   double number(const char* name) const {
     const double d = of(name, Value::Type::Number, "a number").number;
@@ -70,10 +72,10 @@ class Fields {
     if (v.type != type) throw Wrong(where_ + ": \"" + name + "\" is not " + what);
     return v;
   }
-  std::int64_t whole(const Value& v, const char* name, std::int64_t least) const {
+  std::int64_t whole(const Value& v, const char* name, std::int64_t least, std::int64_t most) const {
     const std::optional<std::int64_t> n = v.type == Value::Type::Number ? args::whole(v.text) : std::nullopt;
-    if (!n || *n < least || *n > kMostFrames)
-      throw Wrong(where_ + ": \"" + name + "\" is not a whole number from " + std::to_string(least) + " on");
+    if (!n || *n < least || *n > most)
+      throw Wrong(where_ + ": \"" + name + "\" is not a whole number from " + std::to_string(least) + " to " + std::to_string(most));
     return *n;
   }
   const Value& v_;
@@ -127,6 +129,8 @@ std::optional<Film> parse_film(std::string_view text, const fs::path& directory,
       throw Wrong(f.where() + " plays from frame " + std::to_string(m.start) + " up to " + std::to_string(m.end) +
                   ", which is not a part of the film's " + std::to_string(film.frames()));
     std::tie(m.offset_num, m.offset_den) = f.fraction("offset", 0);
+    if (double(m.offset_num) / double(m.offset_den) > double(kMostSeconds))
+      throw Wrong(f.where() + ": its \"offset\" is past the end of any file");
     m.gain_db = f.number("gain_db");
     m.fade_in = f.whole("fade_in"), m.fade_out = f.whole("fade_out");
     if (m.fade_in + m.fade_out > m.end - m.start) throw Wrong(f.where() + ": its fades are longer than it plays");

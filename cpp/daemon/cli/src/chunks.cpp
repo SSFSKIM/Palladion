@@ -238,10 +238,11 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     try {
       p = make_picture(client, o);
     } catch (const DaemonError& e) {
+      if (s.name.empty()) throw;  // a package that is the whole video
       throw DaemonError(e.kind, "shot \"" + s.name + "\": " + e.what());
     }
     if (!p) {
-      std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
+      if (!s.name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
       return std::nullopt;
     }
     const auto drawn = std::ranges::find_if(out, [](const Picture& x) { return x.width != 0; });
