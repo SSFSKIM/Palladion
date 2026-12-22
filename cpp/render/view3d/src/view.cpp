@@ -369,8 +369,19 @@ void record(RecordContext& c, bool requested) {
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const bool build = c.template_index == Build;
+  const bool opaque = c.template_index == Opaque;
+  // Only graph can certify the reader set, including retry carries and
+  // publication. The scissor leaves the viewport and clears whole; every
+  // exterior pixel thus resolves to defined background with no list.
+  const auto& r = c.needed;
+  const bool empty = !r.width || !r.height;
+  const bool restricted = r.width != c.width || r.height != c.height;
+  const gpu::RenderArea area = restricted && !empty ? gpu::RenderArea{r.x, r.y, r.width, r.height}
+                                                   : gpu::RenderArea{};
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
-  auto* e = build ? c.list.render(c.pass, {&extent, 1}) : c.open();
+  const gpu::Attachment targets[] = {{.use = 2}, {.use = 3}, {.use = 4}};
+  auto* e = build ? c.list.render(c.pass, {&extent, 1}, area)
+                  : opaque ? c.list.render(c.pass, targets, area) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   auto tex = [&](U i) { return e->handle(c.uses[i][0]); };
@@ -426,6 +437,16 @@ void record(RecordContext& c, bool requested) {
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
   }
   auto* counts = regions::CounterScope::current();
+  if (counts && opaque) {
+    counts->view_raster_pixels += Bytes(r.width) * r.height;
+    counts->restricted_views += restricted;
+  }
+  // Width zero means *whole* to the GPU layer. Keep the clears and
+  // guarded counters above, but submit no geometry for an empty grant.
+  if (empty) {
+    e->end();
+    return;
+  }
   auto emit = [&](Pipeline pipeline, U vertices) {
     e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
     if (counts) {

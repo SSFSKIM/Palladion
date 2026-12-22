@@ -23,6 +23,14 @@ STUB
 cat > stub <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ $# -gt 0 ]]; then
+  [[ "$PALLADION_GPU_EXECUTOR" == "$expected" && "$PALLADION_REQUIRE_GPU" == 1 ]]
+  [[ "$PALLADION_GPU_NO_VALIDATION" == 1 && "$PALLADION_VIEW_TIMING" == 1 ]]
+  [[ -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-} ]]
+  [[ "$1" == "--gtest_filter=ViewTiming.LargeColour" ]]
+  GTEST_FILTER=ViewTiming.LargeColour
+  echo "$GTEST_FILTER" >> calls
+fi
 if [[ $mode == fail ]]; then exit 1; fi
 if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
 if [[ $mode == other ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
@@ -38,6 +46,7 @@ STUB
 cat > bin <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ $1 == --gtest_filter=ViewTiming.* ]]; then exec ./stub "$@"; fi
 [[ $PALLADION_GPU_EXECUTOR == "$expected" && $PALLADION_GPU_NO_VALIDATION == 1 && $PALLADION_VIEW_TIMING == 1 ]]
 [[ $1 == --gtest_filter=ViewCost.ParallelTail && -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-} ]]
 echo ViewCost.ParallelTail >> calls
@@ -49,7 +58,7 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour tail; do
+  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time tail; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -63,6 +72,16 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == regions-time ]]; then
+          diff -u - calls <<'CASES'
+ViewTiming.LargeColour
+CASES
+        elif [[ $job == regions ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.ViewRegions
+ViewControl.LargeColour
+ViewControl.RegionPairs
 CASES
         elif [[ $job == tail ]]; then
           diff -u - calls <<'CASES'

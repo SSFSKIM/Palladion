@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -18,6 +19,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "plane_proxy.h"
+#include "poison.h"
 #include "pressure_graph.h"
 #include "forecast.h"
 #include "cold.h"
@@ -64,6 +66,7 @@ struct Result : frame::CpuFrame {
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
+  regions::Rect middle{};
   A pages = 0, active_pages = 0;
   U readmissions = 0, early_mask = 0;
   std::array<std::array<A, 4>, steps> early_tickets{};
@@ -361,8 +364,24 @@ void register_plane_trial(Registry& r) {
   }
 }
 
-enum class Fold { Whole, Swept, Tier0 };
+enum class Fold { Whole, Swept, Tier0, Adaptive };
 enum class Arithmetic { Pinned, Default };
+
+// Keep the real scissor in both controls. Only the test resolve's poison
+// boundary moves, so missing geometry cannot explain the lost column.
+void register_poison(Registry& r, bool shrink) {
+  Registry source = r;
+  register_view3d(source, ViewStorage::Recyclable);
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.id += ".poison";
+    testing::poison_exterior(copy, shrink);
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
 
 // Under-size one real node pool for one view, not its output or its
 // report. The retry must use the GPU's actual demand. Other steps keep
@@ -460,6 +479,9 @@ struct Cycle {
   bool capture_large = false;
   U group_limit = 0;
   bool plane_proxy = false;
+  bool restrict_views = false;
+  bool poison = false, shrink = false;
+  bool region_pair = false;
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
@@ -561,6 +583,18 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   const auto& u = inst.units.front();
   ASSERT_TRUE(u.recycling.declined.empty()) << u.recycling.declined;
   ASSERT_EQ(u.recycling.views, cycle.enabled ? steps : 0u);
+  U grants = 0;
+  for (const auto& input : u.needed) {
+    if (input.port || input.verdict != NeededInput::Verdict::Granted) continue;
+    ASSERT_GT(input.element, 0u);
+    ASSERT_LT(input.element, steps - 1);
+    const auto& r = result.middle;
+    ASSERT_EQ(input.region, (graph::Region{r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0}));
+    ++grants;
+  }
+  const auto& fold = regions::FrameContext::from(ctx.frame);
+  const bool partial = result.middle != regions::Rect{0, 0, fold.width(), fold.height()};
+  ASSERT_EQ(grants, cycle.enabled && cycle.restrict_views && partial ? steps - 2 : 0u);
   if (cycle.enabled) {
     U pieces = 0;
     for (const auto& slot : u.slots)
@@ -573,6 +607,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   ASSERT_TRUE(prepare(inst, 0, *frame, ctx, &why)) << why;
   auto rec = d.record(frame, u.graph, u.bindings, u.labels);
   ASSERT_TRUE(record(inst, 0, *rec, d, ctx, &why)) << why;
+  ASSERT_EQ(work.restricted_views, grants);
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
@@ -679,7 +714,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   const auto done = d.wait(serial);
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
   ASSERT_EQ(d.errorCount(), 0u);
-  result.gpu.add(done);
+  if (!(cycle.region_pair && cycle.capture_large)) result.gpu.add(done);
   if (cycle.meter) ASSERT_NO_FATAL_FAILURE(cycle.meter->collect(inst, *rec));
   for (const auto& o : out) {
     ASSERT_TRUE(o.submitted);
@@ -730,6 +765,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   }
   ASSERT_EQ(id_segment == UINT32_MAX, carried);
   std::cout << "attempt=" << result.attempts << " recycle=" << cycle.enabled << " views=" << u.judged.size()
+            << " restricted=" << work.restricted_views << " raster_pixels=" << work.view_raster_pixels
             << " draws=" << work.view_draws << " triangles=" << work.view_triangles
             << " stream=" << work.view_stream_bytes << " charge=" << frame->reserved()
             << " overflow=" << bool(cutoff(out)) << "\n";
@@ -845,6 +881,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else if (cycle.plane_proxy) {
     ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
+  } else if (cycle.poison) {
+    ASSERT_NO_FATAL_FAILURE(register_poison(r, cycle.shrink));
   } else if (cycle.audit) {
     tail_control::register_capture(r, counts);
   } else {
@@ -854,7 +892,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
-    regions::register_composite(r);
+    regions::register_composite(r, cycle.restrict_views ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
   }
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, false));
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, true));
@@ -865,8 +903,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // Trace exercises the same roots and counters without allocating a
   // multi-gigabyte host frame. Only native runs supply 4K demand.
   const bool large = (cycle.capacity_only || cycle.capture_large) && !trace;
-  s.output_width = large ? 3840 : cycle.capture_large ? 256 : width;
-  s.output_height = large ? 2160 : cycle.capture_large ? 144 : height;
+  const bool compact_trace = cycle.capture_large || cycle.region_pair;
+  s.output_width = large ? 3840 : compact_trace ? 256 : width;
+  s.output_height = large ? 2160 : compact_trace ? 144 : height;
   const U pixels = s.output_width * s.output_height;
   s.shutter_steps = steps;
   s.samples_3d = 4;
@@ -903,6 +942,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   std::string impl = view_implementation(d.deviceClass(), counts);
   if (cycle.plane_proxy) impl += ".plane";
+  if (cycle.poison) impl += ".poison";
   if (cycle.tail == tail_control::Trial::Parallel) impl += ".parallel32";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
@@ -921,6 +961,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   const bool ink = fold == Fold::Tier0;
   const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold != Fold::Whole,
                                    ink ? regions::OverlaySource::Tier0 : regions::OverlaySource::Unknown);
+  const auto bounds = view.middle_bounds();
+  if (cycle.poison) ASSERT_LT(bounds.x1 - bounds.x0, s.output_width);
   if (ink) {
     ASSERT_EQ(desc.overlay.size(), steps);
     ASSERT_EQ(view.local(), desc.view->steps.size() == 1);
@@ -976,6 +1018,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   result = {};
   result.initial_bytes = inst.instance->units.front().reservation.total();
   result.before_pick = views_before_pick(*inst.instance, *plan.plan);
+  result.middle = bounds;
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
   if (cycle.tail != tail_control::Trial::Off) {
@@ -1247,6 +1290,168 @@ TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
   c.gpuEndNs = 27;
   intervals.add(c);
   EXPECT_FALSE(intervals.complete(3));
+}
+
+// Equality alone could accept matching cleared outputs, or two camera
+// controls which both missed a translucent build on an interior step.
+void check_w3d_capture(const Result& picture) {
+  const U pixels = picture.width * picture.height;
+  ASSERT_EQ(picture.entity.size(), pixels);
+  ASSERT_EQ(picture.linear.size(), pixels * 4);
+  ASSERT_EQ(picture.rgba8.size(), pixels * 4);
+  ASSERT_TRUE(std::ranges::any_of(picture.entity, [](U v) { return v != 0; }));
+  for (U k = 0; k < steps; ++k) ASSERT_GT(picture.accepted[k][0], 0u) << "no nodes at step " << k;
+  bool varied = false;
+  for (U k = 0; k < pixels; ++k) {
+    varied |= picture.linear[4 * k] != picture.linear[0];
+    if (picture.rgba8[4 * k + 3] != 255) FAIL() << "missing packed output at pixel " << k;
+  }
+  ASSERT_TRUE(varied) << "flat picture";
+}
+
+// The moving square is clipped in z, but its projected bounds still select
+// two by two tiles within a single triangle of each of nine static sheets.
+// Exactly nine fragments, one tail32 ticket and no edges per pixel. Move
+// it offscreen in x too to exercise the zero-area grant.
+void check_region_pools(gpu::Device& d, gpu::trace::TraceDevice* trace, bool empty) {
+  auto shot = testing::pressure(width, height, 9, 1);
+  scene::DescriptionBuilder b;
+  b.view(*shot.frame->view);
+  for (auto draw : shot.frame->scene3->draws) b.draw3(draw);
+  auto mover = shot.frame->scene3->draws.front();
+  mover.entity = 10;
+  mover.model.resize(steps, mover.model.front());
+  for (U k = 0; k < steps; ++k) {
+    auto& m = mover.model[k];
+    m[0] = m[5] = 1.f / 16;
+    m[12] = (empty ? 300.f : 32.f) + float(k) / 8;
+    m[13] = -30;
+    m[14] = 10;
+  }
+  b.draw3(mover);
+  b.overlay_step({});
+  auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  Result result;
+  Cycle c{.enabled = true, .position = trace ? UINT32_MAX : 0u, .restrict_views = true};
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, result,
+                                    Fold::Adaptive, Arithmetic::Pinned, false, false, c));
+  ASSERT_EQ(result.middle, empty ? regions::Rect{} : (regions::Rect{184, 112, 200, 128}));
+  const U area = empty ? 0 : 16 * 16;
+  ASSERT_EQ(result.work.view_raster_pixels, 2 * count + (steps - 2) * area);
+  if (trace) return;
+  ASSERT_EQ(result.accepted.front(), result.accepted.back());
+  ASSERT_EQ(result.accepted.front()[2], 112 * 112);
+  const std::array<A, 6> expected{9 * area, 0, area, 0, 0, 0};
+  for (U k = 1; k + 1 < steps; ++k) ASSERT_EQ(result.accepted[k], expected);
+}
+
+void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  for (bool empty : {false, true}) ASSERT_NO_FATAL_FAILURE(check_region_pools(d, trace, empty));
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  ir::Diagnostics diagnostics;
+  auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers), diagnostics);
+  ASSERT_TRUE(desc);
+  TestStore cache(d);
+  ShapeCache shapes;
+  Cycle c{.enabled = true, .position = trace ? UINT32_MAX : 0u};
+  Result whole, restricted;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole,
+                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+  c.restrict_views = true;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, restricted,
+                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+  ASSERT_EQ(whole.initial_bytes, restricted.initial_bytes);
+  ASSERT_EQ(whole.work.restricted_views, 0u);
+  ASSERT_EQ(restricted.work.restricted_views, steps - 2);
+  ASSERT_LT(restricted.work.view_raster_pixels, whole.work.view_raster_pixels);
+  Result retry;
+  c.fail = 3;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, retry,
+                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+  ASSERT_EQ(retry.work.restricted_views, 2 * (steps - 2));
+  c.fail = UINT32_MAX;
+  if (!trace) {
+    ASSERT_NO_FATAL_FAILURE(exact(whole, retry));
+    ASSERT_EQ(retry.accepted, restricted.accepted);
+  }
+  if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, restricted));
+  for (U k = 0; !trace && k < steps; ++k) {
+    SCOPED_TRACE(k);
+    if (!k || k + 1 == steps) {
+      ASSERT_EQ(whole.accepted[k], restricted.accepted[k]);
+      continue;
+    }
+    EXPECT_LT(restricted.accepted[k][0], whole.accepted[k][0]);
+    for (U pool = 1; pool < whole.demand.size(); ++pool)
+      EXPECT_LE(restricted.accepted[k][pool], whole.accepted[k][pool]);
+  }
+  Result stored;
+  c.enabled = false;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, stored,
+                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+  ASSERT_EQ(stored.work.restricted_views, 0u);
+  ASSERT_EQ(stored.accepted, whole.accepted);
+  if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, stored));
+  c.enabled = true;
+  auto camera = scene::describe_snapshot(snapshot(workload, Shot::NoOverlay), diagnostics);
+  ASSERT_TRUE(camera);
+  Result orbit, dense;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, camera, resources, cache, shapes, {}, orbit,
+                                    Fold::Adaptive, Arithmetic::Pinned, false, false, c));
+  ASSERT_EQ(orbit.work.restricted_views, 0u);
+  ASSERT_EQ(orbit.work.view_raster_pixels, count * steps);
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, camera, resources, cache, shapes, {}, dense));
+  if (!trace) {
+    ASSERT_NO_FATAL_FAILURE(check_w3d_capture(orbit));
+    ASSERT_NO_FATAL_FAILURE(exact(dense, orbit));
+  }
+  for (bool shrink : {false, true}) {
+    Result poisoned;
+    c.poison = true;
+    c.shrink = shrink;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, poisoned,
+                                      Fold::Swept, Arithmetic::Pinned, false, false, c));
+    ASSERT_EQ(poisoned.work.view_raster_pixels, restricted.work.view_raster_pixels);
+    ASSERT_EQ(poisoned.work.view_draws, restricted.work.view_draws);
+    ASSERT_EQ(poisoned.work.view_triangles, restricted.work.view_triangles);
+    if (trace) continue;
+    // The resolve can suppress edges or tail tickets, not rasterized nodes.
+    for (U k = 0; k < steps; ++k) ASSERT_EQ(poisoned.accepted[k][0], restricted.accepted[k][0]);
+    if (!shrink) {
+      ASSERT_NO_FATAL_FAILURE(exact(whole, poisoned));
+      ASSERT_EQ(restricted.accepted, poisoned.accepted);
+    } else {
+      ASSERT_EQ(whole.entity, poisoned.entity);
+      U changed = 0;
+      for (U i = 0; i < count; ++i) {
+        if (!std::memcmp(whole.linear.data() + 4*i, poisoned.linear.data() + 4*i, 16)) continue;
+        ASSERT_EQ(i % width, restricted.middle.x0);
+        // With no overlay, six poisoned OW contributions alone add 24
+        // to each linear channel, before the bounded tone-mapped term.
+        for (U channel = 0; channel < 3; ++channel) {
+          const float value = std::bit_cast<float>(poisoned.linear[4*i + channel]);
+          ASSERT_GE(value, 32.f * (steps - 2) / steps);
+          ASSERT_LT(value, 26.f);
+        }
+        ++changed;
+      }
+      ASSERT_GT(changed, 0u) << "missing one-pixel undercoverage witness";
+      std::cout << "poison changed " << changed << " pixels on column " << restricted.middle.x0 << "\n";
+    }
+  }
+}
+
+TEST(ViewControlSoftware, ViewRegions) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_regions(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
 }
 
 void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
@@ -1646,20 +1851,26 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
   ShapeCache shapes;
-  std::array<LocalCapacityTable, 4> tables;
-  std::array<std::array<A, 6>, 4> previous{};
+  // The existing four whole-raster controls, then both counting modes
+  // with the same recycling and swept fold but a smaller view producer.
+  // The sort's comparison needs only the first four.
+  std::array<LocalCapacityTable, 6> tables;
+  const U arms = tails ? 4 : 6;
+  std::array<std::array<A, 6>, 6> previous{};
   for (U i : {0u, feedback_lag}) {
     ir::Diagnostics diagnostics;
     auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers, 317 + i), diagnostics);
     ASSERT_TRUE(desc);
     ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
     Result reference;
-    for (U arm = 0; arm < tables.size(); ++arm) {
+    decltype(reference.accepted) reduced{};
+    for (U arm = 0; arm < arms; ++arm) {
       SCOPED_TRACE(arm);
-      const bool recycle = tails || (arm & 1), requested = arm & 2;
+      const bool regional = !tails && arm >= 4;
+      const bool recycle = tails || regional || (arm & 1), requested = regional ? arm == 5 : (arm & 2);
       Cycle c{.enabled = recycle, .history = &tables[arm], .previous = &previous[arm],
               .position = i, .horizon = feedback_lag, .compare_policy = true, .candidate = true,
-              .early_test = true, .requested = requested, .capture_large = true};
+              .early_test = true, .requested = requested, .capture_large = true, .restrict_views = regional};
       if (tails) c.tail = arm & 1 ? tail_control::Trial::Parallel : tail_control::Trial::Serial;
       Result picture;
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, picture,
@@ -1685,24 +1896,145 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
         ASSERT_TRUE(std::ranges::all_of(picture.rgba8, [=](auto v) { return v == marker; }));
         ASSERT_TRUE(std::ranges::all_of(picture.linear, [=](auto v) { return v == 0x01010101u * marker; }));
       } else {
-        ASSERT_TRUE(std::ranges::any_of(picture.entity, [](U v) { return v != 0; }));
-        bool varied = false;
-        for (U k = 0; k < pixels; ++k) {
-          varied |= picture.linear[4 * k] != picture.linear[0];
-          if (picture.rgba8[4 * k + 3] != 255) FAIL() << "missing packed output at pixel " << k;
-        }
-        ASSERT_TRUE(varied) << "flat picture";
+        ASSERT_NO_FATAL_FAILURE(check_w3d_capture(picture));
       }
       if (tails && !trace) ASSERT_GT(picture.demand[2], 0u);
       if (arm) {
-        ASSERT_EQ(reference.accepted, picture.accepted);
+        if (!regional) {
+          ASSERT_EQ(reference.accepted, picture.accepted);
+        } else {
+          ASSERT_EQ(picture.work.restricted_views, (steps - 2) * picture.attempts);
+          ASSERT_EQ(reference.accepted.front(), picture.accepted.front());
+          ASSERT_EQ(reference.accepted.back(), picture.accepted.back());
+          for (U k = 1; k + 1 < steps; ++k)
+            for (U p = 0; p < picture.demand.size(); ++p)
+              ASSERT_LE(picture.accepted[k][p], reference.accepted[k][p]);
+          if (!requested) reduced = picture.accepted;
+          else ASSERT_EQ(reduced, picture.accepted);
+        }
         if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, picture));
       } else {
         reference = std::move(picture);
       }
     }
     std::cout << "colour frame=" << 317 + i << " pixels=" << reference.entity.size()
-              << " arms=4 lag=" << i << " trace=" << bool(trace) << "\n";
+              << " arms=" << arms << " lag=" << i << " trace=" << bool(trace) << "\n";
+  }
+}
+
+// Anchor both arms to colour-checked demand on this device. Only the
+// subsequent pairs use CapacityViews' roots (no colour readback). Alternate
+// order and require one submission with the same whole-frame forecast.
+void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  constexpr U samples = 8;
+  const bool timed = !trace && !d.validationState().api;
+  for (auto [shot, i] : {std::pair{Shot::Movers, 0u}, std::pair{Shot::Movers, feedback_lag},
+                         std::pair{Shot::NoOverlay, 0u}}) {
+    const bool camera = shot == Shot::NoOverlay;
+    const Fold fold = camera ? Fold::Adaptive : Fold::Swept;
+    ir::Diagnostics diagnostics;
+    auto desc = scene::describe_snapshot(snapshot(workload, shot, 317 + i), diagnostics);
+    ASSERT_TRUE(desc);
+    ASSERT_EQ(desc->view->steps.size(), camera ? steps : 1u);
+    LocalCapacityTable hints;
+    Cycle c{.enabled = true, .position = i, .horizon = feedback_lag, .compare_policy = true,
+            .candidate = true, .early_test = true, .region_pair = true};
+    std::array<decltype(Result::accepted), 2> reports;
+    std::vector<U> ids;
+    regions::Rect r;
+    double fraction;
+    {
+      auto capture = c;
+      capture.capture_large = true;
+      capture.history = &hints;
+      std::array<A, 6> previous{};
+      capture.previous = &previous;
+      Result seed, regional;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, seed,
+                                        fold, Arithmetic::Pinned, false, false, capture));
+      ASSERT_GT(hints.size(), 0u);
+      auto capacities = hints;
+      capture.history = &capacities;
+      capture.previous = nullptr;
+      capture.restrict_views = true;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, regional,
+                                        fold, Arithmetic::Pinned, false, false, capture));
+      ASSERT_EQ(regional.attempts, 1u);
+      ASSERT_EQ(regional.fitted, (1u << steps) - 1);
+      ASSERT_EQ(regional.middle, seed.middle);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(seed));
+      // Trace stamps colour by attempt number; the cold seed can retry.
+      if (trace && seed.attempts != regional.attempts) {
+        ASSERT_EQ(seed.entity, regional.entity);
+      } else {
+        ASSERT_NO_FATAL_FAILURE(exact(seed, regional));
+      }
+      if (camera || trace) {
+        ASSERT_EQ(seed.accepted, regional.accepted);
+      } else {
+        ASSERT_EQ(seed.accepted.front(), regional.accepted.front());
+        ASSERT_EQ(seed.accepted.back(), regional.accepted.back());
+        bool saved_nodes = false;
+        for (U k = 1; k + 1 < steps; ++k) {
+          SCOPED_TRACE(k);
+          ASSERT_GT(regional.accepted[k][0], 0u);
+          ASSERT_LE(regional.accepted[k][0], seed.accepted[k][0]);
+          saved_nodes |= regional.accepted[k][0] < seed.accepted[k][0];
+        }
+        ASSERT_TRUE(saved_nodes) << "no fragment reduction in the six middle views";
+      }
+      r = seed.middle;
+      fraction = double(r.x1 - r.x0) * (r.y1 - r.y0) / (double(seed.width) * seed.height);
+      ASSERT_EQ(fraction == 1., camera);
+      reports = {seed.accepted, regional.accepted};
+      ids = std::move(seed.entity);
+    }  // Release both 4K colour captures before the pairs.
+    c.capacity_only = true;
+    std::array<double, samples> whole{}, selected{}, saved{};
+    for (U pair = 0; pair < (timed ? samples : 2u); ++pair) {
+      A bytes = 0;
+      for (U turn : {0u, 1u}) {
+        auto capacities = hints;
+        c.history = &capacities;
+        c.restrict_views = (pair + turn) % 2;
+        Result frame;
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, frame,
+                                          fold, Arithmetic::Pinned, false, false, c));
+        ASSERT_EQ(frame.attempts, 1u);
+        ASSERT_TRUE(frame.linear.empty() && frame.rgba8.empty());
+        ASSERT_EQ(frame.entity, ids);
+        ASSERT_EQ(frame.middle, r);
+        ASSERT_EQ(frame.work.restricted_views, c.restrict_views && !camera ? steps - 2 : 0u);
+        ASSERT_EQ(frame.fitted, (1u << steps) - 1);
+        ASSERT_EQ(frame.accepted, reports[c.restrict_views]);
+        if (!turn) bytes = frame.initial_bytes;
+        ASSERT_EQ(frame.initial_bytes, bytes);
+        if (!timed) continue;
+        ASSERT_TRUE(frame.gpu.complete(1));
+        (c.restrict_views ? selected : whole)[pair] = double(frame.gpu.first) / 1e6;
+        std::cout << "view_pair frame=" << 317 + i << " camera=" << camera << " pair=" << pair << " turn=" << turn
+                  << " selected=" << c.restrict_views << " granted=" << frame.work.restricted_views
+                  << " rect_share=" << (c.restrict_views ? fraction : 1.) << " raster_pixels=" << frame.work.view_raster_pixels
+                  << " bytes=" << bytes << " charge=" << frame.charge << " gpu_ns=" << frame.gpu.first << "\n";
+      }
+      saved[pair] = whole[pair] - selected[pair];
+    }
+    if (timed) {
+      // Difference first, then median and range. Positive saves GPU time.
+      auto median = [](auto& values) {
+        std::ranges::sort(values);
+        return (values[samples / 2 - 1] + values[samples / 2]) / 2;
+      };
+      std::cout << "view_summary frame=" << 317 + i << " camera=" << camera << " pairs=" << samples
+                << " granted=" << (camera ? 0u : steps - 2) << " rect_share=" << fraction
+                << " whole_median_ms=" << median(whole) << " selected_median_ms=" << median(selected)
+                << " saved_median_ms=" << median(saved) << " saved_min_ms=" << saved.front()
+                << " saved_max_ms=" << saved.back() << "\n";
+    }
   }
 }
 
@@ -1728,7 +2060,7 @@ void validated(Control check, bool intervals = false) {
   auto options = tk::options();
   options.submissionTiming = intervals;
   if (check == check_capacity || check == check_policy || check == check_requests ||
-      check == check_large_colour || check == check_large_tail)
+      check == check_large_colour || check == region_pairs || check == check_large_tail)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -1739,6 +2071,8 @@ void validated(Control check, bool intervals = false) {
 }
 
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
+TEST(ViewControlTrace, ViewRegions) { traced(check_regions); }
+TEST(ViewControl, ViewRegions) { validated(check_regions); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
 TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
 TEST(ViewControl, LearnedViews) { validated(check_learning); }
@@ -1750,6 +2084,20 @@ TEST(ViewControlTrace, PolicyViews) { traced(check_policy); }
 TEST(ViewControl, PolicyViews) { validated(check_policy); }
 TEST(ViewControlTrace, LargeColour) { traced(check_large_colour); }
 TEST(ViewControl, LargeColour) { validated(check_large_colour); }
+TEST(ViewControlTrace, RegionPairs) { traced(region_pairs); }
+TEST(ViewControl, RegionPairs) { validated(region_pairs); }
+TEST(ViewTiming, LargeColour) {
+  if (!std::getenv("PALLADION_VIEW_TIMING")) GTEST_SKIP() << "run after validated LargeColour";
+  auto options = tk::options();
+  ASSERT_FALSE(options.validation);
+  options.reclaimThread = false;
+  options.submissionTiming = true;
+  PLD_GPU_OPEN(d, options);
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  ASSERT_FALSE(d->validationState().api || d->validationState().shader);
+  ASSERT_NO_FATAL_FAILURE(region_pairs(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
 TEST(ViewControlTrace, ParallelTail) { traced(check_tail); traced(check_large_tail); }
 TEST(ViewControl, ParallelTail) { validated(check_tail); }
 TEST(ViewControl, ParallelTailLarge) { validated(check_large_tail); }
@@ -1883,6 +2231,16 @@ void check_ink(gpu::Device& d, gpu::trace::TraceDevice* trace, const perf::w3d::
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, whole));
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, local, Fold::Tier0));
     if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, local));
+    if (shot == Shot::InkMovers) {
+      Result restricted;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, restricted,
+          Fold::Tier0, Arithmetic::Pinned, false, false, {.enabled = true, .restrict_views = true}));
+      // The progress bar reaches beyond the 3D movers. Its changing strip
+      // requires the entire tile row even where the view alone holds.
+      EXPECT_EQ(restricted.middle.x0, 0u);
+      EXPECT_EQ(restricted.middle.x1, width);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, restricted));
+    }
   }
 }
 

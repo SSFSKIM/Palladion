@@ -216,6 +216,8 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.recycling.views, 0u);
   ASSERT_NE(u.recycling.declined.find("2 readers"), std::string::npos) << u.recycling.declined;
+  ASSERT_FALSE(u.needed.empty());
+  for (const auto& in : u.needed) EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
   U pieces = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
     const auto& slot = u.slots[i];
@@ -359,6 +361,12 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
     }
     EXPECT_EQ(answered, 8u);
     const auto& host = instance.units.back();
+    ASSERT_EQ(host.needed.size(), 8u);
+    for (const auto& in : host.needed) {
+      EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
+      if (ctx.plan->products[in.product].recyclable)
+        EXPECT_EQ(in.verdict, NeededInput::Verdict::ProducedElsewhere);
+    }
     U shadow = 0;
     for (U w : host.works) {
       const auto& work = instance.works[w];
@@ -1090,10 +1098,11 @@ struct Cut {
   bool recycle = false;
   U step = 3;
   U moving_frame = 0;
+  bool check_region = false;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
                   Cut cut = {}) {
-  const auto [restart, failed_step, moving] = cut;
+  const auto [restart, failed_step, moving, check_region] = cut;
   const bool edges_only = fault == Fault::Edge;
   // How many views a stored retry carries (set from the first instance below): with ids asked, the pick is a
   // Readback root whose last write lies in the unit's last segment (graph's L4), so the views judged after it share
@@ -1103,7 +1112,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
-  const perf::w3d::Workload workload({.frames = 317});
+  const perf::w3d::Workload workload({.frames = check_region ? 417u : 317u});
   const auto bytes = workload.snapshot(moving ? moving : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
   if (moving) {
@@ -1132,7 +1141,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   } else {
     register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
   }
-  regions::register_composite(r);
+  regions::register_composite(r, regions::ViewReads::ActiveTiles);
   const auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
@@ -1219,6 +1228,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
+      if (check_region) {
+        const auto& u = inst.instance->units.front();
+        const auto r = frame->middle_bounds();
+        const auto active = std::uint64_t(r.x1 - r.x0) * (r.y1 - r.y0);
+        ASSERT_GT(active, 0u);
+        ASSERT_LT(active, 3840u * 2160);
+        ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), 6);
+        std::cout << "4K view frame=" << moving << " rect=" << r.x0 << "," << r.y0 << " to "
+                  << r.x1 << "," << r.y1 << " active_pixels=" << active
+                  << " active_tiles=" << frame->active() << "\n";
+        continue;
+      }
       if (moving) {
         if (!apple) continue;
         const auto& old = inst.instance->units.front();
@@ -1288,6 +1309,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       continue;
     }
     if (!failed_step || (!restart && failed_step == 3)) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
+    if (moving && restart) {
+      ASSERT_TRUE(frame->local());
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc));
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc, true));
+      auto off = ctx;
+      off.reuse_scratch = false;
+      auto staged = instantiate(off);
+      ASSERT_TRUE(staged.instance) << staged.error;
+      const auto& unit = staged.instance->units.front();
+      ASSERT_EQ(unit.needed.size(), 8u);
+      for (const auto& in : unit.needed) EXPECT_EQ(in.verdict, NeededInput::Verdict::NotRecycled);
+    }
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
@@ -1329,6 +1362,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+      EXPECT_EQ(attempt.restricted_views, moving && restart ? 6u : 0u);
 
       // The retry may record the same geometry without preparing it again.
       // Count actual calls including the single batched draw of all glyphs.
@@ -1431,6 +1465,10 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   check_replay(Fault::NodeAndEdge);
 }
 
+TEST(View3dRecord, OnlyPrivateMiddlesGetAGrantIncludingOnQueueReplay) {
+  check_replay(Fault::Queue, Schedule::Default, false, {true, 0, 17});
+}
+
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
   check_replay(Fault::Edge);
 }
@@ -1469,6 +1507,11 @@ TEST(View3dRecord, ColdRetryAndReadmissionAtZeroCutHaveTheSameLayout) {
   for (U frame : {195u, 196u, 197u, 198u})
     for (bool recycle : {false, true})
       ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {recycle, 0, frame}));
+}
+
+TEST(View3dRecord, PairedPositionsActuallyGrantSixScissorsAtNativeExtent) {
+  for (U frame : {317u, 321u})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {true, 0, frame, true}));
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
