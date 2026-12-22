@@ -108,6 +108,13 @@ class JobSource {
   virtual ~JobSource() = default;
   // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
+  // How many equal frames in a row the position stands for: it is described and drawn once, and put out that many times.
+  // The same answer for the whole job, from any thread. Only a proof that nothing drawn changes over the whole of them
+  // makes a run (scene::OpenedScene::runs), never equal keys at its ends.
+  virtual std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const {
+    (void)stream, (void)pos;
+    return 1;
+  }
 };
 
 // The pool's threads when nobody names a count: the CPUs this process may run on, less one each for the scheduler, the
@@ -252,6 +259,7 @@ class Engine {
   // the layer's figure then, before the core hears of any of them. Set before the first job is added.
   std::function<void(AttemptId, std::size_t)> onHoldDropped_;
   class Resolver;
+  class ViewsChooser;
   class Capacities;
   class FixedCapacities;
   struct UnitTrack;
@@ -288,6 +296,7 @@ class Engine {
   void learnTiming(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
+  std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
   std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
@@ -301,9 +310,16 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
+  // refusal ends the job (the plan, "The composite's views per pass").
+  graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
+                                    std::uint64_t estimate);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
   // chunks it is made of.
   bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
+  // of one, 0 while nothing has measured it.
+  bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   // Under coreM_ and eM_: takes out the attempts whose instances the core is done with; the caller destroys them outside
@@ -356,6 +372,7 @@ class Engine {
   // it passes.
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
+  bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget.
@@ -424,7 +441,6 @@ class Engine {
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;
-  graph::FirstChooser chooser_;
   std::atomic<std::uint64_t> attributed_{0};
 
   std::thread scheduler_;

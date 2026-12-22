@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "fixed_store.h"
+#include "folds.h"
 #include "loop_rate.h"
 #include "loop_threads.h"
 #include "palladion/eval/scene.h"
@@ -82,7 +83,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
-  regions::register_composite(registry);
+  source::test::register_folds(registry, d.deviceClass());
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
   job.registry = registry.freeze();
@@ -142,7 +143,10 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     if (!measured) job.renderEpoch = ir::blake3(base.renderEpoch.bytes);
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), 0);
-    job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store);
+    // Every frame a position of its own: this row times drawing, beside a renderer that is asked for every frame too.
+    job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
+                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                         source::ViewBounds::Whole, source::Positions::Frames);
     std::shared_ptr<Counted> counted;
     if (verify) job.source = counted = std::make_shared<Counted>(job.source);
     media::LoopRawSinkOptions raw;

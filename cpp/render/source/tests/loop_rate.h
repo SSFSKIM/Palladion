@@ -30,16 +30,6 @@ namespace palladion::render::source::rate {
 inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
 
-// #636 makes register_composite take a second, defaulted ViewReads.
-// Refuse the opt-in arm on older builds instead of reporting a no-op.
-template<class... Args>
-void active_tiles(graph::Registry& r, void (*registration)(graph::Registry&, Args...)) {
-  if constexpr (sizeof...(Args) == 1)
-    registration(r, Args::ActiveTiles...);
-  else
-    throw std::runtime_error("regions requires the #636 composite and graph support");
-}
-
 // Every submission's GPU interval, by frame, for a profile. Read as the job goes: the layer keeps the last few thousand.
 class GpuTimes {
  public:
@@ -370,7 +360,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
-        graph::TodayRoots{{graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole);
+        graph::TodayRoots{{graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        Positions::Frames);
   };
   {
     auto preload = source(first - warm, warm + count);
