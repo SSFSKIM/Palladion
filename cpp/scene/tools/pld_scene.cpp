@@ -1232,7 +1232,7 @@ int threads_cmd(const Args& a) {
 
 /// pld-scene reruns <package> [--steps n] [--frames a:b]: per frame in order on one worker, what its
 /// generators ran (M4's row from C3: the frames a read-driven plot runs again): the geometry memo's
-/// outputs made (a generator run), hits and misses, and the evaluation steps run, for every frame
+/// outputs made and the steps its gate ran past it (each a generator run), hits and misses, and the evaluation steps run, for every frame
 /// where any is non-zero; then the frames with a generator run, as ranges. Production runs every
 /// generated node's step on every frame it evaluates the node; this counts N1's. Untimed; a refused
 /// frame is counted, and with one the run prints "complete": false and exits 1.
@@ -1259,18 +1259,20 @@ int reruns_cmd(const Args& a) {
     if (!w.describe(f, steps, x)) ++refused;
     const scene::WorkerCounts e = w.counts();
     const std::uint64_t dm = e.geometry.made - b.geometry.made, dh = e.geometry.hits - b.geometry.hits,
-                        dx = e.geometry.misses - b.geometry.misses, ds = e.steps_run - b.steps_run;
-    made += dm, hits += dh, misses += dx;
-    if (dm) {
+                        dx = e.geometry.misses - b.geometry.misses, ds = e.steps_run - b.steps_run,
+                        dg = e.memo_gated - b.memo_gated;
+    made += dm + dg, hits += dh, misses += dx;
+    if (dm || dg) {
       ++ran_frames;
       if (!ranges.empty() && ranges.back().second == f - 1) ranges.back().second = f;
       else ranges.push_back({f, f});
     }
-    if (dm || dh || dx) {
-      std::printf("%s\n {\"frame\": %lld, \"made\": %llu, \"hits\": %llu, \"misses\": %llu, \"steps_run\": %llu}",
+    if (dm || dh || dx || dg) {
+      std::printf("%s\n {\"frame\": %lld, \"made\": %llu, \"gated\": %llu, \"hits\": %llu, \"misses\": %llu, "
+                  "\"steps_run\": %llu}",
                   comma ? "," : "", static_cast<long long>(f), static_cast<unsigned long long>(dm),
-                  static_cast<unsigned long long>(dh), static_cast<unsigned long long>(dx),
-                  static_cast<unsigned long long>(ds));
+                  static_cast<unsigned long long>(dg), static_cast<unsigned long long>(dh),
+                  static_cast<unsigned long long>(dx), static_cast<unsigned long long>(ds));
       comma = true;
     }
   }
