@@ -234,6 +234,7 @@ enum class Mutation : std::uint8_t {
   CoverSkipsPlacement,       // the winner's next need leaves out what its standing placement still asks      -> return
   AdmitInProductTurn,        // a non-winner is admitted beside the winner's queued Device creation          -> return
   DerivedTicketNoTurn,       // ... walks beside the winner's queued retry at the derived budget             -> return
+  SupersededLosesTurn,       // the winner's superseded walk starts again without the turn its ticket began     -> return
   // One item of what the winner has only by leading (Core::Lead) not let go when the lead passes (its other three are
   // HoldOutlivesWinner, DisplacedPlacementWaits and DisplacedGrowerWaits):
   DeviceTurnOutlivesWinner,  // a placement's turn                                                          -> lead
@@ -951,6 +952,7 @@ class Core {
     Req productWait;  // drains by Room or an obsolete Device subscription’s detach acknowledgment
     Obstacle productObstacle = Obstacle::None;
     std::uint64_t productRequest = 0;
+    Obstacle askAgain = Obstacle::None;  // what refused the superseded walk it starts over from
     // The winner's attempt when a deferral began: read only by the CoverWaitLatched mutant, and digested only under it.
     AttemptId coverLatch = 0;
     std::uint32_t leases = 0;     // effects in flight (S4)
@@ -1080,7 +1082,8 @@ class Core {
   void onCancel(const Event&);
   void onDescribed(const Event&);
   void onInstantiated(const Event&);
-  void restartSuperseded(Attempt&, Effect::Kind, Req obsolete);
+  // `refused`: what refused the walk given up, if it was answered Wait.
+  void restartSuperseded(Attempt&, Effect::Kind, Req obsolete, Obstacle refused);
   void onAdmitted(const Event&);
   void onRoom(const Event&);
   void onGrowAnswer(const Event&);
@@ -1130,6 +1133,7 @@ class Core {
   // waits on a Device ticket is held out until the winner's round is recorded or it is the winner no more.
   void holdOut(const Attempt& a);
   void passLead();    // the lead has passed: lets go all of Lead, and wakes the refused binds
+  void beginProducts(const Attempt& winner, bool device);  // the products' turn, from its ticket's call
   void settleLead();  // ... and the attempts' own waits that only a winner may stand on; run at every pass of the pump
   void letGo(bool all);
   void lostToWinner(Attempt& a);                   // S4's cover rule: its position lost to the winner           // the cover rule's room: the winner's next need and its own                     // an edit attempt with a unit not yet admitted or grown

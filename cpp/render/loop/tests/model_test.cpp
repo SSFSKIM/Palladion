@@ -9,6 +9,7 @@
 // beyond the modelled arena rule; histories longer than its depth.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -3784,6 +3785,41 @@ TEST(DeviceRoom, DerivedTicketNoTurn) {
 TEST(DeviceRoom, WalkBesideDerivedWait) {
   expectRed(besideDerivedWait(), Mutation::WalkBesideDerivedWait, "return: non-winner's product walk started");
 }
+// The winner's walk is refused at the derived budget and then superseded: what it read goes with the later position that
+// made it, revoked for the room. The walk it starts instead asks for the same room, and no neighbour's starts beside it.
+// From the later position's walk having come first, the earlier one refused and the head submitted.
+WorldConfig supersededWalk() {
+  WorldConfig w = world("product/superseded-walk", 16);
+  w.pooled = true;
+  w.derivedLimit = 3;
+  w.productBytes = 1;
+  w.productSizes[kK] = 2;
+  w.jobs = {job(1, 3, 1, 0, 3)};
+  for (Key k : {kK, kK + 1, kK + 2}) w.products[k] = UnitPlan{};
+  w.jobs[0].positions[0].reads = {kK};
+  w.jobs[0].positions[1].reads = {kK + 1, kK + 2};
+  w.jobs[0].positions[2].reads = {kK + 1};
+  return w;
+}
+std::optional<std::vector<Action>> toTheSupersededWalk() {
+  return steer(supersededWalk(), [](const World& x, const Core& c, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i)  // the second position's walk waits for the third's
+      if (acts[i].kind != Action::Kind::Pool || x.pool[acts[i].index].kind != Effect::Kind::Instantiate ||
+          x.pool[acts[i].index].att != 2 || c.phase(3) > Phase::Instantiating) return i;
+    return acts.size();
+  }, [](const World& x, const Core& c) { return !x.productWaiters.empty() && c.phase(1) == Phase::Submitted; });
+}
+TEST(DeviceRoom, SupersededWalk) {
+  const WorldConfig w = supersededWalk();
+  const auto prefix = toTheSupersededWalk();
+  ASSERT_TRUE(prefix);
+  const Result r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  expectHeldRed(w, prefix, Mutation::SupersededLosesTurn, "return: non-winner's product walk started");
+}
+
 // The later worker has resolved K but not its next key. The head takes
 // K over, making the first generation obsolete, while the old lease is out.
 TEST(DeviceRoom, ResolvingLease) {

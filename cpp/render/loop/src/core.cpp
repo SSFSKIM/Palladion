@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <tuple>
+#include <utility>
 
 namespace palladion::render::loop {
 
@@ -109,6 +110,7 @@ const char* name(Mutation m) {
     case Mutation::WaitSkipsProducts: return "wait-skips-products";
     case Mutation::WalkBesideDerivedWait: return "walk-beside-derived-wait";
     case Mutation::WaitSkipsChild: return "wait-skips-child";
+    case Mutation::SupersededLosesTurn: return "superseded-loses-turn";
     case Mutation::DeviceTurnOutlivesWinner: return "device-turn-outlives-winner";
     case Mutation::ProductTurnOutlivesWinner: return "product-turn-outlives-winner";
     case Mutation::ImmediateReplay: return "immediate-replay";
@@ -1300,7 +1302,7 @@ void Core::onDescribed(const Event& e) {
 // A takeover can precede the worker answer, race its Room, or come
 // after the answer while it is parked. The invalidated walk must not
 // wait for a return: the unmade claim itself may have nothing to drop.
-void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
+void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete, Obstacle refused) {
   if (productWaiters_) reclaimDue_ = true;
   if (obsolete) {
     if (config_.mutation == Mutation::EraseBeforeDetach) pending_.erase(obsolete);
@@ -1328,6 +1330,7 @@ void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
     if (config_.mutation == Mutation::AbandonAdoptions) a.adopted.clear();
     dropClaimsKeepingAdopted(a);
     a.phase = Phase::Candidate;
+    a.askAgain = refused;
   }
 }
 
@@ -1358,7 +1361,8 @@ void Core::onInstantiated(const Event& e) {
   // previous walk may have followed a producer edge that is now a hit.
   // Its registered ticket still drains but cannot answer another walk.
   if (a->death == Death::None && superseded && config_.mutation != Mutation::SupersededVerdict) {
-    restartSuperseded(*a, kind, e.answer == Answer::Wait ? e.req : Req{});
+    restartSuperseded(*a, kind, e.answer == Answer::Wait ? e.req : Req{},
+                      e.answer == Answer::Wait ? e.obstacle : Obstacle::None);
     return;
   }
   if (e.answer == Answer::Wait && a->death == Death::None) {
@@ -1957,6 +1961,12 @@ void Core::passLead() {
   bindWake(0);  // a refused bind waited for room beside the winner before
 }
 
+void Core::beginProducts(const Attempt& winner, bool device) {
+  passLead();
+  lead_.productTurn = winner.id;
+  lead_.productTurnDevice = device;
+}
+
 void Core::settleLead() {
   passLead();
   letGo(false);
@@ -2493,15 +2503,11 @@ void Core::onRoom(const Event& e) {
       const bool winner = isWinner(*a);
       if ((a->reresolve && config_.mutation != Mutation::KeepParkedProduct) ||
           (!winner && !mayTake(*a, Take::Product))) {
-        restartSuperseded(*a, pd.kind, {});
+        restartSuperseded(*a, pd.kind, {}, a->productObstacle);
         return;
       }
       const bool device = a->productObstacle == Obstacle::Device;
-      if (winner && (device || config_.mutation != Mutation::DerivedTicketNoTurn)) {
-        passLead();
-        lead_.productTurn = a->id;
-        lead_.productTurnDevice = device;
-      }
+      if (winner && (device || config_.mutation != Mutation::DerivedTicketNoTurn)) beginProducts(*a, device);
       a->productWait = {};
       a->productObstacle = Obstacle::None;
       a->productRequest = 0;
@@ -4342,7 +4348,7 @@ bool Core::submitUnits(Attempt& a) {
 bool Core::advance(Attempt& a, bool winner) {
   if (a.death != Death::None) return false;
   if (a.reresolve && a.productWait && config_.mutation != Mutation::KeepParkedProduct) {
-    restartSuperseded(a, pending_.at(a.productWait).kind, a.productWait);
+    restartSuperseded(a, pending_.at(a.productWait).kind, a.productWait, a.productObstacle);
     return true;
   }
   if (a.reresolve && (a.phase == Phase::WaitingClaims || a.phase == Phase::Candidate || a.phase == Phase::Admitting)) {
@@ -4390,6 +4396,11 @@ bool Core::advance(Attempt& a, bool winner) {
       pd.kind = Effect::Kind::Instantiate;
       pending_[x.req] = pd;
       ++a.leases;
+      // The winner asks again for what its superseded walk was refused. The room is still its own: no neighbour's walk
+      // starts before the answer, which is what ends the turn.
+      if (const Obstacle refused = std::exchange(a.askAgain, Obstacle::None);
+          winner && refused != Obstacle::None && config_.mutation != Mutation::SupersededLosesTurn)
+        beginProducts(a, refused == Obstacle::Device);
       emit(x);
       return true;
     }
@@ -5047,6 +5058,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     if (config_.mutation == Mutation::CoverWaitLatched) h(a.coverLatch);
     h(a.retries);
     for (Key k : a.adopted) h(k ^ 0xad00000000ull);
+    if (a.askAgain != Obstacle::None) h(std::uint64_t(a.askAgain) ^ 0xad10000000ull);
     h(a.req);
     if (a.productWait) {
       h(a.productWait);
