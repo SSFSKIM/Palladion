@@ -6,15 +6,19 @@ from __future__ import annotations
 import copy
 import random
 import re
+import runpy
 
 import numpy as np
 import pytest
 
 import palladion as P
-from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
+from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.plot import _crowd_layout as layout
 from palladion.plot._crowd_moves import CLEAR, meets, pairs
 from palladion.plot.crowd import LEAST, RADIUS, Crowd, Gathering, _parts
+from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
+
+from .conftest import ROOT
 
 COUNTS = {"ill": {"positive": 9, "negative": 1}, "well": {"positive": 99, "negative": 891}}
 FIELD = P.Area(-6.5, -2.5, 6.5, 2.5, "field")
@@ -266,7 +270,8 @@ def test_gaps_are_kept_for_every_split_there_may_be():
         assert _parts(counts).count == c.count()
 
 
-def test_a_crowd_in_a_layout_is_one_item_and_leaves_its_slot_for_a_place_of_the_frame(release):  # noqa: F811
+@needs_daemon
+def test_a_crowd_in_a_layout_is_one_item_and_leaves_its_slot_for_a_place_of_the_frame(measured):  # noqa: F811
     scene, c = P.Scene(), P.Crowd(COUNTS, width=5, height=3)
     head = P.Text("People")
     P.Flex(head, c, direction="column", gap=.4)
@@ -278,3 +283,10 @@ def test_a_crowd_in_a_layout_is_one_item_and_leaves_its_slot_for_a_place_of_the_
     scene.play(c["positive"].animate.shift(P.UP))
     assert np.allclose(c["positive"].get_center(), P.UP, atol=1e-6)
     assert np.allclose(c.marks("ill", "positive"), c["ill", "positive"].centres())
+
+
+@needs_daemon
+@pytest.mark.parametrize("data", ["usual", "rare"])
+def test_one_script_plays_a_thousand_people_and_a_hundred_thousand(measured, data):  # noqa: F811
+    example = runpy.run_path(str(ROOT / "examples" / "positive_test" / "scene.py"), run_name="example")
+    assert example["build"](*example["DATA"][data]).to_wire()
