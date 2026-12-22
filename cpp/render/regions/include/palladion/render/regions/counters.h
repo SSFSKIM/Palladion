@@ -22,7 +22,8 @@ struct ProducerCounts {
   // Not submission counts or visible geometry: discarded attempts count too.
   std::uint64_t view_draws = 0, view_triangles = 0;
   // Raster area per recorded view, once across opaque and build, and the area its first resolve
-  // visits, in whole groups. Attachment clears stay full size even on a restricted view.
+  // visits, in whole groups, without the one group a chunk with nothing needed still dispatches.
+  // Attachment clears stay full size even on a restricted view.
   std::uint64_t view_raster_pixels = 0, view_resolve_pixels = 0, restricted_views = 0;
 
   ProducerCounts& operator+=(const ProducerCounts& x) noexcept {

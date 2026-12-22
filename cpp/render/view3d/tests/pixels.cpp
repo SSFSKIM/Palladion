@@ -483,6 +483,7 @@ struct Cycle {
   bool restrict_views = false;
   bool poison = false, shrink = false;
   bool region_pair = false;
+  U fill = 0;  // InstanceContext::lifetime_fill
   breakdown::Meter* view_profile = nullptr;
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
@@ -1032,6 +1033,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.capacities = cycle.history ? cycle.history : &capacities;
   ctx.device = &d;
   ctx.frame = view.context();
+  ctx.lifetime_fill = cycle.fill;
   tail_control::Pick pick;
   if (cycle.tail == tail_control::Trial::Parallel) ctx.chooser = &pick;
   if (cycle.meter) {
@@ -1422,6 +1424,14 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   // The resolve visits what the scissor admits: the grant is already whole tiles.
   ASSERT_EQ(whole.work.view_resolve_pixels, count * steps);
   ASSERT_EQ(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
+  // A resolve cut into chunks, some wholly outside the grant, with what it leaves unwritten filled.
+  Result cut;
+  c.fill = 1;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, cut,
+                                    Fold::Swept, Arithmetic::Pinned, true, false, c));
+  c.fill = 0;
+  ASSERT_EQ(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
+  if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, cut));
   Result retry;
   c.fail = 3;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, retry,

@@ -478,7 +478,8 @@ void record(RecordContext& c, bool requested) {
       const auto& need = c.needed;
       U x0 = need.x / 8, x1 = (need.x + need.width + 7) / 8;
       U y0 = std::max(need.y, U(c.chunk.begin)), y1 = std::min(need.y + need.height, U(c.chunk.end));
-      if (!need.width || y0 >= y1) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
+      const bool none = !need.width || y0 >= y1;
+      if (none) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
       const U limit = group_limit(c.sizes);
       const bool limited = (c.width + 7) / 8 > limit || c.chunk.end - c.chunk.begin > limit;
       if (limited) {  // whole rows; the entry reads width from the step
@@ -488,7 +489,7 @@ void record(RecordContext& c, bool requested) {
       } else {
         push.first_row = x0 << 16 | y0;
       }
-      if (counts) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
+      if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       e->dispatch(c.pipelines[limited ? LimitedResolve : ResolveLists], &push, sizeof push,
                   std::min(x1 - x0, limit), std::min(y1 - y0, limit));
     }
