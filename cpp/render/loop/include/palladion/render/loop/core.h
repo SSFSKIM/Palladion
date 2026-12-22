@@ -126,6 +126,7 @@ enum class Mutation : std::uint8_t {
   BothWait,                  // overlap the winner's growth and placement                        -> two waits
   DisplacedPlacementWaits,   // a kept placement outlives its winner                             -> lead
   ReAgeReplays,              // every unsuccessful replay goes to the back of the queue           -> progress
+  AgeEndsWithReplay,         // a replay that ends unserved takes its position's age along         -> progress
   DoubleCountPlacement,     // add the refusing frame to its own whole request twice           -> progress
   PassingLimitFinal,        // treat the lowered, temporary child as a hard limit              -> progress
   SkipJointAdmission,       // rely on preflight after a sibling increased its charge          -> progress
@@ -235,6 +236,7 @@ enum class Mutation : std::uint8_t {
   LastCauseWins,             // an attempt's record keeps its last cause, not its first                  -> cause
   CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
   LoserReturnsEarly,         // a position that lost on the device starts again beside the winner's wait      -> hold
+  ParkedReturnsEarly,        // ... one unwound because it held memory behind the winner's refused bind      -> hold
   HoldNamesAttempt,          // the hold ends with the winner's attempt, before its cold replay              -> hold
   HoldOutlivesWinner,        // a hold stands after its winner ended or was displaced                        -> hold
   HeldClaimKept,             // a held producer keeps its claim, and the winner waits on it                  -> progress
