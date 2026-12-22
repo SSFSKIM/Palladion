@@ -82,7 +82,7 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
 
 Every loop reference (untimed, validation on) and every profile reports the
 fewest and most `units` a frame took, the views each output unit recycled and
-why any were declined, the verdicts on `needed`, the live attempts at each
+why any were declined, the passes that added its views up (`fold_passes`), the verdicts on `needed`, the live attempts at each
 submission (peak and mean), and the most charged to the frame budget and to the
 product store as submissions were made. Those two are samples: a charge that
 came and went between submissions is not in them. The reference also renders one frame by itself first:
@@ -97,7 +97,8 @@ It needs `nvidia-smi`, a single GPU and a machine nothing else uses; without
 the first two it is null.
 
 At eight steps the regions arm is refused before any timing unless every
-frame recycles all its views. Without that it measures the fold alone.
+frame recycles all its views, or adds them all up in one pass, which has to
+hold them all. Without either it measures the fold alone.
 
 ## Which thread
 

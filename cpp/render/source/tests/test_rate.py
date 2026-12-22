@@ -95,11 +95,12 @@ class RateTest(unittest.TestCase):
             rate.check_references(dict(refs, legacy=dict(legacy, adapter="other")))
 
     def test_regions_must_recycle_every_view_before_timing(self):
-        plain = dict(package="p", adapter="gpu", hash="new", recycled_views=[0, 0])
+        plain = dict(package="p", adapter="gpu", hash="new", recycled_views=[0, 0], fold_passes=[8, 8])
         good = dict(plain, recycled_views=[8, 8], recycling_declined="")
         rate.check_recycling(dict(plain=plain, regions=good), 8)
         rate.check_recycling(dict(plain=plain), 8)  # an arm that asks for nothing owes nothing
         rate.check_recycling(dict(regions=dict(good, recycled_views=[0, 0])), 1)  # one view: nothing to reuse
+        rate.check_recycling(dict(regions=dict(plain, recycling_declined="one batch", fold_passes=[1, 1])), 8)  # all in one pass
         for bad in ([0, 0], [0, 8], [7, 8]):
             with self.subTest(views=bad), self.assertRaisesRegex(ValueError, "stored shared"):
                 rate.check_recycling(dict(regions=dict(good, recycled_views=bad,
