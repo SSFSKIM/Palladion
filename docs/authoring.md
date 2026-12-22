@@ -76,6 +76,26 @@ Change only `threshold` from 10 to 8. Six surviving rolls in three columns becom
 
 Why don’t they cross? Different columns stay ordered horizontally. In a column, the second die stays ordered vertically. Every pair moves along a straight line with the same easing and duration, so the gap on the separating axis stays between its starting and ending values. Stagger those moves, change the label widths or wrap the rolls into new columns and you need to check the paths again.
 
+## Move a vertex without redrawing its links
+
+In `Graph`, `DiGraph` and `Flowchart`, links follow the vertex body. Move the label with it if you want both to travel:
+
+```python
+from palladion.chart import Flowchart
+
+f = Flowchart({"A": ["B"], "B": []})
+scene.add(f)
+scene.play(P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2 * P.RIGHT))
+```
+
+Straight links stop at the moving outline, including when you stretch a circle into an ellipse. Layered links carry each port and its last bend with the box. They **do not** search for a new route around obstacles; check the crossings after the move. The arrowhead stays at the destination, even if you reveal the shaft separately with `Create`.
+
+Once a vertex moves independently, its links and tips are drawn from the vertex placements. Don’t read their points, box or length in Python, or copy an individual moving mark. A plain read such as `edge.get_end()` is refused, including after a shift before the first play. A live point read such as `edge.live.get_end()` also requires fixed geometry. Read the vertex instead, or follow the link’s **live box** with `label.always.next_to(edge)` or `P.Dot(edge.live.get_center())`.
+
+**Placement only.** A shift during `FadeIn` or `FadeOut` moves the links too. If you change a vertex’s outline to another shape or use it in a morph (`Transform`, `ReplacementTransform`, `TransformFromCopy`, `TransformMatchingShapes` or `FadeTransform`, including through a group or the whole chart), its links keep their authored paths for the entire scene. This includes moves before or after the transform. To move a vertex and keep it connected, use `.animate.move_to(...)` instead of transforming it into a translated copy.
+
+A chart in `Flex` or `Grid` keeps its fixed routes during vertex animations: layout measures the very paths it draws. Put the chart outside the container if you need the links to move independently. A link used to drive one of its own endpoints also stays fixed rather than feeding its own position back into the move.
+
 ## Choose when a value is read
 
 - **As authored:** `.base` ignores timeline edits. A static square's base center is a number vector. Here `point.base.get_center()` still contains expressions because the point was defined in terms of a tracker. It is not a snapshot of frame zero. A plain read after a play may instead describe a pose the earlier plays left. If the builder cannot prove that pose, it will not guess it.

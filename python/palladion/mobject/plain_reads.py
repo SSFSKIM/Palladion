@@ -191,7 +191,7 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     entry[1].append(Read(next(SEQ), (caller.f_code.co_filename, caller.f_lineno), name, args, kwargs, number))
 
 
-def _there(handle, name: str, depth: int):
+def _there(handle, name: str, depth: int, *, copy_memo=None):
     """In the play form, the handle a read of `handle` answers from at the script's line (its
     script state's shadow, `script_state.ScriptState.answer`), else None: outside a compile,
     the hand-over, a stepped bake's call and a view. The frame `depth` above this call is the
@@ -200,19 +200,26 @@ def _there(handle, name: str, depth: int):
     edit of the handle's own members (a number's `set_value` placing its new parts) reads
     the handle itself (`answer`'s `inside_edit`)."""
     state = HOOK[0]
-    if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
+    if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return None
-    return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
+    guard = handle.__dict__.get("_guard_plain_read")
+    if state is None and guard is None:
+        return None
+    inside = copy_memo is None and _internal(sys._getframe(depth).f_code.co_filename)
+    if guard is not None:
+        guard(handle, name, state, inside)
+    if state is not None:
+        return state.answer(handle, name, inside_edit=inside, copy_memo=copy_memo)
+    return None
 
 
 def deepcopy_at_line(handle, memo):
     """All handle copies read the whole pose and share one alias map per operation."""
     from .copying import copy_placed, rebind_reads
 
-    state = HOOK[0]
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
-    there = None if state is None else state.answer(handle, "copy", copy_memo=memo)
+    there = _there(handle, "copy", 2, copy_memo=memo)
     result = copy_placed(handle, memo) if there is None else there
     rebind_reads(memo)
     return result
