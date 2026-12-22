@@ -237,7 +237,8 @@ Result prepare(const Fixture& f, const Built& b) {
     return r;
   }
   const size_t px = size_t(b.expect.width) * b.expect.height;
-  if (px == 0 || b.expect.linear.size() != px || (!b.expect.entity.empty() && b.expect.entity.size() != px)) {
+  if (px == 0 || b.expect.linear.size() != px || (!b.expect.entity.empty() && b.expect.entity.size() != px) ||
+      (!b.expect.exact.empty() && b.expect.exact.size() != px)) {
     r.error = "the expectation's arrays do not match its size";
     return r;
   }
@@ -303,7 +304,7 @@ Result judge(Result r, const Expectation& e, const Rendered& out) {
         const int got = out.rgba8[i * 4 + size_t(c)];
         const double d = std::abs(got - want);
         r.max_code_diff = std::max(r.max_code_diff, d);
-        if (d > e.tolerance_codes) beyond = true;
+        if (d > (!e.exact.empty() && e.exact[i] ? 0 : e.tolerance_codes)) beyond = true;
         if (d > 0) keep_worst({x, y, c, code[c], want, got});
       }
       if (beyond) ++r.pixels_beyond_tolerance;

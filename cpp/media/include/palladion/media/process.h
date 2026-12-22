@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,9 @@ public:
     // Queues bytes for the child's standard input. Blocks while `maxQueued` writes are waiting (back-pressure from a
     // slow child). False once the child has stopped reading (it exited or failed); the bytes are then dropped.
     bool write(std::vector<uint8_t> bytes);
+    // The same, returning once the child's pipe has taken every byte of it (false: the child stopped reading first).
+    // `bytes` is read in place, and not after the return.
+    bool writeThrough(std::span<const uint8_t> bytes);
     // Writes what is queued, closes the pipe and waits for the child. True when every byte was written and it exited
     // with status 0.
     bool close();
@@ -33,6 +37,26 @@ public:
 private:
     struct Impl;
     explicit ChildProcess(std::unique_ptr<Impl>);
+    std::unique_ptr<Impl> impl_;
+};
+
+// A child whose standard output is read here as it is written; its standard input is empty. The pipe holds it back while
+// nothing is read, so its output takes no memory of ours.
+class ChildReader {
+public:
+    static std::unique_ptr<ChildReader> start(const std::string& exe, const std::vector<std::string>& args,
+                                              std::string* error = nullptr);
+    ~ChildReader();  // ends the child, whatever it was doing
+    ChildReader(const ChildReader&) = delete;
+    ChildReader& operator=(const ChildReader&) = delete;
+
+    // Fills `to`. False when the child's output ended before: diagnostics() then says how it did.
+    bool read(std::span<uint8_t> to);
+    std::string diagnostics() const;
+
+private:
+    struct Impl;
+    explicit ChildReader(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
 };
 

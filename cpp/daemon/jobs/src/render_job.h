@@ -1,0 +1,133 @@
+// What the jobs that make frames share (jobs.cpp, chunks.cpp): the daemon's device and renderers, a request read and
+// refused, the replies' common parts, and the hand-over of delivered frames to a video sink. Private to this library.
+#pragma once
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/daemon/core/jobs.h"
+#include "palladion/daemon/jobs/jobs.h"
+#include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/hash.h"
+#include "palladion/media/sink.h"
+#include "palladion/media/video.h"
+#include "palladion/render/delegate/delegate.h"
+
+namespace palladion::daemon::jobs::detail {
+
+namespace W = palladion::daemon::jobs::wire;
+namespace dl = palladion::render::delegate;
+namespace fs = std::filesystem;
+
+// ------------------------------------------------------------------ the daemon's GPU
+
+struct Gpu {
+  std::atomic<std::uint32_t> errors{0};
+  std::unique_ptr<rhi::Device> device;
+  // Renderers by preset key, the most recently used first: each holds its compiled pipelines,
+  // frame slots at the preset's output size and its own Tier-0 workers, so only the last few
+  // stay (a run alternates a preview and a master preset; each --size is another key). A
+  // renderer outlives its job: once K2.g makes FrameRenderer::finish and read throw
+  // frame::FrameFailed for a failed submission, the job that meets it drops that renderer.
+  static constexpr std::size_t kDelegates = 2;
+  std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
+};
+
+/// The daemon's one device, created by the first job that needs it.
+Gpu& gpu();
+std::uint32_t backend_errors(Gpu& g);
+/// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
+bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
+/// The same, thrown as the job's error.
+void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
+
+std::string preset_name(const W::RenderSettings* s);
+void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg);
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
+dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
+std::string device_name(const rhi::Device& dev);
+
+// ------------------------------------------------------------------ requests and replies
+
+template <class T>
+const T& request(const JobRequest& q) {
+  const T& r = *flatbuffers::GetRoot<T>(q.payload.data());
+  const std::string_view id = r.jobs_schema() ? r.jobs_schema()->string_view() : std::string_view();
+  if (id != jobs_schema_id())
+    throw JobError("the request was written for jobs schema " + std::string(id.empty() ? "(none)" : id) +
+                   "; this daemon reads " + std::string(jobs_schema_id()) +
+                   ": the client's source tree and the daemon come from different builds");
+  return r;
+}
+
+fs::path resolve(const JobRequest& q, const flatbuffers::String* p, const char* what);
+flatbuffers::Offset<W::Outcome> outcome(flatbuffers::FlatBufferBuilder& fbb, bool ok, const ir::Diagnostics& d);
+
+template <class T>
+JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> root) {
+  fbb.Finish(root);
+  JobReply r;
+  r.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  return r;
+}
+
+double seconds_since(std::chrono::steady_clock::time_point t0);
+ir::Hash build_id(const JobRequest& q);
+
+bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d);
+// The package of a render-side request, or the outcome that says why there is none.
+template <class R>
+std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r, ir::Diagnostics& d) {
+  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(resolve(q, r.package(), "package"), d);
+  if (pkg && !same_package(r.package_hash(), pkg->container().package_hash, d)) return nullptr;
+  return pkg;
+}
+
+std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const ir::Hash& epoch);
+dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
+                                 const std::optional<dl::FrameCache>& cache);
+void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
+void require_frames(const dl::PackageFrames& pkg, const char* job);
+
+// ------------------------------------------------------------------ frames into a sink
+
+/// The format of the video a package makes at `preset`'s output size. JobError when no stream can carry it.
+media::VideoFormat video_format(const dl::PackageFrames& pkg, const rhi::ResolvedPreset& preset, const char* job);
+
+/// Hands the frames dl::render_frames delivers to a video sink, one submission each; a frame served from the cache is
+/// uploaded first.
+class SinkFeed {
+ public:
+  /// `last_words` runs before the process ends, should the device be left with an open encoder nothing can end.
+  SinkFeed(Gpu& g, const media::VideoFormat& format, std::function<void()> last_words = {});
+  ~SinkFeed() { release(); }
+  SinkFeed(const SinkFeed&) = delete;
+  SinkFeed& operator=(const SinkFeed&) = delete;
+  /// Throws JobError, its message opening with `job`, when the sink refuses the frame.
+  void feed(media::FrameSink& sink, const dl::FrameResult& f, const char* job);
+  /// Lets the upload's texture go: once the sink that read it has finished.
+  void release();
+
+ private:
+  Gpu& g_;
+  media::VideoFormat format_;
+  std::function<void()> last_words_;
+  rhi::Texture* upload_ = nullptr;
+  std::optional<ir::Hash> upload_holds_;  // the render key of the frame in `upload_`
+};
+
+/// The jobs of chunks.cpp.
+void register_chunk_jobs(JobRegistry& registry);
+
+}  // namespace palladion::daemon::jobs::detail

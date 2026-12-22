@@ -6,5 +6,9 @@
 # schema flatc builds from the schema files.
 # 36: ExprOp.RuntimeInput, RuntimeInputSlot and ScenePackage.runtime_inputs are gone
 #     (the ids after each close up); StepClip.step is no baked_sink.
-version = 36
-fingerprint = "d167012e04bdc35c43b7cdeab11d0893df88c7f6ab82649efa74fec1ca1106a0"
+# 37: NarrationClip holds the spoken text, its words with their times, and whether those
+#     are cue-grade (SpokenWord).
+# 38: GeneratedClip.blob became `file` (ClipFile: the bound file's frames, rate, size, colour and
+#     whether it has sound), and the clip gained `interpolated`, `first` and `last`.
+version = 38
+fingerprint = "7103cb455a667bc250f2b2da2dbe177e443aa75e7483ddc11f5d34e2e828e0b4"

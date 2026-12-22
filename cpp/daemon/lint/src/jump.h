@@ -1,0 +1,29 @@
+// Where an element stands somewhere else in the next frame and no motion leads there (JUMPS): it is
+// at rest, or moves a little, on both sides of one large step. No still shows it.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "elements.h"
+#include "ink.h"
+#include "palladion/eval/scene.h"
+
+namespace palladion::daemon::lint {
+
+/// Of the scene's units: a fortieth of the frame's height.
+inline constexpr double kJump = 0.2;
+
+/// What moved as one, from frame `at` - 1 to `at`.
+struct Jump {
+  std::int64_t at;
+  std::vector<std::uint32_t> nodes;  // ascending; a text's letters are its text
+  double far;                        // units
+};
+
+/// By frame. Elements half opaque or more and in the frame on both sides, that keep their size. Not
+/// what the camera moves, nor a number that gains a digit, nor what moves on far away: a particle
+/// that leaves a box on one side and enters on the other.
+std::vector<Jump> jumps(const Elements& elements, const schema::Composition& composition,
+                        const eval::SceneEvaluator& evaluator, const Box& frame);
+
+}  // namespace palladion::daemon::lint

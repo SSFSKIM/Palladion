@@ -437,6 +437,11 @@ Instruments instruments() {
     o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
     o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
     o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;
+    static_assert(kMemoryKinds == detail::kMemKinds && size_t(MemoryKind::ResidentIndex) == size_t(detail::MemKind::ResidentIndex) &&
+                  size_t(MemoryKind::Product) == size_t(detail::MemKind::Product) &&
+                  size_t(MemoryKind::Staging) == size_t(detail::MemKind::Staging));
+    for (size_t k = 0; k < kMemoryKinds; ++k) o.backendAllocs[k] = s.backendAllocs[k], o.backendFrees[k] = s.backendFrees[k];
+    o.backendFreesOffReclaimThread = s.backendFreesOffReclaimThread;
     return o;
 }
 

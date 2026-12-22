@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,18 @@ def test_flags():
     with pytest.raises(ValueError):
         runner._size("640")
     assert runner._size(f"{runner.SIZE_LIMIT - 1}x1") == (runner.SIZE_LIMIT - 1, 1)
+
+
+@pytest.mark.parametrize("at, frame", [("0", 0), ("0.1", 6), ("0.0999", 5), ("1/60", 1), ("2", 119), ("1e9", 119)])
+def test_the_frame_at_a_time_is_the_one_on_screen(at, frame):
+    assert runner._frame_at(runner.main_flags(["--at", at]).at, 120, Fraction(60)) == frame
+
+
+@pytest.mark.parametrize("at", ["-1", "soon", "nan", "1/0", ""])
+def test_a_time_that_is_none_is_a_usage_error(at, capsys):
+    with pytest.raises(SystemExit) as e:
+        runner.main_flags([f"--at={at}"])
+    assert e.value.code == runner.EXIT_USAGE and "--at" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("size", ["0x360", "640x0", "4294967296x360", f"{1 << 20}x360", "640x+360", "640",
@@ -79,6 +92,29 @@ def test_build_through_the_daemon(tmp_path, runtime):
     [build] = report["jobs"]
     assert build["ok"] and build["typeset_calls"] == 1 and build["frames"] == 15
     assert (out / "probe.pldn").read_bytes()[:4] == b"PLDN"
+
+
+@needs_daemon
+def test_typesetting_past_its_bound_ends_the_build_and_names_the_equation(tmp_path, runtime, capsys, monkeypatch):
+    """The daemon stops itself, since nothing else ends the call, and the next build finds a new one."""
+    monkeypatch.setenv("PALLADION_TYPESET_LIMIT", "0.005")  # the daemon's, which this run starts
+    long = scene("+".join([r"\frac{a}{b}"] * 4000))
+    status = runner.run(long, ["--build", "--out", str(tmp_path / "a")], script=tmp_path / "probe.py")
+    err = capsys.readouterr().err
+    assert status == runner.EXIT_ERROR
+    assert "typesetting did not end within 0.005 s" in err and "test_runner.py:" in err and r"\frac{a}{b}+" in err
+    monkeypatch.delenv("PALLADION_TYPESET_LIMIT")
+    status = runner.run(long, ["--build", "--out", str(tmp_path / "b")], script=tmp_path / "probe.py")
+    assert status == runner.EXIT_OK, capsys.readouterr().err
+
+
+@needs_daemon
+@pytest.mark.parametrize("limit", ["0", "-1", "nan", "inf", "ten"])
+def test_a_build_limit_that_is_no_duration_is_refused_before_the_job(tmp_path, runtime, capsys, monkeypatch, limit):
+    monkeypatch.setenv("PALLADION_BUILD_LIMIT", limit)
+    status = runner.run(scene("a"), ["--build", "--out", str(tmp_path / "out")], script=tmp_path / "probe.py")
+    err = capsys.readouterr().err
+    assert status == runner.EXIT_DAEMON and "PALLADION_BUILD_LIMIT" in err and "killed" not in err
 
 
 @needs_daemon
