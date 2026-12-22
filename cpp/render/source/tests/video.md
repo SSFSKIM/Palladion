@@ -91,3 +91,28 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/movie.py build/movi
 What limits a file: a busy encoder with a raw rate well above it is the encoder. A busy
 GPU is the GPU. Neither busy, with one daemon thread on a CPU for most of the wall time,
 is that thread.
+
+## Where the CPU time goes
+
+```sh
+python3 -u cpp/render/source/tests/movie.py build/movie-stacks --stacks
+```
+
+Untimed. It makes each video once at `master-1080p`, as above, while `stacks.c` looks at
+every thread of the daemon and the scene process 250 times a second, waiting or not.
+`stacks.py` sorts what it saw into stages. Only the release build's own function names are
+used, so the binary is the one that is timed. Linux only.
+
+The encode job runs a video's frames on one thread, one stage after another, and other
+threads help inside some stages. For each stage, per drawn frame:
+
+- **wall**: how long the job's thread was in it. These add up to the loop's time.
+- **CPU**: the work of all threads in it.
+- **waits**: the part of `wall` in which the job's thread was not on a CPU.
+- **CPUs**: CPU over wall. Near 1 means that nothing helped the job's thread.
+
+A stage's time is known to about one sample, 4 ms, each time it is entered, so only
+averages over many frames mean anything. "wait for a drawn frame" is the wait for the GPU
+to finish a frame. Work a driver does in threads of its own is under `not named`, and
+`unnamed` in `stacks.json` lists it. `client_startup_ms` times Python's imports, once more
+with numpy's thread pool off.

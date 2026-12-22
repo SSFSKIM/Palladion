@@ -13,6 +13,7 @@ import threading
 import time
 
 import rate
+import stacks
 import video
 
 ROOT = rate.ROOT
@@ -106,14 +107,14 @@ def environment(validate):
     return env
 
 
-def take(shot, preset, size, folder, *, validate=False, profile=False):
+def take(shot, preset, size, folder, *, validate=False, profile=False, extra=None):
     """One file from a cold start: a new daemon, an empty cache directory, and the frame cache off."""
     folder.mkdir()
     with tempfile.TemporaryDirectory(prefix="movie-", dir="/tmp") as tmp:
         runtime = Path(tmp) / "rt"
         runtime.mkdir(mode=0o700)
         env = dict(environment(validate), PALLADION_RUNTIME_DIR=str(runtime), PALLADION_CACHE_DIR=str(Path(tmp) / "cache"),
-                   PALLADION_DAEMON=str(suite.BIN / "palladiond"), PALLADION_DAEMON_IDLE_EXIT="0")
+                   PALLADION_DAEMON=str(suite.BIN / "palladiond"), PALLADION_DAEMON_IDLE_EXIT="0", **(extra or {}))
         script = suite.stage(shot, Path(tmp))
         cmd = [sys.executable, str(script), "--encode", "--preset", preset, "--sink", "hardware",
                "--size", f"{size[0]}x{size[1]}", "--no-cache", "--out", str(folder / "file")]
@@ -121,7 +122,7 @@ def take(shot, preset, size, folder, *, validate=False, profile=False):
             with engine_samples(profile) as samples, (folder / "client.log").open("x") as log:
                 before = os.times()
                 start = time.monotonic_ns()
-                proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=log, timeout=1800)
+                proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=log, timeout=120 if extra else 1800)
                 end = time.monotonic_ns()
                 after = os.times()
                 if proc.returncode:
@@ -143,6 +144,8 @@ def take(shot, preset, size, folder, *, validate=False, profile=False):
     client = after.children_user + after.children_system - before.children_user - before.children_system
     result = dict(elapsed_ns=end - start, encode_job_ns=receipt["jobs_ns"]["encode"], stages=split,
                   daemon_cpu_ns=cpu, client_cpu_ns=round(client * 1e9), threads=threads)
+    if extra:
+        result.update(start_ns=start, end_ns=end)
     if profile:
         encode = receipt["calls_ns"]["encode"]
         result["engines"] = engine_load(samples, (end - encode) / 1e9, end / 1e9)
@@ -163,6 +166,44 @@ def summary(takes, ref):
                 client_cpu_seconds=spread([t["client_cpu_ns"] / 1e9 for t in takes]))
 
 
+def client_startup(repeats=5):
+    """Python's share of the time before a scene's own code runs. Each line includes the ones above it,
+    except the last: the same as the one before with numpy's thread pool off."""
+    result = {}
+    everything = "import palladion, palladion.runner"
+    for name, code, extra in (("python", "pass", {}), ("numpy", "import numpy", {}), ("palladion", "import palladion", {}),
+                              ("palladion.runner", everything, {}),
+                              ("palladion.runner, one BLAS thread", everything, {"OPENBLAS_NUM_THREADS": "1"})):
+        times = []
+        for _ in range(repeats):
+            began = time.monotonic_ns()
+            subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=dict(os.environ, **extra), check=True)
+            times.append((time.monotonic_ns() - began) / 1e6)
+        result[name] = median(times)
+    return result
+
+
+def sample_stacks(shots, out):
+    """Untimed: where the daemon's and the scene process's threads are, on each video's shipped 1080p row."""
+    library = out / "stacks.so"
+    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", library, Path(__file__).with_name("stacks.c"), "-lpthread"],
+                   check=True)
+    report = dict(client_startup_ms=client_startup(), videos={})
+    for name, shot in shots.items():
+        folder = out / f"1080-{name}-stacks"
+        exe = f"palladiond,{Path(sys.executable).resolve().name}"
+        extra = dict(LD_PRELOAD=str(library), PLD_STACKS_OUT=str(out / name), PLD_STACKS_EXE=exe)
+        result = take(shot, "master-1080p", (1920, 1080), folder, extra=extra)
+        got = identity(delivery.verify(folder / "file"), shot["frames"])
+        (folder / "file/scene.mp4").unlink()
+        report["videos"][name] = dict(drawn=got["drawn"], delivered=got["delivered"], take=result,
+                                      **stacks.analyse(out, name, got["drawn"], result))
+        print(name, f"{result['elapsed_ns'] / 1e9:.2f} s", flush=True)
+        print(stacks.table(report["videos"][name]), flush=True)
+        (out / "stacks.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report["client_startup_ms"]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="fresh directory for the complete result set")
@@ -170,6 +211,7 @@ def main():
     parser.add_argument("--height", type=int, choices=ROWS, action="append", help="default: both")
     parser.add_argument("--blocks", type=int, default=6)
     parser.add_argument("--verify-only", action="store_true", help="validated files only, no timing")
+    parser.add_argument("--stacks", action="store_true", help="only sample where threads are; untimed")
     args = parser.parse_args()
     if args.blocks < 1:
         parser.error("need a block")
@@ -179,6 +221,9 @@ def main():
     if data["gaps"]:
         raise ValueError(f"missing shots: {data['gaps']}")
     shots = {s["name"]: s for s in data["shots"]}
+    if args.stacks:
+        sample_stacks(shots, out)
+        return
     report, decodes, began = {"sizes": {}}, {}, time.monotonic()
 
     def say(*what):
