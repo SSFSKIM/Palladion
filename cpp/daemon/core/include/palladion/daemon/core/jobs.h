@@ -63,6 +63,10 @@ struct JobRequest {
   std::span<const Bytes> resources;       // the request's resource frames, in order
   std::string_view build_id;              // the engine build id (build_id.h), 64 hex digits
   Session* session = nullptr;             // the channel to the client: set for Calls::Yes jobs only
+  // Called, from any thread, when a part of the job that nothing can interrupt has run past its
+  // bound: the client gets status Failed with the message, and the daemon exits with the job
+  // still running. Its other clients find it gone and start it again, as after a shutdown.
+  const std::function<void(std::string)>* hung = nullptr;
 };
 
 struct JobReply {
