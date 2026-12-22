@@ -25,7 +25,8 @@ inline void name_this_thread([[maybe_unused]] const char* name) noexcept {
 #endif
 }
 
-// The engine makes its scheduler first, then its pool, and under a load ceiling a sampler. Each job adds a stream thread, which names itself at its first
+// The engine makes its scheduler first, then its pool, then what helps them: since #643 a reaper
+// of ended jobs, and under a load ceiling a sampler. Each job adds a stream thread, which names itself at its first
 // delivery. Nothing else here runs on them, except where a program samples the clocks.
 class LoopThreads {
  public:
@@ -35,13 +36,13 @@ class LoopThreads {
     std::vector<int> made;
     for (const auto& t : threads())
       if (std::ranges::find(before_, t.id, &Thread::id) == before_.end()) made.push_back(t.id);
-    if (made.size() != 1 + pool && made.size() != 2 + pool)
+    if (made.size() < 1 + pool || made.size() > 3 + pool)
       throw std::runtime_error("the engine made " + std::to_string(made.size()) + " threads, not a scheduler and " +
                                std::to_string(pool) + " workers");
     std::ranges::sort(made);  // ids rise, short of the kernel's counter wrapping
     scheduler_ = made[0], pool_.assign(made.begin() + 1, made.begin() + 1 + pool);
     call(scheduler_, "scheduler");
-    if (made.size() == 2 + pool) call(made.back(), "load sampler");
+    for (std::size_t i = 1 + pool; i < made.size(); ++i) call(made[i], "loop helper");
     for (std::uint32_t i = 0; i < pool; ++i) call(pool_[i], "pool " + std::to_string(i + 1));
   }
 
