@@ -197,7 +197,44 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
 
 // ---- Lowering helpers -----------------------------------------------------------------------------------------
 
-/// What a fragment names that it has not, or "".
+/// Whether port `port` of link `link` (of `links`) is where a fused form reads a product it elides. A reduction's
+/// producers are siblings, not a chain: only the last link reads an elided port, and every producer input is from
+/// outside.
+bool elided_port(const FusedForm& F, std::size_t links, std::uint32_t link, std::uint32_t port) {
+  return F.reduction_steps ? link + 1 == links && port == F.chain[1].port : link > 0 && port == F.chain[link].port;
+}
+
+/// The present input from outside its chain that a fused form's fragment names no use of, or "". The form would compute
+/// its output without that input and report nothing. A list's element counts as read through any element with the same
+/// producer (InputShape::first_same), and a use on the Step axis reads as many elements as its pass has repetitions.
+/// Its ids alone are no use of an input.
+std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
+                         const FusedForm& F) {
+  for (std::uint32_t l = 0; l < shapes.size(); ++l)
+    for (std::uint32_t p = 0; p < shapes[l].inputs.size(); ++p) {
+      if (elided_port(F, shapes.size(), l, p)) continue;
+      const std::vector<InputShape>& port = shapes[l].inputs[p];
+      for (std::uint32_t e = 0; e < port.size(); ++e) {
+        if (!port[e].type || port[e].first_same != e) continue;
+        const auto reads = [&](const PassTemplate& pt) {
+          const std::uint32_t repetitions = pt.repeat == Axis::Step ? shapes.back().steps : 1;
+          return std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& u) {
+            const SlotRef& r = u.slot;
+            if (r.space != SlotRef::Space::Input || r.link != l || r.index != p || r.product != Port::Main) return false;
+            if (r.element == SlotRef::kStep) return e < repetitions;
+            return std::size_t(r.element) < port.size() && port[std::size_t(r.element)].first_same == e;
+          });
+        };
+        if (std::none_of(f.passes.begin(), f.passes.end(), reads))
+          return "it names no use of element " + std::to_string(e) + " of port '" + kinds[l]->inputs[p].name + "' of link " +
+                 std::to_string(l) + " (" + shapes[l].kind + "), a present input from outside the chain, so it would " +
+                 "ignore it and report nothing: read it, or list the port in the link's `absent` (ChainLink)";
+      }
+    }
+  return {};
+}
+
+/// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                            std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
   const auto comps = [&](const std::string& form) -> std::size_t {
@@ -224,10 +261,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
           break;
         case SlotRef::Space::Input: {
           if (r.index >= sh.inputs.size()) return where + " names input port " + std::to_string(r.index);
-          // A reduction's producers are siblings, not a chain. Only the last
-          // link reads an elided port; all producer inputs remain available.
-          if (fusion && (fusion->reduction_steps ? r.link + 1 == shapes.size() && r.index == fusion->chain[1].port
-                                                 : r.link > 0 && r.index == fusion->chain[r.link].port))
+          if (fusion && elided_port(*fusion, shapes.size(), r.link, r.index))
             return where + " reads the product the fused form elides (link " + std::to_string(r.link) + ", port " +
                    std::to_string(r.index) + ")";
           const auto& port = sh.inputs[r.index];
@@ -275,7 +309,9 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     return "it names " + std::to_string(f.capacities.size()) + " capacities, past the " +
            std::to_string(kMaxCapacitiesPerFragment) +
            " a judgement holds without allocating";
-  return {};
+  // Here, over the fragment made for this match: which inputs are present is the graph's, and which a form reads is its
+  // fragment's for that shape, so the registry can see neither.
+  return fusion ? unread_input(f, shapes, kinds, *fusion) : std::string();
 }
 
 /// Whether a pass of a fragment is a compute dispatch for the bound on one dispatch: a Compute pass, or a Native one with
@@ -836,8 +872,9 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls) {
   std::vector<std::string> out;
   // A shape of `kind` read by an implementation whose input forms are `forms`: every port present, one element of its
-  // declared type, each parameter at its first value.
-  const auto shape_of = [&](const NodeKind& kind, const std::vector<std::vector<std::string>>& forms) {
+  // declared type (none on a port of `absent`), each parameter at its first value.
+  const auto shape_of = [&](const NodeKind& kind, const std::vector<std::vector<std::string>>& forms,
+                            const std::vector<std::uint32_t>& absent = {}) {
     NodeShape s;
     s.kind = kind.id;
     Params params;
@@ -852,6 +889,11 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
     std::vector<std::vector<std::optional<ProductType>>> types;
     for (std::size_t p = 0; p < kind.inputs.size(); ++p) {
       const PortDecl& d = kind.inputs[p];
+      if (std::find(absent.begin(), absent.end(), p) != absent.end()) {
+        s.inputs.push_back({InputShape{}});
+        types.push_back({std::nullopt});
+        continue;
+      }
       ProductType t;
       t.domain = d.domain;
       t.structure = d.structure;
@@ -868,11 +910,14 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
     return s;
   };
   const PlanContext ctx{cls, 1, 1, {}};
-  const auto check = [&](const std::string& who, const Executable& exec, const std::vector<NodeShape>& shapes) {
+  const auto check = [&](const std::string& who, const Executable& exec, const std::vector<NodeShape>& shapes,
+                         const std::vector<const NodeKind*>& kinds, const FusedForm* fusion) {
     if (!exec.plan) return;
     try {
       const Fragment f = exec.plan(shapes, ctx);
       if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
+      if (fusion)
+        if (std::string e = unread_input(f, shapes, kinds, *fusion); !e.empty()) out.push_back(who + ": " + e);
     } catch (const std::exception& x) {
       out.push_back(who + ": its fragment callback threw on the synthesized shape: " + x.what());
     } catch (...) {
@@ -884,11 +929,12 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
     const NodeKind* kind = registry.kind(impl->kind);
     if (!kind) continue;
     check("implementation '" + impl->id + "' of '" + impl->kind + "'", impl->exec,
-          {shape_of(*kind, impl->forms.inputs)});
+          {shape_of(*kind, impl->forms.inputs)}, {kind}, nullptr);
   }
   for (const FusedForm* f : registry.fused_forms()) {
     if (!f->runs_on(cls)) continue;
     std::vector<NodeShape> shapes;
+    std::vector<const NodeKind*> kinds;
     bool known = true;
     for (std::size_t l = 0; l < f->chain.size(); ++l) {
       const NodeKind* kind = registry.kind(f->chain[l].kind);
@@ -898,9 +944,12 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
       }
       // A reduction's producer link stands for each of its producers.
       const std::size_t times = f->reduction_steps && l + 1 < f->chain.size() ? f->reduction_steps : 1;
-      for (std::size_t k = 0; k < times; ++k) shapes.push_back(shape_of(*kind, {}));
+      for (std::size_t k = 0; k < times; ++k) {
+        shapes.push_back(shape_of(*kind, {}, f->chain[l].absent));
+        kinds.push_back(kind);
+      }
     }
-    if (known) check("fused form '" + f->id + "'", f->exec, shapes);
+    if (known) check("fused form '" + f->id + "'", f->exec, shapes, kinds, f);
   }
   return out;
 }
@@ -1113,24 +1162,27 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     };
     for (const FusedForm* F : reg.fused_forms()) {
       if (!F->runs_on(cls)) continue;
-      // A link written for a step count (ChainLink::steps) matches a node of exactly that count, its own shape's.
-      const auto steps_hold = [&](const ChainLink& link, std::uint32_t node) {
-        return link.steps == 0 || P.nodes[node].shape.steps == link.steps;
+      // A link holds a node of its kind and group; written for a step count (ChainLink::steps), one of exactly that
+      // count, its own shape's; with ports it needs absent (ChainLink::absent), one with no product on any of them.
+      const auto holds = [&](const ChainLink& link, std::uint32_t node) {
+        const PlanNode& n = P.nodes[node];
+        return n.shape.kind == link.kind && n.group == link.group && (link.steps == 0 || n.shape.steps == link.steps) &&
+               std::all_of(link.absent.begin(), link.absent.end(), [&](std::uint32_t p) {
+                 return std::none_of(n.shape.inputs[p].begin(), n.shape.inputs[p].end(),
+                                     [](const InputShape& in) { return in.type.has_value(); });
+               });
       };
       if (F->reduction_steps) {
         const auto& source = F->chain[0];
         const auto& sink = F->chain[1];
         for (std::uint32_t r = 0; r < N; ++r) {
-          if (s.nodes[r].kind != sink.kind || P.nodes[r].group != sink.group ||
-              P.nodes[r].shape.steps != F->reduction_steps || !steps_hold(sink, r)) continue;
+          if (P.nodes[r].shape.steps != F->reduction_steps || !holds(sink, r)) continue;
           const auto& list = s.nodes[r].inputs[sink.port];
           if (list.size() != F->reduction_steps) continue;
           PlanChain c;
           c.id = F->id;
           for (const auto& input : list) {
-            if (input.from != InputShape::From::Node || s.nodes[input.node].kind != source.kind ||
-                P.nodes[input.node].group != source.group || !steps_hold(source, input.node) || !elide(c, input.node))
-              break;
+            if (input.from != InputShape::From::Node || !holds(source, input.node) || !elide(c, input.node)) break;
             c.nodes.push_back(input.node);
           }
           if (c.nodes.size() != list.size()) continue;
@@ -1140,9 +1192,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         continue;
       }
       for (std::uint32_t n0 = 0; n0 < N; ++n0) {
-        if (s.nodes[n0].kind != F->chain[0].kind || P.nodes[n0].group != F->chain[0].group ||
-            !steps_hold(F->chain[0], n0))
-          continue;
+        if (!holds(F->chain[0], n0)) continue;
         PlanChain c;
         c.id = F->id;
         c.nodes = {n0};
@@ -1152,8 +1202,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           ok = elide(c, prev);
           if (!ok) break;
           const auto& [r, port, element] = readers[prev][0];
-          ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && s.nodes[r].kind == F->chain[l].kind &&
-               P.nodes[r].group == F->chain[l].group && port == F->chain[l].port && steps_hold(F->chain[l], r);
+          ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && port == F->chain[l].port &&
+               holds(F->chain[l], r);
           // A list link elides the whole port. Even one distinct reader per view cannot turn
           // a reduction into a chain. The reader above witnesses presence; steps counts the
           // longest list or the composite's full exposure, even for a held input.
