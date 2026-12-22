@@ -2746,27 +2746,29 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
     JobId job = 0;
     std::mutex* m = nullptr;
     std::vector<JobId>* began = nullptr;
-    std::atomic<bool>* free = nullptr;
+    std::atomic<std::size_t>* free = nullptr;
     std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
       if (job == 1 && pos == 0) return of->describe(s, pos);
+      std::size_t at = 0;
       {
         std::lock_guard l(*m);
+        at = began->size();
         began->push_back(job);
       }
-      while (!*free) std::this_thread::sleep_for(1ms);
+      while (*free <= at) std::this_thread::sleep_for(1ms);
       return of->describe(s, pos);
     }
   };
   constexpr std::uint32_t kWindow = 16;
   std::mutex m;
   std::vector<JobId> began;
-  std::atomic<bool> free{false};
+  std::atomic<std::size_t> free{0};  // the described ones that go on, in the order they began
   Rig r;
   r.reopen([](EngineOptions& o) { o.poolThreads = 2; });
   r.gpu->start();
   struct Opener {
-    std::atomic<bool>& free;
-    ~Opener() { free = true; }
+    std::atomic<std::size_t>& free;
+    ~Opener() { free = ~std::size_t(0); }
   } opener{free};  // the pool is let go of on every exit
   const auto add = [&](JobId id, Class cls, std::uint32_t positions) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -2786,7 +2788,12 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
   const auto edit = add(2, Class::Edit, 1);
   const bool ahead = within(5s, [&] { return EngineTestPeer::queued(*r.engine).first == 1; });
   EXPECT_TRUE(ahead) << "the edit's task waits behind the master's";
-  free = true;
+  free = 1;  // one thread goes on, and what it takes next is the third that begins
+  EXPECT_TRUE(within(5s, [&] {
+    std::lock_guard l(m);
+    return began.size() > 2;
+  }));
+  free = ~std::size_t(0);
   for (const JobId id : {JobId(1), JobId(2)}) {
     ASSERT_TRUE(r.engine->wait(id, 30s));
     EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
@@ -2794,8 +2801,8 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
   EXPECT_EQ(master->committed().size(), kWindow);
   EXPECT_EQ(edit->committed().size(), 1u);
   std::lock_guard l(m);
-  ASSERT_GT(began.size(), 3u);  // both threads go on at once, and either may take the edit
-  EXPECT_TRUE(began[2] == 2 || began[3] == 2) << "the edit was described after master tasks that had only waited longer";
+  ASSERT_GT(began.size(), 2u);
+  EXPECT_EQ(began[2], 2u) << "the edit was described after master tasks that had only waited longer";
 }
 
 // S6's estimates (the table alone): a shape never seen is T_q; a completion past twice the estimate replaces it, any

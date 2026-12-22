@@ -4229,7 +4229,8 @@ void World::editStep(const Core& core, const Event& e, const std::vector<Effect>
   std::uint64_t outstanding = 0;
   for (const Sub& s : subs) outstanding += s.final ? 0 : s.estimate;
   for (Req c : queuedCopies) outstanding += copyEstimate(c);
-  for (const Effect& x : sched) outstanding += workOf(x);
+  for (const auto* lane : {&sched, &pool})  // granted, and not yet executed
+    for (const Effect& x : *lane) outstanding += workOf(x);
   for (const Effect& x : out) {
     const std::uint64_t w = workOf(x);
     if (w && outstanding && outstanding + w > cfg.core.tq)
