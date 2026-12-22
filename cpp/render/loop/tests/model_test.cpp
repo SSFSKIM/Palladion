@@ -2251,9 +2251,14 @@ std::optional<std::vector<Action>> coverLate(const WorldConfig& w, bool refused)
   return steer(w, pick, goal);
 }
 TEST(Review4, CoverSameStream) {
-  const auto refused = coverLate(coverSameStream(), true), waits = coverLate(coverSameStream(), false);
-  ASSERT_TRUE(refused && waits) << "a walk to a late kind did not reach it";
-  const Result r = run(coverSameStream(), {}, {*refused, *waits});
+  std::vector<std::vector<Action>> late;  // the coverage run's alone: the release run's search needs no walk
+  if (coverageRun())
+    for (bool refused : {true, false}) {
+      const auto walk = coverLate(coverSameStream(), refused);
+      ASSERT_TRUE(walk) << "the walk to the " << (refused ? "refusal" : "wait") << " did not reach it";
+      late.push_back(*walk);
+    }
+  const Result r = run(coverSameStream(), {}, late);
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindRefusals, 0u);
@@ -2263,6 +2268,8 @@ TEST(Review4, CoverSameStream) {
   m.core.mutation = Mutation::LostOnOwnStream;
   m.name += "/lost-on-own-stream";
   m.maxStates = std::min<std::uint64_t>(m.maxStates, 100'000);  // the refusal is a step from the walk's end
+  const auto refused = coverLate(coverSameStream(), true);
+  ASSERT_TRUE(refused) << "the walk to the refusal did not reach it";
   const Result rm = explore(m, *refused);
   ASSERT_TRUE(rm.ok) << rm.violation;
   std::printf("[mutant] %-48s -> witness: losses at bind %llu\n", m.name.c_str(),
