@@ -485,6 +485,7 @@ struct Cycle {
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
+  char build_arm = 0;  // private list-build controls A–F
 };
 
 A node_capacity(const Work& w) {
@@ -1024,6 +1025,11 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.tail != tail_control::Trial::Off) {
     ASSERT_FALSE(u.judged.empty());
     for (const auto& j : u.judged) ASSERT_EQ(inst.instance->works.at(j.work).implementation, impl);
+  }
+  if (cycle.build_arm) {
+    ASSERT_FALSE(u.judged.empty());
+    for (const auto& j : u.judged)
+      ASSERT_TRUE(inst.instance->works.at(j.work).implementation.ends_with(std::string(".build") + cycle.build_arm));
   }
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
   {
@@ -2042,6 +2048,41 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, false); }
 void check_large_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, true); }
 
+// A and B are complete renderers. Validate both the retry and every
+// accepted word, not the order in which atomics allocated their links.
+void check_build(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  if (trace && d.deviceClass() != gpu::DeviceClass::VulkanCore) return;
+  const perf::w3d::Workload scene({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  for (bool large : {false, true}) {
+    if (large && !trace && d.facts().executor != gpu::Executor::Hardware) continue;
+    ir::Diagnostics diagnostics;
+    auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, large ? 317 : 17), diagnostics);
+    ASSERT_TRUE(desc);
+    Result reference;
+    for (char arm : {'A', 'B'}) {
+      LocalCapacityTable history;
+      Result r;
+      Cycle c{.enabled = true, .fail = large ? UINT32_MAX : 3u, .history = large ? &history : nullptr,
+              .position = large ? 0u : UINT32_MAX, .compare_policy = true, .candidate = true,
+              .early_test = true, .capture_large = large, .restrict_views = true, .build_arm = arm};
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r,
+                                        Fold::Swept, Arithmetic::Pinned, false, false, c));
+      ASSERT_GT(r.attempts, 1u);
+      ASSERT_EQ(r.work.restricted_views, (steps - 2) * r.attempts);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(r));
+      if (arm == 'A') reference = std::move(r);
+      else {
+        ASSERT_EQ(reference.accepted, r.accepted);
+        ASSERT_EQ(reference.attempts, r.attempts);
+        if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, r));
+      }
+    }
+  }
+}
+
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -2061,7 +2102,7 @@ void validated(Control check, bool intervals = false) {
   auto options = tk::options();
   options.submissionTiming = intervals;
   if (check == check_capacity || check == check_policy || check == check_requests ||
-      check == check_large_colour || check == check_large_tail || check == region_pairs)
+      check == check_large_colour || check == check_large_tail || check == check_build || check == region_pairs)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -2212,6 +2253,15 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+TEST(ViewControlTrace, ListBuild) { traced(check_build); }
+TEST(ViewControl, ListBuild) { validated(check_build); }
+TEST(ViewControlSoftware, ListBuild) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_build(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
 TEST(ViewControlTrace, TailPairs) { traced(tail_pairs); }
 TEST(ViewCost, ParallelTail) {
   ASSERT_NE(std::getenv("PALLADION_MEASURE_LOCK_FILE"), nullptr);
