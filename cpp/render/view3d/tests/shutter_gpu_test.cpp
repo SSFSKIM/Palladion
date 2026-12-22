@@ -13,8 +13,8 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   const Meshes& meshes;
   TestStore store;
-  Drawer(gpu::Device& device, const Meshes& m, U fits = 64, bool tiled = false)
-      : d(device), reg(registry(false, true, tiled, fits)), meshes(m), store(device) {
+  Drawer(gpu::Device& device, const Meshes& m, U fits = 64, bool tiled = false, bool under = true)
+      : d(device), reg(registry(false, true, tiled, fits, under)), meshes(m), store(device) {
     std::string why;
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
@@ -83,6 +83,32 @@ TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
     EXPECT_LT(ours, steps);
     EXPECT_GT(steps, .5);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes), bare(*dev, meshes, 64, false, false);
+  const Shutter s{.way = 2, .turn = 0, .covered = true}, empty{.way = 2, .turn = 0};
+  Shutter many = s, many_empty = empty;
+  many.steps = many_empty.steps = 64;
+  // How much of the small cube's own light, over the pixels it lights in a long exposure, each picture has.
+  const auto lit = draw(many), unlit = draw(many_empty);
+  const auto has = [&](Drawer& d) {
+    const auto with = d(s, true), without = d(empty, true);
+    double got = 0, whole = 0;
+    for (std::size_t i = 0; i < lit.size(); ++i)
+      if (std::abs(int(lit[i]) - unlit[i]) > 3) got += std::abs(int(with[i]) - without[i]), whole += std::abs(int(lit[i]) - unlit[i]);
+    EXPECT_GT(whole, 1000);
+    return got / whole;
+  };
+  const double ours = has(draw), without = has(bare);
+  std::printf("[shutter] of a hidden object's light: %.3f, without the layer %.3f\n", ours, without);
+  EXPECT_GT(ours, .9);
+  EXPECT_LT(ours, 1.1);
+  EXPECT_LT(without, .8);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

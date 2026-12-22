@@ -38,5 +38,14 @@ struct Target {
 };
 void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
 void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&);
+/// The same once more in some of its tiles, over what is there: what a pixel shows without its nearest draw. Its pass's
+/// uses are the first one's, the colour ReadWrite, and these two. `nearest`: the texture of the draws' codes; `tiles`: a
+/// draw's four words, four others, and the tiles of 16 px, by their place in the view's rows.
+struct Under {
+  gpu::Pipeline* open;
+  std::uint32_t nearest, tiles;
+};
+gpu::RenderPipelineDesc open_pipeline(std::string label), under_pipeline(std::string label);
+void record_under(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&, const Under&);
 
 }  // namespace palladion::render::view3d::raster_step

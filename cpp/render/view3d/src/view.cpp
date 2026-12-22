@@ -788,17 +788,43 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof(StepUniforms) + records.size();
 }
 
-static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth, const gpu::RenderArea& area) {
+gpu::RenderPipelineDesc under_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_under();
+  return p;
+}
+gpu::RenderPipelineDesc open_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_open();
+  p.vertex = "vsOpen";
+  p.fragment = "fsOpen";
+  p.depthCompare = gpu::CompareOp::Always;
+  return p;
+}
+
+static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth, const gpu::RenderArea& area,
+                 const Under* under = nullptr, const Target& target = {}) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), targets[0].clear);
+  if (under) targets[0].load = true, targets[1].clearDepth = 1;
   auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
+  if (under) {
+    struct {
+      alignas(16) float background[4];
+      U width, height, across, pad;
+      std::uint64_t tiles;
+    } open{{}, target.width, target.height, (c.width + 2 * target.margin + 15) / 16, 0, e->address(under->tiles) + 32};
+    std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), open.background);
+    e->drawIndirect(under->open, &open, sizeof open, under->tiles, 0);
+  }
   if (auto* counts = regions::CounterScope::current())
     counts->view_raster_pixels += area.width ? Bytes(area.width) * area.height : Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
+  if (under) push.opaque_depth = e->handle(under->nearest);
   if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, k)) e->end();
 }
 
@@ -807,6 +833,10 @@ void record(RecordContext& c, gpu::Pipeline* pipeline) { draw(c, pipeline, c.nod
 void record(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t) {
   const U width = c.width + 2 * t.margin, height = c.height + 2 * t.margin;
   draw(c, pipeline, step, true, width == t.width && height == t.height ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
+}
+
+void record_under(RecordContext& c, gpu::Pipeline* pipeline, U step, const Target& t, const Under& under) {
+  draw(c, pipeline, step, true, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin}, &under, t);
 }
 
 }  // namespace raster_step

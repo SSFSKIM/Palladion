@@ -64,6 +64,10 @@ import palladion.gpu.bump;
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
     coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
+    # The surfaces under each pixel's nearest one.
+    under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0))) == i.draw) discard;\n    OpaqueOut o;")
+    emit("view_under", "#define VIEW_UNDER\n" + under + '\n#include "draw_code.slang"\n')
+    emit("view_open", (here / "open.slang").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))

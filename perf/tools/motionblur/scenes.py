@@ -22,7 +22,7 @@ def boxes(*parts):
     return dict(positions=points, indices=triangles)
 
 
-def flight():
+def flight(glass=True):
     """Still boxes, and four things that cross the picture, a second each: a cube in front of them, a tumbling one over
     the picture's edge, a transparent one, and a table with thin legs."""
     s = Scene(fps=30, key="flight", background=(.018, .028, .055))
@@ -50,7 +50,7 @@ def flight():
     spin.tween("value", to=(3 * math.pi, 0.), during=beats[1], rate=smooth)
     half = spin.read("value") / 2
     b.rotation = (0., E.sin(half) * .6, E.sin(half) * .8, E.cos(half))
-    c = add("glass", cube, (.9, .2, .3), (14., -2., -.5), opacity=.45)
+    c = add("glass", cube, (.9, .2, .3), (14., -2., -.5), opacity=.45 if glass else 1.)
     c.tween("translation", to=(-6., -2., -.5), during=beats[2], rate=smooth)
     legs = [((x, y, 0), (.07, .07, 2.4)) for x in (-1.4, -.5, .5, 1.4) for y in (-.6, .6)]
     d = add("table", boxes(((0, 0, 1.25), (3., 1.4, .12)), *legs), (.55, .58, .62), (-14., -2.5, -.8), metal=.8, roughness=.32)
@@ -74,4 +74,4 @@ def classroom():
 
 
 if __name__ == "__main__":
-    {"flight": flight, "classroom": classroom}[sys.argv[1]]().write_wire(Path(sys.argv[2]))
+    {"flight": flight, "flight-solid": lambda: flight(glass=False), "classroom": classroom}[sys.argv[1]]().write_wire(Path(sys.argv[2]))

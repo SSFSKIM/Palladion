@@ -83,9 +83,9 @@ inline void register_overlay(Registry& r, bool tiled) {
 
 /// The production registry of an engine, with engine.out.surface's two planes or its linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
-/// `shutter_fits`: register_shutter's.
+/// `shutter_fits`, `under`: register_shutter's.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true, bool tiled = false,
-                                                       U shutter_fits = 64) {
+                                                       U shutter_fits = 64, bool under = true) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -95,7 +95,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster
   register_view3d(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
-  register_shutter(r, shutter_fits);
+  register_shutter(r, shutter_fits, under);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);

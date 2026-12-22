@@ -16,13 +16,15 @@ struct MotionPush {
     uint2 size;
     float scale;  // of the way between the two ends, where the later one is short of the interval's
     float tolerance;  // px between motions that count as one
-    List* own;        // the tile's list, row after row
+    List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
+    uint keep, pad;
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
     DescriptorHandle<WTexture2D<float4>> s;  // not bound with one light (regions/shutter.slang's ONE_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<WTexture2D<float>> near;
+    DescriptorHandle<WTexture2D<float>> nearest;  // the nearest draw's code, 0 where there is none; bound with `keep`
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
 
@@ -64,6 +66,7 @@ float2 resolve<let one : bool>(int2 xy) {
     if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
     g.motion.Store(xy, motion);
     g.near.Store(xy, code != 0.0 ? near : -1.0);  // farther than any surface
+    if (g.keep != 0u) g.nearest.Store(xy, abs(code));
     return motion;
 }
 void tile<let one : bool>(uint2 group, uint2 place, uint i) {
@@ -81,3 +84,16 @@ void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true>(gid.xy, lid.xy, i); }
+
+// The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
+void under<let one : bool>(uint group, uint2 place) {
+    const uint across = (g.size.x + 15u) / 16u, at = ((uint*)g.own)[group];
+    const uint2 xy = uint2(at % across, at / across) * 16u + place;
+    if (all(xy < g.size)) resolve<one>(int2(xy));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<false>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }

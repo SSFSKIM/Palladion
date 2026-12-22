@@ -9,7 +9,8 @@
 // The two views are the node's own: it draws each in the middle of its half of the shutter, with a margin round the frame
 // for what comes into it, and beside the light keeps each pixel's motion and depth. A tile in which nothing moves is the
 // first view's, its samples under the overlay's as in a frame of one step, so that a held part of a shot stays as it is
-// when something else begins to move.
+// when something else begins to move. For the few pixels where something that neither view shows is seen in between, as
+// behind a cube that passes, the first view is drawn once more, in their tiles alone, without each pixel's nearest object.
 //
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
@@ -45,7 +46,8 @@ bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uin
 
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
-/// again in an order that does not depend on timing; fewer than the default only in a test.
-void register_shutter(graph::Registry&, std::uint32_t fits = 64);
+/// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
+/// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
+void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
 
 }  // namespace palladion::render::view3d

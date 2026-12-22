@@ -12,6 +12,8 @@ struct Shutter {
   bool display = false;   // one still draw is display-referred
   bool pan = false;       // the camera turns, and everything moves
   bool overlay = false, moving_overlay = false, glass = false;
+  float turn = 1.2f;      // radians, times `way`, of the crossing cube
+  bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -52,8 +54,9 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   using P = std::array<float, 5>;
   put(meshes.cube, [](float) { return P{-3.2f, -1.6f, -.5f, .8f, .4f}; }, {.8f, .3f, .2f, 1});
   put(meshes.fan, [](float) { return P{-2.9f, .9f, .6f, 1.4f, .2f}; }, {.95f, .85f, .1f, 1}, !s.display);
-  put(meshes.cube, [](float t) { return P{1.2f + 1.1f * t, -.4f + .5f * t, .8f, .7f, .3f + 1.2f * t}; }, {.2f, .7f, .4f, 1});
+  put(meshes.cube, [&](float t) { return P{1.2f + 1.1f * t, -.4f + .5f * t, .8f, .7f, .3f + s.turn * t}; }, {.2f, .7f, .4f, 1});
   put(meshes.cube, [](float t) { return P{7.6f - 1.8f * t, 2.3f, 0, .6f, .9f}; }, {.4f, .5f, .9f, 1});
+  if (s.covered) put(meshes.cube, [](float) { return P{2.86f, .15f, -1.2f, .2f, .3f}; }, {.95f, .1f, .8f, 1});
   if (s.glass) put(meshes.cube, [](float) { return P{0, 0, 2.f, .5f, .3f}; }, {.5f, .5f, .5f, .4f}, true, true);
   if (s.overlay || s.moving_overlay)
     for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {

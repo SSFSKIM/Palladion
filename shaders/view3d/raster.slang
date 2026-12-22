@@ -13,7 +13,11 @@ struct Raster {
     Atomic<uint>* heads;
     BumpCounter* counter;
     uint* nodes;
+#ifdef VIEW_UNDER
+    DescriptorHandle<Texture2D<float>> nearest;  // the code of each pixel's nearest draw (draw_code.slang), which is left out
+#else
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
+#endif
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;

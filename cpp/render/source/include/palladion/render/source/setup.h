@@ -23,6 +23,7 @@ struct Parts {
   regions::ViewReads reads = regions::ViewReads::Whole;
   // The node that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
+  bool under = true;  // register_shutter's
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
   // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
