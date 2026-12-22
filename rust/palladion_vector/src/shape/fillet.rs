@@ -1,8 +1,11 @@
 //! Rounding corners by circles that touch both edges.
 //!
 //! An edge runs from one corner to the next, over any number of curves that join smoothly. The circle of
-//! a corner touches both its edges and crosses neither; it is found on the curves themselves, by moving
-//! the point where it touches the first edge back from the corner until it reaches the second.
+//! a corner touches both its edges and crosses neither; it is found on the curves themselves. For a point of
+//! the first edge there is one circle that touches the edge there and has grown until it met the second;
+//! that point moves back from the corner until the circle is as large as asked.
+use std::cell::RefCell;
+
 use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathSeg, Point, Vec2};
 
 use super::boolean::{collapse, positive};
@@ -144,6 +147,10 @@ struct Part {
     line: bool,
     from: f64,
     length: f64,
+    /// How far the curve strays from its chord, at most.
+    bow: f64,
+    /// Its tightest radius of curvature, nearly: from a point nearer than this one place on it is nearest.
+    tight: f64,
 }
 
 impl Edge {
@@ -169,7 +176,16 @@ impl Edge {
         }
         let length = curve.p0.distance(curve.p3);
         if length > 0.0 {
-            self.parts.push(Part { curve, line, from: self.length, length });
+            let chord = (curve.p3 - curve.p0) / length;
+            let far = [curve.p1, curve.p2].map(|p| off(p - curve.p0, chord, length));
+            let bow = if line { 0.0 } else { 0.75 * far[0].max(far[1]) };
+            let tight = [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| {
+                let (v, a) = (curve.deriv().eval(t).to_vec2(), curve.deriv().deriv().eval(t).to_vec2());
+                let turn = v.cross(a).abs();
+                if line || turn == 0.0 { f64::MAX } else { 0.7 * v.hypot2() * v.hypot() / turn }
+            });
+            let tight = tight.into_iter().fold(f64::MAX, f64::min);
+            self.parts.push(Part { curve, line, from: self.length, length, bow, tight });
             self.length += length;
         }
     }
@@ -178,10 +194,13 @@ impl Edge {
         self.parts.len() == 1 && self.parts[0].line
     }
 
+    fn index(&self, place: f64) -> usize {
+        self.parts.partition_point(|p| p.from <= place).max(1) - 1
+    }
+
     /// The part at `place`, and where on it.
     fn part(&self, place: f64) -> (&Part, f64) {
-        let i = self.parts.partition_point(|p| p.from <= place).max(1) - 1;
-        let p = &self.parts[i];
+        let p = &self.parts[self.index(place)];
         (p, ((place - p.from) / p.length).clamp(0.0, 1.0))
     }
 
@@ -197,17 +216,17 @@ impl Edge {
     fn nearest(&self, q: Point, on: bool) -> (f64, f64) {
         let (end, direction) = self.at(self.length);
         let over = if on { (q - end).dot(direction).max(0.0) } else { 0.0 };
-        let mut best = (self.length + over, (end + direction * over - q).hypot2());
+        let mut best = (self.length + over, (end + direction * over - q).hypot());
         for p in &self.parts {
-            if p.outside(q) < best.1 {
+            if p.within(q, best.1) {
                 let t = p.nearest(q);
-                let d = (p.curve.eval(t) - q).hypot2();
+                let d = (p.curve.eval(t) - q).hypot();
                 if d < best.1 {
                     best = (p.from + t * p.length, d);
                 }
             }
         }
-        (best.0, best.1.sqrt())
+        best
     }
 
     /// The curves between two places.
@@ -231,48 +250,69 @@ impl Part {
         if v.hypot() > 1e-9 * self.length { unit(v) } else { ends() }.unwrap_or(Vec2::new(1.0, 0.0))
     }
 
-    /// The square of a distance no greater than from `q` to the part.
-    fn outside(&self, q: Point) -> f64 {
-        let c = &self.curve;
-        let gap = |v: f64, of: [f64; 4]| {
-            let (low, high) = of.into_iter().fold((f64::MAX, f64::MIN), |(l, h), x| (l.min(x), h.max(x)));
-            (low - v).max(v - high).max(0.0)
-        };
-        Vec2::new(gap(q.x, [c.p0.x, c.p1.x, c.p2.x, c.p3.x]), gap(q.y, [c.p0.y, c.p1.y, c.p2.y, c.p3.y])).hypot2()
+    /// Whether the part comes nearer to `q` than `d`, as far as its chord tells.
+    fn within(&self, q: Point, d: f64) -> bool {
+        off(q - self.curve.p0, (self.curve.p3 - self.curve.p0) / self.length, self.length) < d + self.bow
     }
 
     fn nearest(&self, q: Point) -> f64 {
         let chord = self.curve.p3 - self.curve.p0;
-        let mut t = ((q - self.curve.p0).dot(chord) / chord.hypot2()).clamp(0.0, 1.0);
+        let t = ((q - self.curve.p0).dot(chord) / chord.hypot2()).clamp(0.0, 1.0);
         if self.line {
             return t;
         }
+        let c = &self.curve;
+        let from = c.p0 - q;
+        let (u, v, w) = (3.0 * (c.p1 - c.p0), 3.0 * ((c.p2 - c.p1) - (c.p1 - c.p0)), (c.p3 - c.p0) - 3.0 * (c.p2 - c.p1));
+        let way = |t: f64| from + (u + (v + w * t) * t) * t;
         // Where the curve's direction is square to the way to `q`, by Newton's method kept to an interval.
-        let velocity = self.curve.deriv();
-        let slope = |t: f64| (self.curve.eval(t) - q).dot(velocity.eval(t).to_vec2());
-        // At an end the curve may rest, with a control point on it, and has a direction all the same.
-        let [start, end] = [0.0, 1.0].map(|t| (self.curve.eval(t) - q).dot(self.direction(t)));
-        if start >= 0.0 && end >= 0.0 {
-            return 0.0;
-        }
-        if start <= 0.0 && end <= 0.0 {
-            return 1.0;
-        }
-        let (mut low, mut high) = (0.0, 1.0);
-        for _ in 0..24 {
-            let s = slope(t);
-            if s < 0.0 { low = t } else { high = t }
-            let v = velocity.eval(t).to_vec2();
-            let bend = v.hypot2() + (self.curve.eval(t) - q).dot(velocity.deriv().eval(t).to_vec2());
-            let next = t - s / bend;
-            let next = if bend > 0.0 && next > low && next < high { next } else { 0.5 * (low + high) };
-            if (next - t).abs() < 1e-15 {
-                break;
+        let foot = |mut low: f64, mut high: f64, mut t: f64| {
+            for _ in 0..24 {
+                let (way, velocity) = (way(t), u + (2.0 * v + 3.0 * w * t) * t);
+                let slope = way.dot(velocity);
+                if slope < 0.0 { low = t } else { high = t }
+                let bend = velocity.hypot2() + way.dot(2.0 * v + 6.0 * w * t);
+                let next = t - slope / bend;
+                let straight = bend > 0.0 && next > low && next < high;
+                let next = if straight { next } else { 0.5 * (low + high) };
+                let step = (next - t).abs();
+                t = next;
+                // The error left is about the step's square.
+                if straight && step < 1e-8 || step < 1e-15 {
+                    break;
+                }
             }
-            t = next;
+            t
+        };
+        // At an end the curve may rest, with a control point on it, and has a direction all the same.
+        let slope = |t: f64| way(t).dot(self.direction(t));
+        let (start, end) = (slope(0.0), slope(1.0));
+        if way(0.5).hypot() + 0.5 * self.length + self.bow < self.tight {
+            return if start >= 0.0 { 0.0 } else if end <= 0.0 { 1.0 } else { foot(0.0, 1.0, t) };
         }
-        t
+        // From past the centre of curvature several places may be nearer than those around them.
+        let ends = [(0.0, from.hypot2()), (1.0, way(1.0).hypot2())];
+        let (mut best, mut near) = if ends[1].1 < ends[0].1 { ends[1] } else { ends[0] };
+        let (mut low, mut last) = (0.0, start);
+        for high in [0.25, 0.5, 0.75, 1.0] {
+            let now = if high == 1.0 { end } else { slope(high) };
+            if last < 0.0 && now > 0.0 {
+                let t = foot(low, high, t.clamp(low, high));
+                let d = way(t).hypot2();
+                if d < near {
+                    (best, near) = (t, d);
+                }
+            }
+            (low, last) = (high, now);
+        }
+        best
     }
+}
+
+/// How far `p` is from the segment `length` long from the origin along `chord`, a unit vector.
+fn off(p: Vec2, chord: Vec2, length: f64) -> f64 {
+    let past = p.dot(chord);
+    Vec2::new((past - past.clamp(0.0, length)).abs(), p.cross(chord)).hypot()
 }
 
 /// Where a corner's circle is.
@@ -283,131 +323,340 @@ struct Touch {
     after: f64,
 }
 
-impl Round {
-    /// The circle of radius `r` that touches the edge before (`back`, run backwards) and after the corner.
-    /// Where none does, but one would if the edges went on straight past their ends, it is that one: it says how
-    /// much too short the edges are for it.
-    fn touch(&self, back: &Edge, r: f64) -> Option<Touch> {
-        let inside = |t: &Touch| t.before < back.length && t.after < self.edge.length;
-        self.circle(back, r, false).filter(inside).or_else(|| self.circle(back, r, true))
+/// The circles that touch both edges of a corner. Each place on the edge before (`back`, run backwards) has one:
+/// the circle that touches the edge there, grown until it meets the edge after. How large it gets is kept for the
+/// places already looked at, since sharing an edge asks for many radii.
+struct Wedge<'a> {
+    round: &'a Round,
+    back: &'a Edge,
+    /// Radii are looked for up to this, well above any asked for: one cut off here says nothing of where it touches.
+    most: f64,
+    /// Between the edges as they are, and as they would be if they went on straight past their ends.
+    stops: [RefCell<Vec<Stop>>; 2],
+}
+
+/// A place on the edge before the corner. Where two curves of it meet at a slight turn, the circle rolls about their
+/// joint, and `turn` is how far it has, from 0 to 1; elsewhere it is 1.
+#[derive(Clone, Copy)]
+struct Stop {
+    place: f64,
+    turn: f64,
+    radius: Option<f64>,
+    /// Whether it is the best place between its neighbours, not just the best of the three.
+    peak: bool,
+}
+
+impl<'a> Wedge<'a> {
+    fn new(round: &'a Round, back: &'a Edge, asked: f64) -> Self {
+        Wedge { round, back, most: 2.0 * asked, stops: Default::default() }
     }
 
-    fn circle(&self, back: &Edge, r: f64, on: bool) -> Option<Touch> {
-        // The direction of travel on the edge before is against `back`'s.
-        let normal = |place: f64| {
-            let d = back.at(place).1;
-            Vec2::new(d.y, -d.x) * self.hand
-        };
-        // How far the second edge is inside the circle that touches the first one there.
-        let inside = |centre: Point| {
-            let (place, distance) = self.edge.nearest(centre, on);
-            let (foot, along) = self.edge.at(place);
-            let side = along.cross(centre - foot) * self.hand;
-            (if place > 0.0 && side > 0.0 { r - distance } else { r }, place)
-        };
-        let centre = |place: f64| back.at(place).0 + normal(place) * r;
-        let size = back.length + self.edge.length;
-        let straight = r * self.reach;
-        if back.straight() && self.edge.straight() {
-            return Some(Touch { centre: centre(straight), before: straight, after: straight });
+    fn size(&self) -> f64 {
+        self.back.length + self.round.edge.length
+    }
+
+    /// The circle of radius `r`. Where none touches, but one would if the edges went on straight, it is that one: it
+    /// says how much too short the edges are for it.
+    fn touch(&self, r: f64) -> Option<Touch> {
+        let inside = |t: &Touch| t.before < self.back.length && t.after < self.round.edge.length;
+        self.circle(r, false).filter(inside).or_else(|| self.circle(r, true))
+    }
+
+    /// The largest circle up to `r`, to a ten-millionth of it, with its radius.
+    fn largest(&self, r: f64, least: f64) -> (f64, Option<Touch>) {
+        if r <= least {
+            return (0.0, None);
         }
-        let depth = |place: f64| inside(centre(place)).0;
-        let (mut low, mut high) = (0.0, straight.min(size) / 32.0);
-        let (mut before, mut last) = ((0.0, r), (0.0, r));
-        loop {
-            let now = (high, depth(high));
-            if now.1 <= 0.0 {
-                break;
+        if let Some(t) = self.touch(r) {
+            return (r, Some(t));
+        }
+        let high = r.min(self.peak(false).max(self.peak(true)) * (1.0 - 1e-9));
+        if high <= least {
+            return (0.0, None);
+        }
+        if let Some(t) = self.touch(high) {
+            return (high, Some(t));
+        }
+        let (mut low, mut high) = ((0.0, None), high);
+        while high - low.0 > 1e-7 * high {
+            let mid = 0.5 * (low.0 + high);
+            if mid <= least {
+                low.0 = mid;
+                continue;
             }
-            // A circle about as wide as the shape touches only in a short stretch, between two steps.
-            if last.1 < before.1 && last.1 <= now.1 && last.1 < 0.05 * r {
-                let (mut a, mut b) = (before.0, now.0);
-                for _ in 0..50 {
-                    let third = (b - a) / 3.0;
-                    if depth(a + third) <= depth(b - third) { b -= third } else { a += third }
+            match self.touch(mid) {
+                Some(t) => low = (mid, Some(t)),
+                None => high = mid,
+            }
+        }
+        if low.1.is_some() { low } else { (0.0, None) }
+    }
+
+    /// The places looked at first. A circle's radius changes little between two of them.
+    fn begin(&self, on: bool) -> Vec<Stop> {
+        let stop = |place, turn| Stop { place, turn, radius: None, peak: false };
+        let mut stops = vec![Stop { radius: Some(0.0), ..stop(0.0, 1.0) }];
+        let end = if on { 2.0 * self.size() } else { self.back.length };
+        // Nearer to the corner than both this and a quarter of the first curves, the edges are as good as straight.
+        let straight = 0.5 * self.most * self.round.reach;
+        let mut place = 0.25 * straight.min(self.back.parts[0].length).min(self.round.edge.parts[0].length);
+        while place < end {
+            stops.push(stop(place, 1.0));
+            place *= 1.2;
+        }
+        stops.push(stop(end, 1.0));
+        for pair in self.back.parts.windows(2) {
+            if pair[0].direction(1.0).dot(pair[1].direction(0.0)) < 1.0 - 1e-14 {
+                stops.extend([stop(pair[1].from, 0.0), stop(pair[1].from, 1.0)]);
+            }
+        }
+        stops.sort_by(|a, b| a.place.total_cmp(&b.place).then(a.turn.total_cmp(&b.turn)));
+        stops
+    }
+
+    /// The point at a stop, and the way from it to the circle's centre.
+    fn normal(&self, place: f64, turn: f64) -> (Point, Vec2) {
+        let i = self.back.index(place);
+        let (at, mut direction) = self.back.at(place);
+        if turn < 1.0 && i > 0 && self.back.parts[i].from == place {
+            let before = self.back.parts[i - 1].direction(1.0);
+            direction = unit(before.lerp(direction, turn)).unwrap_or(direction);
+        }
+        // The direction of travel on the edge before is against `back`'s.
+        (at, Vec2::new(direction.y, -direction.x) * self.round.hand)
+    }
+
+    /// The radius of the circle that touches the edge before at a stop and has grown to touch the edge after; 0 where
+    /// it would come at that edge from its other side, or on the corner. No more than `most`.
+    fn radius(&self, on: bool, place: f64, turn: f64, most: f64) -> f64 {
+        let (at, normal) = self.normal(place, turn);
+        let edge = &self.round.edge;
+        let mut r = most;
+        let mut met = None; // the place and the point there
+        // The circle that touches at `at` and passes through a point of the edge inside this one is smaller; the
+        // point deepest inside gives the next, and the third or fourth is the last.
+        let mut shrink = |nearest: &dyn Fn(Point, f64) -> Option<(f64, Point)>| {
+            for _ in 0..32 {
+                let centre = at + normal * r;
+                let Some(to) = nearest(centre, r) else { break };
+                let v = to.1 - at;
+                let next = v.hypot2() / (2.0 * normal.dot(v));
+                if (to.1 - centre).hypot2() >= r * r || !(next >= 0.0 && next < r) {
+                    break;
                 }
-                if depth(b) <= 0.0 {
-                    (low, high) = (before.0, b);
+                let last = r - next < 1e-9 * r;
+                (r, met) = (next, Some(to));
+                if last {
                     break;
                 }
             }
-            (before, last) = (last, now);
-            // Between curves it may touch well past `straight`, or nowhere.
-            if high > 2.0 * size {
+        };
+        for p in &edge.parts {
+            shrink(&|centre, within| {
+                p.within(centre, within).then(|| {
+                    let t = p.nearest(centre);
+                    (p.from + t * p.length, p.curve.eval(t))
+                })
+            });
+        }
+        if on {
+            let (end, direction) = edge.at(edge.length);
+            shrink(&|centre, _| {
+                let over = (centre - end).dot(direction);
+                (over > 0.0).then(|| (edge.length + over, end + direction * over))
+            });
+        }
+        let centre = at + normal * r;
+        let place = met.map_or_else(|| edge.nearest(centre, on).0, |m| m.0);
+        let (foot, along) = edge.at(place);
+        if (place > 0.0 || met.is_none()) && along.cross(centre - foot) * self.round.hand > 0.0 { r } else { 0.0 }
+    }
+
+    fn known(&self, on: bool, stops: &mut [Stop], i: usize) -> f64 {
+        let s = &mut stops[i];
+        *s.radius.get_or_insert_with(|| self.radius(on, s.place, s.turn, self.most))
+    }
+
+    /// Finds the best place between a stop better than its neighbours and those, and adds it. Returns where.
+    fn climb(&self, on: bool, stops: &mut Vec<Stop>, i: usize) -> usize {
+        let around = [stops[i - 1], stops[i], stops[i + 1]];
+        let of = |x: f64| {
+            let j = x.min(1.0) as usize;
+            between(&around[j], &around[(j + 1).min(2)], x - j as f64)
+        };
+        let radius = |x: f64| { let (place, turn) = of(x); self.radius(on, place, turn, self.most) };
+        const STEP: f64 = 0.618033988749895;
+        let (mut low, mut high) = (0.0, 2.0);
+        let (mut a, mut b) = (high - STEP * (high - low), low + STEP * (high - low));
+        let (mut at_a, mut at_b) = (radius(a), radius(b));
+        for _ in 0..36 {
+            if at_a >= at_b {
+                (high, b, at_b) = (b, a, at_a);
+                a = high - STEP * (high - low);
+                at_a = radius(a);
+            } else {
+                (low, a, at_a) = (a, b, at_b);
+                b = low + STEP * (high - low);
+                at_b = radius(b);
+            }
+        }
+        let (x, best) = if at_a >= at_b { (a, at_a) } else { (b, at_b) };
+        stops[i].peak = true;
+        if best <= around[1].radius.unwrap_or(0.0) {
+            return i;
+        }
+        let (place, turn) = of(x);
+        let new = if x < 1.0 { i } else { i + 1 };
+        stops.insert(new, Stop { place, turn, radius: Some(best), peak: true });
+        new
+    }
+
+    /// The largest radius at any place.
+    fn peak(&self, on: bool) -> f64 {
+        let mut stops = self.stops[usize::from(on)].borrow_mut();
+        if stops.is_empty() {
+            return 0.0; // between straight edges
+        }
+        let best = (0..stops.len()).map(|i| (self.known(on, &mut stops, i), i)).max_by(|a, b| a.0.total_cmp(&b.0));
+        let (radius, i) = best.unwrap();
+        if i == 0 || i + 1 == stops.len() || stops[i].peak {
+            return radius;
+        }
+        let i = self.climb(on, &mut stops, i);
+        self.known(on, &mut stops, i)
+    }
+
+    fn circle(&self, r: f64, on: bool) -> Option<Touch> {
+        let edge = &self.round.edge;
+        let straight = r * self.round.reach;
+        if self.back.straight() && edge.straight() {
+            let (at, normal) = self.normal(straight, 1.0);
+            return Some(Touch { centre: at + normal * r, before: straight, after: straight });
+        }
+        let small = 1e-11 * r;
+        let mut stops = self.stops[usize::from(on)].borrow_mut();
+        if stops.is_empty() {
+            *stops = self.begin(on);
+        }
+        // The first place where the circle is large enough. Between curves it may be far from `straight`, or nowhere.
+        let mut i = 0;
+        loop {
+            i += 1;
+            if i == stops.len() {
                 return None;
             }
-            low = high;
-            high *= if high < 0.7 * straight || high > 1.5 * straight { 1.25 } else { 1.05 };
+            let now = self.known(on, &mut stops, i);
+            if now >= r {
+                break;
+            }
+            // A circle about as wide as the shape touches only in a short stretch, between two stops; and where the
+            // edge before turns away, the largest is at the end of what faces the edge after.
+            if i > 1 && !stops[i - 1].peak {
+                let (last, before) = (stops[i - 1].radius.unwrap(), self.known(on, &mut stops, i - 2));
+                if last > before && last >= now && (last > 0.95 * r || now < 0.5 * last) {
+                    let count = stops.len();
+                    let top = self.climb(on, &mut stops, i - 1);
+                    if self.known(on, &mut stops, top) >= r {
+                        i = top;
+                        break;
+                    }
+                    i += stops.len() - count;
+                }
+            }
         }
-        (low, high) = crossing(depth, low, high, 1e-13 * r);
-        // Where two curves of the edge meet at a slight turn, the circle rolls about their joint.
-        let at = back.at(high).0;
-        let (from, to) = (normal(low), normal(high));
-        let rolled = |w: f64| at + unit(from.lerp(to, w)).unwrap_or(to) * r;
-        let turns = from.dot(to) < 1.0 - 1e-14;
-        let centre = rolled(if turns { crossing(|w| inside(rolled(w)).0, 0.0, 1.0, 1e-13 * r).1 } else { 1.0 });
+        let (a, b) = (stops[i - 1], stops[i]);
+        let [below, above] = [a, b].map(|s| r - s.radius.unwrap());
+        let (place, turn) = if above >= -small {
+            (b.place, b.turn)
+        } else if below <= small {
+            (a.place, a.turn)
+        } else {
+            let short = |x: f64| {
+                let (place, turn) = between(&a, &b, x);
+                r - self.radius(on, place, turn, b.radius.unwrap())
+            };
+            let (low, high) = crossing(short, below, above, small);
+            let (place, turn) = between(&a, &b, high);
+            if low == high {
+                stops.insert(i, Stop { place, turn, radius: Some(r), peak: false });
+            }
+            (place, turn)
+        };
+        let (at, normal) = self.normal(place, turn);
+        let centre = at + normal * r;
         // It may have passed from one part of the second edge to another without touching either.
-        let (after, distance) = self.edge.nearest(centre, on);
+        let (after, distance) = edge.nearest(centre, on);
         // Where the edges bend against the corner's turn, the arc between the two would run the other way.
-        let onward = (at - centre).cross(self.edge.at(after).0 - centre) * self.hand > 0.0;
-        let fits = onward && (distance - r).abs() <= r * DIP && back.nearest(centre, on).1 >= r * (1.0 - DIP);
-        fits.then_some(Touch { centre, before: high, after })
+        let onward = (at - centre).cross(edge.at(after).0 - centre) * self.round.hand > 0.0;
+        let fits = onward && (distance - r).abs() <= r * DIP && self.back.nearest(centre, on).1 >= r * (1.0 - DIP);
+        fits.then_some(Touch { centre, before: place, after })
     }
 }
 
-/// Narrows `low..high`, where `f` falls from above 0 to 0 or below, to a place where it is within `small` of
-/// 0, or else to neighbouring numbers on both sides of a jump.
-fn crossing(f: impl Fn(f64) -> f64, mut low: f64, mut high: f64, small: f64) -> (f64, f64) {
-    let (mut above, mut below) = (f(low), f(high));
-    for i in 0..160 {
-        // By the straight line between the ends, and every third time by halves.
-        let line = low + (high - low) * (above / (above - below));
-        let x = if i % 3 < 2 && line > low && line < high { line } else { 0.5 * (low + high) };
-        if x <= low || x >= high {
-            break;
-        }
-        let now = f(x);
-        if now.abs() <= small {
+/// The place and the turn `x` of the way from one stop to the next.
+fn between(a: &Stop, b: &Stop, x: f64) -> (f64, f64) {
+    if a.place == b.place {
+        (a.place, a.turn + x * (b.turn - a.turn))
+    } else if x == 0.0 {
+        (a.place, a.turn)
+    } else if x == 1.0 {
+        (b.place, b.turn)
+    } else {
+        (a.place + x * (b.place - a.place), 1.0)
+    }
+}
+
+/// Where `f` falls from above 0 to 0 or below, between 0 and 1: a place where it is within `small` of 0, or else two
+/// near places on both sides of a jump. `above` and `below` are `f(0)` and `f(1)`. By Chandrupatla's method: a
+/// parabola through the last three places where they lie nearly on one, else the middle.
+fn crossing(f: impl Fn(f64) -> f64, above: f64, below: f64, small: f64) -> (f64, f64) {
+    // The last place, the one across from it, and the one before.
+    let (mut a, mut b) = ((1.0, below), (0.0, above));
+    let mut c;
+    if above <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let mut part = below / (below - above);
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..100 {
+        let x = a.0 + part * (b.0 - a.0);
+        let now = (x, f(x));
+        if now.1.abs() <= small {
             return (x, x);
         }
-        // The end that stays counts for half, so that it is not kept for ever.
-        if now > 0.0 {
-            (low, above, below) = (x, now, 0.5 * below);
+        if (now.1 > 0.0) == (a.1 > 0.0) {
+            c = a;
         } else {
-            (high, below, above) = (x, now, 0.5 * above);
+            (c, b) = (b, a);
         }
+        a = now;
+        (low, high) = if a.1 > 0.0 { (a.0, b.0) } else { (b.0, a.0) };
+        let least = 1e-11 * high / (high - low);
+        if least >= 0.5 {
+            break;
+        }
+        let (xi, phi) = ((a.0 - b.0) / (c.0 - b.0), (a.1 - b.1) / (c.1 - b.1));
+        part = if phi * phi < xi && (1.0 - phi) * (1.0 - phi) < 1.0 - xi {
+            a.1 / (b.1 - a.1) * (c.1 / (b.1 - c.1)) + (c.0 - a.0) / (b.0 - a.0) * (a.1 / (c.1 - a.1)) * (b.1 / (c.1 - b.1))
+        } else {
+            0.5
+        };
+        part = part.clamp(least, 1.0 - least);
     }
     (low, high)
-}
-
-/// The greatest factor up to 1, to a ten-millionth of itself, at which `fits` holds.
-fn greatest(fits: impl Fn(f64) -> bool) -> f64 {
-    if fits(1.0) {
-        return 1.0;
-    }
-    let (mut low, mut high) = (0.0, 1.0);
-    while high - low > 1e-7 * high {
-        let mid = 0.5 * (low + high);
-        if fits(mid) { low = mid } else { high = mid }
-    }
-    low
 }
 
 /// The circles the corners of one contour get, with their radii; none where the corner stays.
 fn share(rounds: &[Round], radii: &[f64], least: f64) -> Vec<(f64, Option<Touch>)> {
     let n = rounds.len();
-    let touch = |i: usize, r: f64| rounds[i].touch(&rounds[(i + n - 1) % n].back, r);
-    let largest = |i: usize, r: f64| {
-        let r = r * greatest(|f| f * r <= least || touch(i, f * r).is_some());
-        if r > least { (r, touch(i, r)) } else { (0.0, None) }
-    };
-    let mut got: Vec<(f64, Option<Touch>)> = (0..n).map(|i| largest(i, radii[i])).collect();
+    let wedges: Vec<Wedge> = (0..n).map(|i| Wedge::new(&rounds[i], &rounds[(i + n - 1) % n].back, radii[i])).collect();
+    let mut got: Vec<(f64, Option<Touch>)> = wedges.iter().zip(radii).map(|(w, &r)| w.largest(r, least)).collect();
     // Once is enough, except where a smaller circle of a corner between curves reaches farther along them.
     for pass in 0.. {
         let left = |i: usize, after: Option<&Touch>, before: Option<&Touch>| {
             rounds[i].edge.length - after.map_or(0.0, |t| t.after) - before.map_or(0.0, |t| t.before)
         };
-        let fits = |i: usize| left(i, got[i].1.as_ref(), got[(i + 1) % n].1.as_ref()) >= -1e-12 * rounds[i].edge.length;
+        let fits = |i: usize| left(i, got[i].1.as_ref(), got[(i + 1) % n].1.as_ref()) >= -2e-10 * rounds[i].edge.length;
         let tight: Vec<bool> = (0..n).map(|i| !fits(i)).collect();
         if !tight.contains(&true) {
             break;
@@ -421,17 +670,21 @@ fn share(rounds: &[Round], radii: &[f64], least: f64) -> Vec<(f64, Option<Touch>
             let grown = |f: f64| {
                 let [a, b] = [i, j].map(|k| {
                     let r = stopped[k].unwrap_or(f) * got[k].0;
-                    (r > least).then(|| touch(k, r))
+                    (r > least).then(|| wedges[k].touch(r))
                 });
                 if matches!(a, Some(None)) || matches!(b, Some(None)) {
                     return -rounds[i].edge.length;
                 }
                 left(i, a.flatten().as_ref(), b.flatten().as_ref())
             };
-            if stopped[i].is_some() && stopped[j].is_some() || grown(1.0) >= 0.0 {
+            if stopped[i].is_some() && stopped[j].is_some() {
                 return 1.0;
             }
-            crossing(grown, 0.0, 1.0, 1e-13 * rounds[i].edge.length).0
+            let whole = grown(1.0);
+            if whole >= 0.0 {
+                return 1.0;
+            }
+            crossing(grown, grown(0.0), whole, 1e-10 * rounds[i].edge.length).0
         };
         let mut factors: Vec<f64> = (0..n).map(|i| if tight[i] { full(i, &stopped) } else { 1.0 }).collect();
         loop {
@@ -450,9 +703,16 @@ fn share(rounds: &[Round], radii: &[f64], least: f64) -> Vec<(f64, Option<Touch>
                 }
             }
         }
+        // One that is not full by now was measured with another circle of the same radius: a search that has seen more
+        // may find it nearer to the corner. It is measured again.
+        for i in (0..n).filter(|&i| tight[i]) {
+            for k in [i, (i + 1) % n] {
+                stopped[k].get_or_insert(if pass < 8 { 1.0 } else { 0.0 });
+            }
+        }
         for i in 0..n {
             if let Some(f) = stopped[i] {
-                got[i] = largest(i, got[i].0 * f);
+                got[i] = wedges[i].largest(got[i].0 * f, least);
             }
         }
     }
