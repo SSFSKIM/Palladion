@@ -533,6 +533,47 @@ def test_letters_may_pass_the_line_of_a_slot_as_high_as_it():
     assert misfit(page().area("math").place(stack)) is None
 
 
+def members_shown(made):
+    """An object placed in an area too small for it, dropped, and one of its members."""
+    whole, member = made()
+    P.Area(0, 0, 1, 1).place(whole)
+    return member
+
+
+def paired(make):
+    def made():
+        long, short = P.Text("incomprehensibilities"), P.Text("b")
+        return make(long, short), long
+    return made
+
+
+def labelled(long):
+    brace = P.BraceLabel(P.Line(P.LEFT, P.RIGHT), long, label_constructor=P.Text)
+    return brace, brace.label
+
+
+def tabled():
+    table = P.Table([["incomprehensibilities", "b"], ["c", "d"]])
+    return table, table.get_entries()[1]
+
+
+@pytest.mark.parametrize("made", [
+    paired(lambda a, b: P.VGroup(a, b).arrange(P.DOWN)), paired(lambda a, b: P.Group(a, b).arrange(P.DOWN)),
+    paired(lambda a, b: P.VGroup(P.VGroup(a), b).arrange(P.DOWN)), paired(lambda a, b: P.Flex(a, b, direction="column")),
+    paired(lambda a, b: P.Grid(a, b, columns=1)), tabled, lambda: labelled("incomprehensibilities"),
+    lambda: ((v := P.Variable(3, P.Text("incomprehensibilities"))), v.value)],
+    ids=["group", "Group", "nested", "flex", "grid", "table", "brace label", "variable"])
+def test_a_misfit_is_said_when_only_members_of_what_was_placed_are_shown(made):
+    import gc
+
+    member = members_shown(made)
+    gc.collect()
+    s = P.Scene(fps=30)
+    s.timeline = P.Sequential(P.Add(member), P.Wait(.1))
+    with pytest.raises(DiagnosticError, match=r"AREA_MISFIT: 1 object does not fit its area\.\n.*wide where there is 1\.00"):
+        s.to_wire()
+
+
 def test_a_misfit_is_not_looked_for_once_it_is_gone():
     import gc
 

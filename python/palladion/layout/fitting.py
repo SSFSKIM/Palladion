@@ -59,6 +59,16 @@ class Misfit:
     needs: float | None
 
 
+class _Whole:
+    """What holds an object that did not fit, for its members: they may be shown and it dropped, and
+    a handle knows the ones it is a member of only weakly. No copy of a member copies it."""
+
+    __slots__ = ("mob",)
+
+    def __init__(self, mob):
+        self.mob = mob
+
+
 class _Setting(NamedTuple):
     """One way to set a typeset, at the size its author gave it: on which lines (None: as it
     is; an equation's or a paragraph's `breaking.Lines`; a text's source with its line
@@ -700,6 +710,11 @@ def place(area, mob, align, breaks):
     if misfit is not None:
         _MISFITS.add(misfit)
         mob._area_misfit = misfit
+        whole, stack = _Whole(mob), members_now(mob)
+        while stack:
+            h = stack.pop()
+            h._area_whole = whole
+            stack += members_now(h)
     move = _against(area, side, mob) + nudge
     mob.shift(move)
     if _live_numbers(mob):  # in from the edge its widest value would pass
