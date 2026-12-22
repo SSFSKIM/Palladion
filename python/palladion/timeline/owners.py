@@ -877,11 +877,11 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
 
 def _remedy(item, owner) -> str:
     """What to write where `owner` is a layout container, whose slots are its own items'."""
-    if not getattr(owner, "LAYS_OUT", False):
-        return ""
     if getattr(item, "_layout_calls", None):
         return (" A key pose sets the slots of the container's own items, and what replaced one has no slot: play the "
                 "pose before the replacement, or move the items themselves (`item.animate.shift(...)`).")
+    if not getattr(owner, "LAYS_OUT", False):
+        return ""
     return (f" Name what stands there now: `{_cls(item)}(P.VGroup(target, *others))`, the replacement's target and the "
             "container's other items.")
 

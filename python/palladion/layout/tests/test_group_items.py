@@ -20,6 +20,7 @@ from palladion.layout.item_checks import GroupItemWarning
 from palladion.layout.tests.test_item_animations import centre, films, same_picture  # noqa: F401
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
+from palladion.timeline.owners import OwnerRefused
 
 pytestmark = [needs_daemon, pytest.mark.usefixtures("measured")]
 
@@ -290,6 +291,69 @@ def test_a_group_is_arranged_in_the_layout_as_before_it(arrange) -> None:
     assert abs(float(held.get_left()[0]) - (centre(row[0])[0] + 1.5)) < .1  # and stands in its slot
 
 
+@pytest.mark.parametrize("edit", [lambda m: m.scale(1.7), lambda m: m.stretch(2, 0), lambda m: m.scale(.5, about_edge=P.UL),
+                                  lambda m: m.rotate(P.PI / 2), lambda m: P.VGroup(m, m[0]).scale(.8)])
+def test_a_group_sized_or_turned_in_a_layout_keeps_its_shape(edit) -> None:
+    def made():
+        return P.VGroup(P.Square(.7), P.Text("one"), P.Polygon((0, 0, 0), (1, 0, 0), (0, 1, 0)))
+
+    free, held = made().arrange(P.DOWN), made().arrange(P.DOWN)
+    P.Flex(P.Square(2), held, direction="column", align="center", gap=.5).shift(P.UP)
+    edit(free)
+    edit(held)
+    np.testing.assert_allclose(places(held), places(free), atol=2e-6)
+
+
+class Edits:
+    """The same random edits of a group, whatever holds it."""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+
+    def each(self, g):
+        r = random.Random(self.seed)
+        side = lambda: r.choice([P.UP, P.DOWN, P.LEFT, P.RIGHT])  # noqa: E731
+
+        def new():
+            size = r.uniform(.3, 1)
+            return r.choice([lambda: P.Square(size), lambda: P.Text("ab", font_size=60 * size),
+                             lambda: P.VGroup(P.Dot(), P.Square(size)).arrange(P.RIGHT)])()
+
+        def one():
+            return g[r.randrange(len(g))]
+
+        edits = [
+            lambda: g.add(new().next_to(g, side())), lambda: g.add(new().next_to(one(), side(), buff=.1)),
+            lambda: g.add(a := new().next_to(g, side()), new().next_to(a, side())),
+            lambda: g.add_to_back(new().align_to(one(), P.UL)), lambda: g.remove(one()) if len(g) > 2 else None,
+            lambda: g.scale(r.uniform(.7, 1.3)), lambda: g.scale(.9, about_edge=side()), lambda: g.rotate(P.PI / 2),
+            lambda: one().shift((r.uniform(-.5, .5), r.uniform(-.5, .5), 0)), lambda: one().scale(r.uniform(.7, 1.3)),
+            lambda: g[0].next_to(g[-1], side()), lambda: g[-1].match_y(g[0]), lambda: g.arrange(side(), buff=r.uniform(0, .5)),
+            lambda: g.arrange_in_grid(cols=2, buff=r.uniform(0, .5)), lambda: g.shift((r.uniform(-1, 1), 1, 0)),
+            lambda: g.insert(1, new().next_to(g[0], side())), lambda: g.sort(lambda p: np.round(p[0], 3)), lambda: g.invert(),
+            lambda: g.__setitem__(0, new().move_to(g[0])), lambda: g.move_to((1, 1, 0)),
+        ]
+        for _ in range(8):
+            k = r.randrange(len(edits))
+            edits[k]()
+            yield k
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_a_group_edited_in_a_layout_is_the_group_edited_outside_it(seed) -> None:
+    def made():
+        return P.VGroup(P.Square(.7), P.Text("one"), P.VGroup(P.Dot(), P.MathTex("x"))).arrange(P.DOWN)
+
+    free, held = made(), made()
+    holder = random.Random(seed).choice([
+        lambda: P.Flex(P.Square(1), held, P.Text("b"), gap=.3), lambda: P.Grid(P.Text("a"), P.Square(), held, columns=2),
+        lambda: P.Flex(P.Square(), P.Flex(held, P.Text("b"), direction="column"), align="center").shift((2, 1, 0))])
+    holder()
+    for done in zip(Edits(seed).each(free), Edits(seed).each(held), strict=True):
+        a, b = ([m for m in g.get_family() if m.node is not None] for g in (free, held))
+        np.testing.assert_allclose(places(b), places(a), atol=5e-6, err_msg=str(done))
+
+
 def test_a_part_of_a_group_is_arranged_where_it_stands() -> None:
     held, alone = four().arrange(), four()[3].arrange(P.DOWN)
     P.Flex(P.Square(), held)
@@ -298,6 +362,21 @@ def test_a_part_of_a_group_is_arranged_where_it_stands() -> None:
     np.testing.assert_allclose(centre(held[3]) - centre(held[0]), at, atol=1e-6)
     np.testing.assert_allclose([centre(m) - centre(held[3]) for m in held[3]], [centre(m) - centre(alone) for m in alone],
                                atol=1e-6)
+
+
+def test_a_group_is_arranged_anew_in_motion_and_stays_in_its_slot(pld_ir, tmp_path) -> None:  # noqa: F811
+    a, b = P.Square(.5, key="a"), P.Square(1, key="b")
+    g = P.VGroup(a, b).arrange(P.RIGHT, buff=.5)
+    row = P.Flex(P.Square(3), g, gap=.5)
+    at = centre(g)
+    s = P.Scene(fps=10)
+    s.add(row)
+    s.play(g.animate.arrange(P.DOWN, buff=.25))
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    (low, high), last = boxes(ev, "ab", len(ev.frames) - 1), len(ev.frames) - 1
+    np.testing.assert_allclose((low + high) / 2, at[:2], atol=1e-5)
+    assert (np.mean(boxes(ev, "a", last), axis=0) - np.mean(boxes(ev, "b", last), axis=0)) == pytest.approx([0, 1], abs=1e-5)
 
 
 def test_a_group_of_items_moves_as_its_items_do() -> None:
@@ -352,6 +431,45 @@ def test_the_members_of_a_placed_group_are_placed_and_fitted_when_they_are_shown
     show(s, long)
     with pytest.raises(DiagnosticError, match="AREA_MISFIT"):
         s.to_wire()
+
+
+def test_type_made_smaller_for_an_area_takes_the_group_with_it() -> None:
+    def made():
+        return P.VGroup(P.Text("a card"), P.VGroup(P.Square(.6), P.MathTex("x"))).arrange(P.DOWN, buff=.4)
+
+    free, g = made(), made()
+    stack = P.Flex(P.Text("Unbreakable", font_size=60), g, direction="column", gap=.3)
+    area = P.Area(0, 0, float(stack.width) * .92, 5)
+    with pytest.warns(UserWarning, match="is set at 0.9"):
+        area.place(stack)
+    for _ in range(2):
+        k = float(g[1][0].width) / .6
+        assert k == pytest.approx(area.type_scale)
+        np.testing.assert_allclose(places(leaves_of(g)), places(leaves_of(free)) * k, atol=2e-6)
+        area.place(stack)  # again: from the size its author gave it
+
+
+def leaves_of(g):
+    return [m for m in g.get_family() if m.node is not None and not isinstance(m, P.VGroup)][:3]
+
+
+def test_a_background_and_a_frame_fit_a_group_in_a_layout() -> None:
+    row = P.Flex(P.Square(2), g := lines(), gap=.5).shift(P.UP)
+    frame = P.SurroundingRectangle(g, buff=.1)
+    np.testing.assert_allclose(centre(frame), centre(g), atol=1e-6)
+    before = centre(g[0]) - centre(g[1])
+    g.add_background_rectangle()
+    np.testing.assert_allclose(centre(g[1]) - centre(g[2]), before, atol=1e-6)
+    np.testing.assert_allclose(centre(g[0])[:2], centre(P.VGroup(*g[1:]))[:2], atol=1e-6)
+    assert len(row.node.children) == 2
+
+
+def test_a_dict_of_named_parts_is_one_item() -> None:
+    d = P.VDict({"a": P.Square(1), "b": P.Square(1).shift(2 * P.RIGHT)})
+    row = P.Flex(P.Square(1), d, gap=.5)
+    d["b"] = P.Square(1).next_to(d["a"], P.UP, buff=0)
+    np.testing.assert_allclose(centre(d["b"]) - centre(d["a"]), P.UP, atol=1e-6)
+    assert len(row.node.children) == 2 and centre(d["a"])[0] - centre(row[0])[0] == pytest.approx(1.5)
 
 
 def test_a_group_with_a_layout_in_it_is_placed_whole() -> None:
@@ -460,6 +578,74 @@ PLAYED = {
 @pytest.mark.parametrize("act", PLAYED.values(), ids=list(PLAYED))
 def test_a_group_plays_in_a_layout_as_it_does_outside(act, films) -> None:  # noqa: F811
     alike(lambda: P.VGroup(P.MathTex("a", "+", "b"), P.Square(.5)).arrange(P.RIGHT, buff=.4), act, films)
+
+
+def test_what_follows_a_group_follows_it_in_a_layout(films) -> None:  # noqa: F811
+    def act(g, w):
+        return P.Sequential(g[1].animate.scale(2), g.animate.shift(P.UP), P.FadeOut(w))
+
+    def stage():
+        return P.Text("first"), lines()
+
+    box = P.Flex(*stage(), direction="column", gap=.3)
+    free = P.VGroup(*[m.move_to(centre(x)) for m, x in zip(stage(), box, strict=True)])
+    found = []
+    for whole in (box, free):
+        note = P.Dot()
+        note.always.next_to(whole[1], P.RIGHT)
+        found.append(films(act(whole[1], whole), whole, note))
+    same_picture(*found)
+
+
+def any_plays(seed: int, s, g, w) -> None:
+    """A few plays of the group, of its members and of the whole."""
+    r = random.Random(seed)
+    for _ in range(r.randint(2, 4)):
+        m = g[r.randrange(len(g))]
+        t, v = r.choice([g, w, m]), (r.uniform(-1, 1), r.uniform(-1, 1), 0)
+        k, a, time = r.uniform(.5, 1.6), r.uniform(-1, 1), r.choice([.25, .5, 0])
+        r.choice([
+            lambda: s.play(t.animate(run_time=time).shift(v)), lambda: s.play(t.animate(run_time=time).scale(k)),
+            lambda: s.play(P.Rotate(t, a, run_time=.5)), lambda: s.play(P.Indicate(t, run_time=.5)),
+            lambda: s.play(P.Transform(m, P.Circle(.3).move_to(m), run_time=.5)),
+            lambda: s.play(t.animate(run_time=.5).set_color(P.RED), P.FadeIn(P.Dot().next_to(m, P.RIGHT))),
+            lambda: s.play(t.animate(run_time=.5).scale(k, about_edge=P.UL).shift(v)),
+            lambda: s.play(m.animate(run_time=.5).next_to(w[2], P.UP)),
+            lambda: (s.play(P.FadeOut(m, run_time=.25)), s.play(P.FadeIn(m, run_time=.25)))])()
+    s.play(P.FadeOut(w, run_time=.5))
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_any_plays_of_a_group_are_the_same_in_a_layout_and_outside(seed, films) -> None:  # noqa: F811
+    def stage():
+        g = P.VGroup(P.Text("ab"), P.VGroup(P.Square(.5), P.MathTex("x")), P.Polygon((0, 0, 0), (.6, 0, 0), (0, .5, 0)))
+        return P.Square(.6), g.arrange(P.RIGHT if seed % 2 else P.DOWN), P.Text("last", font_size=30)
+
+    box = P.Flex(*stage(), direction="column", gap=.2, align="center").shift((-1, .3, 0))
+    free = P.VGroup(*[x.move_to(centre(m)) for x, m in zip(stage(), box, strict=True)])
+    found = []
+    for whole in (box, free):
+        s = P.Scene(fps=8)
+        s.add(whole)
+        try:
+            any_plays(seed, s, whole[1], whole)
+            found.append(films.of(s))
+        except NotImplementedError as e:  # a read of a text left turned: refused in both
+            found.append(str(e).split(":")[0].split(" at ")[0])
+    if isinstance(found[0], str) or isinstance(found[1], str):
+        assert found[0] == found[1]
+    else:
+        same_picture(*found)
+
+
+@pytest.mark.parametrize("morph", [P.Transform, P.ReplacementTransform])
+def test_a_pose_after_a_members_morph_says_what_to_write(morph) -> None:
+    row = P.Flex(P.Square(), g := P.VGroup(P.Square(.5), P.Dot()).arrange(P.DOWN), gap=.2)
+    s = P.Scene(fps=8)
+    s.add(row)
+    s.timeline = P.Sequential(morph(g[0], P.Circle(.4).move_to(centre(g[0]))), row.animate.layout(gap=1))
+    with pytest.raises((NotImplementedError, OwnerRefused), match=r"`item.animate.shift\(...\)`"):
+        s.to_wire()
 
 
 @pytest.mark.parametrize("play", [

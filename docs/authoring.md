@@ -308,7 +308,8 @@ rule = P.Underline(words)                       # under the text as it broke
 
 - An item is shown, morphed and animated by itself (`P.FadeIn(words)`, `P.Add(words)` in a play). It cannot be given to `scene.add` alone.
 - **The others stay where they are** when an item grows. Leave room in `gap`, or open it in the same play: `scene.play(words.animate.scale(1.5), card.animate.layout(gap=.8))`. After an item is morphed, `card` still moves, sizes and fades whole, but takes no new `layout`, so play that first.
-- A `VGroup` given to a `Flex` is a list of items. To keep some things together, put them in a `Flex` of their own.
+- Each thing given to it is one item, a `VGroup` too: what you arranged stays arranged, and the texts in it keep their lines. `P.Flex(*group)` gives the members one by one, each breaking in the width there is.
+- What follows a value goes beside the finished layout, placed by what is in it: `P.Dot(line.get_start() + x.value*P.RIGHT)`.
 - Two forms of one thing may share a cell of a `Grid` (`grid.layout(a, area="x")`, and the same for `b`), so that the cell has room for both.
 
 ## Values that change

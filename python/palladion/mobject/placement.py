@@ -544,16 +544,20 @@ class Placement:
         L = None if linear is None else np.asarray(linear)
         if L is not None and L.dtype != object:
             L = L.astype(float)
+        from .handle import is_view
         from .typeset import refuse_bent_glyph_edit
 
         carriers = self._carriers()
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
-        for m in carriers:
+        # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
+        edits = None if call is not None or is_view(self) else [m._affine_in(func, L, about, local_pivot=local_pivot)
+                                                                for m in carriers]
+        for k, m in enumerate(carriers):
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.affine(m, func, L, about)
             else:
-                m._affine_own(*m._affine_in(func, L, about, local_pivot=local_pivot))
+                m._affine_own(*(edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)))
                 if (put := m.__dict__.get("_place_given")) is not None and L is not None and owner_of(m) is None:
                     m._place_given = tuple(affine_vector(L, put, about))
         return self
@@ -901,8 +905,8 @@ class Placement:
     @_among_themselves
     def arrange(self, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, center: bool = True,
                 **kwargs) -> Placement:
-        group = item_group_above(self)
-        at = self.get_center() if center and group is not None else None
+        in_layout = center and item_group_above(self.__dict__.get("_real", self)) is not None
+        at = self.get_center() if in_layout else None
         for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
             m2.next_to(m1, direction, buff, **kwargs)
         if at is not None:  # in a layout, which places the item it is or is in
