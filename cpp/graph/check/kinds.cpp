@@ -1543,6 +1543,46 @@ void register_recycle(Registry& r, bool declare, RecycleReads reads) {
   }
 }
 
+void register_fit(Registry& r) {
+  Reg g{r, {}};
+  NodeKind k;
+  k.id = "g.fit";
+  k.stage = Stage::Data;
+  k.params = {u32("seed"), u32("load")};  // the seed first, as g.field's members read it
+  k.output = fixed(data());
+  g.kind(std::move(k));
+  const auto promised = [](const Node* n) {
+    return std::vector<Count>{{"load", n->params[1].u, std::nullopt}};
+  };
+  Implementation gpu_member = *r.implementation("g.field", "g.field.gpu"), cpu_member = *r.implementation("g.field", "g.field.cpu");
+  gpu_member.kind = cpu_member.kind = "g.fit";
+  gpu_member.group = cpu_member.group = "g.fit";
+  gpu_member.id = "g.fit.gpu";
+  cpu_member.id = "g.fit.cpu";
+  gpu_member.exec.plan = [plan = gpu_member.exec.plan](std::span<const NodeShape> s, const PlanContext& c) {
+    Fragment f = plan(s, c);
+    Cost cost;
+    cost.fixed = placeholder_cost().fixed;
+    cost.counts = {{"load", Cost::Fs::fs(kFitLoadPs * 1000)}};
+    f.passes[0].cost = cost;
+    return f;
+  };
+  gpu_member.exec.sizes = [promised](const SizeContext& c) {
+    Sizes s;
+    s.counts = promised(c.nodes[0]);
+    return s;
+  };
+  gpu_member.exec.fits = [promised](const FitContext& c) {
+    const std::vector<Count> counts = promised(c.nodes[0]);
+    if (c.hard_ceiling_ps) return c.within(counts);
+    return c.within("load", c.finest(counts).passes[0].ps, kFitOwnPs);
+  };
+  cpu_member.exec.fits = [](const FitContext&) { return true; };
+  g.impl(std::move(gpu_member), {});
+  g.impl(std::move(cpu_member), {});
+  g.line("g.fit", "g.fit");
+}
+
 void register_shutter(Registry& r) {
   Reg g{r, {}};
   const auto module = sh::shutter();

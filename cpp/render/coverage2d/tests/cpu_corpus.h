@@ -15,7 +15,8 @@ namespace palladion::render::coverage2d::corpus {
 namespace pdl = palladion::perf::pdl;
 
 struct Picture {
-  t0::DisplayList list;
+  t0::DisplayList list;       // the renderer's own, and the prototype's
+  std::vector<LastMap> maps;  // N5's, a draw each
   std::shared_ptr<const scene::FrameDescription> frame;
 };
 
@@ -36,6 +37,7 @@ struct Corpus {
   Picture picture(uint32_t frame, float scale) const {
     auto list = pdl::frame(source, frame, scale);
     const float w = float(list.width), h = float(list.height);
+    std::vector<LastMap> maps;
     std::vector<scene::Draw2> values;
     values.reserve(list.draws.size());
     for (size_t i = 0; i < list.draws.size(); ++i) {
@@ -51,13 +53,14 @@ struct Corpus {
       d.opacity = node.opacity * source.groups[size_t(frame) * source.n_groups + node.group].opacity;
       d.entity = draw.entity;
       if (draw.rule == t0::FillRule::EvenOdd) d.fill_rule = schema::FillRule::EvenOdd;
+      maps.push_back(fill_map(d, std::nullopt, 1, list.width, list.height));
     }
     scene::DescriptionBuilder db;
     scene::View view;
     view.frame_size = {w, h};
     db.view(std::move(view));
     db.overlay_step(std::move(values));
-    return {std::move(list), db.finish()};
+    return {std::move(list), std::move(maps), db.finish()};
   }
 };
 
