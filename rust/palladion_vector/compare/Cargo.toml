@@ -1,0 +1,13 @@
+[package]
+name = "pld-svg-compare"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Draws SVG files and what the import wrote back from them, and compares the pictures."
+
+# A package of its own: resvg as published is the judge, and the import's crate patches usvg for everything
+# it builds with.
+[dependencies]
+resvg = "=0.51.0"
+
+[workspace]

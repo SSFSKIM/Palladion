@@ -16,6 +16,16 @@ groups = ["premerge"]
 timeout = 10
 
 [[job]]
+# The same list drawn by the frame loop (C12, PALLADION_FRAME_PATH=loop), into a lossless master. It goes
+# when the loop is the renderer and `c9-geometry` runs it.
+name = "c9-geometry-loop"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond pld-ir pld-overlay-pdl pld-exact > /dev/null && python3 tests/reference/geometry/check.py fixed --renderer loop --out "$PALLADION_ARTIFACTS/c9-geometry-loop"'
+groups = ["premerge"]
+timeout = 10
+
+[[job]]
 # Its member of xbackend (FD15: Metal against Vulkan for 2D, every pixel within one code); a frame on
 # one host only fails.
 name = "c9-geometry-xbackend"

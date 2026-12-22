@@ -169,14 +169,19 @@ TEST(Protocol, IdentityIsAHexDigest) {
 TEST(FramePath, IsTheEnvironmentsAndInTheSocketsName) {
   const std::string id(64, 'a'), short_id(32, 'a');
   ::unsetenv(ipc::kFramePathVar);
-  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Present);
-  EXPECT_EQ(ipc::socket_name(id, ipc::FramePath::Present), "palladiond-" + short_id + ".sock");
-  ::setenv(ipc::kFramePathVar, "", 1);
-  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Present);
+  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Any);
+  EXPECT_EQ(ipc::renderer_from_env(), "");
+  EXPECT_EQ(ipc::socket_name(id, ipc::FramePath::Any), "palladiond-" + short_id + ".sock");
+  for (const char* value : {"", "present"}) {  // one daemon has both
+    ::setenv(ipc::kFramePathVar, value, 1);
+    EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Any);
+    EXPECT_EQ(ipc::renderer_from_env(), value);
+  }
   ::setenv(ipc::kFramePathVar, "loop", 1);
   EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Loop);
+  EXPECT_EQ(ipc::renderer_from_env(), "loop");
   EXPECT_EQ(ipc::socket_name(id, ipc::FramePath::Loop), "palladiond-loop-" + short_id + ".sock");
-  for (const char* other : {"Loop", "present", "loop ", "1"}) {
+  for (const char* other : {"Loop", "Present", "loop ", "1"}) {
     ::setenv(ipc::kFramePathVar, other, 1);
     try {
       ipc::frame_path_from_env();

@@ -40,12 +40,11 @@ uint tailKeys[5 * 4096 * 2];
 #define TAIL_ACC Acc&
 #include "tail_order.slang"
 #include "tail_route.slang"
-namespace parallel {
-uint groupWords[4 * 32];
-uint tailKeys[8 * 32];
-#define TAIL_PARALLEL32
-#include "tail_order.slang"
-#undef TAIL_PARALLEL32
+namespace fours {
+constexpr uint kLinks = 32, kPixels = 4;
+uint groupNode[kLinks * kPixels], groupDepth[4 * kLinks * kPixels], groupOrder[kLinks * kPixels];
+uint groupId[kLinks * kPixels], groupRg[kLinks * kPixels], groupBa[kLinks * kPixels];
+#include "fours_order.slang"
 }
 #undef TAIL_ACC
 
@@ -74,7 +73,7 @@ TEST(ViewTail, RequestCountSaturatesAtTruncationEvenWhenAllNodesFail) {
   EXPECT_EQ(requestedGroups(2, 2, 1, 0, 0, 1), 0u);  // node demand crossed 2^32 words
 }
 
-void check(uint n, uint limit, uint seed, bool coincident, bool concurrent = false) {
+void check(uint n, uint limit, uint seed, bool coincident, bool four = false) {
   std::mt19937 rng(seed);
   std::vector<uint> order(n);
   std::iota(order.begin(), order.end(), 1u);
@@ -95,7 +94,7 @@ void check(uint n, uint limit, uint seed, bool coincident, bool concurrent = fal
       if (mask & (1u << s)) ref[s].push_back({sampleDepthAt(z, {dx, dy}, s), id, rg, ba});
   }
   const auto before = gRes.nodes;
-  if (concurrent) {
+  if (four) {
     // Shuffle insertion order, keeping every logical key and payload fixed.
     for (uint pass = 0; pass < 3; ++pass) {
       if (pass) {
@@ -103,21 +102,35 @@ void check(uint n, uint limit, uint seed, bool coincident, bool concurrent = fal
         for (uint i = 0; i < n; ++i) gRes.nodes[(order[i] - 1) * 8] = i + 1 == n ? 0 : order[i + 1];
       }
       const auto pool = gRes.nodes;
-      ASSERT_EQ(parallel::tailGather(order.front(), 32), n);
-      const auto extent = parallel::tailExtent(n);
-      for (uint i = 0; i < extent; ++i) parallel::tailPrepare32(i, n);
-      for (uint span = 2; span <= extent; span *= 2)
-        for (uint step = span / 2; step; step /= 2)
-          for (uint lane = 0; lane < 32; ++lane)
-            parallel::tailStage32(lane, extent, span, step);
-      for (uint s = 0; s < 4; ++s) {
+      // The group's last pixel, sorted by sample 0 and by another only where that one's order is wrong.
+      const uint start = 3 * fours::kLinks, extent = tailExtent(n);
+      for (uint i = 0, at = order.front(); i < n; ++i, at = gRes.nodes[(at - 1) * 8]) fours::groupNode[start + i] = at;
+      for (uint i = 0; i < extent; ++i) fours::takeFragment(start, i, n);
+      const auto sort = [&](uint s) {
+        for (uint span = 2; span <= extent; span *= 2)
+          for (uint step = span / 2; step; step /= 2)
+            for (uint pair = 0; pair < extent / 2; ++pair) fours::exchange(start, pair, span, step, s);
+      };
+      sort(0);
+      uint wrong = 0;
+      for (uint i = 0; i + 1 < n; ++i) wrong |= fours::misplaced(start, i);
+      ASSERT_EQ(wrong & ~14u, 0u);
+      if (coincident) ASSERT_EQ(wrong, 0u);
+      const auto folds = [&](uint s) {
         auto& want = ref[s];
         std::sort(want.begin(), want.end(), inFront);
         want.erase(std::unique(want.begin(), want.end(), sameKey), want.end());
         Acc acc;
-        ASSERT_EQ(parallel::tailFold(s, extent, acc), want.size());
+        ASSERT_EQ(fours::foldOrder(start, n, s, acc), want.size());
         ASSERT_EQ(acc.seen, want) << "sample " << s;
-      }
+      };
+      for (uint s = 0; s < 4; ++s)
+        if (!(wrong >> s & 1)) ASSERT_NO_FATAL_FAILURE(folds(s));
+      for (uint s = 1; s < 4; ++s)
+        if (wrong >> s & 1) {
+          sort(s);
+          ASSERT_NO_FATAL_FAILURE(folds(s));
+        }
       ASSERT_EQ(gRes.nodes, pool);
     }
     return;
@@ -150,7 +163,7 @@ void check(uint n, uint limit, uint seed, bool coincident, bool concurrent = fal
   }
 }
 
-TEST(ViewTail, FourConcurrentOrdersMatchCoveredStacksAfterResubmission) {
+TEST(ViewTail, OneOrderServesTheSamplesItIsRightForAndTheOthersAreSortedAgain) {
   for (uint n = 9; n <= 32; ++n) {
     SCOPED_TRACE(n);
     ASSERT_NO_FATAL_FAILURE(check(n, 32, n, false, true));
@@ -209,6 +222,10 @@ uint bumpTakeGuarded(BumpCounter* q, uint words) {
 }
 bool bumpRefused(uint n) { return n == UINT32_MAX; }
 #include "tail_enqueue.slang"
+void tailEnqueue(BumpCounter* queues, uint* tickets, uint bucket, uint pixel, uint head) {
+  const uint ticket = tailTicket(queues, bucket);
+  if (!bumpRefused(ticket)) putTicket(tickets, ticket, pixel, head);
+}
 
 TEST(ViewTail, ParallelQueuesDoNotOverlapAndOverflowDoesNotWrite) {
   BumpCounter queues[4] = {{0, 4, 0}, {0, 2, 0}, {0, 0, 0}, {0, 4, 0}};
@@ -254,6 +271,32 @@ TEST(ViewTail, ReservePagesByTheLargestPermittedWorkAndTheDeviceLimit) {
   }
   EXPECT_EQ(rep, plan.bands());
   EXPECT_EQ(global, 116u);
+}
+
+// tail_args.slang flattens the five queues in this order, an empty one having no page. Each page recorded must be the one
+// whose arguments are at its place, or its tickets are never drawn and nothing says so.
+TEST(ViewTail, ThePagesRecordedAreTheOnesTheArgumentsAreWrittenFor) {
+  namespace tail = palladion::render::view3d::tail;
+  const tail::Rates rate{100, {10, 30, 100, 200}, 1};
+  for (const tail::Counts deep : {tail::Counts{0, 0, 0, 0}, {5, 0, 0, 0}, {0, 0, 3, 0}, {40, 7, 0, 2}})
+    for (const uint lists : {1u, 9u, 500u}) {
+      const tail::Tickets t{tail::reserve(rate, 400, 32, deep, 400), tail::list_pages(rate, 400, 2, lists)};
+      ASSERT_EQ(t.lists.quantum, std::min(16u, lists));
+      uint rep = 0, first = 0;
+      for (uint queue = 0; queue < 5; ++queue) {
+        const uint tickets = queue < 4 ? t.deep.tickets[queue] : t.lists.tickets;
+        const uint quantum = queue < 4 ? t.deep.quantum[queue] : t.lists.quantum;
+        for (uint page = 0; page < tailPages(2 * tickets, quantum); ++page, ++rep) {
+          const auto got = t.page(rep);
+          EXPECT_EQ(got.bucket, queue);
+          EXPECT_EQ(got.first, first);
+          EXPECT_EQ(got.count, tailGroups(UINT32_MAX, 2 * tickets, quantum, page));
+          first += got.count;
+        }
+      }
+      EXPECT_EQ(rep, t.bands());
+      EXPECT_EQ(first, t.lists.tickets + t.deep.tickets[0] + t.deep.tickets[1] + t.deep.tickets[2] + t.deep.tickets[3]);
+    }
 }
 
 TEST(ViewTail, EmptyAndTooExpensiveClassesNeverGenerateUnboundedPages) {

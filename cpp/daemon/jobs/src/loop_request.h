@@ -1,12 +1,14 @@
 // What the jobs of a daemon on the frame loop share (chunks_loop.cpp, pictures_loop.cpp; C12's plan, M3): the daemon's own
-// gpu::Device with the engine on it, and for each request its preset, its scene and its jobs. A daemon on this path never
-// opens an rhi::Device (render_job.h, gpu()).
+// gpu::Device with the engine on it, and for each request its preset, its scene and its jobs. The present renderer's
+// rhi::Device may stand beside it with memory of its own (render_job.h, gpu()).
 //
 // The engine stays from one request to the next, with the meshes it loaded, its products and the buffer sizes it learned,
-// and so do the pipelines, the strokes' outlines, the encoder's host and its last session. While a job runs, nothing but the engine allocates on
-// the device: what a sink needs is made before its job is added, and where the device has no room for that, the engine
-// lets go of all that nobody reads (LoopRequest::let_go). An engine nobody asked for a minute does the same by itself.
+// and so do the pipelines, the strokes' outlines, the encoders' host and the last video's encoders. While a job runs,
+// nothing but the engine allocates on the device: what a sink needs is made before its job is added, and where the device
+// has no room for that, the engine lets go of all that nobody reads (LoopRequest::let_go). It does the same after a while
+// in which nobody asked, and then the encoders go too (loop_request.cpp, rest).
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -50,17 +52,14 @@ struct LoopGpu {
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
-  std::uint32_t window = 0;     // a stream's, for the engine's threads
-  std::chrono::steady_clock::time_point last_request = {};  // when it ended; none since the engine let go: 0
+  std::chrono::steady_clock::time_point last_request = {};  // that may have left memory; 0: none since it was let go of
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
-  std::shared_ptr<media::LoopEncoder> encoder;
+  // Of one kind, for the last video's size, rate and depth. The second only where the card codes that faster with two.
+  std::array<std::shared_ptr<media::LoopEncoder>, 2> encoders;
 #endif
 };
-
-// The end of a refusal of what the present renderer does draw.
-inline constexpr const char* kElsewhere = "; without PALLADION_FRAME_PATH=loop the present renderer draws it";
 
 class LoopRequest {
  public:
@@ -94,8 +93,11 @@ class LoopRequest {
   Making make();
   // The daemon's engine, made at the first request that draws.
   render::loop::Engine& engine();
-  // Has the engine give the device back what nobody reads. No job may be running.
-  void let_go();
+  // Has the engine give the device back what nobody reads. No job may be running. False where no request had left anything
+  // since it last did.
+  bool let_go();
+  // A stream's window in the engine: this machine's.
+  static std::uint32_t window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::source::PackageSource>,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
@@ -103,13 +105,11 @@ class LoopRequest {
   // Errors the backend has reported since the request began.
   std::uint32_t errors() const { return std::uint32_t(g.device->errorCount() - errors_); }
   void refuse_on_errors() const;
-  // Throws where a job did not end well: its engine's words, and that the present renderer draws what this device can
-  // never hold, such as a frame's meshes.
-  void refuse_failure(render::loop::JobId) const;
   // The request's error for what failed under it, with the backend's own words in the log.
   [[noreturn]] void refuse(const std::runtime_error&) const;
+  std::string in_job(const std::runtime_error&) const;
 
-  ~LoopRequest() { g.last_request = std::chrono::steady_clock::now(); }
+  ~LoopRequest();
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&) const;
@@ -129,11 +129,15 @@ class Running {
   render::loop::JobId add(render::loop::EngineJob job);
   void wait();    // until the last job has ended
   void settle();  // and until nothing of it is left: ends the daemon where that does not come
+  // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
+  // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faults).
+  void refuse_failure(render::loop::JobId = 0) const;
   render::loop::Engine& engine;
 
  private:
   LoopRequest& by_;
-  render::loop::JobId last_ = 0;
+  render::loop::JobId first_ = 0, last_ = 0;  // one after another; none: 0
+  std::uint64_t faults_ = 0;                  // the engine's before the first
 };
 
 }  // namespace palladion::daemon::jobs::detail

@@ -39,8 +39,52 @@ std::string sink_of(const flatbuffers::String* s, const char* job) {
   return kind;
 }
 
-std::unique_ptr<ChunkPath> path_of(const ChunkAsk& a) {
-  return ipc::frame_path_from_env() == ipc::FramePath::Loop ? loop_chunks(a) : present_chunks(a);
+constexpr const char* kLoop = "loop";
+constexpr const char* kPresent = "present";
+
+// Who draws a request's chunks, by jobs.fbs's `renderer`.
+struct Drawn {
+  std::unique_ptr<ChunkPath> path;
+  const char* by = kPresent;
+  bool may_refuse = false;  // it is the loop by the daemon's choice, so what it refuses is the present renderer's
+  std::string refused;      // why the loop does not draw it, where it was asked first
+};
+
+// Into the log, one line for each video: a run over many scenes counts them.
+void tell_refusal(const std::string& why) {
+  std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this video: %s\n", why.c_str());
+}
+
+Drawn path_of(const ChunkAsk& a, const flatbuffers::String* asked, bool cache_write) {
+  const std::string by = asked ? asked->str() : "";
+  if (!by.empty() && by != kLoop && by != kPresent)
+    throw JobError(std::string(a.job) + ": renderer " + by.substr(0, 40) + " is not \"loop\" or \"present\"");
+  Drawn out;
+  const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
+  const std::string overlay = overlay_name(a.settings);
+  // The frame cache is the present renderer's.
+  if (by == kLoop || loop_alone || (by.empty() && ipc::kVideosByLoop && !cache_write)) {
+    require_drawable(a.settings, a.package, true);
+    out.by = kLoop;
+    // A 2D function that was asked for by name is the loop's or nobody's.
+    out.may_refuse = by.empty() && !loop_alone && (overlay.empty() || overlay == ipc::kTodaysOverlay);
+    try {
+      out.path = loop_chunks(a);
+      return out;
+    } catch (const LoopRefusal& e) {
+      if (!out.may_refuse) throw;
+      tell_refusal(out.refused = e.what());
+    }
+  }
+  out.by = kPresent, out.may_refuse = false;
+  require_drawable(a.settings, a.package);
+  try {
+    out.path = present_chunks(a);
+  } catch (const JobError& e) {
+    if (out.refused.empty()) throw;
+    throw JobError(std::string(e.what()) + "; and the frame loop: " + out.refused);
+  }
+  return out;
 }
 
 // The frames where a beat starts or ends: the solved edges of the intervals that hold no others.
@@ -73,9 +117,9 @@ JobReply chunk_plan_job(const JobRequest& q) {
   if (!pkg) return refused();
   require_frames(*pkg, "chunk_plan");
   const std::string sink = sink_of(r.sink(), "chunk_plan");
-  require_drawable(r.settings(), *pkg);
-  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, r.settings(), sink});
-  const ChunkMaker& maker = path->maker();
+  const Drawn drawn = path_of({q, "chunk_plan", *pkg, r.settings(), sink}, r.renderer(), r.cache_write());
+  if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
+  const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
   const FrameKeys keys = frame_keys(*pkg, maker.shutter, d);
   if (!keys) return refused();
@@ -96,7 +140,11 @@ JobReply chunk_plan_job(const JobRequest& q) {
   const auto be = fbb.CreateString(maker.backend);
   const auto sp = fbb.CreateString(maker.shader_pack.hex());
   const auto cc = fbb.CreateString(maker.colour_config.hex());
+  const auto by = fbb.CreateString(drawn.by);
+  const auto why = fbb.CreateString(drawn.refused);
   W::ChunkPlanReplyBuilder b(fbb);
+  b.add_renderer(by);
+  b.add_refused(why);
   b.add_backend(be);
   b.add_shader_pack(sp);
   b.add_colour_config(cc);
@@ -136,7 +184,6 @@ JobReply chunk_encode_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::string sink_kind = sink_of(r.sink(), "chunk_encode");
-  require_drawable(r.settings(), *pkg);
   std::vector<Chunk> chunks;
   for (std::uint32_t i = 0; r.chunks() && i < r.chunks()->size(); ++i) {
     const W::ChunkSpec& c = *r.chunks()->Get(i);
@@ -145,7 +192,19 @@ JobReply chunk_encode_job(const JobRequest& q) {
         !ir::Hash::from_hex(chunks.back().key))
       throw JobError("chunk_encode: chunk " + std::to_string(i) + " is not of this package's plan");
   }
-  const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_encode", *pkg, r.settings(), sink_kind});
+  const Drawn drawn = path_of({q, "chunk_encode", *pkg, r.settings(), sink_kind}, r.renderer(), r.cache_write());
+  // The loop, a plan's choice, refuses: the client asks for the present renderer's plan.
+  const auto refused = [&](const std::string& why) {
+    d.add(ir::code("FRAME_LOOP_REFUSED"), why);
+    const auto oc = outcome(fbb, false, d);
+    const auto text = fbb.CreateString(why);
+    W::ChunkEncodeReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_refused(text);
+    return reply_of(fbb, b.Finish());
+  };
+  if (!drawn.refused.empty()) return refused(drawn.refused);
+  ChunkPath* const path = drawn.path.get();
   const ChunkMaker& maker = path->maker();
   const std::string epoch = maker.render_epoch.hex();
   if (!r.render_epoch() || r.render_epoch()->str() != epoch)
@@ -201,18 +260,24 @@ JobReply chunk_encode_job(const JobRequest& q) {
       c->staged = std::move(*s);
       files.push_back({c->first, c->count, c->staged.path() / file, keys_of(*c), {}});
     }
-    counts = path->draw({.files = files,
-                         .cache = r.cache(),
-                         .cache_write = r.cache_write(),
-                         .whole = [&](std::size_t i) { publish(*todo[i]); },
-                         .make_room = [&] { return q.waiting && (*q.waiting)() && seconds_since(start) > kBeforeYielding; }},
-                        d);
+    try {
+      counts = path->draw({.files = files,
+                           .cache = r.cache(),
+                           .cache_write = r.cache_write(),
+                           .whole = [&](std::size_t i) { publish(*todo[i]); },
+                           .make_room = [&] { return q.waiting && (*q.waiting)() && seconds_since(start) > kBeforeYielding; }},
+                          d);
+    } catch (const LoopRefusal& e) {
+      if (!drawn.may_refuse) throw;
+      tell_refusal(e.what());
+      return refused(e.what());
+    }
     for (std::size_t i = 0; i < files.size(); ++i) todo[i]->sources = std::move(files[i].sources);
   }
 
   std::vector<flatbuffers::Offset<W::ChunkDone>> done;
   for (const Chunk& c : chunks) {
-    if (!c.found && !c.published) break;
+    if (!c.found && !c.published) continue;  // it made room for another job before this one
     done.push_back(W::CreateChunkDoneDirect(fbb, c.key.c_str(), c.found, &c.sources));
   }
   const auto dv = fbb.CreateVector(done);
