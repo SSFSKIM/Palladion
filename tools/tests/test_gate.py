@@ -317,7 +317,7 @@ def test_a_job_named_beside_its_group_runs_every_entry_and_dependencies_run_whol
 def test_post_refuses_filters_and_dirty_trees(repo):
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "u"\nhosts = ["a"]\nrun = "true"\ngroups = ["premerge"]\n')
     r = gate(repo, "run", "premerge", "--post", "--skip-consumers")
-    assert r.returncode != 0 and "no filter or resume" in r.stderr
+    assert r.returncode != 0 and "no filter goes with it" in r.stderr
     r = gate(repo, "run", "premerge", "--post")
     assert r.returncode != 0 and "clean worktree" in r.stderr
 

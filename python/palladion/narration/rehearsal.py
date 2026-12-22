@@ -17,10 +17,11 @@ import unicodedata
 FLICKS_PER_SECOND = 705_600_000
 _RATE = 8000  # the silence's; nothing hears it
 
-# Seconds per word, per letter, and at a comma or a sentence's end. Fitted to the word times of
-# the repository's 167-word recording (`examples/foundation_seams`) and rounded; on the separate
-# 30-word one (`examples/circle_area`) the words fall within half a second of the recorded ones.
-_WORD, _LETTER, _COMMA, _STOP = .11, .046, .22, .52
+# Seconds per word, per letter, and at a comma or a sentence's end. Fitted to 16 recordings of
+# one voice (981 words) and rounded. The voice's own pace varies by about a tenth from one
+# recording to the next, so closer constants would only fit these: the 14 of 6 to 33 seconds
+# come out up to 11% long or short, the two in `examples/` 7% and 10% short.
+_WORD, _LETTER, _COMMA, _STOP = .07, .047, .26, .60
 _WIDE = 3.5  # a Hangul, kana or Han character is a syllable or more, not a letter (a rough value)
 _VOICED = .7  # the part of a word's step that is the word, the rest the gap after it
 
