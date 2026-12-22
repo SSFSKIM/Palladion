@@ -1356,6 +1356,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     exits the process with the run's status (returns it when `argv` is given, for tests).
 
     With a `P.Film`, the film (palladion/film/run.py), or the one scene of it `--scene` names."""
+    if argv is None:  # the process ends with this run, so its objects stay: looking for garbage among them
+        gc.set_threshold(200_000, 20, 100)  # took a quarter of an 11-minute film's compile
     from palladion.film import Film
 
     if isinstance(scene, Film):
@@ -1372,8 +1374,6 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         scene = pick(scene, flags, argv, script)  # still the author's code: `in_control` comes after it
     global in_control
     in_control = True
-    if argv is None:  # the process ends with this run, so its objects stay: looking for garbage among them
-        gc.set_threshold(200_000, 20, 100)  # took a quarter of an 11-minute film's compile
     flags, script_path, out = _invocation(argv, script)
     if flags.scene is not None and invocation.scene_name != flags.scene:
         print(f"palladion: --scene {flags.scene}: this script runs one scene, and --scene names one of a P.Film's",
