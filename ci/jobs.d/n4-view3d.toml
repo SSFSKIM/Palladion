@@ -88,3 +88,12 @@ needs = ["build"]
 timed = true
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" tail'
 timeout = 30
+
+# Cold allocator trials: granted vs requested counts, with and without density seeds.
+[[job]]
+name = "n4-view3d-cold-demand"
+hosts = ["l4"]
+needs = ["build"]
+timed = true
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" cold'
+timeout = 30

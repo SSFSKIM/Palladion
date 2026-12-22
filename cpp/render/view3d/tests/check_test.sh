@@ -28,7 +28,7 @@ if [[ $# -gt 0 ]]; then
   [[ "$PALLADION_GPU_NO_VALIDATION" == 1 && "$PALLADION_VIEW_TIMING" == 1 ]]
   [[ -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-} ]]
   case "$1" in
-    --gtest_filter=ViewTiming.LargeColour|--gtest_filter=ViewCost.ParallelTail) GTEST_FILTER=${1#*=} ;;
+    --gtest_filter=ViewTiming.LargeColour|--gtest_filter=ViewCost.ParallelTail|--gtest_filter=ViewCost.ColdDemand) GTEST_FILTER=${1#*=} ;;
     *) exit 1 ;;
   esac
   echo "$GTEST_FILTER" >> calls
@@ -51,7 +51,8 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time tail; do
+  for job in pixels cycle learn forecast capacity policy requested colour regions regions-time tail cold; do
+    if [[ $job == cold && $expected != vulkan ]]; then continue; fi
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -75,6 +76,11 @@ CASES
 ViewControl.ViewRegions
 ViewControl.LargeColour
 ViewControl.RegionPairs
+CASES
+        elif [[ $job == cold ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.ColdDemand
+ViewCost.ColdDemand
 CASES
         elif [[ $job == tail ]]; then
           diff -u - calls <<'CASES'
