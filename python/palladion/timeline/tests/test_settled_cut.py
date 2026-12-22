@@ -748,14 +748,17 @@ def test_slot_projection_rebinds_companion_selections_without_reparenting():
     old, new = P.Dot(), P.Dot(P.RIGHT)
     row = P.VGroup(old)
     companion = P.VGroup(old)
-    row.by_name = {"pair": [P.VGroup(companion), companion]}
+    row.by_name = {"pair": ([P.VGroup(companion), companion],)}
+    row.columns = np.empty(1, dtype=object)
+    row.columns[0] = P.VGroup(old)
     s = P.Scene(fps=10)
     s.add(row)
     s.play(P.ReplacementTransform(old, new))
     s.play(new.animate.shift(P.UP))
     saved = row.copy()
-    nested, same = saved.by_name["pair"]
+    nested, same = saved.by_name["pair"][0]
     assert nested[0] is same and same[0] is saved[0]
+    assert saved.columns[0][0] is saved[0]
     assert same[0] is not new and companion[0] is old
     np.testing.assert_allclose(same[0].get_center(), P.UR)
     assert not new._parents

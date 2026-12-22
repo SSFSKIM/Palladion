@@ -231,7 +231,9 @@ def _uncovered(r, ends) -> _Decision:
 
 
 def _operands_of(values) -> list:
-    """The handles among a recorded edit's arguments, through lists, tuples and dicts."""
+    """Handles in the container forms that expr.containers.mapped rewrites."""
+    import numpy as np
+
     from palladion.mobject.handle import Mobject
 
     out: list = []
@@ -244,6 +246,9 @@ def _operands_of(values) -> list:
                 walk(x)
         elif isinstance(v, dict):
             for x in v.values():
+                walk(x)
+        elif isinstance(v, np.ndarray) and v.dtype == object:
+            for x in v.flat:
                 walk(x)
 
     walk(values)
