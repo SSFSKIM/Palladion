@@ -35,11 +35,13 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
+// First in each group: .opaque, eligible only when neither meshes nor
+// glyphs can build a list. The general member still accepts every view.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted);
 
 // After register_view3d with the same count policy. Adds .parallel32 to each
-// list identity group. The first member stays serial; select via graph::Chooser.
+// list identity group. The first list member stays serial; select via graph::Chooser.
 // Without this call the alternate pipeline is not warmed.
 void register_parallel_tail32(graph::Registry&, CountLinks counts = CountLinks::Granted);
 

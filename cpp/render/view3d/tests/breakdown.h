@@ -110,7 +110,7 @@ inline void register_proxy(graph::Registry& r, Proxy proxy) {
   graph::Registry source = r;
   register_view3d(source, ViewStorage::Recyclable);
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
     copy.id += suffix(proxy);
     copy.exec.record = [record = item->exec.record, proxy](graph::RecordContext& c) {

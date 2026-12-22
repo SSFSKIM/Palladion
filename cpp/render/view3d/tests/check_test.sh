@@ -124,6 +124,7 @@ CASES
 ViewControl.LegacyOverlayAfterOverlayFree
 ViewControl.FourMoversWithFixedCameraAndCards
 ViewControl.DeepColourAndOpeningPick
+ViewControl.Opacity
 CASES
         fi
       else
