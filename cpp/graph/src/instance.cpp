@@ -570,6 +570,22 @@ FinestDispatch finest_dispatch(const Fragment& f, std::size_t t, const PassCut& 
   return x;
 }
 
+/// Per product of the plan, whether some match of it elides it where it is taken and it is stored Shared.
+std::vector<std::uint8_t> elidable_products(const Plan& plan) {
+  std::vector<std::uint8_t> out(plan.products.size(), 0);
+  for (const PlanChain& c : plan.chains)
+    for (std::uint32_t q : c.shared) out[q] = 1;
+  return out;
+}
+
+/// The key the resolver is asked for product `q` by.
+ir::Hash asked_key(const Graph& graph, const Canonical& canonical, const Plan& plan, const ResolvedPreset& preset,
+                   const ir::Hash& render_epoch, std::uint32_t q) {
+  const PlanProduct& pp = plan.products[q];
+  return product_key(graph.nodes()[canonical.graph_node[pp.node]].hash, pp.port, preset.key, render_epoch,
+                     stored_layout(pp.form, plan.context.tuning_value("slot_bytes_limit")));
+}
+
 class Build {
  public:
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
@@ -633,6 +649,7 @@ class Build {
       I_.settled = carry_->settled;
     }
     unfit_match_.assign(P.chains.size(), 0);
+    elidable_ = elidable_products(P);
     for (const FusedForm* f : ctx_.registry->fused_forms())
       if (f->exec.fits)
         for (std::uint32_t c = 0; c < P.chains.size(); ++c)
@@ -1043,11 +1060,12 @@ class Build {
     return std::nullopt;
   }
 
-  /// Asks the check of every match over node `i` it could yet take, once each.
-  std::string check_matches(std::uint32_t i) {
+  /// Asks the check of every match for which `which` holds and that it could yet take, once each.
+  template <class Which>
+  std::string check_matches(const Which& which) {
     for (MatchCheck& k : match_checks_) {
       const PlanChain& ch = ctx_.plan->chains[k.chain];
-      if (k.asked || std::find(ch.nodes.begin(), ch.nodes.end(), i) == ch.nodes.end()) continue;
+      if (k.asked || !which(ch)) continue;
       k.asked = true;
       const std::optional<Misfit> m = misfit(k.form->exec, ch.nodes, ch.fragment, ch.with_ids ? &ch.ids_fragment : nullptr);
       if (m && m->defect)
@@ -1103,6 +1121,23 @@ class Build {
     return true;
   }
 
+  /// ProductRequest::elidable of product `q`: the matches as take_chains would take them, were `q` and every product not
+  /// yet asked for kept, and were a unit to hold each match's last node unless its product is already read or carried.
+  bool would_elide(std::uint32_t q) const {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::uint8_t> covered(P.nodes.size(), 0);
+    for (std::uint32_t c = 0; c < P.chains.size(); ++c) {
+      const PlanChain& ch = P.chains[c];
+      const ProductAnswer& last = I_.answers[*P.nodes[ch.nodes.back()].main];
+      if (!open(c) || last.carried || (last.asked && last.answer == Answer::Read) ||
+          std::any_of(ch.nodes.begin(), ch.nodes.end(), [&](std::uint32_t v) { return covered[v]; }))
+        continue;
+      if (std::find(ch.elides.begin(), ch.elides.end(), q) != ch.elides.end()) return true;
+      for (std::uint32_t v : ch.nodes) covered[v] = 1;
+    }
+    return false;
+  }
+
   // ---- A node's pick (the chooser, among the plan's members whose needs hold), its own work drafted (unsized) and its
   // products' pieces: once, the first time the instance needs the node (it binds or asks for a product of it, or
   // produces it for ids). A node under a read is never needed.
@@ -1153,7 +1188,11 @@ class Build {
       }
       I_.settled[i].picked = true;
     }
-    if (std::string e = check_matches(i); !e.empty()) return e;
+    if (std::string e = check_matches([i](const PlanChain& ch) {
+          return std::find(ch.nodes.begin(), ch.nodes.end(), i) != ch.nodes.end();
+        });
+        !e.empty())
+      return e;
     Draft& d = draft_[i];
     if (std::string e = draft_node(i, false, d); !e.empty()) return e;
     d.outputs.clear();
@@ -1323,7 +1362,7 @@ class Build {
       a.answer = Answer::Keep;
       return {};
     }
-    a.key = product_key(gnode(pp.node)->hash, pp.port, ctx_.preset->key, ctx_.render_epoch, stored_layout(pp.form, limit_));
+    a.key = asked_key(*ctx_.graph, *ctx_.canonical, P, *ctx_.preset, ctx_.render_epoch, q);
     ProductRequest req;
     req.key = a.key;
     req.frame = P.nodes[pp.node].frame;
@@ -1333,6 +1372,14 @@ class Build {
     req.fresh = no_reuse_;
     req.offset_read = pp.offset_read;
     req.place_read = pp.place_read;
+    if (elidable_[q]) {
+      // A match considered first may lie over nodes no unit has needed yet, and its check decides this answer too. No
+      // match crosses frames, so the data of another frame is not asked for here.
+      if (std::string e = check_matches([&](const PlanChain& ch) { return P.nodes[ch.nodes.back()].frame == req.frame; });
+          !e.empty())
+        return e;
+      req.elidable = would_elide(q);
+    }
     Resolution r = ctx_.resolver->resolve(req);
     if (r.answer != Answer::Keep && !r.product) return who(pp.node) + ": the resolver answered " + name(r.answer) + " with no product";
     if (no_reuse_ && r.answer != Answer::Keep)
@@ -3508,6 +3555,7 @@ class Build {
     bool asked = false;
   };
   std::vector<MatchCheck> match_checks_;
+  std::vector<std::uint8_t> elidable_;     // per product: elidable_products
   std::vector<std::uint8_t> unfit_match_;  // per match of the plan: its form's check said it does not fit
   std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
   std::vector<std::int32_t> covered_;    // per node: the match taken over it, or -1
@@ -3679,6 +3727,15 @@ bool FitContext::within(std::string_view figure, std::uint64_t promised, std::ui
                   std::to_string(limit),
               ~0u, 0, 0, false};
   return false;
+}
+
+std::vector<ir::Hash> elidable_keys(const Graph& graph, const Canonical& canonical, const Plan& plan,
+                                    const ResolvedPreset& preset, const ir::Hash& render_epoch) {
+  std::vector<ir::Hash> out;
+  const std::vector<std::uint8_t> elidable = elidable_products(plan);
+  for (std::uint32_t q = 0; q < elidable.size(); ++q)
+    if (elidable[q]) out.push_back(asked_key(graph, canonical, plan, preset, render_epoch, q));
+  return out;
 }
 
 Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }

@@ -844,5 +844,111 @@ TEST(FitRetry, APictureElidedBehindACarriedProductIsNotMadeAgain) {
   }
 }
 
+// ---- What the loop is told of a product a match could elide (ProductRequest::elidable, elidable_keys) ----------------
+
+/// Per question of an instance, in order, the kind of its node and whether its product is elidable.
+using Elidable = std::vector<std::pair<std::string, bool>>;
+Elidable elidable(const Frame& f) {
+  Elidable out;
+  for (const ProductRequest& q : f.res.asked)
+    out.push_back({f.p.plan->nodes[std::stoul(q.label.substr(q.label.find('@') + 1))].shape.kind, q.elidable});
+  return out;
+}
+const std::function<void(const std::string&, Executable&)> kAlwaysFits = [](const std::string&, Executable& x) { x.fits = yes; };
+
+// Told where the match that would elide it fits and is still open: not of a product no match covers, and not once an
+// answer before it ruled the match out.
+TEST(ElidableProducts, AreThoseAMatchThatFitsAndIsStillOpenWouldElide) {
+  for (const bool fits : {true, false}) {
+    auto checks = job_checks(yes, yes, fits ? yes : no);
+    checks["t.fuse.tintshared_offset"] = yes;
+    Fit w(DeviceClass::VulkanCore, checks);
+    Frame f(w, chain(*w.snapshot(), {{"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)}, {"t.job_shared", job(1, 1)}, {"t.offset", amount(0.5f)},
+                                     {"t.blur", amount(1)}}));
+    ASSERT_TRUE(f.make().instance);
+    EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", fits}, {"t.tint_shared", false}}));
+  }
+  // One match over two shared products, the later asked first.
+  for (const Answer a : {Answer::Keep, Answer::Publish, Answer::Read}) {
+    Fit w(DeviceClass::VulkanCore, {});
+    fused(w.r, "t.fuse.two", {{"t.job_shared", "job", 0}, {"t.tint_shared", "t.tint_shared", 0}, {"t.blur", "t.blur", 0}});
+    Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 1)}, {"t.tint_shared", tint(0.1f)}, {"t.blur", amount(1)}}));
+    const std::uint32_t tinted = f.node("t.tint_shared");
+    f.answer([&](const ProductRequest& q) { return q.label == "t.rgba16@" + std::to_string(tinted) ? a : Answer::Keep; });
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    Elidable want{{"t.tint_shared", true}};
+    if (a != Answer::Read) want.push_back({"t.job_shared", a == Answer::Keep});
+    EXPECT_EQ(elidable(f), want) << name(a);
+    EXPECT_EQ(f.taken(*in.instance), a == Answer::Keep ? Ids{"t.fuse.two"} : Ids{});
+  }
+}
+
+// The answer is what the instance then does if it is kept: a match considered first, over nodes no unit has needed yet,
+// may take a node of the match that would elide the product, and its check decides that too.
+TEST(ElidableProducts, CountTheMatchesConsideredFirst) {
+  for (const bool longest : {true, false}) {
+    auto checks = job_checks(yes, yes);
+    Fit w(DeviceClass::VulkanCore, checks);
+    std::string e;
+    // fill -> tint -> job (first), job -> job_shared, job_shared -> offset: with the first taken, the last is.
+    ASSERT_TRUE(fused(w.r, "t.fuse.first", {{"t.fill", "t.fill", 0}, {"t.tint", "t.tint", 0}, {"t.job", "job", 0}}, true, &e, false, false,
+                      [&](const std::string&, Executable& x) { x.fits = longest ? yes : no; })) << e;
+    ASSERT_TRUE(fused(w.r, "t.fuse.job_job", {{"t.job", "job", 0}, {"t.job_shared", "job", 0}}, true, &e, false, false, kAlwaysFits)) << e;
+    Frame f(w, chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.job", job(1, 1)}, {"t.job_shared", job(1, 1)}, {"t.offset", amount(0.5f)},
+                                     {"t.blur", amount(1)}}));
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.taken(*in.instance), longest ? (Ids{"t.fuse.first", "t.fuse.jobshared_offset"}) : (Ids{"t.fuse.job_job"}));
+    EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", longest}}));
+    EXPECT_EQ(in.instance->answers[*f.p.plan->nodes[f.node("t.job_shared")].main].elided, longest);
+  }
+}
+
+// The keys of the plan's: every product a match elides, by the key it is asked for by, whatever fits or was answered.
+TEST(ElidableProducts, KeysAreTheOnesAskedForAndDoNotFollowWhatFits) {
+  std::vector<ir::Hash> first;
+  for (const Check& form : {Check(yes), Check(no)})
+    for (const Answer a : {Answer::Keep, Answer::Read}) {
+      Fit w(DeviceClass::VulkanCore, job_checks(yes, yes, form));
+      Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 1)}, {"t.offset", amount(0.1f)}, {"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)},
+                                       {"t.tint_shared", tint(0.2f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}), a);
+      f.ctx.render_epoch = f.g.nodes()[0].hash;
+      const Instantiated in = f.make();
+      ASSERT_TRUE(in.instance) << in.error;
+      const std::vector<ir::Hash> keys = elidable_keys(f.g, f.p.canonical, *f.p.plan, f.pr, f.ctx.render_epoch);
+      ASSERT_EQ(keys.size(), 2u);
+      if (first.empty()) first = keys;
+      EXPECT_EQ(keys, first);
+      EXPECT_NE(keys, elidable_keys(f.g, f.p.canonical, *f.p.plan, f.pr, ir::Hash{}));
+      std::vector<ir::Hash> asked;  // of the products a match elides, in the plan's order
+      for (std::uint32_t q = 0; q < f.p.plan->products.size(); ++q)
+        if (in.instance->answers[q].asked && f.p.plan->products[q].storage == Storage::Shared)
+          for (const PlanChain& c : f.p.plan->chains)
+            if (std::find(c.elides.begin(), c.elides.end(), q) != c.elides.end()) {
+              asked.push_back(in.instance->answers[q].key);
+              break;
+            }
+      if (a == Answer::Keep) EXPECT_EQ(asked, keys);
+      else EXPECT_EQ(asked, (std::vector<ir::Hash>{keys[1]})) << "the other lies under a hit";
+      for (const ProductRequest& q : f.res.asked)
+        if (q.elidable) EXPECT_NE(std::find(keys.begin(), keys.end(), q.key), keys.end()) << q.label;
+    }
+}
+
+// A retry is told of none a match it may not take would elide.
+TEST(ElidableProducts, AreNoneAfterAnAttemptLoweredTheirNodes) {
+  Fit w(DeviceClass::VulkanCore, {});
+  Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.pool", seed(1)}}), Answer::Publish);
+  const Instantiated first = f.make();
+  ASSERT_TRUE(first.instance) << first.error;
+  EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", true}})) << "published, though it would be elided if kept";
+  f.res.asked.clear();
+  std::vector<UnitOutcome> out = overflowed(*first.instance, 1);
+  out[0][0].outcome = gpu::Outcome::Failed;
+  ASSERT_TRUE(retry(*first.instance, out, f.ctx).instance);
+  EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", false}}));
+}
+
 }  // namespace
 }  // namespace palladion::graph

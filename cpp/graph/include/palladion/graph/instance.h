@@ -158,6 +158,9 @@ struct ProductRequest {
   /// Its place is read at an offset, so other frames' graphs likely read it too (a host node a neighbour reads).
   bool place_read = false;
   std::int32_t frame = 0;  // the frame of its node, as an offset from this frame
+  /// Kept, it would be elided: a match that fits (Executable::fits) and that no answer so far rules out covers it, were
+  /// every product not yet asked for kept too. Published, it is made by its node's own work and that match is not taken.
+  bool elidable = false;
 };
 struct Resolution {
   Answer answer = Answer::Keep;
@@ -704,6 +707,13 @@ struct Instantiated {
 };
 
 Instantiated instantiate(const InstanceContext& ctx);
+
+/// The keys of the products of `shared` storage that some match of the plan elides where it is taken, in the plan's order
+/// of products: each is ProductRequest::key of that product, by the same function. A product outside it is never
+/// `elidable`; one inside it is, in a frame whose fits and answers leave such a match open. The plan's alone: neither
+/// what fits nor any answer narrows it. `canonical` is the graph's, as InstanceContext's.
+std::vector<ir::Hash> elidable_keys(const Graph& graph, const Canonical& canonical, const Plan& plan,
+                                    const ResolvedPreset& preset, const ir::Hash& render_epoch);
 
 /// The L5 checks on one unit (instantiate runs them on every unit): "" or "L5.<check>: ...".
 std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
