@@ -321,12 +321,21 @@ def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reac
     _ESCAPES[code] = (applies, str(reads), str(reactive))
 
 
-def leaves(e: Expr):
-    """The leaves `e` reads (nodes without arguments: time, params, reads,
+def nodes(roots) -> list[Expr]:
+    """Every distinct node the expressions `roots` are made of, in no order: the quick walk."""
+    seen, layer = {}, {id(e): e for e in roots}
+    while layer:
+        seen.update(layer)
+        layer = {id(a): a for e in layer.values() for a in e.args if id(a) not in seen}
+    return list(seen.values())
+
+
+def leaves(*roots: Expr):
+    """The leaves `roots` read (nodes without arguments: time, params, reads,
     loop variables, constants), each distinct leaf once, in order of first
     appearance. An expression is a shared graph: walking it as a tree is exponential
     on repeated subexpressions."""
-    seen, stack = set(), [lift(e)]
+    seen, stack = set(), [lift(e) for e in reversed(roots)]
     while stack:
         x = stack.pop()
         if id(x) in seen:

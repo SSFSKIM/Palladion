@@ -951,6 +951,8 @@ class _Views:
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""
 
+    _IS_VIEW = True  # `handle.is_view`
+
     # -- members -------------------------------------------------------------------------------
     @property
     def _submobjects(self) -> list:

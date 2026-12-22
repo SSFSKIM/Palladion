@@ -54,7 +54,9 @@ def to_flicks(t) -> int:
         return int(t)
     if isinstance(t, bool) or not isinstance(t, (int, float, Fraction)):
         raise TypeError(f"a time is seconds or Flicks, not {type(t).__name__}")
-    return round(Fraction(t) * FLICKS_PER_SECOND)
+    n, d = t.as_integer_ratio()  # round(Fraction(t) * FLICKS_PER_SECOND), whose arithmetic is slower
+    whole, rest = divmod(n * FLICKS_PER_SECOND, d)
+    return whole + (2 * rest > d or 2 * rest == d and whole % 2)
 
 
 LEAF, SEQUENTIAL, PARALLEL = 0, 1, 2

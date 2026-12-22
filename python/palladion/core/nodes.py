@@ -51,6 +51,8 @@ hint only, so an access in a thread outside the call still takes the full `_STEP
 
 # Each node class's animatable properties by id. Properties are written in the class body, so a class's are fixed.
 _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
+_LINEAR = P.Rotation, P.Angle, P.Scale
 
 
 class FromCurrent:
@@ -79,7 +81,7 @@ def coerce(value, components: int, what: str):
     if len(items) != components:
         raise ValueError(f"{what}: expected {components} component(s), got {len(items)}")
     if all(type(v) is float or (type(v) is int) for v in items):  # the common case, without Exprs
-        return tuple(float(v) for v in items)
+        return tuple([float(v) for v in items])
     exprs = [lift(v) for v in items]
     # Constant components stay numbers, so a component reads as what was written.
     return tuple(e.value if e.op == fb.ExprOp.Const else e for e in exprs)
@@ -102,7 +104,7 @@ class Prop:
             return self
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(node, self.name, "reads")
-        if any(c.prop is self for c in node._clips):
+        if node._clips and any(c.prop is self for c in node._clips):
             return Tracked(node, self)
         # An unset property reads as the value the evaluator gives it (UNSET);
         # node._props keeps only what was authored, which is what is serialized.
@@ -522,9 +524,14 @@ class Node:
         return self
 
     def _prop(self, name: str) -> Prop:
-        p = getattr(type(self), name, None)
+        cls = type(self)
+        try:
+            return _PROPS[cls, name]
+        except KeyError:
+            p = getattr(cls, name, None)
         if not isinstance(p, Prop):
-            raise AttributeError(f"{type(self).__name__} has no animatable property {name!r}")
+            raise AttributeError(f"{cls.__name__} has no animatable property {name!r}")
+        _PROPS[cls, name] = p
         return p
 
     def tween(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
@@ -591,6 +598,19 @@ class Node:
         if call is None:
             return self.base(prop)
         return call.current(self, prop)
+
+    def is_unturned(self) -> bool:
+        """Whether `current` gives the identity for the rotation, the angle and the scale."""
+        if _ANY and _STEPPING.get() is not None:
+            return all(not isinstance(a, Expr) and a == b
+                       for a, b in zip((*self.current("rotation"), self.current("angle"), *self.current("scale")),
+                                       (*UNSET[P.Rotation], *UNSET[P.Angle], *UNSET[P.Scale]), strict=True))
+        held = self._props
+        for pid in _LINEAR:
+            v = held.get(pid)
+            if v is not None and (any([isinstance(c, Expr) for c in v]) or v != UNSET[pid]):
+                return False
+        return True
 
     # -- what was authored, as stored (for the SDK: C3 reads the core through these) ----
     def stored(self, prop: str):
