@@ -118,8 +118,8 @@ std::size_t read_some(int fd, char* to, std::size_t most) {
 // A message is its length (8 bytes, little endian), then strings that each end in a NUL. The
 // caller's: its key, then what spare.py reads. It carries the caller's inheritable descriptors.
 //
-// The caller's connection then goes: `ready` (a spare is kept for it), its commit, and in the end
-// `exit <wait status>`. Until it commits, nothing runs, and it may go and run the script itself;
+// The caller's connection then goes: `ready` (a spare is kept for it), its commit, `started`, and in
+// the end `exit <wait status>`. Until it commits, nothing runs, and it may go and run the script itself;
 // after that only the keeper's `fresh` or `leaving`, which say that the script did not start, let it.
 std::string framed(const std::vector<std::string>& strings) {
   std::string body;
@@ -534,6 +534,7 @@ class Keeper {
     // The spare starts the script once it has the whole message, so a failure here is no start.
     if (!send_with_descriptors(spare_.channel.fd, framed(waiting_->strings), fds))
       return give_up_spare("it could not be given its script");
+    write_all(waiting_->caller.fd, "started\n");
     std::fprintf(stderr, "run %d: %s\n", int(spare_.pid), waiting_->strings[3].c_str());
     runs_[spare_.pid] = std::move(waiting_->caller);
     waiting_.reset();
@@ -688,7 +689,10 @@ std::optional<int> run_in_spare(const std::string& socket, const std::string& ke
                                 const std::vector<std::string>& args, bool& leave) {
   leave = false;
   const std::vector<int> fds = inheritable();
-  if (fds.size() < 3 || fds.size() > kMostDescriptors || fds[2] != 2) return std::nullopt;  // one of the streams is closed
+  if (fds.size() < 3 || fds[2] != 2) return std::nullopt;  // one of the streams is closed
+  rlimit most{};  // the spare gives them their numbers by way of as many free ones above
+  if (fds.size() > kMostDescriptors || ::getrlimit(RLIMIT_NOFILE, &most) != 0 || rlim_t(fds.back()) + fds.size() >= most.rlim_cur)
+    return std::nullopt;
   Fd keeper = unix_socket();
   sockaddr_un a;
   if (!keeper || !address(socket, a) || ::connect(keeper.fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
@@ -729,9 +733,16 @@ std::optional<int> run_in_spare(const std::string& socket, const std::string& ke
   if (!write_all(keeper.fd, std::string_view(&kCommit, 1))) return std::nullopt;
   g_keeper = keeper.fd;
   const Forwarding forwarding;
-  const std::string said = line(std::nullopt);
-  if (said.starts_with("exit ")) return std::atoi(said.c_str() + 5);
+  std::string said = line(std::nullopt);
   if (said == "fresh" || said == "leaving") return std::nullopt;
+  if (said == "started") {
+    // They are the run's now: a pipe that it closes, or reads to the end, must not be held here.
+    if (const Fd null(::open("/dev/null", O_RDWR | O_CLOEXEC)); null) ::dup2(null.fd, 0), ::dup2(null.fd, 1);
+    for (const int fd : fds)
+      if (fd > 2) ::close(fd);
+    said = line(std::nullopt);
+  }
+  if (said.starts_with("exit ")) return std::atoi(said.c_str() + 5);
   std::fprintf(stderr, "palladion: lost the run: the spare builder's keeper ended (%s.log)\n", socket.c_str());
   return 1 << 8;
 }

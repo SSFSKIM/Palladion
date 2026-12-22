@@ -12,15 +12,13 @@ This file is not imported: the keeper starts `python3 -c` on a line that execute
 library alone, so the SDK is loaded by the steps below and by nothing before them. What a script
 sees is what a fresh Python gives it:
 
-- The SDK's modules are kept out of `sys.modules` until something imports them (`_Kept`).
-  `import palladion` is then answered with the loaded package, if the script's own `sys.path`
-  leads to the same file; a script that puts another checkout's SDK first gets that one, from
-  disk. What `import palladion` alone does not load (`EXTRAS`) waits for its own import, so a
-  script that forgot one fails here as it fails there.
-- The other modules that `import palladion` loads are in `sys.modules` from the start. If the
-  script's path leads to another file for one of them (a `json.py` beside the script), this
-  process starts over as a plain `python3 scene.py` (`_Run.start_over`): before the script's first
-  line, or at its `import palladion` if the script changed its path first.
+- What was loaded is kept out of `sys.modules` until something imports it (`_Kept`). An import is
+  answered with the loaded module only if the script's own `sys.path` leads to the same file. So a
+  script that puts another checkout's SDK first, or a `json.py` of its own, gets that one, from
+  disk; and where such a module is one the SDK uses, the whole SDK is read from disk, to use it too.
+  (Another build of numpy is the exception: one process cannot hold two, and numpy says so.)
+- What `import palladion` alone does not load (`EXTRAS`) waits for its own import, so a script that
+  forgot one fails here as it fails there.
 - The keeper gives a fresh run instead when a file read during the load has changed since
   (`_stamps`), or when the caller's Python, limits or start-up environment are not this process's.
 - A traceback starts at the script's first line.
@@ -72,20 +70,18 @@ def _leads_to(name, module):
 
 class _Kept:
     """Loaded modules out of `sys.modules`, each given back by the import that asks for it: a finder
-    that is its own loader. A group is the SDK's modules that one import loaded; importing any of
-    them gives the whole group, after the groups it needed, bound to their packages as the import
-    system binds them. Each other module that `EXTRAS` loaded is a group of its own."""
+    that is its own loader. Importing any module of a group gives the whole group, after the groups
+    it needed, bound to their packages as the import system binds them. A group is the SDK's modules
+    that one of its imports loaded, or another top-level package."""
 
     def __init__(self):
         self.groups = {}  # name: (modules by name, [(package, attribute, module)], names of the groups needed)
         self.group_of = {}
-        self.loading = None  # the groups asked for by the import under way
+        self.loading = None  # the SDK's groups asked for by the import under way
         self.specs = {}
-        self.before_sdk = lambda: None  # called as the script's `import palladion` begins
 
     def load(self, name, use=None):
         """Imports `name`, calls `use` with it, and puts what that loaded away."""
-        before = set(sys.modules)
         packages = [m for group, _, _ in self.groups.values() for m in group.values() if hasattr(m, "__path__")]
         earlier = {id(m): dict(vars(m)) for m in packages}
         self.loading = []
@@ -93,19 +89,23 @@ class _Kept:
         if use is not None:
             use(module)
         needs, self.loading = list(dict.fromkeys(self.loading)), None
-        # `import palladion` leaves the modules that are not the SDK's where they are.
-        away = {n: m for n, m in sys.modules.items() if _ours(n) or (name != "palladion" and n not in before)}
-        group = {n: m for n, m in away.items() if _ours(n) and n not in self.group_of}
-        new = {name: group} | {n: {n: m} for n, m in away.items() if not _ours(n) and n not in self.group_of}
+        away = {n: m for n, m in sys.modules.items() if n not in FRESH and n != "__main__"}
+        new = {name: {}}
+        for n, m in away.items():
+            if n not in self.group_of:
+                top = n.partition(".")[0]
+                key = name if _ours(n) else top if top not in self.groups else n
+                new.setdefault(key, {})[n] = m
         for key, modules in new.items():
             binds = []
             for n, m in modules.items():
                 package, _, attribute = n.rpartition(".")
                 above = sys.modules.get(package)
-                if above is not None and package not in modules and vars(above).get(attribute) is m:
+                if package in away and package not in modules and vars(above).get(attribute) is m:
                     binds.append((above, attribute, m))  # on another group's package
-            self.groups[key] = (modules, binds, needs if key == name else [])
+            self.groups[key] = (modules, binds, [])
             self.group_of.update(dict.fromkeys(modules, key))
+        self.groups[name][2].extend([*needs, *(key for key in new if key != name)])
         for _, bound, _ in self.groups.values():
             for above, attribute, m in bound:
                 if vars(above).get(attribute) is m:
@@ -118,27 +118,41 @@ class _Kept:
             del sys.modules[n]
 
     def _give(self, name):
-        group, binds, needs = self.groups[name]
+        if name not in self.groups:
+            return
+        group, binds, needs = self.groups[name] if self.loading is not None else self.groups.pop(name)
         for need in needs:
-            importlib.import_module(need)
+            self._give(need)
         for n, m in group.items():
             sys.modules.setdefault(n, m)
         for above, attribute, m in binds:
             setattr(above, attribute, m)
 
+    def _all_found(self, name):
+        """Whether the path leads to the modules of other packages that `name`'s group would give."""
+        if name not in self.groups:
+            return True  # given already
+        group, _, needs = self.groups[name]
+        return (_ours(name) or "." in name or name not in group or _leads_to(name, group[name])) and all(map(self._all_found, needs))
+
     # What the import system calls.
 
     def find_spec(self, name, path=None, target=None):
-        if name not in self.group_of:
+        key = self.group_of.get(name)
+        if key not in self.groups:  # not kept, or given and since taken out of sys.modules by the script
             return None
-        module = self.groups[self.group_of[name]][0][name]
-        if self.loading is None and name == "palladion":
-            self.before_sdk()
-        if self.loading is None and "." not in name and not _leads_to(name, module):
-            # Another file comes first on this path: it is read, and for the SDK, all of it is.
-            for n in [n for n in self.group_of if n == name or (_ours(name) and _ours(n))]:
-                del self.group_of[n]
-            return None
+        module = self.groups[key][0][name]
+        if self.loading is None:
+            top = name.partition(".")[0]
+            forget = None
+            if not self._all_found(key):  # read against the script's own modules, as a fresh Python reads it
+                forget = {n for n in self.group_of if (_ours(n) if name == "palladion" else self.group_of[n] == key)}
+            elif name == top and not _leads_to(name, module):  # all of that package, or of the SDK
+                forget = {n for n in self.group_of if (_ours(n) if _ours(name) else n.partition(".")[0] == top)}
+            if forget:
+                for n in forget:
+                    del self.group_of[n]
+                return None
         self.specs[name] = module.__spec__
         return importlib.machinery.ModuleSpec(name, self, origin=getattr(module, "__file__", None),
                                               is_package=hasattr(module, "__path__"))
@@ -149,7 +163,7 @@ class _Kept:
     def exec_module(self, module):
         name = module.__name__
         module.__spec__ = self.specs.pop(name)
-        if self.loading is not None and _ours(name):
+        if self.loading is not None:
             self.loading.append(self.group_of[name])
         self._give(self.group_of[name])
         if name == "palladion" and self.loading is None:
@@ -177,8 +191,8 @@ def _load(channel):
     for name in EXTRAS:
         kept.load(name)
     sys.excepthook = hook  # the SDK's goes in when the script imports it
-    loaded = {n: m for group, _, _ in kept.groups.values() for n, m in group.items()} | sys.modules
-    lines = _stamps(loaded.values(), data, since)
+    loaded = [m for group, _, _ in kept.groups.values() for m in group.values()]
+    lines = _stamps([*loaded, *sys.modules.values()], data, since)
     gc.collect()
     gc.freeze()
     channel.sendall(("".join(lines) + "ready\n").encode("utf-8", "surrogateescape"))
@@ -228,19 +242,8 @@ class _Run:
         path = self.script if self.script.startswith("/") else f"{self.cwd.rstrip('/')}/{self.script}"
         if not sys.flags.safe_path:
             sys.path.insert(0, os.path.dirname(os.path.realpath(path)))
-        importlib.invalidate_caches()  # a directory listed during the load may have gained a file
-        # The modules `import palladion` finds loaded, less those every Python starts with.
-        loaded = {n: m for n, m in sys.modules.items() if "." not in n and n not in FRESH and n != "__main__"}
-        checked = []
-
-        def check():
-            if checked != sys.path:
-                checked[:] = sys.path
-                if not all(_leads_to(n, m) for n, m in loaded.items()):
-                    self.start_over()
-
-        check()
-        kept.before_sdk = check
+        for finder in filter(None, sys.path_importer_cache.values()):
+            finder.invalidate_caches()  # a directory listed during the load may have gained a file
         signal.pthread_sigmask(signal.SIG_SETMASK, self.blocked)
         main = types.ModuleType("__main__")
         main.__loader__ = importlib.machinery.SourceFileLoader("__main__", path)
@@ -248,12 +251,6 @@ class _Run:
         sys.modules["__main__"] = main
         kept.groups["palladion"][0]["palladion.core.invocation"].taken = time.perf_counter()
         return main.__dict__
-
-    def start_over(self):
-        """Becomes a fresh Python on the script. What the script printed and has not flushed is
-        dropped: it says it again."""
-        os.chdir(self.cwd)
-        os.execve(sys.executable, [sys.orig_argv[0], self.script, *self.arguments], self.environment)
 
 
 def _hide_these_frames():

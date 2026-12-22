@@ -65,6 +65,7 @@ SCRIPTS = {
                "print(sorted(os.environ.items() - {('SHLVL', os.environ.get('SHLVL'))}), sys.flags, sys._xoptions)\n"
                "print(sys.stdin.read(), sys.stdout.encoding, sys.stdout.line_buffering, sys.stderr.line_buffering)\n"
                "print(resource.getrlimit(resource.RLIMIT_NOFILE), os.umask(0), os.nice(0), sorted(os.listdir('/dev/fd'), key=int))\n"
+               "print(sorted(set(sys.modules) & {'json', 'numpy', 'argparse', 'typing', 'signal', 'importlib.util'}))\n"
                "import signal\nprint([signal.getsignal(n) for n in range(1, 32)], signal.pthread_sigmask(signal.SIG_BLOCK, []))\n",
 }
 
@@ -179,6 +180,8 @@ def test_a_script_that_puts_another_sdk_first_gets_that_one(bench, tmp_path):
 
 @pytest.mark.parametrize("text", [
     "import json\nprint(json.MINE)\n",  # beside the script
+    "open('ran', 'a').write('x')\nimport sys, json\nsys.path.insert(0, 'theirs')\nimport palladion, queue, argparse\n"
+    "print(json.loads('1'), queue.MINE, argparse.MINE, len(open('ran').read()))\n",
     "import sys\nsys.path.insert(0, 'theirs')\nimport palladion\nimport queue\nprint(queue.MINE)\n",
     "import sys\nimport palladion\nsys.path.insert(0, 'theirs')\nimport argparse, queue\nprint(argparse.MINE, queue.MINE)\n",
 ])
@@ -190,6 +193,7 @@ def test_the_scripts_own_modules_come_before_the_ones_the_spare_has(bench, tmp_p
         path = tmp_path / ("json.py" if module == "json" else f"theirs/{module}.py")
         path.write_text("MINE = 1\n")
     fresh = bench.run("python3", script, cwd=tmp_path)
+    (tmp_path / "ran").unlink(missing_ok=True)  # its first line writes this: it runs once
     before = bench.runs()
     assert bench.preview(script, cwd=tmp_path) == fresh and fresh[0] == 0, fresh
     assert bench.runs() == before + 1
@@ -208,6 +212,15 @@ def test_the_callers_descriptors_and_signals_are_the_runs(bench):
         line = f"trap '' HUP INT; {command} 7>\"$TOLD\" 9<<<nine"
         said.append((bench.run(sys.executable, "-c", blocks, "bash", "-c", line, env=env), told.read_text()))
     assert said[0] == said[1] and said[0][0][0] == 0 and said[0][1] == "seven", said
+    assert bench.runs() == before + 1
+
+
+def test_a_pipe_the_run_closes_is_held_by_nobody_else(bench):
+    script = bench.script("closes", "import os\nos.close(11)\nprint(os.read(12, 9), os.read(12, 9))\n")
+    piped = "import os, sys; r, w = os.pipe(); os.dup2(w, 11); os.dup2(r, 12); os.write(w, b'pipe'); " \
+            "os.close(r); os.close(w); os.execvp(sys.argv[1], sys.argv[1:])"
+    before = bench.runs()
+    assert bench.run(sys.executable, "-c", piped, PALLADION, "preview", script) == (0, "b'pipe' b''\n", "")
     assert bench.runs() == before + 1
 
 
