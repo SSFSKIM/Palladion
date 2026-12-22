@@ -121,7 +121,7 @@ class Reached:
         self.clips: dict[int, list] = {}  # id(clip) -> [the clip, whether it is needed whole]
         self.targets: list = []  # the reads met
         self._ends: dict[int, N.Clip] = {}  # id(clip) -> the clip as its end
-        self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, place, clip)
+        self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
         self._held: list = []  # expressions asked, kept alive for their ids
         self._todo: list = []
@@ -178,7 +178,7 @@ class Reached:
                 self._holding(shows, self.at)
         for clips in tracks.values():
             if t == ALL or any(c.kind in ("step", "spring") for *_, c in clips):
-                for start, _, _, c in clips:
+                for start, _, c in clips:
                     if t == ALL or start <= self.at:
                         self._clip(c, True, ALL, ALL)
             else:
@@ -240,31 +240,33 @@ class Reached:
         got = self._tracks.get(id(n))
         if got is None:
             got = self._tracks[id(n)] = {}
-            for k, c in enumerate(n._clips):
-                got.setdefault(c.prop.pid, []).append((*self.frames[id(c.interval)], k, c))
+            for c in n._clips:
+                got.setdefault(c.prop.pid, []).append((*self.frames[id(c.interval)], c))
         return got
 
-    def _holding(self, clips: list, t: int, below: tuple | None = None) -> None:
-        """The clips of one property that give its value at frame `t`: all that run there, else the
-        last to have ended; with `below`, what that clip starts from."""
-        held = None
+    def _holding(self, clips: list, t: int, but: tuple | None = None) -> None:
+        """The clips of one property, `but` excepted, that can give its value at instant `t`: all that
+        run there, and the last to have ended, by (end, start) (`ClipIndex`), with those that start
+        there and without them (the evaluator's three states of an instant)."""
+        ended: list = [((-1, -1), []), ((-1, -1), [])]
         for x in clips:
-            start, end, place, c = x
-            if start > t or x is below or (below is not None and start == t and (end > start or place >= below[2])):
+            start, end, c = x
+            if start > t or x is but:
                 continue
-            if t < end:
+            if t < end or (c.additive and not c.release):
                 self._use(clips, x, t)
-            elif c.release:
-                continue
-            elif c.additive:
+            elif not c.release:
+                for k in range(2 if start < t else 1):
+                    if (end, start) > ended[k][0]:
+                        ended[k] = (end, start), [x]
+                    elif (end, start) == ended[k][0]:  # equal steps: one write
+                        ended[k][1].append(x)
+        for _, held in ended:
+            for x in held:
                 self._use(clips, x, t)
-            elif held is None or (end, place) >= held[1:3]:
-                held = x
-        if held is not None:
-            self._use(clips, held, t)
 
     def _use(self, clips: list, x: tuple, t: int) -> None:
-        start, end, _, c = x
+        start, end, c = x
         whole = t < end or self._end(c) is c
         if self._clip(c, whole, t if t < end else end, start) and not c.additive:
             if c.kind != "tween" or isinstance(c.start, N.FromCurrent):
@@ -291,13 +293,13 @@ class Reached:
     def _hidden(self, n: N.Node) -> bool:
         """Whether `n` is certainly off at the frame, by a number."""
         last = None
-        for start, end, place, c in self._track(n).get(N.Node.visible.pid, ()):
+        for start, end, c in self._track(n).get(N.Node.visible.pid, ()):
             if start > self.at or (c.release and end <= self.at):
                 continue
             if end > self.at or c.additive:
                 return False
-            if last is None or (end, place) >= last[:2]:
-                last = end, place, c
+            if last is None or (end, start) >= last[:2]:
+                last = end, start, c
         if last is None:
             v = n._props.get(N.Node.visible.pid)
         else:
