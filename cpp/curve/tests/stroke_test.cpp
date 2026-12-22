@@ -858,3 +858,60 @@ TEST(StrokeDraw, RefusesADevicePathThatIsNotTheLocalOne) {
   const Path b = line({{0, 0}, {1, 0}, {2, 0}});
   EXPECT_THROW(stroke_draw(a, Affine{}, b, style(1, Cap::Butt, Join::Miter), 1e-3f), std::invalid_argument);
 }
+
+// N5's rule. stroke_draw's grid test and this one agree but where the grid has a say.
+TEST(StrokeOutline, EndsMeetByTheirDistanceNotByWhereTheGridLies) {
+  const StrokeStyle st = style(8, Cap::Butt, Join::Miter);
+  const uint32_t yes = 1, no = 0;
+  const float step = 1.0f / 256;
+  auto ring = [](float x, float gap) { return line({{x, 0}, {x + 64, 0}, {x + 64, 64}, {x, 64}, {x + gap, gap}}); };
+  auto out = [&](const Path& p, uint32_t bit, float closing) { return stroke_outline(p, {&bit, 1}, closing, st, 1e-3f); };
+  // A gap of 1/1024 px across a boundary of Cairo's grid, and one inside a step: the same outline, moved.
+  for (float x : {0.0f, 1.0f / 512 - 1.0f / 2048, 0.125f}) {
+    const Path met = line({{x, 0}, {x + 64, 0}, {x + 64, 64}, {x, 64}}, true);
+    Path snapped = line({{x, 0}, {x + 64, 0}, {x + 64, 64}, {x, 64}, {x, 0}});
+    snapped.close();
+    EXPECT_TRUE(same(out(ring(x, step / 4), yes, step), plain(snapped, st))) << x;
+    EXPECT_TRUE(same(out(ring(x, step), yes, step), plain(snapped, st))) << x;  // at most
+    Path apart = ring(x, step * 1.25f);
+    apart.close();
+    EXPECT_TRUE(same(out(ring(x, step * 1.25f), yes, step), plain(apart, st))) << x;
+    EXPECT_TRUE(same(out(ring(x, step), yes, step / 2), plain([&] {
+      Path p = ring(x, step);
+      p.close();
+      return p;
+    }(), st))) << x;
+    EXPECT_TRUE(same(out(ring(x, step / 4), no, step), plain(ring(x, step / 4), st))) << x;
+    EXPECT_NEAR(area(out(ring(x, step / 4), yes, step), -10, 74), area(plain(met, st), -10, 74), 1e-6);
+  }
+  // A control point as near moves too; one farther stays.
+  Path p, q;
+  p.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({step * 2, 32}, {step, 0}, {step, step});
+  q.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({step * 2, 32}, {0, 0}, {0, 0}).close();
+  EXPECT_TRUE(same(out(p, yes, step), plain(q, st)));
+  EXPECT_THROW(stroke_outline(p, {}, step, st, 1e-3f), std::invalid_argument);
+}
+
+TEST(StrokeOutline, ClosedBitsAreStrokerClosures) {
+  // Forty subpaths, some closed by their ends, some by a Close, some followed by a lone move.
+  Path p;
+  for (int i = 0; i < 40; ++i) {
+    const float x = float(i);
+    p.move_to({x, 0}).quad_to({x + 1, 0}, {x + 1, 1}).line_to({x, i % 3 ? 0.0f : 0.5f});
+    if (i % 4 == 1) p.close();
+    if (i % 7 == 2) p.line_to({x, 2});
+    if (i % 5 == 0) p.move_to({9, 9});
+  }
+  std::vector<uint8_t> verbs;
+  std::vector<std::array<float, 2>> points;
+  for (Verb v : p.verbs()) verbs.push_back(uint8_t(v));
+  for (Point q : p.points()) points.push_back({q.x, q.y});
+  const auto want = stroker_closures(p, Affine{2, 1, -1, 2, 5, 6});
+  std::vector<uint32_t> bits{77, 77, 77, 77};
+  closed_subpaths(verbs, points, Affine{2, 1, -1, 2, 5, 6}, bits);
+  ASSERT_GT(want.size(), 40u);
+  ASSERT_EQ(bits.size(), (want.size() + 31) / 32);
+  for (size_t i = 0; i < want.size(); ++i) EXPECT_EQ(bits[i / 32] >> (i % 32) & 1, uint32_t(want[i].closes)) << i;
+  points.pop_back();
+  EXPECT_THROW(closed_subpaths(verbs, points, Affine{}, bits), std::invalid_argument);
+}

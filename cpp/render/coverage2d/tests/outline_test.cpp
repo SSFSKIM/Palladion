@@ -1,0 +1,266 @@
+#include "palladion/render/coverage2d/outline.h"
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <cmath>
+#include <numbers>
+#include <thread>
+
+#include "stroke_lists.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+using namespace scene;
+
+// Curves, an open end and a closed one, away from the origin.
+std::shared_ptr<const Path32> wave(float size = 1) {
+  std::vector<Vec2> p = {{-1, 0}, {-.5f, 1.5f}, {.25f, -1.25f}, {1, .5f}, {1.5f, 1}, {2, .25f}, {.5f, .5f},
+                         {.75f, .5f}, {.75f, .8f}, {.5f, .5f}};
+  for (auto& q : p) q = {q[0] * size, q[1] * size};
+  return make_path32({0, 3, 2, 0, 1, 1, 1}, std::move(p));
+}
+
+Draw2 in_view(double x = 0, double y = 0) {
+  Draw2 d;
+  d.geometry = GeometryRef::generated(wave());
+  d.place = Place::InView;
+  d.placement = {.9, .3, -.3, .9, x, y};
+  d.stroke = Stroke{0, schema::LineJoin::Miter, schema::LineCap::Round, 4};
+  d.width_in_view = .05;
+  d.color = {.2f, .4f, .8f, 1};
+  d.opacity = 1;
+  return d;
+}
+
+OverlayHeader camera(double k, double angle = 0, double x = 0, double y = 0) {
+  const double c = k * std::cos(angle), s = k * std::sin(angle);
+  return {{c, s, -s, c, x, y}, k};
+}
+
+StrokePlan plan(const Draw2& d, std::optional<OverlayHeader> h, float px = 135) {
+  StrokePlan out;
+  plan_stroke(d, h, *d.geometry.path, px, 1920, 1080, .05f, out);
+  return out;
+}
+
+bool same(const Path32& a, const Path32& b) { return a.verbs == b.verbs && a.points == b.points; }
+
+TEST(StrokeOutline, CameraStepIsTheNextPowerOfRootTwo) {
+  const double root = std::numbers::sqrt2;
+  for (int e : {-40, -3, -1, 0, 1, 7, 40}) {
+    const double one = std::ldexp(1., e);
+    for (double at : {one, one * root}) {
+      SCOPED_TRACE(at);
+      EXPECT_EQ(camera_step(at), at);
+      EXPECT_EQ(camera_step(at * (1 - 1e-5)), at);          // just below
+      EXPECT_EQ(camera_step(at * (1 + 0x1p-21)), at);       // a matrix product's error above it
+      EXPECT_EQ(camera_step(std::nextafter(at, 1e99)), at);
+      EXPECT_NEAR(camera_step(at * (1 + 1e-5)), at * root, at * 1e-15);  // just above
+    }
+  }
+  for (double k = 1e-3; k < 1e3; k *= 1.0137) {
+    EXPECT_GE(camera_step(k), k * (1 - kCameraSlack));
+    EXPECT_LT(camera_step(k), k * root);
+  }
+}
+
+TEST(StrokeOutline, MovingADrawOrTheCameraKeepsTheKey) {
+  const auto at = plan(in_view(), camera(1));
+  auto same_key = [&](const StrokePlan& p) { return p.key == at.key && p.key.hash() == at.key.hash(); };
+  EXPECT_TRUE(same_key(plan(in_view(3, -1.7), camera(1))));
+  EXPECT_TRUE(same_key(plan(in_view(3, -1.7), camera(1, 0, -.2, 4))));
+  EXPECT_TRUE(same_key(plan(in_view(), camera(1, .7))));
+  EXPECT_TRUE(same_key(plan(in_view(), camera(.8))));  // sqrt 1/2 < k <= 1
+  const auto zoom = plan(in_view(), camera(1.01));
+  EXPECT_FALSE(zoom.key == at.key);
+  EXPECT_EQ(zoom.key.shape.linear, at.key.shape.linear);
+  EXPECT_EQ(zoom.key.shape.width, at.key.shape.width);
+  EXPECT_EQ(zoom.key.shape.tolerance, float(double(.05f) / std::numbers::sqrt2));
+  EXPECT_EQ(zoom.key.shape.closing, float(1 / (256 * std::numbers::sqrt2)));
+  for (double k : {1.1, 1.3, 1.414}) EXPECT_TRUE(plan(in_view(1), camera(k, k)).key == zoom.key) << k;
+  EXPECT_FALSE(plan(in_view(), camera(1.42)).key == zoom.key);
+  // An own turn or scale is the object's, not the camera's.
+  auto turned = in_view();
+  turned.placement = {.3, .9, -.9, .3, 0, 0};
+  EXPECT_FALSE(same_key(plan(turned, camera(1))));
+  EXPECT_FALSE(same_key(plan(in_view(), camera(1), 270)));  // another output size
+}
+
+TEST(StrokeOutline, EveryInputIsInTheKey) {
+  const auto base = in_view();
+  const auto key = plan(base, camera(1)).key;
+  auto differs = [&](auto change) {
+    auto d = base;
+    change(d);
+    return !(plan(d, camera(1)).key == key);
+  };
+  EXPECT_FALSE(differs([](Draw2& d) { d.color[0] = 0, d.opacity = .5f, d.entity = 9; }));
+  EXPECT_TRUE(differs([](Draw2& d) { d.width_in_view *= 1.001; }));
+  EXPECT_TRUE(differs([](Draw2& d) { d.stroke->join = schema::LineJoin::Bevel; }));
+  EXPECT_TRUE(differs([](Draw2& d) { d.stroke->cap = schema::LineCap::Butt; }));
+  EXPECT_TRUE(differs([](Draw2& d) { d.stroke->miter_limit = 5; }));
+  EXPECT_TRUE(differs([](Draw2& d) { d.geometry = GeometryRef::generated(wave(1.5f)); }));
+  EXPECT_TRUE(differs([](Draw2& d) { d.geometry.kind = GeometryRef::Kind::Resource; }));
+  for (int k : {0, 1, 2, 3}) EXPECT_TRUE(differs([&](Draw2& d) { d.placement[k] += .001; })) << k;
+}
+
+TEST(StrokeOutline, OtherCamerasStayInTheOutline) {
+  auto shear = camera(1.5), squash = camera(1.5), mirror = camera(1.5), thin = camera(1.5);
+  shear.transform[2] += 1e-4;
+  squash.transform[3] *= 1 + 1e-4;
+  mirror.transform[3] *= -1;
+  thin.stroke_scale = 1;
+  for (const auto& h : {shear, squash, mirror, thin}) {
+    const auto p = plan(in_view(), h);
+    EXPECT_EQ(p.to_px, (curve::Affine{1, 0, 0, 1, p.to_px.e, p.to_px.f}));
+    EXPECT_EQ(p.key.shape.tolerance, .05f);
+    EXPECT_EQ(p.key.shape.width, float(h.stroke_scale * .05) * 135);
+  }
+  // A product's rounding is not another camera.
+  auto noisy = camera(1.5, .4);
+  noisy.transform[0] *= 1 + 0x1p-40;
+  noisy.stroke_scale *= 1 - 0x1p-41;
+  EXPECT_TRUE(plan(in_view(), noisy).key == plan(in_view(), camera(1.5)).key);
+}
+
+// The pair draws what the renderer's own outline draws: the same vertices,
+// where the closing distance has no say, to within rounding.
+TEST(StrokeOutline, ThePairIsTodaysOutline) {
+  struct Case {
+    const char* name;
+    OverlayHeader camera;
+    float tolerance;  // today's, at which the two flatten alike
+  };
+  for (const Case& c : {Case{"still", camera(1, 0, .1, .2), .05f}, Case{"turned", camera(1, 1.1, .1, .2), .05f},
+                        Case{"zoomed", camera(2, .3, -.4, .2), .05f},
+                        Case{"between steps", camera(1.7, .3, -.4, .2), .05f * .85f},
+                        Case{"sheared", {{1.3, .1, .4, .9, .3, .2}, 1.2}, .05f}}) {
+    SCOPED_TRACE(c.name);
+    const auto d = in_view(.5, -.3);
+    const auto p = plan(d, c.camera);
+    const auto ours = build_outline(p.key, *d.geometry.path);
+    const auto t = composed_transform(d, c.camera);
+    const auto u = scene_units_map(d);
+    const curve::Affine to_px = curve::Affine{135, 0, 0, -135, 960, 540} * curve::Affine{t[0], t[1], t[2], t[3], t[4], t[5]};
+    const auto local = testing::curve_path(*d.geometry.path);
+    std::vector<curve::Point> device;
+    for (auto q : local.points()) device.push_back(to_px.apply(q));
+    const auto today = curve::stroke_draw(local, {u[0], u[1], u[2], u[3], u[4], u[5]}, curve::Path::from(local.verbs(), device),
+                                          {composed_width(d, c.camera) * 135, curve::Cap::Round, curve::Join::Miter, 4}, c.tolerance);
+    ASSERT_EQ(ours.points.size(), today.points().size());
+    for (size_t i = 0; i < ours.points.size(); ++i) {
+      const auto q = p.to_px.apply({ours.points[i][0], ours.points[i][1]});
+      EXPECT_NEAR(q.x, today.points()[i].x, 1e-3) << i;
+      EXPECT_NEAR(q.y, today.points()[i].y, 1e-3) << i;
+    }
+  }
+}
+
+// Manim's test is relative to where the ends lie, so a move can close a
+// subpath: the frame decides, and the key says so.
+TEST(StrokeOutline, ClosedSubpathsFollowThePosition) {
+  auto d = in_view();
+  d.placement = {1, 0, 0, 1, 0, 0};
+  d.geometry = GeometryRef::generated(make_path32({0, 1, 1, 1}, {{0, 0}, {1, 0}, {1, 1}, {1e-4f, 0}}));
+  const auto open = plan(d, camera(1));
+  d.placement[4] = 20;
+  const auto closed = plan(d, camera(1));
+  EXPECT_EQ(open.key.closed, std::vector<uint32_t>{0});
+  EXPECT_EQ(closed.key.closed, std::vector<uint32_t>{1});
+  EXPECT_FALSE(open.key == closed.key);
+  EXPECT_FALSE(same(build_outline(open.key, *d.geometry.path), build_outline(closed.key, *d.geometry.path)));
+}
+
+TEST(StrokeOutline, InvalidPathsAreRefused) {
+  auto d = in_view();
+  for (auto bad : {make_path32({1, 1}, {{0, 0}, {1, 1}}), make_path32({0, 1}, {{0, 0}}), make_path32({0, 9}, {{0, 0}, {1, 1}})}) {
+    d.geometry = GeometryRef::generated(bad);
+    EXPECT_THROW(plan(d, camera(1)), std::invalid_argument);
+  }
+  d.geometry = GeometryRef::generated(make_path32({0, 1, 1}, {{0, 0}, {INFINITY, 1}, {2, 2}}));
+  EXPECT_THROW(build_outline(plan(d, camera(1)).key, *d.geometry.path), std::invalid_argument);
+}
+
+TEST(OutlineStore, AKeptOutlineIsTheFreshOneByteForByte) {
+  OutlineStore store;
+  const Path32* first = nullptr;
+  for (int frame = 0; frame < 5; ++frame) {
+    const auto d = in_view(frame * .37, -frame);
+    const auto p = plan(d, camera(1 - .05 * frame, frame));
+    const auto reader = store.read();
+    const auto got = reader.get(p.key, *d.geometry.path);
+    EXPECT_EQ(got.built, frame == 0);
+    if (!first) first = got.outline;
+    EXPECT_EQ(got.outline, first);  // the same memory, too
+    EXPECT_TRUE(same(*got.outline, build_outline(p.key, *d.geometry.path)));
+  }
+  EXPECT_EQ(store.built(), 1u);
+}
+
+TEST(OutlineStore, StaysWithinItsBytesAndCarriesWhatIsStillUsed) {
+  constexpr size_t kBytes = 64 << 10;
+  OutlineStore store(kBytes);
+  const auto steady = in_view();
+  const auto steady_plan = plan(steady, camera(1));
+  for (int frame = 0; frame < 400; ++frame) {
+    const auto reader = store.read();
+    EXPECT_EQ(reader.get(steady_plan.key, *steady.geometry.path).built, frame == 0);
+    auto d = in_view();
+    d.width_in_view = .05 + 1e-4 * (frame + 1);
+    const auto p = plan(d, camera(1));
+    const auto got = reader.get(p.key, *d.geometry.path);
+    EXPECT_TRUE(got.built);
+    EXPECT_TRUE(same(*got.outline, build_outline(p.key, *d.geometry.path)));
+    EXPECT_LE(store.bytes(), kBytes + 2 * 8192);  // an entry over in each table
+  }
+  // One outline larger than a table is drawn and not kept.
+  OutlineStore tiny(256);
+  for (int i = 0; i < 2; ++i) {
+    const auto reader = tiny.read();
+    const auto got = reader.get(steady_plan.key, *steady.geometry.path);
+    EXPECT_TRUE(got.built);
+    EXPECT_TRUE(same(*got.outline, build_outline(steady_plan.key, *steady.geometry.path)));
+  }
+  EXPECT_EQ(tiny.bytes(), 0u);
+}
+
+TEST(OutlineStore, ManyWorkersOneStore) {
+  for (size_t bytes : {size_t(48) << 10, size_t(32) << 20}) {
+    OutlineStore store(bytes);
+    constexpr int kKeys = 60;
+    std::vector<Draw2> draws;
+    std::vector<StrokePlan> plans;
+    std::vector<Path32> fresh;
+    for (int i = 0; i < kKeys; ++i) {
+      draws.push_back(in_view());
+      draws[i].width_in_view = .05 + .001 * i;
+      plans.push_back(plan(draws[i], camera(1)));
+      fresh.push_back(build_outline(plans[i].key, *draws[i].geometry.path));
+    }
+    std::atomic<int> wrong = 0;
+    std::vector<std::thread> workers;
+    for (int t = 0; t < 8; ++t)
+      workers.emplace_back([&, t] {
+        for (int frame = 0; frame < 40; ++frame) {
+          const auto reader = store.read();
+          for (int i = 0; i < kKeys; ++i) {
+            const int k = (i * 7 + t + frame) % kKeys;
+            const auto got = reader.get(plans[k].key, *draws[k].geometry.path);
+            wrong += !same(*got.outline, fresh[k]);
+          }
+        }
+      });
+    for (auto& w : workers) w.join();
+    EXPECT_EQ(wrong, 0);
+    if (bytes > size_t(1) << 20) {
+      EXPECT_LE(store.built(), 8u * kKeys);
+      const auto built = store.built();
+      const auto reader = store.read();
+      for (int i = 0; i < kKeys; ++i) EXPECT_FALSE(reader.get(plans[i].key, *draws[i].geometry.path).built);
+      EXPECT_EQ(store.built(), built);
+    }
+  }
+}
+}  // namespace
+}  // namespace palladion::render::coverage2d

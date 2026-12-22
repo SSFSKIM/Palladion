@@ -1,0 +1,239 @@
+#include "palladion/render/coverage2d/outline.h"
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+
+#include "palladion/scene/compose.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+
+using ShapeBits = std::array<uint32_t, sizeof(OutlineKey::Shape) / 4>;
+static_assert(sizeof(ShapeBits) == sizeof(OutlineKey::Shape));
+
+constexpr float kCairoStep = 0x1p-8f;  // px: one step of Cairo's 24.8 grid
+
+// The camera's linear part is k times a rotation, within the slack.
+bool uniform(const scene::Affine2d& m, double k) {
+  const double off = kCameraSlack * k;
+  return k > 0 && std::isfinite(k) && std::fabs(m[0] - m[3]) <= off && std::fabs(m[1] + m[2]) <= off &&
+         std::fabs(m[0] * m[0] + m[1] * m[1] - k * k) <= 2 * off * k;
+}
+
+curve::Cap cap(schema::LineCap c) {
+  return c == schema::LineCap::Square ? curve::Cap::Square :
+         c == schema::LineCap::Round  ? curve::Cap::Round : curve::Cap::Butt;
+}
+
+}  // namespace
+
+bool OutlineKey::operator==(const OutlineKey& o) const {
+  return kind == o.kind && path == o.path && std::bit_cast<ShapeBits>(shape) == std::bit_cast<ShapeBits>(o.shape) &&
+         closed == o.closed;
+}
+
+uint64_t OutlineKey::hash() const {
+  uint64_t h;  // the path's own hash is already well mixed
+  std::memcpy(&h, path.bytes.data(), sizeof h);
+  auto mix = [&](uint64_t v) {
+    h = (h ^ v) * 0x9e3779b97f4a7c15u;
+    h ^= h >> 32;
+  };
+  for (uint32_t w : std::bit_cast<ShapeBits>(shape)) mix(w);
+  for (uint32_t w : closed) mix(w);
+  return h;
+}
+
+double camera_step(double k) {
+  int e;
+  const double m = std::frexp(k * (1 - kCameraSlack), &e);  // exact; m in [1/2, 1)
+  if (m == .5) return std::ldexp(1., e - 1);
+  constexpr double kRootHalf = 0x1.6a09e667f3bcdp-1;
+  return m <= kRootHalf ? std::ldexp(kRootHalf, e) : std::ldexp(1., e);
+}
+
+void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, const scene::Path32& path,
+                 float px, int width, int height, float tolerance, StrokePlan& out) {
+  auto& [key, to_px] = out;
+  auto& s = key.shape;
+  key.kind = d.geometry.kind;
+  key.path = d.geometry.hash;
+  s.join = uint32_t(d.stroke->join);
+  s.cap = uint32_t(cap(d.stroke->cap));
+  s.miter_limit = d.stroke->miter_limit;
+  const float cx = float(width) * .5f, cy = float(height) * .5f;
+  if (d.place == scene::Place::InView && header && uniform(header->transform, header->stroke_scale)) {
+    // Each value is computed in binary64 and narrowed once.
+    const auto& h = header->transform;
+    const auto& p = d.placement;
+    const auto m = scene::composed_affine(h, p);
+    const double step = camera_step(header->stroke_scale), at = px;
+    s.linear = {float(at * p[0]), float(-at * p[1]), float(at * p[2]), float(-at * p[3])};
+    s.width = float(at * d.width_in_view);
+    s.tolerance = float(tolerance / step);
+    s.closing = float(kCairoStep / step);
+    // The camera between two frames whose y points down.
+    to_px = {float(h[0]), float(-h[1]), float(-h[2]), float(h[3]), float(at * m[4] + cx), float(cy - at * m[5])};
+  } else {
+    const auto t = scene::composed_transform(d, header);
+    s.linear = {px * t[0], -px * t[1], px * t[2], -px * t[3]};
+    s.width = scene::composed_width(d, header) * px;
+    s.tolerance = tolerance;
+    s.closing = kCairoStep;
+    to_px = {1, 0, 0, 1, px * t[4] + cx, -px * t[5] + cy};
+  }
+  const auto u = scene::scene_units_map(d);
+  curve::closed_subpaths(path.verbs, path.points, {u[0], u[1], u[2], u[3], u[4], u[5]}, key.closed);
+}
+
+scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
+  const auto& s = key.shape;
+  std::vector<curve::Verb> verbs;
+  std::vector<curve::Point> points;
+  verbs.reserve(path.verbs.size());
+  points.reserve(path.points.size());
+  for (auto v : path.verbs) verbs.push_back(curve::Verb(v));
+  const auto& m = s.linear;
+  for (auto [x, y] : path.points) {
+    if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("coverage2d: invalid point");
+    points.push_back({m[0] * x + m[2] * y, m[1] * x + m[3] * y});
+  }
+  const auto made = curve::stroke_outline(curve::Path::from(verbs, points), key.closed, s.closing,
+                                          {s.width, curve::Cap(s.cap), curve::Join(s.join), s.miter_limit}, s.tolerance);
+  scene::Path32 out;
+  out.verbs.reserve(made.verbs().size());
+  out.points.reserve(made.points().size());
+  for (auto v : made.verbs()) out.verbs.push_back(uint8_t(v));
+  for (auto p : made.points()) out.points.push_back({p.x, p.y});
+  return out;
+}
+
+// ------------------------------------------------------------------ the store
+struct OutlineStore::Entry {
+  OutlineKey key;
+  uint64_t hash;
+  scene::Path32 outline;
+  mutable std::atomic<uint32_t> tables{0};  // that hold it
+
+  size_t bytes() const {
+    return sizeof(Entry) + key.closed.capacity() * 4 + outline.verbs.capacity() +
+           outline.points.capacity() * sizeof(scene::Vec2);
+  }
+};
+
+// Open addressing, insert only. An entry is complete before its slot is
+// published and never changes, so a reader needs one acquire load a probe.
+struct OutlineStore::Table {
+  Table(size_t n, size_t limit) : slots(std::make_unique<std::atomic<const Entry*>[]>(n)), mask(n - 1), limit(limit) {}
+  ~Table() {
+    for (size_t i = 0; i <= mask; ++i)
+      if (const Entry* e = slots[i].load(std::memory_order_relaxed);
+          e && e->tables.fetch_sub(1, std::memory_order_acq_rel) == 1)
+        delete e;
+  }
+
+  const Entry* find(uint64_t hash, const OutlineKey& key) const {
+    for (size_t i = hash & mask;; i = (i + 1) & mask) {
+      const Entry* e = slots[i].load(std::memory_order_acquire);
+      if (!e || (e->hash == hash && e->key == key)) return e;
+    }
+  }
+  // The entry now in the table under e's key: e, or one that was first.
+  // Null when full. The table holds a reference to what it takes.
+  const Entry* insert(const Entry* e) {
+    if (count.fetch_add(1, std::memory_order_relaxed) >= mask / 4 * 3 || full()) {
+      count.fetch_sub(1, std::memory_order_relaxed);
+      return nullptr;
+    }
+    e->tables.fetch_add(1, std::memory_order_relaxed);
+    for (size_t i = e->hash & mask;; i = (i + 1) & mask) {
+      const Entry* there = nullptr;
+      if (slots[i].compare_exchange_strong(there, e, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        bytes.fetch_add(e->bytes(), std::memory_order_relaxed);
+        return e;
+      }
+      if (there->hash == e->hash && there->key == e->key) {
+        e->tables.fetch_sub(1, std::memory_order_relaxed);
+        count.fetch_sub(1, std::memory_order_relaxed);
+        return there;
+      }
+    }
+  }
+  // By bytes, or by slots, a quarter of which stay free so that probes end soon.
+  bool full() const {
+    return bytes.load(std::memory_order_relaxed) >= limit || count.load(std::memory_order_relaxed) > mask / 4 * 3;
+  }
+
+  std::unique_ptr<std::atomic<const Entry*>[]> slots;
+  size_t mask, limit;
+  std::atomic<size_t> count{0}, bytes{0};
+};
+
+struct OutlineStore::Impl {
+  size_t half, slots;
+  mutable std::mutex lock;  // of the two pointers; never held for a lookup or a build
+  std::shared_ptr<Table> now, before;
+  std::atomic<uint64_t> built{0};
+};
+
+OutlineStore::OutlineStore(size_t bytes) : impl_(std::make_unique<Impl>()) {
+  impl_->half = bytes / 2;
+  // An entry is a few hundred bytes at least, so the bytes run out first.
+  impl_->slots = std::bit_ceil(std::max<size_t>(bytes / 512, 64));
+  impl_->now = std::make_shared<Table>(impl_->slots, impl_->half);
+}
+OutlineStore::~OutlineStore() = default;
+
+OutlineStore::Reader OutlineStore::read() {
+  Reader r;
+  r.store_ = impl_.get();
+  std::shared_ptr<Table> dropped;  // freed after the lock
+  std::lock_guard hold(impl_->lock);
+  if (impl_->now->full())
+    dropped = std::exchange(impl_->before,
+                            std::exchange(impl_->now, std::make_shared<Table>(impl_->slots, impl_->half)));
+  r.now_ = impl_->now;
+  r.before_ = impl_->before;
+  return r;
+}
+
+size_t OutlineStore::bytes() const {
+  std::lock_guard hold(impl_->lock);
+  return impl_->now->bytes + (impl_->before ? impl_->before->bytes.load() : 0);
+}
+uint64_t OutlineStore::built() const { return impl_->built; }
+
+OutlineStore::Reader::Got::Got(const scene::Path32* p, std::unique_ptr<const Entry> o, bool b)
+    : outline(p), own(std::move(o)), built(b) {}
+OutlineStore::Reader::Got::Got(Got&&) noexcept = default;
+OutlineStore::Reader::Got::~Got() = default;
+
+OutlineStore::Reader::Got OutlineStore::Reader::get(const OutlineKey& key, const scene::Path32& path) const {
+  const uint64_t hash = key.hash();
+  if (const Entry* e = now_->find(hash, key)) return {&e->outline, nullptr, false};
+  if (before_)
+    if (const Entry* e = before_->find(hash, key)) {
+      now_->insert(e);  // found again: it outlives the older table
+      return {&e->outline, nullptr, false};
+    }
+  auto made = std::make_unique<Entry>();
+  made->key = key;
+  made->hash = hash;
+  made->outline = build_outline(key, path);
+  store_->built.fetch_add(1, std::memory_order_relaxed);
+  if (made->bytes() <= store_->half)  // a larger one would push out everything else
+    if (const Entry* e = now_->insert(made.get())) {
+      if (e == made.get()) made.release();
+      return {&e->outline, nullptr, true};
+    }
+  const auto* outline = &made->outline;
+  return {outline, std::move(made), true};
+}
+
+}  // namespace palladion::render::coverage2d
