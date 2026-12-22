@@ -3937,6 +3937,10 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
   }
   for (std::uint32_t s = 0; s < g.slots.size(); ++s)
     if (g.slots[s].memory == gpu::Memory::Stream) e.u32(s).u32(g.slots[s].key).u32(u.slots[s].node).u32(u.slots[s].component);
+  // A fill (InstanceContext::lifetime_fill) writes nothing a pass may count on: the unit is checked as it is without.
+  const auto fill = [&u](std::uint32_t p) { return p < u.passes.size() && u.passes[p].kind == PassSite::Kind::LifetimeFill; };
+  for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+    if (fill(p)) e.u32(p);
   const ir::Hash key = e.done();
   bool known;
   {
@@ -3983,6 +3987,7 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
       st[s].complete = d.carried || stream_slot(d) || (d.own == gpu::Ownership::SharedDerived && !d.produced);
     }
     for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+      if (fill(p)) continue;
       const gpu::PassDecl& pd = g.passes[p];
       for (std::uint32_t k = 0; k < pd.useCount; ++k) {
         const std::uint32_t ui = pd.firstUse + k;
@@ -4051,6 +4056,7 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     std::vector<std::uint8_t> written(g.slots.size(), 0);
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) written[s] = g.slots[s].carried;
     for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+      if (fill(p)) continue;
       const gpu::PassDecl& pd = g.passes[p];
       for (std::uint32_t k = 0; k < pd.useCount; ++k) {
         const std::uint32_t ui = pd.firstUse + k;

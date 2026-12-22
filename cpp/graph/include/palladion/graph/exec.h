@@ -737,7 +737,8 @@ struct RecordContext {
   /// the product (of a byte component, what belongs to texels outside). Its content is then undefined: whatever the
   /// memory held, or an earlier view's. The reader uses none of it, not even as an index or an address. Nothing else is
   /// excused but what the product's own form leaves undefined, granted or not (Component::defined_by): the declared
-  /// access stays a whole Write, and every pass is opened and ended as declared, also where nothing is needed. A producer shrinks a dispatch and drops none, since a Calibrated Cost's count is exact
+  /// access stays a whole Write, and every pass is opened and ended as declared, also where nothing is needed. A
+  /// producer shrinks a dispatch and drops none, since a Calibrated Cost's count is exact
   /// (InstanceContext::count_dispatches). Where nothing is granted, all that `region` and `chunk` give is written, but
   /// for that.
   /// InstanceContext::lifetime_fill shows a reader that breaks its side.

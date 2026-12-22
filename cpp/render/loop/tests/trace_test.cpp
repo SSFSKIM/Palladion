@@ -28,6 +28,7 @@
 #endif
 
 #include "frame_context.h"
+#include "no_load_guard.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/worker.h"
@@ -80,11 +81,17 @@ struct EngineTestPeer {
     {
       std::lock_guard cl(e.coreM_);
       std::lock_guard l(e.eM_);
-      o.products.emplace_back(static_cast<gpu::Product*>(nullptr), [first = std::move(first)](gpu::Product*) { first(); });
+      std::vector<std::shared_ptr<gpu::Product>> store;
       for (const auto& [which, p] : e.products_) {
-        o.products.push_back(p.product);
+        store.push_back(p.product);
         if (taken) e.core_.evictProduct(which.first, which.second);
       }
+      // One entry holds them all: the order in which a vector destroys its elements is the library's.
+      o.products.emplace_back(static_cast<gpu::Product*>(nullptr),
+                              [first = std::move(first), store = std::move(store)](gpu::Product*) mutable {
+                                first();
+                                store.clear();
+                              });
       if (taken) e.products_.clear();
       e.dropping_ += o.size();
       std::lock_guard pl(e.pM_);
@@ -3276,7 +3283,9 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
 }
 
 // A window wider than the frame budget holds: every frame is delivered, nothing is drawn again for it, and what asks for
-// room in vain holds none.
+// room in vain holds none. One pool thread, so the walks end in the order of their frames. With more, those of later
+// frames can end first and take all the room; the first frame then takes it back from them (Core::winnerCover), and one
+// that was recorded is drawn again, as it must be.
 TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
   constexpr std::uint32_t kSteps = 4, kPositions = 80, kFit = 8;
   std::uint64_t one = 0;
@@ -3291,7 +3300,7 @@ TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
     SCOPED_TRACE(window);
     gpu::DeviceOptions device;
     device.budgets.frame = kFit * one;
-    ShotRig w(false, device);
+    ShotRig w(false, device, [](EngineOptions& o) { o.poolThreads = 1; });
     const auto sink = w.add(1, Class::Master, kSteps, kPositions, window, kMoving, kStill);
     w.delivered(1, *sink, kPositions);
     CoreCounters c;
@@ -3300,6 +3309,7 @@ TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
                 "revoked, %.2f views drawn a frame\n",
                 window, kFit, double(c.masterAdmits) / kPositions, (unsigned long long)c.retries, (unsigned long long)c.cold,
                 (unsigned long long)c.revocations, double(w.draws("standin.abuf")) / kPositions);
+    EXPECT_EQ(c.revocations, 0u);
     retries[window != 4] = c.retries;
     drawn[window != 4] = w.draws("standin.abuf");
   }

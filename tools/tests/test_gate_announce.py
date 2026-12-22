@@ -246,7 +246,7 @@ def test_release_leaves_a_line_that_is_not_the_runs_or_a_slot_that_is_held(tmp_p
     path.write_text("2026-12-08T03:10Z 2026-12-08T03:35Z palladion run other\n")
     assert "no longer carries" in gate.release_here(spec, "mine") and path.exists()
     path.write_text("2026-12-08T03:10Z 2026-12-08T03:35Z palladion run mine\n")
-    held = gate.take_slot(1)
+    held = gate.slot_queue(spec).try_slot()
     try:
         assert "held by another run" in gate.release_here(spec, "mine") and path.exists()
     finally:
@@ -261,6 +261,9 @@ def test_announce_file_needs_one_slot(checkout):
     write(checkout, "ci/hosts.toml", hosts_with("~/.local/state/ci-quiet.d/palladion").replace(
         'announce_file = "~/.local/state/ci-quiet.d/palladion"', "announce_file = 3"))
     assert "announce_file is a path on that machine" in gate(checkout, "list").stderr
+    for bad in ("3", "{ after_min = 60, max_min = 20 }", '{ after_min = 0, max_min = 20, jobs = "x" }'):
+        write(checkout, "ci/hosts.toml", hosts_with("x").replace('announce_file = "x"', f'announce_file = "x"\nci_turn = {bad}'))
+        assert "ci_turn is {" in gate(checkout, "list").stderr
     write(checkout, "ci/hosts.toml", hosts_with("x").replace('announce_file = "x"', 'quiet_file = "x"'))
     assert "quiet_file" in gate(checkout, "list").stderr  # the gate reads no quiet file any more
 

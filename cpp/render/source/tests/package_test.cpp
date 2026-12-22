@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include <future>
 #include <mutex>
 #include <numeric>
@@ -6,17 +8,17 @@
 #include <string>
 #include <vector>
 
-#include "fixed_store.h"
-#include "folds.h"
 #include "palladion/gpu/trace.h"
-#include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/node.h"
 #include "palladion/render/loop/engine.h"
-#include "palladion/render/loop/outputs.h"
+#include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
+#include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
 #include "scene_build.h"
 
@@ -26,6 +28,7 @@ namespace {
 class PackageTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    ::unsetenv("PALLADION_LOAD_CEILING");  // as the loop's tests do (their no_load_guard.h)
     using eval::test::constant;
     eval::test::Package p;
     const auto span = p.frames(10);
@@ -38,7 +41,7 @@ class PackageTest : public ::testing::Test {
     opened = scene::OpenedScene::open(std::move(package->file), diag);
     ASSERT_TRUE(opened) << eval::test::messages(diag);
     workers = std::make_shared<SceneWorkers>(opened);
-    registry = registry_for(cls);
+    registry = make_registry(cls);
     auto input = graph::builtin_preset("preview", *registry).value();
     input.settings->shutter_steps = 2;
     auto resolved = graph::resolve_preset(input, *registry, cls, gpu::trace::factsFor(cls));
@@ -46,17 +49,6 @@ class PackageTest : public ::testing::Test {
     preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
   }
 
-  static std::shared_ptr<const graph::RegistrySnapshot> registry_for(gpu::DeviceClass c) {
-    graph::Registry r;
-    graph::register_today_kinds(r);
-    graph::register_engine_forms(r);
-    graph::register_graph_tuning(r);
-    view3d::register_view3d(r);
-    register_folds(r, c);
-    overlay2d::register_overlay2d(r);
-    loop::register_output_kinds(r);
-    return r.freeze();
-  }
 
   static constexpr auto cls = gpu::DeviceClass::VulkanCore;
   std::shared_ptr<const scene::OpenedScene> opened;
@@ -67,7 +59,7 @@ class PackageTest : public ::testing::Test {
 
 TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins) {
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   auto source = std::make_unique<PackageSource>(workers, std::vector<std::int64_t>{8, 1, 8}, registry, preset, store);
   auto first = source->describe(0, 0);
   ASSERT_TRUE(first->refusal.empty()) << first->refusal;
@@ -118,7 +110,7 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
     workers = std::make_shared<SceneWorkers>(opened);
   }
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   const std::int64_t end = opened->duration();
   std::vector<std::int64_t> all(end), around{end - 1, end, 0, 1, 3, 3, 4};
   std::iota(all.begin(), all.end(), 0);
@@ -160,6 +152,33 @@ TEST_F(PackageTest, NeighboursTheSceneProvesEqualAreOnePosition) {
   EXPECT_EQ(back.positions(), 4u);
 }
 
+TEST_F(PackageTest, ThePreloadedStoreHasEveryMeshOrSaysWhatTheyTake) {
+  ASSERT_EQ(opened->meshes().size(), 1u);
+  {
+    auto device = gpu::trace::TraceDevice::running(cls);
+    auto store = std::make_shared<PreloadedStore>(*device);
+    store->load(*opened);
+    const auto used = device->residentBudget().used();
+    EXPECT_GT(used, 0u);
+    EXPECT_EQ(store->seal(), device->residentBudget().limit() - used);
+    PackageSource source(workers, {4}, registry, preset, store);
+    EXPECT_EQ(source.describe(0, 0)->refusal, "");
+    EXPECT_EQ(device->residentBudget().used(), used) << "a mesh was loaded again";
+  }
+  gpu::DeviceOptions small;
+  small.budgets.resident = 64;  // the triangle takes 84 bytes
+  auto device = gpu::trace::TraceDevice::running(cls, small);
+  PreloadedStore store(*device);
+  try {
+    store.load(*opened);
+    FAIL() << "a mesh larger than the budget was loaded";
+  } catch (const std::runtime_error& e) {
+    const std::string why = e.what();
+    EXPECT_TRUE(why.contains("the package's 1 meshes take 0.0 MiB") && why.contains("budget for them is") &&
+                why.contains("view3d.mesh " + opened->meshes()[0].hex())) << why;
+  }
+}
+
 TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
   {  // rests over frames 0 to 3, is somewhere else over 4 and 5, and rests where it was from 6 to 9
     using eval::test::constant;
@@ -178,7 +197,7 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
     workers = std::make_shared<SceneWorkers>(opened);
   }
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   std::vector<std::int64_t> all(opened->duration());
   std::iota(all.begin(), all.end(), 0);
   PackageSource runs(workers, all, registry, preset, store);
@@ -201,7 +220,7 @@ TEST_F(PackageTest, AChangeInsideAHoldSplitsItWhateverItsEndsSay) {
 TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
   std::weak_ptr<const scene::OpenedScene> lifetime = opened;
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   {
     // Only one N1 call is ever live: force the warm worker to move
     // from this thread to the other and back, with a backwards seek.
@@ -228,7 +247,7 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   gpu::DeviceOptions options;
   options.budgets.resident = 1;
   auto device = gpu::trace::TraceDevice::running(cls, options);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, store);
   for (auto pos : {1u, 2u}) EXPECT_TRUE(source.describe(0, pos)->refusal.contains("duration"));
   EXPECT_TRUE(source.describe(0, 3)->refusal.contains("position"));
@@ -237,6 +256,32 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
   EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
+TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<PreloadedStore>(*device);
+  using Lengths = std::vector<std::uint32_t>;
+  const auto lengths = [&](std::vector<std::int64_t> frames, const std::vector<int>& keyed, bool ids = false,
+                           Positions positions = Positions::Runs) {
+    std::vector<ir::Hash> keys;
+    for (const int k : keyed) keys.push_back(ir::blake3({reinterpret_cast<const std::uint8_t*>(&k), sizeof k}));
+    PackageSource source(workers, std::move(frames), registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
+                         ViewBounds::Whole, positions, keys);
+    Lengths out;
+    for (std::uint32_t p = 0; p < source.positions(); ++p) out.push_back(source.frames(0, p));
+    return out;
+  };
+  const std::vector<std::int64_t> six{0, 1, 2, 3, 4, 5};
+  EXPECT_EQ(lengths(six, {}), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}), (Lengths{1, 1, 3, 1}));
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, true), (Lengths{1, 1, 1, 1, 1, 1})) << "keys say nothing of the entity ids";
+  EXPECT_EQ(lengths(six, {0, 1, 2, 2, 2, 5}, false, Positions::Frames), (Lengths{1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(lengths({2, 3, 7, 8}, {0, 0, 0, 0}), (Lengths{2, 2})) << "frames that do not follow one another";
+  const std::int64_t end = opened->duration();
+  EXPECT_EQ(lengths({end - 1, end, end + 1, -1, 0}, {0, 0, 0, 0, 0}), (Lengths{1, 1, 1, 1, 1})) << "each refused by its own name";
+  EXPECT_THROW(lengths({2, 3}, {0}), std::invalid_argument);
 }
 
 // A square that moves for five frames in front of one that stays, both filled and stroked.
@@ -264,7 +309,7 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   const auto flat = flat_scene();
   ASSERT_TRUE(flat);
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   store->seal();
   PackageSource source(std::make_shared<SceneWorkers>(flat), {1, 7, 8}, registry, preset, store,
                        {{graph::OutputKind::Rgba8}, false, false}, ViewBounds::Whole, Positions::Frames);
@@ -284,25 +329,46 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   EXPECT_NE(held->context->producers.overlay, again->context->producers.overlay);
 }
 
+// Today's nodes draw the overlay for every caller, and N5's only where they are asked for by name.
+TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(c));
+    const auto drawn_by = [&](const graph::RegistrySnapshot& r, std::string_view name) {
+      std::string why;
+      const auto resolved = graph::resolve_preset(graph::builtin_preset(name, r).value(), r, c, gpu::trace::factsFor(c), &why);
+      EXPECT_TRUE(resolved) << why;
+      return resolved ? std::string(resolved->group(overlay2d::kKind)) : "";
+    };
+    const auto today = make_registry(c);
+    EXPECT_TRUE(today->members(overlay2d::kKind, coverage2d::kGroup).empty());
+    for (const std::string& preset : graph::builtin_preset_names()) EXPECT_EQ(drawn_by(*today, preset), overlay2d::kGroup) << preset;
+    std::set<ir::Hash> contents{today->content_hash()};
+    for (const char* name : {coverage2d::kGroup, coverage2d::kFront, coverage2d::kRecords}) {
+      Parts parts;
+      parts.overlay = name;
+      const auto r = make_registry(c, parts);
+      EXPECT_EQ(drawn_by(*r, "preview"), coverage2d::kGroup) << name;
+      EXPECT_FALSE(contents.contains(r->content_hash())) << name;
+    }
+    Parts unknown;
+    unknown.overlay = "coverage3d";
+    EXPECT_THROW(make_registry(c, unknown), std::runtime_error);
+  }
+}
+
 // N5's group of the same kind: the source makes that group's data in place of today's, and its frames share the
 // strokes' outlines and the tiles of the frame before.
 TEST_F(PackageTest, FramesOfTheCoverageGroupShareTheirSourcesStores) {
-  // The group with today's executable: nothing here runs it.
-  graph::Registry extended(*registry);
-  auto member = *registry->implementation(overlay2d::kKind, overlay2d::kImplementation);
-  member.id = "coverage2d.stand-in", member.group = coverage2d::kGroup;
+  Parts parts;
+  parts.overlay = coverage2d::kGroup;
+  const auto both = make_registry(cls, parts);
   std::string why;
-  ASSERT_TRUE(extended.add_implementation(std::move(member), &why)) << why;
-  const auto both = extended.freeze();
-  auto input = graph::builtin_preset("preview", *both).value();
-  for (auto& line : input.class_preferences)
-    if (line->node == overlay2d::kKind) line->implementations = {coverage2d::kGroup};
-  auto resolved = graph::resolve_preset(input, *both, cls, gpu::trace::factsFor(cls), &why);
+  auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *both).value(), *both, cls, gpu::trace::factsFor(cls), &why);
   ASSERT_TRUE(resolved) << why;
   const auto flat = flat_scene();
   ASSERT_TRUE(flat);
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   store->seal();
   auto source = std::make_unique<PackageSource>(std::make_shared<SceneWorkers>(flat), std::vector<std::int64_t>{1, 2, 3, 7, 8},
                                                 both, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
@@ -336,7 +402,7 @@ TEST_F(PackageTest, FramesOfTheCoverageGroupShareTheirSourcesStores) {
 
 TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto device = gpu::trace::TraceDevice::running(cls);
-  auto store = std::make_shared<FixedStore>(*device);
+  auto store = std::make_shared<PreloadedStore>(*device);
   auto input = graph::builtin_preset("preview", *registry).value();
   input.settings->output_transform = "Rec.709";
   auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
@@ -356,7 +422,7 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
     auto device = gpu::trace::TraceDevice::running(c);
     std::string why;
     loop::EngineJob job;
-    job.registry = registry_for(c);
+    job.registry = make_registry(c);
     ASSERT_TRUE(job.registry);
     auto input = graph::builtin_preset("preview", *job.registry).value();
     input.settings->shutter_steps = 8;
@@ -365,7 +431,7 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
     job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
     job.pipelines = graph::Pipelines::warm(*job.registry, *device, nullptr, &why);
     ASSERT_TRUE(job.pipelines) << why;
-    auto store = std::make_shared<FixedStore>(*device);
+    auto store = std::make_shared<PreloadedStore>(*device);
     job.source = std::make_shared<PackageSource>(workers, std::vector<std::int64_t>{1}, job.registry, job.preset, store);
     ASSERT_TRUE(job.source->describe(0, 0)->refusal.empty());
     store->seal();

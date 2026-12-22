@@ -28,7 +28,8 @@ constexpr std::uint32_t kC = gpu::kStageCompute;
 //           `first` of `pixels`, and {value, first, 0, 0} where the whole tile has one value and nothing is written at
 //           `first`. A tile's place is any of `pixels`, which holds 20 tiles for the picture's 16. "d.masked" and
 //           "d.masked.target" are its shape in textures, whose bytes the model does not read.
-//   d.sum   {layers: a list}: its elements folded in order, some a pass (World's `batch`) or one a step.
+//   d.sum   {layers: a list; under, optional}: its elements folded in order, some a pass (World's `batch`) or one a step.
+//           `under` is read only where a test says so.
 //   d.over  {a, b}: the tiled picture `a` over `b`.
 enum class Names : std::uint8_t {
   Both,      // each component of an input by its index
@@ -45,6 +46,8 @@ struct Options {
   std::vector<SlotRef> reads;
   Axis axis = Axis::None;
   std::function<Fragment()> plan;  // where set: d.sum's fragment, in place of any of the above
+  std::function<Fragment()> ink;   // where set: d.ink's
+  bool ids = false;                // d.ink has ids, and d.sum reads its layers'
 };
 constexpr std::uint32_t kMark = 0xffffffffu, kTile = 16, kTilePixels = kTile * kTile, kPlaces = 20;
 
@@ -79,7 +82,8 @@ std::vector<UseTemplate> ink_uses(Names names, std::uint32_t port, std::int32_t 
 void register_ink(Registry& r, const Options& o) {
   std::string e;
   for (Form f : {tiled(), Form{"d.masked", {texture_of("colour", gpu::Format::RGBA16Float, 0, "mask"),
-                                            texture_of("mask", gpu::Format::R32Uint)}, "roundHalf", false},
+                                            texture_of("mask", gpu::Format::R32Uint), texture_of("depth", gpu::Format::R32Float)},
+                      "roundHalf", false},
                  Form{"d.masked.target", {texture_of("colour", gpu::Format::RGBA16Float, gpu::kTexColorTarget, "mask"),
                                           texture_of("mask", gpu::Format::R32Uint, gpu::kTexColorTarget)}, "roundHalf", false}})
     ASSERT_TRUE(r.add_form(std::move(f), &e)) << e;
@@ -89,10 +93,13 @@ void register_ink(Registry& r, const Options& o) {
   ink.params = {u32("seed")};
   ink.output = [](const TypeArgs&) { return display(); };
   ink.reuse = o.reuse;
+  ink.ids = o.ids;
   ASSERT_TRUE(r.add_kind(std::move(ink), &e)) << e;
-  Implementation i = impl("d.ink", "d.ink", "", {o.form, "", {}}, [o](std::span<const NodeShape>, const PlanContext&) {
+  Implementation i = impl("d.ink", "d.ink", "", {o.form, o.ids ? "t.ids" : "", {}}, [o](std::span<const NodeShape> s, const PlanContext&) {
+    if (o.ink) return o.ink();
     Fragment f;
     f.passes = {pass("ink", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)})};
+    if (s[0].ids) f.passes[0].uses.push_back(use(SlotRef::output(Port::Ids), W, kC));
     f.recyclable = o.recyclable;
     return f;
   });
@@ -107,21 +114,24 @@ void register_ink(Registry& r, const Options& o) {
   NodeKind sum;
   sum.id = "d.sum";
   sum.stage = Stage::Frame;
-  sum.inputs = {port("layers", display())};
+  sum.inputs = {port("layers", display()), port("under", display())};
   sum.inputs[0].list = true;
+  sum.inputs[1].optional = true;
+  sum.ids = o.ids;
   sum.output = [](const TypeArgs&) { return display(); };
   ASSERT_TRUE(r.add_kind(std::move(sum), &e)) << e;
-  i = impl("d.sum", "d.sum", "", {"t.rgba16", "", {}}, [o](std::span<const NodeShape> s, const PlanContext&) {
+  i = impl("d.sum", "d.sum", "", {"t.rgba16", o.ids ? "t.ids" : "", {}}, [o](std::span<const NodeShape> s, const PlanContext&) {
     if (o.plan) return o.plan();
     Fragment f;
     const std::uint32_t n = std::uint32_t(s[0].inputs[0].size());
     if (!o.reads.empty() || !o.batch) {
-      const bool step = o.reads.empty() || o.axis == Axis::Step;
+      const Axis axis = o.reads.empty() ? Axis::Step : o.axis;
       std::vector<UseTemplate> u;
       for (const SlotRef& x : o.reads) u.push_back(use(x, R, kC));
       if (o.reads.empty()) u = ink_uses(o.names, 0, SlotRef::kStep);
-      u.push_back(use(SlotRef::output(), W, kC, 0, step));
-      f.passes = {pass("sum", gpu::PassKind::Compute, std::move(u), step ? Axis::Step : Axis::None)};
+      u.push_back(use(SlotRef::output(), W, kC, 0, axis != Axis::None));
+      if (s[0].ids) u.push_back(use(SlotRef::output(Port::Ids), W, kC));
+      f.passes = {pass("sum", gpu::PassKind::Compute, std::move(u), axis)};
       return f;
     }
     f.slots = {bytes("acc")};
@@ -160,8 +170,10 @@ void register_ink(Registry& r, const Options& o) {
   line(r, "d.over", {"d.over"});
 }
 
-/// d.ink of each seed (equal seeds are one node), folded, encoded: the frame's one output.
-Graph sum_of(const RegistrySnapshot& r, const std::vector<std::uint32_t>& seeds) {
+/// d.ink of each seed (equal seeds are one node), folded, over d.ink of seed `under` where that is given, encoded: the
+/// frame's one output (and its ids another with `ids`).
+Graph sum_of(const RegistrySnapshot& r, const std::vector<std::uint32_t>& seeds, std::optional<std::uint32_t> under = {},
+             bool ids = false) {
   GraphBuilder b(r);
   std::map<std::uint32_t, NodeRef> inks;
   std::vector<Input> layers;
@@ -169,9 +181,11 @@ Graph sum_of(const RegistrySnapshot& r, const std::vector<std::uint32_t>& seeds)
     if (!inks.contains(s)) inks.emplace(s, b.add("d.ink", seed(s)));
     layers.push_back(Input::of(inks.at(s)));
   }
-  const NodeRef sum = b.add("d.sum", {}, {std::move(layers)});
+  const Input low = under ? Input::of(b.add("d.ink", seed(*under))) : Input::absent();
+  const NodeRef sum = b.add("d.sum", {}, {std::move(layers), {low}});
   b.picture(sum);
   b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(sum)}}));
+  if (ids) b.root(RootKind::Ids, sum);
   return built(b.build());
 }
 std::vector<std::uint32_t> seeds_from(std::uint32_t first, std::uint32_t n) {
@@ -421,7 +435,7 @@ TEST(DefinedBy, NoIdsAreStoredInSuchAForm) {
 }
 
 // The field is the form's identity: it enters the registry's hash by the component and by the name, and a form with
-// none keeps its item (the pins of plan_test and recycle_test hold it).
+// none keeps its item (a pin of plan_test holds it).
 TEST(DefinedBy, TheFieldEntersTheRegistrysHash) {
   const auto hash = [](std::string a, std::string b, std::string c) {
     Registry r;
@@ -441,15 +455,14 @@ SlotRef main_ref() { return SlotRef::input(0); }
 constexpr std::uint32_t kAll = SlotRef::kAll;
 constexpr std::int32_t kStep = SlotRef::kStep;
 
-/// d.sum over d.inks of `seeds` with its one pass's reads as given, planned.
+/// d.sum over d.inks of `seeds` (and of `under`, where given) with its one pass's reads as given, planned.
 Planned planned(const std::vector<std::uint32_t>& seeds, std::vector<SlotRef> reads, Axis axis = Axis::None,
-                DeviceClass cls = DeviceClass::VulkanCore) {
+                DeviceClass cls = DeviceClass::VulkanCore, std::optional<std::uint32_t> under = {}, Options o = {}) {
   World w(false, cls);
-  Options o;
   o.reads = std::move(reads);
   o.axis = axis;
   register_ink(w.r, o);
-  return plan_of(sum_of(*w.snapshot(), seeds), w.preset(), w.r);
+  return plan_of(sum_of(*w.snapshot(), seeds, under, o.ids), w.preset(), w.r);
 }
 void undefined(const Planned& p, const std::string& kind, const std::string& where) {
   defect_at(p, node_of(p, kind), where);
@@ -479,6 +492,48 @@ TEST(DefinedBy, APassThatDoesNotNameTheDefiningComponentIsRefused) {
   // Off the Step axis the step's element is element 0.
   EXPECT_TRUE(planned({1, 2, 3}, {ink_ref(0, kStep), ink_ref(1, 0)}).plan);
   undefined(planned({1, 2, 3}, {ink_ref(0, 1), ink_ref(1, kStep)}), "d.sum", "element 1 of port 'layers'");
+  // On the axes whose count is the frame's, repetition r binds element r too, so every element counts.
+  for (const Axis axis : {Axis::Band, Axis::Tile}) {
+    EXPECT_TRUE(planned({1, 2}, {ink_ref(0, kStep), ink_ref(1, kStep)}, axis).plan);
+    EXPECT_TRUE(planned({1}, {ink_ref(0, kStep), ink_ref(1, 0)}, axis).plan);
+    undefined(planned({1, 2}, {ink_ref(0, kStep), ink_ref(1, 0)}, axis), "d.sum", "element 1 of port 'layers'");
+  }
+  // Another port's tiles say nothing of this one's pixels; a port that is no list is read whole in every repetition.
+  const auto under = [](std::vector<SlotRef> reads) {
+    return planned({1, 2}, std::move(reads), Axis::Step, DeviceClass::VulkanCore, 3);
+  };
+  undefined(under({ink_ref(1, kStep), ink_ref(1, 0), ink_ref(0, 0, 0, 1)}), "d.sum", "element 0 of port 'under'");
+  EXPECT_TRUE(under({ink_ref(0, 0, 0, 1), ink_ref(1, kStep, 0, 1)}).plan);
+  // A component that nothing defines is read alone; and an input's ids are no component of its main product.
+  Options masked;
+  masked.form = "d.masked";
+  EXPECT_TRUE(planned({1}, {ink_ref(2)}, Axis::None, DeviceClass::VulkanCore, {}, masked).plan);
+  Options ids;
+  ids.ids = true;
+  const auto id = [](std::uint32_t component) { return SlotRef::input(0, 0, component, Port::Ids); };
+  const Planned alone = planned({1}, {id(0)}, Axis::None, DeviceClass::VulkanCore, {}, ids);
+  EXPECT_TRUE(alone.plan) << alone.error;
+}
+
+// An accumulator writes in the first repetition and reads what that left in each later one.
+TEST(DefinedBy, AnAccumulatorIsAReadAfterItsFirstRepetition) {
+  const auto plan = [](std::uint32_t steps, std::vector<UseTemplate> uses) {
+    Options o;
+    uses.push_back(use(SlotRef::output(), W, kC, 0, true));
+    o.plan = [uses] {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, uses, Axis::Step)};
+      return f;
+    };
+    World w;
+    register_ink(w.r, o);
+    return plan_of(sum_of(*w.snapshot(), seeds_from(1, steps)), w.preset(), w.r);
+  };
+  const std::string first = "element 0 of port 'layers'";
+  EXPECT_TRUE(plan(1, {use(ink_ref(0), W, kC, 0, true)}).plan);
+  undefined(plan(2, {use(ink_ref(0), W, kC, 0, true)}), "d.sum", first);
+  EXPECT_TRUE(plan(2, {use(ink_ref(0), W, kC, 0, true), use(ink_ref(1), R, kC)}).plan);
+  undefined(plan(2, {use(ink_ref(0), R, kC), use(ink_ref(1), RW, kC, 0, true)}), "d.sum", first);
 }
 
 // A write of the tiles is no read of them, and what one pass names is not another's.
@@ -523,35 +578,91 @@ TEST(DefinedBy, AFusedFormThatDoesNotKnowTheFormIsRefused) {
     runs(f.exec, module("t.module.d.fuse"));
     return f;
   };
-  const auto frame = [](const RegistrySnapshot& r) {  // d.over(ink 3, t.offset(d.sum(ink 1, ink 2)))
+  // d.over(ink 3, t.offset(d.sum(ink 1, ink 2))), and with `twice` d.over(ink 4, that)
+  const auto frame = [](const RegistrySnapshot& r, bool twice) {
     GraphBuilder b(r);
-    const NodeRef sum = b.add("d.sum", {}, {{Input::of(b.add("d.ink", seed(1))), Input::of(b.add("d.ink", seed(2)))}});
+    const NodeRef sum = b.add("d.sum", {}, {{Input::of(b.add("d.ink", seed(1))), Input::of(b.add("d.ink", seed(2)))}, {Input::absent()}});
     const NodeRef low = b.add("t.offset", amount(0.5f), {{Input::of(sum)}});
-    const NodeRef out = b.add("d.over", {}, {{Input::of(b.add("d.ink", seed(3)))}, {Input::of(low)}});
+    NodeRef out = b.add("d.over", {}, {{Input::of(b.add("d.ink", seed(3)))}, {Input::of(low)}});
+    if (twice) out = b.add("d.over", {}, {{Input::of(b.add("d.ink", seed(4)))}, {Input::of(out)}});
     b.picture(out);
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(out)}}));
     return built(b.build());
   };
   const std::vector<ChainLink> first{{"d.sum", "d.sum", 0}, {"t.offset", "t.offset", 0}};
   const std::vector<ChainLink> second{{"t.offset", "t.offset", 0}, {"d.over", "d.over", 1}};
+  const std::vector<ChainLink> both{{"d.over", "d.over", 0}, {"d.over", "d.over", 1}};
   const auto plan = [&](const std::vector<ChainLink>& chain, std::vector<SlotRef> reads) {
     World w;
     register_ink(w.r, {});
     std::string e;
     EXPECT_TRUE(w.r.add_fused(form(chain, std::move(reads)), &e)) << e;
-    return plan_of(frame(*w.snapshot()), w.preset(), w.r);
+    return plan_of(frame(*w.snapshot(), chain[0].kind == chain[1].kind), w.preset(), w.r);
   };
   for (const std::uint32_t c : {0u, kAll}) {
     undefined(plan(first, {ink_ref(c, 0), ink_ref(1, 0), ink_ref(c, 1)}), "t.offset", "element 1 of port 'layers' of link 0");
     undefined(plan(second, {main_ref(), ink_ref(c, 0, 1)}), "d.over", "element 0 of port 'a' of link 1");
     EXPECT_NE(plan(second, {main_ref(), ink_ref(c, 0, 1)}).error.find("fused form 'd.fuse'"), std::string::npos);
   }
+  // Another link's tiles say nothing of this one's pixels.
+  const std::string e = plan(both, {ink_ref(0, 0, 0), ink_ref(1, 0, 0), SlotRef::input(1), ink_ref(0, 0, 1)}).error;
+  EXPECT_NE(e.find("(element 0 of port 'a' of link 1) and does not name 'tiles'"), std::string::npos) << e;
+  EXPECT_TRUE(plan(both, {ink_ref(0, 0, 0), ink_ref(1, 0, 0), SlotRef::input(1), ink_ref(0, 0, 1), ink_ref(1, 0, 1)}).plan);
   const Planned a = plan(first, {ink_ref(kAll, 0), ink_ref(1, 0), ink_ref(0, 1), ink_ref(1, 1)});
   ASSERT_TRUE(a.plan) << a.error;
   EXPECT_EQ(chain_ids(*a.plan), std::vector<std::string>{"d.fuse"});
   const Planned b = plan(second, {main_ref(), ink_ref(0, 0, 1), ink_ref(1, 0, 1)});
   ASSERT_TRUE(b.plan) << b.error;
   EXPECT_EQ(chain_ids(*b.plan), std::vector<std::string>{"d.fuse"});
+}
+
+// The component stays a whole write, or a complete set of parts: a producer that covers a part of the slot is refused, and
+// a fill before it stands for nothing it left out.
+TEST(DefinedBy, AFillIsNoWriteOfTheProducers) {
+  for (const std::uint32_t fill : {0u, 1u}) {
+    Options o;
+    o.ink = [] {
+      Fragment f;
+      f.passes = {pass("ink", gpu::PassKind::Compute, {use(SlotRef::output(Port::Main, 0), W, kC, 2), use(SlotRef::output(Port::Main, 1), W, kC)})};
+      return f;
+    };
+    World w;
+    register_ink(w.r, o);
+    const Graph g = sum_of(*w.snapshot(), {1});
+    const ResolvedPreset preset = w.preset();
+    const Planned p = plan_of(g, preset, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver keep(w.td->device(), Answer::Keep);
+    InstanceContext x = w.context(g, p.canonical, *p.plan, preset, keep);
+    x.lifetime_fill = fill;
+    const Instantiated in = instantiate(x);
+    EXPECT_FALSE(in.instance);
+    EXPECT_NE(in.error.find("before it parts {0} of 2 were written"), std::string::npos) << "fill " << fill << ": " << in.error;
+  }
+}
+
+// Nor is the pass after it a second writer: a target drawn in parts, the first of them clearing it, is accepted with the
+// fill as without it.
+TEST(DefinedBy, ATargetDrawnInPartsIsAcceptedUnderTheFill) {
+  for (const std::uint32_t fill : {0u, 1u}) {
+    Options o;
+    o.form = "d.masked.target";
+    o.ink = [] {
+      const auto draw = [](gpu::Access access, std::uint16_t part) {
+        return pass("draw" + std::to_string(part), gpu::PassKind::Render,
+                    {use(SlotRef::output(Port::Main, 0), access, gpu::kStageColorTarget, 2, false, part)});
+      };
+      Fragment f;
+      f.passes = {draw(W, 0), draw(RW, 1), pass("mask", gpu::PassKind::Compute, {use(SlotRef::output(Port::Main, 1), W, kC)})};
+      return f;
+    };
+    World w;
+    register_ink(w.r, o);
+    FixedResolver keep(w.td->device(), Answer::Keep);
+    const auto m = make(w, sum_of(*w.snapshot(), {1}), keep, [&](InstanceContext& x) { x.lifetime_fill = fill; });
+    ASSERT_TRUE(m->in.instance) << "fill " << fill;
+    EXPECT_EQ(fills_of(m->in.instance->units.back(), "colour"), fill);
+  }
 }
 
 // ---- What the undefined part holds shows in no reader that tests -------------------------------------------------------
@@ -727,7 +838,7 @@ TEST(DefinedBy, ARetryCarriesTheProductUnfilled) {
     GraphBuilder b(*w.snapshot());
     const NodeRef ink = b.add("d.ink", seed(700 + fill));
     // Two judged pools: the ink is written in the first one's segment, and the second's overflows.
-    const NodeRef early = b.add("t.pool", seed(1), {{Input::of(b.add("d.sum", {}, {{Input::of(ink)}}))}});
+    const NodeRef early = b.add("t.pool", seed(1), {{Input::of(b.add("d.sum", {}, {{Input::of(ink)}, {Input::absent()}}))}});
     const NodeRef pool = b.add("t.pool", seed(2), {{Input::of(early)}});
     const NodeRef out = b.add("d.over", {}, {{Input::of(ink)}, {Input::of(pool)}});
     b.picture(out);

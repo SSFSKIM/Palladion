@@ -14,12 +14,9 @@
 #include <vector>
 
 #include "encoded.h"
-#include "fixed_store.h"
-#include "folds.h"
 #include "loop_rate.h"
 #include "loop_threads.h"
 #include "palladion/eval/scene.h"
-#include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
 #include "palladion/ir/container.h"
@@ -28,14 +25,10 @@
 #endif
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
-#include "palladion/render/coverage2d/node.h"
-#include "palladion/render/loop/fused_outputs.h"
-#include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
-#include "palladion/render/overlay2d/node.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
-#include "palladion/render/view3d/view.h"
-#include "palladion/scene/math_identity.h"
+#include "palladion/render/source/setup.h"
 #include "pixels.h"
 
 namespace {
@@ -98,44 +91,17 @@ class Counted final : public loop::JobSource {
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
                         bool passes) {
-  loop::EngineJob job;
-  graph::Registry registry;
-  graph::register_today_kinds(registry);
-  graph::register_engine_forms(registry);
-  graph::register_graph_tuning(registry);
-  view3d::register_view3d(registry);
-  source::test::register_folds(registry, d.deviceClass());
-  overlay2d::register_overlay2d(registry);
-  // N5's group by its name, as it ships. By a member's, that one alone, or
-  // for kFront wherever it fits.
-  const bool records = overlay == coverage2d::kRecords, front = overlay == coverage2d::kFront;
-  coverage2d::Options members;
-  if (records) members.members = coverage2d::Options::Members::Records;
-  if (front) members.front_from = 0;
-  coverage2d::register_coverage2d(registry, members);
-  loop::register_output_kinds(registry);
-  loop::register_fused_outputs(registry);
-  job.registry = registry.freeze();
-  auto preset = graph::builtin_preset("preview", *job.registry).value();
-  auto& settings = *preset.settings;
-  settings.output_width = format.width;
-  settings.output_height = format.height;
-  settings.shutter_steps = 1;
-  require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
-          "expected 4x AgX to sRGB");
-  // The 2D function: today's nodes or N5's. No built-in preset names the second, so this one does.
-  for (auto& line : preset.class_preferences)
-    if (line->node == overlay2d::kKind) line->implementations = {records || front ? std::string(coverage2d::kGroup) : overlay};
-  if (passes) rate::time_nodes(preset);
-  std::string why;
-  auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
-  require(resolved.has_value(), why);
-  job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
-  job.pipelines = graph::Pipelines::warm(*job.registry, d, nullptr, &why);
-  require(job.pipelines != nullptr, why);
-  job.renderEpoch = graph::render_epoch({build, job.registry->content_hash(), build,
-                                         graph::device_fingerprint_hash(d.facts()), scene::math_library_identity()});
-  return job;
+  source::Parts parts;
+  parts.overlay = overlay;
+  return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+    auto& settings = *preset.settings;
+    settings.output_width = format.width;
+    settings.output_height = format.height;
+    settings.shutter_steps = 1;
+    require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
+            "expected 4x AgX to sRGB");
+    if (passes) rate::time_nodes(preset);
+  }, parts);
 }
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
@@ -146,7 +112,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const bool verify = mode == "verify", profile = mode == "profile";
   const loop::EngineJob base = prepare(device, format, build, overlay, passes);
   // Nothing in a 2D frame is resident. A shot with a mesh is refused by the mesh's name.
-  auto store = std::make_shared<source::test::FixedStore>(device);
+  auto store = std::make_shared<source::PreloadedStore>(device);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   loop::EngineOptions options;
@@ -267,7 +233,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
   const loop::EngineJob base = prepare(device, format, build, overlay, false);
-  auto store = std::make_shared<source::test::FixedStore>(device);
+  auto store = std::make_shared<source::PreloadedStore>(device);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   rate::Encoded clock;
@@ -435,7 +401,6 @@ int main(int argc, char** argv) try {
   const std::string_view how = argc >= 14 ? argv[13] : "";
   const bool encoding = mode == "encode" || mode == "encode-verify", validated = mode == "verify" || mode == "encode-verify";
   require((executor == "hardware" || executor == "cpu") &&
-              (overlay == overlay2d::kGroup || overlay == coverage2d::kGroup || overlay == coverage2d::kFront || overlay == coverage2d::kRecords) &&
               (how == "frames" || how == "runs" || (encoding && (how == "cold" || how == "two" || how == "cold-two"))) &&
               (argc == 14 || (argc == 15 && mode == "verify")) &&
               (encoding || mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes"),

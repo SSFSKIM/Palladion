@@ -21,15 +21,20 @@ else:
 require = evidence.require
 
 
-def match_source(source, video):
+def match_source(source, video, delivered):
+    """`delivered`: the video's own list. Its render keys and the replay's are made two ways, so they are held to
+    agree on which frames are the same picture."""
     frames = source["frames"]
+    keys = [f["render_key"] for f in delivered["frames"]]
+    pairs = set(zip(keys, (f["render_key"] for f in frames)))
     require(source["format"] == "palladion.encode/0" and source["sink"] == "nv12"
             and [source["width"], source["height"]] == video["extent"]
             and Fraction(source["rate"]) == Fraction(*video["rate"])
             and all(source[k] == video[k] for k in ("preset_key", "render_epoch"))
             and len(frames) == video["committed"]
             and all(f["frame"] == i and f["source"] in ("rendered", "reused") for i, f in enumerate(frames))
-            and evidence.digest([f["render_key"] for f in frames]) == video["keys_sha256"],
+            and evidence.digest(keys) == video["keys_sha256"]
+            and len(pairs) == len({a for a, _ in pairs}) == len({b for _, b in pairs}),
             "NV12 replay does not match the delivered timeline")
     return [i for i, f in enumerate(frames) if f["source"] == "reused"]
 
@@ -187,7 +192,8 @@ def capture(folder, rows, out):
             identity = delivery.device(log)
             require(all(v == row[k] for k, v in identity.items()), "different replay device or validation")
             executor.marker(row["host"])
-            reused = match_source(json.loads((root/"source.nv12.json").read_text()), video)
+            reused = match_source(json.loads((root/"source.nv12.json").read_text()), video,
+                                  json.loads((src/"scene.mp4.json").read_text()))
             pts = decode(src/"scene.mp4", video, decoded)
             measurements = compare(raw, decoded, video["extent"], video["rate"], pts, reused, out/phase)
             result[phase] = dict(clip=video, **measurements)

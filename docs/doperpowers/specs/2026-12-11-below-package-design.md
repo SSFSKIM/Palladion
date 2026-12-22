@@ -7,7 +7,7 @@
 
 **The question it answers (the owner's, 2026-12-10).** The present GPU interface was shaped like WebGPU and then extended, where the aim had been the highest native ceiling. This design starts from Metal 4 and Vulkan as they are. Its scope is everything below the closed `ScenePackage`. How much existing work is reopened is no reason to hold back, and engineering capacity is assumed unlimited.
 
-**Evidence.** Five maps of the code as it was, with `path:line` citations, are in `docs/doperpowers/ledgers/2026-12-10-archrev-ground/` and are cited below as `g1`–`g5`: the per-frame CPU path, Tier 0, the frame pipeline and jobs, every measured figure, and the limits `C1` recorded. The spikes' code and raw rows stay on local `spike/*` branches, so a path under `spikes/` in their reports names a file there.
+**Evidence.** Five maps of the code as it was, with `path:line` citations, are in `docs/doperpowers/ledgers/2026-12-10-archrev-ground/` and are cited below as `g1`–`g5`: the per-frame CPU path, Tier 0, the frame pipeline and jobs, every measured figure, and the limits `C1` recorded. The spikes' code and raw rows stay on local `spike/*` branches, so a path under `spikes/` in their reports names a file there. The performance and quality team's later studies, most of them never pushed, are listed by question and outcome in [their index](../ledgers/2026-12-22-c12-advisor-research-index/README.md); look there before trying an idea in section 4.
 
 **How to read it.** Section 13 says what binds. Everything in section 4 is advisory unless section 13 lists it or the text marks it binding. Section 14 has the children, with what each still has to do; section 20 says where each stands.
 
@@ -739,7 +739,7 @@ Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks; all a
   - a cold contact sheet is slower than production's on 18 of 24 packages: a finding, no row yet;
   - the empty-stroke drop of 4.4, after `C3`'s half;
   - the redraw carry above, waiting for an emitter;
-  - *deferred:* **the tagged ranged geometry of 4.4** (its plan's `D11`; source `C3`'s #337, on `main`), a third kind of geometry reference, equal byte for byte, after expansion, to what `C3`'s narrowing gives. On the videos we have it would save under 5% of `N1`'s time and at most 0.03 ms of `N5`'s a frame, and tile reuse needs no help from it: a tile's key is made from the segments in it. It is built when the first scene calls `plot.trail` or an exported `TracedPath`, or if `N5` comes to keep binned geometry between frames.
+  - *deferred:* **the tagged ranged geometry of 4.4** (its plan's `D11`; source `C3`'s #337, on `main`), a third kind of geometry reference, equal byte for byte, after expansion, to what `C3`'s narrowing gives. It is built when the first scene calls `plot.trail` or an exported `TracedPath`, and not before: on the videos we have it would save under 5% of `N1`'s time, and with tiles and per-draw geometry kept between frames all strokes that grow or are trimmed cost `N5`'s CPU executor about 0.02 ms a frame.
 
 #### N2: The GPU Layer — Both Backends and Its Battery — `plan`
 
