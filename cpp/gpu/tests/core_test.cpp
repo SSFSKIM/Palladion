@@ -11987,6 +11987,59 @@ TEST(FramePool, AnIdleChunkIsFreedOnlyAtAnIdlePointDownToTheFloor) {
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
 }
 
+namespace {
+// One job of nine units, all out at once, each with a scratch slot and a texture of its own extent. Every unit asks for
+// a little more texture memory than the one before and all round to one chunk size, so any unit's chunk serves any
+// other's request, and only its own holds its image. Returns whether every unit was admitted and recorded.
+bool nineUnitJob(Fixture& f) {
+    std::vector<std::shared_ptr<Frame>> frames;
+    for (uint32_t i = 0; i < 9; ++i) {
+        Builder b;
+        const uint32_t s = b.scratch(4 * MiB);
+        const uint32_t t = b.texture(kTexStorage | kTexSampled, Format::RGBA8Unorm, 1024, 513 + 4 * i);
+        b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+        const PassGraph g = b.build();
+        Admission a = f.d().admit(f.d().frameBudget(), f.d().need(g));
+        EXPECT_TRUE(a.frame) << "unit " << i << ": " << a.what;
+        if (!a.frame) return false;
+        auto r = f.record(a.frame, g);
+        EXPECT_EQ(r->state(), RecordingState::Recording) << "unit " << i << ": " << r->refusal();
+        if (r->state() != RecordingState::Recording) return false;
+        EXPECT_NE(f.submitAll(r), 0u);
+        frames.push_back(a.frame);
+    }
+    f.t->completeAll();
+    for (auto& fr : frames) fr->release();
+    return true;
+}
+}  // namespace
+
+// A warm daemon between two edits: a job, a pause with nothing in flight, the same job again. The pause gives back
+// nothing, so the second job asks the device for no memory and places no texture: each unit is given the chunk its own
+// request last held, with its image in it.
+TEST(FramePool, TheSameJobAfterAnIdlePauseMakesNoMemoryAndPlacesNoTexture) {
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        SCOPED_TRACE(className(c));
+        DeviceOptions o;
+        o.budgets.frame = 256 * MiB;
+        Fixture f(c, o, /*reclaimThread=*/true);  // the options a daemon opens with
+        ASSERT_TRUE(nineUnitJob(f));
+        const auto warm = f.t->framePool();
+        ASSERT_EQ(warm.idleBytes, warm.bytes);
+        ASSERT_EQ(f.t->textures().made, 9u);
+        for (int again = 0; again < 2; ++again) {
+            detail::resetInstruments();
+            std::this_thread::sleep_for(std::chrono::milliseconds(600));  // past the 250 ms the pool once waited
+            EXPECT_EQ(backendFrees(), 0u) << "the pause gave memory back";
+            EXPECT_EQ(f.t->framePool().idleBytes, warm.idleBytes);
+            ASSERT_TRUE(nineUnitJob(f));
+            EXPECT_EQ(backendAllocs(), 0u) << "the repeated job made memory";
+            EXPECT_EQ(backendFrees(), 0u) << "the repeated job freed memory";
+            EXPECT_EQ(f.t->textures().made, 9u) << "the repeated job placed textures its chunks already held";
+        }
+    }
+}
+
 // The same trim, unasked, by the device's own thread once the idle time has passed: the pools and the kept ranges to
 // their floors, and not before. Not set, the time is the device class's.
 TEST(FramePool, TheReclaimThreadTrimsAfterTheIdleTimeAndNotBefore) {

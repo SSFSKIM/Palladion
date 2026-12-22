@@ -747,21 +747,38 @@ struct SegRef {
 // more than the root's limit: a frame's chunks are never more than its reservation, which the budget charged, and idle
 // chunks are freed before a new chunk would pass the limit.
 struct FramePool {
+    // What an admission asked for, by kind, before any rounding: requests of one size class differ here, and a unit
+    // that comes back asks the same again.
+    using Asked = std::array<uint64_t, 4>;
     struct Chunk {
         Allocation alloc;
         bool fresh = false;  // made for a call's retry (makeChunk), which takes it: no reuse
+        Asked asked{};       // the request of the frame that last held it, whose images it keeps (keptImages_)
         uint64_t age = 0;    // when it went idle (the pool's count): the reclaim step keeps the most recent
     };
-    // The idle chunks, by kind and size, each shape's oldest first: an admission's lookup is a search of the shapes,
-    // never a walk of every idle chunk (a burst's chunks stay idle until the reclaim step frees them).
+    // The idle chunks, by kind and size, each shape's oldest first: an admission's lookup is a search of the shapes and
+    // of a shape's few most recent, never a walk of every idle chunk (a burst's stay idle until the reclaim step).
     class Idle {
     public:
-        void push(const Allocation& a, bool fresh) {
-            shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, ++age_});
+        void push(const Allocation& a, bool fresh, const Asked& asked) {
+            shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, asked, ++age_});
             ++count_, bytes_ += a.bytes;
         }
-        // The most recent idle chunk of exactly this kind and size.
-        bool takeExact(MemKind kind, uint64_t size, Chunk& out) { return take(shapes_.find({int(kind), size}), out); }
+        // An idle chunk of exactly this kind and size: one the same request last held, whose kept images the frame
+        // binds again, if one of the shape's kAskedLook most recent is; else the most recent.
+        static constexpr size_t kAskedLook = 64;  // past any loop's units, short of a walk of a burst's chunks
+        bool takeExact(MemKind kind, uint64_t size, const Asked& asked, Chunk& out) {
+            auto it = shapes_.find({int(kind), size});
+            if (it != shapes_.end()) {
+                auto& v = it->second;
+                const size_t looked = std::min(v.size(), kAskedLook);
+                for (size_t i = 1; i <= looked; ++i) {
+                    inst.walkVisits.fetch_add(1, std::memory_order_relaxed);
+                    if (v[v.size() - i].asked == asked) return takeId(kind, size, v[v.size() - i].alloc.id, out);
+                }
+            }
+            return take(it, out);
+        }
         // The most recent of the smallest idle size of this kind that holds `size`.
         bool takeAtLeast(MemKind kind, uint64_t size, Chunk& out) {
             auto it = shapes_.lower_bound({int(kind), size});
@@ -1294,6 +1311,7 @@ public:
     // Admitted without loans (Reservation::noLoan): for its whole life no chunk is lent to it, at its admission or
     // for a placement's chunk (DeviceImpl::takeChunk), so it holds no loan and never meets LoansEnd.
     bool noLoan_ = false;
+    FramePool::Asked asked_{};  // its admission's request, by kind: what its chunks are looked up and given back under
     std::vector<Arena> arenas;
     std::vector<std::unique_ptr<Block>> blocks;
     std::unordered_map<uint32_t, Block*> streams;  // the current region per key
@@ -2323,7 +2341,7 @@ public:
     // pushes do not allocate: takeChunk reserved room for them before the reservation the make was for.
     bool claim(BudgetImpl* root, const Allocation& a) {
         if (!tlClaims || !a.id) return false;
-        root->pool.claimed.push_back({a, true, 0});
+        root->pool.claimed.push_back({a, true});
         tlClaims->push_back({root, a.id});
         return true;
     }
@@ -2418,7 +2436,7 @@ public:
                     p.claimed.erase(p.claimed.begin() + std::ptrdiff_t(j));
                     if (published) {
                         a.speculative = false;
-                        giveChunk(cl.root, a, true);
+                        giveChunk(cl.root, a, FramePool::Asked{}, true);
                     } else {
                         a.speculative = true;
                         retirePoolChunk(cl.root, a, false);
@@ -2637,7 +2655,7 @@ public:
     }
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                           const GraphLabels&, Growth* need);
-    void giveChunk(BudgetImpl* root, const Allocation& a, bool fresh = false);
+    void giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh = false);
     // The reclaim step: what is retired freed (a batch's chunks among it); under the device's pressure every pool's
     // idle chunks, the idle staging and the kept ranges freed (counted); once the device has been idle for its time,
     // those trimmed to their floors. The one judgement of when to trim, whoever calls. Called without the lock. What it
@@ -3509,7 +3527,7 @@ FrameImpl::OwnLoan FrameImpl::ownLoan(F&& without) {
         uint64_t freeBytes = 0;
         for (const auto& [offset, len] : a.free) freeBytes += len;
         if (a.held() || freeBytes != a.alloc.bytes) return OwnLoan::LoansEnd;
-        dev_->giveChunk(budget_->root(), a.alloc);
+        dev_->giveChunk(budget_->root(), a.alloc, asked_);
         physical_ -= a.charge;
         a = Arena{};  // its index stays (blocks name arenas by index); nothing is placed in it again
         return OwnLoan::GaveBack;
@@ -3738,7 +3756,7 @@ void FrameImpl::maybeFinish(Deferred& d) {
             continue;
         }
         if (a.hold) a.hold->frame = nullptr;  // dropped already: nothing holds it
-        dev_->giveChunk(budget_->root(), a.alloc);
+        dev_->giveChunk(budget_->root(), a.alloc, asked_);
     }
     arenas.clear();
     physical_ = 0;
@@ -4734,7 +4752,7 @@ ReadbackHoldImpl::~ReadbackHoldImpl() {
         // chunk is the frame's again.
         if (--hold_->holds == 0 && !hold_->frame && hold_->budget) {
             BudgetImpl* b = hold_->budget;
-            dev_->giveChunk(b->root(), hold_->alloc);
+            dev_->giveChunk(b->root(), hold_->alloc, FramePool::Asked{});
             b->holdingChanged(-1);
             b->credit(hold_->charged);
             hold_->budget = nullptr, hold_->charged = 0;
@@ -5564,7 +5582,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     };
     switch (step) {
         case needplan::Step::Exact:
-            if (p.idle.takeExact(kind, size, c)) return take();
+            if (p.idle.takeExact(kind, size, took.frame ? took.frame->asked_ : FramePool::Asked{}, c)) return take();
             break;
         case needplan::Step::Loan:  // at the bound: the smallest of its kind that holds it
             if (p.idle.takeAtLeast(kind, size, c)) return take();
@@ -5686,16 +5704,16 @@ bool DeviceImpl::makeChunk(Growth& g) {
         a.kind = g.kind;
         ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
         // The retry's, outside the idle set: no other call takes it and no reclaim step frees it (ClaimScope).
-        if (!claim(g.root, a)) giveChunk(g.root, a, true);
+        if (!claim(g.root, a)) giveChunk(g.root, a, FramePool::Asked{}, true);
     }
     parkAt(ParkPoint::Claimed);  // testing: published, its retry not yet begun
     return true;
 }
 
-void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh) {
+void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh) {
     if (!a.id) return;
     root->marked();  // a chunk lent or claimed goes idle: room a waiter's decision may take or retire
-    root->pool.idle.push(a, fresh);
+    root->pool.idle.push(a, fresh, asked);
     if (idleLocked()) reclaimCv_.notify_all();
 }
 
@@ -6268,7 +6286,7 @@ void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t
             retirePoolChunk(root, a, false);
             spec += a.bytes, ++entries;
         } else {
-            giveChunk(root, a, false);  // taken at the commit: idle again
+            giveChunk(root, a, f.asked_);  // taken at the commit: idle again
         }
     }
     p.held -= c.unmade, p.growing -= c.growing;
@@ -6358,6 +6376,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
     f->surfaces.reserve(r.surfaces.size());
     f->arenas.reserve(4);
+    f->asked_ = {r.scratch, r.stream, r.readback, r.textures};
     noteAnswer(root, false);
     FramePool& p = root->pool;
     for (int k = 0; k < 4; ++k) {
@@ -6367,7 +6386,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         FramePool::Chunk ch;
         bool took = true;
         switch (pl.step[k]) {
-            case needplan::Step::Exact: took = p.idle.takeExact(kind, c.parts[k], ch); break;
+            case needplan::Step::Exact: took = p.idle.takeExact(kind, c.parts[k], f->asked_, ch); break;
             case needplan::Step::Loan: took = p.idle.takeAtLeast(kind, c.parts[k], ch); break;
             case needplan::Step::Fresh:
                 c.unmade += c.parts[k], ++c.growing;
