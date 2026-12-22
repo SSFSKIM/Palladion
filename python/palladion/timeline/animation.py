@@ -243,6 +243,11 @@ class Item:
     place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
     its construction ends, so an edit its own constructor makes is before it."""
 
+    # What few items have, asked of every one: answered here, not by an exception (`Mobject._equation`).
+    _native_beat = False
+    _result_source = None
+    _layout_calls = None
+
     def _guard_recording(self, name: str) -> None:
         _guard_score(f"{type(self).__name__}.{name}")
         if "_play_site" in self.__dict__:
@@ -915,13 +920,28 @@ def _refuse_group_arguments(name: str, kwargs: dict) -> None:
         f"{plays} and scales their timings to its run time, or give each animation its own: {own}", file, line)
 
 
+@functools.cache
+def _states(cls: type, name: str) -> bool:
+    """Whether a class of `cls`'s says what `name` is (`ChangeSpeed.animations`)."""
+    return any(name in k.__dict__ for k in cls.__mro__)
+
+
+def held(item) -> list:
+    """What `item` holds, its `items` and then its `animations`. Most items hold neither, and asking them
+    by `getattr` costs an exception each (`compat.idioms`)."""
+    d, cls = getattr(item, "__dict__", {}), type(item)
+    out = [*item.items] if "items" in d or _states(cls, "items") else []
+    if "animations" in d or _states(cls, "animations"):
+        out += item.animations
+    return out
+
+
 def _take_tree(item: Item) -> None:
     stack = [item]
     while stack:
         it = stack.pop()
         it._taken()
-        stack.extend(getattr(it, "items", ()))
-        stack.extend(getattr(it, "animations", ()))
+        stack.extend(held(it))
 
 
 class Sequential(_Group):

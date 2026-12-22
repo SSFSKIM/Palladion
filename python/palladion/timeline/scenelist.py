@@ -2670,7 +2670,7 @@ def _allowed(item) -> bool:
 
 def _anchor_targets(root) -> set:
     """The ids of the items any anchor in the tree under `root` points at."""
-    from palladion.timeline.animation import TimePoint, played
+    from palladion.timeline.animation import TimePoint, held, played
 
     out, stack = set(), [root]
     while stack:
@@ -2680,8 +2680,7 @@ def _anchor_targets(root) -> set:
             if isinstance(p, TimePoint):
                 out.add(id(played(p.item)))
                 out.add(id(p.item))
-        stack.extend(getattr(it, "items", ()))
-        stack.extend(getattr(it, "animations", ()))
+        stack.extend(held(it))
     return out
 
 
@@ -2707,14 +2706,14 @@ def _pinned(item) -> bool:
 
 
 def _subtree(item) -> list:
-    from .animation import played
+    from .animation import held, played
 
     out, stack = [], [item]
     while stack:
         it = stack.pop()
-        out += [it, played(it)]
-        stack.extend(getattr(played(it), "items", ()))
-        stack.extend(getattr(played(it), "animations", ()))
+        own = played(it)
+        out += [it, own]
+        stack.extend(held(own))
     return out
 
 

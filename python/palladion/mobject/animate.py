@@ -46,9 +46,10 @@ edits refused) and `a.always.next_to(b, UP)`, which is `a.next_to(b.live, UP)`.
 from __future__ import annotations
 
 import copy
+import functools
 import itertools
 import numbers
-from collections.abc import Sequence
+from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
 from dataclasses import dataclass
 
 import numpy as np
@@ -95,6 +96,8 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint"))
+# The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
+_HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -869,7 +872,7 @@ class _Views:
         family = _family_ids(real)
         for k, val in d.items():
             if k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
-                v.__dict__[k] = self._rebound(val, None if not k.startswith("_") else family)
+                v.__dict__[k] = val if type(val) in _HOLDS_NOTHING else self._rebound(val, None if not k.startswith("_") else family)
         v.__dict__["_made_from"] = dict(real.__dict__)
 
     def _catch_up(self, v) -> None:
@@ -905,10 +908,9 @@ class _Views:
         of the view never reaches a real member: every handle in a public attribute, a
         family member's (`only`, ids) in a private one. A container that holds such a
         handle and cannot be rebuilt is refused before the method runs."""
-        from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
-
-        from .handle import Mobject
-
+        if type(val) in _HOLDS_NOTHING:
+            return val
+        Mobject = _mobject()
         if isinstance(val, Mobject):
             return val if isinstance(val, _View) or (only is not None and id(val) not in only) else self.view(val)
         if isinstance(val, (str, bytes, bytearray)) or not isinstance(val, (Mapping, Sequence, Set)):
@@ -946,6 +948,13 @@ class _Views:
                                       f"{type(val).__name__}, which the chain cannot rebuild with its views ({e}): "
                                       "keep the members in a list, tuple or dict (or a subclass the chain can "
                                       "copy)") from e
+
+@functools.cache
+def _mobject() -> type:
+    from .handle import Mobject  # which imports this module
+
+    return Mobject
+
 
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""

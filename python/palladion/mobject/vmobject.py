@@ -1049,6 +1049,9 @@ class VMobject(VectorFamily, Mobject):
                    np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
 
     def _curve_lengths(self, a: np.ndarray, sample_points: int | None = None) -> list:
+        if type(self)._length_pieces is VMobject._length_pieces and a.dtype == np.float64:
+            pieces = mm.length_pieces(a[:len(a) // 4 * 4].reshape(-1, 4, 3), 10 if sample_points is None else sample_points)
+            return [np.sum(p) for p in pieces]
         return [np.sum(self._length_pieces(a[4 * n:4 * (n + 1)], sample_points)) for n in range(len(a) // 4)]
 
     def point_from_proportion(self, alpha: float):
