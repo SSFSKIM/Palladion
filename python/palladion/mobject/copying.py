@@ -159,9 +159,10 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     copied leaves that owner, so the owners' mapping above it is baked into its own
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
-    from .frame import add, affine_vector
+    from .frame import affine_vector
     from .membership import held, owner_of, scene_affine
-    from .owner import LayoutOwner, note_place
+    from .owner import LayoutOwner
+    from .slots import copy_slot, shifted
     from .typeset import Typeset
     from .values import point
 
@@ -187,12 +188,12 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
             if baked is not None:
                 A, b = baked
                 Ai = np.linalg.inv(A)
-                if isinstance(o, LayoutOwner):  # an item again, in the copy of its container
-                    back = memo[id(orig)].__dict__
-                    back.pop("_place_given", None)
-                    if isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
-                        back.pop("_correction", None)
+                item, back = isinstance(o, LayoutOwner), memo[id(orig)]
+                if item and isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
+                    back.__dict__.pop("_correction", None)
                 _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
+                if item:  # an item again, in the copy of its container
+                    copy_slot(back, orig, shifted(orig))
             continue
         if o is None or id(o) in memo:
             continue
@@ -202,8 +203,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
             new_item._leave_container(orig)
         _bake(orig, memo, A, point(b), held)
         if item:  # a container the copy joins places it anew
-            centring = new_item._correction_now() if isinstance(orig, Typeset) else None
-            note_place(new_item, b if centring is None else [add(b[i], -centring[i]) for i in range(3)])
+            copy_slot(new_item, None, affine_vector(A, shifted(orig), np.zeros(3)))
         memo[("placed", id(orig))] = (A, b)
     return new
 
@@ -239,6 +239,7 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
     Both names of a placed object (the authored handle and its shadow) designate
     one copy, including its node. No copy ever imports the shadow itself."""
     from .animate import fills_now
+    from .slots import copied_at_pose
 
     for real in family:
         shadow = poses.get(id(real))
@@ -246,6 +247,7 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
             continue
         if id(shadow) not in memo:
             copy_placed(shadow, memo)
+            copied_at_pose(memo[id(shadow)], real, shadow)
         new = memo[id(shadow)]
         # A member played via a collection may already be in scene coordinates
         # in the shadow graph. Rejoining its real owner must undo that bake too.
@@ -356,6 +358,8 @@ def _handles(handle) -> list:
 
 
 def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
+    from .slots import note_shift
+
     new = memo[id(orig)]
     if new._carries():
         try:
@@ -367,6 +371,7 @@ def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
                             "own node has a shear, which a node's transform cannot hold: copy the outer owner "
                             "instead") from e
         new._shift_own(b)
+        note_shift(new)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):
             _bake(h, memo, A, b, held)

@@ -566,9 +566,15 @@ class VMobject(VectorFamily, Mobject):
         self._points = new
 
     def _lower(self) -> tuple[np.ndarray, np.ndarray]:
+        """The path's verbs and points for its node. A path of one point (a `VectorizedPoint`, a path
+        just started) is one null curve there, as Manim's `align_points` makes it: it draws nothing,
+        a morph grows from it or shrinks to it, and the engine's box of what holds it takes it in,
+        as a read in Python does."""
         P = self._pts
         if len(P) == 0:
             return np.zeros(0, dtype=np.uint8), np.zeros(0, dtype=P.dtype)
+        if len(P) == 1:
+            return np.array([V.MoveTo, V.CubicTo], dtype=np.uint8), P[[0] * 4, :2].reshape(-1)
         spans = np.array(self._structure(P), dtype=int).reshape(-1, 2)
         curves = (spans[:, 1] - spans[:, 0]) // 4
         moves = np.cumsum(curves + 1) - curves - 1  # the place of each subpath's MoveTo among the verbs
@@ -727,7 +733,7 @@ class VMobject(VectorFamily, Mobject):
     def _anchor_array(self) -> np.ndarray:
         if self._points.shape[0] == 1:
             return self._points
-        s, e = self._points[::4], self._points[3::4]
+        s, e = self._points[:len(self._points) // 4 * 4:4], self._points[3::4]  # not a path just started after them
         return np.stack([s, e], axis=1).reshape(-1, 3)
 
     # -- building points (Manim's names) ------------------------------------------------

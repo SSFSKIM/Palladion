@@ -26,15 +26,16 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion.expr import call_site
+from palladion.mobject.collection import Group
 from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import members_now, owner_of, reachable, scene_linear, to_scene
-from palladion.mobject.owner import note_place
+from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
+from palladion.mobject.placement import put
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 from palladion.theme.constants import DL, UR
 
-from . import breaking, measure
+from . import breaking, measure, members
 
 SMALLEST = 0.85  # type is set no smaller than this, of the size its author gave it
 _SLACK = 1e-4  # units: the measurements' own roundoff
@@ -94,6 +95,8 @@ def label(mob) -> str:
     source = (getattr(mob, "text", None) or getattr(mob, "tex_string", None)) if isinstance(mob, Typeset) else None
     if source is None:
         key = getattr(mob, "key", None)
+        if key is None and is_group(mob):
+            return members.collection(mob)
         return type(mob).__name__ + (f" {key!r}" if key is not None else "")
     source = " ".join(source.split())
     return f"{type(mob).__name__} '{source if len(source) <= 60 else source[:57] + '...'}'"  # TeX as its author wrote it
@@ -333,12 +336,13 @@ def _moved(glyph) -> bool:
 
 # -- what is fitted ------------------------------------------------------------------------
 # Each has `lacks(scale)`, what is too large with its type at that scale (None where it fits),
-# `set(scale)`, for a scale asked about before, `typed`, whether it holds type, and `nudge`,
-# how far it is moved in from where its extent puts it.
+# `set(scale)`, for a scale asked about before, `typed`, whether it holds type, `nudge`,
+# how far it is moved in from where its extent puts it, and `advice`, what to write in place of
+# what `lacks` last named.
 class _One:
     """A text or an equation on its own."""
 
-    typed, nudge = True, 0.0
+    typed, nudge, advice = True, 0.0, ""
 
     def __init__(self, mob, area, undo, breaks):
         self.type, self.area, self.name = _Type(mob, undo, breaks), area, label(mob) + _at_widest(mob)
@@ -357,7 +361,7 @@ class _One:
 class _Drawing:
     """Anything else that holds type: it is scaled whole, as its type is."""
 
-    typed, nudge = True, 0.0
+    typed, nudge, advice = True, 0.0, ""
 
     def __init__(self, mob, area, undo):
         self.mob, self.area, self.name = mob, area, label(mob) + _at_widest(mob)
@@ -365,6 +369,8 @@ class _Drawing:
         _scale_to(mob, 1.0)
         x0, y0, x1, y1 = _kept_room(mob)
         self.size = x1 - x0, y1 - y0
+        if self.size[0] > area.width + _SLACK:
+            self.advice = keeps_its_lines(mob, area.width)
 
     def lacks(self, scale: float) -> str | None:
         return _over(self.size[0] * scale, self.size[1] * scale, self.area.width, self.area.height)
@@ -479,6 +485,7 @@ class _Stack:
     def _misses(self) -> tuple[str | None, np.ndarray, float]:
         """What does not fit, by name; the move that brings the ink inside, where one can; and
         how much too high the whole is."""
+        self.advice = ""
         boxes = measure.solve(self.mob, self.subject)
         x0, y0, x1, y1 = (v * _scene_scale(self.mob) for v in boxes[id(self.mob.node)][:4])
         drawn: list = []  # (item, lower left, upper right)
@@ -504,6 +511,7 @@ class _Stack:
         if said is None and past:
             over, item, side, size, room, what = max(past, key=lambda p: p[0])
             whole = float((top - low)[int(what == "high")])
+            self.advice = keeps_its_lines(item, room) if what == "wide" else ""
             said = _small(item, size, room, what) or (
                 f"too small for {label(item)} in it, which ends {over:.2f} past the area's {side}"
                 + (f": what it draws is {whole:.2f} {what} where there is {room:.2f}" if whole > room + _SLACK else ""))
@@ -537,6 +545,7 @@ class _Stack:
                     free = 0.0 if not _has_type(item) else breaking.TOUCH * _em(item) if axis == 0 else float("inf")
                     over = size - room - free
                 if over > _SLACK and said is None:
+                    self.advice = keeps_its_lines(item, room) if what == "wide" else ""
                     said = _small(item, size, room, what) or \
                         f"too small for {label(item)} in it, which sticks out of its {type(box).__name__} by {over:.2f}"
                     high = over if axis else 0.0
@@ -569,6 +578,30 @@ def _em(item) -> float:
 def _small(item, size: float, room: float, what: str) -> str | None:
     said = f"too small for {label(item)} in it, {size:.2f} {what} where there is {room:.2f}"
     return said if size > room + _SLACK else None
+
+
+def is_group(mob) -> bool:
+    """Whether `mob` is a group its author made (`VGroup`, `Group`), no object of a class of its own."""
+    return isinstance(mob, Group) and not getattr(type(mob), "ONE_OBJECT", False)
+
+
+def keeps_its_lines(mob, room: float) -> str:
+    """What to write in place of `mob`, a group wider than `room`, where a text in it that is wider
+    could have broken; "" for anything else."""
+    from palladion.tex.numbers import DecimalNumber
+
+    if not is_group(mob):
+        return ""
+    stack = members_now(mob)
+    while stack:
+        h = stack.pop()
+        if isinstance(h, Typeset):
+            if not isinstance(h, DecimalNumber) and float(h.width) > room + _SLACK:
+                return ('. In a group a text keeps its lines: `P.Flex(*group, direction="column")` in its place breaks '
+                        "each in the room there is")
+        elif is_group(h):
+            stack += members_now(h)
+    return ""
 
 
 def _over(w: float, h: float, width: float, height: float) -> str | None:
@@ -738,7 +771,7 @@ def place(area, mob, align, breaks):
     if not isinstance(mob, Mobject) or is_view(mob):
         raise TypeError(f"place takes one object, not {mob!r}: a stack the area sets out is "
                         "`P.Flex(..., direction=\"column\")`, a group kept as it stands `P.VGroup(...)`")
-    owner = owner_of(mob)
+    owner = owner_of(mob) or item_group(mob)
     if isinstance(owner, (_Container, _ItemGroup)):
         raise ValueError(f"place({label(mob)}): it is an item of a container, which places it: place the container "
                          "in the area")
@@ -783,20 +816,14 @@ def place(area, mob, align, breaks):
             h = stack.pop()
             h._area_whole = whole
             stack += members_now(h)
-    move = _against(area, side, mob) + nudge
-    mob.shift(move)
+    mob.shift(_against(area, side, mob) + nudge)
     if _live_numbers(mob):  # in from the edge its widest value would pass
         box = _kept_room(mob)
         edges = np.array([area.x0, area.y0, area.x1, area.y1])
         room = edges[2:] - edges[:2] - (box[2:] - box[:2])
         inside = np.where(box[:2] < edges[:2], edges[:2] - box[:2], np.minimum(edges[2:] - box[2:], 0.0))
-        inward = np.array([*np.where(room >= -_SLACK, inside, 0.0), 0.0])
-        mob.shift(inward)
-        move = move + inward
-    if owner is None:
-        for h in reachable([mob]):
-            if h.node is not None and owner_of(h) is None:
-                note_place(h, move)
+        mob.shift(np.array([*np.where(room >= -_SLACK, inside, 0.0), 0.0]))
+    put(mob)
     return mob
 
 
@@ -819,6 +846,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
     fixed = area.type_scale if job.typed else 1.0
     scale = 1.0 if fixed is None else fixed
     lacks = smallest = job.lacks(scale)
+    advice = job.advice
     needs = scale if lacks is None else None
     if needs is None and job.typed:
         for percent in range(math.ceil(round(scale * 100, 6)) - 1, round(SMALLEST * 100) - 1, -1):
@@ -830,7 +858,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
         if fixed is None:
             if lacks is not None:
                 _warn(site, f"{job.name} is {lacks}, so type in {area._label()} is set at {needs:g} of its size, this "
-                            "object's and every later one's")
+                            f"object's and every later one's{advice}")
             area.type_scale = needs
             area._settled_by = f"{job.name} at {_at(site)}"
         return None, job.nudge
@@ -842,7 +870,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
     elif job.typed:
         lacks += f" at type scale {scale:g}"
     job.set(scale)
-    return Misfit(next(_PLACED), id(area), area._call(), site, f"{job.name} in {area._label()} is {lacks}",
+    return Misfit(next(_PLACED), id(area), area._call(), site, f"{job.name} in {area._label()} is {lacks}{advice}",
                   needs), job.nudge
 
 

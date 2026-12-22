@@ -60,7 +60,7 @@ def test_a_static_read_of_a_tree_holding_a_following_number_is_refused(layouts) 
     with pytest.raises(NotImplementedError, match=r"Flex 'row'"):
         sq.get_x()
     col = Flex(VGroup(DecimalNumber(expr.time()), Square(side_length=.5)), direction="column", key="col")
-    with pytest.raises(NotImplementedError, match=REFUSED):  # a plain collection gives its members as items
+    with pytest.raises(NotImplementedError, match=REFUSED):  # a group is one item over the number
         col.height
     table = MobjectTable([[DecimalNumber(expr.time())]])
     beside = Flex(table, Square(side_length=1), key="beside")  # one object: one Group item over the number

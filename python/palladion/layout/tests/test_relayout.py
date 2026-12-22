@@ -16,7 +16,7 @@ from palladion import timeline as TL
 from palladion.ir import schema_fb as fb
 from palladion.layout import Flex, Grid
 from palladion.layout.measure import RecordedLayout, layout_request
-from palladion.mobject import using_measure_provider
+from palladion.mobject import VGroup, using_measure_provider
 from palladion.rate import ease_out_back, linear
 from palladion.timeline.tests.wiremodel import Model
 
@@ -692,38 +692,28 @@ def test_a_joining_call_with_no_items_assigns_nothing() -> None:
     assert p.flow("row", applied=[1, 0]) == ["b", "a"]  # by their ends: the add's pose leaves the order
 
 
-@pytest.mark.parametrize("edit", [
-    lambda row, d: row.insert(1, d), lambda row, d: row.reorder(*row.submobjects[::-1]),
-    lambda row, d: row.sort(submob_func=lambda m: 0), lambda row, d: row.invert(), lambda row, d: row.shuffle(),
-])
-def test_an_index_or_an_order_is_refused_while_a_member_has_no_node_of_its_own(edit) -> None:
-    from palladion.mobject import VGroup
-
+def test_an_index_and_an_order_count_a_group_once() -> None:
     a, b, c, d = keyed("a", "b", "c", "d")
     group = VGroup(a, b)
     row = Flex(group, c, key="row")
-    with pytest.raises(ValueError, match=r"VGroup.*no node of its own.*directly.*nested Flex or Grid"):
-        edit(row, d)
-    assert row.submobjects == [group, c]
-    row.add(d).add_to_back(d).remove(d)  # these take no index and restate no order
-    row.layout(c, grow=1)
+    row.insert(1, d)
+    assert row.submobjects == [group, d, c]
+    row.reorder(c, d, group)
+    row.invert()
+    assert row.submobjects == [group, d, c]
+    row.sort(submob_func=lambda m: [c, group, d].index(m))
+    assert row.submobjects == [c, group, d]
+    row.shuffle(seed=1)
+    assert sorted(map(id, row.submobjects)) == sorted(map(id, [c, group, d]))
 
 
-@pytest.mark.parametrize("make", [
-    lambda row, d: row.animate.insert(1, d), lambda row, d: row.animate.invert(),
-    lambda row, d: row.animate.add(d).shuffle(),
-])
-def test_a_posed_index_or_order_is_refused_while_a_member_has_no_node_of_its_own(make) -> None:
-    from palladion.mobject import VGroup
-
+def test_a_posed_index_and_order_count_a_group_once() -> None:
     a, b, c, d = keyed("a", "b", "c", "d")
     row = Flex(VGroup(a, b), c, key="row")
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Sequential(make(row, d))
-    with pytest.raises(ValueError, match="no node of its own"):
-        s.to_wire()
-    assert d.node.parent is None and d.node.layout_item is None
+    p, _, _ = wired(row, timeline=TL.Sequential(row.animate.insert(1, d), row.animate.invert()))
+    group = next(k for k in p.children("row") if k not in ("c", "d"))
+    ranks = [{k: v["order"] for k, v in pose.sets.items()} for pose in p.poses()]
+    assert ranks == [{group: 0, "d": 1, "c": 2}, {"c": 0, "d": 1, group: 2}]
 
 
 def test_a_chains_arguments_are_read_once_at_the_hand_over() -> None:
@@ -774,14 +764,11 @@ def test_an_animated_add_of_an_item_already_a_child_adopts_nothing(method) -> No
     lambda row, a: row.add(a), lambda row, a: row.add_to_back(a), lambda row, a: row.remove(a),
     lambda row, a: row.add(a).remove(a),
 ], ids=["add", "add_to_back", "remove", "add then remove"])
-def test_a_membership_call_naming_an_item_held_through_a_member_with_no_node_is_refused(chain) -> None:
-    """`Flex(VGroup(a, b), c)`: `a` is an item through the group, so naming it in a call
-    that adds or removes members is not one edit of the members (Manim's would add it a
-    second time, or remove nothing). Refused on the base and on `.animate` alike, naming
-    the forms that work; nothing changes."""
-    from palladion.mobject import VGroup
-
-    message = r"VMobject 'a' is an item of Flex 'row' through VGroup.*directly.*nested Flex or Grid"
+def test_a_membership_call_naming_a_piece_of_a_group_is_refused(chain) -> None:
+    """`Flex(VGroup(a, b), c)`: the group is the item, so naming `a` in a call that adds or
+    removes members is no edit of them (Manim's would add it a second time, or remove
+    nothing). Refused on the base and on `.animate` alike; nothing changes."""
+    message = r"VMobject 'a' is a piece of VGroup of 2 .*which Flex 'row' lays out as one item.*`\*group`"
     a, b, c = keyed("a", "b", "c")
     group = VGroup(a, b)
     row = Flex(group, c, key="row")
@@ -794,22 +781,16 @@ def test_a_membership_call_naming_an_item_held_through_a_member_with_no_node_is_
     with pytest.raises(ValueError, match=message):
         s.to_wire()
     assert row.submobjects == [group, c] and a.node.layout_item is None
-    s.timeline = TL.Sequential(row.animate.layout(a, grow=1.0))  # naming it as an item is one edit
-    assert Package(s.to_wire()).poses()[0].sets == {"a": {"grow": 1.0}}
 
 
-def test_an_item_of_a_container_nested_in_a_group_is_no_item_held_through_it() -> None:
-    """The refusal walks through collections with no node of their own only: in
-    `Flex(Group(Flex(x)))` the inner container owns `x`, so naming `x` on the outer one is
+def test_an_item_of_a_nested_container_is_no_item_of_the_outer_one() -> None:
+    """In `Flex(Flex(x))` the inner container owns `x`, so naming `x` on the outer one is
     naming a non-member (the kernel's base `remove` does nothing; a pose names no item)."""
-    from palladion.mobject import Group
-
     x = rect(key="x")
     inner = Flex(x, key="inner")
-    group = Group(inner)
-    outer = Flex(group, key="outer")
+    outer = Flex(inner, key="outer")
     outer.remove(x)
-    assert outer.submobjects == [group] and inner.submobjects == [x]
+    assert outer.submobjects == [inner] and inner.submobjects == [x]
     s = TL.Scene(fps=30)
     s.add(outer)
     s.timeline = TL.Sequential(outer.animate.remove(x))
@@ -862,24 +843,17 @@ def test_an_undone_adoption_restores_an_item_that_never_left_its_owner(monkeypat
 def _path_with_a_part():
     part = rect(key="c")
     path = rect(key="p")
-    path.add(part)  # a path does not own its members: both are items of a container
+    path.add(part)
     return path, part
 
 
-def _in_a_vgroup(path):
-    from palladion.mobject import VGroup
-
-    return VGroup(path)
-
-
 @pytest.mark.parametrize("chain", [lambda row, c: row.remove(c), lambda row, c: row.add(c)], ids=["remove", "add"])
-def test_a_part_of_a_member_that_does_not_own_its_members_is_named_as_one_held_through_it(chain) -> None:
-    """The walk is the membership's own (`family_nodes`): through a collection with no
-    node, and through a handle with a node that does not own its members."""
+@pytest.mark.parametrize("held", [lambda path: path, lambda path: VGroup(path)], ids=["path", "group"])
+def test_a_part_of_a_path_is_a_piece_of_the_item_that_holds_it(chain, held) -> None:
     path, part = _path_with_a_part()
-    member = _in_a_vgroup(path)
+    member = held(path)
     row = Flex(member, rect(key="q"), key="row")
-    message = r"VMobject 'c' is an item of Flex 'row' through .*one by one"
+    message = r"VMobject 'c' is a piece of .* which Flex 'row' lays out as one item"
     with pytest.raises(ValueError, match=message):
         chain(row, part)
     assert row.submobjects[0] is member and len(row.submobjects) == 2
@@ -891,11 +865,13 @@ def test_a_part_of_a_member_that_does_not_own_its_members_is_named_as_one_held_t
     assert part.node.layout_item is None
 
 
-def test_an_index_is_refused_while_a_member_does_not_own_its_members() -> None:
-    path, part = _path_with_a_part()
-    row = Flex(_in_a_vgroup(path), rect(key="q"), key="row")
-    with pytest.raises(ValueError, match=r"VGroup.*one by one|not one over the items"):
-        row.invert()
+def test_a_part_given_to_a_path_that_is_an_item_already_is_refused() -> None:
+    """Its slot is one path's: the part would be an item of its own, drawn beside it."""
+    item = rect(key="p")
+    row = Flex(item, rect(key="q"), key="row")
+    with pytest.raises(ValueError, match=r"VMobject 'p' got a part, .*before it goes into the layout.*`P.VGroup\(item, part\)`"):
+        item.add(rect())
+    assert item.submobjects == [] and [n.key for n in row.node.children] == ["p", "q"]
 
 
 def test_a_path_with_its_parts_is_one_item_an_index_counts_once() -> None:
