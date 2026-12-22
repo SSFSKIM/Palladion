@@ -1,16 +1,16 @@
-// A view that knows its motion (view3d/moving.h): each pixel's light, as the stored view has it, and beside it the
-// nearest sample's motion on the screen over the view's part of the shutter and its depth, which tells which of two
+// One view of engine.shutter (view3d/shutter.h) from its raster: each pixel's light, as the stored view has it, and beside
+// it the nearest sample's motion on the screen over the view's part of the shutter and its depth, which tells which of two
 // surfaces is nearer. Every triangle of a draw moves as the draw does, so a place's motion follows from its depth and its
 // draw, and the raster interpolates nothing for it.
 #include "half16.slang"
 #include "palladion/msaa.slang"
-#include "moving_draw.slang"
+#include "draw_code.slang"
 
 // Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
 // / (1 + dot(dw, p)) with dx, dy as x' - x: all zero for one that stands still.
 struct End { float4 dx, dy, dw; };
 struct DrawMotion { End from, to; };
-struct Moving {
+struct MotionPush {
     DrawMotion* draws;
     uint2 size;
     float scale;  // of the way between the two ends, where the later one is short of the interval's
@@ -22,7 +22,7 @@ struct Moving {
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<WTexture2D<float>> near;
 };
-[[vk::push_constant]] ConstantBuffer<Moving> g;
+[[vk::push_constant]] ConstantBuffer<MotionPush> g;
 
 float2 shift(End e, float4 p) {
     const float w = dot(e.dw, p);
@@ -31,7 +31,7 @@ float2 shift(End e, float4 p) {
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csMoving(uint3 id : SV_DispatchThreadID) {
+void csMotion(uint3 id : SV_DispatchThreadID) {
     const int2 xy = int2(id.xy) + int2(0, int(g.firstRow));
     if (any(uint2(xy) >= g.size)) return;
     float4 ow = float4(0);

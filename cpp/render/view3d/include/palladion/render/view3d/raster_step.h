@@ -28,7 +28,13 @@ std::vector<graph::Count> counts(const void* frame, std::uint32_t width, std::ui
 /// The bytes of the slots, or why this frame's view cannot be drawn. No counts.
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
-/// `keep_depth`: for a later pass to read.
-void record(graph::RecordContext&, gpu::Pipeline* pipeline, bool keep_depth = false);
+void record(graph::RecordContext&, gpu::Pipeline* pipeline);
+
+/// The same for a node that draws several views of a frame, each with slots like these, in passes whose first uses are
+/// pass()'s: the bytes of one view's two streams, and its drawing. `step` is the view's. `margin`: px that the view has on
+/// each side beyond the frame, whose place in it stays as it is. `keep_depth`: for a later pass to read.
+void upload(const void* frame, std::uint32_t step, std::uint32_t margin, std::span<std::byte> uniforms,
+            std::span<std::byte> records);
+void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, bool keep_depth);
 
 }  // namespace palladion::render::view3d::raster_step

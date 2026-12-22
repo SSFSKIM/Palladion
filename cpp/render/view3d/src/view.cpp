@@ -524,7 +524,7 @@ void count_draw(U vertices) {
 // The meshes and the surfaces of `draws`, the surfaces' products being the pass's uses from `first` on (use_surfaces).
 // False where a mesh cannot be pinned: the recording is refused and the pass is not ended.
 bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline, abi::Raster push, const FrameData& f,
-                 std::span<const U> draws, U first) {
+                 std::span<const U> draws, U first, U k) {
   const auto& v = f.view3d;
   const auto& list = c.nodes.front()->inputs.at(kSurfacePort);
   std::vector<U> use(list.size());
@@ -533,7 +533,6 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
     while (list[same].node != list[i].node) ++same;
     use[i] = same == i ? first++ : use[same];
   }
-  const U k = c.nodes.front()->params[2].u;
   for (U draw : draws) {
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
@@ -684,7 +683,7 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
     return;
   }
   if (!draw_meshes(c, *e, c.pipelines[build ? BuildMesh : OpaqueMesh], push, f, build ? v.translucent : v.opaque,
-                   build ? kBuildUses : kOpaqueUses)) return;
+                   build ? kBuildUses : kOpaqueUses, c.nodes.front()->params[2].u)) return;
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
     push.curves = addr(3);
@@ -765,25 +764,40 @@ Sizes sizes(const SizeContext& c) {
 }
 
 void upload(const CpuContext& c) {
-  const auto& v = frame(c.frame).view3d;
-  const U k = c.nodes.front()->params[2].u;
-  std::memcpy(c.stream[0].data(), &v.steps[k], sizeof(StepUniforms));
+  upload(c.frame, c.nodes.front()->params[2].u, 0, c.stream[0], c.stream[1]);
+}
+
+void upload(const void* context, U k, U margin, std::span<std::byte> uniforms, std::span<std::byte> to) {
+  const auto& f = frame(context);
+  const auto& v = f.view3d;
+  std::memcpy(uniforms.data(), &v.steps[k], sizeof(StepUniforms));
   const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  if (!records.empty()) std::memcpy(c.stream[1].data(), records.data(), records.size());
+  if (!records.empty()) std::memcpy(to.data(), records.data(), records.size());
+  if (margin) {
+    const float across = float(double(f.width) / (f.width + 2 * margin)), down = float(double(f.height) / (f.height + 2 * margin));
+    for (std::size_t i = 0; i < v.record_count; ++i) {
+      float mvp[16];
+      std::memcpy(mvp, &v.records[std::size_t(k) * v.record_count + i].mvp, sizeof mvp);
+      for (int c = 0; c < 4; ++c) mvp[c * 4] *= across, mvp[c * 4 + 1] *= down;
+      std::memcpy(to.data() + i * sizeof(DrawRecord) + offsetof(DrawRecord, mvp), mvp, sizeof mvp);
+    }
+  }
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof(StepUniforms) + records.size();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline, bool keep_depth) {
+void record(RecordContext& c, gpu::Pipeline* pipeline) { record(c, pipeline, c.nodes.front()->params[2].u, false); }
+
+void record(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
-  std::ranges::copy(std::span(f.view3d.steps[c.nodes.front()->params[2].u].background).first(3), targets[0].clear);
+  std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), targets[0].clear);
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
   if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses)) e->end();
+  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, k)) e->end();
 }
 
 }  // namespace raster_step

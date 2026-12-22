@@ -20,6 +20,8 @@ std::vector<graph::UseTemplate> uses(U slot, const graph::NodeShape& composite);
 std::vector<graph::UseTemplate> raster_uses(U slot, graph::SlotRef raster, const graph::NodeShape& composite, U link);
 /// The bytes of that one slot, or why this frame cannot be composed.
 graph::Sizes sizes(const graph::SizeContext&);
+/// The bytes of that slot for this frame's view transform, where a kernel that has one adds up the exposure itself.
+std::uint64_t table_bytes(const CompositeFrame&);
 /// The form's CPU work.
 void upload(const graph::CpuContext&, U slot);
 /// The values the kernel's push block holds (compose_step.slang says which it names).

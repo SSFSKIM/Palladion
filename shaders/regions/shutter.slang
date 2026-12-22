@@ -1,7 +1,9 @@
 // Motion blur from two views of a frame: each pixel's light at several instants of the shutter is looked up in the view
 // nearest in time, at the place the surface seen there comes from (perf/tools/motionblur/motion_blur.cpp has the method,
-// and its names are used here). Reads through the hardware's filter would save 8% of Classroom 90 at 4K on L4 (tried: at
-// most 0.4 codes away); the layer has no samplers, and this is not worth them. A trial, timed alone: no graph has it.
+// and its names are used here). The views have a margin round the picture, for what comes in during the shutter: all
+// places and tiles are a view's, and only the picture and the overlay are without it. Reads through the hardware's filter
+// would save 8% of Classroom 90 at 4K on L4 (tried: at most 0.4 codes away); the layer has no samplers, and this is not
+// worth them.
 //
 //   csRefs    stores one view's textures where the later kernels find them (a push cannot hold two views')
 //   csOwn     the distinct motions of a tile's own pixels, one view and layer
@@ -12,9 +14,10 @@
 //   csKinds   sorts the tiles: nothing moves, all of it alike, several motions, those with a transparent layer
 //   csStill, csPlain, csGeneral, csGlass   the picture, tone-mapped
 #include "compose_step.slang"
+#include "../common/palladion/msaa.slang"
 
 static const uint kTile = 16u, kMost = 8u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
-static const float kFar = -1e30;
+static const float kFar = -1e30, kStill = 0.02;  // px
 
 struct ViewRef {
     float4 time;  // at, from, to
@@ -25,14 +28,15 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float>> near0;     // nearness; kFar where the layer has nothing
     DescriptorHandle<Texture2D<float>> near1;
     DescriptorHandle<Texture2D<float4>> glass;
-    DescriptorHandle<Texture2D<float4>> unused;  // whole records of sixteen bytes
+    DescriptorHandle<Texture2DMS<float4>> raster;  // the first view's: its samples, as the draws left them (view3d/draw_code.slang)
 };
 struct Params {
-    uint2 size, tiles;
+    uint2 size, tiles;  // of a view, its margin included
     float apart, tolerance;
     uint most, least;
     uint views, glass;
-    uint fits;  // of the motions that reach a tile: at most kGiven, fewer in a test
+    uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
+    uint margin;  // px on each side, in whole tiles
 };
 struct List {
     uint n;  // bit 31: some pixel of the layer itself
@@ -246,24 +250,26 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     if (tile == 0u)
         for (uint k = 0; k < kKinds; ++k) { g.queue[4u * k + 1u] = 1u; g.queue[4u * k + 2u] = 1u; }
     if (tile >= tileCount()) return;
+    const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), hi = lo + int(kTile), margin = int2(g.p->margin);
+    if (any(hi <= margin) || any(lo >= int2(g.p->size) - margin)) return;  // nothing of the picture
     const bool see = g.kinds[tile] != 0u;
-    uint code = 0;
-    bool still = true, plain = !see;
-    const float2 lo = float2(tile % g.p->tiles.x, tile / g.p->tiles.x) * float(kTile), hi = lo + float(kTile);
+    float longest[2] = {0.0, 0.0};
     for (uint k = 0; k < g.p->views; ++k) {
-        List* a = g.lists + slotOf(k, 0, 0, tile);
-        float longest = a->longest;
-        if (see) longest = max(longest, g.lists[slotOf(k, 1, 0, tile)].longest);
-        const bool one = alike(k, 0, tile);
-        if (one) code |= 1u << (16u + 2u * k);
+        longest[k] = g.lists[slotOf(k, 0, 0, tile)].longest;
+        if (see) longest[k] = max(longest[k], g.lists[slotOf(k, 1, 0, tile)].longest);
+    }
+    // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
+    // begins to move.
+    const bool still = max(longest[0], longest[1]) < kStill;
+    uint code = 0;
+    bool plain = !see;
+    for (uint k = 0; k < g.p->views && !still; ++k) {
+        if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
         else plain = false;
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
-        const float reach = longest * 0.5 + 1.0;
-        if (any(lo < reach) || any(hi + reach > float2(g.p->size))) plain = false;
-        if (longest < 1.0) continue;
-        still = false;
-        const uint n = max(uint(ceil(longest / g.p->apart)), min(uint(ceil(longest)), g.p->least));
-        code |= min(n, 255u) << (8u * k);
+        const float reach = longest[k] * 0.5 + 1.0;
+        if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
+        code |= clamp(uint(ceil(longest[k] / g.p->apart)), g.p->least, 255u) << (8u * k);
     }
     g.kinds[tile] = code;
     const uint kind = still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
@@ -366,35 +372,48 @@ Hit place<let layer : uint>(uint k, uint tile, float2 at, float t, uint n, inout
 void shade<let kind : uint>(uint3 gid, uint3 lid) {
     const uint tile = g.queue[kQueueHead + kind * tileCount() + gid.x];
     const uint2 xy = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy;
-    if (any(xy >= g.p->size)) return;
+    const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
+    if (any(xy < g.p->margin) || any(out >= extent)) return;
     uint4 raw = uint4(0u);
-    if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, xy, g.p->size.x);
+    if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
     const OverlayRec ov = unpackOverlay(raw);
     if (ov.a == 1.0) {  // nothing of the views is seen
-        g.picture[xy] = float4(srgbDecode(ov.o), 1);
+        g.picture[out] = float4(srgbDecode(ov.o), 1);
         return;
     }
     const float2 at = float2(xy) + 0.5;
     float4 ow = float4(0);
     float3 s = float3(0);
+    if (kind == STILL || (g.kinds[tile] & 0xffffu) == 0u) {
+        const ViewRef r = g.views[0];
+        if (kind == STILL && ov.a > 0.0) {
+            // What the overlay lets through at each sample, as compose_step.slang's contribution has it.
+            const float4 q = sampleShares(ov);
+            for (int j = 0; j < 4; ++j) {
+                const float4 c = loadMS(r.raster, int2(xy), j);
+                if (c.w > 0.0) {
+                    s += q[j] * c.xyz;
+                    ow.w += q[j];
+                } else ow.xyz += q[j] * c.xyz;
+            }
+        } else {
+            ow = r.ow.Load(int3(xy, 0));
+            s = r.s.Load(int3(xy, 0)).xyz;
+        }
+        if (kind == GLASS) {
+            const float4 c = r.glass.Load(int3(xy, 0));
+            ow *= 1.0 - c.w;
+            s *= 1.0 - c.w;
+            ow.w += c.w;
+            s += c.xyz;
+        }
+        g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
+        return;
+    }
     for (uint k = 0; k < g.p->views; ++k) {
         const ViewRef r = g.views[k], other = g.views[1u - k];
         const float share = r.time.z - r.time.y;
-        const uint n = kind == STILL ? 0u : g.kinds[tile] >> (8u * k) & 0xffu;
-        if (n == 0u) {
-            float4 a = r.ow.Load(int3(xy, 0));
-            float3 b = r.s.Load(int3(xy, 0)).xyz;
-            if (kind == GLASS) {
-                const float4 c = r.glass.Load(int3(xy, 0));
-                a *= 1.0 - c.w;
-                b *= 1.0 - c.w;
-                a.w += c.w;
-                b += c.xyz;
-            }
-            ow += share * a;
-            s += share * b;
-            continue;
-        }
+        const uint n = g.kinds[tile] >> (8u * k) & 0xffu;
         float near = 0.0, nearGlass = 0.0;
         const float2 here = kind == PLAIN ? r.motion0.Load(int3(xy, 0)) : motionAt<0>(r, at, near);
         const uint slot = slotOf(k, 0, 0, tile), slotGlass = slotOf(k, 1, 0, tile);
@@ -445,10 +464,8 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
         ow += share / float(n) * a;
         s += share / float(n) * b;
     }
-    // Over the shutter's mean: an edge's samples are not kept apart, since a blurred view has none. Where nothing moves
-    // it has them, and there a graph's form should add the views by `contribution`: that takes the edge pixels which are
-    // off by more than 8 codes from 2.5% to 0.4% (motion_blur.cpp's still_overlay).
-    g.picture[xy] = float4(closeRun(ow, float4(s, 1), ov), 1);
+    // Over the shutter's mean: a blurred view has no samples, so at an overlay's edge they are not kept apart.
+    g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]

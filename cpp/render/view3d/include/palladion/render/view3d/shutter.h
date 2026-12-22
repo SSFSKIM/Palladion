@@ -1,0 +1,37 @@
+// The picture of a frame that moves, from two 3D views instead of one for every shutter step: each pixel's light at several
+// instants of the shutter is looked up in the view nearest in time, at the place the surface seen there comes from
+// (shaders/regions/shutter.slang; perf/tools/motionblur has the method's study).
+//
+//   engine.shutter   the background and frame size, as engine.composite has them; the view's and the scene's hashes, as
+//                    engine.view3d; the steps that the description has. It reads the scene's surfaces given as a formula
+//                    and one overlay that holds through the shutter, or none.
+//
+// The two views are the node's own: it draws each in the middle of its half of the shutter, with a margin round the frame
+// for what comes into it, and beside the light keeps each pixel's motion and depth. A tile in which nothing moves is the
+// first view's, its samples under the overlay's as in a frame of one step, so that a held part of a shot stays as it is
+// when something else begins to move.
+//
+// Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
+// the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
+#pragma once
+#include <cstdint>
+
+#include "palladion/graph/registry.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::view3d {
+
+inline constexpr const char* kShutter = "engine.shutter";
+/// A draw's number is a normal half (draw_code.slang's kCodedDraws).
+inline constexpr std::uint32_t kCodedDraws = 30720;
+
+/// Whether the node draws the frame at this size: nothing translucent and no card, no surface that changes its shape
+/// during the shutter, and a picture of no more tiles than one dispatch takes.
+bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+
+/// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
+/// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
+/// again in an order that does not depend on timing; fewer than the default only in a test.
+void register_shutter(graph::Registry&, std::uint32_t fits = 64);
+
+}  // namespace palladion::render::view3d

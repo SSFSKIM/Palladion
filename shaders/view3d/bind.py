@@ -59,13 +59,13 @@ import palladion.gpu.bump;
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
     emit("tier1_geometry", geom)
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
-    # A view that knows its motion: one target, the draw's number in its alpha.
+    # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
     coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
-    emit("view_moving_raster", coded + '\n#include "moving_draw.slang"\n')
-    for name in ("moving", "moving_draw"):
-        emit("view_moving" if name == "moving" else name, (here / f"{name}.slang").read_text())
+    emit("view_coded", coded + '\n#include "draw_code.slang"\n')
+    emit("draw_code", (here / "draw_code.slang").read_text())
+    emit("view_motion", (here / "motion.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")

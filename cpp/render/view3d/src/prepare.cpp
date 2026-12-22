@@ -445,16 +445,16 @@ M4 inverse_on_surface(M4 a) {
 }
 }  // namespace
 
-std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t at,
-                                       uint32_t from, uint32_t to) {
+std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t margin,
+                                       uint32_t at, uint32_t from, uint32_t to) {
   const auto& cameras = d.view->steps;
   const double aspect = double(width) / height;
   M4 raster, back;  // clip to pixels, and pixels to clip
-  raster.at(0, 0) = raster.at(0, 3) = .5 * width;
-  raster.at(1, 1) = -.5 * height, raster.at(1, 3) = .5 * height;
+  raster.at(0, 0) = .5 * width, raster.at(0, 3) = .5 * width + margin;
+  raster.at(1, 1) = -.5 * height, raster.at(1, 3) = .5 * height + margin;
   raster.at(2, 2) = raster.at(3, 3) = 1;
-  back.at(0, 0) = 2. / width, back.at(0, 3) = -1;
-  back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
+  back.at(0, 0) = 2. / width, back.at(0, 3) = -1 - 2. * margin / width;
+  back.at(1, 1) = -2. / height, back.at(1, 3) = 1 + 2. * margin / height;
   back.at(2, 2) = back.at(3, 3) = 1;
   const auto pixels = [&](uint32_t step) {
     const auto& cam = at_step(cameras, step);

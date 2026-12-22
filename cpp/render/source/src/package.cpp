@@ -11,8 +11,7 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
-#include "palladion/render/regions/shutter.h"
-#include "palladion/render/view3d/moving.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
@@ -115,8 +114,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refuse(why);
   }
   auto roots = roots_;
-  roots.two_views = roots.two_views && view3d::moving_view_draws(*description) &&
-                    regions::shutter_extent(settings.output_width, settings.output_height);
+  roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   auto built = graph::build_today(*description, *registry_, roots);
   if (!built.graph) {
     std::string why = "graph construction failed";
@@ -140,7 +138,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
-      if ((node.kind->id == "engine.view3d" || node.kind->id == view3d::kMovingView) && !data.view)
+      if ((node.kind->id == "engine.view3d" || node.kind->id == view3d::kShutter) && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
