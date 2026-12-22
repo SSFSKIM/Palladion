@@ -211,7 +211,7 @@ def test_round_steps_are_uniform_at_rest():
 
 
 @pytest.mark.parametrize("stops", [((0, .38), (.24, .38)), ((0, 4), (1, 2), (0, 40)), ((0, 10), (90, 100))])
-def test_every_number_and_tick_shows_somewhere_on_the_route(stops):
+def test_every_number_and_tick_shows_plainly_somewhere_on_the_route(stops):
     from palladion.mobject import using_measure_provider
     from .test_fitted_axes import Letters
 
@@ -222,7 +222,7 @@ def test_every_number_and_tick_shows_somewhere_on_the_route(stops):
         seen = set()
         for u in np.linspace(0, len(stops) - 1, 60 * (len(stops) - 1) + 1):
             view._progress.set_value(float(u))
-            seen |= {i for i, m in enumerate(marks) if at_base([m.node.base("opacity")], "mark")[0] > 0}
+            seen |= {i for i, m in enumerate(marks) if at_base([m.node.base("opacity")], "mark")[0] > .4}
         assert len(seen) == len(marks) and len(line.numbers) >= 6
 
 

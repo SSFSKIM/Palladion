@@ -204,10 +204,16 @@ class _RollingPlan(_fit.Plan):
         with np.errstate(over="ignore", invalid="ignore"):  # a segment's formula far outside it, not taken there
             ever = _Shown(self, np, progress, n, tip, pitches, levels, obstacles)
         shown = _Shown(self, X, self.view._progress.value, n, tip, pitches, levels, obstacles)
+
+        def plain(strength) -> bool:
+            """Whether a mark is past half its strength at a stop, or for a twentieth of a
+            move. One that is not would be a flicker, or in no frame at all: it is not made."""
+            strong = np.broadcast_to(strength, progress.shape).reshape(-1, 97) > .5
+            return bool(strong[:, [0, -1]].any() or (strong.sum(axis=1) >= 5).any())
+
         for v in sorted(self.steps):
-            # What no stop and no move between them shows is not made.
-            show_tick = line.include_ticks and not (line.exclude_origin_tick and not v) and np.any(ever.tick(v) > 0)
-            show_number = v in self.marks and np.any(ever.number(v) > 0)
+            show_tick = line.include_ticks and not (line.exclude_origin_tick and not v) and plain(ever.tick(v))
+            show_number = v in self.marks and plain(ever.number(v))
             if not show_tick and not show_number:
                 continue
             point = line.n2p(X.maximum(shown.lo, X.minimum(shown.hi, v)))
