@@ -1,0 +1,137 @@
+#include "palladion/render/exprnodes/package.h"
+
+#include <bit>
+#include <set>
+
+#include "palladion/eval/expr_graph.h"
+#include "palladion/ir/schema.h"
+#include "palladion/render/expr/tape.h"
+#include "palladion/render/exprnodes/kind.h"
+
+namespace palladion::render::exprnodes {
+
+std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
+std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return b && a > UINT64_MAX / b ? UINT64_MAX : a * b; }
+
+std::uint64_t operations_of(const expr::Lowered& l) {
+  // Per scope, how many times it runs a sample: its loop's trips times its parent's (a loop of 0 trips runs its body
+  // never, so neither its nodes nor any loop inside it are charged; its entry is, in the parent).
+  // A body runs its nodes, then replaces its states (one move each) and tests its counter, every trip, whatever its
+  // nodes are: a loop whose update is loop-invariant has no nodes in its body and still runs its trips.
+  std::vector<std::uint64_t> times(l.scopes.size(), 1);
+  std::uint64_t n = 0;
+  for (std::size_t s = 0; s < l.scopes.size(); ++s) {
+    const expr::Scope& sc = l.scopes[s];
+    std::uint64_t per = sc.nodes.size();
+    if (sc.loop != eval::kNone && sc.parent != eval::kNone) {
+      times[s] = sat_mul(times[sc.parent], l.graph.nodes[sc.loop].index);
+      per = sat_add(per, l.graph.nodes[sc.loop].args.size() / 2 + 1);  // the state moves and the loop's control
+      n = sat_add(n, times[sc.parent]);                                // its entry, in the parent
+    }
+    n = sat_add(n, sat_mul(per, times[s]));
+  }
+  return std::max<std::uint64_t>(1, n);
+}
+
+namespace {
+
+/// The instructions [a, b) of a tape run a sample, loops included: a LoopBegin of A trips runs its body and LoopEnd A
+/// times (tape.h: LoopBegin {trips, slot, the instruction after LoopEnd}).
+std::uint64_t tape_run(const std::vector<std::uint32_t>& w, std::uint32_t a, std::uint32_t b, unsigned depth) {
+  std::uint64_t n = 0;
+  for (std::uint32_t pc = a; pc < b;) {
+    if (4ull * pc + 3 >= w.size() || depth > 64) return UINT64_MAX;  // malformed: charged as unbounded
+    const std::uint32_t op = w[4 * pc] & 255u;
+    if (op == std::uint32_t(expr::TapeOp::LoopBegin)) {
+      const std::uint32_t trips = w[4 * pc + 1], after = w[4 * pc + 3];
+      if (after <= pc + 1 || after > b) return UINT64_MAX;
+      n = sat_add(n, 1);
+      if (trips) n = sat_add(n, sat_mul(trips, sat_add(tape_run(w, pc + 1, after - 1, depth + 1), 1)));
+      pc = after;
+    } else {
+      n = sat_add(n, 1);
+      ++pc;
+    }
+  }
+  return n;
+}
+
+}  // namespace
+
+std::uint64_t tape_operations(const std::vector<std::uint32_t>& words) {
+  if (words.empty()) return 1;
+  return std::max<std::uint64_t>(1, tape_run(words, 1, words[0] + 1, 0));
+}
+
+std::shared_ptr<const Package> Package::open(
+    const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources, std::vector<SurfaceKey> keys) {
+  auto p = std::make_shared<Package>();
+  std::map<ir::Hash, std::shared_ptr<const eval::Graph>> graphs;
+  std::set<ir::Hash> structures;
+  for (SurfaceKey& k : keys) {
+    Surface s;
+    s.outputs_hash = outputs_hash(k.outputs);
+    if (p->index_.contains({k.kernel, s.outputs_hash})) continue;
+    s.key = std::move(k);
+    auto g = graphs.find(s.key.kernel);
+    if (g == graphs.end()) {
+      const std::span<const std::uint8_t> bytes = resources ? resources(s.key.kernel) : std::span<const std::uint8_t>();
+      std::shared_ptr<const eval::Graph> graph;
+      if (!bytes.empty()) {
+        flatbuffers::Verifier v(bytes.data(), bytes.size());
+        if (v.VerifyBuffer<schema::ExprGraph>(nullptr))
+          graph = std::make_shared<const eval::Graph>(eval::from_schema(flatbuffers::GetRoot<schema::ExprGraph>(bytes.data())));
+      }
+      g = graphs.emplace(s.key.kernel, graph).first;
+    }
+    if (!g->second) {
+      s.error = "engine.expr_surface: the kernel " + s.key.kernel.hex() + " is not an ExprGraph among the package's resources";
+    } else if (s.key.outputs.size() != 3) {
+      s.error = "engine.expr_surface: a surface names three outputs (x, y, z), not " + std::to_string(s.key.outputs.size());
+    } else {
+      std::string error;
+      auto l = expr::lower(*g->second, s.key.outputs, 2, error);
+      if (!l) {
+        s.error = "engine.expr_surface: " + error;
+      } else {
+        s.leaf_count = l->leaf_count;
+        s.structure = l->structure;
+        s.operations = operations_of(*l);
+        for (float c : l->constants) s.constants.push_back(std::bit_cast<std::uint32_t>(c));
+        std::string terr;
+        if (auto t = expr::compile_tape(*l, terr)) {
+          s.tape = std::move(t->words);
+          s.tape_operations = tape_operations(s.tape);
+        } else s.tape_error = "engine.expr_surface: " + terr;
+        if (structures.insert(s.structure).second) p->structures_.push_back(s.structure);
+        s.lowered = std::make_shared<const expr::Lowered>(std::move(*l));
+      }
+    }
+    p->index_[{s.key.kernel, s.outputs_hash}] = p->surfaces_.size();
+    p->surfaces_.push_back(std::move(s));
+  }
+  return p;
+}
+
+const Surface* Package::find(const ir::Hash& kernel, const ir::Hash& outputs) const {
+  auto it = index_.find({kernel, outputs});
+  return it == index_.end() ? nullptr : &surfaces_[it->second];
+}
+
+std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene::FrameDescription>> frames) {
+  std::vector<SurfaceKey> out;
+  std::set<SurfaceKey> seen;
+  for (const auto& d : frames) {
+    if (!d || !d->scene3) continue;
+    for (const scene::Draw3& draw : d->scene3->draws) {
+      if (draw.kind != scene::Draw3::Kind::Kernel) continue;
+      const scene::Kernel& k = draw.kernel;
+      if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
+      SurfaceKey key{k.kernel, k.outputs};
+      if (seen.insert(key).second) out.push_back(std::move(key));
+    }
+  }
+  return out;
+}
+
+}  // namespace palladion::render::exprnodes

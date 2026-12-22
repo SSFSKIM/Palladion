@@ -10,6 +10,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
@@ -21,6 +22,8 @@ namespace palladion::render::source {
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
   graph::Registry r;
   graph::register_today_kinds(r);
+  exprnodes::register_kind(r);
+  exprnodes::register_tape(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
@@ -40,6 +43,13 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_output_kinds(r);
     loop::register_fused_outputs(r);
   }
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot& base,
+                                                           std::shared_ptr<const exprnodes::Package> formulas) {
+  graph::Registry r(base);
+  exprnodes::add_kernel_evaluator(r, std::move(formulas));
   return r.freeze();
 }
 

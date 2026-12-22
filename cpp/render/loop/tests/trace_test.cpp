@@ -2196,7 +2196,7 @@ class ShotSource final : public JobSource {
       std::vector<graph::Input> views, overlays;
       for (std::uint32_t k = 0; k < steps; ++k) {
         views.push_back(
-            graph::Input::of(b.add("engine.view3d", {hashOf(view(p, k)), hashOf("scene"), graph::Value::u32(k)})));
+            graph::Input::of(b.add("engine.view3d", {hashOf(view(p, k)), hashOf("scene"), graph::Value::u32(k)}, {{}})));
         overlays.push_back(graph::Input::of(ov));
       }
       const graph::NodeRef comp =

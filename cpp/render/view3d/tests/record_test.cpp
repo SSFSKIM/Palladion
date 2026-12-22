@@ -193,7 +193,7 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   std::vector<Input> views;
   for (U i = 0; i < 8; ++i)
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(desc.view->hash),
-        Value::of(desc.scene3->hash), Value::u32(i)})));
+        Value::of(desc.scene3->hash), Value::u32(i)}, {{}})));
   const auto params = ctx.graph->picture().params;
   // Either share with another reader or repeat within this very list.
   // In both cases, other distinct inputs do not make the fourth private.

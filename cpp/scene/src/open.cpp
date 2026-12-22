@@ -51,6 +51,17 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
   return out;
 }
 
+std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
+  std::vector<Formula> out;
+  std::set<Formula> seen;
+  for (const auto& n : impl_->e->nodes) {
+    if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
+    Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
+    if (seen.insert(f).second) out.push_back(std::move(f));
+  }
+  return out;
+}
+
 std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem::path& path,
                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
   const auto t0 = Clock::now();

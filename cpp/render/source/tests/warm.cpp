@@ -30,7 +30,8 @@ int main(int argc, char** argv) try {
   std::string why;
   const auto device = gpu::Device::create(options, &why);
   if (!device) throw std::runtime_error(why);
-  const auto registry = render::source::make_registry(device->deviceClass());
+  const auto registry = render::source::add_kernels(*render::source::make_registry(device->deviceClass()),
+                                                    std::make_shared<const render::exprnodes::Package>());
   const auto preset = render::source::make_preset("master-1080p", *registry, *device);
   std::vector<std::pair<double, std::string>> each;
   const auto start = Clock::now();
