@@ -786,6 +786,14 @@ std::vector<ReaderCount> Core::readers() const {
   return out;
 }
 
+Visits Core::visits() const {
+  Visits v{attRecords_.visited(),  posRecords_.visited(), claims_.visited(), ranges_.visited(),
+           submissions_.visited(), jobs_.visited(),       streams_.visited()};
+  for (const Stream& s : streams_.uncounted()) v.positions += s.positions.visited();
+  v.live = attempts_.visited();
+  return v;
+}
+
 void Core::wakeWaiters(Claim& c) {
   for (AttemptId w : c.waiters)
     if (Attempt* r = attempt(w); r && r->death == Death::None) {

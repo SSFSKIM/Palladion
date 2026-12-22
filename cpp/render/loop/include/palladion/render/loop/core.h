@@ -40,6 +40,8 @@
 #include <string>
 #include <vector>
 
+#include "palladion/render/loop/counted.h"
+
 namespace palladion::render::loop {
 
 using JobId = std::uint32_t;
@@ -823,6 +825,12 @@ const char* name(Phase);
 
 enum class Death : std::uint8_t { None, Revoked, Cold, Cancelled, Stopped, Affected, Superseded };
 
+// The entries stepped over by walks of what the core keeps of its past, by what they are (counted.h).
+struct Visits {
+  std::uint64_t attempts = 0, records = 0, claims = 0, ranges = 0, submissions = 0, jobs = 0, streams = 0, positions = 0;
+  std::uint64_t live = 0;  // the live attempts: not the past, but walked once an attempt and more
+};
+
 class Core {
  public:
   explicit Core(Config config);
@@ -872,7 +880,7 @@ class Core {
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
   std::uint32_t committed(JobId, std::uint32_t stream) const;
-  const std::map<Key, Claim>& claims() const { return claims_; }
+  const Counted<std::map<Key, Claim>>& claims() const { return claims_; }
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
   Phase phase(AttemptId) const;
@@ -926,10 +934,11 @@ class Core {
 
   // The record.
   using PositionKey = loop::PositionKey;
-  const std::map<PositionKey, PositionRecord>& positionRecords() const { return posRecords_; }
-  const std::map<AttemptId, AttemptRecord>& attemptRecords() const { return attRecords_; }
+  const Counted<std::map<PositionKey, PositionRecord>>& positionRecords() const { return posRecords_; }
+  const Counted<std::map<AttemptId, AttemptRecord>>& attemptRecords() const { return attRecords_; }
   const std::vector<LogLine>& log() const { return log_; }
   std::vector<ReaderCount> readers() const;
+  Visits visits() const;
   static PositionKey positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) { return {j, stream, pos}; }
 
   // A digest of the whole state (the model's visited set). A request token's word is its value, and its index is
@@ -1054,7 +1063,7 @@ class Core {
   struct Stream {
     JobId job = 0;
     std::uint32_t index = 0;
-    std::vector<Position> positions;
+    Counted<std::vector<Position>> positions;
     std::uint32_t head = 0;
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
@@ -1305,15 +1314,15 @@ class Core {
   std::uint64_t reqs_ = 0;  // the last token issued (next)
   AttemptId nextAttempt_ = 0;
   std::uint64_t jobOrder_ = 0;
-  std::map<JobId, Job> jobs_;
-  std::vector<Stream> streams_;
-  std::map<AttemptId, Attempt> attempts_;
+  Counted<std::map<JobId, Job>> jobs_;
+  Counted<std::vector<Stream>> streams_;
+  Counted<std::map<AttemptId, Attempt>> attempts_;
   bool outsideLock_ = false;  // the mutant StopOutsideLock only
   std::uint64_t pendingGen_ = 0;  // not hashed: no decision of the core reads it
   std::vector<AttemptId> gone_;  // attempts done with, erased at the end of the step
-  std::map<Key, Claim> claims_;
-  std::map<RangeId, Range> ranges_;
-  std::map<Serial, Submission> submissions_;
+  Counted<std::map<Key, Claim>> claims_;
+  Counted<std::map<RangeId, Range>> ranges_;
+  Counted<std::map<Serial, Submission>> submissions_;
   std::map<FrameId, FrameRec> frames_;
   std::map<AttemptId, HoldRec> holds_;
   std::map<Req, Pending> pending_;
@@ -1326,8 +1335,8 @@ class Core {
   bool countAsked_ = false;
   std::vector<Effect>* out_ = nullptr;
   Tally tally_;
-  std::map<PositionKey, PositionRecord> posRecords_;
-  std::map<AttemptId, AttemptRecord> attRecords_;
+  Counted<std::map<PositionKey, PositionRecord>> posRecords_;
+  Counted<std::map<AttemptId, AttemptRecord>> attRecords_;
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out

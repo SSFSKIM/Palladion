@@ -5,18 +5,22 @@
 // Each run asserts the committed positions are a prefix in order, the job's end, and the record's fields. These are the
 // concurrency tests the thread-sanitize job runs (ci/jobs.d/n4-loop.toml).
 #include <gtest/gtest.h>
+#include <pthread.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <random>
 #include <set>
+#include <sstream>
 #include <thread>
 
 #include "frame_context.h"
@@ -28,6 +32,14 @@
 #include "support.h"
 
 namespace palladion::render::loop {
+
+// CPU time: this thread's, or another's by its clock.
+std::uint64_t cpuNs(clockid_t clock) {
+  timespec t{};
+  clock_gettime(clock, &t);
+  return std::uint64_t(t.tv_sec) * 1'000'000'000 + std::uint64_t(t.tv_nsec);
+}
+std::uint64_t threadCpuNs() { return cpuNs(CLOCK_THREAD_CPUTIME_ID); }
 
 // The engine's test seams: refusal evidence, ticket lifetimes and the gap after a commit check.
 struct EngineTestPeer {
@@ -46,6 +58,14 @@ struct EngineTestPeer {
     x.flag = true;
     e.execSched(x);
   }
+  static std::uint64_t schedulerCpuNs(Engine& e) {  // 0 where the platform has no clock for another thread's time
+#ifdef __linux__
+    clockid_t clock;
+    if (pthread_getcpuclockid(e.scheduler_.native_handle(), &clock) == 0) return cpuNs(clock);
+#endif
+    (void)e;
+    return 0;
+  }
   static std::string lastStageRefusal(const Engine& e) { return e.lastStageRefusal(); }
   static void callLastStageWaiter(Engine& e) { e.callLastStageWaiter(); }
   static std::uint64_t productTicketsOutstanding(const Engine& e) { return e.productTicketsOutstanding(); }
@@ -58,6 +78,13 @@ struct EngineTestPeer {
     std::unique_ptr<Engine> engine;
     std::deque<Effect> pool, stream;
     std::function<void(const Event&)> stepped;  // after each step of the core
+    // What the scheduler thread does, by its parts: this thread's CPU time, and of the core's past the entries its
+    // reclaim walked, claims and streams.
+    struct Cost {
+      std::uint64_t stepNs = 0, reclaimNs = 0, admitNs = 0, otherNs = 0, events = 0, reclaimClaims = 0, reclaimStreams = 0;
+    };
+    Cost* cost = nullptr;
+    std::uint32_t reclaimEvery = 1, steps = 0;  // steps
     Sync(gpu::Device& dev, EngineOptions o) : engine(new Engine(dev, std::move(o), &probe)) {}
     const Core& core() const { return engine->core_; }
     void learn(const graph::CapacityId& id, std::uint64_t demand) { engine->learnCapacity(id, demand); }
@@ -79,15 +106,36 @@ struct EngineTestPeer {
     bool next() {
       Event ev;
       if (engine->takePosted(ev)) {
+        std::uint64_t at = cost ? threadCpuNs() : 0;
+        const auto spent = [&](std::uint64_t Cost::*part) {
+          if (!cost) return;
+          const std::uint64_t now = threadCpuNs();
+          cost->*part += now - std::exchange(at, now);
+        };
         engine->readCharge(ev);
         engine->learnTiming(ev);
+        spent(&Cost::otherNs);
         std::vector<Effect> out;
         engine->core_.step(ev, out);
+        spent(&Cost::stepNs);
         if (stepped) stepped(ev);
         for (Effect& x : out)
-          if (x.lane == Lane::Scheduler) engine->execSched(x);
-          else (x.lane == Lane::Pool ? pool : stream).push_back(std::move(x));
-        engine->reclaim();
+          if (x.lane == Lane::Scheduler) {
+            engine->execSched(x);
+            spent(x.kind == Effect::Kind::Admit ? &Cost::admitNs : &Cost::otherNs);
+          } else {
+            (x.lane == Lane::Pool ? pool : stream).push_back(std::move(x));
+          }
+        const Visits before = cost ? engine->core_.visits() : Visits{};
+        spent(&Cost::otherNs);
+        if (++steps % reclaimEvery == 0) engine->reclaim();
+        spent(&Cost::reclaimNs);
+        if (cost) {
+          const Visits now = engine->core_.visits();
+          ++cost->events;
+          cost->reclaimClaims += now.claims - before.claims;
+          cost->reclaimStreams += now.streams - before.streams;
+        }
         return true;
       }
       std::deque<Effect>& q = stream.empty() ? pool : stream;
@@ -2884,6 +2932,241 @@ TEST(TraceLoop, ResizedWhileWaiting) {
     EXPECT_EQ(tight.used, ample.used);
     EXPECT_EQ(resizedWhileWaiting(reader, 0, Mutation::LayoutEndsJob).failure, Failure::Instantiation);
   }
+}
+
+// ---- What a frame costs the scheduler, however long the engine has run -------------------------------------------------
+
+// Frames of one 2D node at one step, each with a picture of its own, so each publishes a product nobody reads again;
+// `still`: all of one picture, the warm frame whose product is read.
+class FramesSource final : public JobSource {
+ public:
+  FramesSource(Rig& r, std::shared_ptr<const graph::ResolvedPreset> preset, std::string name, bool still,
+               std::vector<RangeNeed> ranges)
+      : r_(r), preset_(std::move(preset)), name_(std::move(name)), still_(still), ranges_(std::move(ranges)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
+    std::lock_guard l(m_);
+    if (!still_ || !last_) last_ = make(pos);
+    auto d = std::make_shared<Described>(*last_);
+    d->frameKey = 1000 + pos;
+    return d;
+  }
+
+ private:
+  std::shared_ptr<const Described> make(std::uint32_t pos) const {
+    const std::string picture = name_ + " " + std::to_string(still_ ? 0 : pos);
+    const std::array<float, 2> size{64, 64};
+    graph::GraphBuilder b(*r_.w.snapshot());
+    const auto overlay = b.add("engine.overlay2d",
+        {graph::Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(picture.data()), picture.size()})),
+         graph::Value::f32s(size)});
+    const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size)},
+                            {{graph::Input::absent()}, {graph::Input::of(overlay)}});
+    b.picture(comp);
+    b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
+    auto d = std::make_shared<Described>();
+    auto g = std::make_shared<const graph::Graph>(graph::test::built(b.build()));
+    graph::test::Planned p = graph::test::plan_of(*g, *preset_, r_.w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    d->context = test::frame_context(pos);
+    d->graph = std::move(g);
+    d->canonical = std::make_shared<const graph::Canonical>(std::move(p.canonical));
+    d->plan = std::move(p.plan);
+    d->ranges = ranges_;
+    return d;
+  }
+  Rig& r_;
+  std::shared_ptr<const graph::ResolvedPreset> preset_;
+  std::string name_;
+  bool still_;
+  std::vector<RangeNeed> ranges_;
+  std::mutex m_;
+  std::shared_ptr<const Described> last_;
+};
+
+struct Frames {
+  std::uint32_t positions = 1, window = 4;
+  bool still = false;
+  std::vector<RangeNeed> ranges = {};
+};
+EngineJob framesJob(Rig& r, JobId id, Frames f) {
+  auto preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset());
+  EngineJob j;
+  j.spec.id = id;
+  j.spec.window = f.window;
+  j.spec.streams.push_back(StreamSpec{f.positions, 0});
+  j.source = std::make_shared<FramesSource>(r, preset, "job " + std::to_string(id), f.still, std::move(f.ranges));
+  j.registry = r.w.snapshot();
+  j.preset = preset;
+  j.pipelines = r.w.pipelines();
+  j.sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+  return j;
+}
+
+// The jobs of one engine, run one after another without threads; and what each frame of a job's last `tail` cost the
+// scheduler: the entries it walked, and its CPU time. No reaper runs, so the engine's reclaim passes over every job that
+// ended. `publishAll`: every frame leaves a claim, as a frame does whose products others may read.
+class Growth {
+ public:
+  struct Cost {
+    // Of the engine's past, what the core's steps walk: the plan's (a) attempts' records, (b) positions' records, (c)
+    // claims, (e) ranges, (f) jobs and streams, (g) streams' positions, and submissions. What the engine's reclaim
+    // walks: (d) claims, and streams.
+    double attempts = 0, records = 0, claims = 0, ranges = 0, jobs = 0, streams = 0, submissions = 0, positions = 0;
+    double reclaimed = 0;
+    double live = 0;  // live attempts, which the window bounds
+    double stepUs = 0, reclaimUs = 0, admitUs = 0, otherUs = 0, events = 0;
+    double past() const { return attempts + records + claims + ranges + jobs + streams + submissions + positions; }
+  };
+  explicit Growth(Mutation mutation = Mutation::None, bool publishAll = true) {
+    r_.engine.reset();
+    EngineOptions o;
+    o.publishAll = publishAll;
+    o.core.mutation = mutation;
+    s_ = std::make_unique<EngineTestPeer::Sync>(r_.w.td->device(), std::move(o));
+  }
+  ~Growth() {
+    r_.w.td->completeAll();
+    while (s_->next()) {}
+  }
+  const Core& core() const { return s_->core(); }
+  Cost run(Frames f, std::uint32_t tail = 1) {
+    const JobId id = ++jobs_;
+    const std::uint32_t n = f.positions, from = n - std::min(n, tail);
+    s_->engine->add(framesJob(r_, id, std::move(f)));
+    EngineTestPeer::Sync::Cost cost;
+    Visits before;
+    s_->reclaimEvery = 64;  // until the tail: the past is made faster so
+    while (!core().jobDone(id)) {
+      if (!s_->cost && core().failure(id) == Failure::None && core().committed(id, 0) >= from) {
+        s_->reclaimEvery = 1;
+        before = core().visits();
+        s_->cost = &cost;
+      }
+      if (!s_->next() && !r_.w.td->complete()) {
+        ADD_FAILURE() << "job " << id << " stands still\n" << core().describe();
+        break;
+      }
+    }
+    s_->cost = nullptr;
+    const Visits after = core().visits();
+    while (s_->next()) {}
+    EXPECT_EQ(core().failure(id), Failure::None) << core().failureText(id);
+    EXPECT_EQ(core().committed(id, 0), n);
+    const double frames = n - from;
+    const auto each = [&](std::uint64_t b, std::uint64_t a) { return double(a - b) / frames; };
+    Cost c;
+    c.attempts = each(before.attempts, after.attempts);
+    c.records = each(before.records, after.records);
+    c.claims = each(before.claims + cost.reclaimClaims, after.claims);
+    c.reclaimed = double(cost.reclaimClaims + cost.reclaimStreams) / frames;
+    c.ranges = each(before.ranges, after.ranges);
+    c.jobs = each(before.jobs, after.jobs);
+    c.streams = each(before.streams + cost.reclaimStreams, after.streams);
+    c.submissions = each(before.submissions, after.submissions);
+    c.positions = each(before.positions, after.positions);
+    c.live = each(before.live, after.live);
+    c.stepUs = double(cost.stepNs) / frames / 1000;
+    c.reclaimUs = double(cost.reclaimNs) / frames / 1000;
+    c.admitUs = double(cost.admitNs) / frames / 1000;
+    c.otherUs = double(cost.otherNs) / frames / 1000;
+    c.events = double(cost.events) / frames;
+    return c;
+  }
+  void report(const std::string& what, const Cost& c) const {
+    std::printf("[growth] %s: walked a frame: (a) attempts' records %.0f, (b) positions' records %.0f, (c) claims %.0f, "
+                "(e) ranges %.0f, (f) jobs %.0f and streams %.0f, (g) positions %.0f, submissions %.0f; by the engine's "
+                "reclaim (d) %.0f; live attempts %.0f. CPU us a frame: step %.1f, reclaim %.1f, admission %.1f, the rest "
+                "%.1f; %.1f events\n",
+                what.c_str(), c.attempts, c.records, c.claims, c.ranges, c.jobs, c.streams, c.positions, c.submissions,
+                c.reclaimed, c.live, c.stepUs, c.reclaimUs, c.admitUs, c.otherUs, c.events);
+    std::fflush(stdout);
+  }
+  // What the engine holds of its past after `frames`: the entries' bytes, their strings and sets included, a map's node
+  // taken as its value and four words.
+  void held(std::uint32_t frames) const {
+    constexpr std::size_t kNode = 4 * sizeof(void*);
+    const Core& c = core();
+    const std::size_t log = c.log().size() * sizeof(LogLine);
+    std::size_t records = c.attemptRecords().size() * (kNode + sizeof(std::pair<AttemptId, AttemptRecord>)), claims = 0;
+    for (const auto& [k, p] : c.positionRecords()) {
+      records += kNode + sizeof(std::pair<PositionKey, PositionRecord>) + p.stages.size() * sizeof(StageNote);
+      for (const StageNote& n : p.stages) records += n.reason.size();
+    }
+    for (const auto& [k, x] : c.claims())
+      claims += kNode + sizeof(std::pair<Key, Claim>) + x.consumers.size() * (kNode + sizeof(PositionKey));
+    std::set<Key> keys;
+    for (const ReaderCount& x : c.readers()) keys.insert(x.key);
+    const double n = frames;
+    std::printf("[growth] held after %u frames, bytes a frame: log %.0f, records %.0f, claims %.0f (%zu stand), key table "
+                "%.0f\n", frames, double(log) / n, double(records) / n, double(claims) / n, c.claims().size(),
+                double(keys.size() * (kNode + sizeof(std::pair<ir::Hash, Key>))) / n);
+    std::fflush(stdout);
+  }
+
+ private:
+  Rig r_;
+  std::unique_ptr<EngineTestPeer::Sync> s_;
+  JobId jobs_ = 0;
+};
+
+std::vector<RangeNeed> rangesFrom(RangeId first, std::uint32_t n) {
+  std::vector<RangeNeed> out(n);
+  for (std::uint32_t i = 0; i < n; ++i) {
+    out[i].id = first + i;
+    out[i].bytes = 256;
+  }
+  return out;
+}
+
+// A hand run, in release (--gtest_also_run_disabled_tests): what a frame costs the scheduler as the engine's past grows.
+TEST(TraceLoop, DISABLED_Growth) {
+  for (const std::uint32_t n : {500u, 5000u, 20000u}) {
+    Growth g;
+    g.report("one job of " + std::to_string(n) + ", its last 200", g.run({n}, 200));
+    g.held(n);
+    if (n == 20000) g.report("a job of 500 after it, its last 200", g.run({500}, 200));
+  }
+  {
+    Growth g;
+    for (std::uint32_t i = 0; i < 100; ++i) g.run({1, 4, false, rangesFrom(1 + i * 50, 50)});
+    g.report("a job of 500 after jobs that left 5,000 ranges, its last 200", g.run({500, 4, false, rangesFrom(1'000'000, 4)}, 200));
+  }
+  {
+    Growth g;
+    for (std::uint32_t i = 0; i < 10000; ++i) g.run({1});
+    g.report("a job of 500 after 10,000 jobs of one frame, its last 200", g.run({500}, 200));
+  }
+}
+
+// The least a light 2D frame can cost the scheduler, whatever renders it: one node at one step, its product warm, at a
+// window of 4 and of 16, in a job of 3,000 frames and in one of ten minutes at 30 a second (or of the counts in
+// PLD_LOOP_FLOOR_FRAMES, separated by spaces). The whole is the CPU time of the engine's own scheduler thread, a mean
+// over the job; the parts are the last frames' of the same job on one thread, which reclaims after every step (the
+// engine: after 64 and whenever nothing is posted). A hand run, in release.
+TEST(TraceLoop, DISABLED_SchedulerFloor) {
+  const char* const given = std::getenv("PLD_LOOP_FLOOR_FRAMES");
+  std::istringstream counts(given ? given : "3000 18000");
+  for (std::uint32_t frames = 0; counts >> frames;)
+    for (const std::uint32_t window : {4u, 16u}) {
+      const std::string at = std::to_string(frames) + " frames, window " + std::to_string(window);
+      {
+        Rig r;
+        r.gpu->start();
+        r.engine->add(framesJob(r, 1, {200, window, true}));
+        ASSERT_TRUE(r.engine->wait(1, 60s));
+        const std::uint64_t from = EngineTestPeer::schedulerCpuNs(*r.engine);
+        r.engine->add(framesJob(r, 2, {frames, window, true}));
+        ASSERT_TRUE(r.engine->wait(2, 1800s));
+        const std::uint64_t to = EngineTestPeer::schedulerCpuNs(*r.engine);
+        ASSERT_EQ(r.engine->failure(2), Failure::None) << r.engine->failureText(2);
+        std::printf("[floor] %s: %.1f us of the scheduler thread's CPU a frame\n", at.c_str(),
+                    double(to - from) / frames / 1000);
+      }
+      Growth g(Mutation::None, false);
+      g.run({200, window, true});
+      g.report("[floor] " + at + ", on one thread, its last 1,000", g.run({frames, window, true}, 1000));
+      std::fflush(stdout);
+    }
 }
 
 }  // namespace
