@@ -51,7 +51,7 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
 
 TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
   PLD_GPU_OPEN(dev, tk::options());
-  std::printf("[raster] device %s\n", tk::validationTag(*dev).c_str());
+  std::printf("[outputs] device %s\n", tk::validationTag(*dev).c_str());
   const Meshes meshes;
   TestStore store(*dev);
   // Whole words, a width of 2 mod 4, padded columns and rows, one block; the last with work for more than one chunk.
@@ -89,7 +89,7 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
 // elsewhere moves samples.
 TEST(RasterOutputsGpu, AMovingCameraOverTrianglesSmallerThanAPixel) {
   PLD_GPU_OPEN(dev, tk::options());
-  std::printf("[raster] device %s\n", tk::validationTag(*dev).c_str());
+  std::printf("[outputs] device %s\n", tk::validationTag(*dev).c_str());
   const bool hardware = dev->facts().executor == gpu::Executor::Hardware;
   const Meshes meshes;
   TestStore store(*dev);
