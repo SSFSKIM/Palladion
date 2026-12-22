@@ -334,10 +334,11 @@ struct InstanceContext {
   ///   - with reuse on or off, a granted product's (Unit::needed), and a component another defines
   ///     (Component::defined_by): a frame-local product's, not carried in; and a published product's in the unit that
   ///     writes it, where it is bytes or a texture whose own usage lets a pass clear it (gpu::kTexColorTarget).
-  /// The layer's poison (gpu::DeviceOptions::poison) covers the rest of the bytes, on the CPU: a frame-local byte slot
-  /// when it is bound, so its first lifetime alone, and a published product's byte component when its first producer
-  /// binds it. It fills no texture; it only makes a target Write that discards clear to its pattern, a transient
-  /// texture's included. So neither covers a published product's texture that no component defines.
+  /// The layer's poison (gpu::DeviceOptions::poison) covers bytes, on the CPU: a frame-local slot when it is bound, so
+  /// its first lifetime alone, unless it is carried in or Stream (which the CPU writes); a published product's component
+  /// when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
+  /// discards clear to its pattern, a transient texture's included. So what neither fills is a surface's texture plane,
+  /// and a published product's texture but one named above.
   /// A byte slot's fill is a Fill with lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole
   /// words: a last word the slot holds part of is not filled. A texture's is a Render pass with no draw that clears it to
   /// lifetime_fill_texel, for which the slot's usage gains a target bit while this is on; an integer format's texel is 0
