@@ -697,7 +697,9 @@ ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductO
   const Attempt* a = attempt(att);
   if (offer.fresh || !a || a->death != Death::None) return {};
   if (offer.renewing) {
-    if (claims_.at(key).producer != att) return {};
+    // Taken over since its first walk, and perhaps ended since then: its claim has another producer, or has left.
+    const auto c = claims_.find(key);
+    if (c == claims_.end() || c->second.producer != att) return {};
   } else {
     if ((a->req != walk.epoch || a->reresolve) && config_.mutation != Mutation::SupersededVerdict) return {};
     // Keep walks the inputs in this unit; it must not make another claim
@@ -1098,6 +1100,16 @@ std::string Core::indexFault() const {
   }
   for (const auto& [s, sub] : submissions_)
     if (!sub.final) serials.insert(s);
+  std::set<PositionKey> tried;
+  for (const auto& [id, r] : attRecords_) tried.insert(positionKey(r.job, r.stream, r.pos));
+  for (const Stream& s : streams_)
+    for (std::uint32_t p = 0; p < s.positions.size(); ++p) {
+      if (s.positions[p].tried != tried.contains(positionKey(s.job, s.index, p)))
+        return "the tried positions of stream " + std::to_string(s.index) + " of job " + std::to_string(s.job);
+      if (jobs_.at(s.job).spec.cls == Class::Master)
+        for (const RangeNeed& n : s.positions[p].ranges)
+          if (!masterRanges_.contains(n.id)) return "the ranges a master's frames need";
+    }
   if (jobs != openJobs_) return "the open jobs";
   if (streams != openStreams_) return "the open streams";
   if (ranges != making_) return "the ranges being made";
