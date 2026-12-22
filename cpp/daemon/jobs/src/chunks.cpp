@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
-#include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -14,12 +14,15 @@
 #include "palladion/ir/keys.h"
 #include "palladion/media/store.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
 namespace palladion::daemon::jobs {
 
 namespace S = palladion::schema;
 namespace media = palladion::media;
+namespace fs = std::filesystem;
+namespace scene = palladion::scene;
 using namespace detail;
 
 namespace {
@@ -53,68 +56,97 @@ std::string settings_of(Gpu& g, const std::string& sink, const media::VideoForma
                             : media::streamSettings(lossless(format));
 }
 
-// Every frame's frame key. A snapshot is a pure function of the package, so the frames are shared out among threads, a
-// block at a time: a frame costs what its shot reads, which differs many times over along a video.
-std::optional<std::vector<ir::Hash>> take_frame_keys(const dl::PackageFrames& pkg, std::uint32_t steps, ir::Diagnostics& d) {
-  constexpr std::int64_t kBlock = 32;
-  const std::int64_t count = pkg.frame_count();
-  std::vector<ir::Hash> keys(static_cast<std::size_t>(count));
-  const std::int64_t n = std::clamp<std::int64_t>(count / kBlock, 1, std::max(1u, std::thread::hardware_concurrency()));
-  std::vector<std::exception_ptr> thrown(static_cast<std::size_t>(n));
-  std::atomic<std::int64_t> next{0}, failed{-1};
+// What the frames `ranges` name show, each frame's description digest (scene/description.h): equal digests are equal
+// snapshots, so equal pictures. Shared out among threads in blocks, since a shot's frames cost many times another's; a
+// worker describes a frame by what changed since its last one, so a block is long. Null when a frame has none.
+std::optional<std::vector<ir::Hash>> describe_frames(const fs::path& package, const ir::Hash& hash,
+                                                     std::span<const media::ChunkRange> ranges, std::uint32_t steps,
+                                                     ir::Diagnostics& d) {
+  constexpr std::int64_t kBlock = 128;
+  const std::shared_ptr<const scene::OpenedScene> opened = scene::OpenedScene::open_file(package, d);
+  if (!opened) return std::nullopt;
+  if (opened->package_hash() != hash) throw JobError("the package at " + package.string() + " changed while it was read");
+  struct Block {
+    std::int64_t first, count;
+    std::size_t at;
+  };
+  std::vector<Block> blocks;
+  std::size_t total = 0;
+  for (const media::ChunkRange& r : ranges)
+    for (std::int64_t i = 0; i < r.count; i += kBlock) {
+      blocks.push_back({r.first + i, std::min(kBlock, r.count - i), total});
+      total += std::size_t(blocks.back().count);
+    }
+  std::vector<ir::Hash> keys(total);
+  const std::size_t n = std::min<std::size_t>(blocks.size(), std::max(1u, std::thread::hardware_concurrency()));
+  std::vector<std::exception_ptr> thrown(n);
+  std::vector<ir::Diagnostics> said(n);
+  std::atomic<std::size_t> next{0};
+  std::atomic<bool> failed{false};
   std::vector<std::thread> threads;
-  for (std::int64_t t = 0; t < n; ++t)
+  for (std::size_t t = 0; t < n; ++t)
     threads.emplace_back([&, t] {
-      std::int64_t f = 0;
       try {
-        ir::Diagnostics own;
-        for (std::int64_t first; failed < 0 && (first = next.fetch_add(kBlock)) < count;)
-          for (f = first; f < std::min(first + kBlock, count) && failed < 0; ++f) {
-            const std::optional<std::vector<std::uint8_t>> snap = pkg.snapshot(f, steps, own);
-            if (snap) keys[std::size_t(f)] = *ir::frame_key(*snap);
-            else failed = f;
+        scene::Worker worker(opened, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
+        for (std::size_t b; !failed && (b = next++) < blocks.size();)
+          for (std::int64_t i = 0; i < blocks[b].count && !failed; ++i) {
+            const std::int64_t f = blocks[b].first + i;
+            ir::Hash& key = keys[blocks[b].at + std::size_t(i)];
+            if (i > 0 && opened->holds_between(f - 1, f, steps))
+              key = keys[blocks[b].at + std::size_t(i) - 1];
+            else if (const auto shown = worker.describe(f, steps, said[t]))
+              key = scene::sections_digest(*shown);
+            else
+              failed = true;
           }
       } catch (...) {
-        thrown[std::size_t(t)] = std::current_exception();
-        failed = f;
+        thrown[t] = std::current_exception();
+        failed = true;
       }
     });
   for (std::thread& t : threads) t.join();
   for (const std::exception_ptr& e : thrown)
     if (e) std::rethrow_exception(e);
-  if (failed < 0) return keys;
-  pkg.snapshot(failed, steps, d);  // again, for what it says
+  if (!failed) return keys;
+  for (const ir::Diagnostics& x : said)
+    for (const ir::Diagnostic& i : x.items()) d.add(*i.code, i.message);
   return std::nullopt;
 }
 
 using FrameKeys = std::shared_ptr<const std::vector<ir::Hash>>;
 
-// The same, those of the last few packages remembered: they follow from the package and the shutter's steps alone, so a
-// master run again, resumed, or made at another size does not evaluate a long video twice. Null when a frame has none.
-FrameKeys frame_keys(const dl::PackageFrames& pkg, std::uint32_t steps, ir::Diagnostics& d) {
+// Every frame's, those of the last few packages remembered: they follow from the package and the shutter's steps alone,
+// so a master run again, resumed, or made at another size does not describe a long video twice.
+class KeptKeys {
+public:
+  FrameKeys find(const ir::Hash& package, std::uint32_t steps) {
+    std::lock_guard lock(m_);
+    for (auto it = kept_.begin(); it != kept_.end(); ++it)
+      if (it->package == package && it->steps == steps) {
+        std::rotate(kept_.begin(), it, it + 1);
+        return kept_.front().keys;
+      }
+    return nullptr;
+  }
+  void keep(const ir::Hash& package, std::uint32_t steps, FrameKeys keys) {
+    if (find(package, steps)) return;
+    std::lock_guard lock(m_);
+    kept_.insert(kept_.begin(), {package, steps, std::move(keys)});
+    if (kept_.size() > 8) kept_.pop_back();
+  }
+
+private:
   struct Kept {
     ir::Hash package;
     std::uint32_t steps;
-    FrameKeys keys;
+    FrameKeys keys;  // 32 bytes a frame
   };
-  static std::mutex m;
-  static std::deque<Kept> kept;  // the last used first; 32 bytes a frame
-  const ir::Hash package = pkg.container().package_hash;
-  const auto keep = [&](FrameKeys keys) {  // under the lock
-    std::erase_if(kept, [&](const Kept& k) { return k.package == package && k.steps == steps; });
-    kept.push_front({package, steps, keys});
-    if (kept.size() > 8) kept.pop_back();
-    return keys;
-  };
-  {
-    std::lock_guard lock(m);
-    for (const Kept& k : kept)
-      if (k.package == package && k.steps == steps) return keep(k.keys);
-  }
-  std::optional<std::vector<ir::Hash>> taken = take_frame_keys(pkg, steps, d);
-  if (!taken) return nullptr;
-  std::lock_guard lock(m);
-  return keep(std::make_shared<const std::vector<ir::Hash>>(std::move(*taken)));
+  std::mutex m_;
+  std::vector<Kept> kept_;  // the last used first
+};
+KeptKeys& kept_keys() {
+  static KeptKeys k;
+  return k;
 }
 
 // The frames where a beat starts or ends: the solved edges of the intervals that hold no others.
@@ -151,8 +183,15 @@ JobReply chunk_plan_job(const JobRequest& q) {
   Gpu& g = gpu();
   const rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
   const media::VideoFormat format = video_format(*pkg, preset, "chunk_plan");
-  const FrameKeys keys =
-      frame_keys(*pkg, std::max(1u, preset.table.settings->shutter_steps), d);
+  const std::uint32_t steps = std::max(1u, preset.table.settings->shutter_steps);
+  const ir::Hash& package_hash = pkg->container().package_hash;
+  FrameKeys keys = kept_keys().find(package_hash, steps);
+  if (!keys) {
+    const media::ChunkRange every{0, pkg->frame_count()};
+    std::optional<std::vector<ir::Hash>> all =
+        describe_frames(resolve(q, r.package(), "package"), package_hash, {&every, 1}, steps, d);
+    if (all) kept_keys().keep(package_hash, steps, keys = std::make_shared<const std::vector<ir::Hash>>(std::move(*all)));
+  }
   if (!keys) return refused();
   const std::string settings = settings_of(g, sink, format);
   const std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
@@ -313,13 +352,33 @@ JobReply chunk_encode_job(const JobRequest& q) {
     if (!finished) throw JobError("chunk_encode: the " + sink_kind + " sink failed: " + why);
   };
 
+  // A chunk under a key its frames do not have is never made: the plan's frames are described again unless remembered.
+  if (!todo.empty()) {
+    const std::uint32_t steps = std::max(1u, delegate.preset().table.settings->shutter_steps);
+    const ir::Hash& package_hash = pkg->container().package_hash;
+    const FrameKeys all = kept_keys().find(package_hash, steps);
+    std::vector<media::ChunkRange> ranges;
+    for (const Chunk* c : todo) ranges.push_back({c->first, c->count});
+    std::optional<std::vector<ir::Hash>> some;
+    if (!all) {
+      some = describe_frames(resolve(q, r.package(), "package"), package_hash, ranges, steps, d);
+      if (!some) throw JobError("chunk_encode: a frame of the package cannot be drawn");
+    }
+    std::size_t at = 0;
+    for (const Chunk* c : todo) {
+      const std::span<const ir::Hash> keys = std::span(all ? *all : *some).subspan(all ? std::size_t(c->first) : at, std::size_t(c->count));
+      if (media::chunkKey(settings, delegate.preset().key, keys).hex() != c->key)
+        throw JobError("chunk_encode: the frames from " + std::to_string(c->first) + " on are not those of chunk " + c->key);
+      at += std::size_t(c->count);
+    }
+  }
+
   try {
     for (Chunk* c : todo) {
       std::optional<media::EntryDir::Staged> s = mine.stage(&error);
       if (!s) throw JobError("chunk_encode: " + error);
       c->staged = std::move(*s);
     }
-    std::vector<ir::Hash> keys;
     std::vector<std::int64_t> frames;
     for (std::size_t i = 0; i < todo.size(); ++i) {
       if (i > 0 && q.waiting && (*q.waiting)() && seconds_since(start) > kBeforeYielding) break;
@@ -327,15 +386,10 @@ JobReply chunk_encode_job(const JobRequest& q) {
       if (!sink) open_sink(i, sink_kind == "hardware" ? todo.size() : i + 1);
       frames.resize(std::size_t(c.count));
       for (std::int64_t f = 0; f < c.count; ++f) frames[std::size_t(f)] = c.first + f;
-      keys.clear();
       const dl::RenderStats s = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-        keys.push_back(f.frame_key);
         c.sources.push_back(f.source == dl::FrameSource::Rendered ? W::ChunkFrameSource::Rendered
                             : f.source == dl::FrameSource::Reused ? W::ChunkFrameSource::Reused
                                                                   : W::ChunkFrameSource::Cached);
-        // Before its last frame reaches the encoder: a chunk under a key its frames do not have is never whole.
-        if (keys.size() == frames.size() && media::chunkKey(settings, delegate.preset().key, keys).hex() != c.key)
-          throw JobError("chunk_encode: the frames from " + std::to_string(c.first) + " on are not those of chunk " + c.key);
         feed.feed(*sink, f, "chunk_encode");
         if (f.source == dl::FrameSource::Rendered && opts.cache && opts.cache_write) ++readbacks;
       }, opts);
