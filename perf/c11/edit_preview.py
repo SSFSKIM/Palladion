@@ -1,0 +1,141 @@
+"""How long an author waits from saving an edit to its picture, seen from outside.
+
+    tools/env [tools/measure] python3 perf/c11/edit_preview.py --out DIR [--scenes a,b] [--runs 7] [--no-sheet]
+
+Each run writes one fresh colour edit to a staged copy of a scene, then runs the author's command for
+the frame it shows on: `palladion preview scene.py --at T`, or `python3 scene.py --at T --sheet`, by
+turns. The clock starts before the write. "picture" is when the command says the frame's PNG is
+written, "whole" when it exits, contact sheet included. The daemon and the spare builder are this
+script's own, warm, with an empty frame cache.
+
+DIR/rows.jsonl has a row a run, with the parts report.json gives; the table is medians in ms.
+"""
+import argparse
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PALLADION = ROOT / "build/release/bin/palladion"
+# Where a scene is, the time its edit shows at, and the edit: the old text, and the new for run k. No
+# text comes twice, so every run sees a package the daemon has not.
+SCENES = {
+    "expr_surface": ("examples/expr_surface", 4, '"#3c8fd8"', '"#3c{:02x}d8"'),
+    "vertex_form": ("examples/vertex_form", 5, "color=TEAL_C, stroke_width=5", 'color="#5c{:02x}ad", stroke_width=5'),
+    "live_tangent": ("examples/live_tangent", 2, '"#db8635"', '"#db{:02x}35"'),
+    "illustration": ("perf/c11/library/illustration", 3, '"204775"', '"20{:02x}75"'),
+    "formula": ("perf/c11/library/formula", 20, "DISC_C = TEAL ", 'DISC_C = "#5c{:02x}ad" '),
+    "recap": ("perf/c11/library/recap", 15, '"#7BE495"', '"#7B{:02x}95"'),
+    "shapes_10k": (None, 0, "#336699", "#33{:02x}99"),
+}
+SHAPES = '''import palladion
+from palladion.core import Path, Scene
+
+
+def build():
+    s = Scene(fps=30)
+    for i in range(10000):
+        x, y, r = (i % 125) * .11 - 6.8, (i // 125) * .095 - 3.75, .03 + (i % 97) * 1e-4
+        p = Path([0, 1, 1, 4], [(-r, -r), (r, -r), (0., r)], key=f"p{i}")
+        p.translation = (x, y, 0.)
+        p.fill_color = (.2, .4 + (i % 5) * .1, .6)
+        p.fill_opacity = 1
+        s.add(p)
+    marker = Path([0, 1, 1, 4], [(-.3, -.3), (.3, -.3), (0., .3)], key="marker")
+    marker.fill_color = tuple(int("#336699"[j:j+2], 16)/255 for j in (1, 3, 5))
+    marker.fill_opacity = 1
+    s.add(marker)
+    s.timeline = s.beat(2.)
+    return s
+
+
+if __name__ == "__main__":
+    palladion.run(build())
+'''
+
+
+def stage(name: str, tmp: Path) -> tuple[Path, str]:
+    where, _, old, _ = SCENES[name]
+    dest = tmp / name
+    if where is None:
+        dest.mkdir()
+        (dest / "scene.py").write_text(SHAPES)
+    else:
+        src = ROOT / where
+        shutil.copytree(src, dest, ignore=shutil.ignore_patterns("*.out", "__pycache__", "native", "test_*"))
+        found = next((d for d in (src, src.parent) if (d / "palladion.json").is_file()), None)
+        if found:
+            shutil.copyfile(found / "palladion.json", dest / "palladion.json")
+    (dest / ".git").mkdir(exist_ok=True)  # the project root is the copy
+    text = (dest / "scene.py").read_text()
+    assert text.count(old) == 1, f"{name}: {old!r} occurs {text.count(old)} times"
+    return dest / "scene.py", text
+
+
+def run(command: list, script: Path, text: str, env: dict) -> dict:
+    t0 = time.perf_counter()
+    script.write_text(text)
+    p = subprocess.Popen([str(c) for c in command], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    picture, said = None, []
+    for line in p.stderr:
+        if line.startswith("palladion: frame "):
+            picture = time.perf_counter() - t0
+        said.append(line)
+    code = p.wait()
+    whole = time.perf_counter() - t0
+    if code or picture is None:
+        sys.exit(f"{' '.join(map(str, command))}: exit {code}\n{''.join(said)}")
+    report = json.loads((script.parent / "o/report.json").read_text())
+    return {"picture": picture, "whole": whole, "process": report["builder"]["process"],
+            "script": report["builder"]["script_seconds"], "compile": report["builder_seconds"],
+            **{j["job"]: j["seconds"] for j in report["jobs"]}}
+
+
+def main() -> None:
+    a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    a.add_argument("--out", type=Path, required=True)
+    a.add_argument("--scenes", default=",".join(SCENES))
+    a.add_argument("--runs", type=int, default=7)
+    a.add_argument("--no-sheet", action="store_true")
+    o = a.parse_args()
+    o.out.mkdir(parents=True, exist_ok=True)
+    tmp, runtime = Path(tempfile.mkdtemp(prefix="pld-edit-")), Path(tempfile.mkdtemp(prefix="plded-", dir="/tmp"))
+    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(tmp / "cache")}
+    parts = ["picture", "whole", "script", "compile", "build", "frame", *([] if o.no_sheet else ["sheet"])]
+    print(f"{'scene':14s}{'process':9s}" + "".join(f"{p:>9s}" for p in parts))
+    try:
+        with (o.out / "rows.jsonl").open("a") as rows:
+            for name in o.scenes.split(","):
+                script, text = stage(name, tmp)
+                _, at, old, new = SCENES[name]
+                flags = ["--at", at, "--out", script.parent / "o"]
+                arms = {"spare": [PALLADION, "preview", script, *flags, *["--no-sheet"] * o.no_sheet],
+                        "fresh": ["python3", script, *flags, *["--sheet"] * (not o.no_sheet)]}
+                got: dict[str, list[dict]] = {k: [] for k in arms}
+                k = 0
+                for i in range(o.runs + 2):
+                    for arm, command in arms.items():
+                        k += 1
+                        time.sleep(1)  # an author looks before the next edit; the next spare loads
+                        row = {"scene": name, "arm": arm, "run": i, **run(command, script, text.replace(old, new.format(k + 16)), env)}
+                        rows.write(json.dumps(row) + "\n")
+                        rows.flush()
+                        if i >= 2:  # the first ones start the daemon, the spare and its keeper
+                            assert row["process"] == arm, row
+                            got[arm].append(row)
+                for arm, runs in got.items():
+                    print(f"{name:14s}{arm:9s}" + "".join(f"{statistics.median(r[p] for r in runs)*1e3:9.0f}" for p in parts), flush=True)
+    finally:
+        subprocess.run([PALLADION, "daemon", "stop"], env=env, capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
