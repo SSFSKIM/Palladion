@@ -106,7 +106,7 @@ Add `"glass": (1.5, "#74e0b8")` to `INDEX`: the page has three rows, and a third
 - **Several texts are a `Flex`**: `area.place(P.Flex(first, second, direction="column", gap=.3))`. It breaks each in the width there is. Every item is still shown and animated by itself.
 - **A second picture gets a second `P.Grid`.** A page is only rectangles, so two may cover each other; what is on screen together must not. To move a picture into an area of the next page, `race.animate.scale_to_fit_width(small.width).move_to(((small.x0 + small.x1)/2, (small.y0 + small.y1)/2, 0))`.
 - **A free part of a plot is an area too**, `P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(9, 5)[:2])`, in the data's units and not a gap you measured. On axes with a `LiveRange` it stays where it was made.
-- **Axes** made `within=` an area leave room for their own numbers and `names=("year", "dollars")`. Draw on them only through `ax.plot`, `ax.c2p` and the like. `cross_at=("low", "low")` puts the lines at the left and bottom, off the curve.
+- **Axes** made `within=` an area leave room for their own numbers and `names=("year", "dollars")`. Draw on them only through `ax.plot`, `ax.c2p` and the like. `cross_at=("low", "low")` puts the lines at the left and bottom, off the curve. `P.data_range(..., headroom=.15)` leaves room for labels over the data, `margin=.15` over and under them.
 
 ## Tie the times
 
@@ -368,7 +368,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | **Values** | |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
-| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`: without it the updater does not run |
+| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`, which starts it |
 | tell the time | `X.time()`, seconds from the scene's start |
 
 There is no picture from a file or an array yet, no gradient fill and no magnifier.

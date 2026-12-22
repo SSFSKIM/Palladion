@@ -104,7 +104,7 @@ def _tidy(v: float, step: float) -> float:
     return short if abs(short - v) <= 1e-6 * step else v
 
 
-def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -> DataRange:
+def data_range(values, zero: bool = False, *, over=None, headroom: float = 0., margin: float = 0.) -> DataRange:
     """Round `(low, high, step)` that contain the data, for an axis's range.
 
     `values` is a list of numbers, or several (lists of lists, a dict's values), or a
@@ -124,9 +124,21 @@ def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -
     for a label over it, and with `zero=True` below the least too where that is negative:
 
         P.data_range([3.92], zero=True)                 # (0.0, 4.0, 1.0)
-        P.data_range([3.92], zero=True, headroom=.1)    # (0.0, 5.0, 1.0)"""
-    if not (isinstance(headroom, (int, float)) and 0 <= headroom < math.inf):
-        raise ValueError(f"data_range(headroom={headroom!r}): the share of the data's extent to leave free, as .1")
+        P.data_range([3.92], zero=True, headroom=.1)    # (0.0, 5.0, 1.0)
+
+    `margin=.1` leaves that much at both ends, for a curve whose least value is labelled as
+    its greatest is, or data with labels on both sides:
+
+        P.data_range(P.expr.sin, over=(0, 6), headroom=.1)   # (-1.0, 1.5, 0.5), and a label under -1 is on the axis
+        P.data_range(P.expr.sin, over=(0, 6), margin=.1)     # (-1.5, 1.5, 0.5)
+
+    With `zero=True` neither passes 0 where no value does: bars stand on it."""
+    for name, share in (("headroom", headroom), ("margin", margin)):
+        if isinstance(share, bool) or not (isinstance(share, (int, float)) and 0 <= share < math.inf):
+            raise ValueError(f"data_range({name}={share!r}): the share of the data's extent to leave free, as .1")
+    if headroom and margin:
+        raise ValueError(f"data_range(headroom={headroom:g}, margin={margin:g}): headroom= leaves room over the data and "
+                         "margin= over and under them: give one")
     found, functions = [], []
     _collect(values, found, functions)
     if over is not None:
@@ -155,8 +167,9 @@ def data_range(values, zero: bool = False, *, over=None, headroom: float = 0.) -
             size = abs(low)
             pad = max(min(1., size), .05 * size) or 1.
             low, high = low - pad, high + pad
-    room = headroom * (high - low)
-    low, high = low - room if zero and low < 0 else low, high + room if high > 0 or not zero else high
+    room = (headroom or margin) * (high - low)
+    low = low - room if low < 0 and zero or margin and not zero else low
+    high = high + room if high > 0 or not zero else high
     try:
         step = round_step((high - low) / STEPS)
         while True:

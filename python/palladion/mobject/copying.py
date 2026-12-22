@@ -124,6 +124,11 @@ def _copy_handle(handle, memo: dict):
 
         current = c[1] is authored(handle.node, "translation")
         new.__dict__["_correction"] = (_copy_value(c[0], memo), authored(new.node, "translation")) if current else None
+    if new.__dict__.get("_updaters"):
+        from palladion.animation.updaters import link
+
+        new.__dict__["_updaters_copied"] = True
+        link(new)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
     if new.node is not None and new._owns_members():

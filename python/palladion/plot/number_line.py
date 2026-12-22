@@ -264,6 +264,7 @@ class NumberLine(Line):
             x_range = [round(-r), round(r), 1]
         elif len(x_range) == 2:
             x_range = [*x_range, 1]
+        self._own_decimals = "num_decimal_places" not in (decimal_number_config or {})  # its author gave none
         if decimal_number_config is None:
             decimal_number_config = {"num_decimal_places": self._decimal_places_from_step(x_range[2])}
 
@@ -604,7 +605,7 @@ class NumberLine(Line):
         return self._number_mobject(x, direction, buff, font_size, label_constructor, None, **number_config)
 
     def _number_mobject(self, x, direction, buff, font_size, label_constructor, key, **number_config):
-        number_config_merged = merge_dicts_recursively(self.decimal_number_config, number_config)
+        number_config_merged = merge_dicts_recursively(self.decimal_number_config, self._in_full([x], number_config))
         if direction is None:
             direction = self.label_direction
         if buff is None:
@@ -621,9 +622,21 @@ class NumberLine(Line):
             num_mob.shift(_leading_width(num_mob, label_constructor, font_size) * LEFT / 2)
         return num_mob
 
+    def _in_full(self, values, given: dict) -> dict:
+        """`given` with the decimals `values` need, where the author gave none and the line's own
+        are fewer: Manim counts its step's, and writes .5, 1.5 and 2.5 at a step of 1 as 0, 2, 2."""
+        if not self._own_decimals or "num_decimal_places" in given or type(self.scaling) is not LinearBase \
+                or not all(isinstance(v, (int, float, np.number)) for v in values):
+            return given
+        near = self.x_step or max((abs(v) for v in values), default=1.0) or 1.0
+        places = _fit._places(values, near)
+        return {**given, "num_decimal_places": places} if places > self.decimal_number_config.get("num_decimal_places", 2) \
+            else given
+
     def get_number_mobjects(self, *numbers: float, **kwargs) -> VGroup:
         if len(numbers) == 0:
             numbers = self.default_numbers_to_display()
+        kwargs = self._in_full(numbers, kwargs)
         return VGroup([self.get_number_mobject(number, **kwargs) for number in numbers])
 
     def default_numbers_to_display(self) -> list:
@@ -649,10 +662,11 @@ class NumberLine(Line):
             font_size = self.font_size
         if label_constructor is None:
             label_constructor = self.label_constructor
-        kwargs = dict(kwargs)
+        x_values = [x for x in x_values if x not in excluding]
+        kwargs = dict(self._in_full(x_values, kwargs))
         direction, buff = kwargs.pop("direction", None), kwargs.pop("buff", None)
         made = [self._number_mobject(x, direction, buff, font_size, label_constructor, self._part_key("number"),
-                                     **kwargs) for x in x_values if x not in excluding]
+                                     **kwargs) for x in x_values]
         numbers = VGroup(*made)
         self.add(numbers)
         self.numbers = numbers

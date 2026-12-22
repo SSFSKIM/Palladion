@@ -582,6 +582,33 @@ def test_a_live_number_in_a_label_keeps_its_room(tmp_path, pld_ir):  # noqa: F81
     assert all(at[0] + size[0] / 2 <= 6. + 1e-6 for at, size in places)
 
 
+def test_a_readout_is_a_label_and_a_thing_to_keep_clear_of_by_its_room(tmp_path, pld_ir):  # noqa: F811
+    """Both as wide as the value can make them, though the value is small as the labels are placed."""
+    ax, v = axes(), P.ValueTracker(0.)
+    c, d = ax.plot(lambda x: 0 * x + 1, key="c"), ax.plot(lambda x: 0 * x + 3, key="d")
+
+    def line(k):
+        n = P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 100000), font_size=30, key=k)
+        return P.Readout("k = ", n, " m")
+
+    label, note = line("v"), line("w")
+    bare = P.CurveLabels({c: tag(0), d: P.Text("d")}, within=ax)[c].get_center()
+    note.move_to(bare).shift(((note.width - .2) / 2, 0, 0))  # the tag's place is in the note's room, past its digits now
+    names = P.CurveLabels({c: tag(1), d: label}, within=ax, clear_of=[note])
+    s = scene_of(ax, c, d, v, note, names, *corners(names[c]))
+    for mob, k in ((label, "v"), (note, "w")):
+        s.add(P.Dot(mob.live.get_corner(P.DL), key=f"{k}.low"), P.Dot(mob.live.get_corner(P.UR), key=f"{k}.high"))
+    s.play(v.animate(run_time=.5).set_value(100000.))
+    ev = _run(s, tmp_path, pld_ir)
+    first = boxes(ev, ["v", "w", "l1"], 0)
+    for f in range(len(ev.frames)):
+        now = boxes(ev, ["v", "w", "l1"], f)
+        np.testing.assert_allclose([np.concatenate(now[k]) for k in now], [np.concatenate(first[k]) for k in now], atol=1e-4)
+    (at, size), (b, room) = first["l1"], first["w"]
+    assert np.any(np.abs(at - b) >= (size + room) / 2)
+    assert np.all(np.abs(bare[:2] - b) < (size + room) / 2)  # where it stands when the note is not named
+
+
 @pytest.mark.parametrize("later", [False, True])
 @pytest.mark.parametrize("edge", [P.LEFT, P.ORIGIN, P.RIGHT])
 def test_a_live_number_keeps_the_room_on_the_side_it_grows_to(edge, later, tmp_path, pld_ir):  # noqa: F811

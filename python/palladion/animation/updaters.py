@@ -504,7 +504,27 @@ def _refuse_on_a_trail(handles, name: str, kind: str) -> None:
             refuse(name)
 
 
+# On a node: itself, then the handles with updaters whose family it is of (`refuse_idle`). A copy of
+# the node's attributes names another node, and says nothing.
+UPDATED = "_palladion_updated"
+
+
+def link(handle) -> None:
+    """Notes on each node of `handle`'s family that `handle` has updaters: the script may drop the
+    handle, and the nodes it moves are still read."""
+    from palladion.mobject.membership import reachable
+
+    for h in reachable([handle]):
+        if h.node is not None:
+            held = h.node.__dict__.get(UPDATED, (None,))
+            if held[0] is not h.node:
+                held = h.node.__dict__[UPDATED] = [h.node]
+            if not any(x is handle for x in held):
+                held.append(handle)
+
+
 def _record(handle, event: _Event) -> None:
+    link(handle)
     own = event.fn.__self__ if isinstance(event.fn, types.MethodType) and event.fn.__self__ is handle else None
     handle.__dict__.setdefault(_LOG, []).append((event, own))
 
@@ -824,6 +844,36 @@ def _attached_now(handle) -> list:
         else:
             suspended = e.kind == "suspend"
     return [] if suspended else fns
+
+
+def refuse_idle(compiler, nodes) -> None:
+    """Refuses a scene that reads one of `nodes` whose updater never runs: it is on an object
+    the scene does not reach, a tracker above all, which a scene that reads it puts on itself.
+    What reads it stands still, and no frame says why. Under Manim's frame clock an object
+    never added stands still, as Manim's does."""
+    if compiler.frame_clock == "manim":
+        return
+    idle, reached = [], None
+    held = [n.__dict__.get(UPDATED, (None,)) for n in nodes]
+    for h in {id(h): h for n, of in zip(nodes, held, strict=True) if of[0] is n for h in of[1:]}.values():
+        reached = {id(x) for x in compiler._reached} if reached is None else reached
+        if id(h) not in reached:
+            on = _attached_now(h)
+            idle += [(e.n, h, e) for e in _events(h) if e.kind == "add" and any(e.fn == f for f in on)]
+    if not idle:
+        return
+    from palladion.mobject.tracker import ValueTracker
+    from palladion.timeline.authored import receiver
+
+    _, h, event = min(idle, key=lambda x: x[0])
+    mob, tracker = receiver(event.site, "add_updater") or repr(h), isinstance(h, ValueTracker)
+    if "_updaters_copied" in h.__dict__:
+        mob = f"the copy of {mob}"
+    held = f"its value stays {h.base:g}" if tracker and isinstance(h.base, float) else "it stands still"
+    raise UpdaterRefused(
+        f"{event.site[0]}:{event.site[1]}: this updater of {mob} never runs: the scene reads {mob} and was not given it, "
+        f"so {held} for the whole film. Write `scene.add({mob})` before the first play"
+        + ("" if tracker else f" (with `{mob}.set_opacity(0)`, to keep it unseen)"))
 
 
 # -- the timeline's items: attachment and removal during the scene -----------------------

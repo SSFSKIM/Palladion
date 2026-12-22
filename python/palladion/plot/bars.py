@@ -37,11 +37,12 @@ from palladion.geometry import Polygon
 from palladion.mobject import VGroup
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_taken
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.values import fold
 from palladion.tex.matrix import KeyedGroup
 from palladion.theme.colors import BLUE, Color
 from palladion.theme.constants import DL, SMALL_BUFF, UP, UR
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, manim_flags
 
 from ._ranges import BarRange, _tidy
 from ._values import contains_expr, difference
@@ -433,8 +434,12 @@ class Bars(KeyedGroup):
         `write` makes a label of a value in its place, `write=lambda v: f"{100 * v:.0f}%"`, where
         the values do not move. Leave room for the labels, `P.data_range(values, zero=True,
         headroom=.15)`. Labels that would touch are refused. Those of values that move may pass
-        over each other on the way, as over bars that grow together from 0, and are refused where
-        they touch as the values come to rest: bring them on after, or label fewer.
+        over each other on the way, as over bars that grow together from 0, and where the values stop
+        between two plays. They are refused where they touch once the values have come to rest for
+        good: bring them on after, or label fewer.
+
+        A number over a bar near an axis stands clear of the axis's line, ticks and numbers: past them
+        on the side its bar goes, or beside them. One there is no such place for is refused.
 
         `ReplacementTransform` of the labels goes with one of the bars where both sets have the
         same bars. Where bars come or go, fade the old labels out and the new ones in: a transform
@@ -465,26 +470,77 @@ class Bars(KeyedGroup):
             down = not isinstance(v, Expr) and v < self.baseline
             label.next_to(self.top(key), -up if down else up, buff=buff)
             if isinstance(v, Expr):  # to the other side of the end while the bar goes down
+                sizes = label.width, label.height, 0.
+                if self.axes.y_axis.x_min < self.baseline:  # as large as the number is then
+                    sizes = _size_then(label, up)
                 label.shift([X.where(v < self.baseline, -(2 * buff * u + np.sign(u) * size), 0.) if u else 0.
-                             for u, size in zip(up, (label.width, label.height, 0.))])
+                             for u, size in zip(up, sizes)])
             made.append(label)
-        if (said := self._touching(made, chosen)) is not None:
-            pair, said = said
+        struck = self._clear(made, chosen, buff)
+        touching = self._touching(made, chosen)
+        moving = any(isinstance(self.values[self.keys[i]], Expr) for i in chosen)
+        if touching is not None:
+            pair, said = touching
             if not any(isinstance(self.values[self.keys[i]], Expr) for i in pair):
                 raise ValueError(said)
-            self._settle_later(made, chosen, said)
+        if moving or struck:
+            self._settle_later(made, chosen, None if touching is None else touching[1], struck, moving)
         return VGroup(*made)
+
+    def _clear(self, labels, chosen, buff: float) -> list:
+        """Moves the labels off what is drawn of the axes (`_label_room`). Those that stay struck:
+        each with what strikes it, and what to say of it."""
+        from ._label_room import BESIDE, Part, Room, box_of
+
+        up = self._up(chosen[0]) if chosen else UP
+        base = self.axes.c2p(self._at[chosen[0]] if chosen else 0., self.baseline)
+        if np.count_nonzero(up) != 1 or contains_expr(list(base)):
+            return []
+        room, struck = Room(self.axes, up, base), []
+        bars = {i: Part(box, 0., BESIDE, f"hidden in part by the bar {self.keys[i]!r}, of its own colour", self._member(i)[0])
+                for i in range(len(self.keys)) if self._drawn(i) and (box := self._box(i)) is not None}
+        boxes = {n: b for n, m in enumerate(labels) if (b := box_of(m)) is not None}
+        for n, (label, i) in enumerate(zip(labels, chosen)):
+            v = self.values[self.keys[i]]
+            if isinstance(v, Expr):
+                room.follow(label, v, self.baseline, self.top(self.keys[i]), buff)
+            elif n in boxes and i in bars:
+                part = room.place(label, v < self.baseline, [b for j, b in bars.items() if j != i],
+                                  [b for m, b in boxes.items() if m != n], np.ptp(bars[i].box[room.along::2]) / 2)
+                boxes[n] = box_of(label)
+                if part is not None:
+                    form = ("leave more room for it, y_range=P.data_range(values, zero=True, headroom=.15)" if part in room.across
+                            else "make it smaller, font_size=, or label fewer, keys=[...]")
+                    struck.append((label, part.mob, f"get_bar_labels: the label of the bar {self.keys[i]!r} is {part.says}: {form}"))
+        return struck
+
+    def _box(self, i: int) -> np.ndarray | None:
+        """The box of bar `i` in the scene, None where it follows a value."""
+        member, (a, _) = self._member(i)
+        corners = member._corners(True)
+        if contains_expr(corners):
+            return None
+        n = 1 + 2 * (i - a)
+        ends = np.asarray(corners[[n, n + 1]], dtype=float)[:, :2]
+        ground = np.subtract(corners[-1], corners[0])[:2].astype(float)
+        feet = np.where(np.abs(ground) > np.abs(ground[::-1]), ends, np.asarray(corners[0], dtype=float)[:2])
+        both = np.concatenate([ends, feet])
+        return np.concatenate([both.min(0), both.max(0)])
 
     def _touching(self, labels, chosen, held=None) -> tuple | None:
         """Two bars whose labels touch, each compared with those it lies under or over, and what to say
-        of them: at the values the labels start at, or those `held` gives (`regions.at_base`)."""
+        of them: at the values the labels start at, or those `held` gives (`regions.at_base`), each
+        number as wide as it is then."""
         from ._fit import TOUCH
         boxes = []
         for m, i in zip(labels, chosen):
+            token = OWN_READS_LIVE.set(held is not None)
             try:
                 x0, y0, x1, y1 = at_base([*m.get_corner(DL)[:2], *m.get_corner(UR)[:2]], "get_bar_labels", held)
             except (NotImplementedError, ValueError):  # placed by what only the engine knows
                 continue
+            finally:
+                OWN_READS_LIVE.reset(token)
             boxes.append((x0, x1, y0, y1, i))
         boxes.sort()
         for n, (_, right, low, high, i) in enumerate(boxes):
@@ -496,22 +552,38 @@ class Bars(KeyedGroup):
                                     "label fewer, keys=[...], or make them smaller, font_size=")
         return None
 
-    def _settle_later(self, labels, chosen, said: str) -> None:
-        """Labels that touch at the start, of values that move: refused at the compile where those the
-        scene shows still touch as the values come to rest, or no one can say where that is."""
+    def _settle_later(self, labels, chosen, said: str | None, struck=(), moving: bool = True) -> None:
+        """Labels of values that move: refused at the compile where those the scene shows touch as the
+        values come to rest, or where they touch at the start (`said`) and no one can say where that
+        is. A label that has left the screen before its value moves again is not compared. And those
+        `struck` by a part of the axes, where the scene shows both."""
         from palladion.layout.ink import Reads, Unread
+
+        def gone(compiler, reads, label, value) -> bool:
+            nodes = {id(h.node) for h in label.get_family() if h.node is not None}
+            writers = [w for node, prop, _ in reads.followed([value]) for w in compiler.writers(node, prop)]
+            return any(compiler.before(item, w) for item in compiler.items if writers and manim_flags(item)[1] and any(
+                id(h.node) in nodes for m in item.mobjects for h in m.get_family()) for w in writers)
 
         def settle(compiler) -> None:
             asked = vars(compiler).setdefault("_bar_labels_settled", set())
             if id(settle) in asked:
                 return
             asked.add(id(settle))
-            held = {id(h) for h in compiler._declaring_handles()}
+            held, reads = {id(h) for h in compiler._declaring_handles()}, Reads(compiler)
+            for label, part, why in struck:
+                if id(label) in held and id(part) in held:
+                    raise ValueError(why)
+            if not moving:
+                return
             shown = [(m, i) for m, i in zip(labels, chosen) if id(m) in held] or zip(labels, chosen)  # or only copies
             try:
-                found = self._touching(*zip(*shown), Reads(compiler).rest)
+                shown = [(m, i) for m, i in shown if not gone(compiler, reads, m, self.values[self.keys[i]])]
+                found = self._touching(*zip(*shown), reads.rest) if shown else None
             except Unread as e:
-                raise ValueError(f"{said}. They touch as they start, and {e}") from None
+                if said is not None:
+                    raise ValueError(f"{said}. They touch as they start, and {e}") from None
+                return
             if found is not None:
                 raise ValueError(found[1])
 
@@ -673,6 +745,15 @@ class GrowBars(GrowFromPoint):
 
 
 # -- from one set of bars to another -------------------------------------------------------
+def _size_then(label, up) -> tuple:
+    """The size of a number that changes along `up`, at each instant."""
+    token = OWN_READS_LIVE.set(True)
+    try:
+        return label.width if up[0] else 0., label.height if up[1] else 0., 0.
+    finally:
+        OWN_READS_LIVE.reset(token)
+
+
 def _pieces(old: Bars, new: Bars) -> list:
     """What is drawn between two sets of bars: `(member of old, member of new, pieces)`, either
     member None where that set has no bar, each piece the cell and the stretch of it on either

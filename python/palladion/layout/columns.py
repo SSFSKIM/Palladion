@@ -33,7 +33,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, family_nodes, is_view
-from palladion.mobject.membership import scene_linear
+from palladion.mobject.membership import owner_of, scene_linear
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.tex.matrix import KeyedGroup
 from palladion.tex.numbers import DecimalNumber
@@ -648,7 +648,8 @@ def _extent(label, dim: int) -> float:
     if not math.isfinite(size) or size <= 0:
         raise ValueError(f"LabelColumn cannot measure {_named(label)}: give a label with ink, and a number whose "
                          "value is known at the start")
-    more = [_growth(n, dim) for n in _numbers(label) if n.value_tracker is not None]
+    more = [_growth(n, dim) for n in _numbers(label) if n.value_tracker is not None
+            and not getattr(owner_of(n), "KEEPS_ROOM", False)]  # a `Readout` has the room in it
     # Beside each other their growths add; upward each grows about its own middle.
     return size + (max if dim else sum)(more or [0.])
 

@@ -130,3 +130,20 @@ def test_a_turned_number_keeps_its_room_the_way_it_grows(angle, fixed, tmp_path,
     for f in range(len(ev.frames)):
         for k in ("low", "high"):
             assert np.all(np.abs(ev.points(k, f)[:, :2].mean(axis=0)) <= 2 + 1e-3)
+
+
+@pytest.mark.parametrize("group, says", [
+    (lambda x: P.VGroup(P.Line(P.LEFT, P.RIGHT), P.Dot((x.value, 0, 0))), r"the Dot of .*py:\d+ in it follows the ValueTracker 'speed' of "
+     r".*py:\d+, so its edges move.*Place what stands still.*P\.interpolate"),
+    (lambda x: P.Rectangle(width=x.value), r"place\(Rectangle\): it follows the ValueTracker 'speed'.*of a bar that grows, its full"),
+    (lambda x: P.VGroup(P.Rectangle(width=x.value), P.DecimalNumber(x.value, value_range=(0, 3))), "the Rectangle .* follows the Value"),
+    (lambda x: P.VGroup(P.Square(), P.Text("fast").move_to((x.value, 0, 0))), r"the Text 'fast' .*P\.Readout\(.*value_range="),
+    (lambda x: (lambda ax: P.VGroup(ax, ax.plot(lambda t: x.value*t)))(P.Axes((0, 2), (0, 2), x_length=3, y_length=3)),
+     r"the ParametricFunction .*P\.Axes\(\.\.\., within=area\)"),
+    (lambda x: (lambda d: P.VGroup(d, P.Square().next_to(d.live, P.UP)))(P.Dot()), r"the Square .* follows what the .* draws \(`\.live`\)"),
+    (lambda x: P.VGroup(P.Square(), P.Dot((P.expr.time(), 0, 0)), P.Dot((x.value, 0, 0))), "follows the time, as does 1 more of its parts")])
+def test_a_group_whose_edge_follows_a_value_names_it_and_what_to_write(group, says):
+    x = P.ValueTracker(1., key="speed")
+    with pytest.raises(ValueError, match=says) as e:
+        P.Area(0., 0., 4., 2.).place(group(x))
+    assert "TIME_VARYING_READ" not in str(e.value)

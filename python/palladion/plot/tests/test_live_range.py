@@ -329,3 +329,80 @@ def test_a_fill_of_a_graph_moved_off_its_axes_is_refused_and_one_moved_with_them
     P.VGroup(ax, curve).scale(.5, about_point=P.ORIGIN).shift(u.value * P.UP).rotate(P.PI / 2, about_point=P.ORIGIN)
     top = ax.get_area(curve)._base_vertices()[1:-1]
     np.testing.assert_allclose(top[:, 0].astype(float), .5, atol=1e-9)
+
+
+ROUTES = [((0, .38), (.24, .38)), ((0, 1), (.4, .5)), ((0, 10), (2, 3)), ((-1, 1), (-.1, .1)), ((0, 2), (.9, 1.1)),
+          ((0, 100), (90, 100)), ((-3, 3), (1, 1.2)), ((0, 1), (0, .001)), ((.125, .375), (.2, .225), (0, 5)),
+          ((1980, 2020), (2001, 2004)), ((0, 40000), (12000, 12500)), ((-.0004, .0004), (.0001, .00013))]
+
+
+@pytest.mark.parametrize("stops", [*ROUTES, *(tuple(reversed(r)) for r in ROUTES[:4])])
+def test_every_number_in_motion_is_the_exact_place_of_its_tick_among_even_steps(stops):
+    from decimal import Decimal
+
+    def step_of(v):
+        """The largest of 1, 2 and 5 times the powers of ten that `v` is a multiple of."""
+        return next(Decimal(d).scaleb(e) for e in range(6, -12, -1) for d in (5, 2, 1) if v % Decimal(d).scaleb(e) == 0)
+
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        view = P.LiveRange(*stops)
+        line = P.NumberLine(view, within=P.Area(-6, -1, 6, 1), include_numbers=True)
+        says = [m.node.source.replace("{,}", "").replace(",", "") for m in line.numbers]
+        values = []
+        for tex in says:
+            digits, _, power = tex.partition(r"\times 10^{")
+            values.append(Decimal(digits).scaleb(int(power.rstrip("}") or 0)))
+        reads = [[m.node.base("opacity"), m.get_center()[0]] for m in line.numbers]
+        ticks = [[m.node.base("opacity"), m.get_center()[0]] for m in line.ticks]
+        ends = [line.get_start()[0], line.get_end()[0], view.low, view.high]
+        for u in np.linspace(0, len(stops) - 1, 121 * (len(stops) - 1)):
+            view._progress.set_value(float(u))
+            x0, x1, low, high = at_base(ends, "line")
+            stands = {}  # how much shows of the tick at each place
+            for alpha, x in at_base(np.asarray(ticks, dtype=object), "ticks"):
+                stands[round(x, 6)] = max(alpha, stands.get(round(x, 6), 0.))
+            now = []
+            for v, (alpha, x) in zip(values, at_base(np.asarray(reads, dtype=object), "numbers")):
+                if alpha > .01:  # at its own value, or fading at the end it has just passed
+                    true = x0 + (x1 - x0) * (float(v) - low) / (high - low)
+                    at = min(max(true, x0), x1)
+                    assert abs(true - at) < .081
+                    assert max(a for p, a in stands.items() if abs(p - at) < 1e-5) >= alpha - 1e-6
+                    assert abs(x - at) < 1e-5 or v < 0 and -.2 < x - at < 0  # (digits are centred, not the sign)
+                    now.append((v, step_of(v), alpha if abs(true - at) < 1e-9 else None))
+            finest = min(step for _, step, _ in now)
+            assert all(v % finest == 0 for v, _, _ in now), (u, now)
+            for step in {step for _, step, _ in now}:  # what comes with a step comes as one
+                alphas = [alpha for _, s, alpha in now if s == step and alpha is not None]
+                assert not alphas or max(alphas) - min(alphas) < 1e-6, (u, step, now)
+
+
+def test_decimals_that_would_round_a_number_the_ruler_shows_are_refused():
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    view = P.LiveRange((0, 1), (.24, .38))
+    with using_measure_provider(Letters()):
+        with pytest.raises(ValueError, match=r"num_decimal_places=1 would write 0\.15 as 0\.1.*leave num_decimal_places out"):
+            P.NumberLine(view, length=8, include_numbers=True, decimal_number_config={"num_decimal_places": 1})
+        P.NumberLine(view, length=8, include_numbers=True, decimal_number_config={"num_decimal_places": 2})
+
+
+@pytest.mark.parametrize("x_range, asks, shown", [
+    ((.5, 3, 1), {}, [".5", "1.5", "2.5"]), ((.25, 1.25, .5), {}, [".25", ".75", "1.25"]),
+    ((0, .1, .025), {}, ["0", ".025", ".05", ".075"]), ((0, 1), {"numbers_to_include": [.25, .5]}, [".25", ".5"]),
+    ((-1.5, 1, 1), {}, ["-1", "0"]), ((0, .5, .125), {"decimal_number_config": {"color": "#ffffff"}}, ["0", ".125", ".25", ".375"]),
+    ((0, 1.1, .25), {"decimal_number_config": {"num_decimal_places": 1}}, ["0", ".2", ".5", ".8", "1"])])  # as asked
+def test_an_ordinary_line_writes_its_numbers_in_full(x_range, asks, shown):
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        line = P.NumberLine(x_range, length=8, include_numbers=True, **asks)
+        assert [float(m.node.source) for m in line.numbers][:len(shown)] == list(map(float, shown))
+        line = P.NumberLine((0, 4), length=8).add_numbers([.5, 1.25])
+        assert [m.node.source for m in line.numbers] == ["0.50", "1.25"]
+        assert line.get_number_mobject(1.5).node.source == "1.5"
