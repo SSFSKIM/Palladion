@@ -28,9 +28,11 @@
 //    alphas = 1 - ordered product of (1 - paint alpha) at each point.
 //    The last draw covering point zero supplies the current entity, even
 //    if zero. Never recover these point results from area colour.
+//  * Groups, clips, masks and blend modes: groups.h.
 // See record.h for X2. Background, shutter fold and output encoding
 // follow this boundary, even when a kernel elides the physical store.
 #pragma once
+#include "palladion/render/coverage2d/groups.h"
 #include "palladion/render/coverage2d/last_map.h"
 #include "palladion/render/coverage2d/record.h"
 #include "palladion/render/tier0/display_list.h"
@@ -60,6 +62,10 @@ struct OracleEntry {
 };
 using OracleBins = std::vector<std::vector<OracleEntry>>;
 
+// Off: every isolated group stays a level, for checking that folding changes no
+// picture. Not a picture's own option.
+enum class Folding { On, Off };
+
 class Model {
  public:
   explicit Model(t0::ThreadPool& pool) : pool_(pool) {}
@@ -67,12 +73,13 @@ class Model {
   // Maps: empty (each draw's transform as it is) or one per draw, which
   // then takes the transform's place.
   void render(const t0::DisplayList&, Output&, std::span<const uint8_t> demand = {}, float tolerance = 0.05f,
-              std::span<const LastMap> maps = {});
+              std::span<const LastMap> maps = {}, const GroupTable* groups = nullptr, Folding folding = Folding::On);
 
   OracleBins bins(const t0::DisplayList&, std::span<const LastMap> maps = {}, float tolerance = .05f);
 
  private:
-  void run(const t0::DisplayList&, Output&, std::span<const uint8_t>, float, std::span<const LastMap>, OracleBins*);
+  void run(const t0::DisplayList&, Output&, std::span<const uint8_t>, float, std::span<const LastMap>, const GroupTable*, Folding,
+           OracleBins*);
   t0::ThreadPool& pool_;
 };
 

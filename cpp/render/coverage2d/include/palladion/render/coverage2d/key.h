@@ -55,7 +55,7 @@ constexpr Key murmur128(std::span<const uint32_t> words, uint32_t bytes, uint32_
   return h;
 }
 
-enum Kind : uint32_t { Frame = 1, Tile, Entry, Segment };
+enum Kind : uint32_t { Frame = 1, Tile, Entry, Segment, Step, Clip, Sampled };
 
 template <size_t N>
 constexpr void add(Key& sum, const uint32_t (&item)[N]) {
@@ -94,5 +94,19 @@ inline void key_entry(Key& k, uint32_t rank, bool even_odd, int32_t corner, bool
 inline void key_segment(Key& k, uint32_t rank, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
   key_detail::add(k, {key_detail::Segment, rank, kVersion, kGridBits, uint32_t(x0), uint32_t(y0),
                       uint32_t(x1), uint32_t(y1)});
+}
+
+// Groups (groups.h). A tile without them has none of these terms.
+inline void key_sampled(Key& k) { key_detail::add(k, {key_detail::Sampled, kVersion, 0, 0}); }
+// An entry that is a border (record.h's kinds; 3 is a draw), has a clip (its
+// rank among those with an edge in the tile that are in use, plus one) or took
+// over a group.
+inline void key_step(Key& k, uint32_t rank, uint32_t kind, uint32_t clip, bool handed) {
+  key_detail::add(k, {key_detail::Step, rank, kVersion, kind, clip, uint32_t(handed), 0, 0});
+}
+// A clip; its segments are key_segment's, with kClipRank added.
+constexpr uint32_t kClipRank = 1u << 31;
+inline void key_clip(Key& k, uint32_t rank, uint32_t parent, bool even_odd, int32_t corner, uint32_t segments) {
+  key_detail::add(k, {key_detail::Clip, rank, kVersion, segments, uint32_t(even_odd), uint32_t(corner), parent, 0});
 }
 }  // namespace palladion::render::coverage2d
