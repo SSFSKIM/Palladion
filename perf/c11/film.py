@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -172,6 +173,66 @@ def total(rows, side, renderer):
     return sum(r["frames"]*r[side][renderer] for r in rows.values())/1000
 
 
+def finish(script, out, env, size, *flags):
+    """What an author runs, and what it says of itself. The clock is the whole command's."""
+    start = time.monotonic()
+    done = subprocess.run([sys.executable, script, "--encode", "--preset", PRESETS[size], "--size", size, "--out", out, *flags],
+                          env=env, cwd=suite.ROOT, capture_output=True, text=True, timeout=1800)
+    wall = time.monotonic() - start
+    out.with_suffix(".log").write_text(done.stdout + done.stderr)
+    require(done.returncode == 0, f"{out.name} failed: {done.stderr[-2000:]}")
+    report = json.loads((out/"report.json").read_text())
+    build, encode, master = (next(j for j in report["jobs"] if j["job"] == name) for name in ("build", "encode", "master"))
+    return dict(wall_s=wall, script_s=report["builder_seconds"], build_s=build["job_seconds"], frames=build["frames"],
+                package=build["package_hash"], plan_s=encode["plan_seconds"], picture_s=encode["seconds"],
+                draw_s=encode["job_seconds"] - encode["plan_seconds"], sound_s=master["mix_seconds"], join_s=master["join_seconds"],
+                sound_kept=master["sound_kept"], **{k: encode[k] for k in ("chunks", "chunks_made", "rendered", "reused", "cached", "kept")})
+
+
+PRESETS = {"1920x1080": "master-1080p", "3840x2160": "master-4k"}
+
+
+def host():
+    ask = ["nvidia-smi", "--query-gpu=name,driver_version,clocks.applications.graphics", "--format=csv,noheader"]
+    gpu = subprocess.run(ask, capture_output=True, text=True).stdout.strip() if shutil.which("nvidia-smi") else None
+    return dict(cpus=os.cpu_count(), gpu=gpu, commit=(suite.ROOT/".pld-sync-commit").read_text().strip())
+
+
+def sitting(directory, size, names=SHOTS, edits=SHOTS):
+    """The film from nothing, again unchanged, after one edit in each shot, and an edited film from nothing. One daemon,
+    warm: a short film of the same settings goes first and isn't recorded."""
+    from . import executor
+    directory.mkdir()
+    env = dict(os.environ, PALLADION_CACHE_DIR=str(directory/"cache"), PALLADION_DAEMON=str(suite.BIN/"palladiond"),
+               PALLADION_DAEMON_IDLE_EXIT="600")
+    rows = {}
+    with tempfile.TemporaryDirectory(prefix="c11-film-", dir="/tmp") as runtime:
+        env["PALLADION_RUNTIME_DIR"] = runtime
+        def take(name, script, *flags):
+            rows[name] = finish(script, directory/name, env, size, *flags)
+            print(size, name, json.dumps(rows[name]), flush=True)
+        try:
+            projects = {}
+            for name in (None, *edits):
+                projects[name] = directory/"projects"/(name or "original")
+                projects[name].mkdir(parents=True)
+                stage(projects[name], names, edit=name)
+            (directory/"projects/warm").mkdir()
+            script, _ = stage(directory/"projects/warm", ("area_scale_native",))
+            finish(script, directory/"warm", env, size, "--no-cache")
+            original = projects[None]/"scene.py"
+            take("first", original)
+            take("again", original)
+            for name in edits:
+                take(f"edit-{name}", projects[name]/"scene.py")
+            take("again-last", original)
+            take("whole", projects[edits[0]]/"scene.py", "--no-cache")
+        finally:
+            executor.stop_private(suite.BIN/"palladion", env)
+    (directory/"sitting.json").write_text(json.dumps(dict(host(), size=size, shots=list(names), rows=rows), indent=1))
+    return rows
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -181,6 +242,11 @@ if __name__ == "__main__":
     p = sub.add_parser("check", help="compare each shot's pictures in the film with its own alone")
     p = sub.add_parser("cost", help="what a frame costs to describe, alone and in films of growing length")
     p.add_argument("out", type=Path)
+    p = sub.add_parser("sitting", help="on a booked device under tools/measure: the film to a finished file, and again after edits")
+    p.add_argument("directory", type=Path)
+    p.add_argument("--size", choices=PRESETS, default="1920x1080")
+    p.add_argument("--shots", nargs="+", choices=SHOTS, default=list(SHOTS), help="a shorter film, for a check")
+    p.add_argument("--edits", nargs="+", choices=SHOTS, help="default: every shot's")
     args = parser.parse_args()
     if args.command == "stage":
         args.directory.mkdir()
@@ -191,6 +257,8 @@ if __name__ == "__main__":
         for row in rows:
             print(*row)
         require(not any(r[2] for r in rows), "a shot looks different in the film")
+    elif args.command == "sitting":
+        sitting(args.directory.resolve(), args.size, args.shots, args.edits or args.shots)
     else:
         record = {}
         plain = tuple(n for n in SHOTS if n not in CLOCK)
