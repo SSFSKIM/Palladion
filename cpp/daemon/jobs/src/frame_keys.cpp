@@ -17,7 +17,7 @@ namespace palladion::daemon::jobs::detail {
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
   static scene::SceneCache cache(ipc::frame_path_from_env() == ipc::FramePath::Loop ? 2 : 0);
   ir::Diagnostics d;
-  std::shared_ptr<const scene::OpenedScene> scene = cache.open(package.container(), d);
+  std::shared_ptr<const scene::OpenedScene> scene = cache.open(package.package(), d);
   if (scene) return scene;
   std::string why = "the package's scene cannot be opened";
   for (const ir::Diagnostic& i : d.items()) why += "\n" + i.to_json();
