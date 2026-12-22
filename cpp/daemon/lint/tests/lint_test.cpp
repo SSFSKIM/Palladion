@@ -3,9 +3,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <functional>
 #include <set>
 
 #include "hand_glyphs.h"
+#include "narrated.h"
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/lint/moments.h"
 #include "scene_build.h"
@@ -523,6 +525,46 @@ std::vector<std::int64_t> settled(et::Package& p) {
 }
 
 // Every frame is the last sample of a rest: samples are six frames apart at 60 fps.
+// A square that moves for half a second, a narration from 1 s (its last word ends at 3.5 s), a
+// second move `next` seconds in, and five seconds of nothing at the end.
+ir::Diagnostics quiet(double next, const std::function<void(et::Package&)>& change = {}, bool narrated = true) {
+  et::Package p;
+  const std::uint32_t a = shape(p, 0, 0, 1, 1);
+  const std::uint32_t first = p.frames(kSecond / 2), hold = p.frames(std::llround((next - 0.5) * kSecond)),
+                      second = p.frames(kSecond / 2), close = p.frames(5 * kSecond);
+  p.t().intervals[first]->provenance = et::at_line(40);
+  const std::uint32_t lead = p.frames(kSecond), voice = p.frames(3 * kSecond, "voice");
+  p.t().root = p.par({p.seq({first, hold, second, close}), p.seq({lead, voice})});
+  p.tween(a, P::Translation, first, constant({0, 0, 0}), constant({1, 0, 0}));
+  p.tween(a, P::Translation, second, constant({1, 0, 0}), constant({2, 0, 0}));
+  if (narrated) lint::test::narrate(p, voice, true);
+  if (change) change(p);
+  return lint_of(p);
+}
+
+TEST(Lint, NothingMovesAndNobodySpeaks) {
+  const ir::Diagnostics d = quiet(9);
+  ASSERT_EQ(d.items().size(), 1u) << et::messages(d);  // the hold the film closes on is meant
+  EXPECT_EQ(d.items()[0].code->code, "DEAD_AIR");
+  // The second move starts on frame 540, where the square still stands as it stood.
+  EXPECT_NE(d.items()[0].message.find("for 5.5 s (frames 210 to 540)"), std::string::npos) << d.items()[0].message;
+  EXPECT_EQ(d.items()[0].line, 40u);  // the move before it
+}
+
+TEST(Lint, AShortPauseASceneWithoutSpeechAndAMovingOneAreNotDeadAir) {
+  EXPECT_EQ(et::messages(quiet(7)), "");
+  EXPECT_EQ(et::messages(quiet(9, {}, false)), "");
+  EXPECT_EQ(et::messages(quiet(9, [](et::Package& p) {
+    const std::uint32_t dot = shape(p, -3, 0, 0.2, 0.2), wait = p.frames(6 * kSecond), blink = p.frames(12), rest = p.elastic(0);
+    p.t().intervals[p.t().root]->children.push_back(p.seq({wait, blink, rest}));
+    p.tween(dot, P::Opacity, blink, constant({1}), constant({0.5}));
+  })), "");
+  // A clip that came without its words: it may speak to its end, at 4 s.
+  auto wordless = [](et::Package& p) { p.pkg->composition->narrations[0]->words.clear(); };
+  EXPECT_EQ(et::messages(quiet(7.8, wordless)), "");
+  EXPECT_NE(et::messages(quiet(7.8)), "");
+}
+
 TEST(Moments, EveryRestOnceAndABuildUpOnlyWhenComplete) {
   et::Package p;  // a, then b beside it, then both leave as c comes: two pictures
   const std::uint32_t a = shape(p, -2, 0, 1, 1), b = shape(p, 0, 0, 1, 1), c = shape(p, 2, 0, 1, 1);

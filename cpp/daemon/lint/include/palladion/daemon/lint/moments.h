@@ -33,4 +33,11 @@ struct Moments {
 std::vector<std::int64_t> settled_frames(const ir::Container& package, const eval::SceneEvaluator& evaluator,
                                          const Moments& options = {});
 
+struct Stretch {
+  std::int64_t first, last;  // frames
+};
+
+/// Where nothing on screen changes for `least` seconds or longer: the whole picture, not one element.
+std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, double least);
+
 }  // namespace palladion::daemon::lint

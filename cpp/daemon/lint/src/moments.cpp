@@ -74,14 +74,18 @@ class Inputs {
   std::map<ir::Hash, std::vector<std::uint32_t>> leaves_;
 };
 
-}  // namespace
+// What each node looks like at each instant, then at the last frame where no instant falls on it.
+struct Looks {
+  Instants instants;
+  std::size_t tenths;                         // the instants; `at` may hold the last frame besides
+  std::vector<std::vector<std::uint64_t>> at;  // by instant, by node: 0 when it is not seen
 
-std::vector<std::int64_t> settled_frames(const ir::Container& package, const eval::SceneEvaluator& evaluator,
-                                         const Moments& options) {
+  std::int64_t frame(std::size_t k) const { return k < tenths ? instants.frame(k) : instants.frames - 1; }
+};
+
+Looks looks_of(const S::Composition& c, const eval::SceneEvaluator& evaluator) {
   const std::int64_t frames = evaluator.duration();
-  const S::Composition* c = package.package()->composition();
-  if (frames <= 0 || !c || !c->nodes()) return {};
-  const auto& nodes = *c->nodes();
+  const auto& nodes = *c.nodes();
   const std::uint32_t n = nodes.size();
   std::vector<std::vector<std::uint32_t>> children(n);
   std::vector<std::uint32_t> roots, view;  // `view`: what every solid's picture depends on
@@ -92,19 +96,15 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
 
   const eval::FrameGrid& grid = evaluator.grid();
   const Instants instants(grid, frames);
-  // The last frame is looked at too, after the instants where none of them falls on it.
-  const std::size_t tenths = instants.count(), samples = tenths + (instants.frame(tenths - 1) != frames - 1);
-  auto frame_of = [&](std::size_t k) { return k < tenths ? instants.frame(k) : frames - 1; };
-  // The frames between two samples are not looked at, so a rest is known to hold from its first
-  // sample to its last, and its last sample is the frame taken.
-  std::vector<std::vector<std::uint64_t>> looks(samples);
+  Looks looks{instants, instants.count(), {}};
+  looks.at.resize(looks.tenths + (instants.frame(looks.tenths - 1) != frames - 1));
   struct Own {
     Ink ink;
     Inputs inputs;
   };
-  in_parallel(samples, [&] { return Own{Ink(evaluator, *c), Inputs(evaluator)}; }, [&](std::size_t k, Own& own) {
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(frame_of(k)));
-    std::vector<std::uint64_t>& out = looks[k];
+  in_parallel(looks.at.size(), [&] { return Own{Ink(evaluator, c), Inputs(evaluator)}; }, [&](std::size_t k, Own& own) {
+    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(looks.frame(k)));
+    std::vector<std::uint64_t>& out = looks.at[k];
     out.resize(n);
     std::uint64_t seen_from = 0;
     for (std::uint32_t i : view) {
@@ -141,8 +141,35 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
       under.emplace_back(i, b);
     }
   });
+  return looks;
+}
 
-  // Each rest, as samples [first, last].
+}  // namespace
+
+std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvaluator& evaluator, double least) {
+  const S::Composition* c = package.package()->composition();
+  if (evaluator.duration() <= 0 || !c || !c->nodes()) return {};
+  const Looks looks = looks_of(*c, evaluator);
+  std::vector<Stretch> out;
+  for (std::size_t k = 0, end; k < looks.at.size(); k = end) {
+    end = k + 1;
+    while (end < looks.at.size() && looks.at[end] == looks.at[k]) ++end;
+    if (end - k >= looks.instants.in(least)) out.push_back({looks.frame(k), looks.frame(end - 1)});
+  }
+  return out;
+}
+
+std::vector<std::int64_t> settled_frames(const ir::Container& package, const eval::SceneEvaluator& evaluator,
+                                         const Moments& options) {
+  const S::Composition* c = package.package()->composition();
+  if (evaluator.duration() <= 0 || !c || !c->nodes()) return {};
+  const std::uint32_t n = c->nodes()->size();
+  const Looks looked = looks_of(*c, evaluator);
+  const auto& [instants, tenths, looks] = looked;
+  const std::size_t samples = looks.size();
+
+  // Each rest, as samples [first, last]. The frames between two samples are not looked at, so a rest
+  // is known to hold from its first sample to its last, and its last sample is the frame taken.
   struct Rest {
     std::size_t first, last;
   };
@@ -173,8 +200,8 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
     for (std::size_t k = from + 1; k <= t; ++k)
       if (changed[k]) moving.push_back(k);
     const std::size_t parts = moving.size() / gap + 1;
-    for (std::size_t p = 1; p < parts; ++p) out.push_back(frame_of(moving[moving.size() * p / parts]));
-    out.push_back(frame_of(t));
+    for (std::size_t p = 1; p < parts; ++p) out.push_back(looked.frame(moving[moving.size() * p / parts]));
+    out.push_back(looked.frame(t));
     from = t;
   }
   return out;

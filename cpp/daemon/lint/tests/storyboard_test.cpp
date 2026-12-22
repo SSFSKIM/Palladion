@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "hand_glyphs.h"
+#include "narrated.h"
 #include "scene_build.h"
 
 namespace et = palladion::eval::test;
@@ -36,24 +37,6 @@ et::HandEquation abc(et::Package& p) {
 
 void opacity(et::Package& p, std::uint32_t node, std::uint32_t during, double from, double to) {
   p.tween(node, P::Opacity, during, constant({from}), constant({to}));
-}
-
-// 3 s of audio on `leaf`'s start: "Half, then a quarter." with "Half" at 0.5 s and "quarter" at 2 s.
-void narrate(et::Package& p, std::uint32_t leaf, bool measured) {
-  constexpr std::int64_t s = palladion::eval::kFlicksPerSecond;
-  auto blob = std::make_unique<S::BlobT>();
-  const std::array<std::uint8_t, 32> digest{0x11};
-  blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(digest));
-  blob->size = 10;
-  blob->role = "narration";
-  p.pkg->blobs.push_back(std::move(blob));
-  auto clip = std::make_unique<S::NarrationClipT>();
-  clip->interval = leaf;
-  clip->duration = 3 * s;
-  clip->text = "Half, then a quarter.";
-  clip->words = {{0, 4, s / 2, s}, {6, 10, s, s * 5 / 4}, {11, 12, s * 3 / 2, s * 7 / 4}, {13, 20, 2 * s, s * 5 / 2}};
-  clip->cue_grade = measured;
-  p.pkg->composition->narrations.push_back(std::move(clip));
 }
 
 TEST(Storyboard, NamesTheTextsThatCameAndWent) {
@@ -116,7 +99,7 @@ TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
     p.constrain({K::IntervalStart, voice}, {K::IntervalStart, pair}, 2 * s, 2 * s);  // on "quarter"
     p.tween(a, P::Translation, grow, constant({0, 0, 0}), constant({1, 0, 0}));
     p.tween(a, P::Translation, next, constant({1, 0, 0}), constant({2, 0, 0}));
-    narrate(p, voice, measured);
+    lint::test::narrate(p, voice, measured);
     const std::string md = markdown(p);
     // The square rests to 3 s, when "quarter" begins, then to the end.
     EXPECT_TRUE(has(md, "s | Half, then a |")) << md;

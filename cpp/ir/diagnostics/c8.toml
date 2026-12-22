@@ -21,6 +21,11 @@ severity = "warning"
 summary = "A line runs through a text's letters, or a shape is painted over some of them, for a second or longer."
 fix = "Move the text or the line, or put a backing behind the text; the message names both and the frames."
 
+[DEAD_AIR]
+severity = "warning"
+summary = "In a narrated scene nothing on screen changes and no word is spoken for four seconds or longer, other than the hold the film closes on."
+fix = "Shorten the wait after the line named, start what comes next sooner, or let something move or be said there; the message gives the frames."
+
 [ACCEPTANCE_UNUSED]
 severity = "warning"
 summary = "A `# lint: ok` comment accepts nothing: lint reports no finding of that code at its statement."

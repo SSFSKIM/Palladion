@@ -13,6 +13,8 @@
 
 #include "elements.h"
 #include "ink.h"
+#include "palladion/daemon/lint/moments.h"
+#include "speech.h"
 #include "sweep.h"
 
 namespace palladion::daemon::lint {
@@ -29,6 +31,7 @@ constexpr double kReadable = 0.5;   // below this opacity a text or a line is ar
 constexpr double kOpaque = 0.8;     // a fill at least this opaque hides what is under it
 constexpr double kMargin = 0.01;    // frame units, a pixel at 1080p: ink that close is cut by the last row
 constexpr double kOverlap = 0.15;   // of the smaller letter's box, on both axes: letters that touch are not this
+constexpr double kDeadAir = 4.0;    // seconds with nothing moving and nothing said: a viewer thinks it stopped
 constexpr double kHidden = 0.25;    // of a letter's ink: with less gone it still reads
 
 // ---------------------------------------------------------------- one instant
@@ -251,6 +254,64 @@ std::string seconds(double v) {
   return b;
 }
 
+// In a narrated scene, where the picture stands still and nobody speaks. The hold the film closes
+// on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
+void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
+  const S::ScenePackage& pkg = *package.package();
+  const eval::FrameGrid& grid = evaluator.grid();
+  const Speech speech(pkg, [&](std::int64_t frame) { return grid.frame_start(frame); });
+  if (speech.clips.empty()) return;
+  std::vector<std::pair<std::int64_t, std::int64_t>> busy;  // Flicks
+  for (const Speech::Clip& c : speech.clips) {
+    if (c.words.empty()) busy.emplace_back(c.start, c.end);  // no telling when it speaks
+    for (const Speech::Word& w : c.words) busy.emplace_back(w.t0, w.t1);
+  }
+  const S::Composition& c = *pkg.composition();
+  const auto& solved = *pkg.baked()->solved();  // a narrated package has it: Speech read it
+  if (c.generated())  // a video plays: no node of the scene shows it
+    for (const S::GeneratedClip* g : *c.generated())
+      busy.emplace_back(grid.frame_start(solved.Get(g->interval())->start()), grid.frame_start(solved.Get(g->interval())->end()));
+  std::sort(busy.begin(), busy.end());
+
+  const std::int64_t end = grid.frame_start(evaluator.duration());
+  auto report = [&](std::int64_t from, std::int64_t to) {
+    if (eval::FrameGrid::seconds(to - from) < kDeadAir || to >= end) return;
+    const S::Clip* before = nullptr;
+    const S::Track* on = nullptr;
+    std::int64_t latest = -1;
+    if (c.tracks())
+      for (const S::Track* t : *c.tracks())
+        if (t->clips())
+          for (const S::Clip* k : *t->clips())
+            if (const std::int64_t e = grid.frame_start(solved.Get(k->interval())->end()); e < to && e > latest)
+              latest = e, before = k, on = t;
+    const std::int64_t first = grid.frame_at(from), last = grid.frame_at(to - 1);
+    ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code("DEAD_AIR"),
+                                        "nothing on screen changes and no word is spoken for " + seconds(eval::FrameGrid::seconds(to - from)) +
+                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")");
+    d.time_start = from, d.time_end = to;
+    d.measured = eval::FrameGrid::seconds(to - from), d.threshold = kDeadAir;
+    if (!before) return;
+    d.node_id = c.nodes()->Get(on->node())->id();
+    const S::Interval* v = c.timing()->intervals()->Get(before->interval());
+    if (const S::Provenance* p = v->provenance() ? v->provenance() : before->provenance()) {
+      d.file = p->file() ? p->file()->str() : "";
+      d.line = p->line();
+    }
+  };
+  for (const Stretch& s : stills(package, evaluator, kDeadAir)) {
+    std::int64_t from = grid.frame_start(s.first);
+    const std::int64_t to = grid.frame_start(s.last + 1);
+    for (const auto& [a, b] : busy) {
+      if (b <= from) continue;
+      if (a >= to) break;
+      if (a > from) report(from, a);
+      from = std::max(from, b);
+    }
+    if (from < to) report(from, to);
+  }
+}
+
 }  // namespace
 
 void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
@@ -322,6 +383,8 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
              l.first, l.last);
     }
   }
+
+  dead_air(package, evaluator, diagnostics);
 
   // -- never seen -------------------------------------------------------------------------------
   // Judged by source line, a text by itself: of a grid's lines, or an illustration's parts, some
