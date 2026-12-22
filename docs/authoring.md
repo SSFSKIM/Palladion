@@ -27,6 +27,8 @@ P.run(scene)
 
 From a checkout with the release tools built, run `tools/env python3 scene.py --encode --lint --out preview`. Watch `preview/scene.mp4`. In a narrated scene it has the narration, at an even loudness, and its captions are `preview/scene.vtt`. The closed scene is `preview/scene.pldn`; the renderer does not need the Python script to play it. Use `--sheet` instead of `--encode` to inspect individual poses, not to judge motion.
 
+While you are changing a scene, run `tools/env build/release/bin/palladion preview scene.py --at 1.5` instead. It writes the frame at 1.5 s to `scene.out/scene.frame.png` first and says so, then the contact sheet (`--no-sheet` leaves it out). From the second run on it starts faster than `python3 scene.py`, and does the same otherwise.
+
 ## Make an edit
 
 Change `.5 * u**2` to `.25 * u**2` and the sweep from `run_time=2` to `run_time=3`. Nothing else needs retiming. The curve and the point both read `on_curve`. The label reads the point, and neither follower uses a Python loop.

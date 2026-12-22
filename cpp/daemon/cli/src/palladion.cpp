@@ -18,6 +18,7 @@
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
 //   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]
+//   palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
@@ -81,6 +82,7 @@
 #include "job_io.h"
 #include "json.h"
 #include "master.h"
+#include "preview.h"
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
@@ -110,6 +112,7 @@ const char* kUsageText =
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
     "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]\n"
+    "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n";
 
@@ -567,6 +570,9 @@ int daemon(cli::Client& c, const Args& a) {
 
 int main(int argc, char** argv) {
   ::signal(SIGPIPE, SIG_IGN);
+  // Not this parser's: the flags are the script's, and the second is preview's own.
+  if (argc > 1 && std::strcmp(argv[1], "preview") == 0) return cli::preview(argc - 2, argv + 2);
+  if (argc > 1 && std::strcmp(argv[1], "spare-keeper") == 0) return cli::keep_spare(argc - 2, argv + 2);
   Args a;
   try {
     a = parse(argc, argv);

@@ -16,6 +16,7 @@ way names the script it means, `run(scene, script=...)`, and sets its measure pr
 from __future__ import annotations
 
 import sys
+import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -64,6 +65,17 @@ def _using(scope):
         yield scope
     finally:
         build_scope.reset(token)
+
+
+loaded = time.perf_counter()  # while `import palladion` ran
+taken: float | None = None  # when this process, a spare one, took its script (runner/spare.py)
+
+
+def builder() -> dict:
+    """The process this scene is built in, for the run's report: a fresh Python or the spare one,
+    and the seconds from the SDK's import, or from the spare taking the script, to now."""
+    return {"process": "fresh" if taken is None else "spare",
+            "script_seconds": round(time.perf_counter() - (loaded if taken is None else taken), 4)}
 
 
 def scene_script() -> Path | None:
