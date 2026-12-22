@@ -1,7 +1,9 @@
 #include "palladion/render/source/setup.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "palladion/gpu/gpu.h"
@@ -57,9 +59,12 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   return std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
 }
 
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry, gpu::Device& device) {
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry, gpu::Device& device,
+                                                       std::uint32_t threads) {
+  // On Metal two pipelines of one module wait for each other's compile, and nobody has timed it.
+  if (!threads) threads = device.deviceClass() == gpu::DeviceClass::AppleTile ? 1 : std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
   std::string why;
-  auto pipelines = graph::Pipelines::warm(registry, device, nullptr, &why);
+  auto pipelines = graph::Pipelines::warm(registry, device, nullptr, &why, threads);
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
 }

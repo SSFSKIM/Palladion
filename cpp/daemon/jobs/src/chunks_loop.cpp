@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -41,7 +42,9 @@ constexpr auto kSettles = 60s;
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
-  std::shared_ptr<const graph::Pipelines> pipelines;  // from the first chunk on
+  // Being made since the first request, which is a plan: beside the frames' keys. Asked for by make(), before anything is
+  // drawn. The process's end waits for no thread of it (palladiond.cpp).
+  std::shared_future<std::shared_ptr<const graph::Pipelines>> pipelines;
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
   std::shared_ptr<media::LoopEncoder> encoder;
@@ -77,6 +80,16 @@ LoopGpu& loop_gpu() {
   g.registry = source::make_registry(device->deviceClass());
   g.device = std::move(device);
   return g;
+}
+
+void warm(LoopGpu& g) {
+  if (g.pipelines.valid()) return;
+  g.pipelines = std::async(std::launch::async, [&g] {
+    const auto start = std::chrono::steady_clock::now();
+    auto made = source::warm_pipelines(*g.registry, *g.device);
+    std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", made->size(), seconds_since(start));
+    return made;
+  });
 }
 
 [[noreturn]] void end_daemon(const JobRequest& q, const std::string& why) {
@@ -196,6 +209,7 @@ class LoopChunks final : public ChunkPath {
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = m_.backend + " " + g_.device->facts().adapter;
     m_.shutter_steps = std::max(1u, preset_->table.settings->shutter_steps);
+    warm(g_);
   }
 
   const ChunkMaker& maker() const override { return m_; }
@@ -275,11 +289,12 @@ class LoopChunks final : public ChunkPath {
     if (!scene || scene->package_hash() != a_.package.container().package_hash)
       throw JobError("the package at " + a_.package_file.string() + " changed while it was read");
     refuse_expression_surfaces(*a_.package.container().package());
-    if (!g_.pipelines) {
-      const auto start = std::chrono::steady_clock::now();
-      g_.pipelines = source::warm_pipelines(*g_.registry, *g_.device);
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", g_.pipelines->size(),
-                   seconds_since(start));
+    warm(g_);
+    try {
+      g_.pipelines.get();
+    } catch (...) {
+      g_.pipelines = {};  // the next request tries again
+      throw;
     }
     Making out;
     out.store = std::make_shared<source::PreloadedStore>(*g_.device);
@@ -313,7 +328,7 @@ class LoopChunks final : public ChunkPath {
     loop::EngineJob job;
     job.registry = g_.registry;
     job.preset = preset_;
-    job.pipelines = g_.pipelines;
+    job.pipelines = g_.pipelines.get();
     job.renderEpoch = m_.render_epoch;
     job.spec.window = by.window;
     job.spec.streams.push_back({s->positions(), 0});

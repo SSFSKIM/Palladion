@@ -926,8 +926,14 @@ class Pipelines {
   /// of its own. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
   /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
   /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
+  /// `threads`, the caller's among them, create the pipelines side by side: a driver that has none of them cached can
+  /// take a good part of a second over each. Where the host has no more threads to give, fewer make them all. The set is
+  /// the one a single thread makes. A refusal still names the first in the registry's order; none after it is started,
+  /// but those under way are finished, so the device may have counted more than one incident. What a creation throws
+  /// comes out of this call.
   static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
-                                               const Pipelines* base = nullptr, std::string* error = nullptr);
+                                               const Pipelines* base = nullptr, std::string* error = nullptr,
+                                               std::uint32_t threads = 1);
   /// An implementation's pipelines in its declared order, or null when the set does not hold it, by name: the set's
   /// own entry for the kind and id. A fused form is named by kind "" and its id.
   const std::vector<gpu::Pipeline*>* of(std::string_view kind, std::string_view id) const;

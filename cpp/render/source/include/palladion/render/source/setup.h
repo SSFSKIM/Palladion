@@ -1,6 +1,7 @@
 // What a job of the frame loop needs beside its source and its sinks, made one way for everything that draws: the
 // daemon and the programs that measure and compare it, so that what is timed is what ships.
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -31,8 +32,9 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,
                                                          gpu::Device&,
                                                          const std::function<void(schema::PresetT&)>& change = {});
-// Every pipeline of the registry, compiled: the slow part, and the same for every preset.
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&);
+// Every pipeline of the registry, compiled: the slow part, and the same for every preset. On so many threads; 0 is as many
+// as help on the device's class and this host.
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&, std::uint32_t threads = 0);
 
 // Whose frames these are. The registry's content is the shader pack. The colour code has no hash of its own yet, so the
 // engine's build stands for it: two builds never share an epoch or a colour configuration.
