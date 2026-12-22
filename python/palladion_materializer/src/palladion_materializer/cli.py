@@ -16,7 +16,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .blobstore.local import BlobStore, blob_root
 from .blobstore.remote import RemoteError, hydrate, open_remote, push
@@ -28,18 +28,22 @@ from .formats.lockfile import lock_dir_for
 from .formats.manifest import load_manifest
 
 
-def _lock_dir(args: argparse.Namespace) -> Path:
+def _lock_dir(args: argparse.Namespace, manifest: Mapping[str, Any] | None = None) -> Path:
     if getattr(args, "lock_dir", None):
         return Path(args.lock_dir)
     if getattr(args, "scene", None):
-        return lock_dir_for(args.scene)
+        script = Path(args.scene)
+        if manifest is not None and manifest["scene"].startswith(script.stem + "."):  # one scene of a film's script
+            script = script.with_name(manifest["scene"] + ".py")
+        return lock_dir_for(script)
     raise UsageError("name the checkout's lock directory with --lock-dir or --scene")
 
 
 def _scene_args(p: argparse.ArgumentParser, manifest: bool = False) -> None:
     g = p.add_mutually_exclusive_group()
     g.add_argument("--lock-dir", help="the scene's lock directory (<scene>.lock)")
-    g.add_argument("--scene", help="the scene script; its lock directory is <scene>.lock beside it")
+    g.add_argument("--scene", help="the scene script; its lock directory is <scene>.lock beside it (one scene "
+                                     "of a film's script: the script with --manifest, else <stem>.NAME.py)")
     if manifest:
         p.add_argument("--manifest", required=True, help="the build's request manifest (requests.json)")
 
@@ -201,7 +205,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "run":
         return _run(args, m)
     if args.cmd == "plan":
-        items = m.plan(load_manifest(args.manifest, m.capabilities), _lock_dir(args))
+        manifest = load_manifest(args.manifest, m.capabilities)
+        items = m.plan(manifest, _lock_dir(args, manifest))
         _out(args, items, "\n".join(
             f"{i['id']:32} {i['status']:20} would {i['would']}"
             + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" if i["would"] == "call" else "")
@@ -210,7 +215,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         ))
         return 0
     if args.cmd == "materialize":
-        rep = m.materialize(load_manifest(args.manifest, m.capabilities), _lock_dir(args),
+        manifest = load_manifest(args.manifest, m.capabilities)
+        rep = m.materialize(manifest, _lock_dir(args, manifest),
                             ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate)
         return _outcomes(args, rep.outcomes, rep.walked)
     if args.cmd == "go-ahead":
@@ -237,7 +243,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "reject":
         return _outcomes(args, [m.reject(args.asset, args.blob, args.by, _lock_dir(args), args.note)])
     if args.cmd == "accept":
-        return _outcomes(args, [m.accept(load_manifest(args.manifest, m.capabilities), args.asset, args.by, _lock_dir(args))])
+        manifest = load_manifest(args.manifest, m.capabilities)
+        return _outcomes(args, [m.accept(manifest, args.asset, args.by, _lock_dir(args, manifest))])
     if args.cmd == "reconcile":
         rep = m.walk()
         return _outcomes(args, rep.walked)

@@ -3,7 +3,7 @@
 Each scene is `python3 <script> [--scene NAME] --out <film's out>/<name> ...` in a process of its own
 (palladion/copies.py): its package, its diagnostics and its exit status are that command's, and what it prints
 comes under its name when it ends. This process makes no scene. It checks the cuts against the
-packages and writes `<stem>.film.json`, last, when every scene is built; a failed run leaves none.
+packages and writes `<stem>.film.json`, last, when every scene is built. It removes an earlier run's first.
 
     <stem>.film.json    the packages in order, and which frames of each are shown
     <stem>.sheet.png    pictures of every shot (--sheet), 24 a page: `<stem>.sheet.2.png` and on
@@ -75,7 +75,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
         os.execve(command[0], command, environment)
     invocation.scene_name = shot.name
     if flags.lint or flags.strict or flags.all:
-        invocation.scene_lines = _lines(shot.call)
+        invocation.scene_lines = _lines(shot.call, script)
     scene = shot.call()
     if isinstance(scene, Film) or not hasattr(scene, "to_wire"):
         _say(f"--scene {shot.name}: the function gave {type(scene).__name__}, not a scene")
@@ -83,17 +83,19 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     return scene
 
 
-def _lines(call) -> range | None:
+def _lines(call, script) -> tuple[Path, range]:
+    """The file a scene's callable is in, and its lines there; none of the script's where Python can't say."""
     import functools
     import inspect
 
     while isinstance(call, functools.partial):
         call = call.func
     try:
-        lines, first = inspect.getsourcelines(inspect.unwrap(call))
+        call = inspect.unwrap(call)
+        lines, first = inspect.getsourcelines(call)
+        return Path(inspect.getsourcefile(call)).resolve(), range(first, first + len(lines))
     except (OSError, TypeError):
-        return None
-    return range(first, first + len(lines))
+        return Path(script or "."), range(0)
 
 
 # ------------------------------------------------------------------ the film
