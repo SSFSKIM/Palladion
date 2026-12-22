@@ -13622,6 +13622,89 @@ TEST(Frame, PoisonFillsWhatIsNeitherCarriedNorStream) {
     EXPECT_EQ(v, 0u);
 }
 
+// A producer that leaves part of a product unwritten leaves the pattern there, not what the memory held before: here
+// the bytes an earlier product, made whole, left in the same memory.
+TEST(Frame, PoisonFillsAProductAsItsFirstProducerBindsIt) {
+    for (bool poison : {true, false}) {
+        SCOPED_TRACE(poison ? "poison" : "no poison");
+        DeviceOptions o;
+        o.poison = poison, o.poisonPattern = 0xA5A5A5A5u;
+        Fixture f(DeviceClass::VulkanCore, o);
+        const auto make = [&](int written, uint8_t value) {
+            auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "p"}}, "p");
+            Builder b;
+            const uint32_t out = b.product(true, 256);
+            b.compute({{out, W, kStageCompute}});
+            auto r = f.record(f.admit(1 * KiB), b.build(), Bindings{{{p, 0, nullptr, 0}}});
+            std::memset(f.t->bytes(*r, out).data(), value, written);
+            f.submitAll(r);
+            f.t->completeAll();
+            EXPECT_EQ(p->state(), ProductState::Complete);
+            return p;
+        };
+        auto whole = make(256, 0x11);
+        const uint64_t was = whole->location(0).buffer;
+        whole.reset();
+        EXPECT_TRUE(f.d().reclaim());
+        auto half = make(128, 0x22);
+        ASSERT_EQ(half->location(0).buffer, was) << "the case is not over the first product's memory";
+        for (int reader = 0; reader < 2; ++reader) {
+            Builder b;
+            const uint32_t in = b.product(false, 256);
+            b.compute({{in, R, kStageCompute}, {b.scratch(256), W, kStageCompute}});
+            auto r = f.record(f.admit(1 * KiB), b.build(), Bindings{{{half, 0, nullptr, 0}, {}}});
+            const auto got = f.t->bytes(*r, in);
+            EXPECT_EQ(uint8_t(got[127]), 0x22) << "a reader filled it";
+            EXPECT_EQ(uint8_t(got[128]), poison ? 0xA5 : 0x11);
+            EXPECT_EQ(uint8_t(got[255]), poison ? 0xA5 : 0x11);
+        }
+    }
+}
+
+// A product written over two segments: neither the second one nor a new producer after the second is rejected fills
+// over what the first settled. A component resized meanwhile has new memory, which is filled.
+TEST(Frame, PoisonLeavesWhatAnEarlierSegmentOfAProductSettled) {
+    DeviceOptions o;
+    o.poison = true, o.poisonPattern = 0xA5A5A5A5u;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}}, "p");
+    const auto graph = [](uint64_t second) {
+        Builder b;
+        const uint32_t a = b.product(true, 256), c = b.product(true, second);
+        b.compute({{a, W, kStageCompute}});
+        b.compute({{a, RW, kStageCompute}, {c, W, kStageCompute}});
+        b.lists({1}).segments({1});
+        return b.build();
+    };
+    const Bindings bind{{{p, 0, nullptr, 0}, {p, 1, nullptr, 0}}};
+    const auto first = [](std::span<std::byte> s) { return uint8_t(s[0]); };
+    auto frame = f.admit(1 * KiB);
+    auto r = f.record(frame, graph(256), bind);
+    ASSERT_EQ(r->segments(), 2u);
+    EXPECT_EQ(first(f.t->bytes(*r, 0)), 0xA5);
+    EXPECT_EQ(first(f.t->bytes(*r, 1)), 0xA5);
+    r->onSegment([](SegmentEvent& e) {
+        if (e.segment() == 1) e.reject("overflow");
+    });
+    f.submit(r, 0);
+    std::memset(f.t->bytes(*r, 0).data(), 0x11, 256);
+    f.t->completeAll();
+    f.submit(r, 1);
+    EXPECT_EQ(first(f.t->bytes(*r, 0)), 0x11) << "the second segment filled what the first settled";
+    std::memset(f.t->bytes(*r, 1).data(), 0x22, 256);
+    f.t->completeAll();
+    ASSERT_EQ(p->state(), ProductState::Failed);
+    r.reset();
+    {
+        const Refusal refused = p->resize(1, 512);
+        ASSERT_FALSE(refused.waits() || refused.never());
+    }
+    auto retry = f.record(frame, graph(512), bind);
+    ASSERT_EQ(retry->state(), RecordingState::Recording) << retry->refusal();
+    EXPECT_EQ(first(f.t->bytes(*retry, 0)), 0x11) << "the retry filled what the first segment settled";
+    EXPECT_EQ(first(f.t->bytes(*retry, 1)), 0xA5) << "a resized component's new memory was not filled";
+}
+
 // ---- Surfaces -------------------------------------------------------------------------------------------------------
 
 struct SurfaceCase {
