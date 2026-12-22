@@ -527,11 +527,13 @@ A product does not fit either: it is keyed whole, so one moving shadow would red
 
 **Which entries are kept** changes speed only, and is the loop's rule for products taken entry by entry. A master job keeps an entry that another described position names, or that an earlier position made; an edit job keeps all. Eviction takes pages and products in one order: first what no described position wants, and among those the one unused the longest. A page goes whole, its live entries with it; nothing copies them out in the first version.
 
+**Waiting for a first copy is not in the first version.** The advisor expects a picture to stay the same either for a whole shot (scenery, rigid objects, the shading on a character's parts) or for one frame (the glow or shadow of a jointed character in motion, cloth, a focus pull). Neither gains from waiting, except at a cut, where every frame in flight makes the new shot's pictures. The record's count of entries made more than once decides whether a later version lets an attempt that is not the winner wait for a page while it holds nothing, as it does for a product. That would need the model.
+
 **Alternative not taken:** one permanent buffer of fixed blocks that frames fill in place. It packs better and allocates nothing while running. But one buffer would be written and read by frames in flight at once, which no declared access describes, so the layer could neither order nor check it, and a block reused too early would be a wrong picture with no error. It is worth another look if making a page costs too much, or if half-dead pages cost hits; both are counted.
 
 **Who builds what:**
 - *Here:* the statement of entries on an implementation, the batch call on `Resolver`, the two slots, a port form that hands a node's entries to its readers, the walk's rule for a node that lacks nothing, the retry rule, `LocalResolver`'s version, the checks. It needs from "Publishing inside the frame's unit" only that a unit may write several products; that part is built first and serves both. None of that section's other rules bind a page, since nobody waits for one.
-- *The frame loop:* the index, the limit, eviction, the figures in the record, the model's worlds. Its half follows the engine that lives as long as the daemon (its plan, `M3`'s third PR).
+- *The frame loop:* the index, the limit, eviction, the model's worlds, and the figures in the record. One of them counts the entries made more than once while a first copy was in flight. Its half follows the engine that lives as long as the daemon (its plan, `M3`'s third PR).
 - *The clients:* keys, kernels, and what the entries hold. Pictures are bytes, not textures: the paint design reads cells by whole numbers and interpolates in the shader, loading a tile's cells once. A cell is 16 bits a channel, with one channel where the content has one colour and four elsewhere. A picture kept in blocks is several entries, each complete with its own border. The key of an outer picture contains the keys of the inner ones it draws.
 - *The layer:* nothing.
 
@@ -540,8 +542,7 @@ A product does not fit either: it is keyed whole, so one moving shadow would red
 **To measure first,** since it could change the form, on the L4:
 - *The host time of the batch call* at 350 entries (the 90th percentile of single imported illustrations) and at 1,000 (a scene with several passes; the worst single illustration has 600). The case that matters most is a frame that finds them all, which is every frame of a pan or a push-in. The paint design allows 0.2 ms of host time a frame for everything it adds.
 - *The host time of making a page.*
-- *How long a picture stays the same,* in frames, over moving scenes with soft effects. Up to 26 positions can ask before the first one's page is trusted, so a picture that changes every few frames may never be found. If that is common, a later version could let an attempt that is not the winner wait for a page while it holds nothing, as it does for a product. That needs the model and is not in the first version.
-- *A cut to a new scene.* A master has up to 26 frames in flight and none waits, so all of them may make the same 350 pictures. Show the frame times across the cut.
+- *A cut to a new scene.* A master has up to 26 frames in flight and none waits, so all of them may make the same 350 pictures. Show the frame times across the cut. If that costs a frame 1 ms, it is about 26 ms a shot, against 200 to 700 ms of rendering for a shot of 3 to 6 seconds.
 - *The frame that gathers:* its GPU time beside its neighbours', in a scene that builds up over 60 frames.
 
 ### Smaller open rows
