@@ -1,0 +1,13 @@
+# C8's jobs (docs/doperpowers/plans/2026-12-05-p1-c8-lint-review.md). The seeded suite, a defect
+# beside its nearest intended form, runs in `unit` (pld_daemon_lint_test).
+
+[[job]]
+# Lint over every finished scene of examples/ and perf/c11/library: its findings are exactly the
+# true ones corpus.toml lists, none an error. A new scene in either directory is judged too: fix
+# it, or accept its finding in the script.
+name = "lint-corpus"
+hosts = ["linux"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 cpp/daemon/lint/tests/corpus.py --out "$PALLADION_ARTIFACTS/lint-corpus"'
+groups = ["premerge"]
+timeout = 10

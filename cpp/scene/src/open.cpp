@@ -510,4 +510,29 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, std::uint32_t sh
   return !impl_->varies->any(detail::Span{ta.front(), tb.back()}, scratch);
 }
 
+// Two neighbours are one run when nothing changes from the first step of the one to the last of the other. Neighbours'
+// spans overlap, so what holds over each of them holds over all of them together.
+std::vector<OpenedScene::Run> OpenedScene::runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const {
+  const eval::FrameGrid& grid = impl_->evaluator->grid();
+  const std::vector<detail::Varies::Change>& changes = impl_->varies->changes();
+  const bool never = shutter_steps == 0 || impl_->varies->always();
+  std::vector<Run> out;
+  std::size_t at = 0;  // the first change not over before the pair asked about
+  for (std::int64_t f = first; f < end; ++f) {
+    bool holds = !never && f > first && grid.frame_in_range(f - 1) && grid.frame_in_range(f);
+    if (holds) {
+      const std::int64_t from = grid.frame_start(f - 1), start = grid.frame_start(f);
+      const std::int64_t to =
+          start + std::int64_t(__int128(shutter_steps - 1) * (grid.frame_start(f + 1) - start) / shutter_steps);
+      while (at < changes.size() && changes[at].last <= from) ++at;
+      holds = at == changes.size() || changes[at].first > to;
+    }
+    if (holds)
+      ++out.back().length;
+    else
+      out.push_back({f, 1});
+  }
+  return out;
+}
+
 }  // namespace palladion::scene

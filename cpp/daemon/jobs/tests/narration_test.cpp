@@ -70,6 +70,30 @@ TEST(NarrationClip, AValidClipBuilds) {
   EXPECT_TRUE(ir::build_package(p.wire(), d)) << et::messages(d);
 }
 
+TEST(NarrationClip, WordsLieInTheTextAndTheAudio) {
+  const auto with = [](std::string text, std::vector<S::SpokenWord> words) {
+    et::Package p = scene();
+    p.pkg->composition->narrations[0]->text = std::move(text);
+    p.pkg->composition->narrations[0]->words = std::move(words);
+    return p;
+  };
+  constexpr std::int64_t kEnd = kFlicksPerSecond * 5 / 2;
+  et::Package good = with("\xCF\x80 r\xC2\xB2.", {{0, 1, 0, 10}, {2, 5, 10, kEnd}});  // π r².
+  EXPECT_EQ(build_messages(good), "");
+  const std::vector<std::pair<std::vector<S::SpokenWord>, std::string>> refused = {
+      {{{2, 6, 0, 1}}, "is not the text's next"},                  // past the text's five code points
+      {{{2, 3, 0, 1}, {2, 5, 1, 2}}, "word 1 is not the text's"},  // over the word before
+      {{{1, 1, 0, 1}}, "is not the text's next"},                  // empty
+      {{{0, 1, 0, kEnd + 1}}, "not a span within the audio's"},
+      {{{0, 1, 5, 4}}, "not a span within the audio's"},
+      {{{0, 1, -1, 4}}, "not a span within the audio's"},
+  };
+  for (const auto& [words, why] : refused) {
+    et::Package p = with("\xCF\x80 r\xC2\xB2.", words);
+    EXPECT_NE(build_messages(p).find(why), std::string::npos) << why;
+  }
+}
+
 TEST(NarrationClip, TheValidatorsRules) {
   {
     et::Package p = scene();

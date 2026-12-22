@@ -1,0 +1,59 @@
+"""The daemon's PNGs read back to the pixels they were made from, by Python's zlib (its checksums checked)."""
+
+import os
+import struct
+import subprocess
+import zlib
+
+import numpy as np
+import pytest
+
+PROBE = os.environ["PALLADION_PNG_PROBE"]
+
+
+def decode(data: bytes) -> np.ndarray:
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    at, chunks = 8, []
+    while at < len(data):
+        n, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + n]
+        assert struct.unpack(">I", data[at + 8 + n:at + 12 + n])[0] == zlib.crc32(kind + body)
+        chunks.append((kind, body))
+        at += 12 + n
+    assert [k for k, _ in chunks] == [b"IHDR", b"IDAT", b"IEND"] and at == len(data)
+    w, h, depth, colour, *rest = struct.unpack(">IIBBBBB", chunks[0][1])
+    assert depth == 8 and rest == [0, 0, 0]
+    c = {2: 3, 6: 4}[colour]
+    d = zlib.decompressobj()
+    raw = np.frombuffer(d.decompress(chunks[1][1]), np.uint8).reshape(h, 1 + w * c)
+    assert d.eof and not d.unused_data
+    assert (raw[:, 0] == 2).all()  # filter Up on every row
+    return np.cumsum(raw[:, 1:], axis=0, dtype=np.uint8).reshape(h, w, c)
+
+
+def pictures():
+    r = np.random.default_rng(1)
+    for c in (3, 4):
+        for w, h in ((1, 1), (1, 7), (2, 2), (3, 5), (64, 3), (65, 9), (86, 4), (87, 4), (173, 40)):
+            yield f"noise-{w}x{h}x{c}", r.integers(0, 256, (h, w, c), np.uint8)
+            yield f"flat-{w}x{h}x{c}", np.broadcast_to(r.integers(0, 256, c, np.uint8), (h, w, c)).copy()
+            yield f"runs-{w}x{h}x{c}", np.repeat(r.integers(0, 256, (h, w, c), np.uint8), r.integers(1, 9, w), axis=1)[:, :w]
+            yield f"rare-{w}x{h}x{c}", np.where(r.random((h, w, c)) < .02, 255, 7).astype(np.uint8)
+        y, x = np.mgrid[:1080, :1920]
+        disc = np.clip(300 - np.hypot(x - 960, y - 540), 0, 1)[..., None]  # a smooth edge on a flat ground
+        yield f"disc-{c}", np.round(disc * np.arange(200, 200 + c) + (1 - disc) * 20).astype(np.uint8)
+        yield f"gradient-{c}", np.stack([(x // 8 + y // 5 * k) & 255 for k in range(c)], -1).astype(np.uint8)
+        yield f"all255-{c}", np.full((1080, 1920, c), 255, np.uint8)
+        yield f"noise-large-{c}", r.integers(0, 256, (1080, 1920, c), np.uint8)
+
+
+@pytest.mark.parametrize("name,a", [pytest.param(n, a, id=n) for n, a in pictures()])
+def test_the_pixels_come_back(name, a, tmp_path):
+    (tmp_path / "raw").write_bytes(a.tobytes())
+    h, w, c = a.shape
+    subprocess.run([PROBE, tmp_path / "raw", str(w), str(h), str(c), tmp_path / "p.png"], check=True, capture_output=True)
+    data = (tmp_path / "p.png").read_bytes()
+    np.testing.assert_array_equal(decode(data), a)
+    assert len(data) <= a.size * 9 / 8 + 2 * h + 128  # noise: 9 bits a byte at worst
+    if name.startswith(("disc", "all255")):
+        assert len(data) < a.size / 40

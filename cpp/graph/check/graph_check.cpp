@@ -76,6 +76,7 @@ PLD_ARM(Shutter, shutter_arm)
 PLD_ARM(Fusion, fusion_arm)
 PLD_ARM(Insertion, insertion_arm)
 PLD_ARM(IdentityGroup, identity_arm)
+PLD_ARM(FitCheck, fit_arm)
 PLD_ARM(Roots, roots_arm)
 PLD_ARM(EntityRule, entity_arm)
 PLD_ARM(Tuning, tuning_arm)
@@ -93,6 +94,12 @@ PLD_ARM(Runs, runs_at_sizes)
 // overflows at the first and the last step retried, recycling applied in every attempt (recycle_arm).
 void recycle_cells(const Exec& ex) { recycle_arm(ex); }
 PLD_ARM(Recycle, recycle_cells)
+
+// What is needed of a view, on the same cells: a view that leaves the rest unwritten changes no byte under a fold that
+// states what it reads, and under one that states less the per-lifetime fill shows every pixel it lied about
+// (needed_arm).
+void needed_cells(const Exec& ex) { needed_arm(ex); }
+PLD_ARM(NeededAndALyingReader, needed_cells)
 
 // The bound on one dispatch (case f): each dispatch's GPU interval against its estimate, at 1440p and 4K. Every case
 // here runs under validation, so this one records each ratio and judges none (dispatch_timing.h); the judged form is

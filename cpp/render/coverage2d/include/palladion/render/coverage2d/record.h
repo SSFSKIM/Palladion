@@ -60,6 +60,7 @@ std::vector<uint32_t> canonical(Record record);
 
 // Proof and rebasing for the same position, with the current frame's
 // directory as witness. Never copy the reference's frame-local indices.
+// An all-zero key is a tile written without one and never matches.
 // A miss returns nullopt. The returned record owns its storage.
 std::optional<std::vector<uint32_t>> rebase(Coverage reference, Coverage current, size_t tile);
 
@@ -83,6 +84,15 @@ struct Overlay {
   std::vector<Y5> pixels;
   std::vector<uint32_t> entity;
 };
+// All 256 pixels of a tile with no edged entry.
+struct FlatValue {
+  Y5 y5;
+  uint32_t entity;
+  bool operator==(const FlatValue&) const = default;
+};
+static_assert(sizeof(FlatValue) == 20);
+FlatValue composite_solids(Record entries, std::span<const Paint> paints);
+
 // Coverage and paints must describe the same frame (rebase before replay).
 Overlay replay(Coverage coverage, std::span<const Paint> paints);
 
