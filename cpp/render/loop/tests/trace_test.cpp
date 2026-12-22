@@ -28,6 +28,7 @@
 #endif
 
 #include "frame_context.h"
+#include "no_load_guard.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/worker.h"

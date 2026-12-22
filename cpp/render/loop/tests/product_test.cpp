@@ -12,6 +12,7 @@
 
 #include "palladion/graph/key.h"
 #include "palladion/render/loop/engine.h"
+#include "no_load_guard.h"
 #include "product_cases.h"
 #include "support.h"
 
