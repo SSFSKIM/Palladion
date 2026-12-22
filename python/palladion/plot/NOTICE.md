@@ -14,7 +14,7 @@ texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
 | `scale.py` | `manim/mobject/graphing/scale.py` | `LogBase.inverse_function` takes an expression |
 | `numbers.py` | `manim/mobject/text/numbers.py` (`DecimalNumber`'s formatter and parameters) | One typeset node of the formatted string, not one per character |
 | `regions.py` | the polygons `get_area` and `get_riemann_rectangles` make (`Polygon`, `Rectangle` of `manim/mobject/geometry/polygram.py`) | Vertices are expressions the engine evaluates; placement reads them at the base values; point reads are refused |
-| `trail.py` | `TracedPath.update_path` of `manim/animation/changing.py` (its dissipation rule) | The trail is a `StepTrail` of a stepped holder, drawn from the baked samples; the rule gives a count of segments at the scene's frame rate |
+| `trail.py` | `TracedPath.update_path` of `manim/animation/changing.py` (its dissipation rule) | `TracedPath` has the release's name and arguments and no updater: the timeline's compile writes the tracing (`timeline/trails.py`), as a `StepTrail` drawn from baked samples. The rule gives a count of segments at the scene's frame rate |
 | `_values.py` | `manim/utils/bezier.py` (`interpolate`), `manim/utils/space_ops.py` (`normalize`), `manim/utils/config_ops.py` | Exact on numbers, expressions otherwise |
 
 The arithmetic is Manim's, operation for operation, so tick positions, tips, line ends

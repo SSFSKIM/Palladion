@@ -17,5 +17,7 @@ from .plane import *  # noqa: F401,F403
 from .plane import __all__ as _plane
 from .scale import *  # noqa: F401,F403
 from .scale import __all__ as _scale
+from .trail import *  # noqa: F401,F403
+from .trail import __all__ as _trail
 
-__all__ = [*_axes, *_field, *_functions, *_number_line, *_plane, *_ranges_names, *_scale]
+__all__ = [*_axes, *_field, *_functions, *_number_line, *_plane, *_ranges_names, *_scale, *_trail]

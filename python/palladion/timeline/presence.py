@@ -624,8 +624,10 @@ class PresenceMixin:
         else:
             # Keep proof of a sole departure for live owner reads (no return).
             departures = self.__dict__["_tree_departures"] = {}
+            edges = self.__dict__["_presence_edges"] = {}  # node id -> its writes of presence (a trail's start)
             for nid in own:
                 kept = self.write_presence(targets[nid], events[nid].events, nid in removed)
+                edges[nid] = [ev for ev, _ in kept]
                 if len(kept) == 1 and not kept[0][0].value:
                     departures[nid] = self.item_of.get(id(kept[0][0].interval))
             self.placement_ranks(placements)

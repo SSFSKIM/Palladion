@@ -1027,7 +1027,7 @@ class _Emitter:
         if n.resolver is not None:
             try:
                 keep = n.resolver(self.s.frame_rate)
-            except ValueError as e:  # its refusal of this frame rate (`plot.trail`'s keeps no segment), named here
+            except ValueError as e:  # its refusal of this frame rate (`dissipation_keep`'s, of no segment), named here
                 raise SceneInvalid(f"{what}: {e}", n.site) from e
             if isinstance(keep, bool) or not isinstance(keep, (int, np.integer)) or not 0 <= keep < 2**32:
                 raise SceneInvalid(f"{what}: its resolver gave keep {keep!r}, not a whole number from 0 to "
@@ -1229,7 +1229,7 @@ class _Emitter:
         held = "" if top is node else f", held by {_named(top)}"
         if child_of is not None and top is node:
             return (f"{what} is {_named(node)}, which is not on this scene: make it {_named(child_of)}'s child, as "
-                    "`palladion.plot.trail` does (`StepTrail(holder, holder, ...)`), or add it with "
+                    "`TracedPath` does (`StepTrail(holder, holder, ...)`), or add it with "
                     "`scene.add(holder)`")
         return (f"{what} is {_named(node)}, which is not on this scene{held}: add it, `scene.add(node)` (node being "
                 f"{_named(top)}), with `node.visible = 0.0` where it should not be drawn")

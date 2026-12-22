@@ -97,6 +97,41 @@ Change `.5 * u**2` to `.25 * u**2` and the sweep from `run_time=2` to `run_time=
 
 At 30 fps, the original crosses the vertex at frame 30 and reaches the right end at frame 60. The revision crosses at 45 and reaches the end at 90. Both fades finish at frame 15. Watch the first half-second: a stationary point that jumps onto the curve at frame 15 would give the right final still and the wrong explanation.
 
+## Leave the path of a moving point
+
+`P.TracedPath(dot)` is the line a dot leaves behind. Here a point on the rim of a rolling wheel draws a cycloid:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+RADIUS, REACH, TURNS = .8, .8, 2
+
+scene = P.Scene(fps=60)
+angle = P.ValueTracker(0)
+hub = (RADIUS * (angle.value - TURNS * P.PI), 0., 0.)
+rim = P.Dot((hub[0] - REACH * X.sin(angle.value), -REACH * X.cos(angle.value), 0.), color="#ffbe68", key="rim")
+wheel = P.Circle(RADIUS, color="#55bbdc").move_to(hub)
+spoke = P.Line(hub, rim.live.get_center())
+ground = P.Line(6.5 * P.LEFT, 6.5 * P.RIGHT).shift(RADIUS * P.DOWN)
+trail = P.TracedPath(rim, stroke_color="#ffbe68", stroke_width=4)
+
+scene.add(angle, ground, wheel, spoke, trail, rim)
+roll = angle.animate(run_time=4, rate_func=P.linear).set_value(TURNS * P.TAU)
+scene.play(roll)
+scene.wait(1)
+P.run(scene)
+```
+
+Now move the point outside the rim, and roll twice as fast: `RADIUS, REACH, TURNS = .8, 1.4, 2` and `run_time=2`. The path becomes a chain of loops that dip below the ground, and still ends under the dot at every frame. No line about the trail changes. The same holds when you add, reorder or replace motions, in `scene.play` or in a tree.
+
+- **When.** It starts where it comes on the scene: `scene.play(P.FadeIn(trail))` later, and the path starts there. `trail.until(roll.end)` stops the drawing and keeps the line, while the dot goes on. `dissipating_time=.5` keeps only the last half second, for a comet's tail.
+- **Of what.** An object (its centre), or a point that follows the scene: `rim.live.get_top()`, `ax.live.i2gp(x.value, g.live)`. A plain `rim.get_center()` is one place, and is refused.
+- **On what.** In a group, `P.VGroup(ax, curve, dot, trail)`, moving, scaling or fading the group carries the line, and the next part lands under the dot. On the scene, the line stays where the dot was.
+- **Jumps.** A move with `run_time=0` lifts the pen. No line joins the two places. The same for a `MoveAlongPath` that begins somewhere else.
+
+There is one vertex a frame, so a circle run in half a second shows its corners at 30 fps: raise `fps`. The line cannot be undrawn (`Uncreate`) or morphed; fade it out.
+
 ## Keep the observations when a filter changes
 
 When you filter a grid, key each mark by the observation, not by its position. Here each ordered roll of two independent fair dice has its own label. The first die determines the column. Fade the excluded rolls **before** moving the survivors so a moving pair never passes through a discarded one.
