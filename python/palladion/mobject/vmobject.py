@@ -71,7 +71,7 @@ from palladion.theme.default import current_theme
 from . import guards
 from . import manim_math as mm
 from .frame import add, add_column, affine_vector, linear_of, map_rows
-from .handle import Mobject
+from .handle import Mobject, _guard_edit
 from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
 from . import stepping as _stepping
@@ -329,8 +329,6 @@ class VMobject(VectorFamily, Mobject):
         """Points as they read (the node's constant transform applied) become the path's
         own. A layout container's item keeps its node's transform (its offset from the
         slot): the points are written back through it."""
-        from .handle import _guard_edit
-
         _guard_edit(self)
         value = self._admit(value)
         if self._in_layout():
@@ -485,8 +483,6 @@ class VMobject(VectorFamily, Mobject):
         return out.view(Vector)
 
     def _lower_to_node(self) -> None:
-        from .handle import _guard_edit
-
         _guard_edit(self)
         node = self.node
         verbs, points = self._lower()

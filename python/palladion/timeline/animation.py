@@ -55,6 +55,10 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
+from palladion.mobject.handle import Mobject, family_nodes, take
+from palladion.core import Node
+from palladion.mobject import edits
+from palladion.mobject.plain_reads import SEQ
 
 _IN_CALL = False
 _stepping.register(globals())
@@ -225,9 +229,6 @@ def _stamping(init):
             if outer:
                 d.pop("_making", None)
         if outer:
-            from palladion.mobject import edits
-            from palladion.mobject.plain_reads import SEQ
-
             d["_made_seq"] = next(SEQ)
             edits.snapshot(self)
 
@@ -411,8 +412,6 @@ class Item:
 
     def _taken(self) -> None:
         """This item joined a timeline tree: its handles' bases are the timeline's from now on."""
-        from palladion.mobject.handle import take
-
         take(self._handles(), self)
 
 
@@ -605,8 +604,6 @@ class Animation(Item):
     # -- change (AD7) ------------------------------------------------------------------
     def subjects(self):
         """The nodes this animation acts on: its subjects' families' (a collection's members')."""
-        from palladion.mobject.handle import family_nodes
-
         return family_nodes(self.mobjects, type(self).__name__)
 
     def outermost_subjects(self):
@@ -792,16 +789,12 @@ def _stand_in(item, held):
 
 def _handles_only(mobjects, what: str) -> None:
     """Refuses what is not a handle; an item names the handles it is given (`edits.name`)."""
-    from palladion.core import Node
-    from palladion.mobject.edits import name
-    from palladion.mobject.handle import Mobject
-
     for m in mobjects:
         if not isinstance(m, Mobject):
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
-    name(mobjects)
+    edits.name(mobjects)
 
 
 # Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).

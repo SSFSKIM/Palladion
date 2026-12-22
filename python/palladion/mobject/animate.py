@@ -73,6 +73,8 @@ from .lowering import _check_move, _composed, _from_current, _placement_changes,
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+from .membership import members_now
+from .handle import Mobject
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -697,8 +699,6 @@ def _recorded(x):
     copied (the author may change them later, as Manim's own methods copy what they are
     given), a handle and an expression kept as themselves (a replay finds a handle by
     identity, and an expression is the value it traces)."""
-    from .handle import Mobject
-
     if isinstance(x, (Mobject, X.Expr, Lin)):
         return x
     if isinstance(x, np.ndarray):
@@ -718,8 +718,6 @@ def _members_as_they_stand(h) -> list:
     """`h`'s members as its target copy holds them now (`membership.members_now`): an
     equation's glyphs are not declared, nor a selection resolved, for a chain on it (that
     would ask a provider at the author's line)."""
-    from .membership import members_now
-
     return members_now(h)
 
 
@@ -751,8 +749,6 @@ def _resolve_family(v) -> None:
 
 
 def _declares_on_demand(real) -> bool:
-    from .handle import Mobject
-
     return type(real)._resolve_for_view is not Mobject._resolve_for_view
 
 
