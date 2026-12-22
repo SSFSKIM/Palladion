@@ -81,7 +81,7 @@ def test_does_not_capture_the_scene_or_touch_its_nodes_and_guards(monkeypatch):
     leaf.opacity = other.read("value")
     leaf.angle = 0.4
     leaf.tween("angle", to=2, during=author.beat(7))
-    leaf.scale = (2, author.runtime_input("k"), 3)  # whole scale varies, none measured
+    leaf.scale = (2, expr.time(), 3)  # whole scale varies, none measured
     hidden = core.Equation("private", engine="tex").set_layout_item(in_flow=False)
     root = core.Flex(hidden, leaf, key="row")
     root.angle = other.read("value")  # places the whole solution
@@ -103,7 +103,7 @@ def test_does_not_capture_the_scene_or_touch_its_nodes_and_guards(monkeypatch):
     n = p.comp.Nodes(indices[1])
     assert (n.TypeName(), n.Provenance().File(), n.Provenance().Line()) == (b"Caption", b"line.py", 81)
     assert _props(p, "row") == {} and _props(p, "leaf") == {fb.PropertyId.Angle: 0.4}
-    assert p.comp.TracksLength() == p.comp.ReadsLength() == p.pkg.RuntimeInputsLength() == p.pkg.BlobsLength() == 0
+    assert p.comp.TracksLength() == p.comp.ReadsLength() == p.pkg.BlobsLength() == 0
     assert leaf.parent is root and root.parent is author.root and author.to_wire() == before
 
 

@@ -51,7 +51,7 @@ TEST(LoweringTable, TapeOpcodesAreDistinct) {
   std::set<int> seen;
   for (const LowerRow& r : lowering_table()) {
     if (r.tape == TapeOp::None) continue;
-    if (r.op == ExprOp::RuntimeInput || r.op == ExprOp::Read) continue;  // Time, RuntimeInput and Read are leaves
+    if (r.op == ExprOp::Read) continue;  // Time and Read are both leaves
     EXPECT_TRUE(seen.insert(static_cast<int>(r.tape)).second) << r.name;
   }
   for (TapeOp t : {TapeOp::Mov, TapeOp::LoopEnd, TapeOp::Out}) EXPECT_FALSE(seen.count(static_cast<int>(t)));
@@ -149,14 +149,14 @@ TEST(Lowering, LoopStateTangentsReachAFixedPoint) {
 TEST(Lowering, LeavesAndConstants) {
   pe::Builder b;
   const auto u = b.param(0);
-  const auto unused = b.runtime_input(3);  // not reached by an output, still a leaf
+  const auto unused = b.read(3);  // not reached by an output, still a leaf
   (void)unused;
   const auto x = b.time() * u;
-  const auto y = b.runtime_input(1) + 2.5;
+  const auto y = b.read(1) + 2.5;
   std::string err;
   const auto l = lower(b.graph, std::vector<std::uint32_t>{x.id, y.id, b.constant(0).id}, 1, err);
   ASSERT_TRUE(l) << err;
-  EXPECT_EQ(l->leaf_count, 3u);  // Time, RuntimeInput 3, RuntimeInput 1, in node order
+  EXPECT_EQ(l->leaf_count, 3u);  // Read 3, Time, Read 1, in node order
   EXPECT_EQ(l->constants.size(), 2u);
 }
 

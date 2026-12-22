@@ -154,11 +154,10 @@ Items::Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph)
 }
 
 // A property's base value where its binding time is Constant, and the value it holds unset
-// otherwise (an expression of time or of a runtime input acts on top of the layout and takes
-// no room). An expression's binding time is the validator's: validate()'s facts carried
-// through the scene reads (reads.h, facts_through_reads), so a read of a tweened tracker, or of
-// one a runtime input drives, varies. One that is Constant only through a read (a node no clip
-// animates) is refused, with refused_ set, rather than measured as the identity and drawn at
+// otherwise (an expression of time acts on top of the layout and takes no room). An
+// expression's binding time is the validator's: validate()'s facts carried through the scene
+// reads (reads.h, facts_through_reads), so a read of a tweened tracker varies. One that is
+// Constant only through a read (a node no clip animates) is refused, with refused_ set, rather than measured as the identity and drawn at
 // another size. A Glyph's is resolved where what it reads is a base value in turn: its text built
 // before its glyphs were measured one by one.
 std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diagnostics& d) {
@@ -177,8 +176,7 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
     const eval::Graph& graph = graph_();
     if (!facts_) {
       std::string error;
-      const auto* inputs = pkg_.runtime_inputs();
-      const std::vector<eval::NodeFacts> own = eval::validate(graph, inputs ? inputs->size() : 0, error);
+      const std::vector<eval::NodeFacts> own = eval::validate(graph, error);
       ir::Diagnostics ignored;  // the validate stage has checked the reads already
       facts_ = eval::facts_through_reads(pkg_, graph, own, ignored).value_or(std::vector<eval::NodeFacts>{});
     }
@@ -187,7 +185,7 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
     for (const std::uint32_t o : *r->outputs()) {
       if (o >= facts_->size()) return info.unset;  // an invalid graph has no facts
       const eval::NodeFacts& f = (*facts_)[o];
-      if (f.has_time || f.has_runtime_input || f.free || f.params) return info.unset;
+      if (f.has_time || f.free || f.params) return info.unset;
       read |= f.has_read;
       outputs.push_back(o);
     }
@@ -207,7 +205,7 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
       return info.unset;
     }
     std::string error;
-    const std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, 0, error);
+    const std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, error);
     if (!program) return info.unset;
     std::vector<double> out(outputs.size());
     program->evaluate(eval::Point{}, out);
