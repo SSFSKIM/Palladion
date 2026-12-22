@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <stdexcept>
+#include <vector>
 
 #include "palladion/render/tier0/thread_pool.h"
 
@@ -21,5 +22,17 @@ TEST(ThreadPool, AJobsExceptionReachesTheCallerAndThePoolStaysUsable) {
     std::atomic<long> sum{0};
     pool.parallel_for(1000, [&](int i, int) { sum.fetch_add(i); });
     EXPECT_EQ(sum.load(), 999 * 1000 / 2);
+  }
+}
+
+// A call can return before every worker has woken. A late one must find
+// the job closed, not run or read a function that is gone.
+TEST(ThreadPool, SmallJobsOutliveNoFunction) {
+  ThreadPool pool(8);
+  for (int round = 0; round < 20000; ++round) {
+    const int n = 2 + round % 11;
+    std::vector<int> hits(n);
+    pool.parallel_for(n, [&hits, own = std::vector<int>(3, 1)](int i, int) { hits[i] += own[i % 3]; });
+    ASSERT_EQ(hits, std::vector<int>(n, 1)) << round;
   }
 }
