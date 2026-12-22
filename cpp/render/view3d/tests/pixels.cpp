@@ -488,6 +488,7 @@ struct Cycle {
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
+  U shutter = steps;
 };
 
 A node_capacity(const Work& w) {
@@ -503,8 +504,9 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   for (const auto& j : inst.units.front().judged) {
     const auto& w = inst.works[j.work];
     const U step = w.nodes.front()->params[2].u;
-    const bool prefix = cycle.position != UINT32_MAX && step == 0;
-    if (!prefix && step != (cycle.history ? 3 : cycle.fail)) continue;
+    const bool prefix = cycle.position != UINT32_MAX && step == 0 && cycle.shutter > 1;
+    const U pressure_step = cycle.shutter == 1 ? 0 : 3;
+    if (!prefix && step != (cycle.history ? pressure_step : cycle.fail)) continue;
     const U nodes = U(node_capacity(w)), need = cycle.history ? count + 100 : 101;
     const U tickets = U(w.sizes.counts.at(0).total);
     std::array<U, 26> report{0, 8 * nodes, 0, 0, 0, 16, 0, 0, 0, 0, 0, 2 * tickets};
@@ -836,7 +838,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
   const auto& next = retrying.instance->units.front();
   ASSERT_EQ(next.continues, 0u);
   const U prefix = cycle.enabled ? 0 : first;
-  ASSERT_EQ(next.judged.size(), steps - prefix);
+  ASSERT_EQ(next.judged.size(), cycle.shutter - prefix);
   std::array<bool, steps> seen{};
   for (const auto& j : next.judged) {
     const auto& w = retrying.instance->works.at(j.work);
@@ -874,7 +876,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     ASSERT_EQ(made.instance->demands, fresh.demands);
     ASSERT_EQ(made.instance->units.size(), 1u);
     const auto& unit = made.instance->units.front();
-    ASSERT_EQ(unit.judged.size(), steps);
+    ASSERT_EQ(unit.judged.size(), cycle.shutter);
     ASSERT_FALSE(unit.continues);
     auto a = testing::serial_admit(device, unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
@@ -942,7 +944,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   s.output_width = large ? 3840 : compact_trace ? 256 : width;
   s.output_height = large ? 2160 : compact_trace ? 144 : height;
   const U pixels = s.output_width * s.output_height;
-  s.shutter_steps = steps;
+  s.shutter_steps = cycle.shutter;
   s.samples_3d = 4;
   s.view_transform = "AgX";
   s.output_transform = "sRGB";
@@ -1077,6 +1079,14 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     for (const auto& j : u.judged) ASSERT_EQ(inst.instance->works.at(j.work).implementation, impl);
   }
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
+  if (cycle.shutter == 1) {
+    // A frozen view alone need not mean a one-step exposure. Check the actual fold.
+    const auto picture = std::ranges::find_if(u.works, [&](U i) {
+      return inst.instance->works[i].node == plan.plan->picture;
+    });
+    ASSERT_NE(picture, u.works.end());
+    ASSERT_EQ(inst.instance->works[*picture].fragment->passes.size(), 1u);
+  }
   {
     U split = 0;
     for (const auto& site : u.passes) {
@@ -1346,13 +1356,13 @@ TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
 
 // Equality alone could accept matching cleared outputs, or two camera
 // controls which both missed a translucent build on an interior step.
-void check_w3d_capture(const Result& picture) {
+void check_w3d_capture(const Result& picture, U views = steps) {
   const U pixels = picture.width * picture.height;
   ASSERT_EQ(picture.entity.size(), pixels);
   ASSERT_EQ(picture.linear.size(), pixels * 4);
   ASSERT_EQ(picture.rgba8.size(), pixels * 4);
   ASSERT_TRUE(std::ranges::any_of(picture.entity, [](U v) { return v != 0; }));
-  for (U k = 0; k < steps; ++k) ASSERT_GT(picture.accepted[k][0], 0u) << "no nodes at step " << k;
+  for (U k = 0; k < views; ++k) ASSERT_GT(picture.accepted[k][0], 0u) << "no nodes at step " << k;
   bool varied = false;
   for (U k = 0; k < pixels; ++k) {
     varied |= picture.linear[4 * k] != picture.linear[0];
@@ -2225,7 +2235,39 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
 }
 
 void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, false); }
-void check_large_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, true); }
+// Validate the same one-step frames separately: no colour readback in the timing loop.
+void check_one_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload scene({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  for (U pos : {0u, feedback_lag}) {
+    ir::Diagnostics diag;
+    const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Frozen, 317 + pos), diag);
+    ASSERT_TRUE(desc);
+    ASSERT_FALSE(scene::validate_description(*desc, 1).has_errors());
+    ASSERT_EQ(scene::scene3_steps(*desc), 1u);
+    std::array<Result, 2> runs;
+    for (U arm : {0u, 1u}) {
+      LocalCapacityTable history;
+      Cycle c{.history = &history, .position = pos, .compare_policy = true, .candidate = true,
+              .early_test = true, .capture_large = trace || d.facts().executor == gpu::Executor::Hardware,
+              .tail = arm ? tail_control::Trial::Parallel : tail_control::Trial::Serial, .shutter = 1};
+      auto& r = runs[arm];
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r,
+                                        Fold::Whole, Arithmetic::Pinned, false, false, c));
+      ASSERT_EQ(r.fitted, 1u);
+      ASSERT_GT(r.demand[2], 0u);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(r, 1));
+    }
+    ASSERT_EQ(runs[0].accepted, runs[1].accepted);
+    if (!trace) ASSERT_NO_FATAL_FAILURE(exact(runs[0], runs[1]));
+  }
+}
+void check_large_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  ASSERT_NO_FATAL_FAILURE(check_one_tail(d, trace));
+  large_colour(d, trace, true);
+}
 void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) { paired_frames(d, trace, false); }
 void check_breakdown(gpu::Device& d, gpu::trace::TraceDevice* trace) { paired_frames(d, trace, true); }
 
@@ -2330,8 +2372,11 @@ TEST(ViewControl, ParallelTail) { validated(check_tail); }
 TEST(ViewControl, ParallelTailLarge) { validated(check_large_tail); }
 TEST(ViewControlSoftware, ParallelTail) {
   ASSERT_EQ(tk::executor(), "lavapipe");
-  PLD_GPU_OPEN(d, tk::options());
+  auto options = tk::options();
+  options.reclaimThread = false;
+  PLD_GPU_OPEN(d, options);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_one_tail(*d, nullptr));
   ASSERT_NO_FATAL_FAILURE(check_tail(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
@@ -2341,18 +2386,24 @@ TEST(ViewControl, RequestedViews) { validated(check_requests); }
 // GPU intervals run from submission through the device-resident picture
 // and opening IDs, never the CPU readback of colour. Keep the separate
 // bracketed rows out of the paired totals: timestamps break encoder runs.
-void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+void tail_pairs_for(gpu::Device& d, gpu::trace::TraceDevice* trace, U shutter) {
+  const bool swept = shutter > 1;
+  const U measured = swept ? tail_control::Meter::views : 1;
   const perf::w3d::Workload scene({.frames = 417});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
   TestStore cache(d);
   ShapeCache shapes;
   for (U pos : {0u, feedback_lag}) {
     ir::Diagnostics diag;
-    const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, 317 + pos), diag);
+    const auto shot = swept ? Shot::Movers : Shot::Frozen;
+    const auto desc = scene::describe_snapshot(snapshot(scene, shot, 317 + pos), diag);
     ASSERT_TRUE(desc);
+    ASSERT_FALSE(scene::validate_description(*desc, shutter).has_errors());
+    ASSERT_EQ(scene::scene3_steps(*desc), shutter);
     std::array<LocalCapacityTable, 2> history;
-    // Each half gets four order-balanced pairs; never scale one half to the frame.
-    constexpr U warm = 2, whole = 6, per_half = 4, bracketed = 2 * per_half;
+    // Four order-balanced diagnostic pairs per window (one view, or each half of eight).
+    constexpr U warm = 2, whole = 6, per_half = 4;
+    const U bracketed = swept ? 2 * per_half : per_half;
     static_assert(steps == 2 * tail_control::Meter::views);
     for (U lap = 0; lap < warm + whole + bracketed; ++lap) {
       const bool split = lap >= warm + whole;
@@ -2364,17 +2415,17 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         auto& r = runs[arm];
         auto& meter = meters[arm];
         if (lap >= warm + whole + per_half) meter.first_step = meter.views;
-        Cycle cycle{.enabled = true, .history = &history[arm], .position = pos, .capacity_only = true,
+        Cycle cycle{.enabled = swept, .history = &history[arm], .position = pos, .capacity_only = true,
                     .compare_policy = true, .candidate = true, .early_test = true,
                     .tail = arm ? tail_control::Trial::Parallel : tail_control::Trial::Serial,
-                    .meter = split ? &meter : nullptr};
-        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r, Fold::Swept,
-                                          Arithmetic::Pinned, false, false, cycle));
-        ASSERT_EQ(r.fitted, (1u << steps) - 1);
+                    .meter = split ? &meter : nullptr, .shutter = shutter};
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r,
+                                          swept ? Fold::Swept : Fold::Whole, Arithmetic::Pinned, false, false, cycle));
+        ASSERT_EQ(r.fitted, (1u << shutter) - 1);
         ASSERT_GT(r.demand[2], 0u);
+        if (lap >= warm) ASSERT_EQ(r.attempts, 1u);
         if (split) {
-          ASSERT_EQ(r.attempts, 1u);
-          ASSERT_EQ(meter.stamps, 10 * meter.views);
+          ASSERT_EQ(meter.stamps, 10 * measured);
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
             ASSERT_TRUE(meter.ns.contains(name)) << name;
         }
@@ -2390,26 +2441,32 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       ASSERT_EQ(a.entity, b.entity);
       ASSERT_EQ(a.charge, b.charge);
       ASSERT_EQ(a.pages, b.pages);
+      ASSERT_EQ(a.attempts, b.attempts);
       if (trace) continue;
       const auto total = [](const Result& r) { return r.gpu.first + r.gpu.retry; };
       A tickets = 0;
       for (const auto& view : a.accepted) tickets += view[2];
       std::cout << "tailPair frame=" << 317 + pos << " lap=" << lap << " first=" << first
                 << " phase=" << (lap < warm ? "warm" : split ? "split" : "whole")
-                << " tail32=" << tickets << " peak_B=" << a.charge
+                << " shutter=" << shutter << " tail32=" << tickets << " peak_B=" << a.charge
                 << " serial_ns=" << total(a) << " parallel_ns=" << total(b)
                 << " serial_retry_ns=" << a.gpu.retry << " parallel_retry_ns=" << b.gpu.retry
                 << " saved_ns=" << std::int64_t(total(a)) - std::int64_t(total(b)) << "\n";
       if (split) for (U arm : {0u, 1u}) {
         const auto& m = meters[arm];
         std::cout << "tailSplit frame=" << 317 + pos << " lap=" << lap << " parallel=" << arm
-                  << " first_step=" << m.first_step << " steps=" << m.views
+                  << " shutter=" << shutter << " first_step=" << m.first_step << " steps=" << measured
                   << " stamps=" << m.stamps << " build_ns=" << m.ns.at("build")
                   << " shallow_ns=" << m.ns.at("resolve") << " args_ns=" << m.ns.at("tail args")
                   << " all_tails_ns=" << m.ns.at("tail") << "\n";
       }
     }
   }
+}
+
+void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  ASSERT_NO_FATAL_FAILURE(tail_pairs_for(d, trace, 1));
+  ASSERT_NO_FATAL_FAILURE(tail_pairs_for(d, trace, steps));
 }
 
 TEST(ViewControlTrace, TailPairs) { traced(tail_pairs); }
