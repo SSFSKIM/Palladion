@@ -45,7 +45,7 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp src/box_filter.cpp
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media)
 
 # The `solve` job (src/solve.cpp, C3 V3 B9, on leave in this path): the timing solve alone, which
@@ -105,6 +105,10 @@ if(APPLE)
   set_tests_properties(pld_daemon_jobs_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
+
+# A contact sheet's cells against the box filter's definition: no device, no daemon.
+pld_test(pld_daemon_box_filter_test SOURCES tests/box_filter_test.cpp src/box_filter.cpp)
+target_include_directories(pld_daemon_box_filter_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # box_filter.h
 
 # Narration clips through K1's build stages (no daemon).
 pld_test(pld_daemon_narration_test SOURCES tests/narration_test.cpp DEPS pld_ir_build pld_eval)
